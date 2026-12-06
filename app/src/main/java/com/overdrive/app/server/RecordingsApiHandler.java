@@ -1,10 +1,13 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.storage.RecordingDirectoryRegistry;
 import com.overdrive.app.storage.StorageManager;
+import com.overdrive.app.util.RecordingSizeFormatter;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -120,51 +123,94 @@ public class RecordingsApiHandler {
      * @return true if handled, false if not a recordings endpoint
      */
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
+        return handleWithRange(method, path, body, null, null, out);
+    }
+
+    /** Handle recordings routes, including video Range and If-None-Match headers. */
+    public static boolean handleWithRange(String method, String path, String body,
+                                          String rangeHeader, String ifNoneMatchHeader,
+                                          OutputStream out) throws Exception {
+        if (path.startsWith(DashcamViewExportApi.PREFIX)) {
+            return DashcamViewExportApi.handle(method, path, body, out);
+        }
         // List recordings (with optional query params)
         if ((path.equals("/api/recordings") || path.startsWith("/api/recordings?")) && method.equals("GET")) {
-            String query = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
-            Map<String, String> params = parseQuery(query);
-            String type = params.get("type");
-            String date = params.get("date");
-            int page = parseIntParam(params.get("page"), 1);
-            int pageSize = parseIntParam(params.get("pageSize"), 12);
-            // Clamp pageSize. Native fragment & web events.html paginate
-            // at 12-30 rows per visible page, but the native scanner's
-            // bulk fetch (RecordingsApiClient.fetchAllRecordings) wants
-            // 200 to keep the round-trip count low for full-library
-            // exports + segment counters. With the H2 index every
-            // request is an indexed seek + bounded result-set walk —
-            // 200 rows ≈ same wall-clock as 50.
-            pageSize = Math.max(1, Math.min(pageSize, 200));
-            // v3 filters (item 6): comma-separated lists of class groups, severities,
-            // and proximity bands. Empty / missing = no filter.
-            String classes = params.get("class");        // e.g. "person,vehicle"
-            String severities = params.get("severity");  // e.g. "ALERT,CRITICAL"
-            String proximities = params.get("proximity"); // e.g. "VERY_CLOSE,CLOSE"
-            // Place filter (item 7): single short label, case-insensitive.
-            // Server-side so pagination + totalCount stay honest under the
-            // filter — client-side filtering would let "page 2 of 5" hide
-            // matching clips on later pages.
-            String place = params.get("place");
-            // Free-text place substring search — matches across short,
-            // medium, and displayName labels. Distinct from `place` (exact
-            // chip match): "Bay" hits "Marina Bay"+"Bay City", `Cheras`
-            // chip is exact.
-            String placeContains = params.get("placeContains");
-            // Country narrowing — ISO 3166-1 alpha-2 lowercased.
-            String country = params.get("country");
-            // Storage-volume narrowing — comma-separated INTERNAL/SD_CARD/USB.
-            // Missing = all volumes (the index already spans every location).
-            String storage = params.get("storage");
-            // Parking Intelligence (v5 index columns): exact session id, CSV of
-            // quadrant names, minimum non-static actor confidence (0..1).
-            String parkingSessionId = params.get("parkingSessionId");
-            String camera = params.get("camera");
-            String minConfidence = params.get("minConfidence");
-            listRecordings(out, type, date, page, pageSize,
-                    classes, severities, proximities, place,
-                    placeContains, country, storage,
-                    parkingSessionId, camera, minConfidence);
+            Map<String, String> params = queryParams(path);
+            listRecordings(out, params, parseIntParam(params.get("page"), 1), pageSize(params));
+            return true;
+        }
+
+        // Playback navigation is anchored to a stable row id, never a moving
+        // LIMIT/OFFSET page boundary. Insertions at the front cannot cause
+        // Previous/Next to skip or replay a clip across a page transition.
+        if ((path.equals("/api/recordings/adjacent")
+                || path.startsWith("/api/recordings/adjacent?")) && method.equals("GET")) {
+            Map<String, String> params = queryParams(path);
+            String fromId = params.get("fromId");
+            String step = params.get("step");
+            boolean resume = "1".equals(params.get("resume"));
+            if ((resume ? fromId != null : !validRecordingId(fromId))
+                    || !("-1".equals(step) || "1".equals(step))) {
+                HttpResponse.sendError(out, 400,
+                        Messages.get("errors.invalid_request_with_detail", "fromId / step"));
+                return true;
+            }
+            if (sendIndexUnavailable(out, "recordings")) return true;
+            RecordingsIndex idx = RecordingsIndex.getInstance();
+            // During the cold-boot window the HTTP listener may be live
+            // before H2 has even opened; that is not a genuine end-of-list.
+            // Same warmup gate as the list, with an additional cold-boot availability check.
+            if (!idx.isAvailable() || isWarming(idx.warmupState())) {
+                JSONObject warming = new JSONObject();
+                warming.put("success", false);
+                warming.put("warming", true);
+                HttpResponse.sendJson(out, warming.toString());
+                return true;
+            }
+            RecordingsIndex.Filter filter = buildFilter(params, true);
+            String group = applyGroup(params, filter, idx.eventGroupsAvailable());
+            Set<String> skippedPrefixes = new HashSet<>();
+            for (String prefix : new String[] {"dvr_p", "dvr_", "event_", "cam_"}) {
+                if ("1".equals(params.get("skip_" + prefix))) skippedPrefixes.add(prefix);
+            }
+            int seek = Integer.parseInt(step);
+            boolean unwatchedOnly = "1".equals(params.get("unwatchedOnly"));
+            RecordingsIndex.AdjacentResult found = idx.queryPlaylistRecording(filter, fromId,
+                    seek, resume, unwatchedOnly, skippedPrefixes);
+            if ("event".equals(group) && found.status == RecordingsIndex.AdjacentResult.Status.FOUND
+                    && !eventsAttached(java.util.Collections.singletonList(found.recording))) {
+                // Same rule as the list: a grouped reply always carries partners.
+                filter.groupEvents = false;
+                group = "video";
+                found = idx.queryPlaylistRecording(filter, fromId, seek, resume, unwatchedOnly,
+                        skippedPrefixes);
+            }
+            JSONObject response = new JSONObject();
+            response.put("success", found.status == RecordingsIndex.AdjacentResult.Status.FOUND
+                    || found.status == RecordingsIndex.AdjacentResult.Status.END);
+            response.put("status", found.status.name().toLowerCase(java.util.Locale.US));
+            response.put("recording", found.recording == null ? JSONObject.NULL : found.recording);
+            if (found.status == RecordingsIndex.AdjacentResult.Status.MISSING_ANCHOR) {
+                HttpResponse.sendJson(out, 404, response.toString());
+            } else if (found.status == RecordingsIndex.AdjacentResult.Status.ERROR) {
+                response.put("indexUnavailable", !idx.isAvailable());
+                HttpResponse.sendJson(out, 503, response.toString());
+            } else {
+                if (found.recording != null && params.containsKey("pageSize")) {
+                    int size = pageSize(params);
+                    int position = idx.positionOfRecording(filter, found.recording);
+                    // Failure to determine the page is not a successful seek.
+                    if (position < 0) {
+                        response.put("success", false);
+                        response.put("status", "error");
+                        HttpResponse.sendJson(out, 503, response.toString());
+                        return true;
+                    }
+                    response.put("page", position / size + 1);
+                }
+                if (group != null) response.put("group", group);   // not on 404/503 replies
+                HttpResponse.sendJson(out, response.toString());
+            }
             return true;
         }
 
@@ -176,18 +222,7 @@ public class RecordingsApiHandler {
         // place across every type.
         if ((path.equals("/api/recordings/places") || path.startsWith("/api/recordings/places?"))
                 && method.equals("GET")) {
-            String query = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
-            Map<String, String> params = parseQuery(query);
-            String type = params.get("type");
-            String date = params.get("date");
-            String classes = params.get("class");
-            String severities = params.get("severity");
-            String proximities = params.get("proximity");
-            String placeContains = params.get("placeContains");
-            String country = params.get("country");
-            String storage = params.get("storage");
-            listPlaces(out, type, date, classes, severities, proximities,
-                    placeContains, country, storage);
+            listPlaces(out, queryParams(path));
             return true;
         }
 
@@ -212,7 +247,7 @@ public class RecordingsApiHandler {
 
         if (path.startsWith("/video/id/")) {
             String recordingId = stripQuery(path.substring("/video/id/".length()));
-            streamVideoById(out, recordingId, null, null);
+            streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);
             return true;
         }
 
@@ -248,7 +283,7 @@ public class RecordingsApiHandler {
         // Stream video file
         if (path.startsWith("/video/")) {
             String filename = mediaFilename(path, "/video/");
-            streamVideo(out, filename, mediaRequestedPath(path), null, null);
+            streamVideo(out, filename, mediaRequestedPath(path), rangeHeader, ifNoneMatchHeader);
             return true;
         }
         
@@ -288,7 +323,7 @@ public class RecordingsApiHandler {
     private static void markRecordingWatched(OutputStream out, String recordingId,
                                               String body) throws Exception {
         if (!validRecordingId(recordingId)) {
-            HttpResponse.sendError(out, 400, "Invalid recording identity");
+            HttpResponse.sendError(out, 400, Messages.get("errors.recordings_invalid_filename"));
             return;
         }
         JSONObject request;
@@ -298,22 +333,22 @@ public class RecordingsApiHandler {
                 throw new IllegalArgumentException("Missing recording fingerprint");
             }
         } catch (Exception invalid) {
-            HttpResponse.sendError(out, 400, "Invalid recording fingerprint");
+            HttpResponse.sendError(out, 400, Messages.get("errors.recordings_body_required"));
             return;
         }
         long size = request.optLong("sizeBytes", -1);
         long mtime = request.optLong("mp4Mtime", -1);
         if (size < 0 || mtime < 0) {
-            HttpResponse.sendError(out, 400, "Invalid recording fingerprint");
+            HttpResponse.sendError(out, 400, Messages.get("errors.recordings_body_required"));
             return;
         }
         RecordingsIndex index = RecordingsIndex.getInstance();
         if (!index.isAvailable()) {
-            HttpResponse.sendError(out, 503, "Recordings index unavailable");
+            HttpResponse.sendError(out, 503, Messages.get("errors.recordings_index_unavailable"));
             return;
         }
         if (!index.markWatched(recordingId, size, mtime)) {
-            HttpResponse.sendError(out, 404, "Recording was removed or replaced");
+            HttpResponse.sendError(out, 404, Messages.get("errors.recordings_not_found"));
             return;
         }
         HttpResponse.sendJson(out, "{\"success\":true}");
@@ -329,9 +364,21 @@ public class RecordingsApiHandler {
     }
 
     private static String mediaFilename(String requestPath, String prefix) {
-        String remainder = requestPath.substring(prefix.length());
-        int queryStart = remainder.indexOf('?');
-        return queryStart >= 0 ? remainder.substring(0, queryStart) : remainder;
+        return stripQuery(requestPath.substring(prefix.length()));
+    }
+
+    private static Map<String, String> queryParams(String path) {
+        int queryStart = path.indexOf('?');
+        return parseQuery(queryStart < 0 ? "" : path.substring(queryStart + 1));
+    }
+
+    // Native bulk fetches use up to 200 rows; list and playlist positions share this limit.
+    static int pageSize(Map<String, String> params) {
+        return Math.max(1, Math.min(parseIntParam(params.get("pageSize"), 12), 200));
+    }
+
+    private static boolean isWarming(RecordingsIndex.WarmupSnapshot snap) {
+        return !snap.complete && snap.total > 0;
     }
 
     private static String mediaRequestedPath(String requestPath) {
@@ -340,31 +387,6 @@ public class RecordingsApiHandler {
         return parseQuery(requestPath.substring(queryStart + 1)).get("path");
     }
     
-    /**
-     * Handle with Range header support for video seeking and conditional GET
-     * (If-None-Match) for ETag-based 304 responses on cached recordings.
-     */
-    public static boolean handleWithRange(String method, String path, String body,
-                                          String rangeHeader, String ifNoneMatchHeader,
-                                          OutputStream out) throws Exception {
-        if (path.startsWith("/video/id/")) {
-            String recordingId = stripQuery(path.substring("/video/id/".length()));
-            streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);
-            return true;
-        }
-        if (path.startsWith("/video/")) {
-            String filename = mediaFilename(path, "/video/");
-            streamVideo(
-                    out,
-                    filename,
-                    mediaRequestedPath(path),
-                    rangeHeader,
-                    ifNoneMatchHeader);
-            return true;
-        }
-        return handle(method, path, body, out);
-    }
-
     private static String stripQuery(String value) {
         int query = value.indexOf('?');
         return query >= 0 ? value.substring(0, query) : value;
@@ -374,10 +396,12 @@ public class RecordingsApiHandler {
         return recordingId != null && recordingId.matches("[0-9a-f]{32}");
     }
     
-    // Background thumbnail generator
-    private static final java.util.concurrent.ExecutorService thumbExecutor = 
-        java.util.concurrent.Executors.newSingleThreadExecutor();
-    private static final Set<String> pendingThumbs = java.util.Collections.synchronizedSet(new HashSet<>());
+    // One decoder, with a bounded total of running and queued cache misses.
+    private static final int MAX_PENDING_THUMBNAILS = 17;
+    private static final ThumbnailWorkQueue thumbQueue = new ThumbnailWorkQueue(MAX_PENDING_THUMBNAILS,
+            new java.util.concurrent.ThreadPoolExecutor(0, 1, 30L,
+                    java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(MAX_PENDING_THUMBNAILS)));
     
     /**
      * Serve a cached thumbnail for a video file.
@@ -401,7 +425,7 @@ public class RecordingsApiHandler {
             File jpegFile = requestedPath == null
                     ? findSiblingJpeg(filename)
                     : findRequestedMediaFile(filename, requestedPath, false);
-            if (jpegFile != null && jpegFile.exists() && jpegFile.length() > 0) {
+            if (jpegFile != null && RemovableStorageFs.exists(jpegFile) && RemovableStorageFs.length(jpegFile) > 0) {
                 HttpResponse.sendImage(out, jpegFile, "image/jpeg");
                 return;
             }
@@ -411,8 +435,8 @@ public class RecordingsApiHandler {
 
         // Check cache first
         File cacheDir = new File(getThumbnailCacheDir());
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs();
+        if (!RemovableStorageFs.exists(cacheDir)) {
+            RemovableStorageFs.mkdirs(cacheDir);
         }
 
         String thumbName = filename.replace(".mp4", ".jpg");
@@ -445,45 +469,22 @@ public class RecordingsApiHandler {
         // than a generic frame at +1s. Backwards-compat: legacy clips without
         // a hero file fall through to the cache + MediaMetadataRetriever path.
         File exactHero = new File(videoFile.getParentFile(), thumbName);
-        File heroSibling = exactHero.exists() && exactHero.canRead() && exactHero.length() > 0
+        File heroSibling = RemovableStorageFs.exists(exactHero) && RemovableStorageFs.canRead(exactHero) && RemovableStorageFs.length(exactHero) > 0
                 ? exactHero
                 : (requestedPath == null ? findSiblingJpeg(thumbName) : null);
-        if (heroSibling != null && heroSibling.exists() && heroSibling.length() > 0) {
+        if (heroSibling != null && RemovableStorageFs.exists(heroSibling) && RemovableStorageFs.length(heroSibling) > 0) {
             HttpResponse.sendImage(out, heroSibling, "image/jpeg", thumbCacheControl);
             return;
         }
 
         // If cached thumbnail exists and is valid, serve it immediately
-        if (thumbFile.exists() && thumbFile.length() > 0) {
+        if (RemovableStorageFs.exists(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) {
             HttpResponse.sendImage(out, thumbFile, "image/jpeg", thumbCacheControl);
             return;
         }
 
-        // Queue background generation if not already pending. add() returns
-        // false when the element was already present, so a single atomic
-        // call avoids the check-then-act race where two concurrent requests
-        // both pass `contains()` and submit overlapping FileOutputStreams to
-        // the same thumb file.
-        if (pendingThumbs.add(cacheKey)) {
-            final File vf = videoFile;
-            final File tf = thumbFile;
-            final String pendingKey = cacheKey;
-            thumbExecutor.submit(() -> {
-                try {
-                    byte[] data = generateThumbnail(vf);
-                    if (data != null) {
-                        try (FileOutputStream fos = new FileOutputStream(tf)) {
-                            fos.write(data);
-                        }
-                    }
-                } catch (Exception e) {
-                    CameraDaemon.log("Background thumb gen failed: " + e.getMessage());
-                } finally {
-                    pendingThumbs.remove(pendingKey);
-                }
-            });
-        }
-        
+        queueThumbnail(cacheKey, videoFile, thumbFile);
+
         // Return 202 Accepted with retry hint - client should retry
         sendThumbnailGenerating(out);
     }
@@ -506,7 +507,7 @@ public class RecordingsApiHandler {
                 Messages.get("errors.recordings_thumbnail_not_found_with_filename", recordingId));
             return;
         }
-        if (!videoFile.isFile() || !videoFile.canRead()) {
+        if (!RemovableStorageFs.isFile(videoFile) || !RemovableStorageFs.canRead(videoFile)) {
             HttpResponse.sendError(out, 410, Messages.get("errors.recordings_file_no_longer_accessible"));
             return;
         }
@@ -521,29 +522,104 @@ public class RecordingsApiHandler {
             }
         }
         File cacheDir = new File(getThumbnailCacheDir());
-        if (!cacheDir.exists()) cacheDir.mkdirs();
+        if (!RemovableStorageFs.exists(cacheDir)) RemovableStorageFs.mkdirs(cacheDir);
         File thumbFile = new File(cacheDir, recordingId + ".jpg");
-        if (thumbFile.isFile() && thumbFile.length() > 0) {
+        if (RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) {
             HttpResponse.sendImage(out, thumbFile, "image/jpeg");
             return;
         }
-        if (pendingThumbs.add(recordingId)) {
-            thumbExecutor.submit(() -> {
-                try {
-                    byte[] data = generateThumbnail(videoFile);
-                    if (data != null) {
-                        try (FileOutputStream output = new FileOutputStream(thumbFile)) {
-                            output.write(data);
-                        }
-                    }
-                } catch (Exception failure) {
-                    CameraDaemon.log("ID thumbnail generation failed: " + failure.getMessage());
-                } finally {
-                    pendingThumbs.remove(recordingId);
-                }
-            });
-        }
+        queueThumbnail(recordingId, videoFile, thumbFile);
         sendThumbnailGenerating(out);
+    }
+
+    // ── lv2-sentry: the same stills for core itself (the OverDrive Launcher's Sentry card) ──────────────────────────
+    // No route: core hands them to the launcher over its rails, as read-only descriptors.
+
+    /** The Recordings page's thumbnail cache, where it keeps the frames it makes. */
+    public static File thumbnailCacheDir() {
+        return new File(getThumbnailCacheDir());
+    }
+
+    /**
+     * The hero JPEG of recording {@code recordingId}, as {@code /thumb/id} serves it: the frame its detection fired on,
+     * beside the clip. Null when it has none, or when the id is not an available indexed recording under the managed
+     * roots. One index lookup: never on a UI or encoder thread.
+     */
+    public static File heroStillById(String recordingId) {
+        RecordingsIndex.RecordingRef ref = managedRecording(recordingId);
+        if (ref == null || ref.heroThumbnail == null || ref.heroThumbnail.isEmpty()) return null;
+        return findRequestedMediaFile(ref.heroThumbnail,
+                new File(ref.file().getParentFile(), ref.heroThumbnail).getAbsolutePath(), false);
+    }
+
+    /**
+     * The frame of recording {@code recordingId} that the Recordings page caches ({@code thumbs/<id>.jpg}). With
+     * {@code make}, a missing one is made now by the page's own generator, on its one decoder queue at background
+     * priority, waiting at most {@code waitMs}. That decodes video: only a low-priority thread may ask, and never while
+     * a recording is being written. Null when there is none (yet).
+     */
+    public static File frameStillById(String recordingId, boolean make, long waitMs) {
+        if (!validRecordingId(recordingId)) return null;
+        File thumbFile = new File(getThumbnailCacheDir(), recordingId + ".jpg");
+        if (RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) return thumbFile;
+        if (!make) return null;
+        RecordingsIndex.RecordingRef ref = managedRecording(recordingId);
+        if (ref == null) return null;
+        File videoFile = ref.file();
+        if (!RemovableStorageFs.isFile(videoFile) || !RemovableStorageFs.canRead(videoFile)) return null;
+        File cacheDir = thumbFile.getParentFile();
+        if (!RemovableStorageFs.exists(cacheDir)) RemovableStorageFs.mkdirs(cacheDir);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        // The /thumb/id key: a frame the page is making already is not made twice.
+        boolean queued = thumbQueue.submit(recordingId, () -> {
+            try {
+                com.overdrive.app.daemon.DaemonThreads.during(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING, () -> {
+                    writeThumbnail(videoFile, thumbFile);
+                    return null;
+                });
+            } finally {
+                done.countDown();
+            }
+        });
+        if (!queued) return null;
+        try {
+            done.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0 ? thumbFile : null;
+    }
+
+    /** The index row of {@code recordingId} when it is available and under the managed roots. */
+    private static RecordingsIndex.RecordingRef managedRecording(String recordingId) {
+        if (!validRecordingId(recordingId)) return null;
+        RecordingsIndex index = RecordingsIndex.getInstance();
+        if (!index.isAvailable()) return null;
+        RecordingsIndex.RecordingRef ref = index.resolveById(recordingId);
+        return ref != null && indexPathAllowed(ref.file()) ? ref : null;
+    }
+
+    private static void queueThumbnail(String key, File videoFile, File thumbFile) {
+        // A saturated queue leaves the key unreserved: the next 202 retry can try again.
+        thumbQueue.submit(key, () -> writeThumbnail(videoFile, thumbFile));
+    }
+
+    /** The decoder queue's job: makes {@code thumbFile} from {@code videoFile}, unless an earlier job did. */
+    private static void writeThumbnail(File videoFile, File thumbFile) {
+        try {
+            // A previous request may have populated the cache before this job ran.
+            if (RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) {
+                return;
+            }
+            byte[] data = generateThumbnail(videoFile);
+            if (data != null) {
+                try (FileOutputStream output = RemovableStorageFs.openOutput(thumbFile)) {
+                    output.write(data);
+                }
+            }
+        } catch (Exception failure) {
+            CameraDaemon.log("Thumbnail generation failed: " + failure.getMessage());
+        }
     }
 
     /** True when the thumbnail source is a recording still being written. */
@@ -569,31 +645,28 @@ public class RecordingsApiHandler {
     
     /**
      * Generate a thumbnail from a video file using MediaMetadataRetriever.
-     * Extracts frame at 1 second mark, scales to 160x90 for efficiency.
+     * Extracts a thumbnail-sized frame at 1 second, falling back to the first frame.
      */
     private static byte[] generateThumbnail(File videoFile) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-        Bitmap frame = null;
         Bitmap scaled = null;
-        // setDataSource(String) calls ActivityThread.currentApplication().getPackageManager()
-        // for MIME lookup. The daemon has no registered Application, so that NPEs on DiLink5.
-        // The FileDescriptor overload skips the package-manager probe entirely.
-        try (FileInputStream fis = new FileInputStream(videoFile)) {
-            retriever.setDataSource(fis.getFD());
+        // The daemon has no Application: the String overload NPEs, and on Android 12+ so does the
+        // FileDescriptor one, so those cases go through a MediaDataSource.
+        try (FileInputStream fis = RemovableStorageFs.openInput(videoFile)) {
+            if (RemovableStorageFs.needsMediaDataSource(videoFile)) RemovableStorageFs.setDataSource(retriever, videoFile);
+            else retriever.setDataSource(fis.getFD());
 
-            // Get frame at 1 second (1000000 microseconds)
-            frame = retriever.getFrameAtTime(1000000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (frame == null) {
-                // Try frame at 0 if 1 second fails
-                frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            scaled = VideoStillFrame.extract(retriever, 1000000,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180);
+            if (scaled == null) {
+                scaled = VideoStillFrame.extract(retriever, 0,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180);
             }
-
-            if (frame == null) {
-                return null;
+            // Raw (player-dewarped) clips get the same lens correction as playback.
+            if (scaled != null) {
+                scaled = com.overdrive.app.surveillance.LensTag.dewarpFrameForClip(scaled, videoFile);
             }
-
-            // Scale down to thumbnail size (320x180 for 16:9 aspect).
-            scaled = Bitmap.createScaledBitmap(frame, 320, 180, true);
+            if (scaled == null) return null;
 
             // A failed compression must not be cached as a successful thumbnail.
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -606,19 +679,15 @@ public class RecordingsApiHandler {
             CameraDaemon.log("Thumbnail generation failed: " + e.getMessage());
             return null;
         } finally {
-            // Release both bitmaps even when scaling or compression throws.
-            // createScaledBitmap may return the source unchanged, so recycle it once.
-            if (scaled != null && scaled != frame && !scaled.isRecycled()) {
+            if (scaled != null && !scaled.isRecycled()) {
                 scaled.recycle();
-            }
-            if (frame != null && !frame.isRecycled()) {
-                frame.recycle();
             }
             try {
                 retriever.release();
             } catch (Exception e) {}
         }
     }
+
     /**
      * Reports whether a given filename is currently being written by the
      * encoder as {@code <filename>.tmp}. Used by the events page to display
@@ -648,7 +717,7 @@ public class RecordingsApiHandler {
             json.put("filename", filename);
             json.put("inflight", tmp != null);
             if (tmp != null) {
-                json.put("sizeBytes", tmp.length());
+                json.put("sizeBytes", RemovableStorageFs.length(tmp));
             }
         } catch (Exception ignored) {}
         HttpResponse.sendJson(out, json.toString());
@@ -659,19 +728,28 @@ public class RecordingsApiHandler {
      * Returns null when no in-flight write is happening.
      */
     private static File findInflightTmp(String filename) {
-        StorageManager sm = StorageManager.getInstance();
-        String tmpName = filename + ".tmp";
-        for (File dir : sm.getAllRecordingsDirs()) {
-            File f = new File(dir, tmpName);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-        for (File dir : sm.getAllSurveillanceDirs()) {
-            File f = new File(dir, tmpName);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-        for (File dir : sm.getAllProximityDirs()) {
-            File f = new File(dir, tmpName);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
+        return findMediaByName(StorageManager.getInstance(), filename + ".tmp");
+    }
+
+    /** Search the active-first directory lists in the legacy media priority order. */
+    private static File findMediaByName(StorageManager sm, String filename) {
+        File file = findInDirectories(sm.getAllRecordingsDirs(), filename, true);
+        if (file != null) return file;
+        file = findInDirectories(sm.getAllSurveillanceDirs(), filename, true);
+        if (file != null) return file;
+        return findInDirectories(sm.getAllProximityDirs(), filename, true);
+    }
+
+    /** Media needs readable, nonempty content; legacy JSON lookup checks existence only. */
+    static File findInDirectories(List<File> directories, String filename,
+                                  boolean requireReadableContent) {
+        // Callers must pass an already-validated base name; this helper does not validate it.
+        for (File dir : directories) {
+            File file = new File(dir, filename);
+            if (!RemovableStorageFs.exists(file)) continue;
+            if (requireReadableContent && (!RemovableStorageFs.canRead(file)
+                    || RemovableStorageFs.length(file) <= 0)) continue;
+            return file;
         }
         return null;
     }
@@ -681,7 +759,7 @@ public class RecordingsApiHandler {
      * Uses StorageManager to get all possible directories without hardcoding paths.
      */
     private static File findVideoFile(String filename) {
-        return findVideoFile(filename, false);
+        return findVideoFile(filename, null, false);
     }
 
     /**
@@ -692,10 +770,6 @@ public class RecordingsApiHandler {
      *        a .tmp lacks the moov atom and the {@code <video>} element will
      *        fail to load it. Streaming MUST use the default false.
      */
-    private static File findVideoFile(String filename, boolean allowInFlightTmp) {
-        return findVideoFile(filename, null, allowInFlightTmp);
-    }
-
     private static File findVideoFile(
             String filename,
             String requestedPath,
@@ -705,23 +779,8 @@ public class RecordingsApiHandler {
         }
         StorageManager sm = StorageManager.getInstance();
 
-        // Search all recordings directories (active + alternate)
-        for (File dir : sm.getAllRecordingsDirs()) {
-            File f = new File(dir, filename);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-
-        // Search all surveillance directories (active + alternate)
-        for (File dir : sm.getAllSurveillanceDirs()) {
-            File f = new File(dir, filename);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-
-        // Search all proximity directories (active + alternate)
-        for (File dir : sm.getAllProximityDirs()) {
-            File f = new File(dir, filename);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
+        File file = findMediaByName(sm, filename);
+        if (file != null) return file;
 
         // In-flight fallback (thumbnails only): a notification fires the moment
         // startRecording() returns, but the file on disk is still
@@ -731,19 +790,7 @@ public class RecordingsApiHandler {
         // shows no hero image. We DON'T enable this for video streaming
         // because a .tmp lacks the moov atom.
         if (allowInFlightTmp) {
-            String tmpName = filename + ".tmp";
-            for (File dir : sm.getAllRecordingsDirs()) {
-                File f = new File(dir, tmpName);
-                if (f.exists() && f.canRead() && f.length() > 0) return f;
-            }
-            for (File dir : sm.getAllSurveillanceDirs()) {
-                File f = new File(dir, tmpName);
-                if (f.exists() && f.canRead() && f.length() > 0) return f;
-            }
-            for (File dir : sm.getAllProximityDirs()) {
-                File f = new File(dir, tmpName);
-                if (f.exists() && f.canRead() && f.length() > 0) return f;
-            }
+            return findMediaByName(sm, filename + ".tmp");
         }
 
         return null;
@@ -762,13 +809,13 @@ public class RecordingsApiHandler {
             if (!requested.getName().equals(filename) || !isAllowedRecordingPath(requested)) {
                 return null;
             }
-            if (requested.exists() && requested.canRead() && requested.length() > 0) {
+            if (RemovableStorageFs.exists(requested) && RemovableStorageFs.canRead(requested) && RemovableStorageFs.length(requested) > 0) {
                 return requested;
             }
             if (allowInFlightTmp) {
                 File inFlight = new File(requestedPath + ".tmp").getCanonicalFile();
                 if (isAllowedRecordingPath(inFlight)
-                        && inFlight.exists() && inFlight.canRead() && inFlight.length() > 0) {
+                        && RemovableStorageFs.exists(inFlight) && RemovableStorageFs.canRead(inFlight) && RemovableStorageFs.length(inFlight) > 0) {
                     return inFlight;
                 }
             }
@@ -833,42 +880,27 @@ public class RecordingsApiHandler {
     private static File findSiblingJpeg(String jpegName) {
         if (jpegName == null || jpegName.isEmpty()) return null;
         if (jpegName.contains("..") || jpegName.contains("/")) return null;
-        StorageManager sm = StorageManager.getInstance();
-        for (File dir : sm.getAllRecordingsDirs()) {
-            File f = new File(dir, jpegName);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-        for (File dir : sm.getAllSurveillanceDirs()) {
-            File f = new File(dir, jpegName);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-        for (File dir : sm.getAllProximityDirs()) {
-            File f = new File(dir, jpegName);
-            if (f.exists() && f.canRead() && f.length() > 0) return f;
-        }
-        return null;
+        return findMediaByName(StorageManager.getInstance(), jpegName);
     }
 
     private static Set<String> splitCsvLower(String csv) {
-        if (csv == null || csv.isEmpty()) return java.util.Collections.emptySet();
-        Set<String> out = new HashSet<>();
-        for (String s : csv.split(",")) {
-            String t = s.trim().toLowerCase(Locale.US);
-            if (!t.isEmpty()) out.add(t);
-        }
-        return out;
+        return splitCsv(csv, false);
     }
 
     private static Set<String> splitCsvUpper(String csv) {
+        return splitCsv(csv, true);
+    }
+
+    private static Set<String> splitCsv(String csv, boolean uppercase) {
         if (csv == null || csv.isEmpty()) return java.util.Collections.emptySet();
         Set<String> out = new HashSet<>();
         for (String s : csv.split(",")) {
-            String t = s.trim().toUpperCase(Locale.US);
+            String t = s.trim();
+            t = uppercase ? t.toUpperCase(Locale.US) : t.toLowerCase(Locale.US);
             if (!t.isEmpty()) out.add(t);
         }
         return out;
     }
-
 
     private static Map<String, String> parseQuery(String query) {
         Map<String, String> params = new HashMap<>();
@@ -906,53 +938,9 @@ public class RecordingsApiHandler {
         return params;
     }
     
-    /**
-     * List all recordings with optional filters and pagination.
-     */
-    private static void listRecordings(OutputStream out, String typeFilter, String dateFilter,
+    /** List recordings through the index, with warmup progress and pagination. */
+    private static void listRecordings(OutputStream out, Map<String, String> params,
                                        int page, int pageSize) throws Exception {
-        listRecordings(out, typeFilter, dateFilter, page, pageSize,
-                null, null, null, null, null, null, null);
-    }
-
-    /**
-     * SOTA: every list query is an indexed SQL seek + LIMIT/OFFSET against
-     * the H2 recordings index. Replaces the prior O(N) directory walk +
-     * O(N) JSON-sidecar parse + in-memory inverted index. With ~1000 clips
-     * the per-request cost dropped from ~2 minutes to single-digit
-     * milliseconds.
-     *
-     * <p>Warmup gating: while the index is populating after a fresh boot,
-     * we surface {@code {warming: true, progress: {done, total}}} so the
-     * UI can render a one-time "Building library index" skeleton instead
-     * of a partial list. After warmup completes (one-shot per device
-     * lifetime) all subsequent requests serve from the index.
-     */
-    private static void listRecordings(OutputStream out, String typeFilter, String dateFilter,
-                                       int page, int pageSize,
-                                       String classFilter, String severityFilter,
-                                       String proximityFilter,
-                                       String placeFilter,
-                                       String placeContainsFilter,
-                                       String countryFilter,
-                                       String storageFilter) throws Exception {
-        listRecordings(out, typeFilter, dateFilter, page, pageSize, classFilter, severityFilter,
-                proximityFilter, placeFilter, placeContainsFilter, countryFilter, storageFilter,
-                null, null, null);
-    }
-
-    /** Full variant including the Parking Intelligence narrowing params. */
-    private static void listRecordings(OutputStream out, String typeFilter, String dateFilter,
-                                       int page, int pageSize,
-                                       String classFilter, String severityFilter,
-                                       String proximityFilter,
-                                       String placeFilter,
-                                       String placeContainsFilter,
-                                       String countryFilter,
-                                       String storageFilter,
-                                       String parkingSessionIdFilter,
-                                       String cameraFilter,
-                                       String minConfidenceFilter) throws Exception {
         RecordingsIndex idx = RecordingsIndex.getInstance();
 
         // Index down (H2 closed the store and it could not be re-opened).
@@ -963,7 +951,7 @@ public class RecordingsApiHandler {
         if (sendIndexUnavailable(out, "recordings", page, pageSize)) return;
 
         RecordingsIndex.WarmupSnapshot snap = idx.warmupState();
-        if (!snap.complete && snap.total > 0) {
+        if (isWarming(snap)) {
             // Warmup in flight — return progress so the UI shows the
             // skeleton. Empty recordings array preserves the response
             // shape; clients treat it as "no data yet, retry."
@@ -983,10 +971,8 @@ public class RecordingsApiHandler {
             return;
         }
 
-        RecordingsIndex.Filter f = buildFilter(typeFilter, dateFilter,
-                classFilter, severityFilter, proximityFilter, placeFilter,
-                placeContainsFilter, countryFilter, storageFilter);
-        applyParkingExtras(f, parkingSessionIdFilter, cameraFilter, minConfidenceFilter);
+        RecordingsIndex.Filter f = buildFilter(params, true);
+        String group = applyGroup(params, f, idx.eventGroupsAvailable());
 
         int totalCount = idx.queryCount(f);
         int totalPages = (int) Math.ceil((double) totalCount / pageSize);
@@ -995,41 +981,20 @@ public class RecordingsApiHandler {
 
         int offset = (page - 1) * pageSize;
         List<JSONObject> rows = idx.queryRecordings(f, pageSize, offset);
+        if ("event".equals(group) && !eventsAttached(rows)) {
+            // Partners could not be attached (logged by the index): serve Videos so hidden clips
+            // never vanish. The Videos count is never lower, so the page stays in range.
+            f.groupEvents = false;
+            group = "video";
+            totalCount = idx.queryCount(f);
+            totalPages = Math.max(1, (int) Math.ceil((double) totalCount / pageSize));
+            rows = idx.queryRecordings(f, pageSize, offset);
+        }
 
-        // Repair-on-read: if a request expected at least one row but the
-        // index is empty AND the filesystem actually has files, kick a
-        // background reconcile — covers the case where a FileObserver
-        // event was dropped on FUSE-mounted SD card. Cheap when in sync;
-        // bounded by the fact that reconcile() itself is O(distinct
-        // filenames) once.
-        // Only an UNFILTERED empty result implies index drift. hasAnyMp4OnDisk()
-        // can't see the filter, so a narrowed query that legitimately matches
-        // nothing (e.g. type=sentry on a device that has only dashcam clips) would
-        // otherwise kick a full stat-walk on every poll.
-        boolean unfiltered = isEmptyFilterValue(typeFilter) && isEmptyFilterValue(dateFilter)
-                && isEmptyFilterValue(classFilter) && isEmptyFilterValue(severityFilter)
-                && isEmptyFilterValue(proximityFilter) && isEmptyFilterValue(placeFilter)
-                && isEmptyFilterValue(placeContainsFilter) && isEmptyFilterValue(countryFilter)
-                && isEmptyFilterValue(storageFilter)
-                && isEmptyFilterValue(parkingSessionIdFilter) && isEmptyFilterValue(cameraFilter)
-                && isEmptyFilterValue(minConfidenceFilter);
+        // Only raw, unfiltered first-page requests may trigger repair-on-read.
+        // The non-empty drift check compares only scannable roots, not offline volumes.
+        boolean unfiltered = isUnfilteredRequest(params);
         boolean reconcileKicked = false;
-        // NOTE (audit: repair-on-read gate): the old condition was
-        // `rows.isEmpty() && totalCount == 0` — redundant (a zero-count query
-        // returns no rows) but also a trap: any future relaxation of ONE of
-        // the two conditions to catch non-empty drift would silently never
-        // fire because the other still gates on fully-empty. Collapsed to the
-        // single authoritative condition.
-        //
-        // Non-empty drift (index has 2 rows, disk has 76 files — dropped
-        // FileObserver events while the volume stayed mounted, so no mount
-        // notification ever fires) is handled by the SEPARATE cooldown-gated
-        // background check below: an authoritative-listing disk count against
-        // the index count restricted to the same scannable roots. That root
-        // restriction is what keeps the comparison safe with offline-volume
-        // rows retained in the index — an unplugged card's rows are under no
-        // scannable root, so they can't mismatch forever (see
-        // RecordingsIndex.countRowsUnderRoots).
         if (totalCount == 0 && page == 1
                 && unfiltered && hasAnyMp4OnDisk()) {
             reconcileKicked = kickBackgroundReconcile(idx);
@@ -1039,6 +1004,8 @@ public class RecordingsApiHandler {
 
         JSONObject response = new JSONObject();
         response.put("success", true);
+        // A reconciling reply has no rows to read in a mode, so clients keep their last one.
+        if (group != null && !reconcileKicked) response.put("group", group);
         response.put("recordings", new JSONArray(rows));
         response.put("totalCount", totalCount);
         response.put("totalPages", totalPages);
@@ -1057,7 +1024,18 @@ public class RecordingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
-    /** True when a raw query-string filter value narrows nothing. */
+    // Use raw values, not normalized filters: even an invalid nonblank filter
+    // must suppress repair-on-read. Pagination and playback flags are not filters.
+    static boolean isUnfilteredRequest(Map<String, String> params) {
+        for (String key : new String[] {"type", "date", "class", "severity", "proximity",
+                "place", "placeContains", "country", "storage", "parkingSessionId",
+                "camera", "minConfidence"}) {
+            if (!isEmptyFilterValue(params.get(key))) return false;
+        }
+        return true;
+    }
+
+    /** True when a raw query-string filter value is absent or blank. */
     private static boolean isEmptyFilterValue(String value) {
         return value == null || value.trim().isEmpty();
     }
@@ -1096,17 +1074,13 @@ public class RecordingsApiHandler {
         }
     }
 
-    /**
-     * Build a {@link RecordingsIndex.Filter} from the legacy comma-separated
-     * query strings. Mirrors the pre-existing splitCsv* helpers so the
-     * client API doesn't change.
-     */
-    private static RecordingsIndex.Filter buildFilter(String typeFilter, String dateFilter,
-                                                      String classFilter, String severityFilter,
-                                                      String proximityFilter, String placeFilter,
-                                                      String placeContainsFilter,
-                                                      String countryFilter,
-                                                      String storageFilter) {
+    /** List and playlist share all filters; place chips exclude exact place and parking extras. */
+    static RecordingsIndex.Filter buildFilter(Map<String, String> params, boolean includeExactPlaceAndParking) {
+        String typeFilter = params.get("type");
+        String dateFilter = params.get("date");
+        String placeFilter = includeExactPlaceAndParking ? params.get("place") : null;
+        String placeContainsFilter = params.get("placeContains");
+        String countryFilter = params.get("country");
         RecordingsIndex.Filter f = new RecordingsIndex.Filter();
         // Multi-type CSV is the native-fragment path (Dashcam segment
         // wants NORMAL + OEM_DASHCAM + PROXIMITY together). Single-type
@@ -1122,13 +1096,9 @@ public class RecordingsApiHandler {
             java.util.Set<String> canon = new java.util.HashSet<>();
             for (String t : f.types) {
                 switch (t) {
-                    case "normal": canon.add("normal"); break;
-                    case "sentry": canon.add("sentry"); break;
-                    case "proximity": canon.add("proximity"); break;
-                    case "replay": canon.add("replay"); break;
                     case "oemdashcam":
                     case "oem_dashcam": canon.add("oemDashcam"); break;
-                    default: canon.add(t); // unknown — pass through (logs as zero matches)
+                    default: canon.add(t); // Preserve all other tokens, including unknown types.
                 }
             }
             f.types = canon;
@@ -1136,9 +1106,9 @@ public class RecordingsApiHandler {
             f.type = (typeFilter != null && !typeFilter.isEmpty()) ? typeFilter : null;
         }
         f.date = (dateFilter != null && !dateFilter.isEmpty()) ? dateFilter : null;
-        f.classes = splitCsvLower(classFilter);
-        f.severities = splitCsvUpper(severityFilter);
-        f.proximities = splitCsvUpper(proximityFilter);
+        f.classes = splitCsvLower(params.get("class"));
+        f.severities = splitCsvUpper(params.get("severity"));
+        f.proximities = splitCsvUpper(params.get("proximity"));
         f.place = (placeFilter != null && !placeFilter.isEmpty())
                 ? placeFilter.toLowerCase(Locale.US) : null;
         f.placeContains = (placeContainsFilter != null && !placeContainsFilter.isEmpty())
@@ -1148,8 +1118,26 @@ public class RecordingsApiHandler {
         // Storage-volume filter: comma-separated INTERNAL / SD_CARD / USB,
         // upper-cased to match the stored column tokens. Empty/missing = all
         // volumes (the index already spans internal + SD + USB).
-        f.storages = splitCsvUpper(storageFilter);
+        f.storages = splitCsvUpper(params.get("storage"));
+        if (includeExactPlaceAndParking) {
+            applyParkingExtras(f, params.get("parkingSessionId"),
+                    params.get("camera"), params.get("minConfidence"));
+            f.groupEvents = "event".equals(params.get("group"));
+        }
         return f;
+    }
+
+    /** The group echo: null without a group parameter, else the mode the index will apply. */
+    static String applyGroup(Map<String, String> params, RecordingsIndex.Filter f,
+                             boolean available) {
+        if (!params.containsKey("group")) return null;
+        if (!available) f.groupEvents = false;
+        return f.groupEvents ? "event" : "video";
+    }
+
+    /** attachEvents is all or nothing, so the first row tells whether partners were attached. */
+    static boolean eventsAttached(List<JSONObject> rows) {
+        return rows.isEmpty() || rows.get(0).has("partners");
     }
 
     /**
@@ -1243,7 +1231,7 @@ public class RecordingsApiHandler {
             for (java.io.File dir : dirs) {
                 // Missing dir → offline volume (or never-created category
                 // dir): excluded from both sides of the comparison.
-                if (dir == null || !dir.exists() || !dir.isDirectory()) continue;
+                if (dir == null || !RemovableStorageFs.exists(dir) || !RemovableStorageFs.isDirectory(dir)) continue;
                 StorageManager.DirListing listing = sm.listMp4FilesChecked(dir);
                 if (!listing.complete) {
                     // Present but unlistable/partial — comparison would be
@@ -1256,7 +1244,8 @@ public class RecordingsApiHandler {
                 for (java.io.File f : listing.files) {
                     // Mirror reconcile's eligibility (isFile + size>0) so the
                     // two sides count the same volume-aware population.
-                    if (f.isFile() && f.length() > 0) {
+                    if (RemovableStorageFs.isFile(f) && RemovableStorageFs.length(f) > 0
+                            && !StorageManager.hasPublishedSurveillanceMarker(f)) {
                         diskIds.add(RecordingIdentity.fromFile(f).recordingId);
                     }
                 }
@@ -1287,19 +1276,9 @@ public class RecordingsApiHandler {
      * tiebreak, with bucketed display label = canonical mixed-case
      * picked from the most recent clip in each bucket.
      */
-    private static void listPlaces(OutputStream out, String typeFilter, String dateFilter,
-                                   String classFilter, String severityFilter,
-                                   String proximityFilter,
-                                   String placeContainsFilter,
-                                   String countryFilter,
-                                   String storageFilter) throws Exception {
-        // Indexed GROUP BY query — replaces the prior in-memory bucket
-        // walk over the full filtered set. Same response shape, ~10-100x
-        // faster on a 1000-clip library.
+    private static void listPlaces(OutputStream out, Map<String, String> params) throws Exception {
         if (sendIndexUnavailable(out, "places")) return;
-        RecordingsIndex.Filter f = buildFilter(typeFilter, dateFilter,
-                classFilter, severityFilter, proximityFilter,
-                /* placeFilter */ null, placeContainsFilter, countryFilter, storageFilter);
+        RecordingsIndex.Filter f = buildFilter(params, false);
         List<RecordingsIndex.PlaceBucket> buckets =
                 RecordingsIndex.getInstance().queryPlaces(f, PLACES_LIMIT);
 
@@ -1431,10 +1410,10 @@ public class RecordingsApiHandler {
 
         // Available space from the active recordings volume.
         File activeRecDir = storage.getRecordingsDir();
-        long availableSpace = activeRecDir != null && activeRecDir.exists()
-                ? activeRecDir.getFreeSpace() : 0;
-        long totalSpace = activeRecDir != null && activeRecDir.exists()
-                ? activeRecDir.getTotalSpace() : 0;
+        long availableSpace = activeRecDir != null && RemovableStorageFs.exists(activeRecDir)
+                ? RemovableStorageFs.getFreeSpace(activeRecDir) : 0;
+        long totalSpace = activeRecDir != null && RemovableStorageFs.exists(activeRecDir)
+                ? RemovableStorageFs.getTotalSpace(activeRecDir) : 0;
 
         JSONObject response = new JSONObject();
         response.put("success", true);
@@ -1442,23 +1421,23 @@ public class RecordingsApiHandler {
         // Legacy flat fields — preserved verbatim for client compat.
         response.put("normalCount", s.normalCount);
         response.put("normalSize", s.normalBytes);
-        response.put("normalSizeFormatted", formatSize(s.normalBytes));
+        response.put("normalSizeFormatted", RecordingSizeFormatter.format(s.normalBytes, Locale.US));
         response.put("sentryCount", s.sentryCount);
         response.put("sentrySize", s.sentryBytes);
-        response.put("sentrySizeFormatted", formatSize(s.sentryBytes));
+        response.put("sentrySizeFormatted", RecordingSizeFormatter.format(s.sentryBytes, Locale.US));
         response.put("proximityCount", s.proximityCount);
         response.put("proximitySize", s.proximityBytes);
-        response.put("proximitySizeFormatted", formatSize(s.proximityBytes));
+        response.put("proximitySizeFormatted", RecordingSizeFormatter.format(s.proximityBytes, Locale.US));
         response.put("replayCount", s.replayCount);
         response.put("replaySize", s.replayBytes);
-        response.put("replaySizeFormatted", formatSize(s.replayBytes));
+        response.put("replaySizeFormatted", RecordingSizeFormatter.format(s.replayBytes, Locale.US));
         response.put("totalCount", s.totalCount());
         response.put("totalSize", s.totalBytes());
-        response.put("totalSizeFormatted", formatSize(s.totalBytes()));
+        response.put("totalSizeFormatted", RecordingSizeFormatter.format(s.totalBytes(), Locale.US));
         response.put("availableSpace", availableSpace);
-        response.put("availableSpaceFormatted", formatSize(availableSpace));
+        response.put("availableSpaceFormatted", RecordingSizeFormatter.format(availableSpace, Locale.US));
         response.put("totalSpace", totalSpace);
-        response.put("totalSpaceFormatted", formatSize(totalSpace));
+        response.put("totalSpaceFormatted", RecordingSizeFormatter.format(totalSpace, Locale.US));
         response.put("normalTodayCount", s.normalToday);
         response.put("sentryTodayCount", s.sentryToday);
         response.put("proximityTodayCount", s.proximityToday);
@@ -1496,7 +1475,7 @@ public class RecordingsApiHandler {
 
         // Index health surface — clients can detect a still-warming index.
         RecordingsIndex.WarmupSnapshot snap = RecordingsIndex.getInstance().warmupState();
-        if (!snap.complete && snap.total > 0) {
+        if (isWarming(snap)) {
             JSONObject warm = new JSONObject();
             warm.put("warming", true);
             warm.put("done", snap.done);
@@ -1517,7 +1496,7 @@ public class RecordingsApiHandler {
         JSONObject o = new JSONObject();
         o.put("count", count);
         o.put("bytes", bytes);
-        o.put("bytesFormatted", formatSize(bytes));
+        o.put("bytesFormatted", RecordingSizeFormatter.format(bytes, Locale.US));
         o.put("todayCount", today);
         return o;
     }
@@ -1573,7 +1552,7 @@ public class RecordingsApiHandler {
             HttpResponse.sendError(out, 404, Messages.get("errors.recordings_not_found"));
             return;
         }
-        if (!file.isFile() || !file.canRead()) {
+        if (!RemovableStorageFs.isFile(file) || !RemovableStorageFs.canRead(file)) {
             HttpResponse.sendError(out, 410, Messages.get("errors.recordings_file_no_longer_accessible"));
             return;
         }
@@ -1592,7 +1571,7 @@ public class RecordingsApiHandler {
         }
 
         try {
-            long[] range = HttpResponse.parseSingleByteRange(rangeHeader, file.length());
+            long[] range = HttpResponse.parseSingleByteRange(rangeHeader, RemovableStorageFs.length(file));
             if (range != null) {
                 HttpResponse.sendVideoRange(out, file, range[0], range[1], etag);
             } else {
@@ -1601,7 +1580,7 @@ public class RecordingsApiHandler {
         } catch (IndexOutOfBoundsException e) {
             HttpResponse.sendRangeNotSatisfiable(
                     out,
-                    file.length(),
+                    RemovableStorageFs.length(file),
                     Messages.get("errors.recordings_range_not_satisfiable"));
         } catch (IllegalArgumentException e) {
             HttpResponse.sendError(out, 400, Messages.get("errors.recordings_invalid_range_header"));
@@ -1617,7 +1596,7 @@ public class RecordingsApiHandler {
      * changes at least one of these, invalidating the client's cache.
      */
     private static String buildVideoEtag(File file) {
-        return "\"" + file.length() + "-" + file.lastModified() + "\"";
+        return "\"" + RemovableStorageFs.length(file) + "-" + RemovableStorageFs.lastModified(file) + "\"";
     }
 
     /**
@@ -1657,18 +1636,7 @@ public class RecordingsApiHandler {
             return;
         }
         
-        boolean deleted = file.delete();
-        if (deleted) {
-            deleteSidecars(file, filename);
-        }
-
-        JSONObject response = new JSONObject();
-        response.put("success", deleted);
-        if (!deleted) {
-            response.put("error", Messages.get("errors.recordings_delete_failed"));
-        }
-
-        HttpResponse.sendJson(out, response.toString());
+        deleteResolvedRecording(out, file, filename);
     }
 
     private static void deleteRecordingById(OutputStream out, String recordingId) throws Exception {
@@ -1689,13 +1657,20 @@ public class RecordingsApiHandler {
         }
         // Regular-file check before the unlink (audit): a corrupt row whose
         // contained path is a DIRECTORY named *.mp4 must not be deletable.
-        if (file.exists() && !file.isFile()) {
+        if (RemovableStorageFs.exists(file) && !RemovableStorageFs.isFile(file)) {
             HttpResponse.sendJsonError(out, Messages.get("errors.recordings_not_found"));
             return;
         }
-        boolean deleted = file.delete();
+        deleteResolvedRecording(out, file, ref.filename);
+    }
+
+    /** Both single-delete routes reach this only after their own path checks. */
+    private static void deleteResolvedRecording(OutputStream out, File file, String filename)
+            throws Exception {
+        try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
+        boolean deleted = RemovableStorageFs.delete(file);
         if (deleted) {
-            deleteSidecars(file, ref.filename);
+            deleteSidecars(file, filename);
         }
         JSONObject response = new JSONObject();
         response.put("success", deleted);
@@ -1761,18 +1736,22 @@ public class RecordingsApiHandler {
 
         // JSON event timeline
         File jsonFile = new File(sidecarDir, stem + ".json");
-        if (jsonFile.exists()) jsonFile.delete();
+        if (RemovableStorageFs.exists(jsonFile)) RemovableStorageFs.delete(jsonFile);
 
         // SRT subtitle sidecar (parity — future callers shouldn't re-hit the gap).
         File srtFile = new File(sidecarDir, stem + ".srt");
-        if (srtFile.exists()) srtFile.delete();
+        if (RemovableStorageFs.exists(srtFile)) RemovableStorageFs.delete(srtFile);
 
         // Cached thumbnail
         File thumbFile = new File(getThumbnailCacheDir(), stem + ".jpg");
-        if (thumbFile.exists()) thumbFile.delete();
-        File idThumbFile = new File(getThumbnailCacheDir(),
-            RecordingIdentity.fromPath(mp4File.getAbsolutePath()).recordingId + ".jpg");
-        if (idThumbFile.exists()) idThumbFile.delete();
+        if (RemovableStorageFs.exists(thumbFile)) RemovableStorageFs.delete(thumbFile);
+        String recordingId = RecordingIdentity.fromPath(mp4File.getAbsolutePath()).recordingId;
+        File idThumbFile = new File(getThumbnailCacheDir(), recordingId + ".jpg");
+        if (RemovableStorageFs.exists(idThumbFile)) RemovableStorageFs.delete(idThumbFile);
+        // lv2-sentry: the OverDrive Launcher's Sentry card copy of its hero goes with it
+        File cardStill = com.overdrive.app.rails.widgets.SentryStills.cardFile(
+            new File(getThumbnailCacheDir()), recordingId);
+        if (cardStill != null && RemovableStorageFs.exists(cardStill)) RemovableStorageFs.delete(cardStill);
 
         // v3 hero JPEG sibling: <base>.jpg next to the mp4.
         //
@@ -1783,12 +1762,12 @@ public class RecordingsApiHandler {
         // SD/USB case under daemon UID 2000 that the per-actor lister below exists
         // to work around. Scoped as an if-block so the tail always runs.
         File parent = mp4File.getParentFile();
-        if (parent != null && parent.canRead()) {
+        if (parent != null && RemovableStorageFs.canRead(parent)) {
             String base = name.endsWith(".mp4")
                     ? name.substring(0, name.length() - 4)
                     : name;
             File heroSibling = new File(parent, base + ".jpg");
-            if (heroSibling.exists()) heroSibling.delete();
+            if (RemovableStorageFs.exists(heroSibling)) RemovableStorageFs.delete(heroSibling);
 
             // Per-actor thumbs: thumb_<base>_a<id>(_<rel>).jpg
             // Anchor with "_a" so a sibling segment named "<base>_2.mp4" with
@@ -1802,7 +1781,7 @@ public class RecordingsApiHandler {
             // listFiles() returns null on those FUSE mounts.
             File[] perActor = StorageManager.getInstance()
                     .listFilesWithFallback(parent, perActorPrefix, ".jpg");
-            for (File f : perActor) f.delete();
+            for (File f : perActor) RemovableStorageFs.delete(f);
         }
 
         // The mp4 + every sidecar counted toward the category's reported size is
@@ -1900,7 +1879,7 @@ public class RecordingsApiHandler {
                 // safe by construction: findVideoFile builds File(dir, name)
                 // from managed dirs with a traversal-checked name.
                 if (file != null && ref != null
-                        && (!indexPathAllowed(file) || (file.exists() && !file.isFile()))) {
+                        && (!indexPathAllowed(file) || (RemovableStorageFs.exists(file) && !RemovableStorageFs.isFile(file)))) {
                     file = null;  // treated as not-found below
                 }
                 String resolvedFilename = ref != null ? ref.filename : filename;
@@ -1910,7 +1889,8 @@ public class RecordingsApiHandler {
                     continue;
                 }
                 
-                boolean success = file.delete();
+                try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
+                boolean success = RemovableStorageFs.delete(file);
                 if (success) {
                     deleted++;
                     deleteSidecars(file, resolvedFilename);
@@ -1962,7 +1942,7 @@ public class RecordingsApiHandler {
         File exactJson = videoFile == null
                 ? null
                 : new File(videoFile.getParentFile(), jsonFilename);
-        File jsonFile = exactJson != null && exactJson.exists()
+        File jsonFile = exactJson != null && RemovableStorageFs.exists(exactJson)
                 ? exactJson
                 : (requestedPath == null ? findJsonSidecar(jsonFilename) : null);
         
@@ -2000,9 +1980,9 @@ public class RecordingsApiHandler {
     }
 
     private static void serveTimelineFile(OutputStream out, File jsonFile) throws Exception {
-        if (jsonFile != null && jsonFile.exists()) {
+        if (jsonFile != null && RemovableStorageFs.exists(jsonFile)) {
             try (java.io.BufferedReader reader =
-                         new java.io.BufferedReader(new java.io.FileReader(jsonFile))) {
+                         new java.io.BufferedReader(new java.io.InputStreamReader(RemovableStorageFs.openInput(jsonFile), java.nio.charset.StandardCharsets.UTF_8))) {
                 StringBuilder json = new StringBuilder();
                 String line;
                 while ((line = reader.readLine()) != null) json.append(line);
@@ -2033,35 +2013,11 @@ public class RecordingsApiHandler {
     private static File findJsonSidecar(String jsonFilename) {
         StorageManager sm = StorageManager.getInstance();
 
-        // Check all surveillance directories
-        for (File dir : sm.getAllSurveillanceDirs()) {
-            File f = new File(dir, jsonFilename);
-            if (f.exists()) return f;
-        }
-
-        // Check all recordings directories
-        for (File dir : sm.getAllRecordingsDirs()) {
-            File f = new File(dir, jsonFilename);
-            if (f.exists()) return f;
-        }
-
-        // Check all proximity directories
-        for (File dir : sm.getAllProximityDirs()) {
-            File f = new File(dir, jsonFilename);
-            if (f.exists()) return f;
-        }
-
-        return null;
-    }
-    
-    private static String formatSize(long bytes) {
-        if (bytes >= 1_000_000_000) {
-            return String.format(Locale.US, "%.1f GB", bytes / 1_000_000_000.0);
-        } else if (bytes >= 1_000_000) {
-            return String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0);
-        } else if (bytes >= 1_000) {
-            return String.format(Locale.US, "%.1f KB", bytes / 1_000.0);
-        }
-        return bytes + " B";
+        // Legacy sidecars prefer surveillance before regular recordings.
+        File file = findInDirectories(sm.getAllSurveillanceDirs(), jsonFilename, false);
+        if (file != null) return file;
+        file = findInDirectories(sm.getAllRecordingsDirs(), jsonFilename, false);
+        if (file != null) return file;
+        return findInDirectories(sm.getAllProximityDirs(), jsonFilename, false);
     }
 }

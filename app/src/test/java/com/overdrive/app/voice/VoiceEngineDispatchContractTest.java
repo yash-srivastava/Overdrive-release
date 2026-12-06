@@ -39,12 +39,18 @@ public class VoiceEngineDispatchContractTest {
 
     @Test
     public void leadingSpeechUsesSpotterTimestampWithHeuristicFallback() throws Exception {
-        String body = block(readProjectFile(ENGINE),
+        String src = readProjectFile(ENGINE);
+        String body = block(src,
                 "    private void onLocalMatch(LocalCommandSpotter.Match m) {");
         assertTrue(body.contains("m.phraseStartOffset >= 0"));
-        assertTrue(body.contains("speechOnsetSample"));
-        assertTrue(body.contains("speechMsAtFirstMatch - firstMatchWords * WORD_MS"));
+        assertTrue(body.contains("leadingMsOf(m, phraseStartSample)"));
         assertTrue(body.contains("lastLoudSample"));
+        String leading = block(src,
+                "    private long leadingMsOf(LocalCommandSpotter.Match m, long phraseStartSample) {");
+        assertTrue(leading.contains("speechOnsetSample"));
+        assertTrue(leading.contains("phraseStartSample >= 0 && onset >= 0"));
+        assertTrue(leading.contains("(phraseStartSample - onset) * 1000 / RATE"));
+        assertTrue(leading.contains("speechMsAtFirstMatch - firstMatchWords * WORD_MS"));
     }
 
     @Test
@@ -53,8 +59,11 @@ public class VoiceEngineDispatchContractTest {
         String close = block(src, "    private void closeLocalWindow() {");
         assertTrue(close.contains("held.isEmpty()"));
         assertTrue(close.contains("validateHeld("));
-        String validate = block(src, "    private void validateHeld(boolean hybrid) {");
-        assertTrue(validate.contains("understandLocally()"));
+        // The transcript runs on the worker; its result finishes the validation.
+        assertTrue(block(src, "    private void validateHeld() {").contains("requestTurnAsr(ASR_VALIDATE);"));
+        assertTrue(block(src, "    private void onTurnAsr(int forTurn, int purpose, CommandTranscriber.Understood u, String text,")
+                .contains("finishValidateHeld(extraWords >= 0);"));
+        String validate = block(src, "    private void finishValidateHeld(boolean transcribed) {");
         assertTrue(validate.contains("VoicePrompts.NOT_UNDERSTOOD"));
         assertTrue(validate.contains("noteTurn(\"held_unverified\")"));
         assertTrue(validate.contains("startCloud(true)"));
@@ -79,11 +88,11 @@ public class VoiceEngineDispatchContractTest {
     @Test
     public void unverifiedHeldHitsNeverSpeakAnErrorOverAnExecutedCommand() throws Exception {
         String validate = block(readProjectFile(ENGINE),
-                "    private void validateHeld(boolean hybrid) {");
+                "    private void finishValidateHeld(boolean transcribed) {");
         int notTranscribed = validate.indexOf("if (!transcribed) {");
         int executedEmpty = validate.indexOf("if (executed.isEmpty()) {");
         int error = validate.indexOf("noteTurn(\"held_unverified\")");
-        int complete = validate.indexOf("if (pendingResults == 0) completeLocalTurn();");
+        int complete = validate.indexOf("if (pendingResults == 0) completeLocalTurn();", error);
         assertTrue(notTranscribed >= 0);
         // The error path is reached only when nothing ran on the instant path ...
         assertTrue(executedEmpty > notTranscribed && error > executedEmpty);
@@ -110,9 +119,10 @@ public class VoiceEngineDispatchContractTest {
 
     @Test
     public void sttWakesCarryTheirTranscriptInTheCheckLog() throws Exception {
-        String body = block(readProjectFile(ENGINE), "    private void checkWake() {");
-        assertTrue(body.contains("!\"stt\".equals(by) ? null : CommandTranscriber.logSafe(text, 40)"));
-        assertEquals(2, count(body, "englishSpeech()"));
+        String src = readProjectFile(ENGINE);
+        String body = block(src, "    private void onWakeVerdict(WakeCheck c) {");
+        assertTrue(body.contains("!\"stt\".equals(by) ? null : CommandTranscriber.logSafe(c.text, 40)"));
+        assertEquals(2, count(block(src, "    private void checkWake() {"), "englishSpeech()"));
     }
 
     @Test
@@ -122,10 +132,16 @@ public class VoiceEngineDispatchContractTest {
         assertTrue(src.contains("result.getTimestamps()"));
         String decode = block(src, "    private Match decode(OnlineStream s, boolean isAhead) {");
         assertTrue(decode.contains("phraseStartOffset(result, fed)"));
-        // Timestamps restart after a reset, so the fed count must restart with them.
-        assertTrue(decode.indexOf("spotter.reset(s)") < decode.indexOf("fed = 0;"));
+        // After reset, timestamps restart at the consumed audio boundary. Retain the
+        // unconsumed backlog instead of treating it as already decoded.
+        int reset = decode.indexOf("spotter.reset(s)");
+        int rebase = decode.indexOf("fed = Math.max(0L, fed - decodes * SAMPLES_PER_DECODE);");
+        int resetDecodes = decode.indexOf("decodes = 0;", rebase);
+        assertTrue(reset >= 0 && rebase > reset);
+        assertTrue(resetDecodes > rebase);
+        assertTrue(decode.indexOf("toMatch(", resetDecodes) > resetDecodes);
         String verify = block(src,
-                "    private int verifyWith(short[] pcm, int offset, int length, String keywords) {");
+                "    private int verifyWith(short[] pcm, int offset, int length, String keywords,");
         assertTrue(verify.contains("if (reset || times == null || times.length == 0) return WAKE_END_UNKNOWN;"));
         assertTrue(verify.contains("int end = Math.round(times[times.length - 1] * SAMPLE_RATE);"));
     }

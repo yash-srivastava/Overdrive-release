@@ -5,22 +5,23 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.GridLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import com.overdrive.app.R
+import com.overdrive.app.rails.bar.BarRepairCard
 import com.overdrive.app.server.LocaleManager
 import com.overdrive.app.ui.MainActivity
 import com.overdrive.app.ui.dialog.LanguagePickerDialog
 import com.overdrive.app.ui.fragment.WebViewFragment
 import com.overdrive.app.ui.navigation.NavigationRailCatalog
 import com.overdrive.app.ui.util.PreferencesManager
-import com.google.android.material.switchmaterial.SwitchMaterial
-import java.util.Locale
+import com.overdrive.app.ui.util.currentLocaleDisplay
+import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
  * Settings → Appearance pane.
@@ -33,7 +34,7 @@ import java.util.Locale
  * The three theme tiles share the same R.id.themeAuto / themeLight /
  * themeDark IDs the older MaterialButtonToggleGroup used; we just rewired
  * them as plain click targets and drive selection state by toggling each
- * tile's `isSelected` flag (which the theme_preview_tile_bg selector
+ * tile's `isSelected` flag (which the set_theme_tile_bg selector
  * picks up automatically).
  */
 class SettingsAppearanceFragment : Fragment() {
@@ -54,6 +55,78 @@ class SettingsAppearanceFragment : Fragment() {
         setupThemePicker(view)
         setupLanguagePicker(view)
         setupNavigationPicker(view)
+        setupDriveModeWindow(view)
+        com.overdrive.app.rails.bundle.LauncherSettingsCard.bind(view) // lv2-bundle: Home launcher
+        BarRepairCard.bind(view) // lv2-bar: Repair BYD bar
+        com.overdrive.app.rails.bar.BarMarginsCard.bind(view) // lv2-fixcore: Bottom margin
+    }
+
+    // ── BYD100F drive mode window (#1002) ──────────────────────────────────────
+
+    private companion object {
+        const val DRIVE_MODE_SETTLE_MS = 1_500L
+    }
+
+    private var driveModeEnabled = false
+    private var driveModeBinding = false
+
+    private fun setupDriveModeWindow(root: View) {
+        if (!com.overdrive.app.camera.DiLink100Platform.isByd100f()) return
+        val card = root.findViewById<View>(R.id.cardDriveModeWindow) ?: return
+        val toggle = root.findViewById<MaterialSwitch>(R.id.swDriveModeWindow) ?: return
+        val status = root.findViewById<TextView>(R.id.tvDriveModeWindowStatus) ?: return
+        card.visibility = View.VISIBLE
+        root.findViewById<View>(R.id.rowDriveModeWindow)?.setOnClickListener {
+            if (toggle.isEnabled) toggle.toggle()
+        }
+        toggle.setOnCheckedChangeListener { _, checked ->
+            if (!driveModeBinding) requestDriveMode(toggle, status, checked)
+        }
+        requestDriveMode(toggle, status, null)
+    }
+
+    /** GET (enable == null) or set the option on the daemon, then render the reply. */
+    private fun requestDriveMode(toggle: MaterialSwitch, status: TextView, enable: Boolean?) {
+        toggle.isEnabled = false
+        Thread({
+            var result = if (enable == null) {
+                com.overdrive.app.ui.util.DriveModeWindowClient.status()
+            } else {
+                com.overdrive.app.ui.util.DriveModeWindowClient.setEnabled(enable)
+            }
+            if (enable == true && result != null) {
+                // The daemon floats this screen right after enabling; show the outcome.
+                try { Thread.sleep(DRIVE_MODE_SETTLE_MS) } catch (_: InterruptedException) { }
+                result = com.overdrive.app.ui.util.DriveModeWindowClient.status() ?: result
+            }
+            activity?.runOnUiThread {
+                if (isAdded) renderDriveMode(toggle, status, result)
+            }
+        }, "DriveModeWindowSettings").start()
+    }
+
+    private fun renderDriveMode(toggle: MaterialSwitch, status: TextView, result: org.json.JSONObject?) {
+        if (result != null) driveModeEnabled = result.optBoolean("enabled", false)
+        driveModeBinding = true
+        toggle.isChecked = driveModeEnabled
+        driveModeBinding = false
+        toggle.isEnabled = true
+        status.setText(
+            when (com.overdrive.app.ui.util.DriveModeWindowClient.statusOf(result)) {
+                com.overdrive.app.ui.util.DriveModeWindowClient.Status.OFF ->
+                    R.string.settings_drive_mode_window_status_off
+                com.overdrive.app.ui.util.DriveModeWindowClient.Status.FLOATING ->
+                    R.string.settings_drive_mode_window_status_floating
+                com.overdrive.app.ui.util.DriveModeWindowClient.Status.WAITING ->
+                    R.string.settings_drive_mode_window_status_waiting
+                com.overdrive.app.ui.util.DriveModeWindowClient.Status.NEEDS_RESTART ->
+                    R.string.settings_drive_mode_window_status_restart
+                com.overdrive.app.ui.util.DriveModeWindowClient.Status.FAILED ->
+                    R.string.settings_drive_mode_window_status_failed
+                com.overdrive.app.ui.util.DriveModeWindowClient.Status.ERROR ->
+                    R.string.settings_drive_mode_window_status_error
+            }
+        )
     }
 
     private fun setupThemePicker(view: View) {
@@ -154,21 +227,6 @@ class SettingsAppearanceFragment : Fragment() {
         }
     }
 
-    private fun currentLocaleDisplay(): String {
-        val locales = AppCompatDelegate.getApplicationLocales()
-        val tag = if (!locales.isEmpty) locales[0]?.toLanguageTag() else null
-        val displayLocale = resources.configuration.locales[0]
-        return if (tag.isNullOrEmpty()) {
-            getString(R.string.settings_theme_auto).substringBefore('(').trim()
-                .ifEmpty { displayLocale.displayLanguage }
-        } else {
-            Locale.forLanguageTag(tag).getDisplayName(displayLocale)
-                .replaceFirstChar {
-                    if (it.isLowerCase()) it.titlecase(displayLocale) else it.toString()
-                }
-        }
-    }
-
     private fun setupNavigationPicker(root: View) {
         renderNavigationOptions(root)
         root.findViewById<View>(R.id.navigationResetButton).setOnClickListener {
@@ -184,23 +242,27 @@ class SettingsAppearanceFragment : Fragment() {
     }
 
     private fun renderNavigationOptions(root: View) {
-        val container = root.findViewById<LinearLayout>(R.id.navigationOptionsContainer)
+        val container = root.findViewById<GridLayout>(R.id.navigationOptionsContainer)
         container.removeAllViews()
         val visibleKeys = PreferencesManager.getVisibleNavigationKeys(
             NavigationRailCatalog.customizableKeys
         )
+        // Column count follows the window width (@integer/set_nav_columns).
+        val columns = container.columnCount.coerceAtLeast(1)
+        val halfGap = resources.getDimensionPixelSize(R.dimen.set_nav_column_gap) / 2
 
-        NavigationRailCatalog.customizableOptions.forEach { option ->
+        NavigationRailCatalog.customizableOptions.forEachIndexed { index, option ->
             val row = layoutInflater.inflate(
                 R.layout.item_navigation_toggle,
                 container,
                 false,
             )
+            row.layoutParams = gridCellParams(row.layoutParams.height, index % columns, columns, halfGap)
             row.findViewById<ImageView>(R.id.navigationOptionIcon)
                 .setImageResource(option.iconRes)
             row.findViewById<TextView>(R.id.navigationOptionLabel)
                 .setText(option.labelRes)
-            val toggle = row.findViewById<SwitchMaterial>(R.id.navigationOptionSwitch)
+            val toggle = row.findViewById<MaterialSwitch>(R.id.navigationOptionSwitch)
             toggle.isChecked = option.key in visibleKeys
 
             fun updateAccessibility(checked: Boolean) {
@@ -231,4 +293,16 @@ class SettingsAppearanceFragment : Fragment() {
             container.addView(row)
         }
     }
+
+    // Equal weighted columns; the column gap is split between neighbouring cells.
+    private fun gridCellParams(height: Int, column: Int, columns: Int, halfGap: Int) =
+        GridLayout.LayoutParams(
+            GridLayout.spec(GridLayout.UNDEFINED, GridLayout.FILL),
+            GridLayout.spec(GridLayout.UNDEFINED, GridLayout.FILL, 1f),
+        ).apply {
+            width = 0
+            this.height = height
+            marginStart = if (column > 0) halfGap else 0
+            marginEnd = if (column < columns - 1) halfGap else 0
+        }
 }

@@ -298,7 +298,7 @@ public class DiLink5RuntimeContractTest {
         assertTrue(keepalive.contains(
                 ".refreshActiveModeFromCommittedMarker()"));
         assertTrue(keepalive.contains(
-                ".isVehicleOnOnlyModeSnapshot()"));
+                ".isParkedSentryHoldSuppressedSnapshot()"));
         String markerRead = platform.substring(
                 platform.indexOf("private static String readMode(String path)"),
                 platform.indexOf(
@@ -388,7 +388,7 @@ public class DiLink5RuntimeContractTest {
                 "if (USE_DILINK5_QCARCAM_PATH)",
                 "requestDiLink5SourceOnlyRecovery(",
                 "return;",
-                "restartInProgress.compareAndSet(false, true)");
+                "claimRestart()");
         assertTrue(camera.contains(
                 "DiLink 5 camera startup degraded to camera-off mode"));
         assertTrue(camera.contains(
@@ -1076,7 +1076,7 @@ public class DiLink5RuntimeContractTest {
         assertTrue(cropper.contains(
                 "quadrantCornerOffsetsXY, false);"));
         assertTrue(streamScaler.contains(
-                "this(outputWidth, outputHeight, quadrantStripOffsetX, false);"));
+                "this(outputWidth, outputHeight, null, false);"));
         assertTrue(previewSampler.contains(
                 "this(sharedContext, false);"));
         assertTrue(pipeline.contains(
@@ -1092,7 +1092,7 @@ public class DiLink5RuntimeContractTest {
                 "if (USE_DILINK5_QCARCAM_PATH) {",
                 ".setOutputFps(fps);",
                 "} else if (cam != null) {",
-                "AvmCameraHelper.setCameraFps(cam, fps);");
+                "AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));");
     }
 
     @Test
@@ -1630,7 +1630,7 @@ public class DiLink5RuntimeContractTest {
         assertTrue(resolver.contains(
                 "role == null || sourceRef == null || isDiLink5RuntimeSelected()"));
         assertTrue(surveillance.contains(
-                "Manual camera IDs are unavailable in DiLink 5 mode"));
+                "errors.surveillance_manual_camera_id_dilink5"));
         assertOrdered(
                 backend,
                 "if (!ensureHardwareProcess(\n"
@@ -1865,8 +1865,11 @@ public class DiLink5RuntimeContractTest {
                 "app/src/main/java/com/overdrive/app/surveillance/GpuPipelineFactory.java");
 
         assertTrue(daemon.contains(".createDefault(eventDir)"));
-        assertTrue(factory.contains("resolved.getProfile().getEncoderWidth()"));
-        assertTrue(factory.contains("resolved.getProfile().getEncoderHeight()"));
+        assertTrue(factory.contains("resolveEncoderGeometry(resolved.getProfile(), passiveApa)"));
+        assertTrue(factory.contains(
+                "passiveApa ? com.overdrive.app.camera.PassiveApaGeometry.WIDTH : profile.getEncoderWidth()"));
+        assertTrue(factory.contains(
+                "passiveApa ? com.overdrive.app.camera.PassiveApaGeometry.HEIGHT : profile.getEncoderHeight()"));
     }
 
     @Test

@@ -135,9 +135,19 @@ public class OverlayBitmapRenderer {
     // Cached PorterDuffColorFilters — keyed by color int, avoids allocation per icon per frame
     private final Map<Integer, PorterDuffColorFilter> colorFilterCache = new HashMap<>();
 
+    // Glowing icons are rendered once per (icon, colour, sub-pixel offset) and then
+    // copied, instead of running the setShadowLayer blur on every raster. The pad holds
+    // the blur (radius 8, about 3 sigma = 16 px). 32 entries of 80x80 ARGB: ~820 KB max.
+    private static final int GLOW_PAD = 20;
+    private static final int GLOW_CACHE_MAX = 32;
+    private final GlowIconCache<Bitmap> glowCache = new GlowIconCache<>(GLOW_CACHE_MAX);
+    private final GlowIconCache.Renderer<Bitmap> glowRenderer = this::renderGlow;
+    // True while the content run is drawn scaled: a copied icon would be resampled there.
+    private boolean contentScaled;
+
     // ==================== OFF-GL-THREAD RASTER WORKER ====================
-    // renderFrame() is a software android.graphics.Canvas raster with per-icon
-    // setShadowLayer Gaussian blur — the expensive HALF of the overlay pass.
+    // renderFrame() is a software android.graphics.Canvas raster with blurred text
+    // shadows (icon glows come from glowCache) — the expensive HALF of the overlay pass.
     // It used to run INLINE on the encoder GL thread (every ~8th frame), adding
     // a recurring CPU spike right before eglSwap. We move it onto a dedicated
     // low-priority worker that rasters the BACK bitmap at ~2 Hz; the GL thread
@@ -155,6 +165,11 @@ public class OverlayBitmapRenderer {
     // (blink = (tick/3)%2). Must NOT reuse the GL frame counter — the worker is
     // decoupled from the render cadence now.
     private int workerTick = 0;
+    // DI5 (#1869): the last speed and gear drawn as known, held grey through a short source gap.
+    // Worker-thread state, set per frame before the segments draw.
+    private final DiLink5OverlayHold diLink5Hold = new DiLink5OverlayHold();
+    private boolean frameSpeedHeld = false;
+    private int frameHeldGear = 0;
 
     public OverlayBitmapRenderer() {
         logger = DaemonLogger.getInstance("OverlayRenderer");
@@ -263,11 +278,9 @@ public class OverlayBitmapRenderer {
         if (workerRunning) return;
         workerRunning = true;
         Thread t = new Thread(() -> {
-            // Low priority: the overlay is cosmetic burn-in; never let it
+            // Background: the overlay is cosmetic burn-in; never let it
             // contend with the realtime encoder/GL threads on the shared SoC.
-            try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {}
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
             while (workerRunning) {
                 try {
                     TelemetryDataCollector c = workerCollector;
@@ -312,12 +325,13 @@ public class OverlayBitmapRenderer {
         workerCollector = null;
     }
 
-    public boolean renderFrame(TelemetrySnapshot snap, int fc) {
+    private void renderFrame(TelemetrySnapshot snap, int fc) {
         try {
             final TelemetryFields fields = activeFields;
             Bitmap bmp = doubleBuffer.getBackForWriting();
             Canvas c = new Canvas(bmp);
             c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+            contentScaled = false;
 
             // When the daemon's font system is unusable (broken BSP), BOTH
             // measureText and drawText would abort the process natively, so we
@@ -325,6 +339,8 @@ public class OverlayBitmapRenderer {
             // healthy DiLink 3/4/5 devices.
             final boolean canText = DaemonFonts.canDrawText();
             final boolean blink = (fc / 3) % 2 == 0;
+            // Car known to be off: an open buckle there is an empty seat, not a warning.
+            final boolean parked = com.overdrive.app.monitor.AccMonitor.isInSentryMode();
 
             // Slow-changing signals are pulled from the daemon's already-running
             // collectors ONLY when a field that needs them is enabled — an
@@ -384,11 +400,34 @@ public class OverlayBitmapRenderer {
                         com.overdrive.app.byd.BydDataCollector.getInstance();
                 milesMode = collector != null && collector.isMilesMode();
             } catch (Throwable ignored) {}
-            String spd = isUnknownOnDiLink5(snap.speedValid, snap.speedReadElapsedRealtimeMs, snap)
+            boolean speedUnknown = isUnknownOnDiLink5(snap.speedValid, snap.speedReadElapsedRealtimeMs, snap);
+            int shownKmh = snap.speedKmh;
+            frameSpeedHeld = false;
+            frameHeldGear = 0;
+            if (diLink5) {
+                long nowEl = android.os.SystemClock.elapsedRealtime();
+                boolean quarantined = isSpeedQuarantined();
+                if (!speedUnknown) {
+                    diLink5Hold.speedKnown(snap.speedKmh, snap.speedReadElapsedRealtimeMs);
+                } else {
+                    int held = diLink5Hold.heldSpeed(nowEl, quarantined);
+                    if (held >= 0) {
+                        shownKmh = held;
+                        frameSpeedHeld = true;
+                        speedUnknown = false;
+                    }
+                }
+                if (!isUnknownOnDiLink5(snap.gearValid, snap.gearReadElapsedRealtimeMs, snap)) {
+                    diLink5Hold.gearKnown(snap.gearMode, snap.gearReadElapsedRealtimeMs);
+                } else if (fields.has(Field.GEAR)) {
+                    frameHeldGear = diLink5Hold.heldGear(nowEl, isDiLink5Moving(snap, nowEl, quarantined));
+                }
+            }
+            String spd = speedUnknown
                 ? "--"
                 : milesMode
-                    ? String.valueOf((int) Math.round(snap.speedKmh * KM_TO_MI))
-                    : String.valueOf(snap.speedKmh);
+                    ? String.valueOf((int) Math.round(shownKmh * KM_TO_MI))
+                    : String.valueOf(shownKmh);
             String spdUnit = milesMode ? "mph" : "km/h";
 
             float contentW = 0f;
@@ -452,6 +491,7 @@ public class OverlayBitmapRenderer {
                 // Scale about innerL so the run fills the inner region exactly.
                 saveCount = c.save();
                 c.scale(scaleX, 1.0f, innerL, HEIGHT / 2f);
+                contentScaled = true;
                 x = innerL;  // scaled content starts flush-left within inner region
             } else {
                 x = innerL + (innerW - contentW) / 2f;  // centered
@@ -462,19 +502,18 @@ public class OverlayBitmapRenderer {
                 if (!fields.has(f)) continue;
                 if (!first) x += SEGMENT_GAP;
                 first = false;
-                drawSegment(c, f, x, iy, canText, blink, spd, spdUnit, snap,
+                drawSegment(c, f, x, iy, canText, blink, parked, spd, spdUnit, snap,
                         soc, volt12, lowBeam, highBeam,
                         lowBeamKnown, highBeamKnown,
                         lat, lon, hasLoc, vin);
                 x += segWidth[f.ordinal()];
             }
             if (saveCount >= 0) c.restoreToCount(saveCount);
+            contentScaled = false;
 
             doubleBuffer.markBackReady();
-            return true;
         } catch (Exception e) {
             logger.error("Overlay render error", e);
-            return false;
         }
     }
 
@@ -541,8 +580,12 @@ public class OverlayBitmapRenderer {
     }
 
     /** Draw a single content segment starting at {@code x} (origin = left edge). */
+    /** Neutral grey for both belts while the car is known to be off. */
+    private static final int BELT_PARKED = 0xFF888888;
+    private static final int BELT_UNKNOWN = 0xFF888888; // no reading (#1604)
+
     private void drawSegment(Canvas c, Field f, float x, int iy, boolean canText,
-                             boolean blink, String spd, String spdUnit,
+                             boolean blink, boolean parked, String spd, String spdUnit,
                              TelemetrySnapshot snap, double soc, double volt12,
                              boolean lowBeam, boolean highBeam,
                              boolean lowBeamKnown, boolean highBeamKnown,
@@ -550,7 +593,7 @@ public class OverlayBitmapRenderer {
         switch (f) {
             case SPEED:
                 if (canText) {
-                    boolean stale = isStaleOnDiLink5(snap.speedReadElapsedRealtimeMs);
+                    boolean stale = frameSpeedHeld || isStaleOnDiLink5(snap.speedReadElapsedRealtimeMs);
                     if (stale) speedPaint.setColor(STALE_COLOR);
                     c.drawText(spd, x, 54, speedPaint);
                     if (stale) speedPaint.setColor(Color.WHITE);
@@ -560,8 +603,19 @@ public class OverlayBitmapRenderer {
                 break;
             case GEAR:
                 if (canText) {
-                    gearPaint.setColor(getGearColorForDarkBg(snap.gearMode));
-                    c.drawText(String.valueOf(snap.getGearChar()), x, 54, gearPaint);
+                    // DI5: an unknown gear is drawn as a gray dash, like an unknown speed,
+                    // instead of burning in the collector's initial P. A driving gear held through a
+                    // short source gap while the car moves (#1869) is drawn grey, as not current.
+                    if (frameHeldGear != 0) {
+                        gearPaint.setColor(STALE_COLOR);
+                        c.drawText(String.valueOf(TelemetrySnapshot.gearChar(frameHeldGear)), x, 54, gearPaint);
+                    } else if (isUnknownOnDiLink5(snap.gearValid, snap.gearReadElapsedRealtimeMs, snap)) {
+                        gearPaint.setColor(STALE_COLOR);
+                        c.drawText("-", x, 54, gearPaint);
+                    } else {
+                        gearPaint.setColor(getGearColorForDarkBg(snap.gearMode));
+                        c.drawText(String.valueOf(snap.getGearChar()), x, 54, gearPaint);
+                    }
                 }
                 break;
             case BRAKE_PEDAL: {
@@ -593,20 +647,27 @@ public class OverlayBitmapRenderer {
             }
             case SEATBELT_DRIVER: {
                 boolean b = snap.seatbeltBuckled.length > 0 && snap.seatbeltBuckled[0];
-                int col = b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
+                // #1604: no reading is drawn as unknown (grey), never as an unbuckled warning.
+                boolean known = snap.isSeatbeltKnown(0);
+                int col = parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                        : b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
                 drawIcon(c, alphaBelt, x, iy, col);
                 if (canText) {
-                    labelPaint.setColor(b ? 0xFF22DD22 : 0xFFFF2222);
+                    labelPaint.setColor(parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                            : b ? 0xFF22DD22 : 0xFFFF2222);
                     c.drawText("D", x + ICON_SIZE / 2f - 4, iy + ICON_SIZE + 14, labelPaint);
                 }
                 break;
             }
             case SEATBELT_PASSENGER: {
                 boolean b = snap.seatbeltBuckled.length > 1 && snap.seatbeltBuckled[1];
-                int col = b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
+                boolean known = snap.isSeatbeltKnown(1);
+                int col = parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                        : b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
                 drawIcon(c, alphaBelt, x, iy, col);
                 if (canText) {
-                    labelPaint.setColor(b ? 0xFF22DD22 : 0xFFFF2222);
+                    labelPaint.setColor(parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                            : b ? 0xFF22DD22 : 0xFFFF2222);
                     c.drawText("P", x + ICON_SIZE / 2f - 3, iy + ICON_SIZE + 14, labelPaint);
                 }
                 break;
@@ -870,6 +931,35 @@ public class OverlayBitmapRenderer {
                 || now - snap.elapsedRealtimeMs > 3_000L;
     }
 
+    /** DI5: whether the collector quarantined its speed as frozen (never held then). */
+    private boolean isSpeedQuarantined() {
+        TelemetryDataCollector c = workerCollector;
+        return c != null && c.isSpeedSourceQuarantined();
+    }
+
+    /**
+     * DI5: whether the car is seen moving now, for holding a gear: the real current speed reading
+     * (not a held one), else a live GPS fix's Doppler.
+     */
+    private static boolean isDiLink5Moving(TelemetrySnapshot snap, long nowEl, boolean quarantined) {
+        boolean speedCurrent = snap.speedValid && !quarantined
+                && nowEl - snap.speedReadElapsedRealtimeMs >= 0L
+                && nowEl - snap.speedReadElapsedRealtimeMs <= DiLink5OverlayHold.SPEED_CURRENT_MS
+                && nowEl - snap.elapsedRealtimeMs <= 3_000L;
+        boolean gpsLive = false;
+        double gpsKmh = 0.0;
+        try {
+            com.overdrive.app.monitor.GpsMonitor.GpsFixSnapshot fix =
+                    com.overdrive.app.monitor.GpsMonitor.getInstance().getFixSnapshot();
+            if (TelemetryDataCollector.isLiveDiLink5Fix(fix, nowEl)
+                    && fix.speed >= 0f && !Float.isInfinite(fix.speed)) {
+                gpsLive = true;
+                gpsKmh = fix.speed * 3.6;
+            }
+        } catch (Throwable ignored) {}
+        return DiLink5OverlayHold.isMoving(speedCurrent, snap.speedKmh, gpsLive, gpsKmh);
+    }
+
     /** DI5: a value observed over 4 s ago (a slow dump) is drawn gray, as not current. */
     private static boolean isStaleOnDiLink5(long readAtElapsedMs) {
         return com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
@@ -890,11 +980,43 @@ public class OverlayBitmapRenderer {
     }
 
     /**
-     * Solid fill with neon glow effect via setShadowLayer + SRC_IN.
-     * Uses cached ColorFilter instances to avoid per-icon allocation.
+     * Draws an icon with its glow. The glow is rendered once per icon, colour and
+     * sub-pixel offset into a padded bitmap at that same offset, then copied at a whole
+     * pixel position. While the content run is scaled, the icon is drawn directly.
      */
     private void drawIcon(Canvas c, Bitmap alpha, float x, float y, int color) {
         if (alpha == null) return;
+        if (!contentScaled) {
+            float left = (float) Math.floor(x);
+            float top = (float) Math.floor(y);
+            Bitmap glow = glowCache.get(alpha, color, x - left, y - top, glowRenderer);
+            if (glow != null) {
+                c.drawBitmap(glow, left - GLOW_PAD, top - GLOW_PAD, null);
+                return;
+            }
+        }
+        drawIconDirect(c, alpha, x, y, color);
+    }
+
+    /** Renders one glowing icon for {@link #glowCache}; null falls back to drawing directly. */
+    private Bitmap renderGlow(Object icon, int color, float dx, float dy) {
+        try {
+            int size = ICON_SIZE + 2 * GLOW_PAD;
+            Bitmap glow = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            // No density scaling when it is copied into the overlay bitmap.
+            glow.setDensity(Bitmap.DENSITY_NONE);
+            drawIconDirect(new Canvas(glow), (Bitmap) icon, GLOW_PAD + dx, GLOW_PAD + dy, color);
+            return glow;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /**
+     * Solid fill with neon glow effect via setShadowLayer + SRC_IN.
+     * Uses cached ColorFilter instances to avoid per-icon allocation.
+     */
+    private void drawIconDirect(Canvas c, Bitmap alpha, float x, float y, int color) {
         iconPaint.setColorFilter(getCachedColorFilter(color));
         iconPaint.setShadowLayer(8f, 0f, 0f, color); // Neon glow
         iconSrcRect.set(0, 0, alpha.getWidth(), alpha.getHeight());

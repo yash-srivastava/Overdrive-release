@@ -1,6 +1,8 @@
 package com.overdrive.app.monitor;
 
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection;
+import com.overdrive.app.ui.model.ParkedShutdown;
 
 /**
  * ACC Monitor - State holder for ACC status with direct hardware query.
@@ -16,9 +18,7 @@ import com.overdrive.app.daemon.CameraDaemon;
  */
 public class AccMonitor {
 
-    // Power levels from BYDAutoBodyworkDevice (same as AccSentryDaemon)
-    private static final int POWER_LEVEL_OFF = 0;
-    private static final int POWER_LEVEL_ACC = 1;
+    // Active power threshold from BYDAutoBodyworkDevice (same as AccSentryDaemon).
     private static final int POWER_LEVEL_ON = 2;
 
     private static volatile boolean inSentryMode = false;
@@ -36,6 +36,81 @@ public class AccMonitor {
     private static volatile long accStateUpdatedAtElapsedMs;
     private static volatile long lastAccOnElapsedMs;
     private static volatile long lastAccOffEdgeElapsedMs;
+    private static final IgnitionEdges ignitionEdges = new IgnitionEdges();
+
+    // The two daemons have separate VMs. CameraDaemon receives admitted IPCs and
+    // AccSentryDaemon admits its own heartbeat before it sends that IPC.
+    static final class IgnitionEdges {
+        private Boolean lastState;
+        private long onStartedMs;
+        private long offStartedMs;
+        private long parkMarkerFloorMs;
+
+        synchronized void admit(boolean on, long nowMs) {
+            if (lastState != null && (lastState == on || nowMs < Math.max(onStartedMs, offStartedMs))) return;
+            lastState = on;
+            if (on) onStartedMs = nowMs;
+            else offStartedMs = nowMs;
+        }
+
+        synchronized long since(boolean on) {
+            return on ? onStartedMs : offStartedMs;
+        }
+
+        synchronized boolean isOn() {
+            return Boolean.TRUE.equals(lastState);
+        }
+
+        synchronized long newerOnEdgeAfter(long offEdgeElapsedMs) {
+            return isOn() && offEdgeElapsedMs > 0L && onStartedMs > offEdgeElapsedMs ? onStartedMs : 0L;
+        }
+
+        synchronized long opposingEdge(boolean on, boolean parkedMarkerPresent, long nowMs) {
+            if (!parkedMarkerPresent) {
+                parkMarkerFloorMs = 0L;
+            } else if (Boolean.FALSE.equals(lastState)) {
+                // This may be the surviving judge's old OFF, replayed after our restart.
+                parkMarkerFloorMs = offStartedMs;
+            } else if (parkMarkerFloorMs == 0L) {
+                // Both processes may have restarted. The marker has no boot-clock time.
+                // Freeze the first observation so a subsequent real READY can pass.
+                parkMarkerFloorMs = nowMs;
+            }
+            return on ? Math.max(offStartedMs, parkMarkerFloorMs) : onStartedMs;
+        }
+
+        synchronized DiLink5AccObservation resolveSealion7(
+                DiLink5AccObservation legacy, DiLink5IgnitionEvidence.Sample ignition,
+                boolean parkedMarkerPresent, long nowMs, boolean hasIndependentOff) {
+            long opposingEdge = opposingEdge(Boolean.TRUE.equals(ignition.accOn), parkedMarkerPresent, nowMs);
+            boolean currentDrive = isOn() && onStartedMs > parkMarkerFloorMs;
+            return resolveSealion7Ignition(legacy, ignition, opposingEdge, offStartedMs, hasIndependentOff, currentDrive);
+        }
+    }
+
+    public static void noteDiLink5IgnitionAdmission(boolean on, long sinceElapsedMs) {
+        if (Sealion7HdmiProjection.isTestedFirmware()) ignitionEdges.admit(on, sinceElapsedMs);
+    }
+
+    public static long diLink5IgnitionSince(boolean on) {
+        return ignitionEdges.since(on);
+    }
+
+    /** Returns our admitted ON edge when it is strictly newer than an incoming OFF edge, else 0. */
+    public static long newerDiLink5IgnitionOnAfter(long offEdgeElapsedMs) {
+        return Sealion7HdmiProjection.isTestedFirmware()
+                ? ignitionEdges.newerOnEdgeAfter(offEdgeElapsedMs) : 0L;
+    }
+
+    /** True when a held OFF replay learns CameraDaemon already admitted a newer ON edge. */
+    public static boolean shouldReconcileHeldOffToNewerOn(
+            boolean heldStateReplay, boolean accOff, long newerOnElapsedMs,
+            long admittedOffElapsedMs, long nowElapsedMs) {
+        return heldStateReplay && accOff && admittedOffElapsedMs > 0L
+                && newerOnElapsedMs > admittedOffElapsedMs && newerOnElapsedMs <= nowElapsedMs;
+    }
+
+    private static volatile long lastAccOnEdgeElapsedMs;
     private static final long DILINK5_SAFETY_STATE_MAX_AGE_MS = 15_000L;
 
     // DiLink 5 car_service power-mode dump source: ACC-OFF admission dampener.
@@ -148,6 +223,11 @@ public class AccMonitor {
     /** elapsedRealtime of the latest genuine ON→OFF edge (0 = none this process). */
     public static long lastAccOffEdgeElapsedMs() {
         return lastAccOffEdgeElapsedMs;
+    }
+
+    /** elapsedRealtime of the latest OFF→ON edge, or the first ON report (0 = none this process). */
+    public static long lastAccOnEdgeElapsedMs() {
+        return lastAccOnEdgeElapsedMs;
     }
 
     /** Fail-safe guard used immediately before any full-screen deterrent render. */
@@ -293,6 +373,7 @@ public class AccMonitor {
         if (!isAccOn && previousEdgeState == 1) {
             lastAccOffEdgeElapsedMs = android.os.SystemClock.elapsedRealtime();
         }
+        if (isAccOn) lastAccOnEdgeElapsedMs = android.os.SystemClock.elapsedRealtime();
         try {
             ParkedPosition.get().onAccEdge(isAccOn);
         } catch (Throwable ignored) {}
@@ -313,6 +394,13 @@ public class AccMonitor {
                 CameraDaemon.log("notifyAccEdge ACC-off cluster mirror stop failed: "
                         + t.getMessage());
             }
+            // Layout resources must retire before the physical cluster source.
+            // This path performs no task reparenting or density commands.
+            try {
+                com.overdrive.app.launcher.ClusterLayouts.stopForAccOff();
+            } catch (Throwable t) {
+                CameraDaemon.log("ACC-off layout detach pending: " + t.getMessage());
+            }
             // ACC-OFF: stop the cluster map projector so its holder releases + the
             // launched cluster Activity is torn down. Safe + idempotent if not active.
             try {
@@ -324,6 +412,12 @@ public class AccMonitor {
                 }
             } catch (Throwable t) {
                 CameraDaemon.log("notifyAccEdge ACC-off stop failed: " + t.getMessage());
+            }
+            // ACC-OFF: Custom Layouts releases its hold synchronously, like the map above.
+            try {
+                com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onAccEdge(false);
+            } catch (Throwable t) {
+                CameraDaemon.log("notifyAccEdge ACC-off Custom Layouts release failed: " + t.getMessage());
             }
             // ACC-OFF: reconcile any driver-cluster APP CAST (move-app-to-cluster). Its
             // "castapp" sustained hold is dropped by the forceClose below (which clears
@@ -387,6 +481,20 @@ public class AccMonitor {
         } catch (Throwable t) {
             CameraDaemon.log("notifyAccEdge panel wake dispatch failed: " + t.getMessage());
         }
+        try {
+            if (clusterRecoveryOwner &&
+                    com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.mayRestoreInstrumentMode()) {
+                com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
+            }
+        } catch (Throwable t) {
+            CameraDaemon.log("notifyAccEdge instrument restoration dispatch failed: " + t.getMessage());
+        }
+        // Non-blocking; a no-op outside the camera daemon (never initialised there).
+        try {
+            com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onAccEdge(true);
+        } catch (Throwable t) {
+            CameraDaemon.log("notifyAccEdge Custom Layouts start failed: " + t.getMessage());
+        }
         maybeAutoStartClusterProjection("ACC-on edge");
     }
 
@@ -397,6 +505,10 @@ public class AccMonitor {
      */
     public static void retryClusterAutoProjectionAfterRecovery() {
         if (!isAccStateAuthoritative() || !isAccOn()) return;
+        try {
+            com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onClusterRecoverySettled();
+        } catch (Throwable ignored) {
+        }
         try {
             if (com.overdrive.app.navmap.ClusterMapProjector.isActive()
                     || com.overdrive.app.launcher.ClusterCast.isActive()) {
@@ -428,26 +540,32 @@ public class AccMonitor {
                         + "enabled — map wins");
                 projAuto = false;
             }
+            // Custom Layouts, when enabled, is the cluster owner; an auto-start would be read
+            // as the user choosing another owner. Checked from config so every process agrees.
+            org.json.JSONObject custom = cfg.optJSONObject(
+                    com.overdrive.app.customlayouts.CustomLayoutsConfig.SECTION);
+            if ((mapAuto || projAuto) && custom != null && custom.optBoolean(
+                    com.overdrive.app.customlayouts.CustomLayoutsConfig.ENABLED, false)) {
+                CameraDaemon.log(reason + ": Custom Layouts owns the cluster; auto-start skipped");
+                return;
+            }
+            // The camera daemon owns both transports' admission state. Another ACC observer
+            // cannot see a newly claimed display or cancel that daemon's queued start.
             if ((mapAuto || (projAuto && projPkg != null && !projPkg.isEmpty()))
-                    && !clusterRecoveryOwner
-                    && !com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()
-                    && com.overdrive.app.surveillance.ClusterProjectionController
-                            .isLegacyCommandUnresolvedThisBoot(
-                                    cfg.optJSONObject("surveillance"))) {
-                CameraDaemon.log(reason + ": cluster auto-start skipped — a legacy "
-                        + "cluster command from this boot is still unresolved");
+                    && !clusterRecoveryOwner) {
+                CameraDaemon.log(reason + ": cluster auto-start left to the camera daemon");
                 return;
             }
             if (mapAuto) {
                 CameraDaemon.log(reason
                         + ": auto-projecting map to cluster");
-                com.overdrive.app.navmap.ClusterMapProjector.start();
+                com.overdrive.app.navmap.ClusterMapProjector.startAutomaticallyWhenSettled();
             } else if (projAuto
                     && projPkg != null
                     && !projPkg.isEmpty()) {
                 CameraDaemon.log(reason
                         + ": auto-casting projection app " + projPkg);
-                com.overdrive.app.launcher.ClusterCast.start(projPkg);
+                com.overdrive.app.launcher.ClusterCast.startAutomaticallyWhenSettled(projPkg);
             }
         } catch (Throwable t) {
             CameraDaemon.log(reason
@@ -467,11 +585,11 @@ public class AccMonitor {
         // On DiLink 5.0, BYDAutoBodyworkDevice is virtualized/missing or returns sentinel 4/255.
         // We probe the local Automotive power mode and shutdown-animation state.
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            java.util.concurrent.atomic.AtomicLong since = new java.util.concurrent.atomic.AtomicLong();
             Boolean isOn = probeDiLink5AccOnForTransition(
-                    context,
-                    accOnAuthoritative && accOn);
+                    context, accOnAuthoritative && accOn, false, since);
             if (isOn != null) {
-                return publishDiLink5State(isOn, "local power probe");
+                return publishDiLink5State(isOn, "local power probe", since.get());
             }
             lastProbeTrustworthy = false;
             // UNKNOWN/weak IVI-awake is not an ACC-ON edge. Preserve a state
@@ -502,7 +620,9 @@ public class AccMonitor {
                 return false;
             }
 
-            int level = (Integer) bodyworkGetPowerLevelCache.invoke(device);
+            // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
+            int level = com.overdrive.app.power.IgnitionBroadcastOverride.correct(
+                (Integer) bodyworkGetPowerLevelCache.invoke(device));
 
             // Only trust the four legitimate power levels (0/1/2/3). The HAL
             // can also return FAKE_OK=4 or INVALID=255, both of which mean
@@ -655,9 +775,17 @@ public class AccMonitor {
     public static Boolean probeDiLink5AccOnForTransition(
             android.content.Context context, boolean currentlyAccOn,
             boolean independentIgnitionEvidence) {
-        return admitDiLink5AccObservation(
-                probeDiLink5AccObservation(context),
-                currentlyAccOn || independentIgnitionEvidence);
+        return probeDiLink5AccOnForTransition(context, currentlyAccOn, independentIgnitionEvidence, null);
+    }
+
+    public static Boolean probeDiLink5AccOnForTransition(android.content.Context context,
+            boolean currentlyAccOn, boolean independentIgnitionEvidence,
+            java.util.concurrent.atomic.AtomicLong sourceElapsedMs) {
+        long readStarted = sourceElapsedMs != null ? android.os.SystemClock.elapsedRealtime() : 0L;
+        DiLink5AccObservation observation = probeDiLink5AccObservation(context);
+        if (sourceElapsedMs != null) sourceElapsedMs.set(observation.vehicleEventMs > 0L
+                ? observation.vehicleEventMs : readStarted);
+        return admitDiLink5AccObservation(observation, currentlyAccOn || independentIgnitionEvidence);
     }
 
     /**
@@ -708,8 +836,10 @@ public class AccMonitor {
             int systemPowerKind =
                     classifyDiLink5PowerModeKind(systemPowerRaw);
 
-            String dumpPowerRaw =
-                    com.overdrive.app.byd.CarSvcTelemetry.powerModeLine();
+            DiLink5IgnitionEvidence.Sample ignition = Sealion7HdmiProjection.isIgnitionEvidenceEnabled()
+                    ? DiLink5IgnitionEvidence.read() : null;
+            String dumpPowerRaw = ignition == null
+                    ? com.overdrive.app.byd.CarSvcTelemetry.powerModeLine() : ignition.powerModeLine;
             int dumpPowerKind =
                     classifyDiLink5PowerModeKind(dumpPowerRaw);
             Boolean dumpOffAdmitted = null;
@@ -742,13 +872,13 @@ public class AccMonitor {
                     systemPowerKind == DILINK5_POWER_MODE_OFF
                     || Boolean.FALSE.equals(dumpOffAdmitted);
 
-            return rememberDiLink5Observation(
-                    resolveDiLink5AccObservation(
-                            accAnim,
-                            startupOn,
-                            iviAwake,
-                            powerOff,
-                            diagnostics));
+            DiLink5AccObservation legacy = resolveDiLink5AccObservation(
+                    accAnim, startupOn, iviAwake, powerOff, diagnostics);
+            if (ignition == null) return rememberDiLink5Observation(legacy);
+
+            return rememberDiLink5Observation(ignitionEdges.resolveSealion7(
+                    legacy, ignition, new java.io.File(ParkedShutdown.MARKER_PATH).isFile(),
+                    android.os.SystemClock.elapsedRealtime(), accAnim == 0 || powerOff));
         } catch (Throwable t) {
             return rememberDiLink5Observation(
                     DiLink5AccObservation.unknown(
@@ -756,6 +886,31 @@ public class AccMonitor {
                             t.getClass().getSimpleName() + ": "
                                     + t.getMessage()));
         }
+    }
+
+    static DiLink5AccObservation resolveSealion7Ignition(
+            DiLink5AccObservation legacy, DiLink5IgnitionEvidence.Sample ignition,
+            long opposingEdge, long confirmedOffEdge, boolean hasIndependentOff, boolean driveAdmitted) {
+        // Strong sources and unresolved OFF conflicts retain their existing precedence.
+        if (legacy.strong || hasIndependentOff) return legacy;
+        String detail = ignition.detail + ", " + legacy.detail;
+        long tupleElapsedMs = ignition.newestEventNanos / 1_000_000L;
+        if (Boolean.FALSE.equals(ignition.accOnAfter(opposingEdge))) {
+            return new DiLink5AccObservation(false, true, "Sealion 7 ignition", detail, tupleElapsedMs);
+        }
+        if (Boolean.TRUE.equals(ignition.accOnAfter(confirmedOffEdge))) {
+            // A remote heater can raise both READY indicators. A driver can then take over
+            // without changing that tuple. The tuple must postdate a confirmed OFF, but only
+            // the brake must postdate the heuristic park floor after a daemon restart.
+            long brakeElapsedMs = ignition.brakeEvidenceAfter(opposingEdge);
+            if (driveAdmitted || brakeElapsedMs > 0L) {
+                return new DiLink5AccObservation(true, true, "Sealion 7 ignition", detail,
+                        Math.max(tupleElapsedMs, brakeElapsedMs));
+            }
+            detail += ", no recent driver brake event";
+        }
+        // Preserve weak IVI + independent broadcast corroboration at the admission layer.
+        return new DiLink5AccObservation(legacy.accOn, legacy.strong, legacy.source, detail);
     }
 
     static DiLink5AccObservation resolveDiLink5AccObservation(
@@ -874,10 +1029,16 @@ public class AccMonitor {
         public final boolean strong;
         public final String source;
         public final String detail;
+        final long vehicleEventMs;
+
+        private DiLink5AccObservation(Boolean accOn, boolean strong, String source, String detail) {
+            this(accOn, strong, source, detail, 0L);
+        }
 
         private DiLink5AccObservation(
                 Boolean accOn, boolean strong,
-                String source, String detail) {
+                String source, String detail, long vehicleEventMs) {
+            this.vehicleEventMs = vehicleEventMs;
             this.accOn = accOn;
             this.strong = strong;
             this.source = source == null ? "unknown" : source;
@@ -968,13 +1129,14 @@ public class AccMonitor {
         }
     }
 
-    private static boolean publishDiLink5State(boolean isOn, String source) {
+    private static boolean publishDiLink5State(boolean isOn, String source, long sourceElapsedMs) {
         synchronized (AccMonitor.class) {
             accOn = isOn;
             inSentryMode = !isOn;
             lastProbeTrustworthy = true;
             accOnAuthoritative = true;
             accStateUpdatedAtElapsedMs = android.os.SystemClock.elapsedRealtime();
+            noteDiLink5IgnitionAdmission(isOn, sourceElapsedMs);
             if (isOn) lastAccOnElapsedMs = accStateUpdatedAtElapsedMs;
         }
         notifyAccEdge(isOn);

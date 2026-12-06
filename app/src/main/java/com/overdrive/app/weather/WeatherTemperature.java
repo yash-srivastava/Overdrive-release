@@ -65,8 +65,36 @@ public final class WeatherTemperature {
     // Drives the "rain likely" automation trigger; kept on the same cache clock as temp.
     private static final int PRECIP_HOURS = 6;
     private static volatile int cachedPrecipProb = -1;
+    // The same next-hours window as {localHour, probability %} pairs (Trip Briefing's rain note).
+    private static volatile int[][] cachedPrecipSlots = new int[0][];
+    // Current conditions from the same fetch (Custom Layouts' environment engine); null until fetched.
+    private static volatile Conditions cachedConditions;
+
+    /** WMO weather code, cloud cover 0..1, visibility in metres and wind in km/h; NaN where Open-Meteo omits one. */
+    public static final class Conditions {
+        public final int code;
+        public final double cloud;
+        public final double visibilityM;
+        public final double windKmh;
+        public final long fetchedAtMs;
+
+        Conditions(int code, double cloud, double visibilityM, double windKmh, long fetchedAtMs) {
+            this.code = code;
+            this.cloud = cloud;
+            this.visibilityM = visibilityM;
+            this.windKmh = windKmh;
+            this.fetchedAtMs = fetchedAtMs;
+        }
+    }
 
     private WeatherTemperature() {}
+
+    /** The last fetched current conditions, or null if none yet or older than {@link #STALE_MS}. Never blocks. */
+    public static Conditions getCachedConditions() {
+        Conditions c = cachedConditions;
+        if (c == null || System.currentTimeMillis() - c.fetchedAtMs > STALE_MS) return null;
+        return c;
+    }
 
     /**
      * Mean precipitation probability (%) over roughly the next {@value #PRECIP_HOURS}
@@ -77,6 +105,12 @@ public final class WeatherTemperature {
         if (cachedPrecipProb < 0) return -1;
         if (System.currentTimeMillis() - lastFetchTime > STALE_MS) return -1;
         return cachedPrecipProb;
+    }
+
+    /** Next-hours slots as {local hour, probability %}, empty when none or stale. Never blocks. */
+    public static int[][] getCachedPrecipSlots() {
+        if (System.currentTimeMillis() - lastFetchTime > STALE_MS) return new int[0][];
+        return cachedPrecipSlots;
     }
 
     /**
@@ -128,7 +162,8 @@ public final class WeatherTemperature {
             // precipitation-probability series (for the "rain likely" automation trigger).
             String url = String.format(Locale.US,
                     "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-                    + "&current=temperature_2m&hourly=precipitation_probability&forecast_days=1&timezone=auto",
+                    + "&current=temperature_2m,weather_code,cloud_cover,visibility,wind_speed_10m"
+                    + "&hourly=precipitation_probability&forecast_days=1&timezone=auto",
                     lat, lon);
             Request request = new Request.Builder()
                     .url(url)
@@ -144,8 +179,18 @@ public final class WeatherTemperature {
                     // Parse precip first so a temp-only success still updates rain (and
                     // vice versa); both share lastFetchTime set once below on any success.
                     int precip = parseMeanPrecip(root);
-                    if (precip >= 0) cachedPrecipProb = precip;
+                    if (precip >= 0) {
+                        cachedPrecipProb = precip;
+                        cachedPrecipSlots = parsePrecipSlots(root);
+                    }
                     JSONObject current = root.optJSONObject("current");
+                    if (current != null && current.has("weather_code") && !current.isNull("weather_code")) {
+                        cachedConditions = new Conditions(current.optInt("weather_code"),
+                                current.optDouble("cloud_cover", Double.NaN) / 100.0,
+                                current.optDouble("visibility", Double.NaN),
+                                current.optDouble("wind_speed_10m", Double.NaN),
+                                System.currentTimeMillis());
+                    }
                     if (current != null && current.has("temperature_2m")) {
                         double temp = current.getDouble("temperature_2m");
                         cachedTemp = temp;
@@ -198,6 +243,31 @@ public final class WeatherTemperature {
             return (int) Math.round(sum / (double) n);
         } catch (Exception e) {
             return -1;
+        }
+    }
+
+    private static int[][] parsePrecipSlots(JSONObject root) {
+        try {
+            JSONObject hourly = root.optJSONObject("hourly");
+            org.json.JSONArray times = hourly == null ? null : hourly.optJSONArray("time");
+            org.json.JSONArray probs = hourly == null ? null : hourly.optJSONArray("precipitation_probability");
+            if (times == null || probs == null || times.length() != probs.length()) return new int[0][];
+            int nowHour = java.time.LocalTime.now().getHour();
+            java.util.List<int[]> out = new java.util.ArrayList<>(PRECIP_HOURS);
+            boolean started = false;
+            for (int i = 0; i < times.length() && out.size() < PRECIP_HOURS; i++) {
+                String ts = times.optString(i, "");
+                int t = ts.indexOf('T');
+                if (t < 0 || ts.length() < t + 3) continue;
+                int hour = Integer.parseInt(ts.substring(t + 1, t + 3));
+                if (!started && hour != nowHour) continue;
+                started = true;
+                int p = probs.optInt(i, -1);
+                if (p >= 0) out.add(new int[] {hour, p});
+            }
+            return out.toArray(new int[0][]);
+        } catch (Exception e) {
+            return new int[0][];
         }
     }
 

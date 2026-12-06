@@ -1,0 +1,863 @@
+package com.overdrive.app.rails.host;
+
+import android.os.SystemClock;
+
+import com.overdrive.app.byd.BydDataCollector;
+import com.overdrive.app.byd.BydVehicleData;
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.rails.CommandResult;
+import com.overdrive.rails.RailsContract;
+import com.overdrive.rails.RailsServer;
+import com.overdrive.rails.VehicleCommand;
+
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+import static com.overdrive.rails.VehicleSnapshot.NO;
+import static com.overdrive.rails.VehicleSnapshot.UNKNOWN;
+import static com.overdrive.rails.VehicleSnapshot.YES;
+
+/**
+ * Runs the launcher's vehicle commands through the app's own vehicle-control paths (VehicleControlApiHandler, and so
+ * VehicleCommandRouter with its driving gates and the car's own confirmations). Each command reports REQUESTED at
+ * once, then CONFIRMED once the car's state reads back as requested (or the path confirmed it with the car, or there is
+ * no state to read), else REVERTED with a reason.
+ *
+ * <p>Never refuses a tap as busy. Commands are kept per control (one seat's heat, the airflow, a zone's temperature):
+ * a newer request for a control still waiting to be sent replaces it (the latest wins; relative steps add up), and
+ * one sent while an earlier one for the same control waits for its read-back takes over (the car is now driven to the
+ * newer target). A relative step waits for that read-back instead, as the car adds it to the value it reads at the
+ * time. Every request folded into another hears that one's outcome, so a client shows the result of what it last
+ * asked for. Different controls are sent back to back, one path call at a time, and their read-backs are watched
+ * together on the same thread, so a seat command never waits behind another control's six-second read-back.
+ *
+ * <p>Extension point: {@link #route} maps a command type to its request and read-back. The full climate controls
+ * (VehicleCommand 100..113) go to the same climate and seat actions as the app's vehicle controls, and read back
+ * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
+ * Fan-only, max cooling and purify have no verified read-back on these cars: the path's acceptance confirms them.
+ */
+final class RailsCommandRunner {
+    private static final long POLL_MS = 300L;
+
+    /** The vehicle side of a command; the daemon's is {@link DaemonVehicle}. */
+    interface Vehicle {
+        /** Runs {@code route}; returns the vehicle-control path's JSON reply. */
+        JSONObject execute(Route route) throws Exception;
+
+        /** YES when the car reads as {@code command} asked, NO when it reads otherwise, UNKNOWN when unreadable. */
+        int readback(VehicleCommand command);
+
+        /**
+         * As {@link #readback(VehicleCommand)}, with the path's reply: a relative step (fan or temperature) only
+         * learns its target from it ("fanLevel", "setpoint").
+         */
+        default int readback(VehicleCommand command, JSONObject reply) {
+            return readback(command);
+        }
+
+        /** True while {@code gate} (a StepUpGate action) would need a Face ID or fingerprint confirmation. */
+        boolean stepUpBlocks(String gate);
+    }
+
+    /** Where a command goes and how it is confirmed. */
+    static final class Route {
+        final String path;
+        final String body;
+        /** StepUpGate action, or null. */
+        final String gate;
+        /** Read the state back for this long after the path accepted it; 0: nothing to read. */
+        final long readbackMs;
+        /** The path itself confirms with the car's read-back (its reply says confirmation=local). */
+        final boolean carConfirms;
+
+        Route(String path, String body, String gate, long readbackMs, boolean carConfirms) {
+            this.path = path;
+            this.body = body;
+            this.gate = gate;
+            this.readbackMs = readbackMs;
+            this.carConfirms = carConfirms;
+        }
+    }
+
+    interface Results {
+        void send(RailsServer.Client client, CommandResult result);
+    }
+
+    /** One client's request; it hears the outcome of the job it ended up in. */
+    private static final class Rider {
+        final RailsServer.Client client;
+        final VehicleCommand command;
+
+        Rider(RailsServer.Client client, VehicleCommand command) {
+            this.client = client;
+            this.command = command;
+        }
+    }
+
+    /** What one control is asked to do: waiting to be sent, then (sent) waiting for its read-back. */
+    private static final class Job {
+        final int control;
+        VehicleCommand command;
+        Route route;
+        final ArrayList<Rider> riders = new ArrayList<>(2);
+        /** When it was sent (elapsedRealtime), for the logs. */
+        long started;
+        // Sent and watched: the path's reply, until when to read back, and whether the car ever answered.
+        JSONObject reply;
+        long deadline;
+        boolean readable;
+
+        Job(int control, VehicleCommand command, Route route) {
+            this.control = control;
+            this.command = command;
+            this.route = route;
+        }
+    }
+
+    private final Vehicle vehicle;
+    private final Results results;
+    private final Runnable onDone;
+    private final DaemonLogger log;
+    private final ThreadPoolExecutor executor;
+    private final Object lock = new Object();
+    // Under lock: the jobs waiting to be sent (in order, at most one per control), the one being sent, the sent ones
+    // whose read-back is watched (at most one per control), and whether the drain runs.
+    private final ArrayDeque<Job> pending = new ArrayDeque<>();
+    private Job sending;
+    private final ArrayList<Job> watched = new ArrayList<>();
+    private boolean draining;
+
+    RailsCommandRunner(Vehicle vehicle, Results results, Runnable onDone, DaemonLogger log) {
+        this.vehicle = vehicle;
+        this.results = results;
+        this.onDone = onDone;
+        this.log = log;
+        executor = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "RailsCommand");
+                    t.setDaemon(true);
+                    return t;
+                });
+        executor.allowCoreThreadTimeOut(true);
+    }
+
+    /** True while a command is queued, being sent or waiting for its read-back. */
+    boolean busy() {
+        synchronized (lock) {
+            return !pending.isEmpty() || sending != null || !watched.isEmpty();
+        }
+    }
+
+    /** Validates and queues {@code command}; returns a RailsContract.STATUS_* code (never busy). Binder thread. */
+    int submit(RailsServer.Client client, VehicleCommand command) {
+        Route route;
+        try {
+            route = route(command);
+        } catch (IllegalArgumentException invalid) {
+            return RailsContract.STATUS_INVALID;
+        }
+        if (route == null) return RailsContract.STATUS_UNSUPPORTED;
+        int control = controlOf(command);
+        // REQUESTED as soon as core takes it; it reaches the client before the outcome, which the command thread
+        // sends after this.
+        results.send(client, CommandResult.of(command, CommandResult.PHASE_REQUESTED, CommandResult.REASON_OK,
+                "requested"));
+        Rider rider = new Rider(client, command);
+        Job cancelled = null;
+        synchronized (lock) {
+            Job p = pendingFor(control);
+            if (p == null) {
+                Job j = new Job(control, command, route);
+                j.riders.add(rider);
+                pending.addLast(j);
+            } else {
+                p.riders.add(rider);
+                VehicleCommand merged = merge(p.command, command);
+                if (merged == null) {
+                    // Steps that cancel out: nothing left to send.
+                    pending.remove(p);
+                    cancelled = p;
+                } else {
+                    Route r = merged == command ? route : routeOrNull(merged);
+                    if (r == null) {
+                        merged = command;
+                        r = route;
+                    }
+                    p.command = merged;
+                    p.route = r;
+                }
+            }
+            if (!draining && cancelled == null) {
+                draining = true;
+                try {
+                    executor.execute(this::drain);
+                } catch (RuntimeException rejected) {
+                    draining = false;
+                    cancelled = pending.isEmpty() ? null : pending.pollLast();
+                }
+            }
+            lock.notifyAll();
+        }
+        if (cancelled != null) {
+            boolean stopping = executor.isShutdown();
+            end(cancelled, stopping ? CommandResult.PHASE_REVERTED : CommandResult.PHASE_CONFIRMED,
+                    stopping ? CommandResult.REASON_LOST : CommandResult.REASON_OK,
+                    stopping ? "core is stopping" : "no change left to send", CommandResult.EVIDENCE_ACCEPTED,
+                    SystemClock.elapsedRealtime());
+        }
+        return RailsContract.STATUS_OK;
+    }
+
+    void shutdown() {
+        executor.shutdownNow();
+    }
+
+    /** The command thread: sends what waits, in order, and watches the read-backs between sends. */
+    private void drain() {
+        try {
+            while (true) {
+                Job next;
+                synchronized (lock) {
+                    next = takeReady(true);
+                    if (next != null) {
+                        sending = next;
+                    } else if (pending.isEmpty() && watched.isEmpty()) {
+                        draining = false;
+                        return;
+                    }
+                }
+                if (next != null) {
+                    try {
+                        send(next);
+                    } finally {
+                        synchronized (lock) {
+                            sending = null;
+                        }
+                    }
+                    continue;
+                }
+                pollWatched();
+                synchronized (lock) {
+                    // (A step held for a read-back always has a watched job: this wait ends.)
+                    if (takeReady(false) == null && !watched.isEmpty()) lock.wait(POLL_MS);
+                }
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            ArrayList<Job> left = new ArrayList<>();
+            synchronized (lock) {
+                left.addAll(pending);
+                pending.clear();
+                left.addAll(watched);
+                watched.clear();
+                if (sending != null) left.add(sending);
+                sending = null;
+                draining = false;
+            }
+            for (Job j : left) {
+                end(j, CommandResult.PHASE_REVERTED, CommandResult.REASON_LOST, "core is stopping",
+                        CommandResult.EVIDENCE_NONE, j.started > 0 ? j.started : SystemClock.elapsedRealtime());
+            }
+        }
+    }
+
+    /** Sends one job; ends it, or leaves it watched for its read-back. */
+    private void send(Job job) throws InterruptedException {
+        job.started = SystemClock.elapsedRealtime();
+        // An earlier request for this control still waiting for its read-back: this one takes over, and its riders
+        // hear this outcome.
+        synchronized (lock) {
+            for (int i = watched.size() - 1; i >= 0; i--) {
+                Job w = watched.get(i);
+                if (w.control != job.control) continue;
+                watched.remove(i);
+                job.riders.addAll(0, w.riders);
+                log.info("Command " + VehicleCommand.typeName(w.command.type) + " #" + w.command.requestId
+                        + " superseded by #" + job.command.requestId + " before its read-back");
+            }
+        }
+        Route route = job.route;
+        try {
+            if (route.gate != null && vehicle.stepUpBlocks(route.gate)) {
+                end(job, CommandResult.PHASE_REVERTED, CommandResult.REASON_STEP_UP,
+                        "needs Face ID or fingerprint while remote screen control is active",
+                        CommandResult.EVIDENCE_NONE, job.started);
+                return;
+            }
+            JSONObject reply = vehicle.execute(route);
+            boolean ok = reply.optBoolean("success", reply.optBoolean("ok", false));
+            String outcome = reply.optString("outcome", "");
+            String message = reply.optString("message", reply.optString("error", ""));
+            if (!ok) {
+                String error = reply.optString("error", "");
+                int reason = error.startsWith("step_up_") ? CommandResult.REASON_STEP_UP
+                        : "blocked_driving".equals(outcome) ? CommandResult.REASON_BLOCKED
+                        : "not_supported".equals(outcome) ? CommandResult.REASON_UNSUPPORTED
+                        : CommandResult.REASON_FAILED;
+                end(job, CommandResult.PHASE_REVERTED, reason, message.isEmpty() ? outcome : message,
+                        CommandResult.EVIDENCE_NONE, job.started);
+                return;
+            }
+            if (route.carConfirms && "local".equals(reply.optString("confirmation"))) {
+                end(job, CommandResult.PHASE_CONFIRMED, CommandResult.REASON_OK, "confirmed by the car",
+                        CommandResult.EVIDENCE_CAR, job.started);
+                return;
+            }
+            if (route.readbackMs <= 0) {
+                end(job, CommandResult.PHASE_CONFIRMED, CommandResult.REASON_OK, "accepted by the car",
+                        CommandResult.EVIDENCE_ACCEPTED, job.started);
+                return;
+            }
+            job.reply = reply;
+            job.deadline = SystemClock.elapsedRealtime() + route.readbackMs;
+            // A first look at once: a quick car confirms before the next send.
+            if (!check(job)) {
+                synchronized (lock) {
+                    watched.add(job);
+                }
+            }
+        } catch (InterruptedException stopped) {
+            end(job, CommandResult.PHASE_REVERTED, CommandResult.REASON_LOST, "core is stopping",
+                    CommandResult.EVIDENCE_NONE, job.started);
+            throw stopped;
+        } catch (Throwable failure) {
+            end(job, CommandResult.PHASE_REVERTED, CommandResult.REASON_FAILED,
+                    failure.getClass().getSimpleName() + (failure.getMessage() != null ? ": " + failure.getMessage() : ""),
+                    CommandResult.EVIDENCE_NONE, job.started);
+        }
+    }
+
+    /** One read-back pass over the watched jobs. */
+    private void pollWatched() {
+        Job[] list;
+        synchronized (lock) {
+            list = watched.toArray(new Job[0]);
+        }
+        for (Job j : list) {
+            synchronized (lock) {
+                // Taken over by a newer send meanwhile.
+                if (!watched.contains(j)) continue;
+            }
+            if (check(j)) {
+                synchronized (lock) {
+                    watched.remove(j);
+                }
+            }
+        }
+    }
+
+    /** Reads {@code j} back once; true when it ended (confirmed, or out of time). */
+    private boolean check(Job j) {
+        int r;
+        try {
+            r = vehicle.readback(j.command, j.reply);
+        } catch (Throwable unreadable) {
+            r = UNKNOWN;
+        }
+        if (r == YES) {
+            end(j, CommandResult.PHASE_CONFIRMED, CommandResult.REASON_OK, "read back",
+                    CommandResult.EVIDENCE_READBACK, j.started);
+            return true;
+        }
+        if (r == NO) j.readable = true;
+        if (SystemClock.elapsedRealtime() < j.deadline) return false;
+        if (j.readable) {
+            end(j, CommandResult.PHASE_REVERTED, CommandResult.REASON_TIMEOUT,
+                    "the car's state did not change within " + j.route.readbackMs / 1000 + " s",
+                    CommandResult.EVIDENCE_NONE, j.started);
+        } else {
+            // Nothing to read on this car or in this state: the path's acceptance is all there is.
+            end(j, CommandResult.PHASE_CONFIRMED, CommandResult.REASON_OK,
+                    "accepted; the car's state is not readable here", CommandResult.EVIDENCE_ACCEPTED, j.started);
+        }
+        return true;
+    }
+
+    /** The job's outcome to every rider. */
+    private void end(Job job, int phase, int reason, String text, int evidence, long started) {
+        for (Rider rd : job.riders) {
+            CommandResult r = CommandResult.of(rd.command, phase, reason, text);
+            r.evidence = evidence;
+            results.send(rd.client, r);
+        }
+        log.info("Command " + VehicleCommand.typeName(job.command.type) + " #" + job.command.requestId + ": "
+                + CommandResult.phaseName(phase) + " (" + text + ") after " + (SystemClock.elapsedRealtime() - started)
+                + " ms" + (job.riders.size() > 1 ? " for " + job.riders.size() + " requests" : ""));
+        try {
+            onDone.run();
+        } catch (RuntimeException ignored) {
+            // The refresh is a courtesy.
+        }
+    }
+
+    private Job pendingFor(int control) {
+        for (Job j : pending) if (j.control == control) return j;
+        return null;
+    }
+
+    /**
+     * The first waiting job that may be sent now (removed from the queue when {@code take}), or null. Under lock. A
+     * relative step waits while its control's earlier job waits for its read-back: the car adds a step to the value it
+     * reads, so sent sooner it would land on the old value and the earlier step would be lost.
+     */
+    private Job takeReady(boolean take) {
+        for (java.util.Iterator<Job> it = pending.iterator(); it.hasNext(); ) {
+            Job j = it.next();
+            if (relative(j.command) && watchedFor(j.control)) continue;
+            if (take) it.remove();
+            return j;
+        }
+        return null;
+    }
+
+    /** A watched job on {@code control}, or (temperatures) on any zone: a "both" set moves the driver's dial too. */
+    private boolean watchedFor(int control) {
+        for (Job w : watched) if (w.control == control || (temperature(w.control) && temperature(control))) return true;
+        return false;
+    }
+
+    private static boolean temperature(int control) {
+        return control >= 20 && control <= 22;
+    }
+
+    private static boolean relative(VehicleCommand c) {
+        return c.type == VehicleCommand.CLIMATE_STEP_TEMP || c.type == VehicleCommand.CLIMATE_STEP_FAN;
+    }
+
+    /**
+     * What one control is: a command type and the seat, zone or side it acts on. Requests for one control replace
+     * each other; requests for different controls run one after the other.
+     */
+    static int controlOf(VehicleCommand c) {
+        switch (c.type) {
+            case VehicleCommand.LOCK:
+            case VehicleCommand.UNLOCK:
+                return 1;
+            case VehicleCommand.TRUNK_OPEN:
+            case VehicleCommand.TRUNK_CLOSE:
+                return 2;
+            case VehicleCommand.WINDOWS_CLOSE:
+            case VehicleCommand.WINDOWS_VENT:
+                return 3;
+            case VehicleCommand.FLASH_LIGHTS:
+            case VehicleCommand.FIND_CAR:
+                return 4;
+            case VehicleCommand.CLIMATE_ON:
+            case VehicleCommand.CLIMATE_OFF:
+                return 10;
+            case VehicleCommand.CLIMATE_SET_TEMP:
+            case VehicleCommand.CLIMATE_STEP_TEMP:
+                return 20 + Math.max(0, Math.min(2, c.intArg));
+            case VehicleCommand.CLIMATE_SET_FAN:
+            case VehicleCommand.CLIMATE_STEP_FAN:
+                return 30;
+            case VehicleCommand.CLIMATE_SET_DEFROST:
+                return 40 + (c.intArg == 1 ? 1 : 0);
+            case VehicleCommand.SEAT_SET_HEAT:
+                return 50 + (c.intArg == 1 ? 1 : 0);
+            case VehicleCommand.SEAT_SET_VENT:
+                return 60 + (c.intArg == 1 ? 1 : 0);
+            default:
+                // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat: one each.
+                return 1000 + c.type;
+        }
+    }
+
+    /**
+     * {@code newer} folded into {@code older} for the same control: relative steps add up (a step after a set moves
+     * the set's target), anything else is simply the newer request. Null when the steps cancel out.
+     */
+    private static VehicleCommand merge(VehicleCommand older, VehicleCommand newer) {
+        if (newer.type == VehicleCommand.CLIMATE_STEP_TEMP) {
+            if (older.type == VehicleCommand.CLIMATE_STEP_TEMP && !Float.isNaN(older.floatArg)
+                    && !Float.isNaN(newer.floatArg)) {
+                float sum = older.floatArg + newer.floatArg;
+                if (Math.abs(sum) < 0.01f) return null;
+                VehicleCommand m = copy(newer);
+                m.floatArg = sum;
+                return m;
+            }
+            if (older.type == VehicleCommand.CLIMATE_SET_TEMP && !Float.isNaN(older.floatArg)
+                    && !Float.isNaN(newer.floatArg)) {
+                VehicleCommand m = copy(older);
+                m.requestId = newer.requestId;
+                m.floatArg = Math.max(BydDataCollector.AC_SETPOINT_MIN_C,
+                        Math.min(BydDataCollector.AC_SETPOINT_MAX_C, older.floatArg + newer.floatArg));
+                return m;
+            }
+        } else if (newer.type == VehicleCommand.CLIMATE_STEP_FAN) {
+            if (older.type == VehicleCommand.CLIMATE_STEP_FAN) {
+                int sum = older.intArg + newer.intArg;
+                if (sum == 0) return null;
+                VehicleCommand m = copy(newer);
+                m.intArg = sum;
+                return m;
+            }
+            if (older.type == VehicleCommand.CLIMATE_SET_FAN) {
+                VehicleCommand m = copy(older);
+                m.requestId = newer.requestId;
+                m.intArg = Math.max(BydDataCollector.AC_FAN_LEVEL_MIN,
+                        Math.min(BydDataCollector.AC_FAN_LEVEL_MAX, older.intArg + newer.intArg));
+                return m;
+            }
+        }
+        return newer;
+    }
+
+    private static VehicleCommand copy(VehicleCommand c) {
+        VehicleCommand m = new VehicleCommand(c.type);
+        m.requestId = c.requestId;
+        m.intArg = c.intArg;
+        m.intArg2 = c.intArg2;
+        m.floatArg = c.floatArg;
+        return m;
+    }
+
+    private static Route routeOrNull(VehicleCommand c) {
+        try {
+            return route(c);
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    /** The request for {@code c}, or null when this core does not know its type. Throws on bad arguments. */
+    static Route route(VehicleCommand c) {
+        switch (c.type) {
+            case VehicleCommand.LOCK:
+                return new Route("/api/vehicle/lock", "", null, 6_000L, true);
+            case VehicleCommand.UNLOCK:
+                return new Route("/api/vehicle/unlock", "", com.overdrive.app.server.StepUpGate.UNLOCK, 6_000L, true);
+            case VehicleCommand.TRUNK_OPEN:
+                return new Route("/api/vehicle/trunk", "{\"action\":\"open\"}",
+                        com.overdrive.app.server.StepUpGate.TRUNK_OPEN, 15_000L, false);
+            case VehicleCommand.TRUNK_CLOSE:
+                return new Route("/api/vehicle/trunk", "{\"action\":\"close\"}", null, 25_000L, false);
+            case VehicleCommand.WINDOWS_CLOSE:
+                return new Route("/api/vehicle/window", "{\"area\":0,\"command\":2}", null, 20_000L, false);
+            case VehicleCommand.WINDOWS_VENT:
+                return new Route("/api/vehicle/window", "{\"action\":\"vent\"}", null, 20_000L, false);
+            case VehicleCommand.FLASH_LIGHTS:
+                return new Route("/api/vehicle/flash", "", null, 0L, false);
+            case VehicleCommand.FIND_CAR:
+                return new Route("/api/vehicle/find-car", "", null, 0L, false);
+            case VehicleCommand.CLIMATE_ON: {
+                float t = c.floatArg;
+                if (!Float.isNaN(t) && (t < 15f || t > 33f)) throw new IllegalArgumentException("temp");
+                String body = Float.isNaN(t) ? "{\"action\":\"power_on\"}"
+                        : String.format(Locale.ROOT, "{\"action\":\"power_on\",\"temp\":%.1f}", t);
+                return new Route("/api/vehicle/climate", body, null, 20_000L, false);
+            }
+            case VehicleCommand.CLIMATE_OFF:
+                return new Route("/api/vehicle/climate", "{\"action\":\"power_off\"}", null, 20_000L, false);
+            case VehicleCommand.CLIMATE_SET_TEMP: {
+                float t = c.floatArg;
+                if (Float.isNaN(t) || t < BydDataCollector.AC_SETPOINT_MIN_C || t > BydDataCollector.AC_SETPOINT_MAX_C
+                        || c.intArg < 0 || c.intArg > 2) {
+                    throw new IllegalArgumentException("zone/temp");
+                }
+                return new Route("/api/vehicle/climate", String.format(Locale.ROOT,
+                        "{\"action\":\"set_temp\",\"zone\":%d,\"temp\":%.1f}", c.intArg, t), null, 6_000L, false);
+            }
+            // ── The full climate controls (100..113): the climate and seat actions the app's own vehicle controls
+            // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
+            case VehicleCommand.CLIMATE_SET_FAN: {
+                if (c.intArg < BydDataCollector.AC_FAN_LEVEL_MIN || c.intArg > BydDataCollector.AC_FAN_LEVEL_MAX) {
+                    throw new IllegalArgumentException("fan");
+                }
+                return climate("{\"action\":\"set_fan\",\"fan\":" + c.intArg + "}", READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_STEP_FAN: {
+                int span = BydDataCollector.AC_FAN_LEVEL_MAX - BydDataCollector.AC_FAN_LEVEL_MIN;
+                if (c.intArg == 0 || c.intArg < -span || c.intArg > span) throw new IllegalArgumentException("fan step");
+                return climate("{\"action\":\"step_fan\",\"delta\":" + c.intArg + "}", READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_STEP_TEMP: {
+                int delta = tempNotches(c.floatArg);
+                if (c.intArg < 0 || c.intArg > 2) throw new IllegalArgumentException("zone");
+                return climate(String.format(Locale.ROOT, "{\"action\":\"step_temp\",\"zone\":%d,\"delta\":%d}",
+                        c.intArg, delta), READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_AUTO:
+                return climate(toggle("auto", c.intArg), READBACK_MS);
+            case VehicleCommand.CLIMATE_SET_SYNC:
+                return climate(toggle("sync", c.intArg), READBACK_MS);
+            case VehicleCommand.CLIMATE_SET_FAN_ONLY:
+                // No verified read-back of fan-only mode on these cars: the path's acceptance is the answer.
+                return climate(toggle("fan_only", c.intArg), 0L);
+            case VehicleCommand.CLIMATE_SET_RECIRC:
+                return climate(toggle("recirculate", c.intArg), READBACK_MS);
+            case VehicleCommand.CLIMATE_SET_DEFROST: {
+                if (c.intArg != 0 && c.intArg != 1) throw new IllegalArgumentException("defrost side");
+                return climate(toggle(c.intArg == 0 ? "defrost_front" : "defrost_rear", c.intArg2), READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_AIRFLOW: {
+                if (c.intArg < BydDataCollector.AC_WIND_MODE_MIN || c.intArg > BydDataCollector.AC_WIND_MODE_MAX) {
+                    throw new IllegalArgumentException("airflow");
+                }
+                return climate("{\"action\":\"set_airflow\",\"mode\":" + c.intArg + "}", READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_MAX_COOL:
+                return climate(toggle("max_cool", c.intArg), 0L);
+            case VehicleCommand.CLIMATE_SET_PURIFY:
+                return climate(toggle("purify", c.intArg), 0L);
+            case VehicleCommand.CLIMATE_SET_STEERING_HEAT:
+                return climate(toggle("steering_heat", c.intArg), READBACK_MS);
+            case VehicleCommand.SEAT_SET_HEAT:
+            case VehicleCommand.SEAT_SET_VENT: {
+                // The seat path takes levels 0..2 (off, low, high), as the car reports them.
+                if (c.intArg != 0 && c.intArg != 1) throw new IllegalArgumentException("seat");
+                if (c.intArg2 < 0 || c.intArg2 > SEAT_LEVEL_MAX) throw new IllegalArgumentException("seat level");
+                String action = c.type == VehicleCommand.SEAT_SET_HEAT ? "heating" : "ventilation";
+                return new Route("/api/vehicle/seat", String.format(Locale.ROOT,
+                        "{\"action\":\"%s\",\"position\":%d,\"level\":%d}", action, c.intArg + 1, c.intArg2),
+                        null, READBACK_MS, false);
+            }
+            default:
+                return null;
+        }
+    }
+
+    /** How long a climate control's new state may take to read back. */
+    private static final long READBACK_MS = 6_000L;
+    /** The highest seat heat or ventilation level the car has. */
+    private static final int SEAT_LEVEL_MAX = 2;
+
+    private static Route climate(String body, long readbackMs) {
+        return new Route("/api/vehicle/climate", body, null, readbackMs, false);
+    }
+
+    /** "{name}_on" or "{name}_off" for a switch argument of 1 or 0. */
+    private static String toggle(String name, int on) {
+        if (on != 0 && on != 1) throw new IllegalArgumentException(name);
+        return "{\"action\":\"" + name + (on == 1 ? "_on" : "_off") + "\"}";
+    }
+
+    /**
+     * A temperature step in °C as the car's dial notches (one degree of the unit it shows): the nearest whole step,
+     * never zero for a non-zero request, within one full range.
+     */
+    private static int tempNotches(float stepC) {
+        if (Float.isNaN(stepC) || Float.isInfinite(stepC) || stepC == 0f) throw new IllegalArgumentException("step");
+        int n = Math.round(stepC);
+        if (n == 0) n = stepC > 0f ? 1 : -1;
+        int span = BydDataCollector.AC_SETPOINT_MAX_F - BydDataCollector.AC_SETPOINT_MIN_F;
+        if (n < -span || n > span) throw new IllegalArgumentException("step");
+        return n;
+    }
+
+    /** The daemon's vehicle: VehicleControlApiHandler for the request, BydDataCollector for the read-back. */
+    static final class DaemonVehicle implements Vehicle {
+        @Override
+        public JSONObject execute(Route route) throws Exception {
+            // the emulator's scripted car (debug builds only)
+            com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
+            if (debug != null && debug.active()) return debug.execute(route.path, route.body);
+            ByteArrayOutputStream buf = new ByteArrayOutputStream(512);
+            com.overdrive.app.server.VehicleControlApiHandler.handle("POST", route.path, route.body, buf);
+            JSONObject body = jsonBody(buf.toByteArray());
+            if (body == null) throw new IllegalStateException("no reply from the vehicle path");
+            return body;
+        }
+
+        @Override
+        public boolean stepUpBlocks(String gate) {
+            if (com.overdrive.app.rails.widgets.DebugCarHooks.on()) return false;
+            // Core treats the launcher as the car screen: exempt, unless someone is controlling that screen remotely.
+            try {
+                return com.overdrive.app.server.StepUpGate.isGated(gate)
+                        && com.overdrive.app.server.RemoteDevViewApiHandler.isSessionActive();
+            } catch (Throwable unreadable) {
+                return false;
+            }
+        }
+
+        @Override
+        public int readback(VehicleCommand c, JSONObject reply) {
+            com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
+            if (debug != null && debug.active()) return debug.readback(c, reply);
+            if (c.type < VehicleCommand.CLIMATE_SET_FAN) return readback(c);
+            BydDataCollector col;
+            try {
+                col = BydDataCollector.getInstance();
+            } catch (Throwable unavailable) {
+                return UNKNOWN;
+            }
+            try {
+                return climateReadback(col, c, reply);
+            } catch (Throwable unreadable) {
+                return UNKNOWN;
+            }
+        }
+
+        /** The full climate controls' read-backs: the live HAL reads vehicle control uses, else the snapshot. */
+        private static int climateReadback(BydDataCollector col, VehicleCommand c, JSONObject reply) {
+            switch (c.type) {
+                case VehicleCommand.CLIMATE_SET_FAN:
+                    return same(col.readAcFanLevelNow(), c.intArg);
+                case VehicleCommand.CLIMATE_STEP_FAN:
+                    // the step answers with the level it wrote; reading that level back confirms it
+                    return reply != null && reply.has("fanLevel")
+                            ? same(col.readAcFanLevelNow(), reply.optInt("fanLevel", BydVehicleData.UNAVAILABLE))
+                            : UNKNOWN;
+                case VehicleCommand.CLIMATE_STEP_TEMP: {
+                    if (reply == null || !reply.has("setpoint")) return UNKNOWN;
+                    int area = c.intArg == 2 ? BydDataCollector.AC_TEMP_AREA_PASSENGER
+                            : BydDataCollector.AC_TEMP_AREA_DRIVER;
+                    return same(col.readAcSetpointNow(area), reply.optInt("setpoint", BydVehicleData.UNAVAILABLE));
+                }
+                case VehicleCommand.CLIMATE_SET_AUTO:
+                    return matches(col.readAcAutoModeNow(), c.intArg == 1);
+                case VehicleCommand.CLIMATE_SET_SYNC:
+                    return matches(col.readAcTemperatureSyncNow(), c.intArg == 1);
+                case VehicleCommand.CLIMATE_SET_DEFROST:
+                    return matches(col.readAcDefrostNow(c.intArg == 0 ? 1 : 2), c.intArg2 == 1);
+                case VehicleCommand.CLIMATE_SET_RECIRC: {
+                    BydVehicleData vd = col.getData();
+                    // as the snapshot reads it: DiLink 3/4 while powered, 0 fresh air / 1 recirculation
+                    if (vd == null || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() || !acCurrent(vd)
+                            || (vd.acCycleMode != 0 && vd.acCycleMode != 1)) {
+                        return UNKNOWN;
+                    }
+                    return (vd.acCycleMode == 1) == (c.intArg == 1) ? YES : NO;
+                }
+                case VehicleCommand.CLIMATE_SET_AIRFLOW: {
+                    BydVehicleData vd = col.getData();
+                    if (vd == null || !acCurrent(vd)) return UNKNOWN;
+                    return same(vd.acWindMode, c.intArg);
+                }
+                case VehicleCommand.CLIMATE_SET_STEERING_HEAT: {
+                    BydVehicleData vd = col.getData();
+                    // the car reports 2 heating, 1 off
+                    if (vd == null || (vd.steeringWheelHeat != 1 && vd.steeringWheelHeat != 2)) return UNKNOWN;
+                    return (vd.steeringWheelHeat == 2) == (c.intArg == 1) ? YES : NO;
+                }
+                case VehicleCommand.SEAT_SET_HEAT:
+                case VehicleCommand.SEAT_SET_VENT:
+                    return same(col.readSeatClimateNow(c.type == VehicleCommand.SEAT_SET_HEAT, c.intArg + 1), c.intArg2);
+                default:
+                    return UNKNOWN;
+            }
+        }
+
+        /** YES when [read] is [want], NO when it is another reading, UNKNOWN when the car gave none. */
+        private static int same(int read, int want) {
+            if (read == BydVehicleData.UNAVAILABLE || want == BydVehicleData.UNAVAILABLE) return UNKNOWN;
+            return read == want ? YES : NO;
+        }
+
+        private static int matches(Boolean read, boolean want) {
+            return read == null ? UNKNOWN : read == want ? YES : NO;
+        }
+
+        @Override
+        public int readback(VehicleCommand c) {
+            BydDataCollector col;
+            try {
+                col = BydDataCollector.getInstance();
+            } catch (Throwable unavailable) {
+                return UNKNOWN;
+            }
+            try {
+                switch (c.type) {
+                    case VehicleCommand.LOCK:
+                    case VehicleCommand.UNLOCK: {
+                        int s = col.readDoorLockState();
+                        if (s != BydDataCollector.DOOR_STATE_LOCK && s != BydDataCollector.DOOR_STATE_UNLOCK) {
+                            return UNKNOWN;
+                        }
+                        boolean locked = s == BydDataCollector.DOOR_STATE_LOCK;
+                        return locked == (c.type == VehicleCommand.LOCK) ? YES : NO;
+                    }
+                    case VehicleCommand.TRUNK_OPEN:
+                    case VehicleCommand.TRUNK_CLOSE: {
+                        int[] d = col.readAllDoorOpenStates();
+                        int boot = d != null && d.length > 5 ? d[5] : -1;
+                        if (boot != 0 && boot != 1) return UNKNOWN;
+                        return (boot == 1) == (c.type == VehicleCommand.TRUNK_OPEN) ? YES : NO;
+                    }
+                    case VehicleCommand.WINDOWS_CLOSE:
+                    case VehicleCommand.WINDOWS_VENT: {
+                        BydVehicleData vd = col.getData();
+                        int[] w = vd != null ? vd.windowOpenPercent : null;
+                        int known = 0;
+                        int open = 0;
+                        for (int i = 0; i < 4 && w != null && i < w.length; i++) {
+                            if (w[i] < 0 || w[i] > 100) continue;
+                            known++;
+                            if (w[i] > 0) open++;
+                        }
+                        if (known == 0) return UNKNOWN;
+                        if (c.type == VehicleCommand.WINDOWS_CLOSE) return open == 0 && known == 4 ? YES : NO;
+                        return open > 0 ? YES : NO;
+                    }
+                    case VehicleCommand.CLIMATE_ON:
+                    case VehicleCommand.CLIMATE_OFF: {
+                        BydVehicleData vd = col.getData();
+                        if (vd == null || vd.acStartState == BydVehicleData.UNAVAILABLE || !acCurrent(vd)) {
+                            return UNKNOWN;
+                        }
+                        return (vd.acStartState == 1) == (c.type == VehicleCommand.CLIMATE_ON) ? YES : NO;
+                    }
+                    case VehicleCommand.CLIMATE_SET_TEMP: {
+                        BydVehicleData vd = col.getData();
+                        if (vd == null || !acCurrent(vd)) return UNKNOWN;
+                        int zone = c.intArg;
+                        int a = zone == 2 ? UNKNOWN : setpointMatch(vd.acSetpointDriver, c.floatArg);
+                        int b = zone == 1 ? UNKNOWN : setpointMatch(vd.acSetpointPassenger, c.floatArg);
+                        if (zone == 1) return a;
+                        if (zone == 2) return b;
+                        if (a == UNKNOWN || b == UNKNOWN) return a == UNKNOWN ? b : a;
+                        return a == YES && b == YES ? YES : NO;
+                    }
+                    default:
+                        return UNKNOWN;
+                }
+            } catch (Throwable unreadable) {
+                return UNKNOWN;
+            }
+        }
+
+        // Legacy snapshots keep stale AC values while the car is off; DiLink 5 refreshes them directly.
+        private static boolean acCurrent(BydVehicleData vd) {
+            return com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                    || (vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2);
+        }
+
+        private static int setpointMatch(int raw, float targetC) {
+            if (raw == BydVehicleData.UNAVAILABLE) return UNKNOWN;
+            double c;
+            if (raw >= BydDataCollector.AC_SETPOINT_MIN_F && raw <= BydDataCollector.AC_SETPOINT_MAX_F) {
+                c = (raw - 32) * 5.0 / 9.0;
+            } else if (raw >= BydDataCollector.AC_SETPOINT_MIN_C && raw <= BydDataCollector.AC_SETPOINT_MAX_C) {
+                c = raw;
+            } else {
+                return UNKNOWN;
+            }
+            return Math.abs(c - targetC) <= 0.6 ? YES : NO;
+        }
+
+        private static JSONObject jsonBody(byte[] raw) {
+            if (raw == null || raw.length == 0) return null;
+            try {
+                String s = new String(raw, StandardCharsets.UTF_8);
+                int sep = s.indexOf("\r\n\r\n");
+                String body = (sep >= 0 ? s.substring(sep + 4) : s).trim();
+                if (body.isEmpty()) return null;
+                Object v = new JSONTokener(body).nextValue();
+                return v instanceof JSONObject ? (JSONObject) v : null;
+            } catch (Throwable unparseable) {
+                return null;
+            }
+        }
+    }
+}

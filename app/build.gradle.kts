@@ -15,12 +15,46 @@ plugins {
 
 val openh264Version = "2.6.0"
 
+// Private overlay: present only in official-build checkouts (gitignored here).
+// When present, its sources/resources/assets/native code join the main source set
+// and replace the public no-op stubs in src/oss.
+val privateApp = rootProject.file("private/app")
+val hasPrivateOverlay = File(privateApp, "src/main").isDirectory
+val officialProps = Properties().apply {
+    val f = rootProject.file("private/official.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+fun officialProp(key: String): String =
+    ((project.findProperty(key) as? String) ?: officialProps.getProperty(key, "")).trim()
+// Release signing: environment variables (CI), else private/signing.properties (local official
+// builds, gitignored in both repos). Neither present -> unsigned-key release config as before.
+val signingProps = Properties().apply {
+    val f = rootProject.file("private/signing.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+fun signingValue(env: String, key: String, fallback: String): String =
+    System.getenv(env) ?: signingProps.getProperty(key) ?: fallback
+
+// Source provenance baked into every APK: public and private commits, plus whether either tree was dirty.
+fun gitOut(dir: File, vararg args: String): String? = try {
+    val p = ProcessBuilder(listOf("git", "-C", dir.path) + args).redirectErrorStream(true).start()
+    val out = p.inputStream.bufferedReader().readText().trim()
+    if (p.waitFor() == 0) out else null
+} catch (e: Exception) { null }
+fun gitSha(dir: File): String = gitOut(dir, "rev-parse", "HEAD")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: ""
+fun gitDirty(dir: File): Boolean = gitOut(dir, "status", "--porcelain", "--untracked-files=no")?.isNotEmpty() ?: false
+val sourceSha = gitSha(rootProject.projectDir)
+val privateSha = if (hasPrivateOverlay) gitSha(rootProject.file("private")) else ""
+val sourceDirty = gitDirty(rootProject.projectDir)
+val privateDirty = hasPrivateOverlay && gitDirty(rootProject.file("private"))
+
 // SafeKeep sign-in app IDs for official builds: safekeep-oauth.properties at the repo root
 // (gitignored) or -P / ~/.gradle/gradle.properties overrides.
 // Empty in source builds, where users enter their own app registration instead.
 val safeKeepOAuth = Properties().apply {
-    val f = rootProject.file("safekeep-oauth.properties")
-    if (f.isFile) f.inputStream().use { load(it) }
+    val f = listOf(rootProject.file("safekeep-oauth.properties"), rootProject.file("private/safekeep-oauth.properties"))
+        .firstOrNull { it.isFile }
+    f?.inputStream()?.use { load(it) }
 }
 fun safeKeepOAuthField(key: String): String {
     val v = ((project.findProperty(key) as? String) ?: safeKeepOAuth.getProperty(key, "")).trim()
@@ -345,6 +379,8 @@ val preparePackagedMainAssets = tasks.register<Sync>("preparePackagedMainAssets"
     from("src/main/assets") {
         exclude("web/local/shared", "web/local/shared/**")
     }
+    if (hasPrivateOverlay) from(File(privateApp, "src/main/assets"))
+    else from("src/oss/assets")
     into(packagedMainAssetsDir)
 }
 
@@ -361,6 +397,8 @@ tasks.configureEach {
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     dependsOn(preparePackagedMainAssets)
     systemProperty("overdrive.packagedMainAssetsDir", packagedMainAssetsDir.get().asFile.absolutePath)
+    // CI keeps no test reports, so print the assertion message of a failed test.
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
 }
 
 
@@ -406,14 +444,15 @@ tasks.register("extractWebAssets") {
 android {
     signingConfigs {
         create("release") {
-            storeFile = file(System.getenv("KEYSTORE_FILE") ?: "release.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
-            keyAlias = System.getenv("KEY_ALIAS") ?: "key0"
+            storeFile = file(signingValue("KEYSTORE_FILE", "storeFile", "release.jks"))
+            storePassword = signingValue("KEYSTORE_PASSWORD", "storePassword", "")
+            keyPassword = signingValue("KEY_PASSWORD", "keyPassword", "")
+            keyAlias = signingValue("KEY_ALIAS", "keyAlias", "key0")
         }
     }
     namespace = "com.overdrive.app"
     compileSdk = 36
+    useLibrary("android.car", false)
 
     sourceSets {
         getByName("main") {
@@ -421,6 +460,21 @@ android {
             // The merge-task dependency above produces this directory before
             // AGP reads it; variant overlays remain unchanged.
             assets.setSrcDirs(listOf(packagedMainAssetsDir))
+            if (hasPrivateOverlay) {
+                java.srcDir(File(privateApp, "src/main/java"))
+                aidl.srcDir(File(privateApp, "src/main/aidl"))
+                res.srcDir(File(privateApp, "src/main/res"))
+            } else {
+                java.srcDir("src/oss/java")
+                res.srcDir("src/oss/res")
+                jniLibs.srcDir("src/oss/jniLibs")
+            }
+        }
+        getByName("test") {
+            if (hasPrivateOverlay) java.srcDir(File(privateApp, "src/test/java"))
+        }
+        getByName("androidTest") {
+            if (hasPrivateOverlay) java.srcDir(File(privateApp, "src/androidTest/java"))
         }
     }
     buildToolsVersion = "36.0.0"
@@ -444,8 +498,8 @@ android {
         // value (e.g. `-PoverdriveVersionName=27.4 -PoverdriveVersionCode=12`)
         // without a source edit per release; the defaults track the current
         // rolling head so a plain local build is still accurate.
-        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 102
-        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "50.0"
+        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 235
+        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "67.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Note: abiFilters removed - using splits.abi instead for size optimization
@@ -457,6 +511,17 @@ android {
         // OFF/empty by default (release/debug); braveheart flips them on. Restored from
         // the working build's generated BuildConfig (default-config fields).
         buildConfigField("boolean", "LOG_CAPTURE", "false")
+        buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
+        buildConfigField("String", "PRIVATE_SHA", "\"$privateSha\"")
+        // #1700: VLESS proxy credentials (Safe-encrypted) come only from the private overlay's
+        // official.properties; the open-source build has none and the proxy stays off.
+        for ((field, key) in listOf(
+            "VLESS_SERVER_ENC" to "vlessServerEnc", "VLESS_PORT_ENC" to "vlessPortEnc",
+            "VLESS_UUID_ENC" to "vlessUuidEnc", "VLESS_SHORT_ID_ENC" to "vlessShortIdEnc",
+            "VLESS_PUBLIC_KEY_ENC" to "vlessPublicKeyEnc", "VLESS_SNI_ENC" to "vlessSniEnc",
+        )) buildConfigField("String", field, "\"${officialProp(key)}\"")
+        buildConfigField("boolean", "SOURCE_DIRTY", "$sourceDirty")
+        buildConfigField("boolean", "PRIVATE_DIRTY", "$privateDirty")
         buildConfigField("String", "LOG_UPLOAD_URL", "\"\"")
         // Hard-off for the in-car DiLink 5 BYD Cloud keep-alive poller in this
         // release. A future build must deliberately flip this before the
@@ -523,7 +588,7 @@ android {
             // Optional: this ruleset is not part of the open-source tree, so only add it
             // when present. Without it the build still succeeds — console calls simply
             // survive R8 instead of being stripped.
-            val stripConsole = file("proguard-rules-strip-console.pro")
+            val stripConsole = File(privateApp, "proguard-rules-strip-console.pro")
             if (stripConsole.exists()) proguardFilesList.add(stripConsole)
             proguardFiles(*proguardFilesList.toTypedArray())
             
@@ -564,7 +629,7 @@ android {
             // than hardcoded, so this tree carries no deployment-specific endpoint.
             // Empty → the in-app log upload is disabled, same as release/debug.
             buildConfigField("String", "LOG_UPLOAD_URL",
-                "\"${project.findProperty("overdriveLogUploadUrl") as? String ?: ""}\"")
+                "\"${officialProp("overdriveLogUploadUrl")}\"")
         }
     }
     
@@ -666,6 +731,10 @@ val bydautoStubsJar = tasks.register<Jar>("bydautoStubsJar") {
 }
 
 dependencies {
+    // The glass widget engine (widgets overlay, Widget Builder renderer, glass fonts and strings).
+    implementation(project(":glasskit"))
+    // Launcher rails contract: the daemon hosts the rails, the app process brokers them.
+    implementation(project(":launcher-contracts"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
@@ -711,6 +780,7 @@ dependencies {
     
     // ADB client for daemon launching
     implementation(libs.dadb)
+    implementation(libs.bouncycastle.bcpkix)
     
     // WebSocket server for zero-latency H.264 streaming
     implementation("org.java-websocket:Java-WebSocket:1.5.4")
@@ -725,17 +795,27 @@ dependencies {
     // producing 200–300 ms eglSwapBuffers stalls during recording. CPU
     // inference is the only physical bypass for the bandwidth contention.
     // See YoloDetector.kt for the full mechanism comment.
-    implementation("org.tensorflow:tensorflow-lite:2.14.0")
-    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    // LiteRT 1.x is the same runtime under its new coordinates (package org.tensorflow.lite
+    // unchanged). From this line on, XNNPACK also runs convolutions with INT8 weights and
+    // float activations, which is what the shipped yolo26n is made of.
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
+    if (hasPrivateOverlay) {
+        // Custom Layouts (private overlay): one-time bake of the user's car into cached sprites.
+        implementation("com.google.android.filament:filament-android:1.75.1")
+        implementation("com.google.android.filament:gltfio-android:1.75.1")
+        // The car sprite baker (private overlay), shared by Custom Layouts and the launcher.
+        implementation(project(":carbaker"))
+    }
+    implementation("com.google.ai.edge.litert:litert-support:1.4.2")
     
     // OkHttp for Telegram HTTP client with proxy support
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
     
     // Encrypted SharedPreferences for secure token/owner storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // SafeKeep SFTP destination (pure Java, BSD-style licence, no mandatory dependencies).
-    implementation("com.github.mwiede:jsch:2.28.7")
+    implementation("com.github.mwiede:jsch:2.28.8")
     // SafeKeep age encryption uses Tink's X25519/HKDF. Already on the runtime classpath at this
     // exact version via security-crypto; declared so it is visible at compile time.
     implementation("com.google.crypto.tink:tink-android:1.8.0")
@@ -764,3 +844,87 @@ dependencies {
     testImplementation(files(bydautoStubsJar.flatMap { it.archiveFile }))
 }
 
+
+// lv2-bundle ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// Official builds carry the launcher APK as an asset (assets/launcher/launcher.apk), with its version code, name,
+// size and SHA-256 recorded beside it (assets/launcher/launcher.properties), so core compares versions without
+// opening the APK. A debug app carries the debug launcher; release and braveheart carry the release one. Each is
+// signed like the app (core refuses one that is not). -PlauncherBundleBuildType=debug|release overrides the pick.
+// The open-source build has no :launcher and carries none.
+abstract class BundleLauncherApk : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val apkDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val launcherBuildType: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val dir = apkDirectory.get().asFile
+        val metadata = File(dir, "output-metadata.json")
+        if (!metadata.isFile) throw GradleException("No launcher APK metadata at $metadata")
+        @Suppress("UNCHECKED_CAST")
+        val elements = ((groovy.json.JsonSlurper().parse(metadata) as Map<String, Any?>)["elements"]
+            as? List<Map<String, Any?>>).orEmpty()
+        val element = elements.firstOrNull { e ->
+            @Suppress("UNCHECKED_CAST")
+            (e["filters"] as? List<Map<String, Any?>>).orEmpty().any { it["value"] == "arm64-v8a" }
+        } ?: elements.singleOrNull() ?: throw GradleException("No arm64-v8a launcher APK in $metadata")
+        val apk = File(dir, element["outputFile"] as String)
+        if (!apk.isFile) throw GradleException("Launcher APK missing: $apk")
+        if (apk.name.contains("-unsigned")) {
+            throw GradleException("The ${launcherBuildType.get()} launcher is unsigned; configure the app's release " +
+                "signing (KEYSTORE_FILE or private/signing.properties) so the launcher is signed like the app")
+        }
+        val versionCode = (element["versionCode"] as Number).toInt()
+        val versionName = (element["versionName"] as? String)?.takeIf { it.isNotBlank() } ?: versionCode.toString()
+        val digest = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        val sha = digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        val out = File(outputDirectory.get().asFile, "launcher")
+        outputDirectory.get().asFile.deleteRecursively()
+        out.mkdirs()
+        apk.copyTo(File(out, "launcher.apk"), overwrite = true)
+        File(out, "launcher.properties").writeText(
+            "versionCode=$versionCode\nversionName=$versionName\nsha256=$sha\nsize=${apk.length()}\n" +
+                "buildType=${launcherBuildType.get()}\n"
+        )
+    }
+}
+
+// The library modules (:glasskit, :launcher-contracts, :carbaker) have no braveheart build type: braveheart, and
+// release with it (their native build is shared), resolve them as release.
+android.buildTypes.getByName("braveheart").matchingFallbacks += listOf("release")
+
+val bundledLauncher = rootProject.findProject(":launcher")
+if (bundledLauncher != null) {
+    androidComponents {
+        onVariants { variant ->
+            val launcherType = (project.findProperty("launcherBundleBuildType") as? String)
+                ?: if (variant.buildType == "debug") "debug" else "release"
+            val cap = variant.name.replaceFirstChar { it.uppercase() }
+            val bundleTask = tasks.register<BundleLauncherApk>("bundle${cap}Launcher") {
+                // The launcher's own export of its APK (AGP's artifact): Android Studio's builds keep APKs out of
+                // build/outputs/apk, where this used to look ("No launcher APK metadata" in the IDE).
+                dependsOn("${bundledLauncher.path}:export${launcherType.replaceFirstChar { it.uppercase() }}Apk")
+                apkDirectory.set(bundledLauncher.layout.buildDirectory.dir("bundle-export/$launcherType"))
+                launcherBuildType.set(launcherType)
+                outputDirectory.set(layout.buildDirectory.dir("generated/launcherBundle/${variant.name}"))
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(bundleTask, BundleLauncherApk::outputDirectory)
+            // Stored, not deflated: the APK is compressed already, and core streams it straight out.
+            variant.androidResources.noCompress.add("launcher.apk")
+        }
+    }
+}

@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.wireguard_title">WireGuard - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=11"></script>
-    <script src="../shared/app-shell.js?v=19"></script>
-    <link rel="stylesheet" href="../shared/styles.css?v=38">
-    <link rel="stylesheet" href="../shared/revamp.css?v=2">
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <style>
         .conn-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
         .conn-dot.connected { background: var(--status-success); box-shadow: 0 0 6px var(--status-success-container); }
@@ -44,7 +44,7 @@
 </head>
 <body class="r-settings">
     <div class="app-layout">
-        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=19) -->
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
         <div id="app-shell-mount"></div>
         <main class="main-content">
             <div class="mobile-header">
@@ -70,6 +70,26 @@
                                 <div id="wgDetail" class="wg-detail"></div>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Dashboard exposure preference (applied by wgproxy on restart) -->
+                <div class="card" style="margin-bottom:12px;">
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <label class="setting-name" for="wgExpose" data-i18n="wireguard.expose_label">Dashboard reachable over WireGuard</label>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="wgExpose" disabled onchange="WG.setExpose(this)"
+                                           aria-describedby="wgExposeWarning wgExposeRestart">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="hint" id="wgExposeWarning" data-i18n="wireguard.expose_warning">Every peer that can reach the car's tunnel address can open the login page. Restrict access on the WireGuard server.</div>
+                        <div class="hint" id="wgExposeRestart" data-i18n="wireguard.expose_restart">This is the saved preference, not live reachability. Restart WireGuard on the car to apply changes.</div>
                     </div>
                 </div>
 
@@ -100,7 +120,7 @@
 
                         <div class="form-actions">
                             <button id="wgDeleteBtn" class="btn btn-secondary" style="display:none;" onclick="WG.remove()" data-i18n="wireguard.delete">Delete config</button>
-                            <button class="btn btn-primary" onclick="WG.save()" data-i18n="wireguard.save">Save config</button>
+                            <button id="wgSaveBtn" class="btn btn-primary" onclick="WG.save()" data-i18n="wireguard.save">Save config</button>
                         </div>
                     </div>
                 </div>
@@ -111,10 +131,10 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js"></script>
-    <script src="../shared/core.js?v=24"></script>
-    <script src="../shared/update-flow.js?v=3"></script>
-    <script src="../shared/wireguard.js?v=1"></script>
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/wireguard.js?v=6"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 
 import org.json.JSONObject;
 
@@ -55,7 +56,7 @@ public final class GlassWidgetsApiHandler {
             return true;
         }
         if (p.equals("/api/widgets/live") && method.equals("GET")) {
-            HttpResponse.sendJson(out, live(path.contains("dyn=1")).toString());
+            HttpResponse.sendJson(out, live(path.contains("dyn=1"), path.contains("drive=1")).toString());
             return true;
         }
         if (p.equals("/api/widgets/automations") && method.equals("GET")) {
@@ -72,16 +73,21 @@ public final class GlassWidgetsApiHandler {
         return false;
     }
 
+    /** One 10 Hz cluster-feed read interval plus jitter: while such a reader runs, its readings serve these. */
+    private static final long SHARED_READ_MAX_AGE_MS = 150L;
+
     /**
      * One reading for the live widgets while they show, once a second (live drive) to four times
      * ([dynamics]: also the pedals and motor speeds). The blind-spot zones ride along, so they light
-     * without waiting for the summary.
+     * without waiting for the summary. [drive]: a custom widget reads power, so a DiLink 3/4 plug-in
+     * hybrid's drive power is read too.
      */
-    private static JSONObject live(boolean dynamics) throws Exception {
+    private static JSONObject live(boolean dynamics, boolean drive) throws Exception {
         JSONObject o = new JSONObject();
         o.put("ts", System.currentTimeMillis());
         Object kmh = JSONObject.NULL;
         Object kw = JSONObject.NULL;
+        Object driveKw = JSONObject.NULL;
         try {
             com.overdrive.app.byd.BydDataCollector c = com.overdrive.app.byd.BydDataCollector.getInstance();
             com.overdrive.app.byd.BydVehicleData vd = c.getData();
@@ -89,14 +95,16 @@ public final class GlassWidgetsApiHandler {
             com.overdrive.app.byd.BydDataCollector.FastDynamics fd = dynamics ? c.getFastDynamics() : null;
             boolean fresh = fd != null && Math.abs(System.currentTimeMillis() - fd.timestamp) < 1000L;
             double speed = fresh && fd.speedKmh >= 0 ? fd.speedKmh
-                    : dynamics ? c.readSpeedNowKmh() : vd != null ? vd.speedKmh : Double.NaN;
+                    : dynamics ? c.readSpeedNowKmh(SHARED_READ_MAX_AGE_MS) : vd != null ? vd.speedKmh : Double.NaN;
             if (Double.isNaN(speed) && vd != null) speed = vd.speedKmh;
             if (!Double.isNaN(speed) && speed >= 0) kmh = Math.round(speed * 10.0) / 10.0;
-            double power = c.readDrivePowerNowKw();
+            double power = c.readDrivePowerNowKw(SHARED_READ_MAX_AGE_MS);
             if (!Double.isNaN(power)) kw = Math.round(power * 10.0) / 10.0;
+            double hybrid = drive ? c.readHybridDrivePowerNowKw(SHARED_READ_MAX_AGE_MS) : Double.NaN;
+            if (!Double.isNaN(hybrid)) driveKw = Math.round(hybrid * 10.0) / 10.0;
             if (dynamics) {
                 o.put("accelPct", pedal(fresh ? fd.accelPercent : c.readAccelNow()));
-                o.put("brakePct", pedal(fresh ? fd.brakePercent : c.readBrakeNow()));
+                o.put("brakePct", pedal(fresh ? fd.brakePercent : c.readBrakeNow(SHARED_READ_MAX_AGE_MS)));
                 o.put("frontRpm", vd == null || vd.frontMotorSpeed == com.overdrive.app.byd.BydVehicleData.UNAVAILABLE
                         ? JSONObject.NULL : (Object) vd.frontMotorSpeed);
                 o.put("rearRpm", vd == null || vd.rearMotorSpeed == com.overdrive.app.byd.BydVehicleData.UNAVAILABLE
@@ -107,6 +115,7 @@ public final class GlassWidgetsApiHandler {
         }
         o.put("speedKmh", kmh);
         o.put("packKw", kw);
+        o.put("driveKw", driveKw);
         try {
             JSONObject bs = new JSONObject();
             bs.put("left", com.overdrive.app.automation.condition.BlindSpotEvent.widgetLevel(true));
@@ -126,7 +135,8 @@ public final class GlassWidgetsApiHandler {
         Boolean enabled = null;
         try {
             JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject(SECTION);
-            enabled = cfg != null && cfg.optBoolean("enabled", false);
+            enabled = cfg != null && cfg.optBoolean("enabled", false)
+                    && !ServiceModeFeatureGate.isPaused("widgets");
         } catch (Throwable t) {
             logger.warn("config unavailable: " + t.getMessage());
         }
@@ -139,7 +149,8 @@ public final class GlassWidgetsApiHandler {
         boolean enabled = false;
         try {
             JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject(SECTION);
-            enabled = cfg != null && cfg.optBoolean("enabled", false);
+            enabled = cfg != null && cfg.optBoolean("enabled", false)
+                    && !ServiceModeFeatureGate.isPaused("widgets");
         } catch (Throwable t) {
             logger.warn("config unavailable: " + t.getMessage());
         }
@@ -150,7 +161,26 @@ public final class GlassWidgetsApiHandler {
         return enabled;
     }
 
-    private static JSONObject foreground() throws Exception {
+    /** The main display's top activity: {@code {pkg, cls, base}} (any may be null) plus homeTask. */
+    public static final class Top {
+        public final String pkg;
+        public final String cls;
+        public final String base;
+        public final Boolean homeTask;
+
+        Top(String pkg, String cls, String base, Boolean homeTask) {
+            this.pkg = pkg;
+            this.cls = cls;
+            this.base = base;
+            this.homeTask = homeTask;
+        }
+    }
+
+    /**
+     * The activity on top of the main display, read live (one task query). Also used by the
+     * camera's BYD100F factory-view check (#1001). An unreadable task list reports nulls.
+     */
+    public static Top mainDisplayTopActivity() {
         String pkg = null;
         String cls = null;
         String base = null;
@@ -186,6 +216,15 @@ public final class GlassWidgetsApiHandler {
         } catch (Throwable ignored) {
             // A firmware that denies the task query reports "unknown", never "home".
         }
+        return new Top(pkg, cls, base, homeTask);
+    }
+
+    private static JSONObject foreground() throws Exception {
+        Top top = mainDisplayTopActivity();
+        String pkg = top.pkg;
+        String cls = top.cls;
+        String base = top.base;
+        Boolean homeTask = top.homeTask;
         JSONObject o = new JSONObject();
         o.put("pkg", pkg == null ? JSONObject.NULL : pkg);
         // The class matters inside a launcher: its app list is another activity of the same package,

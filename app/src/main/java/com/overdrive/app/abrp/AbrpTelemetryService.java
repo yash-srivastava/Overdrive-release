@@ -18,7 +18,6 @@ import com.overdrive.app.mqtt.TelemetryDiffer;
 
 import org.json.JSONObject;
 
-import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -70,27 +69,8 @@ public class AbrpTelemetryService {
     private final GpsMonitor gpsMonitor;
     private final GearMonitor gearMonitor;
 
-    // Reflection-accessed devices
-    private Object engineDevice;        // BYDAutoEngineDevice
-    private Method getEnginePowerMethod;
-    private Object chargingDevice;      // BYDAutoChargingDevice
-    private Method getChargingGunStateMethod;
-    private Object instrumentDevice;    // BYDAutoInstrumentDevice
-    private Method getOutCarTemperatureMethod;
-    private Object statisticDevice;     // BYDAutoStatisticDevice
-    private Method getTotalMileageValueMethod;
-    private Object speedDevice;         // BYDAutoSpeedDevice
-    private Method getCurrentSpeedMethod;
-    private Object acDevice;            // BYDAutoAcDevice
-    private Method getTempratureMethod;
-    private Object gearboxDevice;       // BYDAutoGearboxDevice
-    private Method getGearboxAutoModeTypeMethod;
-
-    // HTTP client (proxy configured lazily on first upload)
+    // HTTP client; routing is per request via ProxyHelper.chainProxySelector().
     private OkHttpClient httpClient;
-    private volatile boolean proxyChecked = false;
-    private volatile long lastProxyCheckTime = 0;
-    private volatile Boolean lastProxyAvailable = null;
 
     // Scheduler
     private ScheduledExecutorService scheduler;
@@ -506,9 +486,7 @@ public class AbrpTelemetryService {
                 } else {
                     failedUploads++;
                     consecutiveFailures++;
-                    // Invalidate proxy cache on HTTP error — may need to switch proxy mode
-                    proxyChecked = false;
-                    com.overdrive.app.mqtt.ProxyHelper.invalidateCache();
+                    // An HTTP status means the route worked; keep the proxy caches.
                     logger.warn("Upload failed: HTTP " + response.code() + " - " + responseBody);
                     return false;
                 }
@@ -519,7 +497,6 @@ public class AbrpTelemetryService {
             consecutiveFailures++;
             // Invalidate proxy cache on connection error — proxy state may have changed
             // (e.g., singbox started after we cached a direct connection)
-            proxyChecked = false;
             com.overdrive.app.mqtt.ProxyHelper.invalidateCache();
             logger.error("Upload error: " + e.getMessage());
             return false;
@@ -732,54 +709,5 @@ public class AbrpTelemetryService {
      */
     public boolean isRunning() {
         return running;
-    }
-
-    // ==================== HELPERS ====================
-
-    /**
-     * Create a PermissionBypassContext for BYD device access.
-     * Follows the same pattern as AccSentryDaemon and CameraDaemon.
-     */
-    private Context createPermissiveContext(Context context) {
-        try {
-            return new PermissionBypassContext(context);
-        } catch (Exception e) {
-            logger.error("Failed to create PermissionBypassContext: " + e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * Context wrapper that bypasses BYD permission checks.
-     * Required for accessing BYD hardware services without signature permissions.
-     */
-    private static class PermissionBypassContext extends android.content.ContextWrapper {
-        public PermissionBypassContext(Context base) {
-            super(base);
-        }
-
-        @Override
-        public void enforceCallingOrSelfPermission(String permission, String message) {}
-
-        @Override
-        public void enforcePermission(String permission, int pid, int uid, String message) {}
-
-        @Override
-        public void enforceCallingPermission(String permission, String message) {}
-
-        @Override
-        public int checkCallingOrSelfPermission(String permission) {
-            return android.content.pm.PackageManager.PERMISSION_GRANTED;
-        }
-
-        @Override
-        public int checkPermission(String permission, int pid, int uid) {
-            return android.content.pm.PackageManager.PERMISSION_GRANTED;
-        }
-
-        @Override
-        public int checkSelfPermission(String permission) {
-            return android.content.pm.PackageManager.PERMISSION_GRANTED;
-        }
     }
 }

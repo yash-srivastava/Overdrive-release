@@ -172,6 +172,10 @@
     border-color: var(--primary);
     box-shadow: 0 0 0 2px var(--vc-pill-bg), 0 0 0 4px var(--primary);
 }
+/* The interior colour button: dashed while the model's own interior is kept, filled with the
+   chosen colour otherwise (vehicle-control.js sets the fill and a readable seat colour). */
+.vc-swatch-interior svg { width: 18px; height: 18px; }
+.vc-swatch-interior.active { border-style: solid; border-color: var(--vc-border); }
 
 /* Custom listbox: the WebView paints a native <select> popup with its own
    orange highlight that CSS cannot reach. The hidden <select> stays the
@@ -548,6 +552,12 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
     -webkit-flex-wrap: wrap; flex-wrap: wrap;
 }
 .vc-panel-row > * { margin: 4px; }
+/* Right-hand drive (#1844): the driver's seat tiles (position 1) sit on the right. */
+#panelSeats.vc-seats-rhd > * { -webkit-order: 5; order: 5; }
+#panelSeats.vc-seats-rhd > #btnSeatHeat2 { -webkit-order: 1; order: 1; }
+#panelSeats.vc-seats-rhd > #btnSeatCool2 { -webkit-order: 2; order: 2; }
+#panelSeats.vc-seats-rhd > #btnSeatHeat1 { -webkit-order: 3; order: 3; }
+#panelSeats.vc-seats-rhd > #btnSeatCool1 { -webkit-order: 4; order: 4; }
 
 /* Sound panel: engine-sound sub-group (toggle + preset stepper) sits together
    on its own line below the tone tiles. */
@@ -902,6 +912,71 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
     font-size: var(--fs-title); font-weight: 700; color: var(--vc-text-primary);
     font-variant-numeric: tabular-nums;
     -webkit-flex-shrink: 0; flex-shrink: 0;
+}
+.vc-readout--temp-wheel {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    cursor: pointer;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 6px;
+    margin: -4px -2px;
+}
+.vc-temp-wheel-overlay {
+    position: fixed;
+    left: 0; right: 0; top: 0; bottom: 0;
+    z-index: 10050;
+    display: -webkit-flex; display: flex;
+    -webkit-align-items: center; align-items: center;
+    -webkit-justify-content: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.38);
+    opacity: 0;
+    pointer-events: none;
+    -webkit-transition: opacity 0.22s ease;
+    transition: opacity 0.22s ease;
+}
+.vc-temp-wheel-overlay.is-visible { opacity: 1; }
+.vc-temp-wheel {
+    position: relative;
+    width: 120px;
+}
+.vc-temp-wheel-window {
+    position: relative;
+    height: 220px;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: rgba(24, 24, 27, 0.92);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.vc-temp-wheel-inner {
+    will-change: transform;
+    -webkit-transition: -webkit-transform 0.12s ease-out;
+    transition: transform 0.12s ease-out;
+}
+.vc-temp-wheel-item {
+    display: -webkit-flex; display: flex;
+    -webkit-align-items: center; align-items: center;
+    -webkit-justify-content: center; justify-content: center;
+    height: 44px;
+    font-size: var(--fs-title);
+    font-weight: 700;
+    color: var(--vc-text-primary);
+    font-variant-numeric: tabular-nums;
+    -webkit-transition: opacity 0.12s ease, -webkit-transform 0.12s ease;
+    transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.vc-temp-wheel-center {
+    pointer-events: none;
+    position: absolute;
+    left: 8px; right: 8px;
+    top: 50%;
+    margin-top: -22px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
 }
 
 /* Ambient lights colour ramp — its own full-width card under the DRL row. */
@@ -1390,6 +1465,9 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
 }
 .vc-climate-schedule .vc-seg:first-child { margin-left: 0; }
 .vc-climate-schedule .vc-seg:last-child { margin-right: 0; }
+/* RTL: the first segment sits on the right, so trim the outer (right) edge instead. */
+[dir="rtl"] .vc-climate-schedule .vc-seg:first-child { margin-left: 1px; margin-right: 0; }
+[dir="rtl"] .vc-climate-schedule .vc-seg:last-child { margin-right: 1px; margin-left: 0; }
 .vc-climate-actions {
     display: -webkit-flex; display: flex;
     -webkit-align-items: stretch; align-items: stretch;
@@ -1559,6 +1637,84 @@ button.vc-pill:active { -webkit-transform: scale(.95); transform: scale(.95); }
 .vc-safety-row input:disabled + .toggle-slider { opacity: .45; cursor: not-allowed; }
 /* A guard switched off is worth noticing, so the Safety tab's dot is amber. */
 .vc-tab[data-panel="panelSafety"] .tab-dot { background: var(--warning); }
+
+/* Face ID / fingerprint lock, the last section of the Safety panel. Chrome 58: no flex gap. */
+#panelSafety .vc-stepup {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--vc-border);
+}
+.vc-stepup-head { padding-bottom: 8px; }
+.vc-stepup-head .vc-safety-name { font-weight: 700; }
+.vc-stepup-sub {
+    padding: 14px 0 4px;
+    font-size: var(--fs-label);
+    font-weight: 600;
+    color: var(--vc-text-secondary);
+}
+.vc-stepup-empty { padding: 4px 0; }
+.vc-stepup-block { padding-top: 12px; }
+.vc-stepup-block > .vc-modal-btn,
+.vc-stepup-pair > .vc-modal-btn { margin-top: 8px; }
+.vc-stepup-pair { padding-top: 8px; }
+.vc-stepup .vc-modal-btn:disabled { opacity: .45; cursor: not-allowed; }
+.vc-stepup-phone > .vc-modal-btn {
+    -webkit-flex-shrink: 0; flex-shrink: 0;
+    margin-left: 16px;
+}
+[dir="rtl"] .vc-stepup-phone > .vc-modal-btn { margin-left: 0; margin-right: 16px; }
+.vc-stepup .vc-stepup-remove { color: var(--danger); }
+.vc-stepup-code {
+    padding: 8px 0 8px .2em;
+    font-family: var(--family-mono, monospace);
+    font-size: 44px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: .2em;
+    text-align: center;
+    color: var(--vc-text-strong);
+}
+.vc-stepup-countdown { text-align: center; }
+.vc-stepup-expired { color: var(--danger); }
+.vc-stepup-done { color: var(--status-success); font-weight: 600; }
+.vc-stepup-form { margin: 0; }
+.vc-stepup-result { padding-top: 8px; color: var(--vc-text-primary); }
+.vc-stepup-result.is-error { color: var(--danger); }
+/* Focus lands here only so the outcome is read out; it isn't a control. */
+.vc-stepup-result:focus { outline: none; }
+.vc-stepup-label { display: block; margin-top: 10px; }
+.vc-stepup-input {
+    display: block;
+    width: 100%;
+    -webkit-box-sizing: border-box; box-sizing: border-box;
+    min-height: 44px;
+    margin-top: 4px;
+    padding: 0 12px;
+    border: 1px solid var(--vc-border-subtle);
+    border-radius: 10px;
+    background: var(--vc-tile-bg);
+    color: var(--vc-text-primary);
+    /* 16px keeps iOS from zooming in on focus. */
+    font-size: 16px;
+}
+.vc-stepup-input--code {
+    font-family: var(--family-mono, monospace);
+    font-size: 22px;
+    letter-spacing: .3em;
+}
+.vc-stepup-buttons { padding-top: 10px; }
+.vc-stepup-buttons > .vc-modal-btn { margin: 0 8px 8px 0; }
+[dir="rtl"] .vc-stepup-buttons > .vc-modal-btn { margin: 0 0 8px 8px; }
+.vc-stepup-warn {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--warning-soft);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    line-height: 1.45;
+    color: var(--vc-text-primary);
+}
 
 /* ===== MOBILE RESPONSIVE ===== */
 @media (max-width: 768px) {
@@ -1882,6 +2038,39 @@ button.vc-pill:active { -webkit-transform: scale(.95); transform: scale(.95); }
 }
 [dir="rtl"] .vc-color-cell { margin: 0 0 8px 8px; }
 .vc-color-cell.active { box-shadow: 0 0 0 2px var(--vc-modal-bg), 0 0 0 4px var(--primary); }
+.vc-interior-grid {
+    display: -webkit-flex; display: flex;
+    -webkit-flex-wrap: wrap; flex-wrap: wrap;
+    margin: 4px 0 8px;
+}
+.vc-interior-cell {
+    display: -webkit-flex; display: flex;
+    -webkit-flex-direction: column; flex-direction: column;
+    -webkit-align-items: center; align-items: center;
+    width: 84px;
+    margin: 0 8px 10px 0;
+    padding: 8px 4px;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--vc-text-primary);
+    font: inherit;
+    font-size: var(--fs-label);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+[dir="rtl"] .vc-interior-cell { margin: 0 0 10px 8px; }
+.vc-interior-cell.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.vc-interior-dot {
+    width: 44px; height: 44px;
+    margin-bottom: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--vc-border);
+}
+/* the model's own interior: half light, half dark */
+.vc-interior-dot--own { background: linear-gradient(135deg, #D9CFBD 0, #D9CFBD 50%, #2B2B2E 50%, #2B2B2E 100%); }
+.vc-interior-name { text-align: center; line-height: 1.2; }
 .vc-color-hex-row {
     display: -webkit-flex; display: flex;
     -webkit-align-items: center; align-items: center;
@@ -2017,6 +2206,8 @@ html.vc-mode-lite .vc-lite-hero {
 :root[data-android-embed="1"] .vc-modal-btn,
 :root[data-android-embed="1"] .vc-loading-retry { min-height: 56px; }
 :root[data-android-embed="1"] .vc-color-cell { width: 48px; height: 48px; }
+:root[data-android-embed="1"] .vc-interior-cell { width: 96px; min-height: 96px; }
+:root[data-android-embed="1"] .vc-interior-dot { width: 52px; height: 52px; }
 @media (max-width: 768px) {
     :root[data-android-embed="1"] .vc-status-bar { height: auto; min-height: 56px; }
     :root[data-android-embed="1"] .vc-status-slot--mid { height: auto; min-height: 56px; }

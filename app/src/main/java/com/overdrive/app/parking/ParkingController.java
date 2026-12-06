@@ -1,5 +1,7 @@
 package com.overdrive.app.parking;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.parking.signage.SignageReader;
 import com.overdrive.app.parking.signage.TextOcrBackend;
 import com.overdrive.app.surveillance.Actor;
@@ -291,12 +293,9 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             lastDoorActivityMs = 0L;
             adoptedAwaitingEdge = false;
             worker = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "parking-worker");
-                t.setDaemon(true);
                 // Everything here (stills, OCR, frame scoring) is best-effort
                 // background work: yield to the camera/detector threads.
-                t.setPriority(Thread.MIN_PRIORITY);
-                return t;
+                return com.overdrive.app.daemon.DaemonThreads.thread("parking-worker", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE, r);
             });
             started = true;
             // Recovery is queued BEFORE the hooks go live: the worker is FIFO,
@@ -341,6 +340,8 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             worker = null;
         }
         boolean terminated = true;
+        // A store the stop interrupt kills is healed by this thread below, not the dying worker.
+        if (s != null) s.setHealingEnabled(false);
         if (w != null) {
             w.shutdownNow();
             try { terminated = w.awaitTermination(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) {
@@ -353,6 +354,7 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             // touch the store (which fails closed) — leave its in-memory state alone.
             env.log("Parking worker did not stop within 2 s; skipping in-memory teardown");
         } else {
+            if (s != null) s.setHealingEnabled(true);
             ParkingSession open = current;
             if (closeOpenSession && open != null && open.isOpen() && s != null && s.isOpen()) {
                 try { closeSession(open, ParkingSession.END_DISABLED, false); }
@@ -510,12 +512,39 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
         return submitChecked(() -> {
             ParkingStore st = store;
             if (st == null) return;
+            ParkingSession live = current;
+            if (live != null && live.sessionId.equals(sessionId) && live.isOpen()) {
+                // The queue skips the live session and the close path writes this object back.
+                live.signageState = ParkingSession.SIGNAGE_PENDING;
+                if (isEventRecording()) {
+                    st.updateSession(live);
+                    cancel(signageTask);
+                    signageTask = schedule(() -> retryOpenSessionSignage(sessionId, 1), SIGNAGE_BUSY_RETRY_MS);
+                    return;
+                }
+                readSignageNow(live);
+                st.updateSession(live);
+                return;
+            }
             ParkingSession s = st.getSession(sessionId);
             if (s == null) return;
             s.signageState = ParkingSession.SIGNAGE_PENDING;
             st.updateSession(s);
+            if (isEventRecording()) {
+                schedule(() -> retryRequestedSignage(2), SIGNAGE_BUSY_RETRY_MS);
+                return;
+            }
             runSignageQueue(true);
         });
+    }
+
+    /** A requested read of a closed session that a sentry clip deferred: retry while parked too. */
+    void retryRequestedSignage(int attempt) {
+        if (isEventRecording()) {
+            if (attempt < SIGNAGE_ARRIVAL_MAX_ATTEMPTS) schedule(() -> retryRequestedSignage(attempt + 1), SIGNAGE_BUSY_RETRY_MS);
+            return;
+        }
+        runSignageQueue(true);
     }
 
     // ==================== WORKER: ACC EDGES ====================
@@ -1131,14 +1160,14 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
 
     /** Remove one prefix's stills ({@code <prefix>_front.jpg …, <prefix>_mosaic.jpg}) from a session dir. */
     private static void deleteStills(File dir, String prefix) {
-        if (dir == null || !dir.isDirectory()) return;
-        File[] files = dir.listFiles();
+        if (dir == null || !RemovableStorageFs.isDirectory(dir)) return;
+        File[] files = RemovableStorageFs.listFiles(dir);
         if (files == null) return;
         for (File f : files) {
             String n = f.getName();
             if (n.startsWith(prefix + "_") && n.endsWith(".jpg")) {
                 //noinspection ResultOfMethodCallIgnored
-                f.delete();
+                RemovableStorageFs.delete(f);
             }
         }
     }
@@ -1356,7 +1385,7 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             st.deleteSession(id);
         }
         File base = env.parkingBaseDir();
-        File[] dirs = base.listFiles(File::isDirectory);
+        File[] dirs = RemovableStorageFs.listFiles(base, File::isDirectory);
         if (dirs == null) return;
         // Orphan directories (row deleted by the API or retention while a late
         // signage / geocode write recreated the folder; crash between the two
@@ -1364,7 +1393,10 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
         List<File> live = new ArrayList<>();
         for (File d : dirs) {
             if (d.getName().equals(keep)) { live.add(d); continue; }
-            if (st.getSession(d.getName()) == null) deleteRecursively(d);
+            Boolean exists = st.sessionExists(d.getName());
+            // A store that cannot answer must not turn every session into an orphan; retry next prune.
+            if (exists == null) return;
+            if (!exists) deleteRecursively(d);
             else live.add(d);
         }
         // Storage cap: oldest assets first, never the open session.
@@ -1452,17 +1484,17 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
 
     static long dirSize(File d) {
         long total = 0;
-        File[] files = d.listFiles();
+        File[] files = RemovableStorageFs.listFiles(d);
         if (files == null) return 0;
-        for (File f : files) total += f.isDirectory() ? dirSize(f) : f.length();
+        for (File f : files) total += RemovableStorageFs.isDirectory(f) ? dirSize(f) : RemovableStorageFs.length(f);
         return total;
     }
 
     static void deleteRecursively(File f) {
-        if (f == null || !f.exists()) return;
-        File[] kids = f.listFiles();
+        if (f == null || !RemovableStorageFs.exists(f)) return;
+        File[] kids = RemovableStorageFs.listFiles(f);
         if (kids != null) for (File k : kids) deleteRecursively(k);
         //noinspection ResultOfMethodCallIgnored
-        f.delete();
+        RemovableStorageFs.delete(f);
     }
 }

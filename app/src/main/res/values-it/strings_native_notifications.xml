@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel_roadsense_overlay">Overlay RoadSense</string>
+    <string name="notif_roadsense_overlay_text">Overlay pericoli attivo</string>
+    <string name="notif_channel_roadsense_imu">IMU RoadSense</string>
+    <string name="notif_roadsense_imu_text">Rilevamento stradale attivo</string>
+    <string name="notif_channel_onscreen_messages">Messaggi su schermo</string>
+    <string name="notif_onscreen_message_title">Messaggio su schermo</string>
+    <string name="notif_channel_parked_impact">Sorveglianza urti da parcheggiata</string>
+    <string name="notif_parked_impact_title">Sentry</string>
+    <string name="notif_parked_impact_text">Sorveglianza degli urti durante la sosta</string>
+    <string name="notif_network_hotspot">Rete e hotspot</string>
+    <string name="notif_channel_media_playback">Riproduzione multimediale</string>
+    <string name="notif_roadsense_chime_title">Avviso RoadSense</string>
+    <string name="notif_roadsense_chime_text">Riproduzione di un segnale acustico di sicurezza</string>
+    <string name="notif_channel_location">Servizio di localizzazione</string>
+    <string name="notif_channel_location_desc">Tracciamento GPS per la sorveglianza</string>
+    <string name="notif_location_title">Posizione attiva</string>
+    <string name="notif_location_text">Tracciamento GPS in corso</string>
+    <string name="notif_vehicle_control">Controllo del veicolo</string>
+    <string name="notif_media_title">Riproduzione audio</string>
+    <string name="notif_media_text">Automazione OverDrive</string>
+    <string name="notif_channel_keepalive">Daemon Keepalive</string>
+    <string name="notif_channel_keepalive_desc">Mantiene i daemon in esecuzione in background</string>
+    <string name="notif_channel_summary">Stato Overdrive</string>
+    <string name="notif_channel_summary_desc">Riga di stato combinata per i servizi in background di Overdrive</string>
+    <string name="notif_channel_remote_voice">Voce remota</string>
+    <string name="notif_channel_status_overlay">Overlay di stato</string>
+    <string name="notif_channel_status_overlay_desc">Overlay di stato di registrazione e viaggio</string>
+</resources>

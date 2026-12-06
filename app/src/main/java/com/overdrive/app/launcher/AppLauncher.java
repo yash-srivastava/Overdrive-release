@@ -13,11 +13,14 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -124,7 +127,7 @@ public final class AppLauncher {
             logger.warn("launchOnDisplay: could not resolve component for " + pkg);
             return false;
         }
-        boolean ok = runShell("am start-activity --user 0 --display " + displayId
+        boolean ok = runShell("am start-activity " + com.overdrive.app.util.ShellUser.flag() + " --display " + displayId
                 + " -n " + shellQuote(component));
         logger.info("launchOnDisplay: " + pkg + " → display " + displayId + " (" + component + ") ok=" + ok);
         return ok;
@@ -141,7 +144,7 @@ public final class AppLauncher {
             if (pkg == null || !isValidPackageName(pkg.trim())) return false;
             String normalized = pkg.trim();
             boolean stopped = runShell(
-                    "am force-stop --user 0 " + shellQuote(normalized));
+                    "am force-stop " + com.overdrive.app.util.ShellUser.flag() + " " + shellQuote(normalized));
             logger.info("forceStopPackage: " + normalized + " ok=" + stopped);
             return stopped;
         }
@@ -188,7 +191,7 @@ public final class AppLauncher {
         }
 
         // 1) Intent path via the daemon's app Context (cleanest; no shell).
-        Context ctx = CameraDaemon.getAppContext();
+        Context ctx = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
         if (ctx != null) {
             try {
                 PackageManager pm = ctx.getPackageManager();
@@ -303,7 +306,7 @@ public final class AppLauncher {
         // the ONLY thing that works for a cold app. Component is trusted + shell-quoted.
         int existingTask = findTaskId(pkg);
         if (existingTask < 0) {
-            return runShell("am start --user 0 --display 0 --windowingMode "
+            return runShell("am start " + com.overdrive.app.util.ShellUser.flag() + " --display 0 --windowingMode "
                     + WINDOWING_MODE_SPLIT_SCREEN_PRIMARY + " -n " + shellQuote(component));
         }
 
@@ -311,7 +314,7 @@ public final class AppLauncher {
         // then move the app's existing task onto it.
         logger.info("openApp: " + pkg + " already running (task " + existingTask
                 + ") — re-docking via ghost split stack");
-        if (!runShell("am start --user 0 --display 0 --windowingMode "
+        if (!runShell("am start " + com.overdrive.app.util.ShellUser.flag() + " --display 0 --windowingMode "
                 + WINDOWING_MODE_SPLIT_SCREEN_PRIMARY + " -n "
                 + shellQuote(GHOST_COMPONENT))) {
             logger.warn("openApp: ghost split-stack launch failed");
@@ -351,7 +354,7 @@ public final class AppLauncher {
      * stack, so verify the secondary stack and reparent that task when necessary.
      */
     private static boolean dockSplitScreenSecondary(String pkg, String component) {
-        if (!runShell("am start --user 0 --display 0 --windowingMode "
+        if (!runShell("am start " + com.overdrive.app.util.ShellUser.flag() + " --display 0 --windowingMode "
                 + WINDOWING_MODE_SPLIT_SCREEN_SECONDARY + " -n " + shellQuote(component))) {
             return false;
         }
@@ -380,7 +383,7 @@ public final class AppLauncher {
     }
 
     private static int seedSecondarySplitStack() {
-        if (!runShell("am start --user 0 --display 0 --windowingMode "
+        if (!runShell("am start " + com.overdrive.app.util.ShellUser.flag() + " --display 0 --windowingMode "
                 + WINDOWING_MODE_SPLIT_SCREEN_SECONDARY + " -n "
                 + shellQuote(SECONDARY_GHOST_COMPONENT))) {
             return -1;
@@ -520,9 +523,9 @@ public final class AppLauncher {
         // firmware range. A following "<pkg>/" component line ties a task to its
         // package. (`.` in pkg is a regex any-char here but charset-limited so the
         // over-match is benign; attribution below re-checks with a literal "<pkg>/".)
-        String out = runShellCapture(
+        ShellCaptureResult capture = runShellCaptureResult(
                 "dumpsys activity activities | grep -E 'TaskRecord\\{|Task\\{|" + pkg + "/'");
-        return taskIdInDump(out, pkg);
+        return taskIdInDump(capture, pkg);
     }
 
     /**
@@ -543,8 +546,14 @@ public final class AppLauncher {
 
     /** Package-private parser seam for the JVM regression test. */
     static int taskIdInDump(String out, String pkg) {
+        return taskIdInDump(out == null ? null : ShellCaptureResult.complete(out), pkg);
+    }
+
+    /** Positive evidence survives an incomplete capture; negative evidence requires completeness. */
+    static int taskIdInDump(ShellCaptureResult capture, String pkg) {
         if (!isValidPackageName(pkg)) return -1;
-        if (out == null) return TASK_LOOKUP_FAILED;   // shell/dumpsys failure — unverifiable
+        if (capture == null) return TASK_LOOKUP_FAILED;
+        String out = capture.output;
         int pendingTaskId = -1;
         boolean sawTaskHeader = false;
         for (String line : out.split("\\r?\\n")) {
@@ -572,7 +581,7 @@ public final class AppLauncher {
         // ZERO task headers is dumpsys erroring out (AMS not up yet, permission refusal),
         // not proof of absence. Only a parsed dump that contains other tasks but none for
         // this package confirms the task is gone.
-        return sawTaskHeader ? -1 : TASK_LOOKUP_FAILED;
+        return sawTaskHeader && capture.isComplete() ? -1 : TASK_LOOKUP_FAILED;
     }
 
     /** {@code mLastPausedActivity: ...}, {@code mResumedActivity: ...}, {@code topResumedActivity=...}
@@ -674,6 +683,15 @@ public final class AppLauncher {
     static boolean reparentToDisplay0(String pkg) {
         synchronized (APP_LAUNCH_LOCK) {
             return reparentToDisplay0Locked(pkg);
+        }
+    }
+
+    /** {@code am stack move-task} for exactly {@code taskId} into display 0's fullscreen stack, in the background. */
+    static boolean moveTaskToDisplay0Background(int taskId) {
+        if (taskId <= 0) return false;
+        synchronized (APP_LAUNCH_LOCK) {
+            int stack = findFullscreenStackIdOnDisplay(0);
+            return stack >= 0 && runShell("am stack move-task " + taskId + " " + stack + " false");
         }
     }
 
@@ -790,7 +808,7 @@ public final class AppLauncher {
      */
     public static JSONArray listLaunchableApps() {
         List<JSONObject> apps = new ArrayList<>();
-        Context ctx = CameraDaemon.getAppContext();
+        Context ctx = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
         if (ctx != null) {
             try {
                 PackageManager pm = ctx.getPackageManager();
@@ -840,6 +858,136 @@ public final class AppLauncher {
         JSONArray out = new JSONArray();
         for (JSONObject app : unique) out.put(app);
         return out;
+    }
+
+
+    /**
+     * List only third-party launchable applications that are safe candidates for
+     * temporary Service Mode hiding. PackageManager is authoritative here: if it
+     * is unavailable, return an empty list rather than falling back to a shell
+     * package list that cannot distinguish Android/BYD system packages.
+     */
+    public static JSONArray listUserLaunchableApps() {
+        JSONArray result = new JSONArray();
+        Context context = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
+        if (context == null) return result;
+
+        PackageManager pm = context.getPackageManager();
+        Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
+        launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolved;
+        try {
+            resolved = pm.queryIntentActivities(launcherIntent, 0);
+        } catch (Throwable error) {
+            logger.warn("listUserLaunchableApps: PackageManager query failed: " + error.getMessage());
+            return result;
+        }
+
+        Map<String, JSONObject> byPackage = new LinkedHashMap<>();
+        for (ResolveInfo info : resolved) {
+            if (info == null || info.activityInfo == null) continue;
+            String pkg = info.activityInfo.packageName;
+            if (pkg == null || byPackage.containsKey(pkg) || !isUserLaunchableApp(pkg)) continue;
+
+            String label = pkg;
+            try {
+                CharSequence resolvedLabel = info.loadLabel(pm);
+                if (resolvedLabel != null && resolvedLabel.length() > 0) {
+                    label = resolvedLabel.toString();
+                }
+            } catch (Throwable ignored) { }
+
+            byPackage.put(pkg, makeApp(pkg, label));
+        }
+
+        List<JSONObject> sorted = new ArrayList<>(byPackage.values());
+        Collections.sort(sorted, new Comparator<JSONObject>() {
+            @Override public int compare(JSONObject left, JSONObject right) {
+                return left.optString("label", "").compareToIgnoreCase(
+                        right.optString("label", ""));
+            }
+        });
+        for (JSONObject app : sorted) result.put(app);
+        return result;
+    }
+
+    /**
+     * Revalidate a package immediately before each Service Mode apply. This
+     * deliberately repeats the system-app check on every reconciliation tick:
+     * package identity/flags can change after the initial picker selection or
+     * after a firmware update. A failed PackageManager lookup is fail-closed.
+     */
+    public static boolean isUserLaunchableApp(String pkg) {
+        if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
+                || "com.overdrive.app".equals(pkg)) return false;
+
+        Context context = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
+        if (context == null) return false;
+
+        PackageManager pm = context.getPackageManager();
+        try {
+            ApplicationInfo appInfo = pm.getApplicationInfo(
+                    pkg, PackageManager.MATCH_DISABLED_COMPONENTS);
+            if ((appInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0
+                    || (appInfo.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) {
+                return false;
+            }
+
+            // Do not offer a launcher or an enabled keyboard as a package to
+            // disable. Both are easy ways to strand the head unit without a
+            // usable home screen or input method.
+            if (isHomeLauncher(pm, pkg) || isEnabledInputMethod(context, pkg)) return false;
+
+            Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
+            launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> launchers = pm.queryIntentActivities(
+                    launcherIntent, PackageManager.MATCH_DISABLED_COMPONENTS);
+            for (ResolveInfo resolved : launchers) {
+                if (resolved != null && resolved.activityInfo != null
+                        && pkg.equals(resolved.activityInfo.packageName)) return true;
+            }
+        } catch (PackageManager.NameNotFoundException | IllegalArgumentException ignored) {
+            return false;
+        } catch (Throwable error) {
+            logger.warn("isUserLaunchableApp: could not verify " + pkg + ": "
+                    + error.getMessage());
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean isHomeLauncher(PackageManager pm, String pkg) {
+        Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+        homeIntent.addCategory(Intent.CATEGORY_HOME);
+        try {
+            List<ResolveInfo> homes = pm.queryIntentActivities(
+                    homeIntent, PackageManager.MATCH_DISABLED_COMPONENTS);
+            for (ResolveInfo resolved : homes) {
+                if (resolved != null && resolved.activityInfo != null
+                        && pkg.equals(resolved.activityInfo.packageName)) return true;
+            }
+        } catch (Throwable error) {
+            logger.warn("isHomeLauncher: unable to classify " + pkg + ": " + error.getMessage());
+            return true; // fail closed: possibly a launcher
+        }
+        return false;
+    }
+
+    private static boolean isEnabledInputMethod(Context context, String pkg) {
+        try {
+            android.view.inputmethod.InputMethodManager manager =
+                    (android.view.inputmethod.InputMethodManager) context.getSystemService(
+                            Context.INPUT_METHOD_SERVICE);
+            if (manager == null) return true; // cannot prove this is not an IME
+            for (android.view.inputmethod.InputMethodInfo method
+                    : manager.getEnabledInputMethodList()) {
+                if (method != null && pkg.equals(method.getPackageName())) return true;
+            }
+        } catch (Throwable error) {
+            logger.warn("isEnabledInputMethod: unable to classify " + pkg + ": " + error.getMessage());
+            return true; // fail closed: possibly a keyboard
+        }
+        return false;
     }
 
     private static JSONObject makeApp(String pkg, String label) {
@@ -912,43 +1060,99 @@ public final class AppLauncher {
      * keep the stream small, and this is a hard backstop. Used by the split-screen
      * re-dock parse; mirrors the capture pattern already in {@link #resolveLauncherComponent}.
      */
+    /** Metadata-bearing result for shell evidence whose negative conclusions require completeness. */
+    static final class ShellCaptureResult {
+        final String output;
+        final boolean timedOut;
+        final int exitCode;
+        final boolean readerComplete;
+        final boolean truncated;
+        final boolean readFailed;
+
+        ShellCaptureResult(String output, boolean timedOut, int exitCode,
+                boolean readerComplete, boolean truncated, boolean readFailed) {
+            this.output = output != null ? output : "";
+            this.timedOut = timedOut;
+            this.exitCode = exitCode;
+            this.readerComplete = readerComplete;
+            this.truncated = truncated;
+            this.readFailed = readFailed;
+        }
+
+        static ShellCaptureResult complete(String output) {
+            return new ShellCaptureResult(output, false, 0, true, false, false);
+        }
+
+        boolean isComplete() {
+            return !timedOut && exitCode == 0 && readerComplete && !truncated && !readFailed;
+        }
+    }
+
+    /** Compatibility wrapper for positive-only parsers. */
     private static String runShellCapture(String cmd) {
+        ShellCaptureResult result = runShellCaptureResult(cmd);
+        return result != null && result.isComplete() ? result.output : null;
+    }
+
+    private static ShellCaptureResult runShellCaptureResult(String cmd) {
         Process p = null;
         InputStream is = null;
+        final java.util.concurrent.atomic.AtomicBoolean truncated =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean readFailed =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean readerComplete =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        boolean timedOut = false;
+        int exitCode = -1;
         try {
-            p = new ProcessBuilder("sh", "-c", com.overdrive.app.util.ScratchRoot.remap(cmd)).redirectErrorStream(true).start();
+            p = new ProcessBuilder("sh", "-c", com.overdrive.app.util.ScratchRoot.remap(cmd))
+                    .redirectErrorStream(true).start();
             is = p.getInputStream();
             final InputStream captureStream = is;
-            final StringBuffer sb = new StringBuffer();
             Thread reader = new Thread(() -> {
                 byte[] buf = new byte[4096];
                 try {
                     int n;
                     while ((n = captureStream.read(buf)) != -1) {
-                        int remaining = SHELL_CAPTURE_CAP_BYTES - sb.length();
-                        if (remaining > 0) {
-                            sb.append(new String(buf, 0, Math.min(n, remaining)));
-                        }
-                        // Keep draining past the cap so the child never blocks on a full pipe.
+                        int remaining = SHELL_CAPTURE_CAP_BYTES - captured.size();
+                        if (remaining > 0) captured.write(buf, 0, Math.min(n, remaining));
+                        if (n > remaining) truncated.set(true);
                     }
-                } catch (Throwable ignored) {
+                    readerComplete.set(true);
+                } catch (Throwable failure) {
+                    readFailed.set(true);
                 }
             }, "applauncher-capture");
             reader.setDaemon(true);
             reader.start();
 
             boolean done = p.waitFor(5, TimeUnit.SECONDS);
+            timedOut = !done;
             if (!done) p.destroyForcibly();
             reader.join(500);
             if (reader.isAlive()) {
                 try { is.close(); } catch (Throwable ignored) { }
                 reader.join(500);
             }
-            if (!done) return null;
-            return sb.toString();
+            if (done) exitCode = p.exitValue();
+            return new ShellCaptureResult(
+                    new String(captured.toByteArray(), java.nio.charset.StandardCharsets.UTF_8),
+                    timedOut,
+                    exitCode,
+                    readerComplete.get() && !reader.isAlive(),
+                    truncated.get(),
+                    readFailed.get());
         } catch (Throwable t) {
             logger.warn("runShellCapture failed: " + t.getMessage());
-            return null;
+            return new ShellCaptureResult(
+                    new String(captured.toByteArray(), java.nio.charset.StandardCharsets.UTF_8),
+                    timedOut,
+                    exitCode,
+                    readerComplete.get(),
+                    truncated.get(),
+                    true);
         } finally {
             if (is != null) { try { is.close(); } catch (Throwable ignored) { } }
             if (p != null) { try { p.destroy(); } catch (Throwable ignored) { } }
@@ -969,7 +1173,7 @@ public final class AppLauncher {
      * trusted resolver for the projection-aware driver-cluster launch.
      */
     static String resolveLauncherComponent(String pkg) {
-        Context ctx = CameraDaemon.getAppContext();
+        Context ctx = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
         if (ctx != null) {
             try {
                 PackageManager pm = ctx.getPackageManager();

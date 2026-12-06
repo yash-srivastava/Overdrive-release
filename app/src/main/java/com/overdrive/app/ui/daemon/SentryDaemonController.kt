@@ -44,28 +44,10 @@ class SentryDaemonController(
                "echo done"
     }
 
-    private fun getCheckCommand(): String {
-        // Match sentry_daemon nice-name only, not AccSentryDaemon (which is
-        // a separate daemon with its own controller).
-        return "pgrep -f 'sentry_daemon' 2>/dev/null | head -1"
-    }
-    
     override fun start(callback: DaemonCallback) {
         callback.onStatusChanged(DaemonStatus.STARTING, "Starting sentry daemon...")
         
-        adbLauncher.launchSentryDaemon(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {
-                callback.onStatusChanged(DaemonStatus.STARTING, message)
-            }
-            
-            override fun onLaunched() {
-                callback.onStatusChanged(DaemonStatus.RUNNING, "Sentry daemon running")
-            }
-            
-            override fun onError(error: String) {
-                callback.onError(error)
-            }
-        })
+        adbLauncher.launchSentryDaemon(callback.startCallback(message = { "Sentry daemon running" }))
     }
     
     override fun stop(callback: DaemonCallback) {
@@ -73,41 +55,19 @@ class SentryDaemonController(
         
         adbLauncher.executeShellCommand(
             getKillCommand(),
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {
-                    callback.onStatusChanged(DaemonStatus.STOPPED, "Sentry daemon stopped")
-                }
-                override fun onError(error: String) {
-                    callback.onStatusChanged(DaemonStatus.STOPPED, "Sentry daemon stopped")
-                }
-            }
+            callback.stopCallback("Sentry daemon stopped", reportFailureAsStopped = true)
         )
     }
     
+    // Not `pgrep -f`: it matches the adb `sh -c` wrapper's own argv. Same probe as the health check.
     override fun isRunning(callback: (Boolean) -> Unit) {
-        adbLauncher.executeShellCommand(
-            getCheckCommand(),
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {
-                    callback(message.trim().isNotEmpty())
-                }
-                override fun onLaunched() {}
-                override fun onError(error: String) {
-                    callback(false)
-                }
-            }
-        )
+        adbLauncher.isDaemonRunning(type.processName, callback)
     }
     
     override fun cleanup() {
         adbLauncher.executeShellCommand(
             getKillCommand(),
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {}
-                override fun onError(error: String) {}
-            }
+            CleanupLaunchCallback
         )
     }
 }

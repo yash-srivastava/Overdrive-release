@@ -4,9 +4,9 @@ import com.overdrive.app.automation.type.EnumType;
 
 public class StringValue extends BaseValue<String> {
     public static final EnumType COMPARATORS = new EnumType(
-            new Label("comparator", "Compare"),
-            new Label("eq", "Equal To"),
-            new Label("neq", "Not Equal To"));
+            new Label("comparator", "automation.comparator"),
+            new Label("eq", "automation.comparator_eq"),
+            new Label("neq", "automation.comparator_neq"));
     private final String value;
 
     /**

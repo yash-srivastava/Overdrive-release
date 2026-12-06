@@ -1,4 +1,6 @@
 package com.overdrive.app.surveillance;
+
+import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.ai.YoloDetector;
 import com.overdrive.app.telegram.TelegramNotifier;
@@ -25,10 +27,11 @@ public class SurveillanceEngineGpu {
     
     // Motion detection buffers
     private ByteBuffer currentFrame;
+    // Motion-lane only; older native libraries retain the packed-crop JNI path.
+    private boolean trackerMosaicAvailable = true;
     private long lastMotionTime = 0;
     // volatile: read cross-thread by hasActiveMotion() (RMM control thread) to
     // drive the parked-idle fps ramp. Written only on the motion thread.
-    private volatile String finalDeterrentSummary = "";
     private volatile long firstMotionTime = 0;  // When sustained motion started (for duration check)
 
     // Parked-idle throttle keyframe pulse: last time we forced an IDR while idle.
@@ -186,7 +189,6 @@ public class SurveillanceEngineGpu {
 
     private boolean mog2ChannelEnabled = false;  // config kill switch, read in enable()
     private boolean mog2Available = false;       // native OpenCV probe, set in enable()
-    private java.nio.ByteBuffer mog2Frame = null;
     private int mog2CallCount = 0;
     private long lastMog2SampleMs = 0;
     private final float[] mog2QuadFrac = new float[MotionPipelineV2.NUM_QUADRANTS];
@@ -582,8 +584,6 @@ public class SurveillanceEngineGpu {
     private byte[] roiMask = null;
     private int roiPixelCount = 0;  // Number of pixels in ROI (for normalization)
     
-    // Reference to downscaler for buffer recycling
-    private GpuDownscaler downscaler;
     
     // Reference to mosaic recorder for triggering recording
     private GpuMosaicRecorder recorder;
@@ -637,7 +637,7 @@ public class SurveillanceEngineGpu {
     // Pre-record and post-record configuration (configurable via API)
     private long preRecordMs = 5000;    // 5 seconds before motion (default)
     private long postRecordMs = 10000;  // 10 seconds after motion (default)
-    private long recordingStopTime = 0;  // When to stop recording (motion time + post-record)
+    private volatile long recordingStopTime = 0;  // When to stop recording (motion time + post-record)
     private long lastRecordingStopTime = 0;  // When last recording stopped (for cooldown)
     // Monotonic twin of the above, for consumers that only measure an ELAPSED gap and
     // must not be fooled by a GPS/NTP wall-clock step (currently the salience min-gap).
@@ -702,9 +702,22 @@ public class SurveillanceEngineGpu {
     // finishing after release() from leaking a native interpreter.
     private final Object yoloLifecycleLock = new Object();
     private boolean yoloReleased = false;
+    // Drive-time unload: YOLO only runs while armed with ACC off, so after
+    // YOLO_IDLE_RELEASE_MS of ACC on (disarmed) the interpreter is closed and
+    // enable() reloads it before arming. The same applies when the car is parked
+    // with sentry disarmed (a safe location, sentry off) for YOLO_IDLE_RELEASE_MS.
+    // All guarded by yoloLifecycleLock.
+    private static final long YOLO_IDLE_RELEASE_MS = 5 * 60_000L;
+    private java.util.concurrent.ScheduledFuture<?> yoloIdleCheck = null;
+    private boolean yoloClosedForDrive = false;
+    // elapsedRealtime since when the loaded detector has been unused (engine
+    // disarmed); 0 while armed.
+    private long yoloIdleSinceMs = 0L;
     
     // Object detection filters (SOTA: Quadrant-relative height filter in YoloDetector)
     private float minObjectSize = 0.12f;  // 12% of QUADRANT height (~8m for person in 2x2 grid)
+    // Extended zone: the AI also reaches ~15 m. Baseline and trigger passes must use the same value per camera.
+    private static final float EXTENDED_ZONE_MIN_OBJECT_SIZE = 0.05f;
     private float aiConfidence = 0.25f;  // 25% confidence (lowered for debugging)
     // FIX (Bug B): tri-state semantics for classFilter:
     //   null            -> uninitialised, fall back to "all classes" defaults
@@ -809,6 +822,8 @@ public class SurveillanceEngineGpu {
     // Frame thread: the last AI dispatch was a light-change look, so the next slot goes
     // to motion AI when it has work (a chain must not starve another camera's subject).
     private boolean lastAiDispatchWasProbe = false;
+    // Frame thread: quadrant of the last motion AI dispatch; -1 after a light-change look or enable.
+    private int lastAiDispatchQuadrant = -1;
 
     private static final class LightProbeSighting {
         final float[] cx;
@@ -870,39 +885,26 @@ public class SurveillanceEngineGpu {
     //    contention as scheduled and never competes with the encoder for
     //    memory bandwidth on the GPU side.
     //
-    //    The thread factory below sets BACKGROUND priority once at thread
-    //    creation. {@link #priorityAffirmingExecutor} re-applies it at the
-    //    start of every submitted task — this is the Android 11/12-portable
-    //    defense against EAS scheduler migration that can otherwise reset a
-    //    long-lived executor thread's priority class out from under us. On
-    //    Android 10 the re-apply is a no-op steady-state; cost is one
-    //    setThreadPriority syscall (~µs) per inference.
-    private final ExecutorService aiExecutorRaw = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(() -> {
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {}
-            r.run();
-        }, "SentryAiExecutor");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
-        return t;
-    });
+    //    The thread factory below puts the thread on the inference tier
+    //    (DaemonThreads) at creation. {@link #priorityAffirmingExecutor}
+    //    re-applies it at the start of every submitted task — this is the
+    //    Android 11/12-portable defense against EAS scheduler migration that
+    //    can otherwise reset a long-lived executor thread's priority class out
+    //    from under us. On Android 10 the re-apply is a no-op steady-state;
+    //    cost is one setpriority syscall (~µs) per inference.
+    private final ExecutorService aiExecutorRaw = Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SentryAiExecutor", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE));
 
     /**
      * Wraps {@link #aiExecutorRaw} so every submitted Runnable is preceded
-     * by a {@code Process.setThreadPriority(THREAD_PRIORITY_BACKGROUND)}
-     * call. See the field comment above for why this is needed despite the
-     * thread factory already setting priority once.
+     * by the inference tier's {@code DaemonThreads.apply}. See the field
+     * comment above for why this is needed despite the thread factory
+     * already setting it once.
      */
     private final ExecutorService aiExecutor = new java.util.concurrent.AbstractExecutorService() {
         @Override public void execute(Runnable command) {
             aiExecutorRaw.execute(() -> {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
+                com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE);
                 command.run();
             });
         }
@@ -1015,12 +1017,8 @@ public class SurveillanceEngineGpu {
     //    state stays on a single thread (TFLite Interpreter is not
     //    thread-safe across runs).
     private final java.util.concurrent.ScheduledExecutorService aiScheduler =
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "SentryAiScheduler");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SentryAiScheduler", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE));
     // 5. Storage-housekeeping executor. MUST NOT be aiExecutor.
     //    ensureSurveillanceSpace() takes surveillanceCleanupLock and walks the
     //    event directories; on a dropped/bridged SD mount it falls back to
@@ -1036,12 +1034,11 @@ public class SurveillanceEngineGpu {
     //    housekeeping with no ordering relationship to inference, so it gets
     //    its own thread and can block as long as the filesystem needs.
     private final java.util.concurrent.ExecutorService storageMaintenanceExecutor =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "SentryStorageMaint");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SentryStorageMaint", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
+    // True while a per-trigger ensureSurveillanceSpace is queued but not yet started.
+    private final java.util.concurrent.atomic.AtomicBoolean surveillanceSpaceQueued =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     // --- END SOTA FIX ---
 
     // State
@@ -1082,6 +1079,7 @@ public class SurveillanceEngineGpu {
     // the lock).
     private final Object recordingLifecycleLock = new Object();
     private boolean recordingStartInFlight = false;  // guarded by recordingLifecycleLock
+    private boolean impactTriggerPending = false;     // guarded by recordingLifecycleLock
     // STATE-TRANSITION MONITOR (audit R13-2 / ExtE-3). Serializes the three
     // arm/disarm entry points — enable(), disable(), and
     // resumeAfterCameraReacquire() — end-to-end, making each a single
@@ -1166,27 +1164,39 @@ public class SurveillanceEngineGpu {
         }
     }
 
+    /** Moves an already-queued quadrant to the head; no-op when it isn't queued. */
+    private void aiQuadrantQueuePromote(int q) {
+        if (q < 0 || q >= MotionPipelineV2.NUM_QUADRANTS) return;
+        synchronized (aiQuadrantQueueLock) {
+            if ((aiQuadrantQueueMask & (1 << q)) == 0) return;
+            aiQuadrantQueue.remove(Integer.valueOf(q));
+            aiQuadrantQueue.addFirst(q);
+        }
+    }
+
     private boolean aiQuadrantQueueIsEmpty() {
         synchronized (aiQuadrantQueueLock) {
             return aiQuadrantQueue.isEmpty();
+        }
+    }
+
+    // Night block diagnostic, logged with the V2 stats; off for good if the
+    // loaded native library predates it.
+    private boolean nightBlockDiagUnavailable = false;
+
+    private String drainNightBlockDiag(int q) {
+        if (nightBlockDiagUnavailable) return null;
+        try {
+            return NativeMotion.drainNightBlockDiag(q);
+        } catch (UnsatisfiedLinkError e) {
+            nightBlockDiagUnavailable = true;
+            return null;
         }
     }
     
     // Foveated AI cropping: high-res 640×640 crop from raw camera strip
     private FoveatedCropper foveatedCropper = null;
     private int cameraTextureId = -1;  // OES texture for foveated crop
-    // Vestigial. Foveated crops now run on AiLaneGl's dedicated GL thread
-    // (which calls serviceFoveatedRequestsOnGlThread once per AI tick),
-    // not posted via this handler. The setter is left in place because
-    // PanoramicCameraGpu still calls it during initialization for backwards
-    // compat with the API surface; the field is never read.
-    private android.os.Handler glHandler = null;
-    // Camera FPS — surfaced from PanoramicCameraGpu.setCameraTargetFps()
-    // for diagnostic logging in the periodic stats line. No longer
-    // load-bearing for any timeout (the cropOnGlThread path it used to
-    // size was removed when the foveated mailbox replaced post-Runnable
-    // dispatch).
-    private volatile int cameraTargetFps = 0;
 
     // ==================== FOVEATED MAILBOX (Option B, full async) ====================
     //
@@ -1203,10 +1213,10 @@ public class SurveillanceEngineGpu {
     //     a per-quadrant request flag with the latest centroid; non-blocking.
     //     Then calls pollFoveatedSlot(q) to read the most recent result; null
     //     if no result yet (caller falls back to mosaic for THIS tick).
-    //   - GL thread: at the END of each renderLoop iteration, calls
-    //     serviceFoveatedRequestsOnGlThread(). This walks the request flags,
-    //     performs the crop synchronously on the GL thread (no hop, no post),
-    //     deep-copies the result into the slot, clears the request flag.
+    //   - AiLaneGl: on its shared EGL context, calls
+    //     serviceFoveatedRequestsOnGlThread() under the camera-texture lifetime
+    //     lock. The crop is submitted there; its borrowed CPU result is copied
+    //     and published after the lock is released, then the request is cleared.
     //
     // Cost: foveated results lag the requesting AI tick by ~1 motion cycle
     // (~100ms at V2's 10Hz). At 30 fps that's 3 frames behind — well below
@@ -1360,9 +1370,14 @@ public class SurveillanceEngineGpu {
     // read once in stopRecording's shouldDiscardEvent(). Volatile — written on the
     // engine + aiExecutor threads, read on the engine thread at stop.
     private volatile boolean eventTriggerWasMotionOnly = false;  // motion-source trigger, not tracker/deferred-person
+    private volatile boolean eventTriggerWasImpact = false;      // confirmed parked IMU impact; never discard this clip
     private volatile boolean eventEverApproaching = false;       // any non-static actor read APPROACHING this event
     private volatile boolean eventEverSawPerson = false;         // any YOLO-classified PERSON this event (any conf/sev/static) → hard KEEP
     private volatile boolean eventEverSawMovingObject = false;   // any YOLO-classified MOVING (!isStaticForTimeline) vehicle/bike/animal → hard KEEP (parked cars excluded — they are the FP target)
+    // Class-filtered deterrents: capture time of the newest confirmed person / moving vehicle or bike.
+    private volatile long deterrentPersonSeenWallMs = -1;
+    private volatile long deterrentMoverSeenWallMs = -1;
+    private static final long DETERRENT_EVIDENCE_MS = 5_000;
     private volatile boolean eventTriggerWasLateralMass = false; // trigger was a side-cam proximity-mass override → possible real lateral actor a fisheye-distorted YOLO can't classify → hard KEEP
     private volatile boolean eventTriggerWasAiTimeout = false;    // trigger fired on the AI-timeout fallback with NO in-sequence YOLO confirmation → could be a YOLO-missed real actor → hard KEEP
     // YOLO ran during this event AND produced raw class detections that the
@@ -1475,6 +1490,14 @@ public class SurveillanceEngineGpu {
             // far/mid lateral crosser at NOTICE) still protects its clip. Person
             // evidence can only ever PROTECT a clip, never delete one.
             if (a.classGroup == Actor.ClassGroup.PERSON) eventEverSawPerson = true;
+            if (a.confirmed && a.lastSeenWallMs > 0) {
+                if (a.classGroup == Actor.ClassGroup.PERSON) {
+                    if (a.lastSeenWallMs > deterrentPersonSeenWallMs) deterrentPersonSeenWallMs = a.lastSeenWallMs;
+                } else if (!a.isStaticForTimeline && (a.classGroup == Actor.ClassGroup.VEHICLE
+                        || a.classGroup == Actor.ClassGroup.BIKE)) {
+                    if (a.lastSeenWallMs > deterrentMoverSeenWallMs) deterrentMoverSeenWallMs = a.lastSeenWallMs;
+                }
+            }
             // Mirror the person KEEP for a MOVING vehicle/bike. A YOLO-classified
             // car/bike that is NOT timeline-static is a real moving object — the
             // discard must never delete it even if it stayed at NOTICE (a close
@@ -1808,12 +1831,7 @@ public class SurveillanceEngineGpu {
         new java.util.concurrent.ThreadPoolExecutor(
             1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.ArrayBlockingQueue<>(1),
-            r -> {
-                Thread t = new Thread(r, "MosaicJpegEncoder");
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
-                return t;
-            },
+            com.overdrive.app.daemon.DaemonThreads.factory("MosaicJpegEncoder", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING),
             new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     // Reusable scratch buffers — avoid the per-encode int[] + Bitmap alloc
     // churn (~5 MB/sec at 30 fps cadence). Guarded by mosaicJpegExecutor's
@@ -1821,39 +1839,14 @@ public class SurveillanceEngineGpu {
     private int[] mosaicJpegPixelsScratch = null;
     private android.graphics.Bitmap mosaicJpegBitmapScratch = null;
 
-    // Segment-metadata executor: hero JPEG compress + per-actor JPEGs +
-    // JSON sidecar + SRT sidecar.
-    //
-    // PROBLEM IT FIXES: when called from the segment-rotation listener,
-    // flushSegmentMetadata runs on a {@code GpuSegmentFinalizer-N} thread
-    // which is what {@code waitForFinalizers} blocks on at recording-close
-    // and pipeline-shutdown. Bitmap.compress(JPEG, 85) at 640×640 takes
-    // ~50 ms on the BYD SoC; with 4 actors per segment that's 200+ ms of
-    // the close-path's 2 s budget consumed by JPEG work. Multi-segment
-    // events stack the cost across segments and can blow the budget.
-    //
-    // FIX: dispatch flushSegmentMetadata to this dedicated single-thread
-    // executor so the finalizer thread returns immediately. The JPEG
-    // writes proceed in the background and don't gate close-path or
-    // rotation cadence. The executor has an unbounded queue (we want
-    // every segment's metadata to be written eventually, never dropped),
-    // but the close-path explicitly drains it before declaring shutdown
-    // complete via {@link #drainSegmentMetadata}.
-    //
-    // Thread is BACKGROUND priority (nice +10) so its JPEG work yields to
-    // the encoder/drainer/disk-writer if they need cycles.
+    // Segment metadata JPEG writes run on a dedicated background thread so
+    // segment finalizers do not spend their close-path budget compressing images.
+    // Final-segment hero writes stay synchronous; drainSegmentMetadata waits
+    // for queued JPEG work when required by the close or discard path.
     private final java.util.concurrent.ExecutorService segmentMetadataExecutor =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(() -> {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
-                r.run();
-            }, "SegmentMetadataWriter");
-            t.setDaemon(true);
-            return t;
-        });
+        // Image compression, not the recording's file: background, as before.
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SegmentMetadataWriter", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
     // Name of the mp4 whose SYNC (publish-path) hero JPEG was actually written by
     // ThumbnailBuffer — i.e. a real foveated close-up crop with a threat box, not
     // the MP4-keyframe fallback. Read once by stopRecording to decide whether the
@@ -1872,36 +1865,14 @@ public class SurveillanceEngineGpu {
     
     /**
      * Initializes the surveillance engine.
-     * 
+     *
      * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     */
-    public void init(File eventDir, GpuDownscaler downscaler) {
-        init(eventDir, downscaler, null, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with optional AssetManager for YOLO loading.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
      * @param assetManager Android AssetManager for loading YOLO model (null = skip YOLO)
-     */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager) {
-        init(eventDir, downscaler, assetManager, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with Context for Java TFLite.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     * @param assetManager Android AssetManager (unused, kept for compatibility)
      * @param context Android Context for TFLite initialization
      */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager, android.content.Context context) {
+    public void init(File eventDir, android.content.res.AssetManager assetManager,
+                     android.content.Context context) {
         this.eventOutputDir = eventDir;
-        this.downscaler = downscaler;
         // Retain for lazy YOLO re-init (Bug B fix path)
         this.yoloContext = context;
         this.yoloAssetManager = assetManager;
@@ -1911,8 +1882,8 @@ public class SurveillanceEngineGpu {
             this.thumbnailBuffer = new ThumbnailBuffer();
         }
         
-        if (!eventDir.exists()) {
-            eventDir.mkdirs();
+        if (!RemovableStorageFs.exists(eventDir)) {
+            RemovableStorageFs.mkdirs(eventDir);
         }
         
         // Allocate direct buffer for V2 pipeline JNI
@@ -1976,6 +1947,7 @@ public class SurveillanceEngineGpu {
         }
         
         logger.info("Initialized surveillance engine (buffer=" + FRAME_SIZE + " bytes)");
+        scheduleYoloIdleCheck(YOLO_IDLE_RELEASE_MS);
 
         // Sweep orphan recordings: any .mp4 without a sibling hero .jpg is
         // either pre-fix legacy or a daemon-killed-mid-finalizer victim.
@@ -1984,7 +1956,7 @@ public class SurveillanceEngineGpu {
         // Async — must not block init().
         new Thread(() -> {
             try {
-                if (eventDir != null && eventDir.isDirectory()) {
+                if (eventDir != null && RemovableStorageFs.isDirectory(eventDir)) {
                     sweepOrphanHeroThumbnails(eventDir);
                 }
             } catch (Throwable t) {
@@ -2107,11 +2079,10 @@ public class SurveillanceEngineGpu {
 
     /**
      * GL-thread hook. Called from PanoramicCameraGpu.renderLoop once per
-     * frame. Walks the per-quadrant request flags, performs each requested
-     * crop synchronously on the GL thread (since this method is itself called
-     * on the GL thread), publishes the result to the matching slot, and
-     * clears the request flag. Deep-copies the cropper's internal buffer
-     * because FoveatedCropper.crop() returns a pointer to a shared array.
+     * frame. Walks the per-quadrant request flags, performs one requested
+     * crop on the GL thread, and clears the request flag. It returns the
+     * cropper's borrowed result; CPU copying/publication is deferred until
+     * after the caller releases the camera-texture lifetime lock.
      *
      * MUST be called on the GL thread that owns cameraTextureId.
      *
@@ -2121,18 +2092,36 @@ public class SurveillanceEngineGpu {
      * simultaneously, they're serviced round-robin across consecutive
      * render frames.
      */
-    /** Returns true if a crop was attempted (and could have queued GPU work). */
-    public boolean serviceFoveatedRequestsOnGlThread() {
+    /**
+     * Result of servicing one foveated request. The cropper's returned RGB
+     * array is borrowed storage and must be copied before the next crop call;
+     * callers may defer that CPU copy until after releasing the camera-texture
+     * lifetime lock. {@code attempted} remains true when a crop may have queued
+     * GPU work but produced no CPU result, so the caller still issues its GPU
+     * lifetime barrier.
+     */
+    public static final class FoveatedServiceResult {
+        public final boolean attempted;
+        private final FoveatedCropper.Result result;
+
+        public FoveatedServiceResult(boolean attempted, FoveatedCropper.Result result) {
+            this.attempted = attempted;
+            this.result = result;
+        }
+    }
+
+    /** Returns null when no crop was attempted; otherwise returns the borrowed result. */
+    public FoveatedServiceResult serviceFoveatedRequestsOnGlThread() {
         FoveatedCropper cropper = this.foveatedCropper;
         int texId = this.cameraTextureId;
-        if (cropper == null || texId < 0 || !cropper.isInitialized()) return false;
+        if (cropper == null || texId < 0 || !cropper.isInitialized()) return null;
 
         // SOTA throttle: even with double-buffered async readback, the row pack
         // + Y-flip costs ~3 ms per call on Adreno 610. Capping to one service
         // per 150 ms keeps total per-frame GL cost predictable across the
         // entire event window.
         long nowNs = System.nanoTime();
-        if (nowNs - lastFoveatedServiceNs < FOVEATED_SERVICE_INTERVAL_NS) return false;
+        if (nowNs - lastFoveatedServiceNs < FOVEATED_SERVICE_INTERVAL_NS) return null;
 
         // Snapshot the requests under the lock, then service at most one per
         // call. Round-robin via a per-instance cursor so no quadrant starves.
@@ -2151,7 +2140,7 @@ public class SurveillanceEngineGpu {
                 }
             }
         }
-        if (qToServe < 0) return false;
+        if (qToServe < 0) return null;
 
         lastFoveatedServiceNs = nowNs;
 
@@ -2164,43 +2153,36 @@ public class SurveillanceEngineGpu {
             result = cropper.crop(texId, qToServe, cx, cy);
         } catch (Throwable t) {
             logger.warn("Foveated crop (GL inline) failed: " + t.getMessage());
-            return true; // A draw may already have been queued.
+            return new FoveatedServiceResult(true, null); // A draw may already be queued.
         }
         if (result == null || result.rgb == null || result.quadrant < 0
                 || result.quadrant >= FOVEATED_NUM_QUADRANTS) {
-            return true; // Async crop can return null after a GPU submission.
+            return new FoveatedServiceResult(true, null); // Async crop may have queued GPU work.
         }
-        // Deep-copy: cropper.rgb is a pointer to its shared internal buffer;
-        // the next service call will overwrite it. The copy is 1.2 MB —
-        // negligible vs. the 200 ms YOLO inference downstream.
+        // Do not copy or publish here: the caller may still hold the camera
+        // texture lifetime lock. The borrowed bytes remain stable until the
+        // next crop() call, which is serialized on the same AI GL handler.
+        return new FoveatedServiceResult(true, result);
+    }
+
+    /** Copy and publish a completed crop after the camera-texture lock is released. */
+    public void publishFoveatedResult(FoveatedServiceResult pending) {
+        if (pending == null || pending.result == null) return;
+        FoveatedCropper.Result result = pending.result;
+        // Deep-copy: cropper.rgb is borrowed internal storage and the next
+        // service call overwrites it. Keep the copy outside cameraTextureLock
+        // so a 1.2 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
         byte[] copy = new byte[result.rgb.length];
         System.arraycopy(result.rgb, 0, copy, 0, result.rgb.length);
-        // Publish the crop rect's affine ATOMICALLY with the rgb — the same
-        // AtomicReference swap. The affine describes the window THESE bytes
-        // came from (which, on the async ring, is an earlier crop() call than
-        // the centroid we just requested), so the bbox is mapped with the
-        // matching window downstream.
+        // Publish pixels and their affine in one immutable slot swap.
         foveatedSlots[result.quadrant].set(new FoveatedSlot(
                 copy, System.nanoTime(),
                 result.width, result.height,
                 result.mapAx, result.mapBx, result.mapAy, result.mapBy,
                 result.hasAffine(), result.captureNanos));
-        return true;
     }
 
     private int foveatedRoundRobin = 0;
-
-    /** GL handler for posting foveated crops back to the GL thread.
-     *  Required when processFrame runs on AiLaneWorker. */
-    public void setGlHandler(android.os.Handler glHandler) {
-        this.glHandler = glHandler;
-    }
-
-    /** Camera target FPS — sizes the foveated GL-hop wait budget so the
-     *  AI lane never times out on a normal-load render frame. */
-    public void setCameraTargetFps(int fps) {
-        if (fps > 0) this.cameraTargetFps = fps;
-    }
 
     // ==================== FROZEN-FEED DETECTOR (parked) ====================
     //
@@ -2223,22 +2205,11 @@ public class SurveillanceEngineGpu {
                 : new com.overdrive.app.camera.FrozenFeedDetector(listener);
     }
 
-    /** True while the parked feed is currently flagged frozen (diagnostics). */
-    public boolean isFeedFrozen() {
-        com.overdrive.app.camera.FrozenFeedDetector d = frozenFeed;
-        return d != null && d.isFrozen();
-    }
-
     /** Arm/disarm hygiene: a stale pre-session hash must never seed the next one. */
     private void resetFrozenFeedDetector() {
         com.overdrive.app.camera.FrozenFeedDetector d = frozenFeed;
         if (d != null) d.reset();
     }
-
-    // cropOnGlThread() removed — foveated crops now run synchronously on the
-    // GL thread inside serviceFoveatedRequestsOnGlThread() (called from
-    // PanoramicCameraGpu.renderLoop). The AI worker uses the mailbox
-    // (requestFoveatedCrop / pollFoveatedSlot) and never blocks on GL.
 
     /**
      * Get the current foveated cropper (for lazy-init check).
@@ -2256,12 +2227,12 @@ public class SurveillanceEngineGpu {
      */
     public void setEventOutputDir(File eventDir) {
         this.eventOutputDir = eventDir;
-        if (eventDir != null && !eventDir.exists()) {
-            boolean created = eventDir.mkdirs();
+        if (eventDir != null && !RemovableStorageFs.exists(eventDir)) {
+            boolean created = RemovableStorageFs.mkdirs(eventDir);
             logger.info("Updated event output directory: " + eventDir.getAbsolutePath() + " (created=" + created + ")");
             if (created) {
-                eventDir.setReadable(true, false);
-                eventDir.setExecutable(true, false);
+                RemovableStorageFs.setReadable(eventDir, true, false);
+                RemovableStorageFs.setExecutable(eventDir, true, false);
             }
         } else {
             logger.info("Updated event output directory: " + (eventDir != null ? eventDir.getAbsolutePath() : "null"));
@@ -2270,15 +2241,12 @@ public class SurveillanceEngineGpu {
     
     /**
      * Processes a frame from the GPU downscaler.
-     * 
+     *
      * This is called at 2 FPS during idle mode. When motion is detected,
-     * it can be called at 5 FPS for more responsive AI.
-     * 
-     * CRITICAL: This method receives a BORROWED buffer from the pool.
-     * The buffer MUST be recycled in a finally block to prevent pool exhaustion.
-     * If async AI is needed, the data must be copied before recycling.
-     * 
-     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed from pool)
+     * it can be called at 5 FPS for more responsive AI. The downscaler owns
+     * and reuses its readback arrays, so this method must not retain the frame.
+     *
+     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed readback array)
      */
     public void processFrame(byte[] smallRgbFrame) {
         // ADMISSION PROTOCOL (audit R13-3 / ExtE-4): increment the in-flight
@@ -2295,10 +2263,6 @@ public class SurveillanceEngineGpu {
         motionFramesInFlight.incrementAndGet();
         if (!active) {
             motionFramesInFlight.decrementAndGet();
-            // Still need to recycle even if not active
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2313,13 +2277,9 @@ public class SurveillanceEngineGpu {
 
         // Continuous mode: encoder is fed by the GL→encoder surface chain
         // independently of this method, so skip every CPU-side stage
-        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO). Still
-        // recycle the borrowed buffer or the downscaler pool starves.
+        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO).
         if (continuousMode) {
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2332,18 +2292,12 @@ public class SurveillanceEngineGpu {
             // drain doesn't count this thread's own admission (audit R13-3).
             motionFramesInFlight.decrementAndGet();
             disable();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
         if (smallRgbFrame == null || smallRgbFrame.length != FRAME_SIZE) {
             logger.warn( "Invalid frame size: " + (smallRgbFrame != null ? smallRgbFrame.length : 0));
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null && smallRgbFrame != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
@@ -2400,8 +2354,13 @@ public class SurveillanceEngineGpu {
             }
             
             // Log frame count every 100 frames to confirm frames are arriving
+            // (INFO every 1000 keeps a heartbeat in exported logs; the rest is DEBUG).
             if (frameCount % 100 == 0) {
-                logger.info("Surveillance frame #" + frameCount + " received");
+                if (frameCount % 1000 == 0) {
+                    logger.info("Surveillance frame #" + frameCount + " received");
+                } else {
+                    logger.debug("Surveillance frame #" + frameCount + " received");
+                }
             }
             
             // MOTION THROTTLING: Skip frames to achieve 10 FPS (saves 66% CPU)
@@ -2418,11 +2377,6 @@ public class SurveillanceEngineGpu {
             
         } finally {
             motionFramesInFlight.decrementAndGet(); // audit R11-6 / ExtD-6
-            // CRITICAL: Always recycle buffer back to pool
-            // This MUST happen in finally block to prevent pool exhaustion
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
         }
     }
     
@@ -2497,10 +2451,12 @@ public class SurveillanceEngineGpu {
             lastMotionActiveWallMs = 0;       // re-seed the quiet baseline on re-enable
         }
 
-        // Copy frame data into a direct ByteBuffer for JNI
-        currentFrame.clear();
-        currentFrame.put(smallRgbFrame);
-        currentFrame.flip();
+        // All native motion consumers synchronously read this same frame on the
+        // motion lane. Keep a local reference even if teardown clears the field.
+        final ByteBuffer motionFrame = currentFrame;
+        motionFrame.clear();
+        motionFrame.put(smallRgbFrame);
+        motionFrame.flip();
         
         // DIAGNOSTIC: Every 100 frames, check frame validity and inter-frame diff.
         // Only in debug builds — this is pure development tooling.
@@ -2606,7 +2562,7 @@ public class SurveillanceEngineGpu {
         
         // Run V2 pipeline (includes C++ Global Illumination Sync)
         MotionPipelineV2.QuadrantResult[] results = pipelineV2.processFrame(
-                currentFrame, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
+                motionFrame, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
         
         // SOTA: Seed detection baseline once after camera warmup (frame 30 = ~3s at 10 FPS).
         // Runs YOLO on each quadrant to catalog what's already in the scene (parked cars,
@@ -2692,7 +2648,7 @@ public class SurveillanceEngineGpu {
                                 java.util.List<com.overdrive.app.ai.Detection> dets =
                                         detectorSnap.detect(quadCrop, qW, qH,
                                                 aiConfidence, true, true, false,
-                                                true, minObjectSize);
+                                                true, minObjectSizeFor(q));
                                 // POST-INFERENCE epoch re-check (audit R4
                                 // ExtB-2): the entry guard ran BEFORE the
                                 // ~250ms detect(); a disarm→rearm bounce
@@ -2812,9 +2768,6 @@ public class SurveillanceEngineGpu {
                 && (lastMog2SampleMs == 0 || (nowElapsed - lastMog2SampleMs) >= MOG2_SAMPLE_PERIOD_MS)) {
             lastMog2SampleMs = nowElapsed;
             try {
-                if (mog2Frame == null || mog2Frame.capacity() < smallRgbFrame.length) {
-                    mog2Frame = java.nio.ByteBuffer.allocateDirect(smallRgbFrame.length);
-                }
                 // Shadow the OUTGOING sample before this apply() overwrites
                 // it (audit R5 — ambient source, see mog2QuadFracPrev doc).
                 if (mog2FracAtMs > 0) {
@@ -2822,8 +2775,6 @@ public class SurveillanceEngineGpu {
                             MotionPipelineV2.NUM_QUADRANTS);
                     mog2FracPrevAtMs = mog2FracAtMs;
                 }
-                mog2Frame.clear();
-                mog2Frame.put(smallRgbFrame, 0, smallRgbFrame.length);
                 // LEARNING-RATE SCHEDULE (audit R3b Ext-5). Call 0: lr=1.0
                 // reseeds the background from the live frame. Warmup: auto
                 // (1/min(2n,history)) learns the scene fast. AFTER warmup:
@@ -2842,7 +2793,7 @@ public class SurveillanceEngineGpu {
                 float lr = (mog2CallCount == 0) ? 1.0f
                         : (mog2CallCount <= MOG2_WARMUP_CALLS ? -1.0f : 0.001f);
                 float total = NativeMotion.computeMOG2Quadrants(
-                        mog2Frame, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, lr, mog2QuadFrac);
+                        motionFrame, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, lr, mog2QuadFrac);
                 if (total >= 0f) {
                     mog2CallCount++;
                     mog2FracAtMs = nowElapsed;  // monotonic domain (R3b Ext-13)
@@ -3143,12 +3094,7 @@ public class SurveillanceEngineGpu {
                         // TRACKER_LOST_FRAMES_MAX, so the lock below is only granted
                         // while the person is actually still there. A genuinely
                         // present standing person keeps a high NCC score and holds.
-                        byte[] qc = (smallRgbFrame != null)
-                                ? cropFromMosaic(smallRgbFrame, q, THUMBNAIL_WIDTH / 2, THUMBNAIL_HEIGHT / 2)
-                                : null;
-                        if (qc != null) {
-                            NativeMotion.trackerUpdate(qc, THUMBNAIL_WIDTH / 2, THUMBNAIL_HEIGHT / 2, q, now);
-                        }
+                        updateTrackerFromMosaic(motionFrame, smallRgbFrame, q, now);
                         if (!NativeMotion.trackerHasActiveTrack(q)) continue; // aged out → person gone
                         float[] trackBox = NativeMotion.trackerGetTrackBox(q);
                         if (trackBox != null && (int) trackBox[5] == 0   // person only
@@ -3631,7 +3577,7 @@ public class SurveillanceEngineGpu {
             if (postParkVigilanceEnabled) {
                 int vq = pipelineV2.getHighestThreatQuadrant();
                 if (vq >= 0 && results[vq] != null && results[vq].componentSize > 0) {
-                    // Block-centre convention (+0.5) matches estimateDistanceFromCentroid:
+                    // Block-centre convention (+0.5):
                     // pixel = blockCoord * 32 + 16.
                     float vnx = ((results[vq].centroidX + 0.5f) * MotionPipelineV2.BLOCK_SIZE)
                             / (THUMBNAIL_WIDTH / 2f);
@@ -4451,10 +4397,10 @@ public class SurveillanceEngineGpu {
                     }
 
                     // With AI available, only a current-sequence person or
-                    // new/moved non-baseline object may authorize recording.
-                    // This is final: motion-only timeout/proximity/salience
-                    // overrides cannot revive a static or unclassified scene.
-                    if (aiAvailable && !aiRecentlyConfirmed) {
+                    // new/moved non-baseline object may authorize recording; the
+                    // timeout/proximity overrides cannot revive an unclassified scene.
+                    // Only the opt-in salience channel is exempt, with all its brakes.
+                    if (aiAvailable && !aiRecentlyConfirmed && !salienceExempts) {
                         shouldSuppress = true;
                     }
                     
@@ -4477,10 +4423,14 @@ public class SurveillanceEngineGpu {
                     // but keep the deterrents firing as a normal trigger tick would.
                     else if (android.os.SystemClock.elapsedRealtime() < eventStartRetryAtMs) {
                         try {
-                            com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                    .onMotionDetected(eventEverSawPerson, eventEverSawMovingObject);
-                            ScreenDeterrent.getInstance().onMotionDetected();
-                            deterrentFiredTime = now;
+                            boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
+                                    .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                            deterrentNearestRow(results));
+                            // Only a deterrent that actually fired arms its light-echo suppression (#546).
+                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                                deterrentFiredTime = now;
+                            }
                         } catch (Exception e) {
                             logger.debug("Deterrent dispatch failed: " + e.getMessage());
                         }
@@ -4749,10 +4699,14 @@ public class SurveillanceEngineGpu {
                         // background threads and never block the surveillance pipeline.
                         // Each one independently honors its own enabled flag and cooldown.
                         try {
-                            com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                    .onMotionDetected(eventEverSawPerson, eventEverSawMovingObject);
-                            ScreenDeterrent.getInstance().onMotionDetected();
-                            deterrentFiredTime = now;  // Track when deterrent was dispatched
+                            boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
+                                    .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                            deterrentNearestRow(results));
+                            // Only a deterrent that actually fired arms its light-echo suppression (#546).
+                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                                deterrentFiredTime = now;
+                            }
                         } catch (Exception e) {
                             logger.debug("Deterrent dispatch failed: " + e.getMessage());
                         }
@@ -4768,10 +4722,14 @@ public class SurveillanceEngineGpu {
                     // SOTA: Recurring deterrent — re-trigger while motion continues.
                     // Per-deterrent cooldowns prevent spamming.
                     try {
-                        com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                .onMotionDetected(eventEverSawPerson, eventEverSawMovingObject);
-                        ScreenDeterrent.getInstance().onMotionDetected();
-                        deterrentFiredTime = now;  // Track latest deterrent dispatch
+                        boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
+                                .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                            deterrentNearestRow(results));
+                        // Only a deterrent that actually fired arms its light-echo suppression (#546).
+                        if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            deterrentFiredTime = now;
+                        }
                     } catch (Exception e) {
                         // Fail silently — never block surveillance
                     }
@@ -4790,10 +4748,9 @@ public class SurveillanceEngineGpu {
                     }
                 }
 
-                // Staggered YOLO: queue active quadrants for AI detection
+                // Staggered YOLO: queue active quadrants for AI detection.
+                // Queued quadrants persist across ticks; the highest threat goes first unless it had the last pass.
                 if (useObjectDetection && !isAiRunning.get()) {
-                    aiQuadrantQueueClear();
-                    // Add quadrants sorted by threat level (highest first)
                     int bestQ = pipelineV2.getHighestThreatQuadrant();
                     if (bestQ >= 0) aiQuadrantQueueAdd(bestQ);
                     for (int q = 0; q < MotionPipelineV2.NUM_QUADRANTS; q++) {
@@ -4801,6 +4758,7 @@ public class SurveillanceEngineGpu {
                             aiQuadrantQueueAdd(q);
                         }
                     }
+                    if (bestQ >= 0 && lastAiDispatchQuadrant != bestQ) aiQuadrantQueuePromote(bestQ);
                     // FIX: Check cooldown before consuming queue item
                     if (!aiQuadrantQueueIsEmpty() && (System.currentTimeMillis() - lastAiTimeMs) >= AI_COOLDOWN_MS) {
                         runAiOnQuadrant(smallRgbFrame, aiQuadrantQueuePoll());
@@ -4938,10 +4896,14 @@ public class SurveillanceEngineGpu {
                             }
                         }
                         try {
-                            com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                    .onMotionDetected(eventEverSawPerson, eventEverSawMovingObject);
-                            ScreenDeterrent.getInstance().onMotionDetected();
-                            deterrentFiredTime = now;
+                            boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
+                                    .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                            deterrentNearestRow(results));
+                            // Only a deterrent that actually fired arms its light-echo suppression (#546).
+                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                                deterrentFiredTime = now;
+                            }
                         } catch (Exception e) {
                             logger.debug("Deterrent dispatch failed: " + e.getMessage());
                         }
@@ -5124,13 +5086,7 @@ public class SurveillanceEngineGpu {
             for (int q = 0; q < MotionPipelineV2.NUM_QUADRANTS; q++) {
                 try {
                     if (NativeMotion.trackerHasActiveTrack(q)) {
-                        // Feed the quadrant crop to the tracker
-                        int qW = THUMBNAIL_WIDTH / 2;
-                        int qH = THUMBNAIL_HEIGHT / 2;
-                        byte[] quadCrop = cropFromMosaic(smallRgbFrame, q, qW, qH);
-                        if (quadCrop != null) {
-                            NativeMotion.trackerUpdate(quadCrop, qW, qH, q, now);
-                        }
+                        updateTrackerFromMosaic(motionFrame, smallRgbFrame, q, now);
                         
                         // Check if tracker wants YOLO heartbeat (NCC score dropped or timer expired).
                         // FIX: Enforce a hard 2-second cooldown per quadrant to prevent heartbeat spam.
@@ -5194,6 +5150,11 @@ public class SurveillanceEngineGpu {
                 logger.info(String.format("  Q%d[%s]: %s active=%d confirmed=%d component=%d luma=%.0f",
                         q, MotionPipelineV2.QUADRANT_NAMES[q], status,
                         r.activeBlocks, r.confirmedBlocks, r.componentSize, r.meanLuma));
+                String night = drainNightBlockDiag(q);
+                if (night != null) {
+                    logger.info(String.format("  Q%d[%s] night blocks: %s",
+                            q, MotionPipelineV2.QUADRANT_NAMES[q], night));
+                }
             }
             
             // SOTA: Auto day/night mode switch based on ambient light.
@@ -5292,7 +5253,7 @@ public class SurveillanceEngineGpu {
                                     byte[] quadCrop = cropFromMosaic(frameSnapshot, qr, qW, qH);
                                     if (quadCrop != null) {
                                         java.util.List<com.overdrive.app.ai.Detection> dets =
-                                                detectorSnap.detect(quadCrop, qW, qH, aiConfidence, true, true, false, true, minObjectSize);
+                                                detectorSnap.detect(quadCrop, qW, qH, aiConfidence, true, true, false, true, minObjectSizeFor(qr));
                                         // POST-INFERENCE epoch re-check (audit
                                         // R4 ExtB-2): the per-quadrant check
                                         // above ran BEFORE this ~250ms detect.
@@ -5373,7 +5334,7 @@ public class SurveillanceEngineGpu {
                             byte[] quadCrop = cropFromMosaic(frameSnapshot, qToRefresh, qW, qH);
                             if (quadCrop != null) {
                                 java.util.List<com.overdrive.app.ai.Detection> dets =
-                                        detectorSnap.detect(quadCrop, qW, qH, aiConfidence, true, true, false, true, minObjectSize);
+                                        detectorSnap.detect(quadCrop, qW, qH, aiConfidence, true, true, false, true, minObjectSizeFor(qToRefresh));
                                 // POST-INFERENCE epoch re-check (audit R4
                                 // ExtB-2): entry guard ran before the detect.
                                 if (!active || armEpoch != refreshEpoch) {
@@ -5584,9 +5545,7 @@ public class SurveillanceEngineGpu {
                 // Slot empty or stale — fall back to mosaic for this tick.
                 qW = THUMBNAIL_WIDTH / 2;
                 qH = THUMBNAIL_HEIGHT / 2;
-                byte[] mosaicShared = cropFromMosaic(mosaicRgb, quadrant, qW, qH);
-                cropData = new byte[mosaicShared.length];
-                System.arraycopy(mosaicShared, 0, cropData, 0, mosaicShared.length);
+                cropData = MosaicRgbCrop.snapshot(mosaicRgb, quadrant, qW, qH);
                 // Mosaic crop: identity mapping, handled by the scaleX=1.0
                 // branch downstream. No foveated affine.
                 fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
@@ -5598,13 +5557,10 @@ public class SurveillanceEngineGpu {
             // a heartbeat run (stationary subject — mosaic detail suffices),
             // preferWideForClose (a NEAR subject whose full body must stay in
             // frame — see the wide-crop gate above), OR a light-change check
-            // (no motion centroid to aim at). Must copy: cropFromMosaic
-            // returns a thread-local shared buffer.
+            // (no motion centroid to aim at). Own the crop across dispatch.
             qW = THUMBNAIL_WIDTH / 2;
             qH = THUMBNAIL_HEIGHT / 2;
-            byte[] mosaicShared = cropFromMosaic(mosaicRgb, quadrant, qW, qH);
-            cropData = new byte[mosaicShared.length];
-            System.arraycopy(mosaicShared, 0, cropData, 0, mosaicShared.length);
+            cropData = MosaicRgbCrop.snapshot(mosaicRgb, quadrant, qW, qH);
             // Mosaic crop: identity mapping downstream. No foveated affine.
             fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
             fovMapValid = false;
@@ -5628,6 +5584,7 @@ public class SurveillanceEngineGpu {
 
         isAiRunning.set(true);
         lastAiDispatchWasProbe = lightProbe;  // frame thread, like every caller
+        lastAiDispatchQuadrant = lightProbe ? -1 : quadrant;
         // Latch the MONOTONIC time at which this inference claimed the AI lane,
         // so the watchdog (see maybeRepairStuckAiLane) can tell a legitimately
         // long-running detect() from a permanently leaked flag. Deliberately
@@ -5690,21 +5647,12 @@ public class SurveillanceEngineGpu {
         // generation has advanced (i.e. stopRecording fired in the meantime).
         final long generationAtSchedule = recordingGeneration.get();
         
-        // Capture mosaic quadrant crop for the texture tracker (always 320×240).
-        // The tracker needs the mosaic-scale image regardless of whether YOLO used foveated.
-        final byte[] mosaicQuadCrop;
-        {
-            int mqW = THUMBNAIL_WIDTH / 2;
-            int mqH = THUMBNAIL_HEIGHT / 2;
-            byte[] tmp = cropFromMosaic(mosaicRgb, quadrant, mqW, mqH);
-            if (tmp != null) {
-                mosaicQuadCrop = new byte[tmp.length];
-                System.arraycopy(tmp, 0, mosaicQuadCrop, 0, tmp.length);
-            } else {
-                mosaicQuadCrop = null;
-            }
-        }
-        
+        // Both consumers read the same owned mosaic pixels. Only a foveated
+        // inference needs a separate mosaic-scale snapshot for the tracker.
+        final byte[] mosaicQuadCrop = MosaicRgbCrop.trackerSnapshot(
+                mosaicRgb, quadrant, THUMBNAIL_WIDTH / 2, THUMBNAIL_HEIGHT / 2,
+                cropData, usedFoveated);
+
         // Stamp identifying THIS occupancy of the AI lane. If the watchdog ever
         // force-releases the lane while this task is still running (a genuinely
         // stuck/overlong inference), a NEW task can legitimately claim the lane
@@ -5810,7 +5758,7 @@ public class SurveillanceEngineGpu {
 
                 java.util.List<com.overdrive.app.ai.Detection> detections = detectorSnap.detect(
                         dewarpApplied ? dewarpedInput : cropData,
-                        qW, qH, aiConfidence, detectPerson, detectCar, detectAnimal, detectBike, minObjectSize);
+                        qW, qH, aiConfidence, detectPerson, detectCar, detectAnimal, detectBike, minObjectSizeFor(qIdx));
                 // Inference actually ran (an empty result still counts — it proves
                 // the lane is alive, which is exactly what the field log could not
                 // distinguish from "never dispatched").
@@ -6334,10 +6282,6 @@ public class SurveillanceEngineGpu {
                         }
                         
                         boolean hasActiveMotion = timeSinceMotion < 2000;
-                        // Always send to timeline — pre-trigger ring buffer captures
-                        // events before recording starts for the JSON sidecar.
-                        timelineCollector.onAiDetection(motionFiltered, hasActiveMotion, 1 << qIdx);
-                        
                         // Cross-quadrant tracking REQUIRES bboxes in 320×240 quadrant
                         // pixel space — its centroid threshold (dist < 120) and edge
                         // margin (48 px) are hardcoded against Q_WIDTH=320 / Q_HEIGHT=240
@@ -6397,6 +6341,10 @@ public class SurveillanceEngineGpu {
                         } else {
                             cqtDetections = motionFiltered;
                         }
+
+                        // Quadrant-space boxes (as CQT) so mosaic and foveated frames share one
+                        // space for the timeline's flicker matching; also fills the pre-trigger ring.
+                        timelineCollector.onAiDetection(cqtDetections, hasActiveMotion, 1 << qIdx);
 
                         // CAPTURE-ANCHORED OBSERVATION TIME (audit R13-7 /
                         // ExtE-8). Foveated pixels are older than "now" by the
@@ -7033,14 +6981,25 @@ public class SurveillanceEngineGpu {
                 repairs, aiDispatchCount.get(), aiDetectCompletedCount.get()));
     }
 
-    /**
-     * Crop a quadrant from the 640×480 mosaic into the reusable aiBuffer.
-     * Legacy path used when foveated cropper is not available.
-     */
-    private byte[] cropFromMosaic(byte[] mosaicRgb, int quadrant, int qW, int qH) {
-        int startX = (quadrant % 2) * qW;
-        int startY = (quadrant / 2) * qH;
+    /** Motion-lane only: use the staged mosaic directly, with legacy JNI fallback. */
+    private void updateTrackerFromMosaic(ByteBuffer motionFrame, byte[] mosaicRgb,
+                                         int quadrant, long now) {
+        if (trackerMosaicAvailable) {
+            try {
+                NativeMotion.trackerUpdateMosaic(motionFrame, quadrant, now);
+                return;
+            } catch (UnsatisfiedLinkError e) {
+                trackerMosaicAvailable = false;
+            }
+        }
+        int qW = THUMBNAIL_WIDTH / 2;
+        int qH = THUMBNAIL_HEIGHT / 2;
+        byte[] crop = cropFromMosaic(mosaicRgb, quadrant, qW, qH);
+        NativeMotion.trackerUpdate(crop, qW, qH, quadrant, now);
+    }
 
+    /** Crop into thread-local scratch for synchronous consumers only. */
+    private byte[] cropFromMosaic(byte[] mosaicRgb, int quadrant, int qW, int qH) {
         int cropSize = qW * qH * BYTES_PER_PIXEL;
         byte[] aiBuffer = aiBufferTL.get();
         if (aiBuffer == null || aiBuffer.length != cropSize) {
@@ -7048,14 +7007,10 @@ public class SurveillanceEngineGpu {
             aiBufferTL.set(aiBuffer);
         }
 
-        for (int y = 0; y < qH; y++) {
-            int srcOffset = ((startY + y) * THUMBNAIL_WIDTH + startX) * BYTES_PER_PIXEL;
-            int dstOffset = y * qW * BYTES_PER_PIXEL;
-            System.arraycopy(mosaicRgb, srcOffset, aiBuffer, dstOffset, qW * BYTES_PER_PIXEL);
-        }
+        MosaicRgbCrop.copyInto(mosaicRgb, quadrant, qW, qH, aiBuffer);
         return aiBuffer;
     }
-    
+
     /**
      * Sets the Region of Interest (ROI) mask for motion detection.
      * 
@@ -7484,32 +7439,6 @@ public class SurveillanceEngineGpu {
         }
     }
 
-    /**
-     * Estimate real-world distance from a centroid Y position in block coordinates.
-     * 
-     * The centroid Y is in block coordinates (0 = top row / far, GRID_ROWS-1 = bottom / close).
-     * We convert to pixel coordinates in the full mosaic, then use SurveillanceConfig's
-     * camera calibration to estimate distance in meters.
-     * 
-     * @param quadrant Quadrant index (0=front, 1=right, 2=rear, 3=left)
-     * @param centroidBlockY Centroid Y in block-center coordinates (0-6.75)
-     * @return Estimated distance in meters, or -1 if unavailable
-     */
-    private float estimateDistanceFromCentroid(int quadrant, float centroidBlockY) {
-        if (config == null) return -1;
-
-        // Convert block Y to pixel Y within the quadrant
-        // Block size is 32px, centroid is center of the block cluster
-        float pixelY = centroidBlockY * GRID_BLOCK_SIZE + (GRID_BLOCK_SIZE / 2.0f);
-
-        // Convert quadrant-local pixel Y to global mosaic Y
-        // Mosaic layout: top row = quadrants 0,1; bottom row = quadrants 2,3
-        int quadrantOffsetY = (quadrant >= 2) ? (THUMBNAIL_HEIGHT / 2) : 0;
-        int globalY = quadrantOffsetY + (int) pixelY;
-
-        return config.estimateDistanceForQuadrant(quadrant, globalY);
-    }
-
     // ===== SOTA proximity estimation =====
     //
     // Per-quadrant tracking state for the trend computation. lowestY is the
@@ -7691,6 +7620,36 @@ public class SurveillanceEngineGpu {
                 ? String.format("coherence=%.2f netDrift=%.1f", r.flowCoherence, r.netDriftBlocks)
                 : "coherence=n/a";
         return String.format("trust=%s(%s)", trusted ? "YES" : "NO→YOLO-gated", coh);
+    }
+
+    /** Cloud Deterrent zone input: the nearest row of this tick's MEDIUM+ motion (larger = closer), NaN if none. */
+    /** A Person or Person-or-Vehicle deterrent needs that actor seen within the last few seconds. */
+    private static boolean freshDeterrentEvidence(long seenWallMs) {
+        long age = System.currentTimeMillis() - seenWallMs;
+        return seenWallMs > 0 && age >= 0 && age <= DETERRENT_EVIDENCE_MS;
+    }
+
+    /** The AI size gate for one camera: never larger than the user's, smaller on an Extended zone. */
+    private float minObjectSizeFor(int quadrant) {
+        float base = minObjectSize;
+        SurveillanceConfig cfg = config;
+        if (cfg != null && quadrant >= 0 && quadrant < MotionPipelineV2.NUM_QUADRANTS
+                && "extended".equals(cfg.getEffectiveDetectionZone(quadrant))) {
+            return Math.min(base, EXTENDED_ZONE_MIN_OBJECT_SIZE);
+        }
+        return base;
+    }
+
+    private static float deterrentNearestRow(MotionPipelineV2.QuadrantResult[] results) {
+        float nearest = Float.NaN;
+        if (results == null) return nearest;
+        for (MotionPipelineV2.QuadrantResult r : results) {
+            if (r == null || !r.motionDetected || r.activeBlocks <= 0
+                    || r.threatLevel < MotionPipelineV2.THREAT_MEDIUM
+                    || Float.isNaN(r.centroidY) || Float.isInfinite(r.centroidY)) continue;
+            if (Float.isNaN(nearest) || r.centroidY > nearest) nearest = r.centroidY;
+        }
+        return nearest;
     }
 
     private boolean trackerInZone(int quadrant) {
@@ -7959,20 +7918,6 @@ public class SurveillanceEngineGpu {
     }
     
     /**
-     * Gets class name from COCO class ID.
-     */
-    private String getClassName(int classId) {
-        switch (classId) {
-            case 0: return "person";
-            case 2: return "car";
-            case 3: return "motorcycle";
-            case 5: return "bus";
-            case 7: return "truck";
-            default: return "object_" + classId;
-        }
-    }
-    
-    /**
      * Sets object detection filters.
      * 
      * Also adjusts motion detection sensitivity based on minSize:
@@ -8127,7 +8072,9 @@ public class SurveillanceEngineGpu {
                 if (ok) {
                     yoloDetector = candidate;
                     useObjectDetection = true;
+                    yoloClosedForDrive = false;
                     logger.info("YOLO detector reloaded (object detection re-enabled)");
+                    scheduleYoloIdleCheck(YOLO_IDLE_RELEASE_MS);
                 } else {
                     logger.warn("YOLO reload failed");
                 }
@@ -8154,6 +8101,142 @@ public class SurveillanceEngineGpu {
         if (aiEnabled && yoloDetector == null) {
             reloadYoloDetectorIfPossible();
         }
+    }
+
+    /** (Re)arms the one-shot drive-unload check. No-op when nothing is loaded. */
+    private void scheduleYoloIdleCheck(long delayMs) {
+        synchronized (yoloLifecycleLock) {
+            if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
+            yoloIdleCheck = null;
+            if (yoloReleased || yoloDetector == null) return;
+            if (!active && yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
+            try {
+                yoloIdleCheck = aiScheduler.schedule(this::yoloIdleCheckTick,
+                        Math.max(60_000L, delayMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Engine released.
+            }
+        }
+    }
+
+    /**
+     * ACC on and disarmed: drop the heap scratch (first tick, >=60 s), close the interpreter
+     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Parked and disarmed: close it once
+     * unused for YOLO_IDLE_RELEASE_MS. Armed: keep it (disable() re-arms the check). Under stateTransitionLock so it can never
+     * close the detector between enable()'s reload and active=true.
+     */
+    private void yoloIdleCheckTick() {
+        synchronized (stateTransitionLock) {
+            synchronized (yoloLifecycleLock) {
+                yoloIdleCheck = null;
+                final YoloDetector det = yoloDetector;
+                if (yoloReleased || det == null || active) return;
+                long nextDelay = YOLO_IDLE_RELEASE_MS;
+                if (com.overdrive.app.monitor.AccMonitor.isAccOn()) {
+                    long onSince = com.overdrive.app.monitor.AccMonitor.lastAccOnEdgeElapsedMs();
+                    long onFor = onSince > 0
+                            ? android.os.SystemClock.elapsedRealtime() - onSince : 0;
+                    if (onSince > 0 && onFor >= YOLO_IDLE_RELEASE_MS) {
+                        try {
+                            det.close();
+                        } catch (Throwable t) {
+                            logger.warn("YoloDetector close failed: " + t.getMessage());
+                        }
+                        yoloDetector = null;
+                        yoloClosedForDrive = true;
+                        logger.info("YOLO detector closed: ACC on for " + (onFor / 1000)
+                                + " s with sentry disarmed (reloaded before next arm)");
+                        return;
+                    }
+                    try {
+                        det.releaseScratchBuffers();
+                    } catch (Throwable t) {
+                        logger.warn("YOLO scratch release failed: " + t.getMessage());
+                    }
+                    if (onSince > 0) nextDelay = YOLO_IDLE_RELEASE_MS - onFor;
+                } else {
+                    // Parked and disarmed: nothing runs YOLO until the next arm, which
+                    // reloads it (preloadYoloForArm / ensureYoloForArm).
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    long idleFor = yoloIdleSinceMs > 0L ? now - yoloIdleSinceMs : 0L;
+                    if (parkedYoloIdleExpired(yoloIdleSinceMs, now)) {
+                        try {
+                            det.close();
+                        } catch (Throwable t) {
+                            logger.warn("YoloDetector close failed: " + t.getMessage());
+                        }
+                        yoloDetector = null;
+                        yoloClosedForDrive = true;
+                        logger.info("YOLO detector closed: parked with sentry disarmed for "
+                                + (idleFor / 1000) + " s (reloaded before next arm)");
+                        return;
+                    }
+                    if (yoloIdleSinceMs > 0L) nextDelay = YOLO_IDLE_RELEASE_MS - idleFor;
+                }
+                scheduleYoloIdleCheck(nextDelay);
+            }
+        }
+    }
+
+    /** True once a parked, disarmed engine has left YOLO unused for YOLO_IDLE_RELEASE_MS. */
+    static boolean parkedYoloIdleExpired(long idleSinceMs, long nowMs) {
+        return idleSinceMs > 0L && nowMs - idleSinceMs >= YOLO_IDLE_RELEASE_MS;
+    }
+
+    private boolean yoloNeedsArmReload() {
+        synchronized (yoloLifecycleLock) {
+            return yoloClosedForDrive && yoloDetector == null && !yoloReleased;
+        }
+    }
+
+    /**
+     * Loads a drive-unloaded detector BEFORE enable() takes stateTransitionLock,
+     * so the ~0.3-1 s load never blocks a concurrent disable()/reacquire. Smart
+     * mode only (cached config read; enableLocked re-checks with the latched mode).
+     * Returns true when a load was attempted.
+     */
+    private boolean preloadYoloForArm() {
+        if (active || !aiEnabled || com.overdrive.app.monitor.AccMonitor.isAccOn()
+                || !yoloNeedsArmReload()) return false;
+        try {
+            org.json.JSONObject surv = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+            if (surv != null && "continuous".equals(surv.optString("accOffMode", "smart"))) return false;
+        } catch (Throwable ignored) {}
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        reloadYoloDetectorIfPossible();
+        if (yoloDetector != null) {
+            logger.info("YOLO reloaded for arming in "
+                    + (android.os.SystemClock.elapsedRealtime() - t0) + " ms");
+        }
+        return true;
+    }
+
+    /**
+     * Smart-mode arm path, after the mode latch and before active=true / any
+     * baseline seed: the drive-unloaded detector must be back. Loads here only if
+     * the pre-lock load did not run (stale mode cache). A failed reload degrades
+     * to motion-only like a failed cold-start load, and is retried on the next arm.
+     */
+    private void ensureYoloForArm(boolean preloadTried) {
+        synchronized (yoloLifecycleLock) {
+            if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
+            yoloIdleCheck = null;
+            yoloIdleSinceMs = 0L;
+        }
+        if (continuousMode || !aiEnabled || !yoloNeedsArmReload()) return;
+        if (!preloadTried) {
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            reloadYoloDetectorIfPossible();
+            if (yoloDetector != null) {
+                logger.info("YOLO reloaded for arming in "
+                        + (android.os.SystemClock.elapsedRealtime() - t0) + " ms");
+                return;
+            }
+        }
+        useObjectDetection = false;
+        logger.error("YOLO reload before arming failed - sentry runs motion-only this session");
     }
     
     /**
@@ -8304,7 +8387,7 @@ public class SurveillanceEngineGpu {
         // drop a peak-retained actor that was entirely gone before the final
         // segment's window began — otherwise a multi-segment event names/counts an
         // actor absent from the final clip. recordingStartTimeMs is not reset
-        // between the final flushSegmentMetadata and the publish calls, so it is
+        // between final metadata publication and the notification calls, so it is
         // the correct final-segment anchor. No-op for single-segment events (the
         // departed-close-person's lastSeenWallMs lies within the only segment).
         final long segmentStartMs = timelineCollector.getRecordingStartTimeMs();
@@ -8401,6 +8484,19 @@ public class SurveillanceEngineGpu {
                                                File eventFile,
                                                com.overdrive.app.camera.OemDashcamPipeline.FinalizedClip
                                                        oemFinalizedClip) {
+        sendFinalTelegramNotification(videoFilename, heroPhotoPath, snapIn, liveActors,
+                sceneryIdsIn, eventFile, oemFinalizedClip, java.util.Collections.<String>emptySet());
+    }
+
+    private void sendFinalTelegramNotification(String videoFilename, String heroPhotoPath,
+                                               java.util.List<Actor> snapIn,
+                                               java.util.List<Actor> liveActors,
+                                               java.util.Set<Long> sceneryIdsIn,
+                                               File eventFile,
+                                               com.overdrive.app.camera.OemDashcamPipeline.FinalizedClip
+                                                       oemFinalizedClip,
+                                               java.util.Set<String> firedDeterrents) {
+        final String deterrentCaption = deterrentTelegramCaption(firedDeterrents);
         // Event-peak union (not the TTL-pruned lastActors) so the caption names
         // the same actor the hero shows — see finalNotificationActors().
         java.util.List<Actor> snap = snapIn != null
@@ -8541,14 +8637,14 @@ public class SurveillanceEngineGpu {
                 // field is nulled before the publish tail runs).
                 videoPath = eventFile.getAbsolutePath();
             }
-            if (videoPath != null && new java.io.File(videoPath).exists()) {
+            if (videoPath != null && RemovableStorageFs.exists(new java.io.File(videoPath))) {
                 int durationSec = 0;
                 try {
                     HardwareEventRecorderGpu enc = (recorder != null) ? recorder.getEncoder() : null;
                     if (enc != null) durationSec = enc.getLastFinalizedDurationSec();
                 } catch (Throwable ignored) {}
                 String label = threat != null ? Actor.groupLabel(threat.classGroup) : null;
-                TelegramNotifier.notifyVideoRecorded(videoPath, label, durationSec, finalDeterrentSummary);
+                TelegramNotifier.notifyVideoRecorded(videoPath, label, durationSec, deterrentCaption);
             } else {
                 logger.debug("Surveillance video upload skipped — clip path unresolved/missing");
             }
@@ -8561,11 +8657,11 @@ public class SurveillanceEngineGpu {
         try {
             if (oemFinalizedClip != null
                     && oemFinalizedClip.getPath() != null
-                    && new java.io.File(oemFinalizedClip.getPath()).exists()) {
+                    && RemovableStorageFs.exists(new java.io.File(oemFinalizedClip.getPath()))) {
                 String label = threat != null ? Actor.groupLabel(threat.classGroup) : null;
                 TelegramNotifier.notifyVideoRecorded(
                         oemFinalizedClip.getPath(), label,
-                        oemFinalizedClip.getDurationSeconds(), finalDeterrentSummary);
+                        oemFinalizedClip.getDurationSeconds(), deterrentCaption);
             }
         } catch (Throwable t) {
             logger.debug("Telegram OEM surveillance video send failed: " + t.getMessage());
@@ -8725,6 +8821,45 @@ public class SurveillanceEngineGpu {
         return Actor.suppressFromSummary(a);
     }
 
+    /** Localized plain-motion push title; English fallback when the catalog is unavailable. */
+    private static String motionTitle(String camHint) {
+        if (camHint == null) return notifText("notifications.motion_detected", "Motion detected");
+        String cam = notifText("notifications.camera_" + camHint, camHint);
+        String key = "notifications.motion_at";
+        try {
+            String v = com.overdrive.app.server.Messages.get(key, cam);
+            if (v != null && !v.equals(key)) return v;
+        } catch (Throwable ignored) {
+        }
+        return "Motion at " + camHint;
+    }
+
+    /** Catalog text with {n} args; the English fallback is formatted the same way. */
+    private static String notifText(String key, String fallback, Object... args) {
+        try {
+            String v = com.overdrive.app.server.Messages.get(key, args);
+            if (v != null && !v.equals(key)) return v;
+        } catch (Throwable ignored) {
+        }
+        return com.overdrive.app.util.MessageFormatSafe.format(fallback, java.util.Locale.ROOT, args);
+    }
+
+    /**
+     * Text for the final motion push. A locale that translates the older camera/motion keys but
+     * not yet the motion templates would mix languages ("CRITICAL · Person at avant"), so until
+     * its sheet adds them the whole push stays English, as before.
+     */
+    private static String motionText(String key, String fallback, Object... args) {
+        boolean own;
+        try {
+            own = com.overdrive.app.server.Messages.hasOwnTranslation("notifications.motion.actor_at");
+        } catch (Throwable t) {
+            own = true;
+        }
+        if (own) return notifText(key, fallback, args);
+        return com.overdrive.app.server.Messages.withLocale("en", () -> notifText(key, fallback, args));
+    }
+
     /** Camera name for a caption — the actor's CURRENT (last-seen) quadrant, NOT
      *  the lifetime peakCamera high-water latch. Naming peakCamera captioned a
      *  quadrant the actor may have already left ("person at front" when it has
@@ -8775,7 +8910,7 @@ public class SurveillanceEngineGpu {
      * file (MediaMetadataRetriever can hang on a malformed mp4).
      */
     private void sweepOrphanHeroThumbnails(File dir) {
-        File[] mp4s = dir.listFiles((d, name) -> name.endsWith(".mp4"));
+        File[] mp4s = RemovableStorageFs.listFiles(dir, (d, name) -> name.endsWith(".mp4"));
         if (mp4s == null || mp4s.length == 0) return;
         long cutoff = System.currentTimeMillis() - 30_000L;
         int generated = 0;
@@ -8789,11 +8924,11 @@ public class SurveillanceEngineGpu {
         // progress on the remaining files. 5s budget per file is generous
         // (a healthy keyframe extract is <500 ms even on a slow SD card).
         for (File mp4 : mp4s) {
-            if (mp4.lastModified() > cutoff) continue;
+            if (RemovableStorageFs.lastModified(mp4) > cutoff) continue;
             String name = mp4.getName();
             String heroName = name.substring(0, name.length() - 4) + ".jpg";
             File heroFile = new File(dir, heroName);
-            if (heroFile.exists()) continue;
+            if (RemovableStorageFs.exists(heroFile)) continue;
 
             final File mp4Final = mp4;
             final File heroFinal = heroFile;
@@ -8833,7 +8968,7 @@ public class SurveillanceEngineGpu {
                 logger.warn("Orphan hero extract timed out for " + name
                         + " — leaking worker thread, continuing sweep");
             }
-            if (heroFile.exists()) generated++;
+            if (RemovableStorageFs.exists(heroFile)) generated++;
         }
         if (generated > 0) {
             logger.info("Orphan hero sweep: generated " + generated
@@ -8892,13 +9027,13 @@ public class SurveillanceEngineGpu {
 
     private void writeFallbackHeroFromMp4(File mp4File, File outFile) {
         if (mp4File == null || outFile == null) return;
-        if (outFile.exists()) return;          // ThumbnailBuffer already wrote one
-        if (!mp4File.exists() || mp4File.length() == 0) return;
+        if (RemovableStorageFs.exists(outFile)) return;          // ThumbnailBuffer already wrote one
+        if (!RemovableStorageFs.exists(mp4File) || RemovableStorageFs.length(mp4File) == 0) return;
 
         android.media.MediaMetadataRetriever mmr = null;
         try {
             mmr = new android.media.MediaMetadataRetriever();
-            mmr.setDataSource(mp4File.getAbsolutePath());
+            RemovableStorageFs.setDataSource(mmr, mp4File);
             // Seek to the MOTION moment, not the pre-roll. The clip is
             // [pre-record | motion | post-record]; the old hardcoded ~1s landed
             // inside the pre-record quiet window (preRecordMs default 5s, often
@@ -8949,18 +9084,20 @@ public class SurveillanceEngineGpu {
                 logger.debug("Fallback hero: getFrameAtTime returned null for " + mp4File.getName());
                 return;
             }
+            // Raw (player-dewarped) clips get the same lens correction as playback.
+            frame = LensTag.dewarpFrameForClip(frame, mp4File);
             File tmpFile = new File(outFile.getAbsolutePath() + ".tmp");
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmpFile)) {
+            try (java.io.FileOutputStream fos = RemovableStorageFs.openOutput(tmpFile)) {
                 frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos);
                 try { fos.getFD().sync(); } catch (Throwable ignored) {}
             } finally {
                 frame.recycle();
             }
-            try { tmpFile.setReadable(true, /*ownerOnly=*/false); } catch (Throwable ignored) {}
-            if (!tmpFile.renameTo(outFile)) {
-                outFile.delete();
-                if (!tmpFile.renameTo(outFile)) {
-                    tmpFile.delete();
+            try { RemovableStorageFs.setReadable(tmpFile, true, false); } catch (Throwable ignored) {}
+            if (!RemovableStorageFs.renameTo(tmpFile, outFile)) {
+                RemovableStorageFs.delete(outFile);
+                if (!RemovableStorageFs.renameTo(tmpFile, outFile)) {
+                    RemovableStorageFs.delete(tmpFile);
                     logger.warn("Fallback hero rename failed for " + outFile.getName());
                     return;
                 }
@@ -8990,12 +9127,30 @@ public class SurveillanceEngineGpu {
     private static String proximityPhrase(Actor.Proximity p) {
         if (p == null) return "";
         switch (p) {
-            case VERY_CLOSE: return "Very close";
-            case CLOSE:      return "Close";
-            case MID:        return "Mid range";
-            case FAR:        return "Far";
+            case VERY_CLOSE: return motionText("notifications.motion.proximity_very_close", "Very close");
+            case CLOSE:      return motionText("notifications.motion.proximity_close", "Close");
+            case MID:        return motionText("notifications.motion.proximity_mid", "Mid range");
+            case FAR:        return motionText("notifications.motion.proximity_far", "Far");
             default:         return "";
         }
+    }
+
+    /** Capitalised title word. Display only: Actor.groupLabel stays the machine id. */
+    private static String actorTitleLabel(Actor.ClassGroup g) {
+        switch (g) {
+            case PERSON:  return motionText("notifications.motion.actor_person", "Person");
+            case VEHICLE: return motionText("notifications.motion.actor_vehicle", "Vehicle");
+            case BIKE:    return motionText("notifications.motion.actor_bike", "Bike");
+            case ANIMAL:  return motionText("notifications.motion.actor_animal", "Animal");
+            default:      return motionText("notifications.motion.actor_object", "Object");
+        }
+    }
+
+    /** "{0} person" / "{0} people": keyPrefix + "_one" or "_many". */
+    private static String countPart(int n, String keyPrefix, String one, String many) {
+        return n == 1
+                ? motionText(keyPrefix + "_one", one, String.valueOf(n))
+                : motionText(keyPrefix + "_many", many, String.valueOf(n));
     }
 
     /**
@@ -9007,10 +9162,10 @@ public class SurveillanceEngineGpu {
      */
     private static String formatActorCounts(int persons, int vehicles, int bikes, int animals) {
         java.util.List<String> parts = new java.util.ArrayList<>(4);
-        if (persons > 0)  parts.add(persons  + " " + (persons  == 1 ? "person"  : "people"));
-        if (vehicles > 0) parts.add(vehicles + " " + (vehicles == 1 ? "vehicle" : "vehicles"));
-        if (bikes > 0)    parts.add(bikes    + " " + (bikes    == 1 ? "bike"    : "bikes"));
-        if (animals > 0)  parts.add(animals  + " " + (animals  == 1 ? "animal"  : "animals"));
+        if (persons > 0)  parts.add(countPart(persons, "notifications.motion.count_person", "{0} person", "{0} people"));
+        if (vehicles > 0) parts.add(countPart(vehicles, "notifications.motion.count_vehicle", "{0} vehicle", "{0} vehicles"));
+        if (bikes > 0)    parts.add(countPart(bikes, "notifications.motion.count_bike", "{0} bike", "{0} bikes"));
+        if (animals > 0)  parts.add(countPart(animals, "notifications.motion.count_animal", "{0} animal", "{0} animals"));
         return String.join(", ", parts);
     }
 
@@ -9067,8 +9222,8 @@ public class SurveillanceEngineGpu {
                 String name = cameraNameFor(a);
                 if (name != null) { camHint = name; break; }
             }
-            String title = (camHint != null) ? "Motion at " + camHint : "Motion detected";
-            String body = "Recording in progress";
+            String title = motionTitle(camHint);
+            String body = notifText("notifications.recording_in_progress", "Recording in progress");
 
             com.overdrive.app.notifications.NotificationBus.get().publish(
                     new com.overdrive.app.notifications.NotificationEvent(
@@ -9191,6 +9346,32 @@ public class SurveillanceEngineGpu {
      *        threat box. The caller must decide this: by the time we run, both
      *        sources are just a file on disk.
      */
+    /** Deterrent types ("screen", "cloud") marked in [fromWallMs, now); empty without a window. */
+    private static java.util.Set<String> firedDeterrentTypes(long fromWallMs) {
+        java.util.Set<String> types = new java.util.HashSet<>();
+        if (fromWallMs <= 0L) return types;
+        org.json.JSONArray marks =
+                EventTimelineCollector.snapshotDeterrents(fromWallMs, System.currentTimeMillis());
+        for (int i = 0; i < marks.length(); i++) {
+            org.json.JSONObject mark = marks.optJSONObject(i);
+            if (mark != null && !mark.optString("type").isEmpty()) types.add(mark.optString("type"));
+        }
+        return types;
+    }
+
+    private static String deterrentTelegramCaption(java.util.Set<String> fired) {
+        if (fired == null || fired.isEmpty()) return "";
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (fired.contains(EventTimelineCollector.DETERRENT_SCREEN)) {
+            names.add(com.overdrive.app.telegram.TelegramMessages.get("deterrent_screen"));
+        }
+        if (fired.contains(EventTimelineCollector.DETERRENT_CLOUD)) {
+            names.add(com.overdrive.app.telegram.TelegramMessages.get("deterrent_cloud"));
+        }
+        return names.isEmpty() ? "" : com.overdrive.app.telegram.TelegramMessages.get(
+                "deterrent_triggered", String.join(" + ", names));
+    }
+
     private void publishMotionFinal(String videoFilename, String heroJpegName,
                                     boolean heroIsCloseUp) {
         // Legacy entry: computes the actor union + scenery verdicts from live
@@ -9208,6 +9389,15 @@ public class SurveillanceEngineGpu {
                                     boolean heroIsCloseUp,
                                     java.util.List<Actor> snapIn,
                                     java.util.Set<Long> sceneryIdsIn) {
+        publishMotionFinal(videoFilename, heroJpegName, heroIsCloseUp, snapIn, sceneryIdsIn,
+                java.util.Collections.<String>emptySet());
+    }
+
+    private void publishMotionFinal(String videoFilename, String heroJpegName,
+                                    boolean heroIsCloseUp,
+                                    java.util.List<Actor> snapIn,
+                                    java.util.Set<Long> sceneryIdsIn,
+                                    java.util.Set<String> firedDeterrents) {
         try {
             // Event-peak union (NOT the bare TTL-pruned lastActors) so the push
             // title/body name the same actor the hero thumbnail shows. A close
@@ -9342,18 +9532,20 @@ public class SurveillanceEngineGpu {
             // or plain "Motion at front" when AI didn't classify.
             String title;
             if (threat == null) {
-                title = (camHint != null) ? "Motion at " + camHint : "Motion detected";
+                title = motionTitle(camHint);
             } else {
-                StringBuilder sb = new StringBuilder();
-                if (peakSev == Actor.Severity.CRITICAL) sb.append("CRITICAL · ");
-                else if (peakSev == Actor.Severity.ALERT) sb.append("Alert · ");
-                String label = Actor.groupLabel(threat.classGroup);
-                if (!label.isEmpty()) {
-                    label = Character.toUpperCase(label.charAt(0)) + label.substring(1);
+                // Display text only: data.camera / data.severity keep the raw values.
+                String label = actorTitleLabel(threat.classGroup);
+                if (camHint != null) {
+                    label = motionText("notifications.motion.actor_at", "{0} at {1}", label,
+                            motionText("notifications.camera_" + camHint, camHint));
                 }
-                sb.append(label);
-                if (camHint != null) sb.append(" at ").append(camHint);
-                title = sb.toString();
+                if (peakSev == Actor.Severity.CRITICAL) {
+                    label = motionText("notifications.motion.tier_critical", "CRITICAL · {0}", label);
+                } else if (peakSev == Actor.Severity.ALERT) {
+                    label = motionText("notifications.motion.tier_alert", "Alert · {0}", label);
+                }
+                title = label;
             }
 
             // ---- Body (proximity phrase + counts when relevant) ----
@@ -9374,8 +9566,9 @@ public class SurveillanceEngineGpu {
                 // reads as an unactionable non-event and undersells an Alert-tier
                 // push. Otherwise keep the neutral phrasing for plain motion.
                 body = eventTriggerWasStrongThreat
-                        ? "Movement near vehicle — tap to review"
-                        : "Motion recorded";
+                        ? motionText("notifications.motion.body_strong_threat",
+                                "Movement near vehicle — tap to review")
+                        : motionText("notifications.motion.body_recorded", "Motion recorded");
             } else {
                 StringBuilder sb = new StringBuilder();
                 if (closest != null && closest != Actor.Proximity.UNKNOWN) {
@@ -9385,9 +9578,23 @@ public class SurveillanceEngineGpu {
                     if (sb.length() > 0) sb.append(" · ");
                     sb.append(formatActorCounts(persons, vehicles, bikes, animals));
                 }
-                if (sb.length() == 0) sb.append("Motion detected");
-                if (hasHero) sb.append(" · close-up view");
+                if (sb.length() == 0) sb.append(motionText("notifications.motion_detected", "Motion detected"));
+                if (hasHero) {
+                    sb.append(" · ").append(motionText("notifications.motion.close_up_view", "close-up view"));
+                }
                 body = sb.toString();
+            }
+            // Before the place suffix: the Notification Log clamps to two lines.
+            final boolean screenDeterrentFired = firedDeterrents != null
+                    && firedDeterrents.contains(EventTimelineCollector.DETERRENT_SCREEN);
+            final boolean cloudDeterrentFired = firedDeterrents != null
+                    && firedDeterrents.contains(EventTimelineCollector.DETERRENT_CLOUD);
+            if (screenDeterrentFired || cloudDeterrentFired) {
+                String screen = motionText("notifications.motion.deterrent_screen", "Screen");
+                String cloud = motionText("notifications.motion.deterrent_cloud", "Cloud");
+                body = body + " · " + motionText("notifications.motion.deterrent_triggered",
+                        "Deterrent triggered: {0}", screenDeterrentFired && cloudDeterrentFired
+                                ? screen + " + " + cloud : screenDeterrentFired ? screen : cloud);
             }
 
             // Place suffix — appended only when the resolver has a synchronous
@@ -9455,30 +9662,14 @@ public class SurveillanceEngineGpu {
             data.put("vehicleCount", vehicles);
             data.put("bikeCount", bikes);
             data.put("animalCount", animals);
-            // Include only deterrents that reached their successful execution
-            // point. Web Push and the final Telegram video caption share this verdict.
-            org.json.JSONObject deterrents =
-                    com.overdrive.app.notifications.DeterrentNotificationStatus.consume();
-            java.util.List<String> firedDeterrents = new java.util.ArrayList<>();
-            if (deterrents.has("screenDeterrentFired")) {
-                data.put("screenDeterrentFired", true);
-                firedDeterrents.add("Screen deterrent");
-            }
-            if (deterrents.has("cloudDeterrentFired")) {
-                data.put("cloudDeterrentFired", true);
-                firedDeterrents.add("Cloud deterrent");
-            }
-            finalDeterrentSummary = firedDeterrents.isEmpty() ? ""
-                    : "Deterrent fired: " + android.text.TextUtils.join(" + ", firedDeterrents);
-            if (!finalDeterrentSummary.isEmpty()) {
-                body = body + " · " + finalDeterrentSummary;
-            }
             if (closest != null && closest != Actor.Proximity.UNKNOWN) {
                 data.put("closestProximity", closest.name());
             }
             if (camHint != null) data.put("camera", camHint);
             if (placeMid != null) data.put("place", placeMid);
             if (placeCC  != null) data.put("placeCountry", placeCC);
+            if (screenDeterrentFired) data.put("screenDeterrentFired", true);
+            if (cloudDeterrentFired) data.put("cloudDeterrentFired", true);
 
             com.overdrive.app.notifications.NotificationEvent.Severity nsev;
             if (peakSev == Actor.Severity.CRITICAL) {
@@ -9609,17 +9800,17 @@ public class SurveillanceEngineGpu {
         // Re-read the live surveillance dir: enableSurveillance() may have
         // snapshotted the internal fallback during the boot mount-race, and the
         // SD/USB mount (incl. the smRef.ensure*Mounted attempt just above) may
-        // have landed since. We MUST resolve LIVE (getLiveSurveillanceDir)
+        // have landed since. We MUST resolve LIVE (getLiveSurveillanceDirUnlocked)
         // rather than read getSurveillanceDir(): the volatile surveillanceDir
         // field is frozen while the arm session is active (updateActiveDirectories
         // skips the surveillance branch), so getSurveillanceDir() would return
         // the stale internal fallback for a mount that landed after the bounded
-        // enable-wait. getLiveSurveillanceDir() bypasses that freeze and falls
-        // back to internal when the external is genuinely unavailable. Resolved
+        // enable-wait. The live resolve bypasses that freeze and falls back to
+        // internal when the external is genuinely unavailable. Resolved
         // ONCE here (recording == false above), so the in-flight clip can't be
         // split across volumes; null-guard back to the snapshot.
         File trigDir = (smRef != null)
-                ? (afterLoss ? smRef.getLiveSurveillanceDirIfMounted() : smRef.getLiveSurveillanceDir())
+                ? (afterLoss ? smRef.getLiveSurveillanceDirIfMounted() : smRef.getLiveSurveillanceDirUnlocked())
                 : eventOutputDir;
         if (trigDir == null) trigDir = eventOutputDir;
         // ENOSPC internal-spill: if the configured external is mounted-but-FULL,
@@ -9652,18 +9843,11 @@ public class SurveillanceEngineGpu {
         // smart mode, so trigger an immediate prune so the first segment doesn't
         // land on a near-full card.
         //
-        // Position and executor are BOTH load-bearing; see the twin dispatch on
-        // the smart-trigger path (startRecording) for the full rationale. In
-        // short: ensureSurveillanceSpace() takes StorageManager's
+        // The executor is load-bearing; see the twin dispatch on the smart-trigger
+        // path (startRecording). ensureSurveillanceSpace() takes StorageManager's
         // surveillanceCleanupLock with no wall-clock bound (UNLIMITED_REAP, shell
-        // fallback budgets seconds per directory), and so do
-        // getLiveSurveillanceDir() / resolveSurveillanceTargetWithEnospcFallback
-        // above. Dispatching BEFORE those resolves — as this used to — let the
-        // maintenance thread win the lock and park the CALLER on the resolve for
-        // the walk's whole duration. Here the caller is enable() on the daemon/
-        // control thread, so on a dropped/bridged SD mount that stalled arming
-        // itself: `active` already true, `recording` still false, nothing being
-        // recorded, and the control thread deaf to the next arm/disarm.
+        // fallback budgets seconds per directory), and the caller here is
+        // enable() on the daemon/control thread.
         //
         // Uses storageMaintenanceExecutor rather than a raw thread so it is
         // daemon + MIN_PRIORITY, bounded, and actually shut down by release().
@@ -10562,6 +10746,35 @@ public class SurveillanceEngineGpu {
         return delay;
     }
 
+    /** Start or extend the current event clip for a confirmed parked impact. */
+    public boolean triggerImpactRecording() {
+        if (!active || com.overdrive.app.monitor.AccMonitor.isAccOn()) return false;
+        if (continuousMode) return recording;
+        synchronized (recordingLifecycleLock) {
+            if (recording) {
+                eventTriggerWasImpact = true;
+                recordingStopTime = Math.max(recordingStopTime,
+                        System.currentTimeMillis() + postRecordMs);
+                return true;
+            }
+            impactTriggerPending = true;
+            if (recordingStartInFlight) return true;
+        }
+
+        startRecording();
+        synchronized (recordingLifecycleLock) {
+            if (recording) {
+                eventTriggerWasImpact = true;
+                impactTriggerPending = false;
+                recordingStopTime = Math.max(recordingStopTime,
+                        System.currentTimeMillis() + postRecordMs);
+                return true;
+            }
+            if (!recordingStartInFlight) impactTriggerPending = false;
+            return recordingStartInFlight;
+        }
+    }
+
     /** @return recording generation started by this call, or -1 when no start occurred. */
     private long startRecording() {
         if (recorder == null) {
@@ -10605,31 +10818,33 @@ public class SurveillanceEngineGpu {
         // a synchronous scan + delete here was costing 100-200ms on the
         // motion-detection thread on near-full SD cards, which was the
         // dominant contributor to lag at motion onset. Two changes:
-        //   1. SD-card mount check stays sync (cheap, microseconds, and we
-        //      need a valid path before triggerEventRecording).
+        //   1. The SD/USB mount check is bounded (isMountWritableBounded) and
+        //      never remounts on this thread; a volume that doesn't answer in
+        //      time gets this event on internal storage.
         //   2. ensureSurveillanceSpace fires on storageMaintenanceExecutor (NOT
         //      aiExecutor — that placement cost 43 s of zero YOLO during an SD
         //      remount storm; see the executor's own comment and the
-        //      dispatch-after-resolve rationale at the execute() site below).
+        //      constraints at the execute() site below).
         //      A cheap noop if already under the limit, and worst case it runs
         //      in parallel with the recording itself. New recordings still
         //      write; old ones get pruned a beat later.
         com.overdrive.app.storage.StorageManager storageManager;
+        boolean volumeUnanswered = false;
         try {
             storageManager = com.overdrive.app.storage.StorageManager.getInstance();
             com.overdrive.app.storage.StorageManager.StorageType type =
                     storageManager.getSurveillanceStorageType();
-            if (type == com.overdrive.app.storage.StorageManager.StorageType.SD_CARD &&
-                    !storageManager.isSdCardMounted()) {
-                logger.warn("SD card unmounted before recording - attempting remount");
-                if (!storageManager.ensureSdCardMounted(true)) {
-                    logger.error("SD card remount failed - event may write to stale path");
-                }
-            } else if (type == com.overdrive.app.storage.StorageManager.StorageType.USB &&
-                    !storageManager.isUsbMounted()) {
-                logger.warn("USB unmounted before recording - attempting remount");
-                if (!storageManager.ensureUsbMounted(true)) {
-                    logger.error("USB remount failed - event may write to stale path");
+            if (type == com.overdrive.app.storage.StorageManager.StorageType.SD_CARD
+                    || type == com.overdrive.app.storage.StorageManager.StorageType.USB) {
+                String volume = (type == com.overdrive.app.storage.StorageManager.StorageType.SD_CARD)
+                        ? "SD card" : "USB";
+                Boolean writable = storageManager.isMountWritableBounded(type);
+                if (writable == null) {
+                    volumeUnanswered = true;
+                    logger.warn(volume + " did not answer before recording - saving this event to internal storage");
+                } else if (!writable) {
+                    logger.warn(volume + " unmounted before recording - remounting in the background");
+                    storageManager.remountInBackground(type);
                 }
             }
         } catch (Exception e) {
@@ -10642,17 +10857,19 @@ public class SurveillanceEngineGpu {
         String fileName = "event_" + timestamp + ".mp4";
         // Re-read the live surveillance dir: enableSurveillance() may have
         // snapshotted the internal fallback during the boot mount-race, and the
-        // SD/USB mount (incl. the smRef.ensure*Mounted attempt just above) may
-        // have landed since. We MUST resolve LIVE (getLiveSurveillanceDir)
-        // rather than read getSurveillanceDir(): the volatile surveillanceDir
-        // field is frozen while the arm session is active (updateActiveDirectories
-        // skips the surveillance branch), so getSurveillanceDir() would return
-        // the stale internal fallback for a mount that landed after the bounded
-        // enable-wait. getLiveSurveillanceDir() bypasses that freeze and falls
-        // back to internal when the external is genuinely unavailable. Resolved
-        // ONCE here (recording == false above), so the in-flight clip can't be
-        // split across volumes; null-guard back to the snapshot.
-        File trigDir = (smRef != null) ? smRef.getLiveSurveillanceDir() : eventOutputDir;
+        // SD/USB mount may have landed since. We MUST resolve LIVE
+        // (getLiveSurveillanceDirUnlocked) rather than read getSurveillanceDir():
+        // the volatile surveillanceDir field is frozen while the arm session is
+        // active (updateActiveDirectories skips the surveillance branch), so
+        // getSurveillanceDir() would return the stale internal fallback for a
+        // mount that landed after the bounded enable-wait. The live resolve
+        // bypasses that freeze and falls back to internal when the external is
+        // genuinely unavailable. Resolved ONCE here (recording == false above),
+        // so the in-flight clip can't be split across volumes; null-guard back
+        // to the snapshot.
+        File trigDir = (smRef == null) ? eventOutputDir
+                : volumeUnanswered ? smRef.getInternalSurveillanceDir()
+                : smRef.getLiveSurveillanceDirUnlocked();
         if (trigDir == null) trigDir = eventOutputDir;
         // ENOSPC internal-spill: if the configured external is mounted-but-FULL,
         // redirect THIS event to the INTERNAL SURVEILLANCE dir so it isn't
@@ -10680,11 +10897,11 @@ public class SurveillanceEngineGpu {
         // would be treated as a duplicate of the first and the user would NEVER be
         // told about it. Uniquify instead — bounded probe, then fall back to
         // millisecond precision so we can never loop or reuse a name.
-        if (currentEventFile.exists()) {
+        if (RemovableStorageFs.exists(currentEventFile)) {
             File unique = null;
             for (int n = 2; n <= 9; n++) {
                 File cand = new File(trigDir, "event_" + timestamp + "_" + n + ".mp4");
-                if (!cand.exists()) { unique = cand; break; }
+                if (!RemovableStorageFs.exists(cand)) { unique = cand; break; }
             }
             if (unique == null) {
                 unique = new File(trigDir, "event_" + timestamp + "_"
@@ -10698,10 +10915,7 @@ public class SurveillanceEngineGpu {
             currentEventFile = unique;
         }
 
-        // Storage housekeeping — dispatched HERE, deliberately AFTER the
-        // getLiveSurveillanceDir()/ENOSPC resolves above.
-        //
-        // Two constraints fix its position:
+        // Storage housekeeping, off this thread. Two constraints:
         //  (a) NOT on aiExecutor. ensureSurveillanceSpace() has no wall-clock
         //      bound (UNLIMITED_REAP) and its shell fallback budgets seconds per
         //      directory listing, so on a dropped/bridged SD mount it runs for
@@ -10711,21 +10925,17 @@ public class SurveillanceEngineGpu {
         //      evidence (log_2C26G4RL, 2026-07-19): SD remount failures coincided
         //      with ~43 s of zero YOLO while HIGH(loiter) motion fired
         //      continuously, and five real sequences expired WITHOUT trigger.
-        //  (b) AFTER the directory resolves. Both the cleanup and
-        //      getLiveSurveillanceDir()/resolveSurveillanceTargetWithEnospcFallback
-        //      take StorageManager.surveillanceCleanupLock. Submitting the walk
-        //      first let the maintenance thread win that lock and park THIS thread
-        //      (AiLaneWorker) on the resolve for the walk's whole duration, which
-        //      would have relocated the stall from the AI lane to the motion lane
-        //      on the trigger path. Dispatching after the resolves means the engine
-        //      thread never contends for that lock in this method.
-        if (smRef != null) {
+        //  (b) Coalesced: each run walks the whole pool under surveillanceCleanupLock,
+        //      so at most one request waits behind a running one.
+        if (smRef != null && surveillanceSpaceQueued.compareAndSet(false, true)) {
             try {
                 storageMaintenanceExecutor.execute(() -> {
+                    surveillanceSpaceQueued.set(false);
                     try { smRef.ensureSurveillanceSpace(50 * 1024 * 1024); }
                     catch (Exception e) { logger.warn("Async storage cleanup failed: " + e.getMessage()); }
                 });
             } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                surveillanceSpaceQueued.set(false);
                 // Engine releasing — skip housekeeping. The daemon's 30 s periodic
                 // reclaim performs an equivalent surveillance pass independently.
             }
@@ -10758,7 +10968,7 @@ public class SurveillanceEngineGpu {
                 if (internal != null && !internal.equals(trigDir)) {
                     eventOutputDir = internal;
                     currentEventFile = new File(internal, currentEventFile.getName());
-                    if (currentEventFile.exists()) {
+                    if (RemovableStorageFs.exists(currentEventFile)) {
                         currentEventFile = new File(internal, "event_" + timestamp + "_"
                                 + (System.currentTimeMillis() % 1000L) + ".mp4");
                     }
@@ -10870,6 +11080,8 @@ public class SurveillanceEngineGpu {
         eventPeakActors.clear();
         // Fresh event → reset the empty-bright-motion discard latches.
         eventTriggerWasMotionOnly = false;
+        eventTriggerWasImpact = impactTriggerPending;
+        impactTriggerPending = false;
         eventEverApproaching = false;
         eventEverSawPerson = false;
         eventEverSawMovingObject = false;
@@ -11084,11 +11296,11 @@ public class SurveillanceEngineGpu {
         try {
             HardwareEventRecorderGpu encoder = recorder.getEncoder();
             if (encoder != null) {
-                long actual = encoder.getActualPreRecordDurationMs();
-                if (actual > 0) {
-                    actualPreRecordMs = actual;
-                    logger.info("Timeline using actual pre-record duration: " + actual + "ms (configured: " + preRecordMs + "ms)");
-                }
+                // 0 = the clip starts live (no history flushed); the configured value would
+                // place every marker that much too late.
+                actualPreRecordMs = Math.max(0L, encoder.getActualPreRecordDurationMs());
+                logger.info("Timeline pre-record: actual " + actualPreRecordMs
+                        + "ms, requested " + preRecordMs + "ms");
             }
         } catch (Exception e) {
             logger.warn("Could not get actual pre-record duration: " + e.getMessage());
@@ -11101,13 +11313,14 @@ public class SurveillanceEngineGpu {
         // additionally keeps any stale stop from touching that next
         // collection).
         if (recording) {
-            timelineGen = timelineCollector.startCollecting(actualPreRecordMs);
+            timelineGen = timelineCollector.startCollecting(actualPreRecordMs, preRecordMs);
         }
         
         logger.info("Event recording triggered successfully");
         return startedGeneration;
             } finally {
                 recordingStartInFlight = false;
+                if (!recording) impactTriggerPending = false;
             }
         }
     }
@@ -11130,6 +11343,7 @@ public class SurveillanceEngineGpu {
      *       (a parked car is NOT moving, so it stays discardable).</li>
      *   <li>A side-cam lateral proximity-mass trigger (fisheye YOLO may 0-detect
      *       a real close lateral actor) → keep.</li>
+     *   <li>A confirmed parked-impact sensor trigger → keep.</li>
      * </ul>
      * Then the discard conjunction (ALL must hold to delete):
      * <ul>
@@ -11172,12 +11386,12 @@ public class SurveillanceEngineGpu {
     private void logKeepReason(String reason) {
         logger.info(String.format(
                 "Discard check KEPT event (reason=%s): motionOnly=%b person=%b movingObj=%b "
-                + "approach=%b lateralMass=%b aiTimeout=%b yoloSawRaw=%b salience=%b vigilance=%b "
+                + "approach=%b lateralMass=%b aiTimeout=%b yoloSawRaw=%b salience=%b vigilance=%b impact=%b "
                 + "maxLuma=%.0f minLuma=%.0f peakActors=%d",
                 reason, eventTriggerWasMotionOnly, eventEverSawPerson,
                 eventEverSawMovingObject, eventEverApproaching, eventTriggerWasLateralMass,
                 eventTriggerWasAiTimeout, eventYoloSawRawDetections, eventTriggerWasSalience,
-                eventTriggerWasVigilance,
+                eventTriggerWasVigilance, eventTriggerWasImpact,
                 eventMaxLuma, (eventMinLuma == Float.MAX_VALUE ? -1f : eventMinLuma),
                 eventPeakActors.size()));
     }
@@ -11195,6 +11409,7 @@ public class SurveillanceEngineGpu {
             return false;
         }
         if (!enabled) return false;
+        if (eventTriggerWasImpact) { logKeepReason("impact"); return false; }
 
         // HARD KEEP (no detection available): a discard is only safe when YOLO
         // could actually have produced actor evidence. When detection is
@@ -11358,21 +11573,9 @@ public class SurveillanceEngineGpu {
     }
 
     /**
-     * Delete a just-finalized event that {@link #shouldDiscardEvent()} flagged as
-     * an empty-bright-motion false positive: the mp4 + all sidecars (.json/.srt/
-     * .jpg + per-actor thumbs) + the H2 index row. No notification is sent (the
-     * caller skips the publish/Telegram block). Called from stopRecording BEFORE
-     * flushSegmentMetadata, so the hero/JSON/SRT are usually never even written.
+     * Delete a discarded event and its sidecars/index row before final metadata
+     * publication. Use the caller's file snapshot, never a successor's live field.
      */
-    private void discardCurrentEvent() {
-        // Legacy no-arg entry: reads the live field. stopRecording no longer
-        // uses this — it passes its stop-time snapshot to the File overload
-        // (audit R8-2 / ExtC-3: the field is nulled before the tail runs).
-        discardCurrentEvent(currentEventFile);
-    }
-
-    /** File-arg variant (audit R8-2 / ExtC-3): operates on the caller's
-     *  snapshot so a successor event's currentEventFile is never read here. */
     private void discardCurrentEvent(File f) {
         if (f == null) return;
         String name = f.getName();
@@ -11400,7 +11603,7 @@ public class SurveillanceEngineGpu {
         for (File seg : eventSegmentFiles) {
             if (seg == null || seg.equals(f)) continue;       // skip the final segment (handled below)
             try {
-                if (seg.exists()) seg.delete();
+                if (RemovableStorageFs.exists(seg)) RemovableStorageFs.delete(seg);
             } catch (Throwable ignored) {}
             try {
                 com.overdrive.app.server.RecordingsApiHandler.deleteEventSidecars(seg, seg.getName());
@@ -11410,7 +11613,7 @@ public class SurveillanceEngineGpu {
         }
         eventSegmentFiles.clear();
         try {
-            if (f.exists()) f.delete();                       // the mp4 (final segment)
+            if (RemovableStorageFs.exists(f)) RemovableStorageFs.delete(f);                       // the mp4 (final segment)
         } catch (Throwable ignored) {}
         try {
             // Sidecars (.json/.jpg/per-actor thumbs) + H2 row + cache invalidate,
@@ -11437,8 +11640,8 @@ public class SurveillanceEngineGpu {
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "surveillance.motion.notice",
                                 com.overdrive.app.notifications.NotificationEvent.Severity.INFO,
-                                "Motion cleared",
-                                "No event recorded",
+                                com.overdrive.app.server.Messages.get("notifications.motion_cleared_title"),
+                                com.overdrive.app.server.Messages.get("notifications.motion_cleared_body"),
                                 notificationTagFor(name),     // SAME tag → replaces the start banner
                                 "/events.html?filter=sentry",
                                 d));
@@ -11597,14 +11800,16 @@ public class SurveillanceEngineGpu {
         // Final-segment anchor for the metadata flush, frozen before a later
         // timeline restart can re-point it.
         final long stoppingSegmentStartMs = timelineCollector.getRecordingStartTimeMs();
+        // Deterrents marked during this event: the window the sidecar (Events pills) uses.
+        final java.util.Set<String> stoppingDeterrents = firedDeterrentTypes(stoppingSegmentStartMs);
         // Timeline generation snapshot (audit R11-4 / ExtD-5): frozen with the
         // other stop-time snapshots. If a later startCollecting bumps
         // the generation before our KEEP flush runs, the flush's inline
         // stopAndWrite sees the mismatch and no-ops instead of flipping the
         // successor's collection off and writing a zero-span sidecar.
         final int stoppingTimelineGen = timelineGen;
-        // Hero/thumbnail slots: drain (same drain flushSegmentMetadata used to
-        // do inside the KEEP branch — also preserves the staticness verdicts)
+        // Hero/thumbnail slots: drain before the KEEP branch (also preserves
+        // the staticness verdicts)
         // and then clear the rest so a successor event starts with an empty
         // buffer instead of having its early captures wiped seconds from now.
         final java.util.List<ThumbnailBuffer.Slot> stoppingSlots;
@@ -11635,10 +11840,10 @@ public class SurveillanceEngineGpu {
         actorTracker.reset();
         lastActors = java.util.Collections.emptyList();
 
-        if (stoppingFile != null && stoppingFile.exists() && shouldDiscardEvent()) {
+        if (stoppingFile != null && RemovableStorageFs.exists(stoppingFile) && shouldDiscardEvent()) {
             // Empty-bright-motion false positive (shadow over a parked car, etc.):
             // delete the clip + sidecars + H2 row and emit NO notification. Runs
-            // BEFORE flushSegmentMetadata so the hero/JSON/SRT are usually never
+            // BEFORE final metadata publication so the hero/JSON/SRT are usually never
             // even written. Flag-gated (default OFF) — see shouldDiscardEvent().
             //
             // Claim the same per-event dedup slot the KEEP branch uses (below):
@@ -11655,9 +11860,9 @@ public class SurveillanceEngineGpu {
                 logger.debug("Discard compensation already emitted for " + discardName
                         + "; skipping duplicate");
             }
-        } else if (stoppingFile != null && stoppingFile.exists()) {
+        } else if (stoppingFile != null && RemovableStorageFs.exists(stoppingFile)) {
             logger.info( String.format("Saved: %s (%d KB)",
-                    stoppingFile.getName(), stoppingFile.length() / 1024));
+                    stoppingFile.getName(), RemovableStorageFs.length(stoppingFile) / 1024));
 
             // Flush metadata for the FINAL segment. Earlier segments were
             // scheduled via the rotation listener and run on
@@ -11670,11 +11875,8 @@ public class SurveillanceEngineGpu {
             // publish — the hero is already on disk by the time the call
             // returns.
             //
-            // (audit R8-2 / ExtC-3) Call the WithSnapshot variant directly
-            // with the stop-time snapshots (file / actors / slots / segment
-            // anchor) instead of flushSegmentMetadata(currentEventFile),
-            // which read the now-cleared lastActors + thumbnailBuffer fields
-            // and would otherwise consume a successor event's state.
+            // (audit R8-2 / ExtC-3) Use the stop-time snapshots, not the
+            // live fields, so a successor event's state cannot be consumed.
             scheduleSegmentMetadataFlushWithSnapshot(stoppingFile, stoppingActors,
                     stoppingSegmentStartMs, stoppingSlots, /* syncHero = */ true,
                     /* timelineGen (audit R11-4) = */ stoppingTimelineGen);
@@ -11712,18 +11914,18 @@ public class SurveillanceEngineGpu {
             // close-up. Increasingly reachable now that pickHero returns null for an
             // all-scenery pool.
             //
-            // Taken from the flag flushSegmentMetadata set when
+            // Taken from the flag the metadata writer sets when
             // writeHeroFromSnapshot actually returned a File, NOT from
             // heroSiblingFile.exists(): existence cannot tell a hero written a
             // moment ago from an orphan .jpg an earlier run left at the same path.
             // Matched by name so a stale latch from a previous event reads false.
             final boolean heroIsCloseUp = videoName.equals(lastSyncHeroMp4Name.get());
-            if (!heroSiblingFile.exists()) {
+            if (!RemovableStorageFs.exists(heroSiblingFile)) {
                 writeFallbackHeroWithTimeout(stoppingFile, heroSiblingFile, 5_000L);  // snapshot (audit R8-2 / ExtC-3)
             }
 
-            String heroName = heroSiblingFile.exists() ? heroSibling : null;
-            String heroPath = heroSiblingFile.exists() ? heroSiblingFile.getAbsolutePath() : null;
+            String heroName = RemovableStorageFs.exists(heroSiblingFile) ? heroSibling : null;
+            String heroPath = RemovableStorageFs.exists(heroSiblingFile) ? heroSiblingFile.getAbsolutePath() : null;
             // Per-event dedup remains as defense in depth for retries or future
             // alternate finalization paths. The lifecycle lock now serializes
             // concurrent stop callers, but the final notification transports
@@ -11736,14 +11938,47 @@ public class SurveillanceEngineGpu {
             // currentEventFile, all cleared above.
             if (!videoName.equals(lastFinalNotifiedEvent.getAndSet(videoName))) {
                 try { publishMotionFinal(videoName, heroName, heroIsCloseUp,
-                        stoppingNotifActors, stoppingSceneryIds); }
+                        stoppingNotifActors, stoppingSceneryIds, stoppingDeterrents); }
                 catch (Throwable t) { logger.debug("publishMotionFinal threw: " + t.getMessage()); }
                 try { sendFinalTelegramNotification(videoName, heroPath,
                         stoppingNotifActors, stoppingActors, stoppingSceneryIds, stoppingFile,
-                        oemFinalizedClip); }
+                        oemFinalizedClip, stoppingDeterrents); }
                 catch (Throwable t) { logger.debug("sendFinalTelegramNotification threw: " + t.getMessage()); }
             } else {
                 logger.debug("Final notification already sent for " + videoName + "; skipping duplicate");
+            }
+
+            // An ACC-off event may have fallen back to internal while BYD unmounted the SD card:
+            // queue its finalized segments for the card only after thumbnails and timeline writes drain.
+            com.overdrive.app.storage.StorageManager fallbackStorage =
+                    com.overdrive.app.storage.StorageManager.getInstance();
+            final java.util.List<File> finalizedSegments = new java.util.ArrayList<>(eventSegmentFiles);
+            if (!finalizedSegments.contains(stoppingFile)) finalizedSegments.add(stoppingFile);
+            // Only pay for the asynchronous barrier when the user selected SD
+            // AND at least one finalized segment actually used internal fallback.
+            boolean hasSdFallback = false;
+            for (File segment : finalizedSegments) {
+                if (fallbackStorage.isSurveillanceSdFallbackSegment(segment)) {
+                    hasSdFallback = true;
+                    break;
+                }
+            }
+            if (hasSdFallback) try {
+                segmentMetadataExecutor.execute(() -> {
+                    if (!timelineCollector.awaitWrites(30_000L)) {
+                        logger.warn("Surveillance fallback migration skipped: timeline writes did not drain");
+                        return; // preserve originals; never race an async .json/.srt writer
+                    }
+                    try {
+                        for (File segment : finalizedSegments) {
+                            fallbackStorage.queueFinalizedSurveillanceFallback(segment);
+                        }
+                    } catch (Throwable t) {
+                        logger.warn("Surveillance fallback migration queue failed: " + t.getMessage());
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Closing the engine: the original, finalized files remain on internal.
             }
         }
 
@@ -11792,94 +12027,11 @@ public class SurveillanceEngineGpu {
     }
 
     /**
-     * Write hero JPEG + per-actor thumbnails + JSON timeline sidecar
-     * alongside the given .mp4 segment. Used by both stopRecording (final
-     * segment) and the rotation listener (intermediate segments). Resets
-     * {@link #thumbnailBuffer} and {@link #timelineCollector} after writing
-     * so the next segment starts with empty metadata buffers.
-     *
-     * Idempotent and exception-safe — failures are logged but never
-     * thrown to the caller, since rotation can't be aborted by a hero
-     * write failure.
-     */
-    /**
-     * Schedule the segment metadata flush (thumbnails + JSON + SRT) for
-     * the given closed segment. Snapshots all engine state needed for the
-     * write at dispatch time so the actual I/O can happen on
-     * {@link #segmentMetadataExecutor} without racing the next segment's
-     * mutations.
-     *
-     * <p>The JSON+SRT sidecar write is dispatched synchronously here (it
-     * already routes onto its own writeExecutor inside the timeline
-     * collector — cheap on this thread). The thumbnail JPEG compress
-     * (the actually-expensive part) is what runs async.
-     *
-     * <p>Called from the segment-rotation listener and from
-     * {@link #stopRecording}'s final-segment flush. The close path drains
-     * via {@link #drainSegmentMetadata} before returning.
-     */
-    /**
-     * @param syncHero  true when the caller is the publish path
-     *                  ({@link #flushSegmentMetadata} from {@link #stopRecording})
-     *                  and the hero JPEG MUST be on disk before this method
-     *                  returns. false (rotation-listener path) lets the hero
-     *                  go to {@link #segmentMetadataExecutor} so the
-     *                  GpuSegmentFinalizer thread returns immediately.
-     *                  Explicit parameter — previously a volatile flag, but
-     *                  that introduced a cross-thread race where the rotation
-     *                  listener could consume the flag intended for the
-     *                  publish path, sending the publish-segment's hero to
-     *                  the executor and re-introducing the mosaic-fallback
-     *                  symptom under multi-segment events.
-     */
-    private void scheduleSegmentMetadataFlush(File segmentMp4,
-                                              java.util.List<Actor> actorsAtRotation,
-                                              long segmentStartMs,
-                                              boolean syncHero) {
-        // Drain on caller thread, then delegate. Used ONLY by the publish
-        // path (stopRecording → flushSegmentMetadata). By the time the
-        // publish path runs, recorder.stopEventRecording has already
-        // joined the encoder drainer, so no further frames will trigger
-        // observe() — the buffer is quiescent. Stop-during-rotation: if
-        // a rotation listener fired right before stopRecording, it has
-        // ALREADY drained on its own thread (synchronized) — by the time
-        // we get here, slots map holds whatever observe() landed during
-        // the brief window between listener-release and recorder-stop.
-        // That's the FINAL segment's authentic slot set; not a race loser.
-        java.util.List<ThumbnailBuffer.Slot> snap;
-        ThumbnailBuffer buf = thumbnailBuffer;
-        if (buf != null) {
-            snap = buf.drainSnapshotForAsync();
-        } else {
-            snap = java.util.Collections.emptyList();
-        }
-        scheduleSegmentMetadataFlushWithSnapshot(segmentMp4, actorsAtRotation,
-                segmentStartMs, snap, syncHero);
-    }
-
-    /**
-     * Variant that takes a pre-drained slot snapshot. Used by the
-     * rotation-listener path so the drain happens AS THE FIRST ACT on the
-     * finalizer thread (minimizing the window during which observe() for
-     * segment N+1 can pollute the closed segment's snapshot).
-     */
-    private void scheduleSegmentMetadataFlushWithSnapshot(
-            File segmentMp4,
-            java.util.List<Actor> actorsAtRotation,
-            long segmentStartMs,
-            java.util.List<ThumbnailBuffer.Slot> snap,
-            boolean syncHero) {
-        // Legacy shape without a timeline generation — no stale-stop check
-        // (audit R11-4).
-        scheduleSegmentMetadataFlushWithSnapshot(segmentMp4, actorsAtRotation,
-                segmentStartMs, snap, syncHero, /* timelineGen = */ -1);
-    }
-
-    /**
-     * Generation-aware variant (audit R11-4 / ExtD-5): {@code timelineGenIn}
-     * is the collection generation captured when THIS segment's timeline
-     * collection started; the inline {@code stopAndWrite} no-ops if a newer
-     * collection has since begun (stale stop racing a successor).
+     * Write segment metadata from the caller's captured actors, slots and timeline
+     * generation. Rotation drains slots before handing them off; the final segment
+     * captures them before clearing live state. A stale timeline stop cannot consume
+     * a successor's collection. The final hero is synchronous; rotated heroes and
+     * per-actor JPEGs use the background executor. JSON/SRT use the timeline writer.
      */
     private void scheduleSegmentMetadataFlushWithSnapshot(
             File segmentMp4,
@@ -12118,7 +12270,7 @@ public class SurveillanceEngineGpu {
                             // pick failed) — extract a real keyframe from this
                             // segment's MP4 so expectedHeroName resolves to a file.
                             File fallback = new File(segmentMp4.getParentFile(), heroBase + ".jpg");
-                            if (!fallback.exists()) {
+                            if (!RemovableStorageFs.exists(fallback)) {
                                 // Timeout-isolated: writeFallbackHeroFromMp4 drives
                                 // MediaMetadataRetriever, which can hang forever on a
                                 // truncated-moov / corrupt-sample MP4 (SD unmount or
@@ -12132,7 +12284,7 @@ public class SurveillanceEngineGpu {
                                 // exactly as the final-segment path does (:6368).
                                 writeFallbackHeroWithTimeout(segmentMp4, fallback, 5_000L);
                             }
-                            if (fallback.exists()) {
+                            if (RemovableStorageFs.exists(fallback)) {
                                 logger.info("Hero thumbnail (fallback keyframe) ("
                                         + segmentMp4.getName() + "): " + fallback.getName());
                             }
@@ -12313,34 +12465,6 @@ public class SurveillanceEngineGpu {
     }
 
     /**
-     * FINAL-segment flush in {@link #stopRecording}. Snapshots
-     * {@code lastActors} + the timeline collector's current start time, then
-     * delegates to {@link #scheduleSegmentMetadataFlush} with
-     * {@code syncHero=true} so the hero JPEG is written inline on this
-     * thread — the publish path immediately after needs the file on disk
-     * before sending notifications. The rotation-listener path passes
-     * {@code syncHero=false}; rotated segments' heroes go to the
-     * background executor so the GpuSegmentFinalizer-N thread returns fast.
-     */
-    private void flushSegmentMetadata(File segmentMp4) {
-        if (segmentMp4 == null) return;
-        // Publish path: hero MUST be on disk before stopRecording proceeds
-        // to publishMotionFinal / sendFinalTelegramNotification, so write
-        // it inline on this thread.
-        //
-        // (audit R8-2 / ExtC-3) NO LONGER CALLED by stopRecording: this
-        // helper reads the LIVE lastActors / timelineCollector fields and
-        // drains the LIVE thumbnailBuffer, which the stop path now clears
-        // before its publish tail. stopRecording calls
-        // scheduleSegmentMetadataFlushWithSnapshot directly with its
-        // stop-time snapshots. Kept for any future caller that runs while
-        // the fields are still live — do NOT reintroduce it on the stop tail.
-        scheduleSegmentMetadataFlush(segmentMp4, lastActors,
-                timelineCollector.getRecordingStartTimeMs(),
-                /* syncHero = */ true);
-    }
-    
-    /**
      * Enables surveillance (starts monitoring).
      */
     public void enable() {
@@ -12350,12 +12474,13 @@ public class SurveillanceEngineGpu {
         // second enable() can no longer observe (or mutate) the partially
         // initialized session between entry and the publication at the end.
         // See stateTransitionLock's field doc for the lock-order analysis.
+        final boolean yoloPreloadTried = preloadYoloForArm();
         synchronized (stateTransitionLock) {
-            enableLocked();
+            enableLocked(yoloPreloadTried);
         }
     }
 
-    private void enableLocked() {
+    private void enableLocked(boolean yoloPreloadTried) {
         // RACE CONDITION FIX (defense in depth): Final guard at the engine level.
         // If ACC is ON, refuse to enable. This catches any edge case where the
         // higher-level guards in CameraDaemon/AccSentryDaemon were bypassed.
@@ -12399,6 +12524,7 @@ public class SurveillanceEngineGpu {
         } catch (Throwable t) {
             continuousMode = false;
         }
+        ensureYoloForArm(yoloPreloadTried);
 
         if (continuousMode) {
             // Plain rolling 4-cam recording: skip motion + YOLO + baseline
@@ -12546,6 +12672,7 @@ public class SurveillanceEngineGpu {
             lightProbeFollowUpAt.set(q, 0);
         }
         lastAiDispatchWasProbe = false;
+        lastAiDispatchQuadrant = -1;
         // A previous session's refusals must not stretch this session's first retry.
         // (The SD write-fault latch deliberately survives: the card is still broken.)
         eventStartRefusals = 0;
@@ -12674,6 +12801,15 @@ public class SurveillanceEngineGpu {
     }
 
     private void disableLocked() {
+        synchronized (yoloLifecycleLock) {
+            // A real disarm, or the first stamp; a repeated disable() keeps the window.
+            if (active || yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
+        }
+        // ACC-on disarm: drop YOLO scratch within a minute, unload it after the drive delay.
+        // Parked disarm: unload it after the same delay.
+        scheduleYoloIdleCheck(com.overdrive.app.monitor.AccMonitor.isAccOn() ? 0 : YOLO_IDLE_RELEASE_MS);
         // Sentry disarmed → publish surveillanceArmed=off (before the continuous-mode
         // early return so both modes emit it). try/catch — never blocks teardown.
         try {
@@ -12719,6 +12855,7 @@ public class SurveillanceEngineGpu {
             active = false;
             resetFrozenFeedDetector();
             synchronized (recordingLifecycleLock) {
+                if (armEpoch == disableEpoch) impactTriggerPending = false;
                 // Epoch re-check under the lock (audit R11-3 / ExtD-4): a new
                 // continuous enable() committing between our active=false and
                 // this block owns the rolling recording — stopping it here
@@ -12793,6 +12930,7 @@ public class SurveillanceEngineGpu {
         // active==false at its locked commit and unwinds itself — no
         // interleaving leaves the recorder live with the engine dead.
         synchronized (recordingLifecycleLock) {
+            if (armEpoch == disableEpoch) impactTriggerPending = false;
             // Epoch re-check under the lock (audit R11-3 / ExtD-4): if a new
             // enable() completed during the drain above, any live recording
             // belongs to the NEW session.
@@ -12859,12 +12997,17 @@ public class SurveillanceEngineGpu {
         detectionBaseline.reset();
         baselineSeeded = false;
 
+        // Thumbnail crops of motion that never became a recording (stopRecording above drains
+        // and clears an event's own): up to 32 crops of 230 KB-1.2 MB that otherwise stay in
+        // the heap for the whole drive. The next enable() clears them anyway.
+        ThumbnailBuffer thumbs = thumbnailBuffer;
+        if (thumbs != null) thumbs.clear();
+
         // MOG2 teardown (audit R3b Ext-14): release the ~18.7MB native
-        // background model + the 0.92MB direct frame buffer — they stayed
-        // resident across disarm (the driving majority of runtime) and
-        // bought nothing, since enable() reseeds via resetMOG2() anyway.
+        // background model across disarm. MOG2 now borrows the V2 frame
+        // buffer synchronously, so there is no separate staging allocation.
         // Mutex-guarded natively against a straggler apply(); active=false
-        // above stops new samples, and enable() reallocates mog2Frame.
+        // above stops new samples.
         // Final epoch re-check (audit R11-3 / ExtD-4): releasing the model a
         // racing enable() just reseeded would silently kill the new
         // session's revival channel (native calls fail closed on a released
@@ -12879,7 +13022,6 @@ public class SurveillanceEngineGpu {
             // Adding-only channel — a failed release just leaves the model
             // resident until the next session replaces it.
         }
-        mog2Frame = null;
 
         logger.info("Surveillance disabled");
     }
@@ -13036,15 +13178,6 @@ public class SurveillanceEngineGpu {
         }
     }
 
-    /**
-     * Checks if in active mode (heavy AI).
-     * 
-     * @return true if in active mode, false if idle
-     */
-    public boolean isInActiveMode() {
-        return inActiveMode;
-    }
-    
     /**
      * Gets the current SAD threshold.
      * 
@@ -13304,15 +13437,6 @@ public class SurveillanceEngineGpu {
     }
     
     /**
-     * Gets the motion detection count.
-     * 
-     * @return Total motion events detected
-     */
-    public int getMotionDetections() {
-        return motionDetections;
-    }
-    
-    /**
      * Gets the latest cached mosaic frame (640×480 RGB) for snapshot API.
      * Returns null if no frame has been cached yet. Records the poll
      * timestamp so processFrame keeps refreshing while clients are active.
@@ -13384,25 +13508,6 @@ public class SurveillanceEngineGpu {
         // Bitmap NOT recycled — it's reused for the next encode.
     }
 
-    /**
-     * Releases all resources.
-     */
-    /**
-     * Updates the V2 pipeline configuration.
-     * Call this when user changes settings via IPC.
-     */
-    public void updateV2Config(MotionPipelineV2.Config newConfig) {
-        if (pipelineV2 != null) {
-            if (newConfig != null) {
-                pipelineV2Config = newConfig;
-            }
-            if (pipelineV2Config != null) {
-                pipelineV2.applyConfig(pipelineV2Config);
-                logger.info("V2 pipeline config updated");
-            }
-        }
-    }
-    
     /**
      * Apply a V2 environment preset (outdoor/garage/street).
      */
@@ -13514,14 +13619,6 @@ public class SurveillanceEngineGpu {
             String[] modeNames = {"OFF", "LIGHT", "NORMAL", "AGGRESSIVE"};
             logger.info("V2 shadow filter mode set to " + modeNames[mode]);
         }
-    }
-    
-    /**
-     * Get current shadow filter mode.
-     * @return 0=OFF, 1=LIGHT, 2=NORMAL, 3=AGGRESSIVE
-     */
-    public int getV2ShadowFilterMode() {
-        return pipelineV2Config != null ? pipelineV2Config.shadowFilterMode : 0;
     }
     
     /**

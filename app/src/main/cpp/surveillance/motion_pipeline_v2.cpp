@@ -5,6 +5,8 @@
  */
 
 #include "motion_pipeline_v2.h"
+#include "motion_flow_sad.h"
+#include "motion_sampled_luma.h"
 #include <jni.h>
 #include <android/log.h>
 
@@ -71,58 +73,27 @@ void v2_initPipeline(PipelineStateV2* state) {
 }
 
 // ============================================================================
-// Helper: Extract quadrant from mosaic
-// ============================================================================
-
-static void extractQuadrant(
-    const uint8_t* mosaic, int mosaicW, int mosaicH,
-    int quadrant, uint8_t* out)
-{
-    int qW = mosaicW / 2;
-    int qH = mosaicH / 2;
-    int startX = (quadrant % 2) * qW;
-    int startY = (quadrant / 2) * qH;
-    
-    // Clamp to actual quadrant dimensions we process
-    int copyW = std::min(qW, V2_QUADRANT_WIDTH);
-    int copyH = std::min(qH, V2_QUADRANT_HEIGHT);
-    
-    for (int y = 0; y < copyH; y++) {
-        int srcOffset = ((startY + y) * mosaicW + startX) * V2_BYTES_PER_PIXEL;
-        int dstOffset = y * copyW * V2_BYTES_PER_PIXEL;
-        memcpy(out + dstOffset, mosaic + srcOffset, copyW * V2_BYTES_PER_PIXEL);
-    }
-}
-
-// ============================================================================
 // Stage 1: Global Brightness Check
 // ============================================================================
 
+// Both brightness checks use exactly the same stride-8 sites. The integer
+// sum fits in 32 bits (1200 samples at the current quadrant geometry).
+static float sampledMeanLuma(const uint8_t* sampledLuma) {
+    static_assert(V2_QUADRANT_WIDTH % 8 == 0 && V2_QUADRANT_HEIGHT % 8 == 0,
+                  "Brightness sampling requires complete stride-8 rows");
+    int sum = 0;
+    for (int y = 0; y < V2_QUADRANT_HEIGHT / 4; y += 2) {
+        const uint8_t* row = sampledLuma + y * V2_SAMPLED_WIDTH;
+        for (int x = 0; x < V2_SAMPLED_WIDTH; x += 2) sum += row[x];
+    }
+    return static_cast<float>(sum) / ((V2_QUADRANT_WIDTH / 8) * (V2_QUADRANT_HEIGHT / 8));
+}
+
 static bool stage1_brightnessCheck(
     QuadrantState* qs,
-    const uint8_t* quadrantRgb,
-    const PipelineConfigV2* config,
-    float* outMeanLuma)
+    float meanLuma,
+    const PipelineConfigV2* config)
 {
-    // Compute mean luma with stride-8 sampling
-    long lumaSum = 0;
-    int sampleCount = 0;
-    
-    for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 8) {
-        int rowOffset = y * V2_QUADRANT_WIDTH * V2_BYTES_PER_PIXEL;
-        for (int x = 0; x < V2_QUADRANT_WIDTH; x += 8) {
-            int idx = rowOffset + x * V2_BYTES_PER_PIXEL;
-            int r = quadrantRgb[idx] & 0xFF;
-            int g = quadrantRgb[idx + 1] & 0xFF;
-            int b = quadrantRgb[idx + 2] & 0xFF;
-            lumaSum += (r + (g << 1) + b) >> 2;
-            sampleCount++;
-        }
-    }
-    
-    float meanLuma = (sampleCount > 0) ? (float)lumaSum / sampleCount : 0.0f;
-    *outMeanLuma = meanLuma;
-    
     if (!qs->brightnessInitialized) {
         qs->meanLuma = meanLuma;
         qs->prevMeanLuma = meanLuma;
@@ -209,27 +180,6 @@ static bool isShadowPixel(
     int r2, int g2, int b2,  // reference pixel
     float chromaTolerance)
 {
-    // Need minimum brightness to compute meaningful ratios
-    int sum1 = r1 + g1 + b1;
-    int sum2 = r2 + g2 + b2;
-    if (sum1 < 30 || sum2 < 30) return false;  // Too dark to analyze
-    
-    // Compute normalized chrominance for both pixels
-    float invSum1 = 1.0f / sum1;
-    float invSum2 = 1.0f / sum2;
-    
-    float cr1 = r1 * invSum1;  // Red chrominance
-    float cg1 = g1 * invSum1;  // Green chrominance
-    float cr2 = r2 * invSum2;
-    float cg2 = g2 * invSum2;
-    
-    // Chrominance shift (if color ratios are preserved, this is near zero)
-    float chromaDist = std::abs(cr1 - cr2) + std::abs(cg1 - cg2);
-    
-    if (chromaDist > chromaTolerance) {
-        return false;  // Color changed — real object, not shadow
-    }
-    
     // Verify uniform direction: all channels should shift the same way.
     // FIX: "Headlight False-Positive" — Shadows ONLY darken surfaces. If the
     // pixel got brighter, it's illumination (headlights, streetlights), not a
@@ -256,6 +206,28 @@ static bool isShadowPixel(
         return false;  // Not a shadow — either got brighter or mixed direction
     }
     
+    // Only possible shadows need the chrominance calculation.
+    // Need minimum brightness to compute meaningful ratios
+    int sum1 = r1 + g1 + b1;
+    int sum2 = r2 + g2 + b2;
+    if (sum1 < 30 || sum2 < 30) return false;  // Too dark to analyze
+
+    // Compute normalized chrominance for both pixels
+    float invSum1 = 1.0f / sum1;
+    float invSum2 = 1.0f / sum2;
+
+    float cr1 = r1 * invSum1;  // Red chrominance
+    float cg1 = g1 * invSum1;  // Green chrominance
+    float cr2 = r2 * invSum2;
+    float cg2 = g2 * invSum2;
+
+    // Chrominance shift (if color ratios are preserved, this is near zero)
+    float chromaDist = std::abs(cr1 - cr2) + std::abs(cg1 - cg2);
+
+    if (chromaDist > chromaTolerance) {
+        return false;  // Color changed — real object, not shadow
+    }
+
     return true;  // Shadow-like: chrominance preserved, uniform direction
 }
 
@@ -266,13 +238,26 @@ static bool isShadowPixel(
 static int stage2_blockAnalysis(
     const uint8_t* current,
     const uint8_t* reference,
-    const QuadrantState* qs,
+    const uint8_t* currentLuma,
+    const uint8_t* referenceLuma,
+    QuadrantState* qs,
     const PipelineConfigV2* config,
     bool activeBlocks[V2_TOTAL_BLOCKS],
     int* shadowSuppressedBlocks)
 {
+    static_assert(V2_BLOCK_SIZE == 32 && V2_BYTES_PER_PIXEL == 3,
+                  "Stage 2 expects eight stride-4 RGB samples per block row");
+    // Without a pixel passing the first luma gate, no block can have
+    // edge evidence or shadow suppression. Later temporal stages still run.
+    if (!motion_luma::planeHasChange<V2_SAMPLED_SIZE>(currentLuma, referenceLuma,
+            config->shadowThreshold)) {
+        std::fill_n(activeBlocks, V2_TOTAL_BLOCKS, false);
+        if (shadowSuppressedBlocks) *shadowSuppressedBlocks = 0;
+        return 0;
+    }
     int totalActive = 0;
     int totalShadowSuppressed = 0;
+    qs->ratioGate.prepare(config->lumaRatioThreshold);
     bool shadowFilterEnabled = (config->shadowFilterMode > 0);
     
     // Scale chrominance tolerance based on filter mode
@@ -310,102 +295,95 @@ static int stage2_blockAnalysis(
             int startX = bx * V2_BLOCK_SIZE;
             int startY = by * V2_BLOCK_SIZE;
             int blockHeight = std::min(V2_BLOCK_SIZE, V2_QUADRANT_HEIGHT - startY);
+            // The configured density is calibrated for 64 samples. Preserve it
+            // exactly on existing rows and use the same changed fraction on the
+            // partial cell, rounding up so a fractional sample never admits it.
+            const int fullSamples = (V2_BLOCK_SIZE / 4) * (V2_BLOCK_SIZE / 4);
+            int density = config->densityThreshold;
+            if (blockHeight < V2_BLOCK_SIZE) {
+                int samples = ((blockHeight + 3) / 4) * (V2_BLOCK_SIZE / 4);
+                int64_t scaled = static_cast<int64_t>(density) * samples;
+                if (scaled > 0) scaled += fullSamples - 1;
+                density = static_cast<int>(scaled / fullSamples);
+            }
             int lumaChangedCount = 0;
             int edgeChangedCount = 0;
             int shadowPixelCount = 0;   // Pixels that changed but look like shadow
             int totalChangedPixels = 0; // All pixels that passed luma gate
+            bool blockConfirmed = false;
             
             // Full cells retain 64 stride-4 samples. The 16 px last row has 32.
-            for (int y = 0; y < blockHeight; y += 4) {
+            for (int y = 0; y < blockHeight && !blockConfirmed; y += 4) {
                 int gy = startY + y;
                 if (gy >= V2_QUADRANT_HEIGHT) break;
                 
-                int rowIdx = gy * V2_QUADRANT_WIDTH * V2_BYTES_PER_PIXEL;
-                
+                const int sampleBase = (gy / 4) * V2_SAMPLED_WIDTH + startX / 4;
+                // Quiet rows never reach the ratio, chroma or edge gates.
+                if (!motion_luma::rowHasChange(currentLuma + sampleBase,
+                        referenceLuma + sampleBase, config->shadowThreshold)) continue;
+
                 for (int x = 0; x < V2_BLOCK_SIZE; x += 4) {
-                    int gx = startX + x;
-                    if (gx >= V2_QUADRANT_WIDTH) break;
-                    
-                    int idx = rowIdx + gx * V2_BYTES_PER_PIXEL;
-                    
-                    // Current pixel
-                    int r1 = current[idx] & 0xFF;
-                    int g1 = current[idx + 1] & 0xFF;
-                    int b1 = current[idx + 2] & 0xFF;
-                    int luma1 = (r1 + (g1 << 1) + b1) >> 2;
-                    
-                    // Reference pixel
-                    int r2 = reference[idx] & 0xFF;
-                    int g2 = reference[idx + 1] & 0xFF;
-                    int b2 = reference[idx + 2] & 0xFF;
-                    int luma2 = (r2 + (g2 << 1) + b2) >> 2;
-                    
+                    const int gx = startX + x;
+                    const int sample = sampleBase + x / 4;
+                    const int luma1 = currentLuma[sample];
+                    const int luma2 = referenceLuma[sample];
+
                     // Gate 1: Luma difference + ratio
                     int lumaDiff = std::abs(luma1 - luma2);
                     if (lumaDiff <= config->shadowThreshold) continue;
-                    
-                    int maxLuma = std::max(luma1, luma2);
-                    int minLuma = std::min(luma1, luma2) + 1;
-                    float ratio = (float)maxLuma / minLuma;
-                    if (ratio < config->lumaRatioThreshold) continue;
+
+                    if (!qs->ratioGate.passes(luma1, luma2)) continue;
                     
                     // Luma gate passed — this pixel changed significantly
                     totalChangedPixels++;
                     
                     // Shadow discrimination: check if this pixel change is shadow-like
-                    if (shadowFilterEnabled && isShadowPixel(r1, g1, b1, r2, g2, b2, chromaTol)) {
-                        shadowPixelCount++;
-                        continue;  // Skip shadow pixels — don't count toward motion
+                    if (shadowFilterEnabled) {
+                        const int idx = sample * V2_BYTES_PER_PIXEL;
+                        if (isShadowPixel(current[idx], current[idx + 1], current[idx + 2],
+                                reference[idx], reference[idx + 1], reference[idx + 2], chromaTol)) {
+                            shadowPixelCount++;
+                            continue;  // Skip shadow pixels — don't count toward motion
+                        }
                     }
-                    
+
                     lumaChangedCount++;
                     
-                    // Gate 2: Edge movement
-                    int maxEdgeDiff = 0;
-                    
-                    // Horizontal gradient
-                    int gxr = gx + 4;
-                    if (gxr < V2_QUADRANT_WIDTH) {
-                        int idxR = rowIdx + gxr * V2_BYTES_PER_PIXEL;
-                        
-                        int r1r = current[idxR] & 0xFF;
-                        int g1r = current[idxR + 1] & 0xFF;
-                        int b1r = current[idxR + 2] & 0xFF;
-                        int luma1r = (r1r + (g1r << 1) + b1r) >> 2;
-                        int edgeH1 = std::abs(luma1 - luma1r);
-                        
-                        int r2r = reference[idxR] & 0xFF;
-                        int g2r = reference[idxR + 1] & 0xFF;
-                        int b2r = reference[idxR + 2] & 0xFF;
-                        int luma2r = (r2r + (g2r << 1) + b2r) >> 2;
-                        int edgeH2 = std::abs(luma2 - luma2r);
-                        
-                        maxEdgeDiff = std::abs(edgeH1 - edgeH2);
+                    // Only two edge hits are needed: further gradient work
+                    // cannot change either the activation or shadow decision.
+                    if (edgeChangedCount < 2) {
+                        // Gate 2: Edge movement
+                        int maxEdgeDiff = 0;
+
+                        // Horizontal gradient
+                        int gxr = gx + 4;
+                        if (gxr < V2_QUADRANT_WIDTH) {
+                            int edgeH1 = std::abs(luma1 - currentLuma[sample + 1]);
+                            int edgeH2 = std::abs(luma2 - referenceLuma[sample + 1]);
+
+                            maxEdgeDiff = std::abs(edgeH1 - edgeH2);
+                        }
+
+                        // Vertical gradient
+                        int gyb = gy + 4;
+                        if (gyb < V2_QUADRANT_HEIGHT) {
+                            int edgeV1 = std::abs(luma1 - currentLuma[sample + V2_SAMPLED_WIDTH]);
+                            int edgeV2 = std::abs(luma2 - referenceLuma[sample + V2_SAMPLED_WIDTH]);
+
+                            int vertDiff = std::abs(edgeV1 - edgeV2);
+                            if (vertDiff > maxEdgeDiff) maxEdgeDiff = vertDiff;
+                        }
+
+                        if (maxEdgeDiff >= config->edgeDiffThreshold) {
+                            edgeChangedCount++;
+                        }
                     }
-                    
-                    // Vertical gradient
-                    int gyb = gy + 4;
-                    if (gyb < V2_QUADRANT_HEIGHT) {
-                        int idxB = gyb * V2_QUADRANT_WIDTH * V2_BYTES_PER_PIXEL + gx * V2_BYTES_PER_PIXEL;
-                        
-                        int r1b = current[idxB] & 0xFF;
-                        int g1b = current[idxB + 1] & 0xFF;
-                        int b1b = current[idxB + 2] & 0xFF;
-                        int luma1b = (r1b + (g1b << 1) + b1b) >> 2;
-                        int edgeV1 = std::abs(luma1 - luma1b);
-                        
-                        int r2b = reference[idxB] & 0xFF;
-                        int g2b = reference[idxB + 1] & 0xFF;
-                        int b2b = reference[idxB + 2] & 0xFF;
-                        int luma2b = (r2b + (g2b << 1) + b2b) >> 2;
-                        int edgeV2 = std::abs(luma2 - luma2b);
-                        
-                        int vertDiff = std::abs(edgeV1 - edgeV2);
-                        if (vertDiff > maxEdgeDiff) maxEdgeDiff = vertDiff;
-                    }
-                    
-                    if (maxEdgeDiff >= config->edgeDiffThreshold) {
-                        edgeChangedCount++;
+                    // Both gates are monotonic. Once satisfied, shadow-block
+                    // suppression is also impossible, so the remaining samples
+                    // cannot change this block's result.
+                    if (edgeChangedCount >= 2 && lumaChangedCount >= density) {
+                        blockConfirmed = true;
+                        break;
                     }
                 }
             }
@@ -431,17 +409,6 @@ static int stage2_blockAnalysis(
                 }
             }
             
-            // The configured density is calibrated for 64 samples. Preserve it
-            // exactly on existing rows and use the same changed fraction on the
-            // partial cell, rounding up so a fractional sample never admits it.
-            const int fullSamples = (V2_BLOCK_SIZE / 4) * (V2_BLOCK_SIZE / 4);
-            int density = config->densityThreshold;
-            if (blockHeight < V2_BLOCK_SIZE) {
-                int samples = ((blockHeight + 3) / 4) * (V2_BLOCK_SIZE / 4);
-                int64_t scaled = static_cast<int64_t>(density) * samples;
-                if (scaled > 0) scaled += fullSamples - 1;
-                density = static_cast<int>(scaled / fullSamples);
-            }
             bool hasEnoughLuma = (lumaChangedCount >= density);
             bool hasEdgeEvidence = (edgeChangedCount >= 2);
             
@@ -585,14 +552,6 @@ static int stage4_connectedComponents(
 // fabricate a spurious vector; we only trust textured blocks.
 // ============================================================================
 
-static inline int lumaAt(const uint8_t* img, int x, int y) {
-    int idx = (y * V2_QUADRANT_WIDTH + x) * V2_BYTES_PER_PIXEL;
-    int r = img[idx] & 0xFF;
-    int g = img[idx + 1] & 0xFF;
-    int b = img[idx + 2] & 0xFF;
-    return (r + (g << 1) + b) >> 2;
-}
-
 static float stage4b_flowCoherence(
     const uint8_t* current,
     const uint8_t* reference,
@@ -649,11 +608,11 @@ static float stage4b_flowCoherence(
         // invariant across the ~169 search positions below, so recomputing them
         // each time would 169× the luma loads. 8×8 = 64 samples max.
         const int SPB = V2_BLOCK_SIZE / 4;  // samples per block axis (8)
-        int curSamp[SPB * SPB];
+        uint8_t curSamp[SPB * SPB];
         int n = 0, sampleSum = 0;
         for (int y = 0; y < patchHeight; y += 4) {
             for (int x = 0; x < V2_BLOCK_SIZE; x += 4) {
-                int v = lumaAt(current, x0 + x, y0 + y);
+                int v = current[(y0 + y) * V2_QUADRANT_WIDTH + x0 + x];
                 curSamp[n++] = v;
                 sampleSum += v;
             }
@@ -669,38 +628,15 @@ static float stage4b_flowCoherence(
         // ~64 samples; require average per-sample deviation ≥ 6 luma.
         if (texture < sampleCount * 6) continue;
 
-        // Integer SAD block-match over the ±R window (stride-4 grayscale),
-        // matching the cached current samples against the N-3 reference.
-        long bestSad = -1;
-        int bestDx = 0, bestDy = 0;
-        // SAD is a sum of nonnegative differences. Once a candidate reaches
-        // the current best, the remaining samples cannot improve it. Preserve
-        // the strict-less-than tie rule and original scan order so the flow
-        // vector and downstream threat decisions remain unchanged.
-        for (int dy = -V2_FLOW_SEARCH_RADIUS;
-                dy <= V2_FLOW_SEARCH_RADIUS && bestSad != 0; dy++) {
-            for (int dx = -V2_FLOW_SEARCH_RADIUS;
-                    dx <= V2_FLOW_SEARCH_RADIUS && bestSad != 0; dx++) {
-                long sad = 0;
-                int si = 0;
-                bool canImprove = true;
-                for (int y = 0; y < patchHeight && canImprove; y += 4) {
-                    for (int x = 0; x < V2_BLOCK_SIZE; x += 4) {
-                        int ref = lumaAt(reference, x0 + x + dx, y0 + y + dy);
-                        sad += std::abs(curSamp[si++] - ref);
-                        if (bestSad >= 0 && sad >= bestSad) {
-                            canImprove = false;
-                            break;
-                        }
-                    }
-                }
-                if (canImprove && (bestSad < 0 || sad < bestSad)) {
-                    bestSad = sad;
-                    bestDx = dx;
-                    bestDy = dy;
-                }
-            }
-        }
+        // Search the same candidates directly in the already-packed luma
+        // history, batching eight SAD terms at a time.
+        static_assert(V2_BLOCK_SIZE == 32, "Flow SAD expects eight stride-4 samples");
+        const uint8_t* searchOrigin = reference +
+                (y0 - V2_FLOW_SEARCH_RADIUS) * V2_QUADRANT_WIDTH +
+                 x0 - V2_FLOW_SEARCH_RADIUS;
+        int bestDx, bestDy;
+        motion_flow::bestDisplacement<V2_FLOW_SEARCH_RADIUS>(curSamp, searchOrigin,
+                V2_QUADRANT_WIDTH, patchHeight, bestDx, bestDy);
 
         netX += bestDx;
         netY += bestDy;
@@ -820,9 +756,80 @@ static int stage5_behaviorClassification(
 // Process single quadrant through all stages
 // ============================================================================
 
+static void writeHistorySlot(
+    QuadrantState* qs, int slot,
+    const uint8_t* mosaic, int mosaicW, int mosaicH, int quadrantIdx)
+{
+    const int startX = (quadrantIdx % 2) * (mosaicW / 2);
+    const int startY = (quadrantIdx / 2) * (mosaicH / 2);
+    const int stride = mosaicW * V2_BYTES_PER_PIXEL;
+    const uint8_t* origin = mosaic + startY * stride + startX * V2_BYTES_PER_PIXEL;
+    motion_luma::packHistory<V2_QUADRANT_WIDTH, V2_QUADRANT_HEIGHT>(
+            origin, stride, qs->frameLuma[slot], qs->sampledLuma[slot],
+            qs->sampledRgb[slot]);
+}
+
+// Night block diagnostic: sums over NIGHT frames for each block that passed
+// Stage 2, drained (and cleared) by NativeMotion.drainNightBlockDiag. Kept out
+// of QuadrantState so the hot per-quadrant layout is unchanged.
+struct NightBlockDiag {
+    uint32_t frames;
+    int      shadow, edge, density;            // thresholds last used
+    uint16_t fires[V2_TOTAL_BLOCKS];
+    uint16_t sameSign[V2_TOTAL_BLOCKS];        // fires whose diffs mostly share one sign
+    uint8_t  maxAbs[V2_TOTAL_BLOCKS];
+    uint32_t sumOver[V2_TOTAL_BLOCKS];         // samples over the luma threshold
+    uint32_t sumLuma[V2_TOTAL_BLOCKS];         // block mean luma
+    int32_t  sumSigned[V2_TOTAL_BLOCKS];       // mean signed diff x16
+    uint32_t sumAbs[V2_TOTAL_BLOCKS];          // mean |diff| x16
+};
+static NightBlockDiag g_nightDiag[V2_NUM_QUADRANTS];
+
+// Night block diagnostic: for each block that passed Stage 2 on a NIGHT frame,
+// add what made it fire: samples over the luma threshold, block luma, the mean
+// signed and absolute luma difference, and whether the differences mostly share
+// one sign (a brightness step or flicker does; sensor grain does not). Runs only
+// on active blocks, a few per frame.
+static void nightDiagAccumulate(NightBlockDiag* nd, const bool activeBlocks[V2_TOTAL_BLOCKS],
+        const uint8_t* currentLuma, const uint8_t* referenceLuma,
+        const PipelineConfigV2* localConfig)
+{
+    nd->shadow = localConfig->shadowThreshold;
+    nd->edge = localConfig->edgeDiffThreshold;
+    nd->density = localConfig->densityThreshold;
+    for (int b = 0; b < V2_TOTAL_BLOCKS; b++) {
+        if (!activeBlocks[b] || nd->fires[b] == UINT16_MAX) continue;
+        const int startX = (b % V2_GRID_COLS) * V2_BLOCK_SIZE;
+        const int startY = (b / V2_GRID_COLS) * V2_BLOCK_SIZE;
+        const int blockHeight = std::min(V2_BLOCK_SIZE, V2_QUADRANT_HEIGHT - startY);
+        int sumSigned = 0, sumAbs = 0, sumLuma = 0, maxAbs = 0, over = 0, n = 0;
+        for (int y = 0; y < blockHeight; y += 4) {
+            const int base = ((startY + y) / 4) * V2_SAMPLED_WIDTH + startX / 4;
+            for (int x = 0; x < V2_BLOCK_SIZE / 4; x++) {
+                const int d = (int)currentLuma[base + x] - (int)referenceLuma[base + x];
+                const int a = std::abs(d);
+                sumSigned += d;
+                sumAbs += a;
+                sumLuma += currentLuma[base + x];
+                if (a > maxAbs) maxAbs = a;
+                if (a > localConfig->shadowThreshold) over++;
+                n++;
+            }
+        }
+        if (n == 0) continue;
+        nd->fires[b]++;
+        if (2 * std::abs(sumSigned) >= sumAbs) nd->sameSign[b]++;
+        if (maxAbs > nd->maxAbs[b]) nd->maxAbs[b] = (uint8_t)std::min(maxAbs, 255);
+        nd->sumOver[b] += over;
+        nd->sumLuma[b] += (uint32_t)(sumLuma / n);
+        nd->sumSigned[b] += (sumSigned * 16) / n;
+        nd->sumAbs[b] += (uint32_t)((sumAbs * 16) / n);
+    }
+}
+
 static void processQuadrant(
     QuadrantState* qs,
-    const uint8_t* quadrantRgb,
+    float meanLuma,
     const PipelineConfigV2* config,
     QuadrantResultV2* result,
     int quadrantIdx,
@@ -838,15 +845,18 @@ static void processQuadrant(
 
     if (!qs->enabled) return;
 
+    // PASS 1 populated the current history slot without advancing its index.
+    // It remains distinct from the N-3 reference.
+    static_assert(V2_COMPARE_OFFSET > 0 && V2_COMPARE_OFFSET < V2_FRAME_HISTORY,
+                  "Current and reference history slots must be distinct");
+    int histIdx = qs->historyIndex;
+    const uint8_t* currentRgb = qs->sampledRgb[histIdx];
+    const uint8_t* currentLuma = qs->sampledLuma[histIdx];
+
     // --- Stage 1: Brightness check ---
-    float meanLuma = 0;
-    bool suppressed = stage1_brightnessCheck(qs, quadrantRgb, config, &meanLuma);
+    bool suppressed = stage1_brightnessCheck(qs, meanLuma, config);
     result->meanLuma = meanLuma;
     result->brightnessSuppressed = suppressed;
-    
-    // Store current frame in ring buffer
-    int histIdx = qs->historyIndex;
-    memcpy(qs->frameHistory[histIdx], quadrantRgb, V2_QUADRANT_SIZE);
     
     // First few frames: fill history, skip detection
     if (qs->historyCount < V2_FRAME_HISTORY) {
@@ -871,8 +881,10 @@ static void processQuadrant(
     
     // Get reference frame (N-3 from ring buffer)
     int refIdx = (histIdx - V2_COMPARE_OFFSET + V2_FRAME_HISTORY) % V2_FRAME_HISTORY;
-    const uint8_t* referenceFrame = qs->frameHistory[refIdx];
+    const uint8_t* referenceRgb = qs->sampledRgb[refIdx];
     
+    static_assert(V2_QUADRANT_WIDTH % 8 == 0 && V2_QUADRANT_HEIGHT % 8 == 0,
+                  "Diagnostic center must be present in sampled RGB history");
     // DIAGNOSTIC: Every 100 frames, compute raw pixel diff between current and reference
     // to verify frames are actually different. If maxDiff=0, the downscaler is returning
     // identical frames (stale data).
@@ -883,13 +895,13 @@ static void processQuadrant(
         int samples = 0;
         for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 16) {
             for (int x = 0; x < V2_QUADRANT_WIDTH; x += 16) {
-                int idx = (y * V2_QUADRANT_WIDTH + x) * V2_BYTES_PER_PIXEL;
-                int r1 = quadrantRgb[idx] & 0xFF;
-                int g1 = quadrantRgb[idx+1] & 0xFF;
-                int b1 = quadrantRgb[idx+2] & 0xFF;
-                int r2 = referenceFrame[idx] & 0xFF;
-                int g2 = referenceFrame[idx+1] & 0xFF;
-                int b2 = referenceFrame[idx+2] & 0xFF;
+                int idx = ((y / 4) * V2_SAMPLED_WIDTH + x / 4) * V2_BYTES_PER_PIXEL;
+                int r1 = currentRgb[idx] & 0xFF;
+                int g1 = currentRgb[idx+1] & 0xFF;
+                int b1 = currentRgb[idx+2] & 0xFF;
+                int r2 = referenceRgb[idx] & 0xFF;
+                int g2 = referenceRgb[idx+1] & 0xFF;
+                int b2 = referenceRgb[idx+2] & 0xFF;
                 int diff = std::abs(r1-r2) + std::abs(g1-g2) + std::abs(b1-b2);
                 if (diff > maxDiff) maxDiff = diff;
                 totalDiff += diff;
@@ -905,11 +917,11 @@ static void processQuadrant(
         // Also log a sample pixel from center of quadrant
         int cx = V2_QUADRANT_WIDTH / 2;
         int cy = V2_QUADRANT_HEIGHT / 2;
-        int ci = (cy * V2_QUADRANT_WIDTH + cx) * V2_BYTES_PER_PIXEL;
+        int ci = ((cy / 4) * V2_SAMPLED_WIDTH + cx / 4) * V2_BYTES_PER_PIXEL;
         LOGI_V2("Q%d DIAG: center pixel cur=(%d,%d,%d) ref=(%d,%d,%d)",
                 quadrantIdx,
-                quadrantRgb[ci] & 0xFF, quadrantRgb[ci+1] & 0xFF, quadrantRgb[ci+2] & 0xFF,
-                referenceFrame[ci] & 0xFF, referenceFrame[ci+1] & 0xFF, referenceFrame[ci+2] & 0xFF);
+                currentRgb[ci] & 0xFF, currentRgb[ci+1] & 0xFF, currentRgb[ci+2] & 0xFF,
+                referenceRgb[ci] & 0xFF, referenceRgb[ci+1] & 0xFF, referenceRgb[ci+2] & 0xFF);
     }
     
     // --- Stage 2: Block analysis ---
@@ -963,8 +975,17 @@ static void processQuadrant(
     
     bool activeBlocks[V2_TOTAL_BLOCKS];
     int shadowSuppressed = 0;
-    int activeCount = stage2_blockAnalysis(quadrantRgb, referenceFrame, qs, &localConfig, activeBlocks, &shadowSuppressed);
+    const uint8_t* referenceLuma = qs->sampledLuma[refIdx];
+    int activeCount = stage2_blockAnalysis(currentRgb, referenceRgb, currentLuma, referenceLuma,
+            qs, &localConfig, activeBlocks, &shadowSuppressed);
     result->activeBlocks = activeCount;
+    if (qs->exposureMode == EXPOSURE_NIGHT) {
+        g_nightDiag[quadrantIdx].frames++;
+        if (activeCount > 0) {
+            nightDiagAccumulate(&g_nightDiag[quadrantIdx], activeBlocks, currentLuma, referenceLuma,
+                    &localConfig);
+        }
+    }
     
     // Diagnostic: log block analysis results every 50 frames
     if (frameCount % 50 == 0) {
@@ -1101,7 +1122,7 @@ static void processQuadrant(
     // while a coherently translating approach keeps THREAT_HIGH.
     {
         float netX = 0.0f, netY = 0.0f;
-        float coh = stage4b_flowCoherence(quadrantRgb, referenceFrame,
+        float coh = stage4b_flowCoherence(qs->frameLuma[histIdx], qs->frameLuma[refIdx],
                                           componentLabels, largestLabel, &netX, &netY);
         // Push this frame's net vector into the ring (even when coh<0, push 0 so
         // a stalled/uniform frame decays the windowed drift rather than freezing it).
@@ -1305,9 +1326,6 @@ void v2_processFrame(
     
     state->frameCount++;
     
-    // Temporary buffer for extracted quadrant
-    uint8_t quadrantBuf[V2_QUADRANT_SIZE];
-    
     // ========================================================================
     // PASS 1: Global Illumination Sync (Spillover Hallucination Prevention)
     //
@@ -1320,44 +1338,41 @@ void v2_processFrame(
     // global sync, which resets ALL countdowns, which never expire.
     // ========================================================================
     bool globalFlashDetected = false;
+    float meanLumas[V2_NUM_QUADRANTS] = {};
     for (int q = 0; q < V2_NUM_QUADRANTS; q++) {
         if (!config->quadrantEnabled[q]) continue;
         QuadrantState* qs = &state->quadrants[q];
-        
-        // The JNI caller guarantees a 640x480 RGB mosaic. Stage 1 only
-        // samples every eighth pixel, so read those samples from the mosaic
-        // directly instead of copying the entire 320x240 RGB quadrant into
-        // the scratch buffer. PASS 2 still extracts the same quadrant bytes
-        // for the motion filters; brightness/suppression results are identical.
-        float meanLuma = 0;
-        int sampleCount = 0;
-        const int startX = (q % 2) * (width / 2);
-        const int startY = (q / 2) * (height / 2);
-        const int rowStride = width * V2_BYTES_PER_PIXEL;
-        for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 8) {
-            const int rowOffset = (startY + y) * rowStride
-                    + startX * V2_BYTES_PER_PIXEL;
-            for (int x = 0; x < V2_QUADRANT_WIDTH; x += 8) {
-                int idx = rowOffset + x * V2_BYTES_PER_PIXEL;
-                int r = frame[idx] & 0xFF;
-                int g = frame[idx + 1] & 0xFF;
-                int b = frame[idx + 2] & 0xFF;
-                meanLuma += (r + (g << 1) + b) >> 2;
-                sampleCount++;
+
+        if (qs->enabled) {
+            // Pack once, without advancing the ring or updating brightness state.
+            // The compact luma plane already contains every stride-8 sample.
+            writeHistorySlot(qs, qs->historyIndex, frame, width, height, q);
+            meanLumas[q] = sampledMeanLuma(qs->sampledLuma[qs->historyIndex]);
+        } else if (!globalFlashDetected) {
+            // Preserve the global check for an internally disabled quadrant,
+            // whose history must not be written (normally only config disables it).
+            const int startX = (q % 2) * (width / 2);
+            const int startY = (q / 2) * (height / 2);
+            int sum = 0;
+            for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 8) {
+                const uint8_t* row = frame + ((startY + y) * width + startX) * V2_BYTES_PER_PIXEL;
+                for (int x = 0; x < V2_QUADRANT_WIDTH; x += 8) {
+                    const uint8_t* p = row + x * V2_BYTES_PER_PIXEL;
+                    sum += (p[0] + 2 * p[1] + p[2]) >> 2;
+                }
             }
+            meanLumas[q] = static_cast<float>(sum) /
+                    ((V2_QUADRANT_WIDTH / 8) * (V2_QUADRANT_HEIGHT / 8));
         }
-        if (sampleCount > 0) meanLuma /= sampleCount;
-        
-        // Check if this frame has a NEW brightness shift (not an existing countdown)
-        if (qs->brightnessInitialized && qs->prevMeanLuma > 0) {
-            float shift = std::abs(meanLuma - qs->prevMeanLuma) / (qs->prevMeanLuma + 1.0f);
-            if (shift > config->brightnessShiftThreshold) {
-                globalFlashDetected = true;
-                break;
-            }
+
+        // Only NEW flashes count. Keep packing subsequent quadrants after a
+        // flash so each enabled quadrant still receives its current history.
+        if (!globalFlashDetected && qs->brightnessInitialized && qs->prevMeanLuma > 0) {
+            float shift = std::abs(meanLumas[q] - qs->prevMeanLuma) / (qs->prevMeanLuma + 1.0f);
+            if (shift > config->brightnessShiftThreshold) globalFlashDetected = true;
         }
     }
-    
+
     // If a global flash was detected, force suppression on ALL quadrants
     if (globalFlashDetected) {
         for (int q = 0; q < V2_NUM_QUADRANTS; q++) {
@@ -1380,11 +1395,9 @@ void v2_processFrame(
             continue;
         }
         
-        // Extract quadrant from mosaic
-        extractQuadrant(frame, width, height, q, quadrantBuf);
-        
-        // Process through all stages
-        processQuadrant(&state->quadrants[q], quadrantBuf, config, &results[q], q, state->frameCount);
+        // Process the already-packed history and its shared mean.
+        processQuadrant(&state->quadrants[q], meanLumas[q],
+                        config, &results[q], q, state->frameCount);
     }
     
     // Periodic stats log
@@ -1402,6 +1415,42 @@ void v2_processFrame(
 // ============================================================================
 // JNI Bridge
 // ============================================================================
+
+// Writes the night block diagnostic for one quadrant into buf (the five blocks
+// that fired most) and clears it. Returns false, writing nothing, when no block
+// fired on a NIGHT frame since the last drain.
+static bool v2_drainNightBlockDiag(NightBlockDiag* nd, char* buf, size_t cap)
+{
+    int top[5];
+    int count = 0;
+    for (int b = 0; b < V2_TOTAL_BLOCKS; b++) {
+        if (nd->fires[b] == 0) continue;
+        int pos = count < 5 ? count++ : 5;
+        while (pos > 0 && nd->fires[top[pos - 1]] < nd->fires[b]) {
+            if (pos < 5) top[pos] = top[pos - 1];
+            pos--;
+        }
+        if (pos < 5) top[pos] = b;
+    }
+    bool wrote = false;
+    if (count > 0 && cap > 0) {
+        int len = snprintf(buf, cap, "frames=%u thr(shadow=%d edge=%d density=%d)",
+                nd->frames, nd->shadow, nd->edge, nd->density);
+        for (int i = 0; i < count && len > 0 && (size_t)len < cap; i++) {
+            const int b = top[i];
+            const float f = nd->fires[b];
+            len += snprintf(buf + len, cap - len,
+                    " | b%d(r%d,c%d) fires=%u overThr=%.1f luma=%.0f"
+                    " d=%+.1f |d|=%.1f max=%u sameSign=%.0f%%",
+                    b, b / V2_GRID_COLS, b % V2_GRID_COLS, nd->fires[b],
+                    nd->sumOver[b] / f, nd->sumLuma[b] / f, nd->sumSigned[b] / (16.0f * f),
+                    nd->sumAbs[b] / (16.0f * f), nd->maxAbs[b], 100.0f * nd->sameSign[b] / f);
+        }
+        wrote = true;
+    }
+    memset(nd, 0, sizeof(*nd));
+    return wrote;
+}
 
 // PIPELINE MUTEX (audit R13-1b / ExtE-7). g_pipeline is mutated by THREE
 // entry points on different threads: processFrameV2 (engine/motion lane,
@@ -1425,6 +1474,7 @@ Java_com_overdrive_app_surveillance_NativeMotion_initPipelineV2(
 {
     std::lock_guard<std::mutex> lock(g_pipeline_mutex);  // audit R13-1b
     v2_initPipeline(&g_pipeline);
+    memset(g_nightDiag, 0, sizeof(g_nightDiag));
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -1551,6 +1601,22 @@ Java_com_overdrive_app_surveillance_NativeMotion_setQuadrantRoi(
     env->ReleaseByteArrayElements(blockMask, mask, JNI_ABORT);
 }
 
+// Returns and clears one quadrant's night block diagnostic, or null when no
+// block fired on a NIGHT frame since the last call.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_overdrive_app_surveillance_NativeMotion_drainNightBlockDiag(
+    JNIEnv* env, jclass clazz, jint quadrant)
+{
+    if (quadrant < 0 || quadrant >= V2_NUM_QUADRANTS) return nullptr;
+    char buf[1024];
+    bool wrote;
+    {
+        std::lock_guard<std::mutex> lock(g_pipeline_mutex);
+        wrote = v2_drainNightBlockDiag(&g_nightDiag[quadrant], buf, sizeof(buf));
+    }
+    return wrote ? env->NewStringUTF(buf) : nullptr;
+}
+
 // ============================================================================
 // Texture Tracker JNI Bridge
 // ============================================================================
@@ -1638,6 +1704,39 @@ Java_com_overdrive_app_surveillance_NativeMotion_trackerUpdate(
     }
     
     env->ReleaseByteArrayElements(frameRgb, frameData, JNI_ABORT);
+}
+
+// Read the same direct mosaic already submitted to the V2 pipeline. No
+// Java quadrant copy, GetByteArrayElements staging, or retained frame pointer.
+extern "C" JNIEXPORT void JNICALL
+Java_com_overdrive_app_surveillance_NativeMotion_trackerUpdateMosaic(
+    JNIEnv* env, jclass clazz,
+    jobject mosaicRgb, jint quadrant, jlong nowMs)
+{
+    const int stride = V2_QUADRANT_WIDTH * 2 * V2_BYTES_PER_PIXEL;
+    const jlong frameBytes = (jlong)stride * V2_QUADRANT_HEIGHT * 2;
+    if (!mosaicRgb || quadrant < 0 || quadrant >= V2_NUM_QUADRANTS
+            || env->GetDirectBufferCapacity(mosaicRgb) < frameBytes) {
+        jclass error = env->FindClass("java/lang/IllegalArgumentException");
+        if (error) env->ThrowNew(error, "Invalid tracker mosaic or quadrant");
+        return;
+    }
+    const uint8_t* frame = (const uint8_t*)env->GetDirectBufferAddress(mosaicRgb);
+    if (!frame) return;
+    const int offset = (quadrant / 2) * V2_QUADRANT_HEIGHT * stride
+            + (quadrant % 2) * V2_QUADRANT_WIDTH * V2_BYTES_PER_PIXEL;
+    try {
+        std::lock_guard<std::mutex> lock(g_tracker_mutex);
+        if (g_trackerInitialized) {
+            tracker_update(&g_trackerState, frame + offset,
+                           V2_QUADRANT_WIDTH, V2_QUADRANT_HEIGHT,
+                           quadrant, (long long)nowMs, stride);
+        }
+    } catch (...) {
+        // Do not let an OpenCV exception unwind through JNI and abort the daemon.
+        jclass error = env->FindClass("java/lang/RuntimeException");
+        if (error) env->ThrowNew(error, "Native mosaic tracker update failed");
+    }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

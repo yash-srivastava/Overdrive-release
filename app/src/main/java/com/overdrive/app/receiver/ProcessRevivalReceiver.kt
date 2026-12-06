@@ -56,7 +56,7 @@ class ProcessRevivalReceiver : BroadcastReceiver() {
         // user flipped to onOnly, tear the chain down and do NOT re-arm or restart the
         // keepalive service. (schedule() below is also a no-op+cancel in onOnly, but the
         // explicit return here also skips the DaemonKeepaliveService.start.)
-        if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) {
+        if (com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()) {
             Log.i(TAG, "onOnly mode — cancelling revival chain, not re-arming")
             try { cancel(appContext) } catch (e: Exception) {
                 Log.w(TAG, "cancel failed: ${e.message}")
@@ -139,7 +139,7 @@ class ProcessRevivalReceiver : BroadcastReceiver() {
         fun schedule(context: Context) = schedule(context, null)
 
         /**
-         * @param onOnlyKnown when non-null, an already-read isVehicleOnOnlyMode()
+         * @param onOnlyKnown when non-null, an already-read isParkedSentryHoldSuppressed()
          *   value from the immediate caller — avoids a second config read (which
          *   can be a full disk read + JSON parse) in the same code path. The
          *   public [schedule] overload passes null and reads it itself, so every
@@ -153,7 +153,7 @@ class ProcessRevivalReceiver : BroadcastReceiver() {
             // mode is honoured across respawns and updates with no per-caller edit. We
             // also cancel() any alarms a prior onAndOff session left pending so a mid-park
             // toggle-to-onOnly tears the chain down at the next schedule() call.
-            if (onOnlyKnown ?: com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) {
+            if (onOnlyKnown ?: com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()) {
                 Log.i(TAG, "onOnly mode — not arming revival alarms; cancelling any pending")
                 cancel(context)
                 return

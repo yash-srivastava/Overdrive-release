@@ -23,6 +23,7 @@ object NavigationRailCatalog {
     const val PROXIMITY = "proximity"
     const val SEAT_POSITIONS = "seat_positions"
     const val PROJECTION = "projection"
+    const val CUSTOM_LAYOUTS = "custom_layouts"
     const val TRIPS = "trips"
     const val CHARGING = "charging"
     const val AUTOMATIONS = "automations"
@@ -31,6 +32,7 @@ object NavigationRailCatalog {
     const val ROAD_SENSE = "road_sense"
     const val MAP = "map"
     const val WIDGETS = "widgets"
+    const val NOTIFICATIONS = "notifications"
     const val NETWORK = "network"
     const val DIAGNOSTICS = "diagnostics"
 
@@ -45,6 +47,7 @@ object NavigationRailCatalog {
         NavigationRailOption(PROXIMITY, R.string.nav_page_remote_access, R.drawable.ic_overlay_mode_proximity),
         NavigationRailOption(SEAT_POSITIONS, R.string.rail_seat_positions, R.drawable.ic_seat_positions),
         NavigationRailOption(PROJECTION, R.string.rail_projection, R.drawable.ic_projection),
+        NavigationRailOption(CUSTOM_LAYOUTS, R.string.rail_custom_layouts, R.drawable.ic_custom_layouts),
         NavigationRailOption(TRIPS, R.string.rail_trips, R.drawable.ic_trips),
         NavigationRailOption(CHARGING, R.string.rail_charging, R.drawable.ic_charging),
         NavigationRailOption(AUTOMATIONS, R.string.rail_automations, R.drawable.ic_automations),
@@ -53,6 +56,7 @@ object NavigationRailCatalog {
         NavigationRailOption(ROAD_SENSE, R.string.rail_roadsense, R.drawable.ic_roadsense),
         NavigationRailOption(MAP, R.string.rail_hazard_map, R.drawable.ic_roadsense_map),
         NavigationRailOption(WIDGETS, R.string.rail_widgets, R.drawable.ic_widgets),
+        NavigationRailOption(NOTIFICATIONS, R.string.rail_notifications, R.drawable.ic_notifications),
         NavigationRailOption(NETWORK, R.string.rail_network, R.drawable.ic_hotspot),
         NavigationRailOption(DIAGNOSTICS, R.string.rail_diagnostics, R.drawable.ic_diagnostics),
     )

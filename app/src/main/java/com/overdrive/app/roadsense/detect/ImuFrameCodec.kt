@@ -1,6 +1,6 @@
 package com.overdrive.app.roadsense.detect
 
-import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -36,6 +36,9 @@ object ImuFrameCodec {
 
     const val COMMAND = "IMU_BATCH"
 
+    /** Sidecar diagnostic line (`{"command":"IMU_STATUS","m":"..."}`), logged by the daemon. */
+    const val STATUS_COMMAND = "IMU_STATUS"
+
     /** Target wall-clock span per batch. ~100 ms ⇒ ~10 samples/sensor at 100 Hz. */
     const val TARGET_BATCH_MS = 100L
 
@@ -46,30 +49,77 @@ object ImuFrameCodec {
     private const val KEY_COMMAND = "command"
     private const val KEY_ACCEL = "a"
     private const val KEY_GYRO = "g"
+    // Optional accel sample period (ms); only the DiLink 5 sidecar sends it.
+    private const val KEY_PERIOD = "p"
+    private const val MIN_PERIOD_MS = 2.0
+    private const val MAX_PERIOD_MS = 500.0
 
     /**
      * Encode a batch into a single newline-terminated wire line (the daemon's
      * IPC reader is line-oriented, like the GPS sidecar). Either list may be
      * empty but not both (caller shouldn't send empty frames).
      */
-    fun encode(accel: List<ImuAccelSample>, gyro: List<ImuGyroSample>): String {
-        val obj = JSONObject()
-        obj.put(KEY_COMMAND, COMMAND)
-        val a = JSONArray()
+    fun encode(
+        accel: List<ImuAccelSample>,
+        gyro: List<ImuGyroSample>,
+        periodMs: Float? = null,
+    ): String {
+        // Keys are fixed and all values are numeric: no general JSON object tree or
+        // escaping pass is needed. Cap only the initial capacity, not the input.
+        val rows = minOf(accel.size, MAX_SAMPLES_PER_FRAME) + minOf(gyro.size, MAX_SAMPLES_PER_FRAME)
+        val out = StringBuilder(64 + rows * 48)
+        out.append("{\"$KEY_COMMAND\":\"$COMMAND\",\"$KEY_ACCEL\":[")
+        var first = true
         for (s in accel) {
-            a.put(JSONArray().put(s.tMs).put(s.ax.toDouble()).put(s.ay.toDouble()).put(s.az.toDouble()))
+            if (!first) out.append(',')
+            first = false
+            out.appendSample(s.tMs, s.ax, s.ay, s.az)
         }
-        val g = JSONArray()
+        out.append("],\"$KEY_GYRO\":[")
+        first = true
         for (s in gyro) {
-            g.put(JSONArray().put(s.tMs).put(s.gx.toDouble()).put(s.gy.toDouble()).put(s.gz.toDouble()))
+            if (!first) out.append(',')
+            first = false
+            out.appendSample(s.tMs, s.gx, s.gy, s.gz)
         }
-        obj.put(KEY_ACCEL, a)
-        obj.put(KEY_GYRO, g)
-        return obj.toString() + "\n"
+        out.append(']')
+        if (periodMs != null) out.append(",\"$KEY_PERIOD\":").append(Math.round(periodMs * 10f) / 10.0)
+        return out.append("}\n").toString()
+    }
+
+    private fun StringBuilder.appendSample(tMs: Long, x: Float, y: Float, z: Float) {
+        append('[').append(tMs).append(',')
+        appendComponent(x)
+        append(',')
+        appendComponent(y)
+        append(',')
+        appendComponent(z)
+        append(']')
+    }
+
+    private fun StringBuilder.appendComponent(value: Float) {
+        // Preserve JSONArray.put(double)'s rejection of invalid JSON numbers.
+        if (!value.isFinite()) throw JSONException("Forbidden numeric value: $value")
+        // Keep the legacy zero spelling (including negative zero). decode() reads
+        // optDouble().toFloat(); the short Float text survives that double rounding
+        // for every finite float except +-7.038531E-26, which lands on the next
+        // float, so that one keeps the exact widened Double text.
+        if (value == 0f) {
+            if (value.toRawBits() < 0) append("-0") else append('0')
+        } else if ((value.toRawBits() and 0x7fffffff) == 0x15ae43fd) {
+            append(value.toDouble())
+        } else {
+            append(value)
+        }
     }
 
     /** Decoded frame: the two sample lists pulled off the wire. */
-    data class Decoded(val accel: List<ImuAccelSample>, val gyro: List<ImuGyroSample>)
+    data class Decoded(
+        val accel: List<ImuAccelSample>,
+        val gyro: List<ImuGyroSample>,
+        /** Tagged accel sample period, or null for an untagged (100 Hz) stream. */
+        val periodMs: Float? = null,
+    )
 
     /**
      * Decode one wire line back into samples. Returns null if [line] is not an
@@ -132,6 +182,8 @@ object ImuFrameCodec {
                 )
             }
         }
-        return Decoded(accel, gyro)
+        val period = obj.optDouble(KEY_PERIOD, Double.NaN)
+        val periodMs = if (period >= MIN_PERIOD_MS && period <= MAX_PERIOD_MS) period.toFloat() else null
+        return Decoded(accel, gyro, periodMs)
     }
 }

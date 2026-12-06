@@ -5,6 +5,8 @@ import android.os.FileObserver;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.RecordingsIndex;
 import com.overdrive.app.storage.StorageManager;
+import com.overdrive.app.storage.removable.RecordingListingSnapshot;
+import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -39,7 +41,7 @@ import java.util.concurrent.Executors;
  *       finalised mp4 lands here. Upserts an index row.
  *   <li>{@code DELETE} / {@code MOVED_FROM} on {@code .mp4} — storage
  *       cleanup or external host PC delete. Drops the row.
- *   <li>{@code MODIFY}, {@code CLOSE_WRITE}, or {@code MOVED_TO} on
+ *   <li>{@code CLOSE_WRITE} or {@code MOVED_TO} on
  *       {@code .json} — sidecar updates after the MP4 has been indexed.
  *       SidecarGeoUpdater writes geo into the JSON; the index
  *       row created at mp4-close time has no place_short yet, so we re-upsert
@@ -73,11 +75,13 @@ public final class RecordingsIndexFileWatcher {
 
     private static final int MAX_PENDING_PATHS = 512;
 
+    // No MODIFY: it fires on every write of the clip being recorded (.mp4.tmp)
+    // and of every sidecar, and nothing here acts on it. Sidecars publish with
+    // CLOSE_WRITE (direct write) or MOVED_TO (atomic rename).
     private static final int EVENT_MASK =
             FileObserver.MOVED_TO
             | FileObserver.DELETE
             | FileObserver.MOVED_FROM
-            | FileObserver.MODIFY
             | FileObserver.CLOSE_WRITE;
 
     private static volatile RecordingsIndexFileWatcher INSTANCE;
@@ -89,6 +93,10 @@ public final class RecordingsIndexFileWatcher {
 
     /** Live set of registered observers. Replaced atomically on refresh. */
     private final List<FileObserver> observers = new ArrayList<>();
+    /** Pollers for MediaStore-routed dirs (DiLink 100 removable storage), which inotify can't watch. */
+    private final List<java.util.concurrent.ScheduledFuture<?>> routedPollers = new ArrayList<>();
+    private java.util.concurrent.ScheduledExecutorService routedPollExecutor;
+    private static final long ROUTED_POLL_SECONDS = 15;
 
     /** Whether start() has ever been called — gates refresh()'s no-op. */
     private volatile boolean started = false;
@@ -122,7 +130,7 @@ public final class RecordingsIndexFileWatcher {
                 indexWorker.shutdown();
                 indexWorker = null;
             }
-            started = false;
+            // Keep `started`: the next storage refresh retries the registration.
             CameraDaemon.log("RecordingsIndexFileWatcher start failed: "
                     + t.getClass().getSimpleName() + ": " + t.getMessage());
             logger.error("start failed", t);
@@ -142,10 +150,11 @@ public final class RecordingsIndexFileWatcher {
                     public void apply(String mp4Path, RecordingIndexEventQueue.Change change) {
                         File file = new File(mp4Path);
                         try {
-                            if (change == RecordingIndexEventQueue.Change.REMOVE
-                                    || !file.isFile()) {
+                            if (change == RecordingIndexEventQueue.Change.REMOVE) {
                                 RecordingsIndex.getInstance().removeByPath(mp4Path);
-                            } else if (file.length() > 0) {
+                            } else if (com.overdrive.app.storage.removable.RemovableStorageFs.isFile(file)
+                                    && com.overdrive.app.storage.removable.RemovableStorageFs.length(file) > 0) {
+                                // A failed stat (e.g. mid-remount) leaves the row for reconcile.
                                 RecordingsIndex.getInstance().upsert(file);
                             }
                         } catch (Throwable t) {
@@ -170,10 +179,7 @@ public final class RecordingsIndexFileWatcher {
     /** Rebind watchers, retain queued changes, and discover existing clips on new mounts. */
     public synchronized void refresh() {
         if (!started) return;
-        start();
-        if (started) {
-            RecordingsIndex.getInstance().requestReconcile("watcher-storage-rebind");
-        }
+        start();   // the storage-change caller requests the reconcile
     }
 
     public synchronized void stop() {
@@ -182,6 +188,8 @@ public final class RecordingsIndexFileWatcher {
         if (eventQueue != null) eventQueue.close();
         stopWatchingOnly();
         if (indexWorker != null) indexWorker.shutdown(); // do not interrupt JDBC
+        if (routedPollExecutor != null) routedPollExecutor.shutdown();
+        routedPollExecutor = null;
         eventQueue = null;
         indexWorker = null;
         started = false;
@@ -195,6 +203,8 @@ public final class RecordingsIndexFileWatcher {
             }
         }
         observers.clear();
+        for (java.util.concurrent.ScheduledFuture<?> f : routedPollers) f.cancel(false);
+        routedPollers.clear();
     }
 
     private void registerAll(List<File> dirs, Set<String> seen) {
@@ -212,6 +222,10 @@ public final class RecordingsIndexFileWatcher {
     private void registerOne(final File dir) {
         final RecordingIndexEventQueue queue = eventQueue;
         if (queue == null) return;
+        if (com.overdrive.app.storage.removable.RemovableStorageFs.isRouted(dir)) {
+            registerRoutedPoller(dir, queue);
+            return;
+        }
         if (!dir.exists() || !dir.isDirectory() || !dir.canRead()) {
             logger.debug("Skipping observer for non-readable dir: " + dir);
             return;
@@ -254,6 +268,46 @@ public final class RecordingsIndexFileWatcher {
         }
     }
 
+    /**
+     * inotify cannot follow a MediaStore-routed folder: poll its listing into the same queue.
+     * The first listing is only a baseline; the reconcile covers clips already there.
+     */
+    private void registerRoutedPoller(final File dir, final RecordingIndexEventQueue queue) {
+        if (routedPollExecutor == null) {
+            routedPollExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "RecordingsIndexRoutedPoll");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        final RecordingListingSnapshot[] previous = {null};
+        Runnable poll = () -> {
+            try {
+                RecordingListingSnapshot now = RemovableStorageFs.listRecordingSnapshot(dir, previous[0]);
+                if (now == null) return;  // volume gone or unreadable: keep the last state
+                if (now.dispatchChanges(previous[0], name -> {
+                    String mp4 = name.endsWith(".json")
+                            ? name.substring(0, name.length() - ".json".length()) + ".mp4" : name;
+                    queue.submit(new File(dir, mp4).getAbsolutePath(),
+                            RecordingIndexEventQueue.Change.REFRESH);
+                }, gone -> {
+                    File file = new File(dir, gone);
+                    if (RemovableStorageFs.isConfirmedAbsent(file)) {
+                        queue.submit(file.getAbsolutePath(), RecordingIndexEventQueue.Change.REMOVE);
+                    }
+                })) {
+                    previous[0] = now;
+                }
+            } catch (Throwable t) {
+                logger.warn("Routed poll failed for " + dir + ": " + t.getMessage());
+            }
+        };
+        routedPollers.add(routedPollExecutor.scheduleWithFixedDelay(
+                poll, 0, ROUTED_POLL_SECONDS, java.util.concurrent.TimeUnit.SECONDS));
+        logger.info("Polling " + dir.getAbsolutePath() + " every " + ROUTED_POLL_SECONDS
+                + "s (removable storage via MediaStore; inotify unavailable)");
+    }
+
     /** FileObserver callback: no file stats, JSON parse, JDBC or blocking queue put. */
     private static void handleEvent(File dir, int event, String path,
                                     RecordingIndexEventQueue queue) {
@@ -271,8 +325,7 @@ public final class RecordingsIndexFileWatcher {
                         RecordingIndexEventQueue.Change.REFRESH);
             }
         } else if (path.endsWith(".json")
-                && (action & (FileObserver.MODIFY | FileObserver.CLOSE_WRITE
-                    | FileObserver.MOVED_TO)) != 0) {
+                && (action & (FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO)) != 0) {
             // MOVED_TO is required for sidecars published via atomic rename.
             // Refresh the matching mp4 after the metadata writer closes it.
             String mp4Name = path.substring(0, path.length() - ".json".length()) + ".mp4";

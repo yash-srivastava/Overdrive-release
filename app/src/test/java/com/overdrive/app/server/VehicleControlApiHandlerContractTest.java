@@ -113,8 +113,8 @@ public class VehicleControlApiHandlerContractTest {
         String vehicleControl = readRepositoryFile(
                 "app/src/main/assets/web/shared/vehicle-control.js");
         assertTrue(vehicleControl.contains(
-                "var seatSupport = data.seats.ventilatedSupportedBySeat"));
-        assertTrue(vehicleControl.contains("seatSupport[ci] === false"));
+                "var coolSupport = seats.ventilatedSupportedBySeat"));
+        assertTrue(vehicleControl.contains("coolSupport[ci] === false"));
 
         String vehicleData = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/byd/BydVehicleData.java");
@@ -150,12 +150,15 @@ public class VehicleControlApiHandlerContractTest {
         assertTrue(source.contains("Integer requestedPercent = hasPercent ? jsonInteger(req, \"percent\") : null"));
         assertTrue(source.contains("setChargeCapPercentAndEnabledWithResult(percent, enabled)"));
         assertTrue(source.contains("\"/api/vehicle/ac-charge-current-limit\""));
+        assertTrue(source.contains("cleanPath.equals(V2lApiHandler.PATH)"));
         assertTrue(source.contains("state must be an integer from 1 to 5"));
         assertTrue(source.contains("new VehicleCommandRouter.AcChargeCurrentLimitCommand("));
         assertTrue(source.contains("collector.getAcChargingCurrentLimitStatus()"));
         assertTrue(source.contains("response.put(\"available\", status.available)"));
         assertTrue(source.contains("status.supported != null"));
-        assertTrue(source.contains("Messages.get(\"vehicle_data_unavailable\")"));
+        assertTrue(source.contains("Messages.get(\"errors.vehicle_data_unavailable\")"));
+        assertFalse(source.contains("Messages.get(\"vehicle_data_unavailable\")"));
+        assertTrue(source.contains("commandSucceeded && !readBackAvailable"));
         String collector = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         String bridge = readRepositoryFile(
@@ -468,7 +471,7 @@ public class VehicleControlApiHandlerContractTest {
         // the transport ALSO stayed legacy — otherwise DiLink 5.0 units
         // without the QCarCam library could never cast.
         assertTrue(source.contains(
-                "com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5();"));
+                "com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService();"));
         assertTrue(source.contains(
                 "boolean modeRequired =\n"
                         + "                    installed && diLink5Hardware"
@@ -487,8 +490,12 @@ public class VehicleControlApiHandlerContractTest {
                 "\"dilink5_mode_required\""));
         assertTrue(ui.contains(
                 "projection_dilink5_mode_required"));
-        assertTrue(ui.contains(
-                "!casting && !diLink5ModeRequired"));
+        // The UI refuses to start a cast while DiLink 5 mode is still required.
+        int castClicked = ui.indexOf("private fun onCastClicked(");
+        assertTrue(castClicked >= 0);
+        int guard = ui.indexOf("if (diLink5ModeRequired) {", castClicked);
+        int post = ui.indexOf("postCast(pkg)", castClicked);
+        assertTrue(guard > castClicked && post > guard);
     }
 
     /**

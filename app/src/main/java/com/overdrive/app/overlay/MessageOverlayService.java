@@ -10,7 +10,6 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -471,9 +470,10 @@ public final class MessageOverlayService extends Service {
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+            // Always re-register: an existing channel keeps its first name otherwise.
+            if (nm != null) {
                 NotificationChannel ch = new NotificationChannel(
-                        CHANNEL_ID, "On-screen messages", NotificationManager.IMPORTANCE_MIN);
+                        CHANNEL_ID, com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.notif_channel_onscreen_messages), NotificationManager.IMPORTANCE_MIN);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
@@ -504,7 +504,7 @@ public final class MessageOverlayService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        return b.setContentTitle("On-screen message")
+        return b.setContentTitle(com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.notif_onscreen_message_title))
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setPriority(Notification.PRIORITY_MIN)
                 .build();

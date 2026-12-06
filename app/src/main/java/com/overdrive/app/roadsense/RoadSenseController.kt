@@ -1,6 +1,5 @@
 package com.overdrive.app.roadsense
 
-import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 import com.overdrive.app.roadsense.detect.Assessment
@@ -15,6 +14,7 @@ import com.overdrive.app.roadsense.detect.GyroStats
 import com.overdrive.app.roadsense.detect.HazardType
 import com.overdrive.app.roadsense.detect.ImuAccelSample
 import com.overdrive.app.roadsense.detect.ImuGyroSample
+import com.overdrive.app.roadsense.detect.ImuSessionStats
 import com.overdrive.app.roadsense.detect.ImuStream
 import com.overdrive.app.roadsense.detect.RawImuRecorder
 import com.overdrive.app.roadsense.detect.RejectionFilter
@@ -37,18 +37,13 @@ import com.overdrive.app.roadsense.sync.DeviceId
 import com.overdrive.app.roadsense.sync.RoadSenseSyncProvider
 import com.overdrive.app.roadsense.sync.TileCursor
 import com.overdrive.app.roadsense.warn.OverlayState
+import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Daemon-side brain of RoadSense (D-019/D-023). Wires the whole pipeline and owns
- * the vehicle-state lifecycle. Self-contained: nothing in CameraDaemon /
- * SurveillanceIpcServer references this yet — those two integration points are
- * DEFERRED tiny patches (see dev/roadsense/06-DAEMON-PATCHES.md) because another
- * session is editing those files. To go live, the daemon calls:
- *   - [start] once at boot (after BydDataCollector/GpsMonitor are up),
- *   - [onImuBatch] from the IPC server's `IMU_BATCH` case,
- *   - [onVehicleStatePoll] periodically (or it self-polls — see [start]),
- *   - [stop] at shutdown.
+ * Daemon-side coordinator for RoadSense. The daemon owns one instance and its
+ * lifecycle: it starts the pipeline at boot, forwards IMU batches from the IPC
+ * server, polls vehicle state, and stops the controller during shutdown.
  *
  * ## Data flow (all on the IPC reader thread, single-threaded per the engine
  *    contract — see DaemonImuStream):
@@ -72,7 +67,6 @@ import kotlin.math.abs
  * lifecycle. Clock injected for testability.
  */
 class RoadSenseController @JvmOverloads constructor(
-    private val appContext: Context,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val vehicleSource: VehicleDataSource = VehicleDataSource(),
     private val locationSource: LocationSource = LocationSource(),
@@ -153,10 +147,10 @@ class RoadSenseController @JvmOverloads constructor(
     // level reflects WHERE WE ARE, not a stale tile). @Volatile: written on the warn
     // tick, read by the visualSink supplier lambda on the same tick — kept simple.
     @Volatile private var lastCoverageLevel = 0
-    // Daemon-side visual sink publishes overlay state to UCM (D-024); calibration
-    // level for the green/orange/red dot comes from the calibrator's maturity, and
-    // route coverage (new/seen/mapped) from RouteCoverage.
-    private val visualSink = com.overdrive.app.roadsense.warn.UcmVisualSink(
+    // Daemon-side visual sink publishes overlay state to RoadSenseOverlayChannel (daemon
+    // memory, D-024); calibration level for the green/orange/red dot comes from the
+    // calibrator's maturity, and route coverage (new/seen/mapped) from RouteCoverage.
+    private val visualSink = com.overdrive.app.roadsense.warn.OverlayVisualSink(
         calibrationLevelSupplier = { calibrator.maturity },
         coverageSupplier = { lastCoverageLevel },
         clock = clock,
@@ -208,6 +202,15 @@ class RoadSenseController @JvmOverloads constructor(
 
     // Persistent IMU-flow heartbeat state (diagnostics; IPC thread only).
     private var imuBatchCount = 0L
+    // Accel period tagged by the DiLink 5 sidecar; null = untagged 100 Hz stream. IPC thread only.
+    private var imuPeriodMs: Float? = null
+    private val imuStats = ImuSessionStats()
+    private val candidateClock = java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
+    // Rate limit for sidecar IMU_STATUS lines (IPC pool threads).
+    private val imuStatusLock = Any()
+    private var imuStatusWindowStartMs = 0L
+    private var imuStatusInWindow = 0
+    private var imuStatusDropped = 0
     private var lastImuHeartbeatMs = 0L
     private var lastSeenSpeedKmh = 0f
 
@@ -414,9 +417,25 @@ class RoadSenseController @JvmOverloads constructor(
                 Log.i(TAG, "RoadSenseController attached (live-toggle listener armed)")
             }
         }
+        seedOverlayFromLegacyKey()
         // Bring the running state in line with the persisted flag right now (boot thread —
         // not under the config lock, so a synchronous start() here is fine).
         reconcile()
+    }
+
+    /**
+     * The overlay showed the last state written to the old `roadSense.overlayState` key
+     * whenever this controller wasn't publishing (paused, disabled, not yet DRIVING). Seed the
+     * channel with that same state, stale (ts 0), so the pill renders exactly that Idle view.
+     */
+    private fun seedOverlayFromLegacyKey() {
+        try {
+            val o = com.overdrive.app.config.UnifiedConfigManager.loadConfig()
+                .optJSONObject(com.overdrive.app.roadsense.warn.OverlayState.SECTION)
+                ?.optJSONObject(com.overdrive.app.roadsense.warn.OverlayState.KEY) ?: return
+            val s = com.overdrive.app.roadsense.warn.OverlayState.fromJson(o) ?: return
+            com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.seedIfEmpty(s.copy(updatedMs = 0L))
+        } catch (_: Throwable) { /* no seed: start() seeds idle */ }
     }
 
     /**
@@ -444,17 +463,21 @@ class RoadSenseController @JvmOverloads constructor(
         }
     }
 
+    /** Apply a Service Mode transition without overwriting roadSense.enabled. */
+    fun onServiceModeChanged() {
+        Thread({
+            try { reconcile() } catch (t: Throwable) { Log.w(TAG, "service-mode reconcile failed: ${t.message}") }
+        }, "roadsense-service-mode").apply { isDaemon = true }.start()
+    }
+
     /**
-     * Start or stop the heavy machinery to match the persisted roadSense.enabled flag.
-     * forceReload so a cross-UID web write is seen immediately (the listener fires in this
-     * daemon process, but the flag may have been written via the app→daemon IPC path and
-     * only just landed on disk). Serialized on [lifecycleLock] so overlapping toggle
-     * notifications can't race start() against stop(). start()/stop() are themselves
-     * idempotent (guarded by [started]), so a redundant reconcile is a cheap no-op.
+     * Match the running machinery to the saved master toggle and Service Mode gate.
+     * The lifecycle lock serializes overlapping toggles and pause transitions.
      */
     private fun reconcile() {
         val enabled = try {
-            RoadSenseConfig.snapshot(forceReload = true).enabled
+            RoadSenseConfig.snapshot(forceReload = true).enabled &&
+                !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("roadsense")
         } catch (t: Throwable) {
             Log.w(TAG, "reconcile snapshot failed: ${t.message}"); return
         }
@@ -492,6 +515,8 @@ class RoadSenseController @JvmOverloads constructor(
         // trip (a head unit power-cycles with the car, so without this the overlay
         // would sit at "Calibrating" forever and never reach the mature state).
         restoreCalibration()
+        com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.seedIfEmpty(
+            com.overdrive.app.roadsense.warn.OverlayState.idle(calibrator.maturity, 0, 0L))
         imuStream.setListener(this)
         // Self-driven housekeeping tick (kept out of CameraDaemon per D-023 notes):
         // ~2 Hz drives both the regime poll (gear/ACC → sidecar start/stop) and the
@@ -506,9 +531,8 @@ class RoadSenseController @JvmOverloads constructor(
         // thread (so the relocated lastSyncMs/lastUploadCursor/tileCursor/store/UCM work
         // stays serialized exactly as it was when it ran inline on the one tick thread),
         // daemon thread so it never blocks daemon shutdown.
-        syncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "roadsense-sync").apply { isDaemon = true }
-        }
+        syncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("roadsense-sync", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD))
         ticker?.scheduleWithFixedDelay({
             try { onVehicleStatePoll(); onWarningTick() }
             catch (t: Throwable) { Log.w(TAG, "tick error: ${t.message}") }
@@ -621,6 +645,7 @@ class RoadSenseController @JvmOverloads constructor(
             resetTransient()
         }
         val decoded = ImuFrameCodec.decode(frame) ?: return 0
+        if (decoded.periodMs != imuPeriodMs) applyImuPeriod(decoded.periodMs)
         val n = imuStream.feed(decoded, clock())
         // Drain deferred classifications whose POST-event envelope has now elapsed (D-040).
         // feed() ran onAccel/onGyro synchronously above, so lastContextSampleMs is the newest
@@ -638,9 +663,64 @@ class RoadSenseController @JvmOverloads constructor(
                 " rejects=" + dropRejects.entries.joinToString(",") { "${it.key}:${it.value}" }
             plog.info("imu-flow: batches~${imuBatchCount} samples, cal=${"%.3f".format(calibrator.maturity)} " +
                 "events=${detector.totalCandidates} stored=$dropStored noDyn=$dropNoDyn noPose=$dropNoPose" +
-                rejects + " speed=${"%.0f".format(lastSeenSpeedKmh)}km/h")
+                rejects + " speed=${"%.0f".format(lastSeenSpeedKmh)}km/h" + diLink5FlowSuffix())
         }
         return n
+    }
+
+    /** Adapt the per-sample detector constants to a tagged stream's period; null restores 100 Hz. */
+    private fun applyImuPeriod(periodMs: Float?) {
+        val current = imuPeriodMs
+        if (periodMs != null && current != null && abs(periodMs - current) <= current * PERIOD_TOLERANCE) return
+        imuPeriodMs = periodMs
+        gravity.setSamplePeriodMs(periodMs)
+        detector.setSamplePeriodMs(periodMs)
+        val what = if (periodMs == null) "nominal 100Hz" else String.format(Locale.ROOT, "period=%.1fms", periodMs)
+        plog.info("imu profile: $what ${detector.profileSummary} ${gravity.profileSummary}")
+    }
+
+    /** Signal/threshold summary appended to the imu-flow heartbeat for tagged streams only. */
+    private fun diLink5FlowSuffix(): String {
+        val period = imuPeriodMs ?: return ""
+        val calRms = kotlin.math.sqrt(calibrator.snapshot().second.coerceAtLeast(0f))
+        return " | " + imuStats.drain(period, calRms, calibrator.vehicleScale)
+    }
+
+    private fun describeCandidate(c: DetectionCandidate): String {
+        val kmh = c.speedMps * 3.6f
+        return String.format(
+            Locale.ROOT,
+            "t=%s v=%.0f thr=%.2f up=%.2f dn=%.2f rise=%d%s dur=%d dip=%b axle=%s asym=%.2f%s pitch=%.2f/%.2f%s",
+            candidateClock.format(java.util.Date(c.tMs)), kmh, detector.thresholdAt(kmh), c.peakUp, c.peakDown, c.riseTimeMs,
+            if (c.riseResolved) "" else "(n/a)", c.durationMs, c.dipLeading, c.axlePairGapMs?.toString() ?: "-",
+            c.lateralAsymmetry, if (c.asymmetryValid) "" else "(n/a)", c.peakPitchUp, c.peakPitchDown,
+            if (c.pitchValid) "" else "(n/a)",
+        )
+    }
+
+    /**
+     * One sidecar diagnostic line into the daemon log. The IPC port is unauthenticated
+     * loopback, so the text is length-capped, stripped of control characters and rate-limited.
+     */
+    fun onImuStatus(message: String) {
+        val dropped: Int
+        synchronized(imuStatusLock) {
+            val now = clock()
+            if (now - imuStatusWindowStartMs > IMU_STATUS_WINDOW_MS || now < imuStatusWindowStartMs) {
+                imuStatusWindowStartMs = now
+                imuStatusInWindow = 0
+            }
+            if (imuStatusInWindow >= IMU_STATUS_MAX_PER_WINDOW) {
+                imuStatusDropped++
+                return
+            }
+            imuStatusInWindow++
+            dropped = imuStatusDropped
+            imuStatusDropped = 0
+        }
+        val clean = StringBuilder(minOf(message.length, IMU_STATUS_MAX_CHARS))
+        for (ch in message.take(IMU_STATUS_MAX_CHARS)) clean.append(if (ch < ' ' || ch == '\u007f') ' ' else ch)
+        plog.info("imu-sidecar: $clean" + if (dropped > 0) " (+$dropped dropped)" else "")
     }
 
     /**
@@ -657,7 +737,8 @@ class RoadSenseController @JvmOverloads constructor(
         // Snapshot once: we also consult overlayVisible below for the app-side overlay
         // launch, and a single read keeps the two decisions consistent within this tick.
         val cfgSnap = RoadSenseConfig.snapshot()
-        featureEnabled = cfgSnap.enabled
+        featureEnabled = cfgSnap.enabled &&
+            !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("roadsense")
         // Pick up any change to the speed-adaptive cornering-yaw knobs (rare; off the
         // 100 Hz IMU path — this is the ~2 Hz vehicle poll).
         maybeRebuildRejection(cfgSnap)
@@ -1433,7 +1514,8 @@ class RoadSenseController @JvmOverloads constructor(
             cachedDynamics = vehicleSource.latest(nowWall)
             // Refresh the master-enabled flag on the same throttle (config is
             // file-backed; reading it per-100Hz-sample would be wasteful I/O).
-            featureEnabled = RoadSenseConfig.snapshot().enabled
+            featureEnabled = RoadSenseConfig.snapshot().enabled &&
+                !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("roadsense")
         }
         if (nowWall - lastGpsPollMs > GPS_POLL_MS) {
             lastGpsPollMs = nowWall
@@ -1442,10 +1524,12 @@ class RoadSenseController @JvmOverloads constructor(
         val dyn = cachedDynamics
 
         // 3) speed (from the reused snapshot; fall back to GPS speed if vehicle
-        //    data isn't ready). Feeds detector threshold + calibration gating.
-        val speedKmh = dyn?.speedKmh ?: (gpsBuffer.latest()?.speedMps?.times(3.6f) ?: 0f)
+        //    data isn't ready or its speed is unreadable). Feeds detector threshold
+        //    + calibration gating.
+        val speedKmh = resolveSpeedKmh(dyn?.speedKmh, gpsBuffer.latest()?.speedMps)
         val speedMps = speedKmh / 3.6f
         lastSeenSpeedKmh = speedKmh   // for the persistent IMU-flow heartbeat
+        if (imuPeriodMs != null) imuStats.onAccel(sample.tMs, aVert, speedKmh, detector.thresholdAt(speedKmh))
 
         // 4) feed the silent vehicle calibrator (quiet samples only — it self-gates)
         calibrator.onSample(aVert, speedKmh, detector.inEvent, eventsPerSec())
@@ -1521,6 +1605,7 @@ class RoadSenseController @JvmOverloads constructor(
         // sharp-edged hazards (audit: gyro-yaw false-reject). Fix: project the gyro
         // vector onto the MEASURED gravity unit vector to isolate the true yaw rate
         // about vertical (allocation-free, hot-path safe).
+        if (imuPeriodMs != null) imuStats.onGyro(sample.tMs)
         val yaw = abs(gravity.alongGravity(sample.gx, sample.gy, sample.gz))
         // Age out a peak older than ~one event window so a turn made before the
         // current jolt no longer dominates (audit detection #1). Uses the sensor
@@ -1606,6 +1691,9 @@ class RoadSenseController @JvmOverloads constructor(
         // it wasn't a brake/turn artefact, so be conservative and skip mapping.
         if (dyn == null) {
             dropNoDyn++
+            if (imuPeriodMs != null && imuStats.allowCandidateLine()) {
+                plog.info("cand ${describeCandidate(candidate)} -> noDynamics")
+            }
             resetEventGyro(); return
         }
         // CONTEXT vetoes only (softPedal=true): gear / cornering / washboard / curb are
@@ -1614,6 +1702,12 @@ class RoadSenseController @JvmOverloads constructor(
         // (D-040) so braking INTO a real breaker — the user's exact scenario — isn't dropped.
         val gyroStats = GyroStats(peakYawRateRps = peakYaw)
         val verdict = rejection.evaluate(candidate, dyn, gyroStats, eventsPerSec(), softPedal = true)
+        if (imuPeriodMs != null && imuStats.allowCandidateLine()) {
+            val outcome = if (verdict.rejected) "reject:${verdict.reason}" else "classify"
+            plog.info("cand ${describeCandidate(candidate)} " +
+                String.format(Locale.ROOT, "yaw=%.2f brake=%d accel=%d", peakYaw, dyn.brakePercent, dyn.accelPercent) +
+                " -> $outcome")
+        }
         resetEventGyro()
         if (verdict.rejected) {
             if (verdict.reason == "washboard") {
@@ -1674,6 +1768,15 @@ class RoadSenseController @JvmOverloads constructor(
         val candidate = p.candidate
         // PRIMARY gate: temporal multi-sensor fusion over the now-complete envelope.
         val v = hazardClassifier.classify(candidate, contextRing.toList(), candidate.tMs)
+        if (imuPeriodMs != null && imuStats.allowCandidateLine()) {
+            plog.info(String.format(
+                Locale.ROOT,
+                "cand t=%s classifier real=%.2f pitch=%.2f cross=%.2f artifact=%.2f couplet=%s type=%s -> %s",
+                candidateClock.format(java.util.Date(candidate.tMs)), v.realnessScore, v.pitchScore, v.crossingScore, v.artifactScore,
+                if (v.pitchCoupletUsed) v.pitchCoupletSign.toString() else "-", v.type,
+                if (v.accept) "accept" else "reject",
+            ))
+        }
         if (!v.accept) {
             dropRejects["classifier"] = (dropRejects["classifier"] ?: 0) + 1
             Log.d(TAG, "classifier reject realness=${"%.2f".format(v.realnessScore)} " +
@@ -1918,6 +2021,17 @@ class RoadSenseController @JvmOverloads constructor(
             VehicleStateGate.evaluate(accOn = true, accAuthoritative = true, gearMode = gear) ==
                 VehicleStateGate.Regime.DRIVING
 
+        /**
+         * Speed for the detector and calibrator: the vehicle speed when it's a real number,
+         * else GPS speed (m/s -> km/h), else 0. Some head units report the vehicle speed as
+         * NaN while the snapshot itself exists; a NaN here made every detector threshold NaN,
+         * so no event could ever open.
+         */
+        internal fun resolveSpeedKmh(vehicleKmh: Float?, gpsMps: Float?): Float =
+            vehicleKmh?.takeIf { it.isFinite() }
+                ?: gpsMps?.takeIf { it.isFinite() }?.times(3.6f)
+                ?: 0f
+
         internal fun resolveRawGear(monitorRunning: Boolean, monitorGear: Int, collectorGear: Int): Int {
             return if (monitorRunning && monitorGear > 0) monitorGear else collectorGear
         }
@@ -1947,6 +2061,11 @@ class RoadSenseController @JvmOverloads constructor(
         /** Persistent IMU-flow heartbeat cadence (diagnostics). 30 s keeps the daemon
          *  log small over a long drive while still proving the pipeline ran. */
         private const val IMU_HEARTBEAT_MS = 30_000L
+        /** Tagged period change below this fraction keeps the current profile. */
+        private const val PERIOD_TOLERANCE = 0.1f
+        private const val IMU_STATUS_WINDOW_MS = 10 * 60_000L
+        private const val IMU_STATUS_MAX_PER_WINDOW = 60
+        private const val IMU_STATUS_MAX_CHARS = 1_200
         /** How often to persist calibration to UCM (per-vehicle, slow-changing). 60 s
          *  is plenty — a lost minute of learning is trivial, and it keeps the full-file
          *  config rewrite rare. */

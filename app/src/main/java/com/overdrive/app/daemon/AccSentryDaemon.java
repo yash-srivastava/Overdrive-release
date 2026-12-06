@@ -10,10 +10,6 @@ import android.os.PowerManager;
 
 import com.overdrive.app.daemon.proxy.Safe;
 import com.overdrive.app.logging.DaemonLogger;
-import com.overdrive.app.monitor.BatteryPowerData;
-import com.overdrive.app.monitor.BatteryVoltageData;
-import com.overdrive.app.monitor.ChargingStateData;
-import com.overdrive.app.monitor.VehicleDataListener;
 import com.overdrive.app.monitor.VehicleDataMonitor;
 
 import org.json.JSONObject;
@@ -34,8 +30,8 @@ import java.net.Socket;
  * 4. MCU wake-up to keep hardware powered during sentry mode
  * 5. Backlight control and blocker activity management
  *
- * NOTE: Whitelisting and ACC Lock acquisition is handled by SentryDaemon (UID 1000).
- * This daemon focuses on ACC state detection and sentry mode management.
+ * This daemon owns ACC state detection and sentry mode management;
+ * SentryDaemon handles Wi-Fi and location sidecar maintenance.
  */
 public class AccSentryDaemon {
 
@@ -62,20 +58,12 @@ public class AccSentryDaemon {
     private static String CMD_DATA_GET() { return Safe.s("4/qqmGNE2vhiGGggG70n0sRfHtz6gZempQZl+6FiiZk="); }
     /** /data/local/tmp */
     private static String PATH_DATA_LOCAL_TMP() { return com.overdrive.app.util.ScratchRoot.path(Safe.s("vuaMjrmBGBFh07qqnUuL8w==")); }
-    /** /data/local/tmp/telegram_config.properties */
-    private static String PATH_TELEGRAM_CONFIG() { return com.overdrive.app.util.ScratchRoot.path(Safe.s("ZHx6IP38aGV/Q7iMCCcxzwQSn0P1N0jxHygc8N+4Ft+9mlR8XQ+WvEw0ktanrtNx")); }
 
     // Power levels from BYDAutoBodyworkDevice
     private static final int POWER_LEVEL_OFF = 0;
     private static final int POWER_LEVEL_ACC = 1;
     private static final int POWER_LEVEL_ON = 2;
     private static final int POWER_LEVEL_OK = 3;
-
-    // MCU Status codes
-    private static final int MCU_STATUS_SLEEPING = 0;
-    private static final int MCU_STATUS_ACTIVE = 1;
-    private static final int MCU_STATUS_ACC_OFF = 2;
-    private static final int MCU_STATUS_DEEP_SLEEP = 3;
 
     private static volatile boolean running = true;
     private static volatile boolean inSentryMode = false;
@@ -184,22 +172,6 @@ public class AccSentryDaemon {
     private static final int SURVEILLANCE_IPC_PORT = 19877;
     private static volatile boolean surveillanceEnabled = false;
 
-    // MCU wake timestamp (for voltage-triggered wake cooldown)
-    private static volatile long lastMcuWakeTime = 0;
-
-    // ==================== ACTIVE VOLTAGE RECOVERY (REPLACED) ====================
-    //
-    // Replaced by com.overdrive.app.power.BatteryVoltageMonitorV2 +
-    // com.overdrive.app.power.McuPowerHal. The 45 s "wake the MCU on every
-    // pulse" model was net-negative on a parked car — no alternator load,
-    // and each pulse drew the 12 V it was meant to preserve. The new model
-    // gates MCU wake/sleep on a 12.0 V / 12.5 V hysteresis with a 60 s
-    // re-arm and a 15 min sleep-defer window.
-    //
-    // Kept as commented references only; no live code paths use these.
-    // private static Thread mcuChargingThread = null;
-    // private static final long MCU_CHARGE_PULSE_INTERVAL_MS = 45000;
-
     // Context for BYD device access
     private static Context appContext;
     private static final String BOOT_IDENTITY = readBootIdentity();
@@ -236,9 +208,6 @@ public class AccSentryDaemon {
     // here would let both create + acquire a non-ref-counted lock and orphan one.
     private static volatile PowerManager.WakeLock wakeLock;
     private static volatile android.net.wifi.WifiManager.WifiLock wifiLock;
-
-    // Original screen timeout (saved before sentry mode)
-    private static String originalScreenTimeout = "60000";
 
     // Daemon start time for uptime tracking
     private static long startTime = 0;
@@ -312,8 +281,8 @@ public class AccSentryDaemon {
      * capability on DiLink 5.</b> It would be wrong to call the extra candidate
      * "strictly additive because the old path already returned null":
      * {@link #setSpecialConfig} is also reached from the FLEET-WIDE writes in
-     * {@link #applyPeripheralPowerBatch} (782237711 / 782237728) and
-     * {@link #applySentryIspPowerVote} (the 409 pair), which run on every variant. On
+     * {@link #applyPeripheralPowerBatch} (782237711 / 782237728 and
+     * the 409 pair), which run on every variant. On
      * a legacy trim that ships only the bare class, all of those are currently inert
      * no-ops; making them start landing would newly drive BCM peripheral-power and
      * camera/ISP flags on hardware they have never been exercised against. Gating
@@ -395,6 +364,7 @@ public class AccSentryDaemon {
      */
     private static boolean setSpecialConfig(int configId, int value) {
         if (isDilink5CameraMode() && !isVerifiedDilink5RailCapability()) return false;
+        if (SPECIAL_CONFIG_REJECTIONS.shouldSkip(configId)) return false;
         Object device = getSpecialDevice();
         if (device == null) {
             log("Cannot set Special Config - device unavailable");
@@ -434,6 +404,11 @@ public class AccSentryDaemon {
             if (!success) {
                 log("Special Config [" + configId + "] <- " + value
                     + " REJECTED by HAL (rc=" + rc + ")");
+                if (SPECIAL_CONFIG_REJECTIONS.recordRejection(configId,
+                        SpecialConfigRejections.isBestEffort(configId))) {
+                    log("Special Config [" + configId + "] unsupported on this head unit;"
+                        + " not re-sending it until the daemon restarts");
+                }
             } else {
                 log("Special Config [" + configId + "] set to: " + value
                     + " (rc=" + rc + ")");
@@ -1332,63 +1307,8 @@ public class AccSentryDaemon {
     // Gated to dilink4 — legacy secondary-reference path stays bit-exact unchanged.
     private static final int OEM_MCU_POWER_HOLD_ID = -1442840502;
 
-    private static boolean applyOemMcuPowerHold(boolean enable) {
-        if (!isDilink4CameraMode()) return true;
-        if (enable) {
-            log("[oem-parity] McuStatus = ON (PowerDevice -1442840502 = 1)");
-            return setPowerConfig(OEM_MCU_POWER_HOLD_ID, 1);
-        }
-        // Disable path is already covered in applyPeripheralPowerBatch's
-        // DISABLE branch via setPowerConfig(-1442840502, 0); no separate
-        // call needed here. Kept symmetric for future callers.
-        return true;
-    }
-
-    // ==================== V1-PARITY UNCONDITIONAL POWER HOLD (DILINK 4) ====================
-
-    /**
-     * V1-parity MCU power hold: write {@code -1442840502 = 1} IMMEDIATELY and
-     * UNCONDITIONALLY on the ACC-OFF path, with no MCU-status precondition.
-     *
-     * <p><b>Why this exists.</b> We ported the reference app's
-     * BatteryVoltageMonitor<b>V2</b> (its {@code kh/d}) and wired it up as if it
-     * were the shipping behaviour. It is not. The reference app selects its
-     * monitor at runtime from the {@code key.flameout.wakeup.mode} preference
-     * ({@code kh/a.c()}), and that preference <b>defaults to 0 → V1</b>
-     * ({@code vj/a.m()} returns {@code d("key.flameout.wakeup.mode", 0)}).
-     *
-     * <p>V1 ({@code kh/b}) is drastically simpler than what we implemented — its
-     * whole ACC-off behaviour is a single unconditional write:
-     * <pre>
-     *   BYDAutoEventValue v; v.intValue = 1;
-     *   powerDevice.set(new int[]{-1442840502}, v);   // "wakeUp"
-     * </pre>
-     * and it <b>never sleeps the MCU at all</b> — no voltage hysteresis, no
-     * 15-minute deferred sleep, no {@code getMcuStatus} gate.
-     *
-     * <p>Our equivalent write ({@link #applyOemMcuPowerHold}) only fires from
-     * inside {@link #applyPeripheralPowerBatch}'s branches, all of which are
-     * predicated on {@code getMcuStatus()} reading 1 or 10 (or on a wake-retry
-     * succeeding). When the MCU reports any other status the hold was never
-     * written, so on DiLink 4 the AVM/ISP rail could collapse right after ACC OFF
-     * and every subsequent AVMCamera frame came back all-zero.
-     *
-     * <p>Idempotent (it is the same value the status-gated path writes when it
-     * does run), cheap (one binder write), and gated to
-     * {@code cameraMode=dilink4} so the legacy fleet's sequence is byte-identical.
-     */
-    private static boolean applyV1ParityMcuPowerHold() {
-        if (!isDilink4CameraMode()) return true;
-        log("[v1-parity] unconditional MCU power hold (PowerDevice -1442840502 = 1) "
-            + "— no MCU-status precondition, mirrors reference-app default mode 0 (V1)");
-        return setPowerConfig(OEM_MCU_POWER_HOLD_ID, 1);
-    }
-
-    // NOTE: the matching "never sleep the MCU on dilink4" gate lives in
-    // BatteryVoltageMonitorV2.isDilink4CameraMode() — that class deliberately
-    // reads the config itself rather than calling across into this daemon
-    // (it must work in whichever process boots it), exactly as it already does
-    // for isKeepUsbPowerOnAccOff().
+    // The generation-aware peripheral batch writes the hold before checking MCU
+    // status on DiLink 4. BatteryVoltageMonitorV2 owns the matching sleep gate.
 
     // ==================== OEM-PARITY SENTRY KEYS (DILINK 4) ====================
 
@@ -1405,21 +1325,6 @@ public class AccSentryDaemon {
     // Gated to cameraMode=dilink4. Legacy cars don't read or write these.
     private static final int OEM_SENTRY_KEY_1 = 1901;
     private static final int OEM_SENTRY_KEY_2 = 1902;
-
-    private static boolean applyOemSentrySpecialConfig(boolean enable) {
-        if (!isDilink4CameraMode()) return true;
-        boolean success = true;
-        if (enable) {
-            log("[oem-parity] sentry wakeUp: SpecialDevice [1901]=1, [1902]=1");
-            success &= setSpecialConfig(OEM_SENTRY_KEY_1, 1);
-            success &= setSpecialConfig(OEM_SENTRY_KEY_2, 1);
-        } else {
-            log("[oem-parity] sentry sleep: SpecialDevice [1901]=0, [1902]=2");
-            success &= setSpecialConfig(OEM_SENTRY_KEY_1, 0);
-            success &= setSpecialConfig(OEM_SENTRY_KEY_2, 2);
-        }
-        return success;
-    }
 
     // ==================== SENTRY ISP / CAMERA POWER VOTE (409) ====================
 
@@ -1450,18 +1355,15 @@ public class AccSentryDaemon {
     // trims. setSpecialConfig is best-effort, so an unsupported key on a given
     // trim is a logged no-op; this is safe additive coverage for legacy too.
     // 0x4090103E = 1083183166, 0x4090103C = 1083183164.
-    private static final int SENTRY_ISP_NEED_409_SET   = 0x4090103E;
-    private static final int SENTRY_ISP_WORK_STATE_SET = 0x4090103C;
+    private static final int SENTRY_ISP_NEED_409_SET   = SpecialConfigRejections.SENTRY_ISP_NEED_409_SET;
+    private static final int SENTRY_ISP_WORK_STATE_SET = SpecialConfigRejections.SENTRY_ISP_WORK_STATE_SET;
 
-    private static boolean applySentryIspPowerVote(boolean enable) {
-        int v = enable ? 1 : 0;
-        log("[sentry-isp] 409 camera/ISP power vote " + (enable ? "ON" : "OFF")
-            + ": SpecialDevice[0x4090103E]=" + v + " [0x4090103C]=" + v);
-        boolean success = setSpecialConfig(SENTRY_ISP_NEED_409_SET, v);
-        success &= setSpecialConfig(SENTRY_ISP_WORK_STATE_SET, v);
-        return success;
-    }
-    
+    // Best-effort keys a HAL rejection marks unsupported for the rest of the daemon
+    // process (#1786): D50F rejects both ISP keys every few minutes, and two HAL
+    // deaths followed such a rejected write by ~20 s. Functional keys are retried.
+    private static final SpecialConfigRejections SPECIAL_CONFIG_REJECTIONS =
+            new SpecialConfigRejections();
+
     /**
      * Get current MCU status.
      * @return MCU status code, or -1 if unavailable
@@ -1587,20 +1489,6 @@ public class AccSentryDaemon {
                             + "typed OEM telemetry/power calls may be unavailable");
                 }
 
-                // Debug: Dump sleep reason constants to identify correct values for this firmware
-                //logAllSleepReasonFields();
-
-                // Dump all power-related methods for discovery
-                //dumpPowerManagerMethods();
-                //dumpBydPowerDeviceMethods();
-                //dumpBydSettingDeviceMethods();
-
-                // Dump all BYD device methods for discovery
-                //dumpAllBydDeviceMethods();
-                
-                // Test instrument device (charging power)
-                //testInstrumentDevice();
-
                 // Acquire WakeLock for guaranteed CPU cycles.
                 // GATE (G4a): in "Vehicle ON only" mode, do NOT hold the process-wide
                 // AccSentry:Core wakelock while the car is already OFF at daemon start.
@@ -1611,13 +1499,13 @@ public class AccSentryDaemon {
                 // or any reflection/HAL failure it returns false → we still acquire
                 // (fail-open, current behaviour preserved). The wakelock is re-acquired
                 // on the ACC-ON edge in exitSentryMode() (G4b).
-                if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()
+                if (com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()
                         && com.overdrive.app.monitor.AccMonitor.probeAccState(appContext)) {
-                    log("onOnly + ACC currently OFF: skipping core wakelock so AP can sleep");
+                    log("Parked holds off (" + parkedHoldReason()
+                            + ") + ACC currently OFF: skipping core wakelock so AP can sleep");
                 } else {
                     acquireWakeLock();
                 }
-                //forceSmartSleepReflection();
                 
                 // SIGKILL recovery: if the previous instance darkened the panel
                 // while parked and was then killed, the backlight is still off
@@ -1695,6 +1583,7 @@ public class AccSentryDaemon {
                 // Registration can enter a vendor Binder call that never returns.
                 // Keep startup moving while a bounded supervisor retries it.
                 startBodyworkListenerRegistrationSupervisor(context);
+                registerIgnitionBroadcastReceiver(context);
 
                 // Oem-parity: ALSO register BYDAutoPowerDevice
                 // onPowerCtlStatusChanged listener for event id 0x99000037
@@ -2139,15 +2028,15 @@ public class AccSentryDaemon {
             boolean backgroundAppOps =
                     applyBackgroundAccessCommand(
                             "RUN_IN_BACKGROUND",
-                            "appops set " + pkg
+                            "appops set " + com.overdrive.app.util.ShellUser.flag() + " " + pkg
                                     + " RUN_IN_BACKGROUND allow")
                     & applyBackgroundAccessCommand(
                             "RUN_ANY_IN_BACKGROUND",
-                            "appops set " + pkg
+                            "appops set " + com.overdrive.app.util.ShellUser.flag() + " " + pkg
                                     + " RUN_ANY_IN_BACKGROUND allow")
                     & applyBackgroundAccessCommand(
                             "WAKE_LOCK",
-                            "appops set " + pkg + " WAKE_LOCK allow");
+                            "appops set " + com.overdrive.app.util.ShellUser.flag() + " " + pkg + " WAKE_LOCK allow");
             boolean deviceIdle = applyBackgroundAccessCommand(
                     "device-idle whitelist",
                     "dumpsys deviceidle whitelist +" + pkg);
@@ -2163,16 +2052,16 @@ public class AccSentryDaemon {
             boolean startupManager =
                     applyBackgroundAccessCommand(
                             "AUTO_START",
-                            "cmd appops set " + pkg + " AUTO_START allow"
-                                    + " && cmd appops get " + pkg
+                            "cmd appops set " + com.overdrive.app.util.ShellUser.flag() + " " + pkg + " AUTO_START allow"
+                                    + " && cmd appops get " + com.overdrive.app.util.ShellUser.flag() + " " + pkg
                                     + " AUTO_START 2>/dev/null"
                                     + " | grep -Eq "
                                     + "'(^|[[:space:]:])allow([[:space:]]|$)'")
                     | applyBackgroundAccessCommand(
                             "BOOT_COMPLETED",
-                            "cmd appops set " + pkg
+                            "cmd appops set " + com.overdrive.app.util.ShellUser.flag() + " " + pkg
                                     + " BOOT_COMPLETED allow"
-                                    + " && cmd appops get " + pkg
+                                    + " && cmd appops get " + com.overdrive.app.util.ShellUser.flag() + " " + pkg
                                     + " BOOT_COMPLETED 2>/dev/null"
                                     + " | grep -Eq "
                                     + "'(^|[[:space:]:])allow([[:space:]]|$)'");
@@ -2259,6 +2148,41 @@ public class AccSentryDaemon {
             return true;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * #1831: BYD's own ignition broadcasts, as a check on a power level stuck on OFF. ACC_ON/IGN_ON
+     * admits ACC ON at once, and until ACC_OFF (or the power level reads ON again, or the listener
+     * delivers a change) a stuck OFF reads as ON; see IgnitionBroadcastOverride. ACC_OFF only asks
+     * the power level again; it never forces OFF on its own.
+     */
+    private static void registerIgnitionBroadcastReceiver(Context context) {
+        android.content.BroadcastReceiver receiver =
+                com.overdrive.app.power.IgnitionBroadcastOverride.register(
+                        context, statusHandler, (action, on) -> {
+                            Thread worker = new Thread(
+                                    () -> onIgnitionBroadcast(action, on),
+                                    "IgnitionBroadcast");
+                            worker.setDaemon(true);
+                            worker.start();
+                        });
+        log(receiver != null ? "BYD ignition broadcast receiver registered"
+                : "BYD ignition broadcast receiver could not be registered");
+    }
+
+    private static void onIgnitionBroadcast(String action, boolean on) {
+        String name = action.substring(action.lastIndexOf('.') + 1);
+        log("BYD ignition broadcast " + name + " (sentry=" + latestSentryTransition.sentryMode
+                + ", last power level=" + powerLevelToString(lastPowerLevel) + ")");
+        if (!running) return;
+        if (on) {
+            synchronized (accObservationLock) {
+                long sequence = accCallbackSequence.incrementAndGet();
+                applyObservedPowerLevelLocked(POWER_LEVEL_ON, name + " broadcast", sequence);
+            }
+        } else {
+            applyValidatedPowerEvent(POWER_LEVEL_OFF, name + " broadcast");
         }
     }
 
@@ -2921,11 +2845,17 @@ public class AccSentryDaemon {
                     + powerLevelToString(lastPowerLevel) + ")");
             return;
         }
+        if (level < POWER_LEVEL_ON && deterrentOnHoldSinceMs != 0L) {
+            deterrentOnHoldSinceMs = 0L;
+            log("Power back to " + powerLevelToString(level)
+                    + " after an ON reading during deterrent actuation — that ON was ignored");
+        }
 
         if (level == POWER_LEVEL_OFF && lastPowerLevel != POWER_LEVEL_OFF) {
             log("ACC OFF detected");
             enterSentryMode();
         } else if (level >= POWER_LEVEL_ON && lastPowerLevel < POWER_LEVEL_ON) {
+            if (holdOnEdgeDuringDeterrentActuation(level)) return;
             log("ACC ON detected");
             exitSentryMode();
         } else if (level == POWER_LEVEL_ACC && lastPowerLevel >= POWER_LEVEL_ON) {
@@ -3158,6 +3088,8 @@ public class AccSentryDaemon {
                     lifecycleGeneration, attemptGeneration)) {
                 return;
             }
+            // The listener is live, so the power level is too (#1831).
+            com.overdrive.app.power.IgnitionBroadcastOverride.onListenerPowerEvent();
             applyValidatedPowerEvent(level, "bodywork listener");
         }
 
@@ -3185,7 +3117,7 @@ public class AccSentryDaemon {
             // GATE (onOnly): this HAL-delivered low-battery callback is event-driven and
             // independent of the SentrySetup worker that G1 gates — AccListener is
             // registered unconditionally at daemon init and inSentryMode stays true for
-            // the whole park, so without this guard forceMcuWakeUp() would fire in onOnly
+            // the whole park, so without this guard an emergency wake could fire in onOnly
             // and (with the default Keep-USB toggle ON) force the AP awake via
             // performSystemWakeUp(), defeating "let the head unit sleep". In onOnly the
             // daemon deliberately runs no post-OFF voltage management (G1 skipped
@@ -3380,7 +3312,6 @@ public class AccSentryDaemon {
                             generation, episodeId)) {
                         return true;
                     }
-                    lastMcuWakeTime = System.currentTimeMillis();
                     boolean success = true;
                     if (isKeepUsbPowerOnAccOff()
                             && !isLowBatterySystemWakeCommitted(
@@ -3595,6 +3526,7 @@ public class AccSentryDaemon {
             // Retries re-enter above; the generation keeps this to one notice per event.
             if (lowBatteryNoticeGeneration != generation) {
                 lowBatteryNoticeGeneration = generation;
+                try { com.overdrive.app.server.timeline.TimelineJournal.note("power", "stopped", "lv_low", null); } catch (Throwable ignored) { }
                 com.overdrive.app.power.PowerNotice.send(
                         com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP, null);
             }
@@ -3625,17 +3557,6 @@ public class AccSentryDaemon {
         }
     }
 
-    // ==================== VOLTAGE HYSTERESIS STATE (REPLACED) ====================
-    //
-    // Replaced by BatteryVoltageMonitorV2 (12.0/12.5 V thresholds, 15 min
-    // sleep-defer). The local copy is kept commented as a reference only.
-    //
-    // private static volatile boolean isVoltageChargingCycle = false;
-    // private static final double LOW_VOLTAGE_THRESHOLD = 12.1;      // Wake Trigger (Volts)
-    // private static final double HEALTHY_VOLTAGE_THRESHOLD = 12.8;  // Sleep Trigger (Volts)
-
-    // VehicleDataMonitor listener for voltage-based MCU control
-    private static VehicleDataListener vehicleDataListener = null;
     private static final Object monitorIoLock = new Object();
     private static final Object batteryVoltageScheduleLock = new Object();
     private static final java.util.concurrent.ScheduledExecutorService
@@ -4302,7 +4223,7 @@ public class AccSentryDaemon {
      */
     private static void enterSentryMode() {
         final boolean vehicleOnOnly =
-                com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode();
+                com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed();
         final long transitionGeneration =
                 beginSentryTransition(true, vehicleOnOnly);
         if (transitionGeneration < 0L) {
@@ -4315,6 +4236,12 @@ public class AccSentryDaemon {
         if (vehicleOnOnly
                 && com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) {
             log("Low-battery cutoff latched — this park runs as Vehicle ON only until ACC ON");
+        }
+        if (vehicleOnOnly && !com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()
+                && com.overdrive.app.config.UnifiedConfigManager.isDi5SentryWithoutKeepAlive()) {
+            log("DiLink 5 without parked keep-alive — sentry does not hold the head unit this park"
+                    + " (the car would power-cut it out of STR); turn on DiLink 5 parked keep-alive"
+                    + " for parked sentry");
         }
         SentryTransitionState transition = latestSentryTransition;
         requestTransitionReconciliation(transition);
@@ -4331,7 +4258,8 @@ public class AccSentryDaemon {
         // for symmetry with the onAndOff path. onAndOff never enters this branch.
         if (vehicleOnOnly) {
             releaseWakeLock();
-            log("onOnly mode: released core wakelock on ACC-OFF (inline) — letting head unit sleep");
+            log("Parked holds off (" + parkedHoldReason()
+                    + "): released core wakelock on ACC-OFF (inline) — letting head unit sleep");
             return;
         }
 
@@ -4348,6 +4276,13 @@ public class AccSentryDaemon {
      * (inSentryMode/surveillanceEnabled) and the dispatch decision happen
      * inline; everything heavy runs on SentryTeardown.
      */
+    /** Why sentry's parked holds are off, for the log. */
+    private static String parkedHoldReason() {
+        if (com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) return "low-battery cutoff";
+        if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) return "Vehicle ON only";
+        return "DiLink 5 without parked keep-alive";
+    }
+
     private static void exitSentryMode() {
         final long transitionGeneration = beginSentryTransition(false, false);
 
@@ -4523,339 +4458,6 @@ public class AccSentryDaemon {
                 && reconciler.awaitApplied(
                         generation, state, remaining);
     }
-
-    // ==================== DEBUG TOOLS ====================
-
-    /**
-     * DEBUG TOOL: Dumps the values of all known Sleep Reason constants.
-     * Use this to verify which magic number (9, 13, etc.) your specific car firmware uses.
-     */
-    private static void logAllSleepReasonFields() {
-        log("=== DUMPING SLEEP REASON CONSTANTS ===");
-
-        String[] possibleFieldNames = {
-            "GO_TO_SLEEP_REASON_ACCOFF",       // Primary BYD constant
-            "GO_TO_SLEEP_REASON_ACC_OFF",      // Alternative naming
-            "GO_TO_SLEEP_REASON_POWER_OFF",    // Generic power off
-            "GO_TO_SLEEP_REASON_DEVICE_ADMIN", // Android 10+ constant (value 13)
-            "GO_TO_SLEEP_REASON_TIMEOUT",      // Standard Android (usually 2)
-            "GO_TO_SLEEP_REASON_POWER_BUTTON"  // Standard Android (usually 4)
-        };
-
-        for (String fieldName : possibleFieldNames) {
-            try {
-                java.lang.reflect.Field field = PowerManager.class.getDeclaredField(fieldName);
-                field.setAccessible(true);
-                int value = field.getInt(null); // Static field, so object is null
-                log("  [FOUND] " + fieldName + " = " + value);
-            } catch (NoSuchFieldException e) {
-                log("  [MISSING] " + fieldName + " (Not present on this firmware)");
-            } catch (Exception e) {
-                log("  [ERROR] " + fieldName + ": " + e.getMessage());
-            }
-        }
-
-        // Also dump the standard SDK version for context
-        log("  [INFO] Android SDK Version: " + android.os.Build.VERSION.SDK_INT);
-        log("=== END DUMP ===");
-    }
-
-    // ==================== SENTRY HELPERS ====================
-
-    /*// ==================== POWER METHOD DISCOVERY ====================
-
-    *//**
-     * Dump ALL PowerManager methods (no filtering).
-     *//*
-    private static void dumpPowerManagerMethods() {
-        log("=== DUMPING ALL POWERMANAGER METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            PowerManager pm = (PowerManager) permissiveContext.getSystemService(Context.POWER_SERVICE);
-
-            for (Method m : pm.getClass().getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  PM: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-            // Also try to get current screen power status if method exists
-            try {
-                Method getStatus = PowerManager.class.getMethod("getPowerScreenStatus");
-                int status = (int) getStatus.invoke(pm);
-                log("  >> Current getPowerScreenStatus(): " + status);
-            } catch (NoSuchMethodException e) {
-                log("  >> getPowerScreenStatus() not found");
-            }
-
-        } catch (Exception e) {
-            log("PowerManager dump error: " + e.getMessage());
-        }
-        log("=== END POWERMANAGER METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoPowerDevice methods (no filtering).
-     *//*
-    private static void dumpBydPowerDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOPOWERDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            BYDAutoPowerDevice powerDevice = BYDAutoPowerDevice.getInstance(permissiveContext);
-
-            if (powerDevice == null) {
-                log("  BYDAutoPowerDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : powerDevice.getClass().getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  BYD: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoPowerDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOPOWERDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoSettingDevice methods (no filtering).
-     *//*
-    private static void dumpBydSettingDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOSETTINGDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.setting.BYDAutoSettingDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object settingDevice = getInstance.invoke(null, permissiveContext);
-
-            if (settingDevice == null) {
-                log("  BYDAutoSettingDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  SETTING: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoSettingDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOSETTINGDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoLocationDevice methods.
-     *//*
-    private static void dumpBydLocationDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOLOCATIONDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.location.BYDAutoLocationDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object device = getInstance.invoke(null, permissiveContext);
-
-            if (device == null) {
-                log("  BYDAutoLocationDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  LOCATION: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoLocationDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOLOCATIONDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoADASDevice methods.
-     *//*
-    private static void dumpBydAdasDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOADASDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.adas.BYDAutoADASDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object device = getInstance.invoke(null, permissiveContext);
-
-            if (device == null) {
-                log("  BYDAutoADASDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  ADAS: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoADASDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOADASDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoBodyworkDevice methods.
-     *//*
-    private static void dumpBydBodyworkDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOBODYWORKDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object device = getInstance.invoke(null, permissiveContext);
-
-            if (device == null) {
-                log("  BYDAutoBodyworkDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  BODYWORK: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoBodyworkDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOBODYWORKDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoChargingDevice methods.
-     *//*
-    private static void dumpBydChargingDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOCHARGINGDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.charging.BYDAutoChargingDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object device = getInstance.invoke(null, permissiveContext);
-
-            if (device == null) {
-                log("  BYDAutoChargingDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  CHARGING: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoChargingDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOCHARGINGDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoStatisticDevice methods.
-     *//*
-    private static void dumpBydStatisticDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOSTATISTICDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.statistic.BYDAutoStatisticDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object device = getInstance.invoke(null, permissiveContext);
-
-            if (device == null) {
-                log("  BYDAutoStatisticDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  STATISTIC: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoStatisticDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOSTATISTICDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump ALL BYDAutoTyreDevice methods.
-     *//*
-    private static void dumpBydTyreDeviceMethods() {
-        log("=== DUMPING ALL BYDAUTOTYREDEVICE METHODS ===");
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            Class<?> clazz = Class.forName("android.hardware.bydauto.tyre.BYDAutoTyreDevice");
-            Method getInstance = clazz.getMethod("getInstance", Context.class);
-            Object device = getInstance.invoke(null, permissiveContext);
-
-            if (device == null) {
-                log("  BYDAutoTyreDevice.getInstance() returned null");
-                return;
-            }
-
-            for (Method m : clazz.getMethods()) {
-                StringBuilder params = new StringBuilder();
-                for (Class<?> p : m.getParameterTypes()) {
-                    if (params.length() > 0) params.append(", ");
-                    params.append(p.getSimpleName());
-                }
-                log("  TYRE: " + m.getName() + "(" + params + ") -> " + m.getReturnType().getSimpleName());
-            }
-
-        } catch (Exception e) {
-            log("BYDAutoTyreDevice dump error: " + e.getMessage());
-        }
-        log("=== END BYDAUTOTYREDEVICE METHODS ===");
-    }
-
-    *//**
-     * Dump all BYD device methods at startup for discovery.
-     *//*
-    private static void dumpAllBydDeviceMethods() {
-        log("=== STARTING BYD DEVICE METHOD DUMP ===");
-        dumpBydLocationDeviceMethods();
-        dumpBydAdasDeviceMethods();
-        dumpBydBodyworkDeviceMethods();
-        dumpBydChargingDeviceMethods();
-        dumpBydStatisticDeviceMethods();
-        dumpBydTyreDeviceMethods();
-        log("=== COMPLETED BYD DEVICE METHOD DUMP ===");
-    }*/
 
     // ==================== POWER CONTROL (Reflection) ====================
 
@@ -5254,6 +4856,56 @@ public class AccSentryDaemon {
         }
     }
 
+    private static final String DRIVER_BRIGHTNESS_FILE = "overdrive_driver_brightness";
+
+    /** Saves the slider once before the panel is darkened; a saved level is never replaced by 0. */
+    private static void saveDriverBrightness(ShellOwnership ownership) {
+        java.io.File file = com.overdrive.app.util.ScratchRoot.file(DRIVER_BRIGHTNESS_FILE);
+        if (file.exists()) return;
+        ShellResult current = execShellResult("settings " + com.overdrive.app.util.ShellUser.flag() + " get system screen_brightness",
+                DEFAULT_SHELL_TIMEOUT_MS, ownership);
+        int value = parseBrightness(current.success ? current.output : null);
+        if (value <= 0) return;
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+            out.write(String.valueOf(value).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            log("Could not save driver brightness: " + e.getMessage());
+        }
+    }
+
+    /** The saved slider level, 128 only if the panel was left at 0, else no write. */
+    private static Integer brightnessForWake(ShellOwnership ownership) {
+        java.io.File file = com.overdrive.app.util.ScratchRoot.file(DRIVER_BRIGHTNESS_FILE);
+        if (file.exists()) {
+            int saved = -1;
+            try {
+                saved = parseBrightness(new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception ignored) { }
+            // Kept until written back, so a failed restore can retry on the next wake.
+            if (saved > 0) return saved;
+            clearSavedDriverBrightness();
+        }
+        ShellResult current = execShellResult("settings " + com.overdrive.app.util.ShellUser.flag() + " get system screen_brightness",
+                DEFAULT_SHELL_TIMEOUT_MS, ownership);
+        return current.success && parseBrightness(current.output) == 0 ? 128 : null;
+    }
+
+    private static void clearSavedDriverBrightness() {
+        java.io.File file = com.overdrive.app.util.ScratchRoot.file(DRIVER_BRIGHTNESS_FILE);
+        if (file.exists() && !file.delete()) log("Could not clear saved driver brightness");
+    }
+
+    static int parseBrightness(String text) {
+        if (text == null) return -1;
+        try {
+            int value = Integer.parseInt(text.trim());
+            return value >= 0 && value <= 255 ? value : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     private static boolean setBacklightState(boolean on) {
         return setBacklightState(on, null, false);
     }
@@ -5399,12 +5051,18 @@ public class AccSentryDaemon {
         }
 
         // Legacy fallback: Settings brightness
-        int brightness = on ? 128 : 0;
-        ShellResult brightnessResult = execShellResult(
-                "settings put system screen_brightness " + brightness,
-                DEFAULT_SHELL_TIMEOUT_MS, ownership);
-        if (!brightnessResult.success) {
-            return false;
+        // The value is the driver's slider: save it before the first 0 and put that back on
+        // wake instead of a fixed level (BYD100F applies the stored value when the panel wakes).
+        Integer brightness = on ? brightnessForWake(ownership) : 0;
+        if (!on) saveDriverBrightness(ownership);
+        if (brightness != null) {
+            ShellResult brightnessResult = execShellResult(
+                    "settings " + com.overdrive.app.util.ShellUser.flag() + " put system screen_brightness " + brightness,
+                    DEFAULT_SHELL_TIMEOUT_MS, ownership);
+            if (!brightnessResult.success) {
+                return false;
+            }
+            if (on) clearSavedDriverBrightness();
         }
         if (on) {
             ShellResult keyResult = execShellResult(
@@ -5431,84 +5089,6 @@ public class AccSentryDaemon {
                     + keyResult.describeFailure());
         }
         return keyResult.success;
-    }
-
-    /**
-     * Enforces strict power management state.
-     * Transitions the display to the OFF state while strictly prohibiting
-     * the operating system from entering deep sleep (Doze) modes.
-     * This maintains network and CPU availability while minimizing power draw.
-     */
-    private static void enforceSmartSleep() {
-        if (appContext == null) return;
-
-        // Yield to an active screen deterrent — the deterrent in
-        // byd_cam_daemon's process is currently driving the panel ON and
-        // would be clobbered by goToSleep / setBacklightState(false).
-        if (isScreenDeterrentActive()) {
-            return;
-        }
-
-        // DiLink 4/5: use the verified two-tier backlight path rather than
-        // goToSleep. goToSleep is a full AP sleep request, which the reference
-        // app reserves for its own shutdown path — for "dark panel, CPU alive"
-        // it uses TurnBacklightOff(+WithLock) and verifies with
-        // getPowerScreenStatus(). The setBacklightState(false) fallback below is
-        // tier-1-only and can be silently ignored on this firmware.
-        //
-        // This method currently has NO callers. The gate is here because it
-        // reads as the obvious helper to reach for ("enforce stealth power
-        // state"), so the next person to wire it up gets the verified path
-        // instead of an unverified one. Legacy pano_h/pano_l units are
-        // unaffected and keep the original goToSleep behaviour.
-        boolean dilink4 = isDilink4CameraMode();
-        if (!dilink4 && isDilink5CameraMode()) {
-            try {
-                boolean darkened =
-                        com.overdrive.app.power.StealthPanel
-                                .turnOff(appContext);
-                if (darkened) {
-                    log("enforceSmartSleep: used verified backlight-off path");
-                } else {
-                    log("enforceSmartSleep: panel-off verification failed; retrying");
-                    requestPanelForLatestTransition();
-                }
-            } catch (Throwable t) {
-                log("enforceSmartSleep backlight-off failed: " + t.getMessage());
-                requestPanelForLatestTransition();
-            }
-            return;
-        }
-        if (dilink4) {
-            try {
-                com.overdrive.app.power.StealthPanel.turnOff(appContext);
-                log("enforceSmartSleep: used verified backlight-off path");
-            } catch (Throwable t) {
-                log("enforceSmartSleep backlight-off failed: " + t.getMessage());
-            }
-            return;
-        }
-
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            PowerManager pm = (PowerManager) permissiveContext.getSystemService(Context.POWER_SERVICE);
-
-            // Method signature: goToSleep(long time, int reason, int flags)
-            Method method = PowerManager.class.getMethod("goToSleep", Long.TYPE, Integer.TYPE, Integer.TYPE);
-
-            // Dynamically retrieve the system-specific reason code (Compatibility Mode)
-            // This ensures the command is accepted by the Body Control Module
-            int reasonID = getSystemSleepReasonCode();
-
-            // Execute with Flag 1 (GO_TO_SLEEP_FLAG_NO_DOZE)
-            // Flag 1 is the critical component: Screen OFF, but CPU/Radio remain ACTIVE.
-            method.invoke(pm, android.os.SystemClock.uptimeMillis(), reasonID, 1);
-
-        } catch (Exception e) {
-            log("Smart sleep state enforcement failed: " + e.getMessage());
-            // Graceful fallback to basic backlight control if reflection fails
-            setBacklightState(false);
-        }
     }
 
     // ==================== SYSTEM PERSISTENCE SERVICE ====================
@@ -5542,6 +5122,13 @@ public class AccSentryDaemon {
                 if (isVerifiedDilink5RailCapability()) {
                     log("DI5 vehicle-rail keep-alive enabled "
                             + "(verified rail capability: " + railSignature + ")");
+                } else if (com.overdrive.app.config.UnifiedConfigManager
+                        .isDi5ParkedKeepAliveEnabled()) {
+                    // #1588: the parked keep-alive levers (parked link, QNX network, MCU
+                    // hold) are what keep the car up here; only the vehicle-rail write is off.
+                    log("DI5 parked keep-alive holds the car (see Di5 keep-alive lines); "
+                            + "no vehicle-rail write on this firmware (observed "
+                            + railSignature + ")");
                 } else {
                     log("DI5 keep-alive is limited to Android CPU/network holds "
                             + "and periodic AP wake; rail control fails closed "
@@ -5606,7 +5193,7 @@ public class AccSentryDaemon {
             // OPT-IN (default OFF): holding the bearer up costs battery and data on
             // firmware that doesn't need it, so the probe only runs when the user
             // enabled it. Then snapshot the switch ONCE at session start: only when
-            // the user had data ON do we re-assert it each tick, mirroring
+            // the user had data ON do we keep it on while parked, mirroring
             // ensureWifiEnabled. A user who deliberately keeps data off (no plan /
             // roaming cost) is never force-enabled — unlike WiFi, turning data on can
             // cost money, so this keep-alive preserves state rather than imposing it.
@@ -5615,11 +5202,24 @@ public class AccSentryDaemon {
                             .isMobileDataKeepAliveEnabled();
             final boolean cellularKeepAliveArmed = cellularKeepAliveEnabled
                     && isMobileDataOnAtSentryEntry(transitionGeneration);
+            String cellularGate = "";
+            MobileDataKeepAliveGate dataAtStart =
+                    cellularKeepAliveArmed ? readKeepAliveDataState(transitionGeneration) : null;
+            if (dataAtStart != null) {
+                keepAliveDataOffLogged = !dataAtStart.isAllOn();
+                cellularGate = "; gate: " + dataAtStart + (dataAtStart.isAllOn()
+                        ? ", blind every 30 ticks" : ", runs every tick until both read 1");
+            }
             log("Cellular keep-alive " + (!cellularKeepAliveEnabled
                     ? "disabled (setting off — default)"
                     : cellularKeepAliveArmed
                     ? "armed (mobile data was ON at sentry entry)"
-                    : "not armed (mobile data OFF/unknown at sentry entry)"));
+                    : "not armed (mobile data OFF/unknown at sentry entry)") + cellularGate);
+            int wifiAtStart = readKeepAliveWifiState();
+            keepAliveWifiOffLogged = !WifiKeepAliveGate.isOnOrEnabling(wifiAtStart);
+            log("Wi-Fi keep-alive gate: state " + WifiKeepAliveGate.stateName(wifiAtStart)
+                    + (wifiAtStart == WifiKeepAliveGate.STATE_UNREADABLE
+                    ? ", fail-open" : ", blind every 30 ticks"));
             long tick = 0;
 
             while (running && isKeepAliveCommitCurrent(transitionGeneration)) {
@@ -5640,10 +5240,10 @@ public class AccSentryDaemon {
                     di5KeepAliveTick(transitionGeneration);
                     // 1. Maintain Network Interface Stability
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
-                    ensureWifiEnabled(transitionGeneration);
+                    ensureWifiEnabled(transitionGeneration, tick);
                     if (cellularKeepAliveArmed) {
                         if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
-                        ensureMobileDataEnabled(transitionGeneration);
+                        ensureMobileDataEnabled(transitionGeneration, tick);
                     }
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     reconcileParkedBluetoothKeepAlive();
@@ -6111,88 +5711,11 @@ public class AccSentryDaemon {
                 < DILINK5_ADB_RECOVERY_RETRY_MS) {
             return;
         }
-        com.overdrive.app.power.AdbRecoveryLease.Parsed lease =
-                readAdbRecoveryLease(transitionGeneration, now);
-        if (lease.isFresh(com.overdrive.app.power.AdbRecoveryLease.Owner.APP)) {
-            logAdbRecoveryLeaseDeferralOnce(lease);
-            return;   // throttle stamp deliberately NOT advanced (re-check next tick)
-        }
         lastAdbRecoveryAttemptElapsedMs = now;
-        publishAdbRecoveryLease(transitionGeneration, now);
-        log("DI5 ADB port 5555 is closed; applying scoped recovery settings");
-        ShellResult result = execShellResult(
-                "settings put global adb_enabled 1"
-                        + " && settings put global adb_wifi_enabled 1"
-                        + " && settings put global adb_allowed_connection_time 0",
-                DEFAULT_SHELL_TIMEOUT_MS,
-                () -> isKeepAliveCommitCurrent(transitionGeneration));
-        if (!result.success) {
-            log("DI5 ADB recovery failed: " + result.describeFailure());
-            return;
-        }
-
-        Thread.sleep(1000L);
-        if (!isKeepAliveCommitCurrent(transitionGeneration)) {
-            return;
-        }
-        if (isLoopbackPortOpen(ADB_TCP_PORT)) {
-            lastAdbRecoveryAttemptElapsedMs =
-                    -DILINK5_ADB_RECOVERY_RETRY_MS;
-            log("DI5 ADB port 5555 recovered");
-        } else {
-            log("DI5 ADB recovery settings applied, but port 5555 remains closed");
-        }
-    }
-
-    private static String lastAdbRecoveryLeaseDeferral = null;
-
-    /**
-     * Read the cross-process recovery lease via {@code settings get}. A read
-     * failure is treated as no lease, so the daemon's own recovery is never
-     * blocked by this mechanism.
-     */
-    private static com.overdrive.app.power.AdbRecoveryLease.Parsed readAdbRecoveryLease(
-            long transitionGeneration, long nowElapsedMs) {
-        ShellResult result = execShellResult(
-                "settings get global "
-                        + com.overdrive.app.power.AdbRecoveryLease.SETTING_KEY,
-                DEFAULT_SHELL_TIMEOUT_MS,
-                () -> isKeepAliveCommitCurrent(transitionGeneration));
-        String raw = result.success ? result.output.trim() : null;
-        return com.overdrive.app.power.AdbRecoveryLease.parse(
-                raw,
-                nowElapsedMs,
-                com.overdrive.app.power.AdbRecoveryLease.currentBootId());
-    }
-
-    /** Publish a daemon-owned lease (best effort; a failure is logged and recovery proceeds). */
-    private static void publishAdbRecoveryLease(
-            long transitionGeneration, long nowElapsedMs) {
-        String value = com.overdrive.app.power.AdbRecoveryLease.format(
-                com.overdrive.app.power.AdbRecoveryLease.Owner.DAEMON,
-                com.overdrive.app.power.AdbRecoveryLease.currentBootId(),
-                nowElapsedMs);
-        ShellResult result = execShellResult(
-                "settings put global "
-                        + com.overdrive.app.power.AdbRecoveryLease.SETTING_KEY
-                        + " '" + value + "'",
-                DEFAULT_SHELL_TIMEOUT_MS,
-                () -> isKeepAliveCommitCurrent(transitionGeneration));
-        if (!result.success) {
-            log("DI5 ADB recovery lease publish failed: "
-                    + result.describeFailure());
-        }
-    }
-
-    /** Log a deferral to a fresh app lease at most once per distinct lease. */
-    private static void logAdbRecoveryLeaseDeferralOnce(
-            com.overdrive.app.power.AdbRecoveryLease.Parsed lease) {
-        String marker = lease.owner + ":" + lease.stampMs;
-        if (!marker.equals(lastAdbRecoveryLeaseDeferral)) {
-            lastAdbRecoveryLeaseDeferral = marker;
-            log("DI5 ADB recovery deferring to a fresh app lease (age "
-                    + lease.ageMs + " ms)");
-        }
+        // Observation only. The app-process recovery coordinator owns opt-in, validated-network,
+        // key-trust, cooldown, generation, cancellation, readback and rollback for every automatic
+        // ADB mutation. This shell daemon must never maintain a competing settings writer.
+        log("DI5 ADB port 5555 is closed; waiting for coordinated app-process recovery");
     }
 
     private static boolean isLoopbackPortOpen(int port) {
@@ -6363,6 +5886,75 @@ public class AccSentryDaemon {
         return deadlineMs > now && deadlineMs <= now + DETERRENT_GATE_MAX_HORIZON_MS;
     }
 
+    // Our own deterrent frame can bounce the parked power reading: an ON first seen inside its
+    // actuation window must still read ON this long later. Written under accObservationLock.
+    private static final long DETERRENT_ON_CONFIRM_MS = 5_000L;
+    private static final long DETERRENT_ON_HOLD_STALE_MS = 15_000L;
+    private static final long DETERRENT_ACTUATION_MAX_HORIZON_MS = 60_000L;
+    private static volatile long deterrentOnHoldSinceMs = 0L;
+
+    private static boolean holdOnEdgeDuringDeterrentActuation(int level) {
+        try {
+            long now = android.os.SystemClock.elapsedRealtime();
+            long held = now - deterrentOnHoldSinceMs;
+            if (deterrentOnHoldSinceMs != 0L && held >= 0L && held < DETERRENT_ON_HOLD_STALE_MS) {
+                if (held < DETERRENT_ON_CONFIRM_MS - 500L) return true;
+                deterrentOnHoldSinceMs = 0L;
+                log("ACC ON still present " + held + " ms after deterrent actuation — accepting it");
+                return false;
+            }
+            deterrentOnHoldSinceMs = 0L;
+            if (isDilink5CameraMode() || !isDeterrentActuationWindowLive()) return false;
+            deterrentOnHoldSinceMs = now;
+            log("ACC ON during deterrent actuation — confirming in " + DETERRENT_ON_CONFIRM_MS + " ms");
+            // A genuine start must not have the panel darkened under the driver while it is confirmed.
+            try {
+                com.overdrive.app.power.StealthPanel.noteAccOnObserved();
+            } catch (Throwable ignored) {}
+            scheduleDeterrentOnConfirmation(level, now);
+            return true;
+        } catch (Throwable t) {
+            deterrentOnHoldSinceMs = 0L;
+            return false;
+        }
+    }
+
+    private static boolean isDeterrentActuationWindowLive() {
+        try {
+            String key = com.overdrive.app.byd.cloud.BydCloudDeterrent.ACTUATION_UNTIL_KEY;
+            org.json.JSONObject s = com.overdrive.app.config.UnifiedConfigManager.loadConfig()
+                    .optJSONObject("surveillance");
+            return s != null && isActuationDeadlineLive(s.optLong(key, 0L));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isActuationDeadlineLive(long deadlineMs) {
+        long now = System.currentTimeMillis();
+        return deadlineMs > now && deadlineMs <= now + DETERRENT_ACTUATION_MAX_HORIZON_MS;
+    }
+
+    private static void scheduleDeterrentOnConfirmation(int level, long holdSinceMs) {
+        Thread confirm = new Thread(() -> {
+            try {
+                // Second attempt: a heartbeat can replace the first request in the single query slot.
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    Thread.sleep(DETERRENT_ON_CONFIRM_MS);
+                    if (deterrentOnHoldSinceMs != holdSinceMs) return;
+                    requestPowerLevelSnapshot(nextAccObservationSequence(), level,
+                            "deterrent ON confirmation", false);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable t) {
+                log("Deterrent ON confirmation could not run: " + t.getMessage());
+            }
+        }, "AccDeterrentConfirm");
+        confirm.setDaemon(true);
+        confirm.start();
+    }
+
     /**
      * True when the user has selected DiLink 4 mode for the camera. On
      * byd_apa firmware the AVMCamera HAL tears down the preview surface
@@ -6526,45 +6118,8 @@ public class AccSentryDaemon {
                         .ParkedLinkContract
                         .RESULT_STALE_GENERATION;
             }
-            int rc = sendParkedLinkBroadcast(
+            return sendParkedLinkBroadcast(
                     generation, start ? "start" : "stop");
-            if (rc == com.overdrive.app.power.ParkedLinkContract.RESULT_BROADCAST_UNKNOWN
-                    || rc == com.overdrive.app.power.ParkedLinkContract.RESULT_BIND_FAILED
-                    || rc == com.overdrive.app.power.ParkedLinkContract.RESULT_SERVICE_UNAVAILABLE) {
-                int qnxRc = tryQnxVehicleNetworkHold(generation, start);
-                if (qnxRc != Integer.MIN_VALUE) {
-                    return qnxRc;
-                }
-            }
-            return rc;
-        }
-
-        private int tryQnxVehicleNetworkHold(long generation, boolean start) {
-            try {
-                if (start && !isSentryTransitionCurrent(generation, true)) {
-                    return com.overdrive.app.power.ParkedLinkContract.RESULT_STALE_GENERATION;
-                }
-                com.overdrive.app.byd.dilink5.QnxMessageBus bus =
-                        com.overdrive.app.byd.dilink5.QnxMessageBus.get();
-                if (!bus.isAvailable()) {
-                    return Integer.MIN_VALUE;
-                }
-                int qnxResult = bus.setVehicleNetworkHold(start);
-                if (qnxResult == com.overdrive.app.byd.dilink5.QnxMessageBus.RESULT_OK) {
-                    log("Di5 keep-alive: parked link " + (start ? "START" : "STOP")
-                            + " confirmed via QnxMessageBus fallback for generation " + generation);
-                    return com.overdrive.app.power.ParkedLinkContract.RESULT_CONFIRMED;
-                }
-                if (qnxResult == com.overdrive.app.byd.dilink5.QnxMessageBus.RESULT_NO_ANSWER) {
-                    return com.overdrive.app.power.ParkedLinkContract.RESULT_DISPATCHED_UNCONFIRMED;
-                }
-                if (qnxResult == com.overdrive.app.byd.dilink5.QnxMessageBus.RESULT_FAIL) {
-                    return com.overdrive.app.power.ParkedLinkContract.RESULT_REJECTED;
-                }
-            } catch (Throwable t) {
-                log("Di5 keep-alive: QnxMessageBus fallback failed: " + t.getMessage());
-            }
-            return Integer.MIN_VALUE;
         }
 
         @Override
@@ -6573,9 +6128,6 @@ public class AccSentryDaemon {
                     generation, "detach");
         }
 
-        private long lastParkedLinkBroadcastTimeoutMs = 0L;
-        private static final long PARKED_LINK_TIMEOUT_BACKOFF_MS = 30_000L;
-
         /**
          * The receiver is exported only behind android.permission.DUMP, which is
          * held by this shell-UID daemon but not ordinary apps. Ordered broadcast
@@ -6583,16 +6135,6 @@ public class AccSentryDaemon {
          */
         private int sendParkedLinkBroadcast(
                 long generation, String command) {
-            long now = System.currentTimeMillis();
-            if (now - lastParkedLinkBroadcastTimeoutMs < PARKED_LINK_TIMEOUT_BACKOFF_MS) {
-                return com.overdrive.app.power.ParkedLinkContract.RESULT_BROADCAST_UNKNOWN;
-            }
-            if (new java.io.File(com.overdrive.app.updater.UpdateLifecycle.UPDATE_IN_PROGRESS_FILE).exists()
-                    || new java.io.File(com.overdrive.app.util.ScratchRoot.path("acc_sentry_daemon.disabled")).exists()) {
-                log("Di5 keep-alive: skipping parked link " + command
-                        + " broadcast (update in progress or daemon disabled)");
-                return com.overdrive.app.power.ParkedLinkContract.RESULT_BROADCAST_UNKNOWN;
-            }
             String shellCommand =
                     "am broadcast -W --receiver-foreground"
                             // BYD's power service force-stops the app at ACC-off, and a
@@ -6609,15 +6151,10 @@ public class AccSentryDaemon {
                     + "\n"
                     + (result.error == null ? "" : result.error);
             int parsed = parseOrderedBroadcastResult(output);
-            if (parsed != Integer.MIN_VALUE) {
-                lastParkedLinkBroadcastTimeoutMs = 0L;
-                return parsed;
-            }
-            lastParkedLinkBroadcastTimeoutMs = System.currentTimeMillis();
+            if (parsed != Integer.MIN_VALUE) return parsed;
             log("Di5 keep-alive: parked link " + command
                     + " receiver returned no result (exit="
-                    + result.exitCode + ", output=" + output.trim() + ") — backing off for "
-                    + (PARKED_LINK_TIMEOUT_BACKOFF_MS / 1000) + "s");
+                    + result.exitCode + ", output=" + output.trim() + ")");
             return com.overdrive.app.power.ParkedLinkContract.RESULT_BROADCAST_UNKNOWN;
         }
 
@@ -7071,11 +6608,27 @@ public class AccSentryDaemon {
         return !target.isAlive();
     }
 
+    // One "not on" log line, re-armed only when Wi-Fi reads enabled on a blind tick.
+    private static boolean keepAliveWifiOffLogged;
+
+    /** One in-process binder read (ContextImpl caches the manager); UNREADABLE on any doubt. */
+    private static int readKeepAliveWifiState() {
+        try {
+            Context context = appContext;
+            android.net.wifi.WifiManager wm = context == null ? null
+                    : (android.net.wifi.WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+            return wm != null ? wm.getWifiState() : WifiKeepAliveGate.STATE_UNREADABLE;
+        } catch (Throwable t) {
+            // e.g. a dead system_server binder: stays fail-open until the daemon restarts.
+            return WifiKeepAliveGate.STATE_UNREADABLE;
+        }
+    }
+
     /**
      * Checks if Wi-Fi is enabled and forces it ON if not.
      * Equivalent to: Runtime.getRuntime().exec("svc wifi enable");
      */
-    private static void ensureWifiEnabled(long transitionGeneration) {
+    private static void ensureWifiEnabled(long transitionGeneration, long tick) {
         // Respect a user's explicit "WiFi off" automation / key-mapping: when the radio
         // action set the suppression flag, the keep-alive stands down so the deliberate
         // off state isn't clobbered every 10s tick. With no such rule the flag is false
@@ -7093,15 +6646,68 @@ public class AccSentryDaemon {
         if (!isKeepAliveCommitCurrent(transitionGeneration)) {
             return;
         }
-        // We use a lightweight check to avoid spamming the shell log
-        // running it blindly is safer for persistence.
-        ShellResult result = execShellResult(
-                CMD_WIFI_ENABLE(),
+        // svc forks a shell (on Android 10 also a fresh ART VM): run it when Wi-Fi is not
+        // on or unreadable, plus blindly on the first tick and every 30 ticks.
+        int wifiState = readKeepAliveWifiState();
+        if (!WifiKeepAliveGate.isOnOrEnabling(wifiState) && !keepAliveWifiOffLogged) {
+            keepAliveWifiOffLogged = true;
+            log("Wi-Fi keep-alive: state " + WifiKeepAliveGate.stateName(wifiState)
+                    + ", re-enabling");
+        } else if (wifiState == android.net.wifi.WifiManager.WIFI_STATE_ENABLED
+                && tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0) {
+            keepAliveWifiOffLogged = false;
+        }
+        if (WifiKeepAliveGate.shouldRunEnable(wifiState, tick)) {
+            ShellResult result = execShellResult(
+                    CMD_WIFI_ENABLE(),
+                    DEFAULT_SHELL_TIMEOUT_MS,
+                    () -> isKeepAliveCommitCurrent(transitionGeneration));
+            if (!result.success && !result.canceled) {
+                log("Wi-Fi keepalive command failed: " + result.describeFailure());
+            }
+        }
+    }
+
+    // One "not on" log line, re-armed only when both reads say on at a blind tick.
+    private static boolean keepAliveDataOffLogged;
+    // The telephony read goes to the phone process: bounded, so a stuck phone can't stall the loop.
+    private static final BoundedLatestCallLane boundedDataStateLane =
+            new BoundedLatestCallLane("KeepAliveDataState");
+
+    /** Fails open (only an exact 1 is on). Null when the always-on read was canceled. */
+    private static MobileDataKeepAliveGate readKeepAliveDataState(long transitionGeneration) {
+        String telephony = MobileDataKeepAliveGate.UNREADABLE;
+        try {
+            // User data setting of the default data subscription (mobile_data<subId> on multi-SIM),
+            // the one svc writes. Not read on Android 11+: TelephonyManager there needs an init
+            // that only ActivityThread.main runs, never this daemon, so the shell runs as before.
+            Context context = appContext;
+            android.telephony.TelephonyManager tm = context == null
+                    || android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ? null
+                    : (android.telephony.TelephonyManager)
+                            context.getSystemService(Context.TELEPHONY_SERVICE);
+            // The lane runs it on its own thread: generation, not commit check.
+            BoundedCallResult<Boolean> enabled = tm == null ? null : boundedDataStateLane.invoke(
+                    "isDataEnabled", 2000L,
+                    () -> isKeepAliveGenerationCurrent(transitionGeneration), tm::isDataEnabled,
+                    null);
+            if (enabled != null && enabled.value != null) telephony = enabled.value ? "1" : "0";
+        } catch (Throwable ignored) {
+        }
+        if (!"1".equals(telephony)) {
+            // The shell runs anyway and rewrites always-on: no need to read it.
+            return new MobileDataKeepAliveGate(telephony, "not read");
+        }
+        // cmd directly: the settings script would add one more sh.
+        ShellResult alwaysOn = execShellResult(
+                "cmd settings get global mobile_data_always_on",
                 DEFAULT_SHELL_TIMEOUT_MS,
                 () -> isKeepAliveCommitCurrent(transitionGeneration));
-        if (!result.success && !result.canceled) {
-            log("Wi-Fi keepalive command failed: " + result.describeFailure());
+        if (alwaysOn.canceled) {
+            return null;
         }
+        return new MobileDataKeepAliveGate(telephony,
+                alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);
     }
 
     /**
@@ -7109,12 +6715,12 @@ public class AccSentryDaemon {
      * (reported on Seal 2025 / system 2506) the system flips the mobile-data master
      * switch off at ACC-OFF even though the sentry rail hold keeps the modem powered —
      * so parked recording works but cellular connectivity (Tailscale etc.) drops while
-     * WiFi survives. Re-asserts each tick:
+     * WiFi survives. Re-asserts, as one shell invocation:
      *   svc data enable                                — repair the master switch
      *   settings put global mobile_data_always_on 1   — keep the bearer up even when
      *                                                    the framework would drop it
-     * Both are idempotent and cheap; they run as one shell invocation to keep the
-     * per-tick process spawn count identical to the WiFi path (one each).
+     * Both are no-ops while already on, and svc cold-starts an ART VM, so they run only
+     * when a read says not on or is unreadable, plus blindly every 30 ticks.
      *
      * <p>Only called when the session was ARMED — the user opted in via the
      * "Keep mobile data awake while parked" setting AND mobile data was ON at sentry
@@ -7122,7 +6728,7 @@ public class AccSentryDaemon {
      * radio rule that turns data off mid-park is honoured via the same suppression-flag
      * pattern as WiFi.
      */
-    private static void ensureMobileDataEnabled(long transitionGeneration) {
+    private static void ensureMobileDataEnabled(long transitionGeneration, long tick) {
         // Respect a user's explicit "data off" automation / key-mapping, exactly like
         // the WiFi flag above. Fail-open (read error → false → we re-enable).
         if (com.overdrive.app.config.UnifiedConfigManager.isDataKeepAliveSuppressed()) {
@@ -7131,12 +6737,24 @@ public class AccSentryDaemon {
         if (!isKeepAliveCommitCurrent(transitionGeneration)) {
             return;
         }
-        ShellResult result = execShellResult(
-                CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
-                DEFAULT_SHELL_TIMEOUT_MS,
-                () -> isKeepAliveCommitCurrent(transitionGeneration));
-        if (!result.success && !result.canceled) {
-            log("Mobile-data keepalive command failed: " + result.describeFailure());
+        MobileDataKeepAliveGate state = readKeepAliveDataState(transitionGeneration);
+        if (state == null) {
+            return;
+        }
+        if (!state.isAllOn() && !keepAliveDataOffLogged) {
+            keepAliveDataOffLogged = true;
+            log("Mobile-data keep-alive: " + state + ", re-enabling");
+        } else if (state.isAllOn() && tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0) {
+            keepAliveDataOffLogged = false;
+        }
+        if (state.shouldRunEnable(tick)) {
+            ShellResult result = execShellResult(
+                    CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
+                    DEFAULT_SHELL_TIMEOUT_MS,
+                    () -> isKeepAliveCommitCurrent(transitionGeneration));
+            if (!result.success && !result.canceled) {
+                log("Mobile-data keepalive command failed: " + result.describeFailure());
+            }
         }
     }
 
@@ -7556,51 +7174,6 @@ public class AccSentryDaemon {
         }
     }
 
-    private static void immediateWakeUpMcu() {
-        log("IMMEDIATE MCU WAKE-UP...");
-
-        if (wakeUpMcu()) {
-            log("  MCU wake: OK");
-        } else {
-            log("  MCU wake: FAILED");
-        }
-    }
-
-    /**
-     * Force MCU wake-up for voltage-triggered charging cycles.
-     * Called by VehicleDataListener when battery drops below threshold.
-     * Also triggers system wake to ensure full power rail activation.
-     */
-    private static void forceMcuWakeUp() {
-        log("VOLTAGE-TRIGGERED MCU WAKE-UP...");
-
-        // Update wake timestamp
-        lastMcuWakeTime = System.currentTimeMillis();
-
-        // Wake the system first (ensures power rails are active) — GATED ON THE
-        // "Keep USB powered" TOGGLE, matching enterSentryMode(). The forced AP wake
-        // is what keeps USB powered while parked; when the user turned it OFF we must
-        // NOT force the AP awake, or the emergency wake silently contradicts their
-        // power-save preference. The MCU wake below (DC-DC converter) stays
-        // unconditional — it is the actual low-battery emergency action.
-        if (isKeepUsbPowerOnAccOff()) {
-            performSystemWakeUp();
-        } else {
-            log("  Keep-USB-power OFF: skipping forced system wake (AP may stay asleep)");
-        }
-
-        // Then wake MCU to trigger DC-DC converter
-        if (wakeUpMcu()) {
-            log("  MCU wake: OK");
-        }
-
-        // Double-tap for reliability
-        try {
-            Thread.sleep(500);
-            wakeUpMcu();
-        } catch (InterruptedException ignored) {}
-    }
-
     // ==================== ACTIVE VOLTAGE RECOVERY ====================
 
     /**
@@ -7626,10 +7199,7 @@ public class AccSentryDaemon {
 
             boolean success = true;
             if (enabled) {
-                if (vehicleDataListener == null) {
-                    success &= initVehicleDataMonitor();
-                }
-                if (vehicleDataListener != null) {
+                if (vehicleDataMonitorOwnerGeneration >= 0L || initVehicleDataMonitor()) {
                     vehicleDataMonitorOwnerGeneration = generation;
                 } else {
                     success = false;
@@ -7883,37 +7453,10 @@ public class AccSentryDaemon {
         }
     }
 
-    /**
-     * REPLACED — superseded by {@link com.overdrive.app.power.BatteryVoltageMonitorV2}.
-     * The old 45 s MCU-pulse loop drained the 12 V faster than it preserved
-     * it on a parked car (no alternator load). Calls are now no-ops; the
-     * V2 monitor is what does MCU sleep/wake hysteresis.
-     */
-    private static void startChargingMaintenance() {
-        log("startChargingMaintenance: NO-OP (replaced by BatteryVoltageMonitorV2)");
-        // Original body retained for reference:
-        //   if (isVoltageChargingCycle && mcuChargingThread != null && mcuChargingThread.isAlive()) return;
-        //   log("Starting Active Voltage Recovery (Target: " + HEALTHY_VOLTAGE_THRESHOLD + "V)...");
-        //   isVoltageChargingCycle = true;
-        //   mcuChargingThread = new Thread(() -> { while (isVoltageChargingCycle && running && inSentryMode) { try { forceMcuWakeUp(); Thread.sleep(MCU_CHARGE_PULSE_INTERVAL_MS); } catch (...) {} } }, "McuChargeLoop");
-        //   mcuChargingThread.start();
-    }
-
-    /** REPLACED — see {@link #startChargingMaintenance}. */
-    private static void stopChargingMaintenance() {
-        log("stopChargingMaintenance: NO-OP (replaced by BatteryVoltageMonitorV2)");
-        // Original body retained for reference:
-        //   if (!isVoltageChargingCycle) return;
-        //   log("Target voltage reached. Stopping Active Recovery.");
-        //   isVoltageChargingCycle = false;
-        //   if (mcuChargingThread != null) { mcuChargingThread.interrupt(); mcuChargingThread = null; }
-    }
-
     // ==================== VEHICLE DATA MONITOR INTEGRATION ====================
 
     /**
-     * Initialize VehicleDataMonitor and register listener for voltage-based MCU control.
-     * Only initializes the 12V battery power monitor (not all monitors) for sentry mode.
+     * Initialize the 12V battery power monitor for sentry mode.
      */
     private static boolean initVehicleDataMonitor() {
         if (appContext == null) {
@@ -7930,55 +7473,6 @@ public class AccSentryDaemon {
             Context permissiveContext = new PermissionBypassContext(appContext);
             monitor.initBatteryPowerOnly(permissiveContext);
 
-            // Create and register our listener for voltage-based MCU control
-            vehicleDataListener = new VehicleDataListener() {
-                @Override
-                public void onBatteryVoltageChanged(BatteryVoltageData data) {
-                    // Discrete level changes (0=LOW, 1=NORMAL) - handled by AccListener
-                }
-
-                @Override
-                public void onBatteryPowerChanged(BatteryPowerData data) {
-                    // REPLACED — voltage hysteresis is now owned by
-                    // BatteryVoltageMonitorV2 (12.0V wake / 12.5V sleep,
-                    // 15-min defer). The 12V isCritical < 10.5V kill switch
-                    // is also dropped — the new SoC-driven cutoff
-                    // (SocCutoffMonitor, HV battery, default 10%) is the
-                    // primary safety net. The replaced body remains for
-                    // reference only:
-                    //
-                    //   if (!inSentryMode || data == null) return;
-                    //   double voltage = data.voltageVolts;
-                    //   if (!data.isValidRange()) { forceMcuWakeUp(); }
-                    //   if (isVoltageChargingCycle) {
-                    //       if (voltage >= HEALTHY_VOLTAGE_THRESHOLD) stopChargingMaintenance();
-                    //   } else {
-                    //       if (voltage <= LOW_VOLTAGE_THRESHOLD) startChargingMaintenance();
-                    //   }
-                    //   if (data.isCritical && surveillanceEnabled) disableSurveillance();
-                    if (data != null) {
-                        log("onBatteryPowerChanged " + String.format("%.2f", data.voltageVolts)
-                                + "V (handled by BatteryVoltageMonitorV2)");
-                    }
-                }
-
-                @Override
-                public void onChargingStateChanged(ChargingStateData data) {
-                    // Not used in sentry mode (battery power only)
-                }
-
-                @Override
-                public void onChargingPowerChanged(double powerKW) {
-                    // Not used in sentry mode (battery power only)
-                }
-
-                @Override
-                public void onDataUnavailable(String monitorName, String reason) {
-                    log("VehicleData unavailable: " + monitorName + " - " + reason);
-                }
-            };
-
-            monitor.addListener(vehicleDataListener);
             monitor.startBatteryPowerOnly();
 
             log("VehicleDataMonitor initialized (battery power only)");
@@ -7986,28 +7480,17 @@ public class AccSentryDaemon {
 
         } catch (Exception e) {
             log("VehicleDataMonitor init failed: " + e.getMessage());
-            vehicleDataListener = null;
             return false;
         }
     }
 
     /**
-     * Stop listening to VehicleDataMonitor (battery power only).
+     * Stop the battery power monitor owned by the current reconciliation.
      */
     private static boolean stopVehicleDataMonitor() {
         try {
-            log("Removing VehicleDataMonitor listener...");
-
-            if (vehicleDataListener != null) {
-                VehicleDataMonitor monitor = VehicleDataMonitor.getInstance();
-                monitor.removeListener(vehicleDataListener);
-                monitor.stopBatteryPowerOnly();
-                vehicleDataListener = null;
-            }
-
-            // isVoltageChargingCycle = false;  // (state replaced — see V2 monitor)
-
-            log("VehicleDataMonitor listener removed");
+            VehicleDataMonitor.getInstance().stopBatteryPowerOnly();
+            log("VehicleDataMonitor stopped (battery power only)");
             return true;
 
         } catch (Exception e) {
@@ -8015,178 +7498,6 @@ public class AccSentryDaemon {
             return false;
         }
     }
-
-    // ==================== SURVEILLANCE ====================
-
-    private static void enableSurveillance() {
-        if (surveillanceEnabled) {
-            // Silent return historically — added log so future diagnosis of
-            // "why didn't surveillance arm this cycle?" doesn't cost a build
-            // cycle. AccSentry's surveillanceEnabled flag is reset to false
-            // by exitSentryMode and disableSurveillance, so reaching this
-            // line means AccSentry believes a prior IPC succeeded within
-            // the current sentry session — re-arming would just churn.
-            // See feedback memory: diagnostic-log-paths.
-            log("enableSurveillance: already enabled this sentry session — skipping");
-            return;
-        }
-
-        // RACE CONDITION FIX: Check inSentryMode before attempting to enable.
-        // If exitSentryMode() was called (ACC ON) while we were sleeping/retrying,
-        // we must NOT enable surveillance.
-        if (!inSentryMode) {
-            log("enableSurveillance() aborted — no longer in sentry mode (ACC is ON)");
-            return;
-        }
-
-        // Check if user has enabled surveillance in config
-        // If not enabled, skip — don't auto-start on ACC OFF
-        try {
-            boolean userEnabled = com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled();
-            if (!userEnabled) {
-                log("Surveillance NOT enabled in config — skipping auto-start on ACC OFF");
-                return;
-            }
-        } catch (Exception e) {
-            log("WARN: Could not read surveillance config: " + e.getMessage() + " — skipping auto-start");
-            return;
-        }
-
-        log("Enabling surveillance...");
-
-        // Check safe zone — don't start surveillance if parked in a safe zone.
-        // Mark as suppressed so onLeftSafeZone() can re-arm if the car is towed out.
-        try {
-            com.overdrive.app.surveillance.SafeLocationManager safeLocMgr =
-                com.overdrive.app.surveillance.SafeLocationManager.getInstance();
-            if (safeLocMgr.isFeatureEnabled() && safeLocMgr.isInSafeZone()) {
-                log("In safe zone '" + safeLocMgr.getCurrentZoneName() + "' — skipping surveillance");
-                CameraDaemon.setSafeZoneSuppressed(true);
-                return;
-            }
-        } catch (Exception e) {
-            log("Safe zone check failed: " + e.getMessage() + " — proceeding with surveillance");
-        }
-
-        // Check schedule — don't start surveillance outside configured time windows
-        try {
-            com.overdrive.app.surveillance.SurveillanceSchedule schedule =
-                com.overdrive.app.config.UnifiedConfigManager.getSurveillanceSchedule();
-            if (schedule != null && schedule.isEnabled() && !schedule.isActiveNow()) {
-                log("SCHEDULE: Outside time window (" + schedule.getSummary() + ") — skipping surveillance");
-                return;
-            }
-        } catch (Exception e) {
-            log("Schedule check failed: " + e.getMessage() + " — proceeding with surveillance");
-        }
-
-        // Retry with backoff — CameraDaemon may not be up yet after boot
-        int maxRetries = 10;
-        long retryDelayMs = 3000; // Start with 3 seconds
-
-        for (int attempt = 1; attempt <= maxRetries; attempt++) {
-            // RACE CONDITION FIX: Re-check inSentryMode on EVERY retry iteration.
-            // exitSentryMode() sets inSentryMode=false, so if ACC turned ON during
-            // our sleep between retries, we bail out immediately.
-            if (!inSentryMode) {
-                log("enableSurveillance() aborted at attempt " + attempt + " — no longer in sentry mode (ACC is ON)");
-                return;
-            }
-
-            try {
-                JSONObject cmd = new JSONObject();
-                cmd.put("command", "SET_CONFIG");
-                JSONObject config = new JSONObject();
-                // NOTE: Do NOT send accOff=true here — it was already sent by
-                // notifyAccState(true) in enterSentryMode(). Sending it again
-                // causes CameraDaemon.onAccStateChanged to run twice, which
-                // double-enables surveillance and resets the V2 pipeline.
-                config.put("enabled", true);
-                cmd.put("config", config);
-
-                JSONObject response = sendSurveillanceCommandRaw(cmd);
-                if (response != null && response.optBoolean("success", false)) {
-                    // Final guard: verify we're still in sentry mode AFTER the IPC succeeded.
-                    // There's a tiny window where exitSentryMode() could fire between the IPC
-                    // send and this check — if so, immediately send a disable to undo it.
-                    if (!inSentryMode) {
-                        log("Surveillance enabled but ACC turned ON during IPC — immediately disabling");
-                        disableSurveillance();
-                        return;
-                    }
-                    surveillanceEnabled = true;
-                    log("Surveillance ENABLED (attempt " + attempt + ")");
-                    return;
-                } else {
-                    log("WARN: Surveillance enable failed (attempt " + attempt + "/" + maxRetries + "): " +
-                        (response != null ? response.toString() : "null"));
-                }
-            } catch (Exception e) {
-                log("WARN: Surveillance enable failed (attempt " + attempt + "/" + maxRetries + "): " + e.getMessage());
-            }
-
-            if (attempt < maxRetries) {
-                try {
-                    log("Retrying surveillance enable in " + (retryDelayMs / 1000) + "s...");
-                    Thread.sleep(retryDelayMs);
-                    retryDelayMs = Math.min(retryDelayMs + 2000, 10000); // Increase delay, cap at 10s
-                } catch (InterruptedException e) {
-                    log("Surveillance retry interrupted");
-                    return;
-                }
-            }
-        }
-
-        log("ERROR: Failed to enable surveillance after " + maxRetries + " attempts — CameraDaemon may not be running");
-    }
-
-    private static void disableSurveillance() {
-        // SOTA: Always attempt to disable when called — CameraDaemon may have enabled
-        // surveillance independently (e.g., via the periodic schedule checker or the
-        // 45-second fallback timer) without AccSentryDaemon knowing. Skipping based on
-        // the local surveillanceEnabled flag would leave surveillance running when the
-        // owner returns and unlocks the door.
-        // Note: exitSentryMode() already sends notifyAccState(false) which triggers
-        // CameraDaemon's full ACC ON path (pipeline.stop()), so this is a belt-and-suspenders
-        // call. It's safe to send even if surveillance is already stopped.
-
-        log("Disabling surveillance via IPC (battery protection / session stop)...");
-
-        try {
-            // Send stopSurveillance=true to stop motion detection without persisting
-            // the preference change. This preserves the user's "surveillance enabled"
-            // setting so it auto-starts on the next ACC OFF cycle.
-            JSONObject cmd = new JSONObject();
-            cmd.put("command", "SET_CONFIG");
-            JSONObject config = new JSONObject();
-            config.put("stopSurveillance", true);
-            cmd.put("config", config);
-
-            JSONObject response = sendSurveillanceCommandRaw(cmd);
-            if (response == null
-                    || !response.optBoolean("success", false)) {
-                log("WARN: Surveillance stop was not acknowledged: "
-                        + (response == null ? "null" : response.toString()));
-                return;
-            }
-            surveillanceEnabled = false;
-            log("Surveillance STOPPED via IPC (user preference preserved)");
-        } catch (Exception e) {
-            log("WARN: Failed to disable surveillance via IPC: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Notify CameraDaemon of ACC state change.
-     * This updates AccMonitor so HTTP API returns correct acc status.
-     *
-     * @param accOff true if ACC is OFF, false if ACC is ON
-     */
-
-    // ==================== DOOR LOCK GATED SURVEILLANCE — DELETED ====================
-    // Door-lock gating is owned by CameraDaemon (it has the cloud MQTT subscriber
-    // in-process and BydDataCollector's typed HAL listener). AccSentryDaemon
-    // delegates by calling notifyAccState() — see enterSentryMode() / exitSentryMode().
 
     /**
      * Read the current bodywork power level via reflection.
@@ -8213,7 +7524,9 @@ public class AccSentryDaemon {
             Object device = getInstance.invoke(null, appContext);
             if (device == null) return -1;
             Method getPowerLevel = deviceClass.getMethod("getPowerLevel");
-            return (Integer) getPowerLevel.invoke(device);
+            // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
+            return com.overdrive.app.power.IgnitionBroadcastOverride.correct(
+                    (Integer) getPowerLevel.invoke(device));
         } catch (Throwable t) {
             return -1;
         }
@@ -8225,14 +7538,14 @@ public class AccSentryDaemon {
                 level,
                 callbackSequenceBeforeRead,
                 HEARTBEAT_FORCE_REPUBLISH_TICKS,
-                "~1min");
+                "~1min", 0L);
     }
 
     private static void applyHeartbeatPowerLevel(
             int level,
             long callbackSequenceBeforeRead,
             int forceRepublishTicks,
-            String forceRepublishWindow) {
+            String forceRepublishWindow, long sourceElapsedMs) {
         if (level == POWER_LEVEL_ACC) {
             log("ACC heartbeat: level=ACC (1) is a transient; "
                     + "skipping publish");
@@ -8262,6 +7575,14 @@ public class AccSentryDaemon {
 
             SentryTransitionState latest =
                     latestSentryTransition;
+            if (latest.sentryMode && !isAccOff && holdOnEdgeDuringDeterrentActuation(level)) return;
+            heldStateRepublishGeneration = 0L;
+            if (sourceElapsedMs > 0L) {
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(!isAccOff, sourceElapsedMs);
+            } else if (latest.sentryMode != isAccOff) {
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(
+                        !isAccOff, android.os.SystemClock.elapsedRealtime());
+            }
             if (latest.sentryMode != isAccOff) {
                 log("ACC heartbeat: HAL state disagrees with "
                         + "generation " + latest.generation
@@ -8409,13 +7730,30 @@ public class AccSentryDaemon {
                     boolean ignitionBroadcast =
                             com.overdrive.app.power.IgnitionBroadcastHint
                                     .isFresh(sentryEnteredAtElapsedMs);
+                    // #1522: the app process's SDK power level is the same kind of second
+                    // source. A rise to ON (2/3) after this sentry entry (or, on a cold start,
+                    // in this boot) corroborates the weak reading; 0/1 never forces OFF.
+                    boolean sdkPowerOn =
+                            com.overdrive.app.power.SdkPowerLevelHint
+                                    .admitsOn(sentryEnteredAtElapsedMs);
+                    java.util.concurrent.atomic.AtomicLong sourceElapsedMs = new java.util.concurrent.atomic.AtomicLong();
                     Boolean isOn = com.overdrive.app.monitor.AccMonitor
                             .probeDiLink5AccOnForTransition(
                                     appContext,
                                     current.generation > 0L
                                             && !current.sentryMode,
-                                    ignitionBroadcast);
+                                    ignitionBroadcast || sdkPowerOn, sourceElapsedMs);
                     if (isOn != null) {
+                        if (sdkPowerOn && !ignitionBroadcast && isOn.booleanValue()
+                                && (current.sentryMode || current.generation == 0L)) {
+                            log("DiLink 5 ACC heartbeat: admitting ACC ON: IVI weak ON corroborated by"
+                                    + " app-process SDK power level ("
+                                    + com.overdrive.app.power.SdkPowerLevelHint
+                                            .describeLatest(sentryEnteredAtElapsedMs)
+                                    + "): "
+                                    + com.overdrive.app.monitor.AccMonitor
+                                            .describeLastDiLink5AccObservation());
+                        }
                         if (ignitionBroadcast
                                 && isOn.booleanValue()
                                 && current.sentryMode) {
@@ -8435,7 +7773,7 @@ public class AccSentryDaemon {
                                 isOn ? POWER_LEVEL_ON : POWER_LEVEL_OFF,
                                 observationSequence,
                                 DILINK5_FORCE_REPUBLISH_TICKS,
-                                "~10s");
+                                "~10s", sourceElapsedMs.get());
                         if (isOn.booleanValue()) {
                             // Judge duty (already on a background thread): a
                             // definitive ON with the parked marker still on disk
@@ -8480,6 +7818,9 @@ public class AccSentryDaemon {
                                             .IgnitionBroadcastHint
                                             .describeLatest(
                                                     sentryEnteredAtElapsedMs)
+                                    + ", sdkPowerHint="
+                                    + com.overdrive.app.power.SdkPowerLevelHint
+                                            .describeLatest(sentryEnteredAtElapsedMs)
                                     + ", ticks=" + undecidedTicks + "): "
                                     + com.overdrive.app.monitor.AccMonitor
                                             .describeLastDiLink5AccObservation());
@@ -8499,6 +7840,8 @@ public class AccSentryDaemon {
         accHeartbeatThread.setDaemon(true);
         accHeartbeatThread.start();
     }
+
+    private static volatile long heldStateRepublishGeneration = 0L;
 
     /**
      * Re-deliver the last state admitted by AccSentry while the current DiLink
@@ -8520,6 +7863,7 @@ public class AccSentryDaemon {
             return false;
         }
 
+        heldStateRepublishGeneration = observedState.generation;
         notifyAccState(
                 observedState.generation,
                 observedState.sentryMode,
@@ -8592,6 +7936,16 @@ public class AccSentryDaemon {
             cmd.put("command", "SET_CONFIG");
             JSONObject config = new JSONObject();
             config.put("accOff", accOff);
+            boolean heldStateReplay = accOff && heldStateRepublishGeneration == transitionGeneration;
+            boolean sealion7Ignition = isDilink5CameraMode()
+                    && com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.isIgnitionEvidenceEnabled();
+            long admittedEdgeElapsedMs = sealion7Ignition
+                    ? com.overdrive.app.monitor.AccMonitor.diLink5IgnitionSince(!accOff) : 0L;
+            if (sealion7Ignition) {
+                // A held-state replay after a camera restart still belongs to the original edge.
+                config.put("accEdgeElapsedMs", admittedEdgeElapsedMs);
+                if (heldStateReplay) config.put("heldStateReplay", true);
+            }
             cmd.put("config", config);
 
             JSONObject response = sendSurveillanceCommandRaw(cmd);
@@ -8619,6 +7973,20 @@ public class AccSentryDaemon {
                         + response.optString("error", "<no-error-field>")
                         + ") — heartbeat will retry");
                 return false;
+            }
+
+            long newerOnElapsedMs = heldStateReplay ? response.optLong("newerAccOnElapsedMs", 0L) : 0L;
+            if (sealion7Ignition && com.overdrive.app.monitor.AccMonitor.shouldReconcileHeldOffToNewerOn(
+                    heldStateReplay, accOff, newerOnElapsedMs, admittedEdgeElapsedMs,
+                    android.os.SystemClock.elapsedRealtime())) {
+                heldStateRepublishGeneration = 0L;
+                log("ACC state IPC: CameraDaemon holds newer admitted ACC ON (edge="
+                        + newerOnElapsedMs + " > off=" + admittedEdgeElapsedMs
+                        + "); reconciling out of sentry");
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(true, newerOnElapsedMs);
+                lastPowerLevel = POWER_LEVEL_ON;
+                exitSentryMode();
+                return true;
             }
 
             synchronized (heartbeatPublishLock) {
@@ -8721,8 +8089,6 @@ public class AccSentryDaemon {
 
     // ==================== TELEGRAM DAEMON AUTO-START ====================
 
-    private static final String TELEGRAM_CONFIG_FILE = null; // Lazy init
-    private static String getTelegramConfigFile() { return PATH_TELEGRAM_CONFIG(); }
     private static final String TELEGRAM_DAEMON_PROCESS = "telegram_bot_daemon";
 
     /**
@@ -9445,12 +8811,7 @@ public class AccSentryDaemon {
             return android.content.pm.PackageManager.PERMISSION_GRANTED;
         }
         @Override public Context getApplicationContext() {
-            try {
-                Context appCtx = super.getApplicationContext();
-                return appCtx != null ? appCtx : this;
-            } catch (NullPointerException e) {
-                return this;
-            }
+            try { Context c = super.getApplicationContext(); return c != null ? c : this; } catch (NullPointerException e) { return this; }
         }
         @Override public String getPackageName() {
             try { return super.getPackageName(); } catch (NullPointerException e) { return APP_PACKAGE_NAME(); }
@@ -9469,125 +8830,6 @@ public class AccSentryDaemon {
         }
         @Override public Context createPackageContext(String packageName, int flags) {
             try { return super.createPackageContext(packageName, flags); } catch (Exception e) { return this; }
-        }
-    }
-
-    // ==================== INSTRUMENT DEVICE TEST ====================
-
-    /**
-     * Tests BYDAutoInstrumentDevice and BYDAutoStatisticDevice for charging data.
-     */
-    private static void testInstrumentDevice() {
-        log("=== TESTING CHARGING DATA SOURCES ===");
-
-        if (appContext == null) {
-            log("ERROR: No context available");
-            return;
-        }
-
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-
-            // Test InstrumentDevice
-            log("--- BYDAutoInstrumentDevice ---");
-            Class<?> instrClazz = Class.forName("android.hardware.bydauto.instrument.BYDAutoInstrumentDevice");
-            Method getInstrInstance = instrClazz.getMethod("getInstance", Context.class);
-            Object instrDevice = getInstrInstance.invoke(null, permissiveContext);
-
-            if (instrDevice != null) {
-                String[] instrGetters = {
-                    "getExternalChargingPower",
-                    "getChargePower",
-                    "getChargePercent",
-                    "getChargeRestTime",
-                    "getOutCarTemperature"
-                };
-
-                for (String methodName : instrGetters) {
-                    testGetter(instrClazz, instrDevice, methodName);
-                }
-            }
-
-            // Test StatisticDevice ( uses this for SOC)
-            log("--- BYDAutoStatisticDevice ---");
-            Class<?> statClazz = Class.forName("android.hardware.bydauto.statistic.BYDAutoStatisticDevice");
-            Method getStatInstance = statClazz.getMethod("getInstance", Context.class);
-            Object statDevice = getStatInstance.invoke(null, permissiveContext);
-
-            if (statDevice != null) {
-                String[] statGetters = {
-                    "getElecPercentageValue",      // SOC % ( uses this!)
-                    "getFuelPercentageValue",      // Fuel %
-                    "getTotalElecConValue",        // Total kWh consumed
-                    "getTotalFuelConValue",        // Total fuel consumed
-                    "getEVMileageValue",           // EV range
-                    "getWaterTemperature"          // Coolant temp
-                };
-
-                for (String methodName : statGetters) {
-                    testGetter(statClazz, statDevice, methodName);
-                }
-
-                // Test getMileageNumber(int type)
-                try {
-                    Method m = statClazz.getMethod("getMileageNumber", int.class);
-                    for (int type = 0; type <= 3; type++) {
-                        Object result = m.invoke(statDevice, type);
-                        log("  getMileageNumber(" + type + ") = " + result);
-                    }
-                } catch (Exception e) {
-                    log("  getMileageNumber(int) = [ERROR]");
-                }
-            }
-
-            // Test EnergyDevice
-            log("--- BYDAutoEnergyDevice ---");
-            Class<?> energyClazz = Class.forName("android.hardware.bydauto.energy.BYDAutoEnergyDevice");
-            Method getEnergyInstance = energyClazz.getMethod("getInstance", Context.class);
-            Object energyDevice = getEnergyInstance.invoke(null, permissiveContext);
-
-            if (energyDevice != null) {
-                String[] energyGetters = {
-                    "getElecPercentageValue",
-                    "getEnergyMode",
-                    "getOperationMode",
-                    "getEVMileageValue"
-                };
-
-                for (String methodName : energyGetters) {
-                    testGetter(energyClazz, energyDevice, methodName);
-                }
-            }
-
-            log("=== END CHARGING DATA TEST ===");
-
-        } catch (Exception e) {
-            log("ERROR testing devices: " + e.getMessage());
-        }
-    }
-
-    private static void testGetter(Class<?> clazz, Object device, String methodName) {
-        try {
-            Method method = clazz.getMethod(methodName);
-            Object result = method.invoke(device);
-
-            String resultStr;
-            if (result == null) {
-                resultStr = "null";
-            } else if (result instanceof int[]) {
-                resultStr = java.util.Arrays.toString((int[]) result);
-            } else if (result instanceof double[]) {
-                resultStr = java.util.Arrays.toString((double[]) result);
-            } else {
-                resultStr = result.toString();
-            }
-
-            log("  " + methodName + "() = " + resultStr);
-        } catch (NoSuchMethodException e) {
-            log("  " + methodName + "() = [NOT FOUND]");
-        } catch (Exception e) {
-            String msg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
-            log("  " + methodName + "() = [ERROR: " + msg + "]");
         }
     }
 
@@ -11212,7 +10454,6 @@ public class AccSentryDaemon {
                     log("  Running: " + running);
                     log("  KeepAlive thread: " + (systemKeepAliveThread != null && systemKeepAliveThread.isAlive()));
                     // Charging thread replaced by BatteryVoltageMonitorV2 — handler-thread, no liveness probe needed.
-                    // log("  Charging thread: " + (mcuChargingThread != null && mcuChargingThread.isAlive()));
                     log("  Surveillance: " + surveillanceEnabled);
                     log("  Last power level: " + powerLevelToString(lastPowerLevel));
                     log("  Last MCU status: " + lastMcuStatus);

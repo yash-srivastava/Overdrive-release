@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=11"></script>
-    <script src="../shared/app-shell.js?v=19"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -32,9 +32,9 @@
             { id: 'oem',       label: 'Dashcam',   i18n: 'surveillance.tab_oem',     svg: '<rect x="3" y="6" width="14" height="12" rx="2"/><path d="M17 10l4-2v8l-4-2"/><circle cx="10" cy="12" r="2.5"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=3"></script>
-    <link rel="stylesheet" href="../shared/styles.css?v=38">
-    <link rel="stylesheet" href="../shared/revamp.css?v=2">
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <style>
         /* Per-camera detection toggles: 2-up tiles, one column under 600px. */
         .surv-camera-grid {
@@ -267,7 +267,7 @@
 <body class="r-settings">
     <div class="app-layout">
         <!-- Sidebar -->
-        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=19) -->
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
         <div id="app-shell-mount"></div>
         <!-- Main Content -->
         <main class="main-content" aria-busy="true" inert style="pointer-events:none">
@@ -339,6 +339,22 @@
                             </div>
                         </div>
                         <div class="setting-hint" id="operatingModeHint" data-i18n="surveillance.operating_mode_hint_on_off">Overdrive keeps watching while parked — surveillance and background monitoring stay active. Uses a little battery overnight.</div>
+
+                        <!-- DiLink 5 camera mode + On & Off + parked keep-alive OFF: on these
+                             head units the car suspends ~5 min after switch-off and the
+                             Android-side holds alone end in a hard power cut. Recommend the
+                             keep-alive; the button runs its normal consent dialog. Visibility
+                             driven by SurvSettings.applyDi5SentryKeepAliveNotice(). -->
+                        <div class="info-box-note" id="di5SentryKeepAliveNotice" style="display:none;margin-top:12px;">
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                            <div class="info-note setting-stack" style="border:0;padding:0;">
+                                <div class="setting-info has-hint">
+                                    <div class="setting-hint" data-i18n="surveillance.di5_sentry_keepalive_note">On DiLink 5, surveillance while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so OverDrive now lets the head unit sleep instead, as in Vehicle ON only: nothing is recorded while parked, and the next start is quick. Turn on parked keep-alive to record while parked.</div>
+                                    <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.</div>
+                                </div>
+                                <button class="btn btn-secondary" style="margin-top:8px;width:auto;align-self:flex-start;justify-self:start;" onclick="SurvSettings.enableDi5ParkedKeepAliveFromNotice()" data-i18n="surveillance.di5_sentry_keepalive_enable">Enable parked keep-alive</button>
+                            </div>
+                        </div>
 
                         <!-- Shown only in "On Only" mode: the settings below govern
                              post-vehicle-OFF surveillance, which is disabled when the head
@@ -422,6 +438,7 @@
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.bluetooth_keepalive">Keep Bluetooth on while parked</div>
                                 <div class="setting-desc" data-i18n="surveillance.bluetooth_keepalive_desc">Shared with Proximity, Automations and key bindings. Saves immediately, independently of surveillance and proximity monitoring. Turning this off disables Bluetooth while vehicle power is off.</div>
+                                <div class="setting-desc" data-i18n="remote_access.parked_bluetooth_audio_warning">When enabled, Bluetooth calls and media may stay connected, and wireless phone projection may remain active while parked. Phone proximity requires a live Bluetooth connection; audio and projection are not suspended separately.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -472,8 +489,8 @@
                             </div>
                         </div>
 
-                        <!-- Opt-in DiLink 5 assist-off profile: FOUR independent per-control
-                             toggles (CPD, LDA/LKA mode, ELKA, DMS), all default OFF. Each one
+                        <!-- Opt-in DiLink 5 assist-off profile: FIVE independent per-control
+                             toggles (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each one
                              turns a driver-assistance feature off at every ignition, because the
                              car re-enables them per power cycle. Available only when the DiLink 5
                              mode is selected AND the vehicle model is explicitly confirmed as the
@@ -482,7 +499,11 @@
                              disabled (hydration lock) and are enabled by applyAssistOffUI(). Turning
                              any of them ON asks for confirmation (driver-assistance change). The
                              rows are NOT part of the onOnly dimming: they act at ignition ON. -->
-                        <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off at every ignition</div>
+                        <!-- Wrapped so app-shell's inlineHints() doesn't take this section label
+                             (a .setting-hint right after a .setting-row) as the keep-alive row's subtitle. -->
+                        <div class="assist-off-section">
+                            <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off at every ignition</div>
+                        </div>
                         <div class="setting-row" id="survAssistOffCpdRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_cpd">Child presence detection off at every ignition</div>
@@ -527,6 +548,18 @@
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survAssistOffDms" disabled onchange="SurvSettings.toggleAssistOff('dms')">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row" id="survAssistOffSlwRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_slw">Speed-limit warning off at every ignition</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_slw_desc">Turns the speed-limit warning (SLW) off after each power-on, then reads it back to confirm. Only applied while the car is stationary.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survAssistOffSlw" disabled onchange="SurvSettings.toggleAssistOff('slw')">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -1004,7 +1037,7 @@
                         </div>
 
                         <!-- ROI status (always visible) -->
-                        <div class="surv-status-line" id="roiStatus">Front: Full frame (ROI off)</div>
+                        <div class="surv-status-line" id="roiStatus"></div>
                     </div>
                 </div>
 
@@ -1216,7 +1249,7 @@
                                     <div class="setting-desc" data-i18n="surveillance.screen_deterrent_message_desc">Replaces "YOU ARE ON CAMERA" on the default red screen.</div>
                                 </div>
                                 <div class="setting-control">
-                                    <input type="text" id="screenDeterrentMessage" maxlength="120" class="md-input" oninput="SurvSettings.queueScreenDeterrentMessage(this.value)" placeholder="YOU ARE ON CAMERA" style="padding-top:14px; padding-bottom:14px; line-height:1.2;">
+                                    <input type="text" id="screenDeterrentMessage" maxlength="120" class="md-input" oninput="SurvSettings.queueScreenDeterrentMessage(this.value)" placeholder="YOU ARE ON CAMERA" data-i18n-attr="placeholder:surveillance.screen_deterrent_message_placeholder" style="padding-top:14px; padding-bottom:14px; line-height:1.2;">
                                 </div>
                             </div>
 
@@ -1315,6 +1348,42 @@
                                 </select>
                             </div>
                         </div>
+                        <div class="setting-row" id="deterrentZoneRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.deterrent_zone">Deterrent zone</div>
+                                <div class="setting-desc" data-i18n="surveillance.deterrent_zone_desc">Only flash or honk when motion is this close. Recording still uses the detection zone.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="deterrentZone" onchange="SurvSettings.updateDeterrentZone(this.value)">
+                                    <option value="follow" data-i18n="surveillance.deterrent_zone_follow">Same as detection zone</option>
+                                    <option value="close" data-i18n="surveillance.det_close">Close (~3m)</option>
+                                    <option value="normal" data-i18n="surveillance.det_normal">Normal (~6m)</option>
+                                    <option value="extended" data-i18n="surveillance.det_extended">Extended (full frame)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" id="deterrentScheduleRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.deterrent_schedule">Only at set hours</div>
+                                <div class="setting-desc" data-i18n="surveillance.deterrent_schedule_desc">Outside these hours the lights and horn stay off. Recording and notifications continue. Hours can cross midnight.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="deterrentScheduleEnabled" onchange="SurvSettings.updateDeterrentSchedule()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row" id="deterrentScheduleTimesRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.deterrent_schedule_hours">Active hours</div>
+                            </div>
+                            <div class="setting-control">
+                                <input type="time" class="select-control" id="deterrentScheduleStart" value="20:00" aria-label="Start" data-i18n-attr="aria-label:surveillance.deterrent_schedule_start_aria" onchange="SurvSettings.updateDeterrentSchedule()">
+                                <span aria-hidden="true">–</span>
+                                <input type="time" class="select-control" id="deterrentScheduleEnd" value="06:00" aria-label="End" data-i18n-attr="aria-label:surveillance.deterrent_schedule_end_aria" onchange="SurvSettings.updateDeterrentSchedule()">
+                            </div>
+                        </div>
                         <div class="setting-hint" data-i18n="surveillance.deterrent_hint_v2">Flash Lights and Horn + Lights use BYD's cloud API. BYD Cloud account setup required — set it up on the BYD Cloud page (sidebar → Integrations → BYD Cloud).</div>
                         <div id="deterrentWarning" class="info-box surv-warn" style="display:none; margin-top:8px;">
                             <div class="surv-warn-row">
@@ -1326,7 +1395,8 @@
                 </div>
 
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
-                     the car is off and sentry is armed; sends a notification on a knock or bump. -->
+                     the car is off and sentry is armed; confirmed detections create event clips,
+                     send notifications and may trigger the independent impact deterrent. -->
                 <div class="card" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
@@ -1338,7 +1408,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_enable">Detect knocks and bumps while parked</div>
-                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed, and sends a notification when the car is knocked. Experimental: not every vehicle keeps the sensor powered while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed. Experimental: not every vehicle keeps the sensor powered while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1347,11 +1417,12 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-desc" style="margin: 0 0 12px 16px;">Impact detections currently send a notification only; they do not create a recording or an event clip.</div>
+                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_delivery_desc">Each detection starts or extends a sentry event clip using the configured pre-record and post-record footage. In continuous mode, the impact is captured in the rolling recording.</div>
+                        <div style="margin: 0 0 12px 16px;"><a href="/events.html?filter=surveillance" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_recordings_link">Open Event Recordings →</a> · <a href="/notifications.html#log" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_history_link">Open Notifications Log →</a></div>
                         <div class="setting-row" id="impactSensorStatusRow">
                             <div class="setting-info">
-                                <div class="setting-name">Motion sensor status</div>
-                                <div class="setting-desc" id="impactSensorStatus" aria-live="polite">Waiting for sensor status…</div>
+                                <div class="setting-name" data-i18n="surveillance.impact_sensor_status">Motion sensor status</div>
+                                <div class="setting-desc" id="impactSensorStatus" aria-live="polite"></div>
                             </div>
                         </div>
                         <div class="setting-row" id="impactSensitivityRow" style="display:none;">
@@ -1365,6 +1436,25 @@
                                     <option value="medium" data-i18n="surveillance.impact_sensitivity_medium">Medium</option>
                                     <option value="high" data-i18n="surveillance.impact_sensitivity_high">High</option>
                                 </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" id="impactDeterrentRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.impact_deterrent">Impact deterrent</div>
+                                <div class="setting-desc" data-i18n="surveillance.impact_deterrent_desc">Choose what BYD Cloud does when an impact is detected. This action is separate from the motion-based Cloud Deterrent.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="impactDeterrentAction" onchange="SurvSettings.updateImpact('impactDeterrentAction', this.value)">
+                                    <option value="silent" data-i18n="surveillance.impact_deterrent_off">Off</option>
+                                    <option value="flash_lights" data-i18n="surveillance.impact_deterrent_flash">Flash lights</option>
+                                    <option value="find_car" data-i18n="surveillance.impact_deterrent_horn">Horn + flash lights</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="impactDeterrentWarning" class="info-box surv-warn" style="display:none; margin-top:8px;">
+                            <div class="surv-warn-row">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;flex-shrink:0;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <span><span data-i18n="surveillance.impact_deterrent_warning">BYD Cloud account setup required.</span> <a href="byd-cloud.html" style="color:var(--warning); text-decoration:underline;" data-i18n="surveillance.impact_deterrent_warning_link">Open BYD Cloud →</a></span>
                             </div>
                         </div>
                     </div>
@@ -1442,7 +1532,7 @@
                             <div class="setting-control">
                                 <div class="slider-control">
                                     <span class="slider-value" id="preRecValue">5s</span>
-                                    <input type="range" class="slider" id="preRecSlider" min="2" max="15" value="5" oninput="SurvSettings.updatePreRec(this.value)">
+                                    <input type="range" class="slider" id="preRecSlider" min="2" max="30" value="5" oninput="SurvSettings.updatePreRec(this.value)">
                                 </div>
                             </div>
                         </div>
@@ -1491,6 +1581,8 @@
                                     <span data-i18n="recording.codec">Video Codec</span>
                                 </div>
                                 <div class="setting-desc" data-i18n="recording.codec_desc">H.265 produces 50% smaller files</div>
+                                <div class="setting-desc" id="codecAvailabilityNote" role="status" hidden></div>
+                                <div class="setting-desc" id="codecRuntimeNote" role="status" hidden></div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="codecBtns">
@@ -1648,6 +1740,61 @@
                                 <div class="setting-desc" data-i18n="surveillance.telemetry_fields_desc">Choose what the overlay draws on surveillance clips.</div>
                                 <div class="telemetry-fields-grid" id="telemetryFieldsSurveillanceGrid"></div>
                             </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Floating status-pill preferences shared with Android Settings → Overlay. -->
+                <div class="card" data-tab="recording" id="statusOverlaySettings">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="5" width="18" height="14" rx="4"/><path d="M7 10h10M7 14h6"/>
+                            </svg>
+                            <span data-i18n="surveillance.status_overlay_title">Floating Status Indicators</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_camera">Camera indicator</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_camera_desc">Show the REC / PROX badge while recording is active.</div>
+                            </div>
+                            <div class="setting-control"><label class="toggle-switch"><input class="status-overlay-control" type="checkbox" id="statusOverlayCamera" disabled onchange="SurvSettings.toggleStatusOverlay('cameraVisible')"><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_replay">Instant replay indicator</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_replay_desc">Show the CLIP badge for replay status when the camera indicator is enabled.</div>
+                            </div>
+                            <div class="setting-control"><label class="toggle-switch"><input class="status-overlay-control" type="checkbox" id="statusOverlayReplay" disabled onchange="SurvSettings.toggleStatusOverlay('replayVisible')"><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_trip">Trip indicator</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_trip_desc">Show the TRIP badge while trip detection is running.</div>
+                            </div>
+                            <div class="setting-control"><label class="toggle-switch"><input class="status-overlay-control" type="checkbox" id="statusOverlayTrip" disabled onchange="SurvSettings.toggleStatusOverlay('tripVisible')"><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_chip_opacity">Indicator transparency</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_chip_opacity_desc">Higher values make the indicator background more transparent.</div>
+                            </div>
+                            <div class="setting-control"><div class="slider-control"><span class="slider-value" id="statusOverlayChipOpacityValue">0%</span><input class="slider status-overlay-control" type="range" id="statusOverlayChipOpacity" min="0" max="80" step="5" value="0" disabled oninput="SurvSettings.previewStatusOverlaySlider('chipOpacity')" onchange="SurvSettings.saveStatusOverlaySlider('chipOpacity')"></div></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_icon_opacity">Icon transparency</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_icon_opacity_desc">Higher values make the icons more transparent.</div>
+                            </div>
+                            <div class="setting-control"><div class="slider-control"><span class="slider-value" id="statusOverlayIconOpacityValue">0%</span><input class="slider status-overlay-control" type="range" id="statusOverlayIconOpacity" min="0" max="80" step="5" value="0" disabled oninput="SurvSettings.previewStatusOverlaySlider('iconOpacity')" onchange="SurvSettings.saveStatusOverlaySlider('iconOpacity')"></div></div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_icon_size">Icon size</div>
+                            </div>
+                            <div class="setting-control"><div class="slider-control"><span class="slider-value" id="statusOverlayIconSizeValue">18</span><input class="slider status-overlay-control" type="range" id="statusOverlayIconSize" min="12" max="32" step="2" value="18" disabled oninput="SurvSettings.previewStatusOverlaySlider('iconSizeDp')" onchange="SurvSettings.saveStatusOverlaySlider('iconSizeDp')"></div></div>
                         </div>
                     </div>
                 </div>
@@ -1824,16 +1971,16 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js"></script>
+    <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=24"></script>
-    <script src="../shared/update-flow.js?v=3"></script>
-    <script src="../shared/storage-budget.js?v=8"></script>
+    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/surveillance.js?v=survtoggle16"></script>
-    <script src="../shared/safe-locations.js?v=6"></script>
-    <script src="../shared/roi-schedule.js?v=4"></script>
-    <script src="../shared/parking-settings.js?v=5"></script>
+    <script src="../shared/oem-dashcam-settings.js?v=3"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1"></script>
+    <script src="../shared/safe-locations.js?v=7"></script>
+    <script src="../shared/roi-schedule.js?v=7"></script>
+    <script src="../shared/parking-settings.js?v=7"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

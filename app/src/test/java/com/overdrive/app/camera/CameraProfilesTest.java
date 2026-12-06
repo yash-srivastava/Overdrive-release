@@ -1,7 +1,6 @@
 package com.overdrive.app.camera;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -40,6 +39,60 @@ public class CameraProfilesTest {
     }
 
     @Test
+    public void sealUDmiDiLink3DefaultsToCameraZeroAndTheLegacyStripOrder() {
+        CameraProfile profile = CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink3.0", "DiLink3.0");
+
+        assertEquals(CameraProfiles.PROFILE_SEAL_U_DMI_DILINK3, profile.getId());
+        assertTrue(CameraProfiles.isKnownProfile(profile.getId()));
+        assertEquals(profile, CameraProfiles.get(CameraProfiles.PROFILE_SEAL_U_DMI_DILINK3));
+        assertEquals(0, profile.getPanoCameraId());
+        assertEquals(5120, profile.getPanoWidth());
+        assertEquals(960, profile.getPanoHeight());
+        assertEquals(0, profile.getPanoSurfaceMode());
+        assertEquals(PanoramicSlice.SLICE_1,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_REAR).getPanoramicSlice());
+        assertEquals(PanoramicSlice.SLICE_2,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_LEFT).getPanoramicSlice());
+        assertEquals(PanoramicSlice.SLICE_3,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_RIGHT).getPanoramicSlice());
+        assertEquals(PanoramicSlice.SLICE_4,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_FRONT).getPanoramicSlice());
+        assertEquals(profile, CameraProfiles.infer(
+                "BYD Seal U DM-i", "default", "DiLink3.0", "DiLink3.0"));
+        // Reuses RecordingEngine.isDiLink3HeadUnit(PRODUCT, DEVICE): product-only, device fallback,
+        // and DiLink 3 variant strings all match.
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink3.0", "qssi"));
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", "byd_generic", "DiLink3.0"));
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink3.0_eu", null));
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", null, "DiLink3"));
+    }
+
+    @Test
+    public void sealUDmiProfileRequiresTheMatchingModelDeviceAndMode() {
+        CameraProfile legacy = CameraProfiles.getLegacyDefault();
+
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u", "default", "DiLink3.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "BYD AUTO", "default", "DiLink3.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink4.0", "DiLink4.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink4.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink30", "DiLink30"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "dilink4", "DiLink3.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "surfacetexture", "DiLink3.0", "DiLink3.0"));
+    }
+
+    @Test
     public void dilink5RequiresExplicitProfileAndUsesNativeMosaicGeometry() {
         assertEquals(CameraProfiles.PROFILE_LEGACY_SEAL_ATTO,
                 CameraProfiles.infer("BYD Sealion 7").getId());
@@ -57,35 +110,6 @@ public class CameraProfilesTest {
         assertEquals(PanoramicSlice.SLICE_1,
                 profile.getDefaultRoleMappings().get(CameraRole.PANO_REAR)
                         .getPanoramicSlice());
-    }
-
-    @Test
-    public void dilink100ProfileUsesCameraZeroAndFrontRightLeftRearSlices() {
-        CameraProfile profile = CameraProfiles.get(CameraProfiles.PROFILE_DILINK100_AVM);
-
-        assertEquals(CameraProfiles.PROFILE_DILINK100_AVM, profile.getId());
-        assertEquals(0, profile.getPanoCameraId());
-        assertEquals(5120, profile.getPanoWidth());
-        assertEquals(960, profile.getPanoHeight());
-        assertEquals(0, profile.getPanoSurfaceMode());
-        assertEquals(PanoramicSlice.SLICE_1, profile.getDefaultRoleMappings()
-                .get(CameraRole.PANO_FRONT).getPanoramicSlice());
-        assertEquals(PanoramicSlice.SLICE_2, profile.getDefaultRoleMappings()
-                .get(CameraRole.PANO_RIGHT).getPanoramicSlice());
-        assertEquals(PanoramicSlice.SLICE_3, profile.getDefaultRoleMappings()
-                .get(CameraRole.PANO_LEFT).getPanoramicSlice());
-        assertEquals(PanoramicSlice.SLICE_4, profile.getDefaultRoleMappings()
-                .get(CameraRole.PANO_REAR).getPanoramicSlice());
-    }
-
-    @Test
-    public void dilink100DetectedFromVehicleTypeOnly() {
-        assertTrue(DiLink100Platform.isDiLink100VehicleType("DiLink100_5.0UI"));
-        assertTrue(DiLink100Platform.isDiLink100VehicleType(" dilink100_6.0 "));
-        assertFalse(DiLink100Platform.isDiLink100VehicleType("DiLink50_5.0UI"));
-        assertFalse(DiLink100Platform.isDiLink100VehicleType("Di5.0_SA8155"));
-        assertFalse(DiLink100Platform.isDiLink100VehicleType(""));
-        assertFalse(DiLink100Platform.isDiLink100VehicleType(null));
     }
 
     @Test

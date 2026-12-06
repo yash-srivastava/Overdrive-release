@@ -54,7 +54,7 @@ public class Conditions {
         addCondition(new EventCondition(
                 new Label("windowState", "automation.window_state"),
                 "automation.window_state_description",
-                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.open"), new Label("closed", "automation.closed")),
+                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.state_open"), new Label("closed", "automation.closed")),
                 new EnumType(
                         new Label("area", "automation.area"),
                         new Label("all", "automation.area_all"),
@@ -64,6 +64,15 @@ public class Conditions {
                         new Label("rr", "automation.area_rr"),
                         new Label("sunroof", "automation.area_sunroof"),
                         new Label("sunshade", "automation.area_sunshade"))));
+        // Dedicated sunshade condition for rules such as "open only if closed".
+        // The generic Window State condition also supports area=sunshade; this shortcut
+        // makes the state discoverable without choosing a window area.
+        addCondition(new EventCondition(
+                new Label("sunshadeState", "automation.sunshade_state"),
+                "automation.sunshade_state_description",
+                new EnumType(new Label("state", "automation.state"),
+                        new Label("open", "automation.state_open"),
+                        new Label("closed", "automation.closed"))));
         addCondition(new EventCondition(
                 new Label("batteryLevel", "automation.battery_level"),
                 "automation.battery_level_description",
@@ -151,6 +160,15 @@ public class Conditions {
                         new Label("state", "automation.state"),
                         new Label("locked", "automation.locked"),
                         new Label("unlocked", "automation.unlocked"))));
+        // The Bluetooth proximity monitor reports confirmed near/all-away transitions even
+        // while the ignition is on. This signal never sends a vehicle command.
+        addCondition(new EventCondition(
+                new Label("proximityPresence", "automation.proximity_presence"),
+                "automation.proximity_presence_description",
+                new EnumType(new Label("state", "automation.state"),
+                        new Label("near", "automation.proximity_near"),
+                        new Label("away", "automation.proximity_away"),
+                        new Label("unknown", "automation.proximity_unknown"))));
         addCondition(new EventCondition(
                 new Label("unlockSource", "automation.unlock_source"),
                 "automation.unlock_source_description",
@@ -453,7 +471,7 @@ public class Conditions {
         addCondition(new EventCondition(
                 new Label("doorState", "automation.door_state"),
                 "automation.door_state_description",
-                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.open"), new Label("closed", "automation.closed")),
+                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.state_open"), new Label("closed", "automation.closed")),
                 new EnumType(
                         new Label("area", "automation.area"),
                         new Label("any", "automation.area_any"),
@@ -566,9 +584,10 @@ public class Conditions {
         //  - PASSENGER: getPassengerStatus area 1 when available; otherwise a disclosed
         //    belt/reminder estimate (buckled/reminder=occupied, unbuckled=empty).
         //  - DRIVER: no sensor exists; presence is INFERRED from the seatbelt-reminder mask
-        //    (bit 0) + the driver belt, and is POSITIVE-ONLY — it publishes "occupied" and never
-        //    "empty" (an unbuckled-but-present driver reads identically to an empty seat; see
-        //    BydDataCollector.readDriverOccupancyNow).
+        //    (bit 0) + the driver belt. Only positive evidence publishes "occupied". If the
+        //    driver door opens and that evidence disappears, the prior state becomes UNKNOWN
+        //    (not "empty") so the next confirmed presence can be a new edge. An unbuckled
+        //    driver with no active reminder is indistinguishable from an empty seat.
         // The schema carries ONE value enum per condition, so "empty" is still offered for the
         // driver seat in the picker. A driver+empty rule parses and loads, but can only ever be
         // satisfied while the state is unseeded — it is documented as unsupported in the
@@ -660,8 +679,8 @@ public class Conditions {
      */
     public JSONArray toJson() {
         JSONArray json = new JSONArray();
-        JSONObject triggers = new Label("triggers", "On Change").toJson();
-        JSONObject conditions = new Label("conditions", "If").toJson();
+        JSONObject triggers = new Label("triggers", "automation.section_triggers").toJson();
+        JSONObject conditions = new Label("conditions", "automation.section_conditions").toJson();
 
         try {
             triggers.put("description", Messages.get("automation.triggers_description"));

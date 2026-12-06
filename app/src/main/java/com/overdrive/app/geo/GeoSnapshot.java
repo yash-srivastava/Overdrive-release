@@ -43,9 +43,9 @@ public final class GeoSnapshot {
         this.relMs = relMs;
     }
 
-    /** True iff lat/lng are real coordinates (not NaN). */
+    /** True iff both coordinates describe a usable GPS fix. */
     public boolean hasFix() {
-        return !Double.isNaN(lat) && !Double.isNaN(lng);
+        return GeoCoordinates.isUsable(lat, lng);
     }
 
     /** Sentinel "no fix" snapshot. */
@@ -59,7 +59,8 @@ public final class GeoSnapshot {
         try {
             o.put("lat", lat);
             o.put("lng", lng);
-            if (accuracy > 0f) o.put("accuracy", (double) accuracy);
+            // Invalid optional accuracy must not prevent the timing fields from being written.
+            if (Float.isFinite(accuracy) && accuracy > 0f) o.put("accuracy", (double) accuracy);
             if (ageMs >= 0L) o.put("ageMs", ageMs);
             if (capturedAtMs > 0L) o.put("capturedAtMs", capturedAtMs);
             if (relMs >= 0L) o.put("tMs", relMs);

@@ -16,8 +16,9 @@ const NetworkPage = {
     uiTimer: null,
     pollTimer: null,
     _refreshInFlight: false,
+    _refreshAgain: false,
     status: null,
-    statusAt: 0,
+    statusAt: 0, // Monotonic browser time, not a wall-clock timestamp.
     // Text inputs are seeded from config once, then left to the user.
     _seeded: false,
     _revealed: false,
@@ -29,6 +30,8 @@ const NetworkPage = {
     pendingEnable: false,
 
     init() {
+        // Default ports until /api/hotspot answers, so the HTML's English text never stays.
+        this.renderClientTunnelDesc();
         this.refresh();
         // Reinitialization must not multiply the HTTP and uptime timers.
         if (this.pollTimer === null) {
@@ -41,6 +44,11 @@ const NetworkPage = {
                 if (!document.hidden) this.renderUptime();
             }, this.UI_TICK_MS);
         }
+        const cap = document.getElementById('hsCap');
+        if (cap && !this._capListenerInstalled) {
+            this._capListenerInstalled = true;
+            cap.addEventListener('input', () => { this._seeded = true; });
+        }
         if (!this._visibilityListenerInstalled) {
             this._visibilityListenerInstalled = true;
             document.addEventListener('visibilitychange', () => {
@@ -51,21 +59,29 @@ const NetworkPage = {
 
     // ============== Fetch / render ==============
 
-    async refresh() {
-        // A slow daemon response must not accumulate overlapping status requests.
-        if (document.hidden || this._refreshInFlight) return;
+    async refresh(afterAction) {
+        // One status request at a time; a refresh asked for by an action re-runs once it ends.
+        if (document.hidden) return;
+        if (this._refreshInFlight) {
+            if (afterAction) this._refreshAgain = true;
+            return;
+        }
         this._refreshInFlight = true;
         try {
             const resp = await fetch('/api/hotspot');
             const data = await resp.json();
             if (!data || !data.success || !data.status) return;
             this.status = data.status;
-            this.statusAt = Date.now();
+            this.statusAt = performance.now();
             this.render();
         } catch (e) {
             console.warn('[Network] status fetch failed:', e);
         } finally {
             this._refreshInFlight = false;
+            if (this._refreshAgain) {
+                this._refreshAgain = false;
+                this.refresh();
+            }
         }
     },
 
@@ -76,7 +92,8 @@ const NetworkPage = {
         try {
             const on = !!s.enabled;
             const transitioning = !!s.transitioning;
-            this.chk('hsEnabled', on || transitioning);
+            if (on || transitioning) this.pendingEnable = false;
+            this.chk('hsEnabled', on || transitioning || this.pendingEnable);
 
             const badge = document.getElementById('hsStateBadge');
             if (badge) {
@@ -85,7 +102,10 @@ const NetworkPage = {
                     : this.t('network.state_off', 'Off');
             }
             const desc = document.getElementById('hsStateDesc');
-            if (desc && s.lastError && !on) desc.textContent = s.lastError;
+            if (desc) {
+                desc.textContent = s.lastError && !on ? s.lastError
+                    : this.t('network.enable_desc', "Turns the head unit into a WiFi access point that shares the built-in SIM's internet.");
+            }
 
             // Vehicle-owned credentials: always safe to repaint, nothing editable.
             this._ssid = s.activeSsid || s.ssid || '';
@@ -94,8 +114,9 @@ const NetworkPage = {
 
             // Seed the cap input ONCE: an "is it focused" check is not enough, the
             // poll would wipe typed-but-unsaved text as soon as focus left.
-            if (!this._seeded) {
-                this.val('hsCap', s.dataCapMb > 0 ? String(s.dataCapMb) : '');
+            const cap = document.getElementById('hsCap');
+            if (!this._seeded && cap && document.activeElement !== cap) {
+                cap.value = s.dataCapMb > 0 ? String(s.dataCapMb) : '';
                 this._seeded = true;
             }
 
@@ -104,21 +125,17 @@ const NetworkPage = {
             this.chk('hsProxySystem', !!s.proxySystemWide);
             this.chk('hsProxyClients', !!s.proxyForClients);
             this.chk('hsClientTunnel', !!s.clientTunnel);
-            const ctd = document.getElementById('hsClientTunnelDesc');
-            if (ctd) {
-                ctd.textContent = this.t('network.client_tunnel_desc_fmt',
-                    "Sends connected devices' traffic through the encrypted tunnel before it leaves the car's SIM. Point devices at port {tp} instead of {rp}. Slower, since it adds a hop. Turning this off stops that port listening immediately.")
-                    .replace('{tp}', s.clientTunnelPort || 8122)
-                    .replace('{rp}', s.relayPort || 8121);
-            }
+            this.renderClientTunnelDesc(s.clientTunnelPort, s.relayPort);
 
             const pcd = document.getElementById('hsProxyClientsDesc');
-            if (pcd && s.gateway) {
+            if (pcd) {
                 // Advertise the cellular-bound relay port, not the outbound tunnel
                 // proxy: the relay is the only endpoint that reaches the internet.
-                pcd.textContent = this.t('network.proxy_clients_desc_fmt',
+                pcd.textContent = s.gateway ? this.t('network.proxy_clients_desc_fmt',
                     'This vehicle can\'t route connected devices to the internet on its own, so set a proxy on each device instead: in its Wi-Fi settings choose Manual proxy, host {gw}, port {port}. Browsers then work over the car\'s mobile data. The device will still show "no internet" and keep its own data icon, because that check ignores proxies.')
-                    .replace('{gw}', s.gateway).replace('{port}', s.relayPort || 8121);
+                    .replace('{gw}', s.gateway).replace('{port}', s.relayPort || 8121)
+                    : this.t('network.proxy_clients_desc_static',
+                        `Connecting to the hotspot is not enough — this vehicle can\'t route devices to the internet on its own, so each device must be pointed at the car\'s proxy. On the device, after joining this hotspot: 1) open its Wi-Fi settings and edit this network, 2) set Proxy to Manual, 3) enter the hostname and port shown here, 4) save, then browse. The device keeps showing "no internet" and its own mobile-data icon even when this is working — that check ignores proxies.`);
             }
 
             this.text('hsRx', this.fmtBytes(s.rxBytes || 0));
@@ -141,10 +158,20 @@ const NetworkPage = {
         if (!s) return;
         let secs = 0;
         if (s.enabled) {
-            const drift = Math.max(0, Math.floor((Date.now() - this.statusAt) / 1000));
+            const drift = Math.max(0, Math.floor((performance.now() - this.statusAt) / 1000));
             secs = (s.uptimeSeconds || 0) + drift;
         }
         this.text('hsUptime', this.fmtDuration(secs));
+    },
+
+    renderClientTunnelDesc(tunnelPort, relayPort) {
+        const ctd = document.getElementById('hsClientTunnelDesc');
+        if (ctd) {
+            ctd.textContent = this.t('network.client_tunnel_desc_fmt',
+                "Sends connected devices' traffic through the encrypted tunnel before it leaves the car's SIM. Point devices at port {tp} instead of {rp}. Slower, since it adds a hop. Turning this off stops that port listening immediately.")
+                .replace('{tp}', tunnelPort || 8122)
+                .replace('{rp}', relayPort || 8121);
+        }
     },
 
     renderUsage(s) {
@@ -152,7 +179,7 @@ const NetworkPage = {
         // which is what the limit is actually measured against.
         const used = this.fmtBytes((s.dataUsedBytes || 0) + (s.sessionBytes || 0));
         const label = s.dataCapMb > 0
-            ? used + ' / ' + s.dataCapMb + ' MB'
+            ? used + ' / ' + BYD.units.size(s.dataCapMb, 'MB', 0)
             : used + ' — ' + this.t('network.no_limit', 'no limit');
         this.text('hsUsage', label);
     },
@@ -195,6 +222,10 @@ const NetworkPage = {
         const el = document.getElementById('hsEnabled');
         if (!el) return;
         if (!el.checked) {
+            if (this.pendingEnable) {
+                this.cancelWarn();
+                return;
+            }
             this.post('/api/hotspot/disable', null, 'network.stopping');
             return;
         }
@@ -209,6 +240,7 @@ const NetworkPage = {
     },
 
     acceptWarn() {
+        if (!this.pendingEnable) return;
         this.pendingEnable = false;
         const warn = document.getElementById('hsWarn');
         if (warn) warn.style.display = 'none';
@@ -249,31 +281,38 @@ const NetworkPage = {
         this.renderCreds();
     },
 
-    copyCred(which) {
+    async copyCred(which) {
         const value = which === 'password' ? this._password : this._ssid;
         if (!value) return;
         try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(value);
+                await navigator.clipboard.writeText(value);
             } else {
-                // Fallback for the car's older WebView, which lacks the async API.
+                // Fallback for older or insecure-context browsers.
                 const ta = document.createElement('textarea');
                 ta.value = value;
                 document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
+                try {
+                    ta.select();
+                    if (!document.execCommand('copy')) throw new Error('Copy failed');
+                } finally {
+                    document.body.removeChild(ta);
+                }
             }
             BYD.core.toast(this.t('network.copied', 'Copied'), 'success');
         } catch (e) {
-            /* clipboard unavailable — the value is on screen to read anyway */
+            BYD.core.toast(this.t('network.copy_failed', 'Could not copy'), 'error');
         }
     },
 
     saveLimit() {
-        const raw = ((document.getElementById('hsCap') || {}).value || '').trim();
-        const mb = raw === '' ? 0 : parseInt(raw, 10);
-        if (isNaN(mb) || mb < 0) {
+        const input = document.getElementById('hsCap');
+        if (!input) return;
+        const raw = input.value.trim();
+        const mb = raw === '' ? 0 : Number(raw);
+        if ((input.validity && input.validity.badInput)
+                || (raw !== '' && !/^[0-9]+$/.test(raw))
+                || !Number.isSafeInteger(mb) || mb < 0) {
             BYD.core.toast(this.t('network.limit_invalid', 'Enter a whole number of megabytes.'), 'error');
             return;
         }
@@ -310,7 +349,7 @@ const NetworkPage = {
         } catch (e) {
             BYD.core.toast(this.t('common.error', 'Something went wrong'), 'error');
         }
-        this.refresh();
+        this.refresh(true);
     },
 
     async post(path, body, successKey) {
@@ -330,7 +369,7 @@ const NetworkPage = {
             BYD.core.toast(this.t('common.error', 'Something went wrong'), 'error');
         }
         // Give the radio a moment to transition before re-reading.
-        setTimeout(() => this.refresh(), 1500);
+        setTimeout(() => this.refresh(true), 1500);
     },
 
     // ============== Helpers ==============
@@ -361,10 +400,10 @@ const NetworkPage = {
 
     fmtBytes(bytes) {
         bytes = Number(bytes) || 0;
-        if (bytes < 1024) return bytes + ' B';
-        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+        if (bytes < 1024) return BYD.units.size(bytes, 'B', 0);
+        if (bytes < 1024 * 1024) return BYD.units.size(bytes / 1024, 'KB', 1);
+        if (bytes < 1024 * 1024 * 1024) return BYD.units.size(bytes / (1024 * 1024), 'MB', 1);
+        return BYD.units.size(bytes / (1024 * 1024 * 1024), 'GB', 2);
     },
 
     fmtDuration(seconds) {
@@ -375,16 +414,5 @@ const NetworkPage = {
         const s = seconds % 60;
         const pad = n => (n < 10 ? '0' + n : String(n));
         return h > 0 ? (h + ':' + pad(m) + ':' + pad(s)) : (m + ':' + pad(s));
-    },
-
-    fmtAge(seconds) {
-        seconds = Math.max(0, Math.floor(Number(seconds) || 0));
-        function ago(key, n, fallback) {
-            var phrase = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(key, { n: n }) : null;
-            if (phrase && phrase !== key) return phrase;
-            return fallback;
-        }
-        if (seconds < 60) return ago('dashboard.time_seconds_ago', seconds, seconds + 's ago');
-        return ago('dashboard.time_minutes_ago', Math.floor(seconds / 60), Math.floor(seconds / 60) + 'm ago');
     }
 };

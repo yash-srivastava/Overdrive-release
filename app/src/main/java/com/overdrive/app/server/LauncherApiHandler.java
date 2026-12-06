@@ -78,7 +78,7 @@ public final class LauncherApiHandler {
         String cleanPath = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
         try {
             if (cleanPath.equals("/api/launcher/v1/summary") && "GET".equals(method)) {
-                sendSummary(out);
+                sendSummary(out, summaryVersionParam(path));
                 return true;
             }
             if (cleanPath.equals("/api/launcher/v1/traffic") && "GET".equals(method)) {
@@ -125,9 +125,15 @@ public final class LauncherApiHandler {
 
     // ==================== §2.1 SUMMARY ====================
 
-    private static void sendSummary(OutputStream out) throws Exception {
+    /**
+     * {@code known} is the caller's {@code ?v=} (empty when it has none yet), or null for a caller that
+     * doesn't send one: that caller gets exactly the body it always did. A caller that sends one gets the
+     * body's version as {@code v}, and when its version is still current only {@code {"unchanged":true,"v"}}.
+     */
+    private static void sendSummary(OutputStream out, String known) throws Exception {
+        long ts = System.currentTimeMillis();
         JSONObject root = new JSONObject();
-        root.put("ts", System.currentTimeMillis());
+        if (known == null) root.put("ts", ts);
         root.put("vehicle",   buildVehicle());
         root.put("state",     buildState());
         root.put("range",     buildRange());
@@ -142,7 +148,45 @@ public final class LauncherApiHandler {
         root.put("media",     JSONObject.NULL);   // no daemon-side MediaSession source (see report)
         root.put("env",       buildEnv());
         root.put("terrain",   buildTerrain());
-        HttpResponse.sendJson(out, root.toString());
+        if (known == null) {
+            HttpResponse.sendJson(out, root.toString());
+            return;
+        }
+        // the version covers everything but ts
+        String body = root.toString();
+        String v = summaryVersion(body);
+        if (v.equals(known)) {
+            HttpResponse.sendJson(out, "{\"unchanged\":true,\"v\":\"" + v + "\"}");
+            return;
+        }
+        HttpResponse.sendJson(out, "{\"ts\":" + ts + ",\"v\":\"" + v + "\"," + body.substring(1));
+    }
+
+    /** The {@code v} query value, "" when present but empty; null when absent. */
+    static String summaryVersionParam(String path) {
+        int q = path.indexOf('?');
+        if (q < 0) return null;
+        for (String kv : path.substring(q + 1).split("&")) {
+            if (kv.equals("v")) return "";
+            if (kv.startsWith("v=")) {
+                String v = kv.substring(2);
+                // a version is 16 hex digits; anything else matches nothing
+                return v.length() <= 32 ? v : "";
+            }
+        }
+        return null;
+    }
+
+    static String summaryVersion(String body) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-1").digest(body.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) sb.append(String.format(java.util.Locale.ROOT, "%02x", d[i] & 0xff));
+            return sb.toString();
+        } catch (Exception e) {
+            // never "unchanged": a unique value forces a full body
+            return Long.toHexString(System.nanoTime()) + "x";
+        }
     }
 
     /** terrain: altitude, grade and the elevation profile behind the car while driving; null when parked a while. */
@@ -455,10 +499,114 @@ public final class LauncherApiHandler {
             }
             o.put("schedule", schedule);
 
+            putSessionCost(o, active);
+
             return o;
         } catch (Throwable t) {
             return JSONObject.NULL;
         }
+    }
+
+    /**
+     * addedKwh / cost / currency / costEstimated as the Charging page's live tile derives them: the open
+     * session row first, else the live session energy at the live rate (estimated); null when unknown or
+     * the row's power data is poisoned. Nothing is read while not charging.
+     */
+    private static void putSessionCost(JSONObject o, boolean active) throws Exception {
+        Object added = JSONObject.NULL;
+        Object cost = JSONObject.NULL;
+        Object currency = JSONObject.NULL;
+        boolean costEstimated = false;
+        if (active) {
+            try {
+                com.overdrive.app.monitor.SocHistoryDatabase db =
+                        com.overdrive.app.monitor.SocHistoryDatabase.getInstance();
+                if (db != null) {
+                    com.overdrive.app.charging.ChargingApiHandler.LivePublication live =
+                            com.overdrive.app.charging.ChargingApiHandler.readLivePublication(db);
+                    JSONObject s = openSessionRow(db, live.charging);
+                    double liveKwh = live.sessionKwh > 0 ? live.sessionKwh : 0;
+                    boolean poisoned = s != null && "poisoned".equals(s.optString("powerDataQuality", ""));
+                    double rowKwh = positive(s, "energyAdded");
+                    if (!poisoned && rowKwh > 0) added = round2(rowKwh);
+                    else if (!poisoned && liveKwh > 0) added = round2(liveKwh);
+                    double rowCost = positive(s, "cost");
+                    double rate = rowCost > 0 || poisoned || liveKwh <= 0 ? 0 : liveRate(s);
+                    if (rowCost > 0) {
+                        cost = round2(rowCost);
+                        costEstimated = energyApproximate(s);
+                    } else if (rate > 0) {
+                        cost = round2(liveKwh * rate);
+                        costEstimated = true;
+                    }
+                    if (cost != JSONObject.NULL) currency = pageCurrency();
+                }
+            } catch (Throwable ignored) {}
+        }
+        o.put("addedKwh", added);
+        o.put("cost", cost);
+        o.put("currency", currency);
+        o.put("costEstimated", costEstimated);
+    }
+
+    /** The open row the page prices: the newest session, while in progress and charging (as the overview marks it). */
+    private static JSONObject openSessionRow(com.overdrive.app.monitor.SocHistoryDatabase db, boolean liveCharging) {
+        JSONArray rows = db.getChargingSessionsV2(7, 1, 0);
+        JSONObject row = rows != null ? rows.optJSONObject(0) : null;
+        if (row == null || !row.optBoolean("inProgress", false)) return null;
+        return row.optBoolean("chargingNow", false) || liveCharging ? row : null;
+    }
+
+    /** The page's live rate: the row's own, else the DC tariff for a DC-fast row, else the base rate. */
+    private static double liveRate(JSONObject s) {
+        double own = positive(s, "electricityRate");
+        if (own > 0) return own;
+        JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+        JSONObject charging = cfg != null ? cfg.optJSONObject("chargingAnalytics") : null;
+        double dc = charging != null ? charging.optDouble("dcRate", 0) : 0;
+        if (Double.isFinite(dc) && dc > 0 && s != null && s.optInt("gunState", -1) == 3
+                && positive(s, "peakPower") >= 15) {
+            return dc;
+        }
+        JSONObject from = pricingSection(cfg, "electricityRate");
+        double base = from != null ? from.optDouble("electricityRate", 0) : 0;
+        return Double.isFinite(base) ? base : 0;
+    }
+
+    /** The configured currency as the Charging page shows it ("$" when none is set). */
+    private static String pageCurrency() {
+        JSONObject from = pricingSection(com.overdrive.app.config.UnifiedConfigManager.loadConfig(), "currency");
+        String c = from != null ? from.optString("currency", "") : "";
+        if (!com.overdrive.app.charging.ChargingConfig.isValidCurrency(c)) c = "";
+        return c.isEmpty() ? "$" : c;
+    }
+
+    // Rate and currency live in tripAnalytics, else the legacy chargingAnalytics copy (as ChargingConfig reads them).
+    private static JSONObject pricingSection(JSONObject cfg, String key) {
+        if (cfg == null) return null;
+        JSONObject trip = cfg.optJSONObject("tripAnalytics");
+        if (trip != null && trip.has(key)) return trip;
+        return cfg.optJSONObject("chargingAnalytics");
+    }
+
+    /** The page's _energyIsApproximate for a session row. */
+    private static boolean energyApproximate(JSONObject s) {
+        if (s.optBoolean("energyIncomplete", false) || s.optBoolean("energyEstimated", false)) return true;
+        String source = s.isNull("energySource") ? "" : s.optString("energySource", "");
+        if (!source.isEmpty()) {
+            return !com.overdrive.app.charging.SessionEnergyResolver.SRC_METERED.equals(source);
+        }
+        return positive(s, "energyAdded") > 0;
+    }
+
+    private static double positive(JSONObject o, String key) {
+        if (o == null || !o.has(key) || o.isNull(key)) return 0;
+        double v = o.optDouble(key, 0);
+        return Double.isFinite(v) && v > 0 ? v : 0;
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
     }
 
     /** trip: the live trip when one is active, else the most recent completed
@@ -475,13 +623,20 @@ public final class LauncherApiHandler {
             boolean live = false;
             com.overdrive.app.trips.TripRecord trip = null;
             try {
-                trip = tam.getLiveTripSnapshot();
+                // priced on every poll, as the Custom Layouts feed does: the plain snapshot has no cost yet
+                trip = tam.getPricedLiveTripSnapshot();
                 live = trip != null;
             } catch (Throwable ignored) {}
             if (trip == null && db != null) {
                 try {
                     java.util.List<com.overdrive.app.trips.TripRecord> recent = db.getTripsWithoutMoments(365, 1, 0);
-                    if (recent != null && !recent.isEmpty()) trip = recent.get(0);
+                    if (recent != null && !recent.isEmpty()) {
+                        trip = recent.get(0);
+                        // the trips page's energy and cost back-fill, so a past trip shows the same figure
+                        com.overdrive.app.trips.TripApiHandler.enrichTripEnergy(trip, tam.getConfig());
+                        if (trip.tripCost > 0 && (trip.currency == null || trip.currency.isEmpty()) && tam.getConfig() != null)
+                            trip.currency = tam.getConfig().getCurrency();
+                    }
                 } catch (Throwable ignored) {}
             }
             // the trip just driven until its row is finished (or if finishing it failed): the table
@@ -516,7 +671,14 @@ public final class LauncherApiHandler {
             o.put("fuelL", trip.litresUsed > 0.05 ? round1(trip.litresUsed) : (Object) JSONObject.NULL);
             // whPerKm from kWh/km × 1000; null when no energy figure exists.
             o.put("whPerKm", trip.energyPerKm > 0 ? (int) Math.round(trip.energyPerKm * 1000.0) : (Object) JSONObject.NULL);
-            o.put("cost", trip.tripCost > 0 ? round1(trip.tripCost) : (Object) JSONObject.NULL);
+            // the car's usual Wh/km the efficiency word is relative to (#1605); null: too few trips yet
+            Integer usual = null;
+            try {
+                com.overdrive.app.trips.RangeEstimator re = tam.getRangeEstimator();
+                if (re != null) usual = re.efficiencyBaselineWhPerKm(live ? 0L : trip.endTime);
+            } catch (Throwable ignored) {}
+            o.put("baselineWhPerKm", usual != null ? (Object) usual : JSONObject.NULL);
+            o.put("cost", trip.tripCost > 0 && Double.isFinite(trip.tripCost) ? round2(trip.tripCost) : (Object) JSONObject.NULL);
             o.put("currency", (trip.currency != null && !trip.currency.isEmpty()) ? trip.currency : (Object) JSONObject.NULL);
             // route: no start/end place-name fields on TripRecord → null (honest).
             o.put("route", JSONObject.NULL);
@@ -538,7 +700,7 @@ public final class LauncherApiHandler {
                 Object avg = JSONObject.NULL;
                 try {
                     if (db != null) {
-                        com.overdrive.app.trips.DnaScores s = db.getAverageDna(30);
+                        com.overdrive.app.trips.DnaScores s = db.getAverageDnaCached(30);
                         if (s != null) {
                             dna.put("overall", s.getOverall());
                             dna.put("anticipation", s.anticipation);
@@ -673,8 +835,8 @@ public final class LauncherApiHandler {
 
     private static Object buildPower() {
         try {
-            com.overdrive.app.byd.BydVehicleData vd =
-                    com.overdrive.app.byd.BydDataCollector.getInstance().getData();
+            com.overdrive.app.byd.BydDataCollector collector = com.overdrive.app.byd.BydDataCollector.getInstance();
+            com.overdrive.app.byd.BydVehicleData vd = collector.getData();
             if (vd == null) return JSONObject.NULL;
             JSONObject o = new JSONObject();
             boolean engineFresh = vd.enginePowerAtMs > 0
@@ -682,13 +844,18 @@ public final class LauncherApiHandler {
             double pack = vd.hvBatteryPowerKw;
             // without a pack reading (DiLink 3), a battery-electric car's engine device reports the net bus power
             if (Double.isNaN(pack) && engineFresh
-                    && !com.overdrive.app.byd.BydDataCollector.getInstance().isPhevPublic()) pack = vd.enginePowerKw;
+                    && !collector.isPhevPublic()) pack = vd.enginePowerKw;
+            pack = collector.displayPackPowerKw(pack);
             o.put("packKw", Double.isNaN(pack) ? JSONObject.NULL : (Object) round1(pack));
             o.put("frontRpm", vd.frontMotorSpeed == com.overdrive.app.byd.BydVehicleData.UNAVAILABLE
                     ? JSONObject.NULL : (Object) vd.frontMotorSpeed);
             o.put("rearRpm", vd.rearMotorSpeed == com.overdrive.app.byd.BydVehicleData.UNAVAILABLE
                     ? JSONObject.NULL : (Object) vd.rearMotorSpeed);
             o.put("engineKw", engineFresh && !Double.isNaN(vd.enginePowerKw)
+                    ? (Object) round1(vd.enginePowerKw) : JSONObject.NULL);
+            // a DiLink 3/4 plug-in hybrid's drive power, for custom widgets; packKw and the engine flow stay as they are
+            o.put("driveKw", engineFresh && !Double.isNaN(vd.enginePowerKw)
+                    && collector.isLegacyHybridPublic()
                     ? (Object) round1(vd.enginePowerKw) : JSONObject.NULL);
             return o;
         } catch (Throwable t) {
@@ -1092,6 +1259,8 @@ public final class LauncherApiHandler {
                 reason = core.optString("message",
                          core.optString("reason",
                          core.optString("error", "")));
+                String error = core.optString("error", "");
+                if (!ok && error.startsWith("step_up_")) reason = error;
             } else {
                 reason = "no response from vehicle handler";
             }
@@ -1191,9 +1360,34 @@ public final class LauncherApiHandler {
         return null;
     }
 
+    private static final ManifestCache BUNDLED_MANIFEST = new ManifestCache(MANIFEST_BUNDLED_PATH);
+    private static final ManifestCache REMOTE_MANIFEST = new ManifestCache(MANIFEST_REMOTE_CACHE);
+
+    /** One manifest file, re-read only when its mtime or length changes. Readers must not modify the result. */
+    private static final class ManifestCache {
+        private final String path;
+        private long mtime = Long.MIN_VALUE;
+        private long length = -1;
+        private JSONObject parsed;
+
+        ManifestCache(String path) { this.path = path; }
+
+        synchronized JSONObject get() {
+            File f = new File(path);
+            long m = f.lastModified();   // 0 when missing
+            long len = f.length();
+            if (m != 0L && m == mtime && len == length) return parsed;
+            JSONObject p = readManifestFile(f);
+            // a missing or unreadable file is read again next time
+            if (p != null) { mtime = m; length = len; } else { mtime = Long.MIN_VALUE; length = -1; }
+            parsed = p;
+            return p;
+        }
+    }
+
     private static JSONObject readBestManifest() {
-        JSONObject bundled = readManifestFile(new File(MANIFEST_BUNDLED_PATH));
-        JSONObject cached = readManifestFile(new File(MANIFEST_REMOTE_CACHE));
+        JSONObject bundled = BUNDLED_MANIFEST.get();
+        JSONObject cached = REMOTE_MANIFEST.get();
         if (bundled == null) return cached;
         if (cached == null) return bundled;
         return cached.optInt("version", 0) > bundled.optInt("version", 0) ? cached : bundled;

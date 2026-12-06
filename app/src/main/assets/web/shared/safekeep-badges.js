@@ -10,6 +10,7 @@ window.SafeKeepBadges = (function () {
     var states = {};
     var pending = null;
     var refreshTimer = null;
+    var statesGeneration = 0;
 
     function t(key, fallback, vars) {
         var s = null;
@@ -35,13 +36,13 @@ window.SafeKeepBadges = (function () {
                     if (!r.ok && j.success === true) j.success = false;
                     return j;
                 }, function () {
-                    return { success: false, httpStatus: r.status, error: 'invalid_response' };
+                    return { success: false, httpStatus: r.status };
                 });
             })
             .catch(function () {
                 // Keep callers on their normal failure path when the daemon is
                 // temporarily unreachable; do not leave action sheets hanging.
-                return { success: false, httpStatus: 0, error: 'network_error' };
+                return { success: false, httpStatus: 0, message: t('errors.network', 'Network error') };
             });
     }
 
@@ -85,16 +86,39 @@ window.SafeKeepBadges = (function () {
     }
 
     function fetchStates() {
+        if (enabled === false) return;
+        var generation = ++statesGeneration;
         var els = badgeEls();
         var files = [];
         for (var i = 0; i < els.length && files.length < 200; i++) {
             var f = els[i].getAttribute('data-sk-file');
             if (f && files.indexOf(f) < 0) files.push(f);
         }
-        if (!files.length) return;
+        if (!files.length) {
+            scheduleRefresh();
+            return;
+        }
         post('/api/safekeep/clips', { files: files }).then(function (r) {
-            if (r.httpStatus === 409) { enabled = false; hideAll(); return; }
-            if (!r.success) return;
+            // A newer recordings render or refresh owns the badge state.
+            if (generation !== statesGeneration) return;
+            if (r.httpStatus === 409) {
+                enabled = false;
+                if (refreshTimer !== null) clearTimeout(refreshTimer);
+                refreshTimer = null;
+                hideAll();
+                return;
+            }
+            if (!r.success) {
+                // Keep the last known busy badges polling after transient failures.
+                if (r.httpStatus === 0 || r.httpStatus === 408 ||
+                    r.httpStatus >= 500 || (r.httpStatus >= 200 && r.httpStatus < 300)) {
+                    scheduleRefresh();
+                } else {
+                    if (refreshTimer !== null) clearTimeout(refreshTimer);
+                    refreshTimer = null;
+                }
+                return;
+            }
             states = r.states || {};
             render();
             scheduleRefresh();
@@ -102,15 +126,18 @@ window.SafeKeepBadges = (function () {
     }
 
     function scheduleRefresh() {
-        if (refreshTimer) clearTimeout(refreshTimer);
-        var busy = false;
-        for (var k in states) {
-            if (!states.hasOwnProperty(k)) continue;
-            var s = states[k].state;
-            if (s === 'uploading' || s === 'queued') busy = true;
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
+        refreshTimer = null;
+        if (enabled === false || document.hidden) return;
+        // Only clips still present in the recordings list should drive polling.
+        var els = badgeEls();
+        for (var i = 0; i < els.length; i++) {
+            var st = states[els[i].getAttribute('data-sk-file')];
+            if (st && (st.state === 'uploading' || st.state === 'queued')) {
+                refreshTimer = setTimeout(fetchStates, 4000);
+                break;
+            }
         }
-        if (!busy || document.hidden) return;
-        refreshTimer = setTimeout(fetchStates, 4000);
     }
 
     function hideAll() {
@@ -142,7 +169,7 @@ window.SafeKeepBadges = (function () {
             el.className = 'sk-badge sk-' + (st.state === 'uploading' ? 'up' : st.state);
             el.textContent = label(st);
             if (st.locked) el.insertAdjacentHTML('afterbegin', LOCK_ICON);
-            el.title = st.reason ? String(st.reason) : '';
+            el.title = st.state === 'failed' ? failedText(st) : reasonText(st.reason);
             el.removeAttribute('hidden');
             el.onclick = (function (file) {
                 return function (e) {
@@ -155,6 +182,7 @@ window.SafeKeepBadges = (function () {
         }
     }
 
+    // Same codes as reasonText() in safekeep.js (engine guards and retry error classes).
     function reasonText(code) {
         var m = {
             waiting_wifi: t('safekeep.r_waiting_wifi', 'Waiting for Wi-Fi'),
@@ -164,14 +192,60 @@ window.SafeKeepBadges = (function () {
             outside_window: t('safekeep.r_outside_window', 'Outside the upload time window'),
             manual_only: t('safekeep.r_manual_only', 'Uploads only when you ask'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
+            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             event_recording: t('safekeep.r_event', 'Paused while an event is recording'),
             recorder_busy: t('safekeep.r_recorder_busy', 'Paused: the recorder needs the card'),
             needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
             quota_full: t('safekeep.r_quota_full', 'Storage is full'),
-            paused_by_user: t('safekeep.r_paused', 'Paused by you')
+            paused_by_user: t('safekeep.r_paused', 'Paused by you'),
+            offline: t('safekeep.r_offline', 'No internet connection'),
+            hotspot_is_mobile: t('safekeep.r_hotspot', 'Connected to a phone hotspot (counts as mobile data)'),
+            waiting_mobile: t('safekeep.r_waiting_mobile', 'Wi-Fi uploads are turned off for this item'),
+            waiting_driving: t('safekeep.r_waiting_driving', 'Waiting until the car is driving'),
+            conditions_not_met: t('safekeep.r_conditions', 'Waiting for your custom conditions'),
+            conditions_invalid: t('safekeep.r_conditions_invalid', 'Custom conditions are invalid'),
+            clock_not_set: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
+            on_only_mode: t('safekeep.r_on_only', 'Car is off ("Vehicle on only" mode)'),
+            low_12v: t('safekeep.r_low_12v', 'Paused to protect the 12 V battery'),
+            parked_time_cap: t('safekeep.r_parked_cap', 'Parked upload time used up for this stop'),
+            too_hot: t('safekeep.r_too_hot', 'Paused: head unit is hot'),
+            interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
+            backoff: t('safekeep.r_backoff', 'Retrying shortly'),
+            rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
+            dest_needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            dest_quota_full: t('safekeep.r_quota_full', 'Storage is full'),
+            dest_unavailable: t('safekeep.r_dest_unavailable', 'Storage settings need attention'),
+            LOCAL_IO: t('safekeep.r_local_io', 'Waiting for the SD card / file'),
+            paused: t('safekeep.r_paused_generic', 'Paused'),
+            stopping: t('safekeep.r_paused_generic', 'Paused'),
+            yield: t('safekeep.r_yield', 'Waiting behind a higher-priority upload'),
+            disabled: t('safekeep.disabled', 'Disabled'),
+            NETWORK: t('safekeep.r_network', 'Connection problem; retrying'),
+            SESSION_GONE: t('safekeep.r_restarting', 'Restarting the upload'),
+            CLOCK_SKEW: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
+            PERMANENT: t('safekeep.r_refused', 'The storage refused the upload'),
+            CONFLICT: t('safekeep.r_conflict', 'The file changed on the storage; retrying')
         };
         return m[code] || (code ? String(code).replace(/_/g, ' ') : '');
+    }
+
+    // A failed upload has stopped retrying, so it gets its own wording. reason is the
+    // server's English diagnostic and is never shown.
+    function failedText(st) {
+        var why = {
+            NETWORK: t('safekeep.f_network', 'the connection kept failing'),
+            SESSION_GONE: t('safekeep.f_restarting', 'the storage kept dropping the upload'),
+            CLOCK_SKEW: t('safekeep.f_clock', 'the car clock is wrong, so the storage refused it'),
+            PERMANENT: t('safekeep.f_refused', 'the storage refused the file'),
+            CONFLICT: t('safekeep.f_conflict', 'the file kept changing on the storage')
+        }[st.errorClass];
+        return why ? t('safekeep.s_failed', 'Upload failed: {why}', { why: why }) : t('safekeep.s_failed_plain', 'Upload failed.');
+    }
+
+    // The server's message is in the app language; a bare code or no message is never shown.
+    function actionError(r) {
+        return r.message && r.message !== r.error ? r.message : t('safekeep.err_generic', 'Something went wrong');
     }
 
     function openSheet(file) {
@@ -181,7 +255,7 @@ window.SafeKeepBadges = (function () {
             uploading: t('safekeep.s_uploading', 'Uploading — {p}% done.', { p: st.progress || 0 }),
             queued: t('safekeep.s_queued', 'Queued; it uploads when your rules allow.'),
             waiting: reasonText(st.reason) || t('safekeep.s_waiting', 'Waiting for your upload rules.'),
-            failed: t('safekeep.s_failed', 'Upload failed: {why}', { why: st.reason || '' }),
+            failed: failedText(st),
             none: t('safekeep.s_none', 'Not backed up. This kind of clip isn\'t in your SafeKeep rules.')
         }[st.state] || '';
         var backdrop = document.createElement('div');
@@ -213,7 +287,7 @@ window.SafeKeepBadges = (function () {
         add(st.locked ? t('safekeep.unlock', 'Unlock') : t('safekeep.lock', 'Lock'), 'btn-secondary', function () {
             post('/api/safekeep/lock', { file: file, locked: !st.locked }).then(function (r) {
                 if (!r.success) {
-                    toast((r.error === 'lock_quota' || r.error === 'lock_full') ? t('safekeep.lock_full', 'Locked-clip space is full — unlock something or raise the limit in SafeKeep.') : (r.message || r.error || 'Error'), 'error');
+                    toast((r.error === 'lock_quota' || r.error === 'lock_full') ? t('safekeep.lock_full', 'Locked-clip space is full — unlock something or raise the limit in SafeKeep.') : actionError(r), 'error');
                 } else {
                     toast(st.locked ? t('safekeep.unlocked', 'Unlocked') : t('safekeep.locked_toast', 'Locked — kept on the car and uploaded first'), 'success');
                 }
@@ -227,7 +301,7 @@ window.SafeKeepBadges = (function () {
     function upload(file, mobileOk, done) {
         post('/api/safekeep/upload', { file: file, mobileOk: mobileOk }).then(function (r) {
             if (r.success) toast(t('safekeep.upload_queued', 'Uploading as soon as possible'), 'success');
-            else toast(r.error === 'no_destination' ? t('safekeep.no_storage', 'No storage connected yet') : (r.message || r.error || 'Error'), 'error');
+            else toast(r.error === 'no_destination' ? t('safekeep.no_storage', 'No storage connected yet') : actionError(r), 'error');
             done();
             setTimeout(fetchStates, 800);
         });
@@ -238,7 +312,7 @@ window.SafeKeepBadges = (function () {
     }
 
     document.addEventListener('visibilitychange', function () {
-        if (!document.hidden && enabled) scheduleRefresh();
+        if (enabled) scheduleRefresh();
     });
 
     return { decorate: decorate };

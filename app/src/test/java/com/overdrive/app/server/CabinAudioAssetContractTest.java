@@ -34,7 +34,7 @@ public class CabinAudioAssetContractTest {
                 "current.recordForMuxing == recordingDemand"));
         assertTrue(capture.contains("LISTENER_CAPTURE_RATE = 8000"));
         assertTrue(capture.contains(
-                "listenerDemand && listenerDiPlusCompatibility"));
+                "listenerDemand && listenerNavRoutingCompatibility"));
         assertTrue(capture.contains(
                 "current.captureSampleRate == desiredCaptureRate"));
         assertTrue(capture.contains("normalizePcmRate(pcmBuf, n)"));
@@ -62,7 +62,9 @@ public class CabinAudioAssetContractTest {
 
         assertTrue(capture.contains("if (recordForMuxing) {\n"
                 + "                currentStep = \"encoder\""));
-        assertTrue(capture.contains("recordForMuxing ? 2 : 1"));
+        // Capture thread only; the AAC encoder drains through its own callbacks.
+        assertTrue(capture.contains("executor = Executors.newFixedThreadPool(1,"));
+        assertTrue(capture.contains("aacEncoder.setCallback("));
         assertTrue(capture.contains("if (!recordingDemand && !listenerDemand)"));
         assertTrue(capture.contains("stopOwnerLocked();"));
         assertTrue(listener.contains("ArrayBlockingQueue<PcmFrame>"));

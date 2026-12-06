@@ -140,6 +140,9 @@ class SettingsPrivacyFragment : Fragment() {
             // gate — afterwards the new stricter gate would drop its own audit line.
             LogManager.getInstance().warn(TAG, "Log level changed: ${existing.minLevel} → $chosen")
             cfg.updateLoggingConfig(existing.copy(minLevel = chosen))
+            // Daemons take the level from the unified config. That write is a blocking IPC call,
+            // so it runs off the UI thread; a single writer keeps rapid taps in order.
+            LOG_LEVEL_WRITER.execute { UnifiedConfigManager.setLogLevel(chosen.name) }
         }
     }
 
@@ -237,25 +240,27 @@ class SettingsPrivacyFragment : Fragment() {
     }
 
     /**
-     * Compact "B / KB / MB / GB / TB" formatter — same conventions used
-     * elsewhere in the app (storage screen, recording library footer).
-     * Intentionally locale-agnostic for the unit suffix; the number gets
-     * locale-formatted via [String.format] with the default locale.
+     * Compact "B / KB / MB / GB / TB" formatter (base 1024). The number and the
+     * unit symbol follow the app language (e.g. "1,23 Go").
      */
     private fun formatSize(bytes: Long): String {
         if (bytes < 0L) return getString(R.string.settings_privacy_storage_unavailable)
-        if (bytes < 1024L) return "$bytes B"
+        val locale = resources.configuration.locales[0] ?: Locale.getDefault()
+        if (bytes < 1024L) return getString(R.string.recording_size_b, String.format(locale, "%d", bytes))
         val kb = bytes / 1024.0
-        if (kb < 1024.0) return String.format(Locale.getDefault(), "%.1f KB", kb)
+        if (kb < 1024.0) return getString(R.string.recording_size_kb, String.format(locale, "%.1f", kb))
         val mb = kb / 1024.0
-        if (mb < 1024.0) return String.format(Locale.getDefault(), "%.1f MB", mb)
+        if (mb < 1024.0) return getString(R.string.recording_size_mb, String.format(locale, "%.1f", mb))
         val gb = mb / 1024.0
-        if (gb < 1024.0) return String.format(Locale.getDefault(), "%.2f GB", gb)
+        if (gb < 1024.0) return getString(R.string.recording_size_gb, String.format(locale, "%.2f", gb))
         val tb = gb / 1024.0
-        return String.format(Locale.getDefault(), "%.2f TB", tb)
+        return getString(R.string.recording_size_tb, String.format(locale, "%.2f", tb))
     }
 
     private companion object {
         const val TAG = "SettingsPrivacy"
+        val LOG_LEVEL_WRITER: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "LogLevelPersist").apply { isDaemon = true }
+        }
     }
 }

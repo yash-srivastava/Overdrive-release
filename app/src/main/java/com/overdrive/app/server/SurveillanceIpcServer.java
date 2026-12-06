@@ -1,5 +1,7 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.remote.RemoteDevViewBridgeAuth;
@@ -130,6 +132,132 @@ public class SurveillanceIpcServer implements Runnable {
                     .start();
         } catch (Exception e) {
             logger.warn("Could not request app vehicle-mode sync: " + e.getMessage());
+        }
+    }
+
+    private static final java.util.concurrent.ExecutorService di5AccSyncExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "DiLink5AccSync");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static final com.overdrive.app.byd.assist.DiLink5ProducerAccSync.DaemonDispatcher
+            di5AccSyncDispatcher =
+                    new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.DaemonDispatcher(
+                            new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.Transport() {
+                                @Override
+                                public boolean isDiLink5Selected() {
+                                    return com.overdrive.app.camera.dilink5.DiLink5Platform
+                                            .isSelected();
+                                }
+
+                                @Override
+                                public boolean isParkedShutdownMode() {
+                                    return com.overdrive.app.config.UnifiedConfigManager
+                                            .isParkedSentryHoldSuppressedSnapshot();
+                                }
+
+                                @Override
+                                public boolean isAppProcessAlive() {
+                                    return isDiLink5AppProcessAlive();
+                                }
+
+                                @Override
+                                public boolean dispatch(boolean accOn) {
+                                    return dispatchDiLink5AccSyncIntent(accOn);
+                                }
+
+                                @Override
+                                public void sleepMs(long millis) {
+                                    try {
+                                        Thread.sleep(millis);
+                                    } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                }
+
+                                @Override
+                                public void onDeliveryFailed(boolean accOn, int attempts) {
+                                    logger.warn("Could not notify app DI5 ACC state ("
+                                            + accOn + ") after " + attempts + " attempts");
+                                }
+                            },
+                            di5AccSyncExecutor);
+
+    /**
+     * Push the daemon's authoritative ACC state to the app-process DiLink 5 producer.
+     *
+     * <p>Some DiLink 5 firmwares do not deliver {@code com.byd.action.ACC_ON/ACC_OFF} broadcasts
+     * to the app process, and the app UID cannot run {@code dumpsys car_service} to probe ACC on
+     * its own — leaving {@code appAcc} permanently stuck at its cold {@code true} default. Coalesces
+     * rapid flips so only the latest state is dispatched, retries once on failure or timeout, and
+     * in Vehicle-ON-only parked-shutdown mode delivers {@code ACC OFF} whenever the app process is
+     * alive (so the producer advances its ignition cycle and stands down) without cold-waking an
+     * already-dead app.
+     */
+    public static void notifyDiLink5ProducerAccState(boolean accOn) {
+        di5AccSyncDispatcher.notifyAccState(accOn);
+    }
+
+    /** Wait briefly for any in-flight DiLink 5 ACC sync push to finish before daemon shutdown. */
+    public static void awaitPendingDiLink5AccSync(long timeoutMs) {
+        di5AccSyncDispatcher.awaitIdle(timeoutMs);
+    }
+
+    private static boolean isDiLink5AppProcessAlive() {
+        Process proc = null;
+        try {
+            proc = new ProcessBuilder("pidof", "com.overdrive.app")
+                    .redirectErrorStream(true)
+                    .start();
+            boolean finished = proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+            return finished && proc.exitValue() == 0;
+        } catch (Exception e) {
+            logger.debug("Could not probe com.overdrive.app liveness: " + e.getMessage());
+            return false;
+        } finally {
+            if (proc != null && proc.isAlive()) {
+                proc.destroyForcibly();
+            }
+        }
+    }
+
+    private static boolean dispatchDiLink5AccSyncIntent(boolean accOn) {
+        Process proc = null;
+        try {
+            proc = new ProcessBuilder(
+                    "am",
+                    "start-foreground-service",
+                    "-a",
+                    com.overdrive.app.services.DaemonKeepaliveService
+                            .ACTION_DI5_ACC_SYNC,
+                    "-n",
+                    "com.overdrive.app/.services.DaemonKeepaliveService",
+                    "--ez",
+                    com.overdrive.app.services.DaemonKeepaliveService
+                            .EXTRA_ACC_ON,
+                    Boolean.toString(accOn))
+                    .start();
+            boolean finished = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) {
+                logger.warn("Timed out notifying app DI5 ACC state (" + accOn + ")");
+                return false;
+            }
+            int exit = proc.exitValue();
+            if (exit != 0) {
+                logger.warn("App DI5 ACC state notify (" + accOn + ") exited " + exit);
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            logger.warn("Could not notify app DI5 ACC state (" + accOn + "): "
+                    + e.getMessage());
+            return false;
+        } finally {
+            if (proc != null && proc.isAlive()) {
+                proc.destroyForcibly();
+            }
         }
     }
 
@@ -389,6 +517,12 @@ public class SurveillanceIpcServer implements Runnable {
                     if (!diLink5Authenticated) return null;
                     response.put("success", true);
                     response.put("session", DILINK5_INGRESS_SESSION);
+                    boolean accAuthoritative =
+                            com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative();
+                    response.put("accAuthoritative", accAuthoritative);
+                    if (accAuthoritative) {
+                        response.put("accOn", com.overdrive.app.monitor.AccMonitor.isAccOn());
+                    }
                     return response;
 
                 case "DILINK5_TELEMETRY": {
@@ -489,7 +623,7 @@ public class SurveillanceIpcServer implements Runnable {
                     if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(true)) {
                         logger.warn("Failed to persist surveillanceEnabled=true via Telegram IPC");
                         response.put("success", false);
-                        response.put("error", "Failed to save the surveillance setting");
+                        response.put("error", Messages.get("errors.surveillance_setting_save_failed"));
                         break;
                     }
                     if (!accOn) {
@@ -527,7 +661,7 @@ public class SurveillanceIpcServer implements Runnable {
                     if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(false)) {
                         logger.warn("Failed to persist surveillanceEnabled=false via Telegram IPC");
                         response.put("success", false);
-                        response.put("error", "Failed to save the surveillance setting");
+                        response.put("error", Messages.get("errors.surveillance_setting_save_failed"));
                         break;
                     }
                     if (!accOn) {
@@ -540,7 +674,7 @@ public class SurveillanceIpcServer implements Runnable {
                     response.put("success", true);
                     response.put("enabled", false);
                     response.put("deferred", accOn);
-                    response.put("message", "Surveillance stopped");
+                    response.put("message", Messages.get("ipc.surveillance_stopped"));
                     break;
                 }
                     
@@ -552,13 +686,21 @@ public class SurveillanceIpcServer implements Runnable {
                     String title;
                     String body;
                     if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)) {
-                        title = "Sentry paused: 12V battery low";
-                        body = "Sentry stopped to protect the 12V battery. It resumes when the battery recovers.";
+                        title = Messages.get("notifications.power_notice_low_12v_title");
+                        body = Messages.get("notifications.power_notice_low_12v_body");
                     } else if (com.overdrive.app.power.PowerNotice.KIND_SOC_CUTOFF.equals(kind)) {
-                        title = "Sentry stopped: low battery";
-                        body = "Overdrive stopped to protect the drive battery"
-                                + (detail.isEmpty() ? "." : " — " + detail + ".")
-                                + " It stays off until the car is next switched on.";
+                        title = Messages.get("notifications.power_notice_soc_title");
+                        // The English detail stays in data; the body words the numbers when they came.
+                        String shown = detail;
+                        if (request.has("soc") && request.has("cutoff")) {
+                            String key = "notifications.power_notice_soc_detail";
+                            String worded = Messages.get(key, String.valueOf(request.optLong("soc")),
+                                    String.valueOf(request.optLong("cutoff")));
+                            if (!key.equals(worded)) shown = worded;
+                        }
+                        body = shown.isEmpty()
+                                ? Messages.get("notifications.power_notice_soc_body")
+                                : Messages.get("notifications.power_notice_soc_body_with_detail", shown);
                     } else {
                         response.put("success", false);
                         response.put("error", "unknown notice kind");
@@ -603,7 +745,7 @@ public class SurveillanceIpcServer implements Runnable {
                     if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(true)) {
                         logger.warn("Failed to persist surveillanceEnabled=true via app-UI IPC");
                         response.put("success", false);
-                        response.put("error", "Failed to save the surveillance setting");
+                        response.put("error", Messages.get("errors.surveillance_setting_save_failed"));
                         break;
                     }
                     // OEM resolver: survSuppressed depends on master toggle.
@@ -624,7 +766,7 @@ public class SurveillanceIpcServer implements Runnable {
                     if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(false)) {
                         logger.warn("Failed to persist surveillanceEnabled=false via app-UI IPC");
                         response.put("success", false);
-                        response.put("error", "Failed to save the surveillance setting");
+                        response.put("error", Messages.get("errors.surveillance_setting_save_failed"));
                         break;
                     }
                     if (!accOn) {
@@ -672,6 +814,13 @@ public class SurveillanceIpcServer implements Runnable {
                     }
                     response.put("success", true);
                     response.put("message", "Config updated");
+                    if (config != null && config.optBoolean("accOff", false)
+                            && config.optBoolean("heldStateReplay", false)
+                            && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        long newerOn = com.overdrive.app.monitor.AccMonitor.newerDiLink5IgnitionOnAfter(
+                                config.optLong("accEdgeElapsedMs", 0L));
+                        if (newerOn > 0L) response.put("newerAccOnElapsedMs", newerOn);
+                    }
                     break;
                 }
 
@@ -685,14 +834,25 @@ public class SurveillanceIpcServer implements Runnable {
                     String s = request.optString("section", "");
                     JSONObject data = request.optJSONObject("data");
                     boolean ok = false;
+                    // Service Mode state is owned by the daemon's dedicated manager.
+                    if ("serviceMode".equals(s)) {
+                        response.put("success", false);
+                        response.put("error", "Service Mode state uses its dedicated API");
+                        break;
+                    }
+                    // (the device secret is the daemon's to keep: no forwarded write sets it)
+                    if ("auth".equals(s) && data != null) {
+                        data.remove("deviceSecret");
+                        data.remove("handedOff");
+                    }
                     if (!s.isEmpty() && data != null) {
                         synchronized (CONFIG_LOCK) {
                             // forceReload BEFORE merge so an app-forwarded delta
                             // merges against fresh on-disk state, preserving the
                             // forceReload-before-merge invariant the cross-UID
-                            // writers (RoadSenseOverlayService, UcmVisualSink)
-                            // rely on — ext4 mtime has 1s granularity and our
-                            // cache could otherwise hide a peer daemon's write.
+                            // writers (RoadSenseOverlayService) rely on — ext4
+                            // mtime has 1s granularity and our cache could
+                            // otherwise hide a peer daemon's write.
                             com.overdrive.app.config.UnifiedConfigManager.forceReload();
                             ok = com.overdrive.app.config.UnifiedConfigManager
                                     .updateSection(s, data);
@@ -709,12 +869,21 @@ public class SurveillanceIpcServer implements Runnable {
                     String s = request.optString("section", "");
                     JSONObject values = request.optJSONObject("values");
                     boolean ok = false;
+                    if ("serviceMode".equals(s)) {
+                        response.put("success", false);
+                        response.put("error", "Service Mode state uses its dedicated API");
+                        break;
+                    }
                     if (!s.isEmpty() && values != null) {
                         java.util.Map<String, Object> map = new java.util.HashMap<>();
                         java.util.Iterator<String> it = values.keys();
                         while (it.hasNext()) {
                             String k = it.next();
                             map.put(k, values.get(k));
+                        }
+                        if ("auth".equals(s)) {
+                            map.remove("deviceSecret");
+                            map.remove("handedOff");
                         }
                         synchronized (CONFIG_LOCK) {
                             com.overdrive.app.config.UnifiedConfigManager.forceReload();
@@ -744,11 +913,15 @@ public class SurveillanceIpcServer implements Runnable {
                     // includeTrips opts the (location-bearing) trip history into
                     // the bundle; default settings-only.
                     boolean includeTrips = request.optBoolean("includeTrips", false);
+                    // the login code only for a caller holding a session (this port takes any local app)
+                    boolean withSecret = com.overdrive.app.auth.AuthManager
+                            .validateJwt(request.optString("jwt", "")).valid;
                     JSONObject bundle = com.overdrive.app.config.ConfigBackupService.buildBundle(
                             com.overdrive.app.updater.AppUpdater.getInstalledVersion(),
                             deviceModelString(),
                             System.currentTimeMillis(),
-                            includeTrips);
+                            includeTrips,
+                            withSecret);
                     response.put("success", true);
                     response.put("bundle", bundle);
                     break;
@@ -770,12 +943,15 @@ public class SurveillanceIpcServer implements Runnable {
                         break;
                     }
                     com.overdrive.app.config.ConfigBackupService.ApplyResult res;
+                    boolean withSecret = com.overdrive.app.auth.AuthManager
+                            .validateJwt(request.optString("jwt", "")).valid;
                     synchronized (CONFIG_LOCK) {
                         com.overdrive.app.config.UnifiedConfigManager.forceReload();
                         res = com.overdrive.app.config.ConfigBackupService.applyBundle(
                                 bundle,
                                 com.overdrive.app.updater.AppUpdater.getInstalledVersion(),
-                                deviceModelString());
+                                deviceModelString(),
+                                withSecret);
                     }
                     response.put("success", res.getSuccess());
                     response.put("message", res.getMessage());
@@ -925,6 +1101,21 @@ public class SurveillanceIpcServer implements Runnable {
                     // (saves a JSONObject build + serialize + write ~10/s).
                     return null;
                 }
+
+                // Sidecar diagnostics: log-only, capped and rate-limited by the controller.
+                case com.overdrive.app.roadsense.detect.ImuFrameCodec.STATUS_COMMAND: { // "IMU_STATUS"
+                    com.overdrive.app.roadsense.RoadSenseController rs =
+                            com.overdrive.app.daemon.CameraDaemon.getRoadSense();
+                    if (rs != null) {
+                        rs.onImuStatus(request.optString("m", ""));
+                    }
+                    return null;
+                }
+
+                // Live overlay state for the app overlays (read-only, in-memory).
+                case com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.COMMAND: // "ROADSENSE_OVERLAY"
+                    return com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.INSTANCE
+                            .reply(request.optString("v", ""), response);
 
                 // ==================== ABRP COMMANDS ====================
                 case "SET_ABRP_CONFIG":
@@ -1140,7 +1331,7 @@ public class SurveillanceIpcServer implements Runnable {
             
             // Handle surveillance storage type change (INTERNAL, SD_CARD, USB)
             if (config.has("surveillanceStorageType")) {
-                String typeStr = config.getString("surveillanceStorageType").toUpperCase();
+                String typeStr = config.getString("surveillanceStorageType").toUpperCase(java.util.Locale.ROOT);
                 com.overdrive.app.storage.StorageManager storageManager =
                     com.overdrive.app.storage.StorageManager.getInstance();
                 com.overdrive.app.storage.StorageManager.StorageType type;
@@ -1181,7 +1372,7 @@ public class SurveillanceIpcServer implements Runnable {
                 // acknowledging a change that won't survive.
                 if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(enabled)) {
                     logger.warn("Failed to persist surveillanceEnabled=" + enabled + " via IPC");
-                    return "Failed to save the surveillance setting";
+                    return Messages.get("errors.surveillance_setting_save_failed");
                 }
                 if (enabled) {
                     // RACE CONDITION FIX: Only enable surveillance if ACC is actually OFF.
@@ -1217,8 +1408,12 @@ public class SurveillanceIpcServer implements Runnable {
             // Handle ACC state if provided
             if (config.has("accOff")) {
                 boolean accOff = config.getBoolean("accOff");
-                CameraDaemon.onAccStateChanged(accOff);
-                logger.info("ACC state changed via IPC: " + (accOff ? "OFF" : "ON"));
+                long edgeElapsedMs = config.optLong("accEdgeElapsedMs", 0L);
+                boolean heldStateReplay = config.optBoolean("heldStateReplay", false);
+                boolean applied = CameraDaemon.onSentryAccStateChanged(accOff, edgeElapsedMs, heldStateReplay);
+                logger.info(applied
+                        ? "ACC state changed via IPC: " + (accOff ? "OFF" : "ON")
+                        : "Ignored stale held ACC OFF IPC (edgeElapsedMs=" + edgeElapsedMs + ")");
             }
             
             // Handle gear state if provided
@@ -1244,24 +1439,7 @@ public class SurveillanceIpcServer implements Runnable {
                         minSize = 0.08f;  // 8% - balanced
                         break;
                 }
-                float confidence = (float) config.optDouble("aiConfidence", sentryConfig.getAiConfidence());
-                boolean detectPerson = config.optBoolean("detectPerson", sentryConfig.isDetectPerson());
-                boolean detectCar = config.optBoolean("detectCar", sentryConfig.isDetectCar());
-                boolean detectBike = config.optBoolean("detectBike", sentryConfig.isDetectBike());
-                boolean detectAnimal = config.optBoolean("detectAnimal", sentryConfig.isDetectAnimal());
-
-                // Apply to running engine if available
-                if (sentry != null) {
-                    sentry.setObjectFilters(minSize, confidence, detectPerson, detectCar, detectBike, detectAnimal);
-                }
-
-                // Update config object for persistence
-                sentryConfig.setMinObjectSize(minSize);
-                sentryConfig.setAiConfidence(confidence);
-                sentryConfig.setDetectPerson(detectPerson);
-                sentryConfig.setDetectCar(detectCar);
-                sentryConfig.setDetectBike(detectBike);
-                sentryConfig.setDetectAnimal(detectAnimal);
+                applyObjectFilters(config, sentryConfig, sentry, minSize);
                 configChanged = true;
 
                 logger.info("Sensitivity set to " + sensitivity + " (minObjectSize=" + minSize + ")");
@@ -1273,24 +1451,7 @@ public class SurveillanceIpcServer implements Runnable {
                 config.has("detectAnimal")) {
 
                 float minSize = (float) config.optDouble("minObjectSize", sentryConfig.getMinObjectSize());
-                float confidence = (float) config.optDouble("aiConfidence", sentryConfig.getAiConfidence());
-                boolean detectPerson = config.optBoolean("detectPerson", sentryConfig.isDetectPerson());
-                boolean detectCar = config.optBoolean("detectCar", sentryConfig.isDetectCar());
-                boolean detectBike = config.optBoolean("detectBike", sentryConfig.isDetectBike());
-                boolean detectAnimal = config.optBoolean("detectAnimal", sentryConfig.isDetectAnimal());
-
-                // Apply to running engine if available
-                if (sentry != null) {
-                    sentry.setObjectFilters(minSize, confidence, detectPerson, detectCar, detectBike, detectAnimal);
-                }
-
-                // Update config object for persistence
-                sentryConfig.setMinObjectSize(minSize);
-                sentryConfig.setAiConfidence(confidence);
-                sentryConfig.setDetectPerson(detectPerson);
-                sentryConfig.setDetectCar(detectCar);
-                sentryConfig.setDetectBike(detectBike);
-                sentryConfig.setDetectAnimal(detectAnimal);
+                applyObjectFilters(config, sentryConfig, sentry, minSize);
                 configChanged = true;
 
                 logger.info("Object filters applied (sentry " + (sentry != null ? "running" : "not running") + ")");
@@ -1332,9 +1493,9 @@ public class SurveillanceIpcServer implements Runnable {
             // legacy `bitrate` (LOW/MEDIUM/HIGH) only as a fallback.
             String tierIn = null;
             if (config.has("recordingQuality")) {
-                tierIn = config.optString("recordingQuality", "").toUpperCase();
+                tierIn = config.optString("recordingQuality", "").toUpperCase(java.util.Locale.ROOT);
             } else if (config.has("bitrate")) {
-                String legacy = config.optString("bitrate", "").toUpperCase();
+                String legacy = config.optString("bitrate", "").toUpperCase(java.util.Locale.ROOT);
                 switch (legacy) {
                     case "LOW":    tierIn = "ECONOMY"; break;
                     case "MEDIUM": tierIn = "STANDARD"; break;
@@ -1350,7 +1511,7 @@ public class SurveillanceIpcServer implements Runnable {
             
             // Handle codec setting
             if (config.has("codec")) {
-                String codec = config.optString("codec", "H264").toUpperCase();
+                String codec = config.optString("codec", "H264").toUpperCase(java.util.Locale.ROOT);
                 if (codec.equals("H264") || codec.equals("H265")) {
                     CameraDaemon.setRecordingCodec(codec);
                     // Also update HttpServer's static setting for web UI sync
@@ -1384,20 +1545,9 @@ public class SurveillanceIpcServer implements Runnable {
             if (config.has("distance")) {
                 int distance = config.optInt("distance", 3);
                 
-                // Map slider value to minObjectSize for AI detection
-                // 1 = Close (~3m, 25%), 2 = Near (~5m, 18%), 3 = Medium (~8m, 12%), 
-                // 4 = Far (~10m, 8%), 5 = Very Far (~15m, 5%)
-                float minObjectSize;
-                String distanceLabel;
-                switch (distance) {
-                    case 1: minObjectSize = 0.25f; distanceLabel = "CLOSE (~3m)"; break;
-                    case 2: minObjectSize = 0.18f; distanceLabel = "NEAR (~5m)"; break;
-                    case 3: minObjectSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                    case 4: minObjectSize = 0.08f; distanceLabel = "FAR (~10m)"; break;
-                    case 5: minObjectSize = 0.05f; distanceLabel = "VERY_FAR (~15m)"; break;
-                    default: minObjectSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                }
-                
+                SurveillanceConfigSliders.Distance preset = SurveillanceConfigSliders.Distance.forSlider(distance);
+                float minObjectSize = preset.minObjectSize;
+
                 // Only update minObjectSize - don't touch motion sensitivity settings
                 sentryConfig.setMinObjectSize(minObjectSize);
                 configChanged = true;
@@ -1413,7 +1563,7 @@ public class SurveillanceIpcServer implements Runnable {
                 }
                 
                 logger.info(String.format("Distance set via IPC: %s (minObjectSize=%.0f%%)",
-                    distanceLabel, minObjectSize * 100));
+                    preset.label, minObjectSize * 100));
             }
             
             // SOTA: Handle motion sensitivity slider (1-5) - SEPARATE from distance
@@ -1422,33 +1572,8 @@ public class SurveillanceIpcServer implements Runnable {
             if (config.has("sensitivity") && config.optInt("sensitivity", -1) >= 1 && config.optInt("sensitivity", -1) <= 5) {
                 int sensitivityLevel = config.optInt("sensitivity", 3);
                 
-                // Map slider value to motion detection thresholds
-                // Production table with block size locked at 32:
-                // 1=Strict (req=4, density=48), 2=Conservative (req=3, density=40), 
-                // 3=Default (req=2, density=32), 4=Sensitive (req=2, density=16), 5=Aggressive (req=1, density=12)
-                int requiredBlocks;
-                
-                switch (sensitivityLevel) {
-                    case 1:  // Strict - large objects only
-                        requiredBlocks = 4;
-                        break;
-                    case 2:  // Conservative - solid objects
-                        requiredBlocks = 3;
-                        break;
-                    case 3:  // Default - balanced
-                        requiredBlocks = 2;
-                        break;
-                    case 4:  // Sensitive - catches motion quickly
-                        requiredBlocks = 2;
-                        break;
-                    case 5:  // Aggressive - any motion
-                        requiredBlocks = 1;
-                        break;
-                    default:
-                        requiredBlocks = 2;
-                        break;
-                }
-                
+                int requiredBlocks = SurveillanceConfigSliders.requiredBlocks(sensitivityLevel);
+
                 // Convert slider 1-5 to percentage 20-100 for unified sensitivity
                 int sensitivityPercent = sensitivityLevel * 20;
                 
@@ -1528,7 +1653,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.applyV2EnvironmentPreset(preset);
                 }
-                configChanged = true;
                 logger.info("V2 environment preset: " + preset);
             }
             
@@ -1539,7 +1663,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.applyV2Sensitivity(level);
                 }
-                configChanged = true;
                 logger.info("V2 sensitivity level: " + level);
             }
             
@@ -1547,7 +1670,6 @@ public class SurveillanceIpcServer implements Runnable {
             if (config.has("detectionZone")) {
                 String zone = config.optString("detectionZone", "normal").toLowerCase();
                 sentryConfig.setDetectionZone(zone);
-                configChanged = true;
                 logger.info("V2 detection zone: " + zone);
             }
             
@@ -1558,7 +1680,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.setV2LoiteringTime(seconds);
                 }
-                configChanged = true;
                 logger.info("V2 loitering time: " + seconds + "s");
             }
             
@@ -1569,7 +1690,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.setV2ShadowFilterMode(mode);
                 }
-                configChanged = true;
                 String[] modeNames = {"OFF", "LIGHT", "NORMAL", "AGGRESSIVE"};
                 logger.info("V2 shadow filter: " + (mode >= 0 && mode <= 3 ? modeNames[mode] : "invalid"));
             }
@@ -1580,31 +1700,26 @@ public class SurveillanceIpcServer implements Runnable {
                 boolean enabled = config.optBoolean("cameraFront", true);
                 sentryConfig.setCameraEnabled(0, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(0, enabled);
-                configChanged = true;
             }
             if (config.has("cameraRight")) {
                 boolean enabled = config.optBoolean("cameraRight", true);
                 sentryConfig.setCameraEnabled(1, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(1, enabled);
-                configChanged = true;
             }
             if (config.has("cameraRear")) {
                 boolean enabled = config.optBoolean("cameraRear", true);
                 sentryConfig.setCameraEnabled(2, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(2, enabled);
-                configChanged = true;
             }
             if (config.has("cameraLeft")) {
                 boolean enabled = config.optBoolean("cameraLeft", true);
                 sentryConfig.setCameraEnabled(3, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(3, enabled);
-                configChanged = true;
             }
             
             // Developer toggles
             if (config.has("motionHeatmap")) {
                 sentryConfig.setMotionHeatmapEnabled(config.optBoolean("motionHeatmap", false));
-                configChanged = true;
             }
             if (config.has("filterDebugLog")) {
                 boolean debugEnabled = config.optBoolean("filterDebugLog", false);
@@ -1612,16 +1727,14 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.setFilterDebugEnabled(debugEnabled);
                 }
-                configChanged = true;
             }
             if (config.has("telegramSendStartPing")) {
                 sentryConfig.setTelegramSendStartPing(
                         config.optBoolean("telegramSendStartPing", false));
-                configChanged = true;
             }
             // Per-tier filter is persisted on the telegram section now — see
-            // UnifiedTelegramConfig.K_TIER_*. Don't flip configChanged: the
-            // surveillance config is unaffected, and writing through
+            // UnifiedTelegramConfig.K_TIER_*. The surveillance config is
+            // unaffected, and writing through
             // setBoolean already triggers an updateSection write that the
             // gate's forceReload() will pick up on the next event.
             if (config.has("telegramNotices")) {
@@ -1644,6 +1757,29 @@ public class SurveillanceIpcServer implements Runnable {
             logger.error("Failed to apply config", e);
         }
         return null;
+    }
+
+    private static void applyObjectFilters(JSONObject config,
+            com.overdrive.app.surveillance.SurveillanceConfig sentryConfig,
+            com.overdrive.app.surveillance.SurveillanceEngineGpu sentry, float minSize) {
+        float confidence = (float) config.optDouble("aiConfidence", sentryConfig.getAiConfidence());
+        boolean detectPerson = config.optBoolean("detectPerson", sentryConfig.isDetectPerson());
+        boolean detectCar = config.optBoolean("detectCar", sentryConfig.isDetectCar());
+        boolean detectBike = config.optBoolean("detectBike", sentryConfig.isDetectBike());
+        boolean detectAnimal = config.optBoolean("detectAnimal", sentryConfig.isDetectAnimal());
+
+        // Apply to running engine if available
+        if (sentry != null) {
+            sentry.setObjectFilters(minSize, confidence, detectPerson, detectCar, detectBike, detectAnimal);
+        }
+
+        // Update config object for persistence
+        sentryConfig.setMinObjectSize(minSize);
+        sentryConfig.setAiConfidence(confidence);
+        sentryConfig.setDetectPerson(detectPerson);
+        sentryConfig.setDetectCar(detectCar);
+        sentryConfig.setDetectBike(detectBike);
+        sentryConfig.setDetectAnimal(detectAnimal);
     }
 
     /**
@@ -1753,36 +1889,8 @@ public class SurveillanceIpcServer implements Runnable {
             config.put("blockSensitivity", sentryConfig.getSensitivity());
             config.put("requiredActiveBlocks", sentryConfig.getRequiredBlocks());
             
-            // SOTA: Return sensitivity as slider value (1-5) based on requiredBlocks
-            // Maps: 1=Strict(req=4), 2=Conservative(req=3), 3=Default(req=2), 4=Sensitive(req=2,density=16), 5=Aggressive(req=1)
-            int reqBlocks = sentryConfig.getRequiredBlocks();
-            int sensitivityLevel;
-            if (reqBlocks >= 4) {
-                sensitivityLevel = 1;  // Strict
-            } else if (reqBlocks == 3) {
-                sensitivityLevel = 2;  // Conservative
-            } else if (reqBlocks == 2) {
-                sensitivityLevel = 3;  // Default (could be 3 or 4, default to 3)
-            } else {
-                sensitivityLevel = 5;  // Aggressive
-            }
-            config.put("sensitivity", sensitivityLevel);
-            
-            // SOTA: Return distance as slider value (1-5) based on minObjectSize
-            float minSize = sentryConfig.getMinObjectSize();
-            int distanceLevel;
-            if (minSize >= 0.22f) {
-                distanceLevel = 1;  // ~3m (near)
-            } else if (minSize >= 0.15f) {
-                distanceLevel = 2;  // ~5m
-            } else if (minSize >= 0.10f) {
-                distanceLevel = 3;  // ~8m
-            } else if (minSize >= 0.06f) {
-                distanceLevel = 4;  // ~10m
-            } else {
-                distanceLevel = 5;  // ~15m (far)
-            }
-            config.put("distance", distanceLevel);
+            config.put("sensitivity", SurveillanceConfigSliders.sensitivityLevel(sentryConfig.getRequiredBlocks()));
+            config.put("distance", SurveillanceConfigSliders.distanceLevel(sentryConfig.getMinObjectSize()));
         } else {
             // Defaults when no config available
             config.put("sensitivity", 3);  // Default (slider value 1-5)
@@ -2191,7 +2299,7 @@ public class SurveillanceIpcServer implements Runnable {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
-            response.put("error", "App context not ready");
+            response.put("error", Messages.get("errors.update_app_context_not_ready"));
             return;
         }
 
@@ -2210,71 +2318,18 @@ public class SurveillanceIpcServer implements Runnable {
             return;
         }
 
-        com.overdrive.app.updater.AppUpdater updater =
-                new com.overdrive.app.updater.AppUpdater(ctx);
-        final Object lock = new Object();
-        final boolean[] done = {false};
-        final JSONObject[] resultRef = {null};
-        updater.checkForUpdate(new com.overdrive.app.updater.AppUpdater.UpdateCallback() {
-            @Override public void onUpdateAvailable(String currentVersion, String newVersion, String releaseNotes) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", true);
-                    r.put("currentVersion", currentVersion);
-                    r.put("remoteVersion", newVersion);
-                    r.put("releaseNotes", releaseNotes != null ? releaseNotes : "");
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-            @Override public void onNoUpdate(String currentVersion) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", false);
-                    r.put("currentVersion", currentVersion);
-                    r.put("remoteVersion", currentVersion);
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-            @Override public void onError(String error) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", false);
-                    r.put("error", error != null ? error : "unknown");
-                    r.put("currentVersion", com.overdrive.app.updater.AppUpdater.getDisplayVersionFromFile());
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-        });
+        JSONObject result = null;
         try {
-            synchronized (lock) {
-                if (!done[0]) lock.wait(12_000);
-            }
+            result = UpdateQueries.check(ctx);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
-        // Release the updater's per-instance executor + tunnel-poll scheduler.
-        // Without close() each /api/update/check via IPC stranded one
-        // non-daemon thread for the JVM lifetime. Idempotent.
-        try { updater.close(); } catch (Exception ignored) {}
-        if (resultRef[0] == null) {
+        if (result == null) {
             response.put("success", false);
-            response.put("error", "Update check timed out");
+            response.put("error", Messages.get("errors.update_check_timed_out"));
             return;
         }
-        // Merge result fields into response
-        java.util.Iterator<String> keys = resultRef[0].keys();
-        while (keys.hasNext()) {
-            String k = keys.next();
-            response.put(k, resultRef[0].opt(k));
-        }
-        // success reflects whether the check actually got a verdict — a
-        // result that came back via onError carries an "error" field, so
-        // surface that as success=false instead of leaving callers to
-        // guess from a separate key.
-        response.put("success", !resultRef[0].has("error"));
+        copyUpdateResult(result, response);
     }
 
     /**
@@ -2287,56 +2342,31 @@ public class SurveillanceIpcServer implements Runnable {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
-            response.put("error", "App context not ready");
+            response.put("error", Messages.get("errors.update_app_context_not_ready"));
             return;
         }
-        com.overdrive.app.updater.AppUpdater updater =
-                new com.overdrive.app.updater.AppUpdater(ctx);
-        final Object lock = new Object();
-        final boolean[] done = {false};
-        final JSONObject[] resultRef = {null};
-        updater.listVersions(new com.overdrive.app.updater.AppUpdater.VersionListCallback() {
-            @Override public void onResult(java.util.List<com.overdrive.app.updater.AppUpdater.VersionEntry> versions, String currentVersion) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", true);
-                    r.put("currentVersion", currentVersion);
-                    org.json.JSONArray arr = new org.json.JSONArray();
-                    for (com.overdrive.app.updater.AppUpdater.VersionEntry v : versions) arr.put(v.toJson());
-                    r.put("versions", arr);
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-            @Override public void onError(String error) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("error", error != null ? error : "unknown");
-                    r.put("currentVersion", com.overdrive.app.updater.AppUpdater.getDisplayVersionFromFile());
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-        });
+        JSONObject result = null;
         try {
-            synchronized (lock) {
-                if (!done[0]) lock.wait(12_000);
-            }
+            result = UpdateQueries.listVersions(ctx);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
-        try { updater.close(); } catch (Exception ignored) {}
-        if (resultRef[0] == null) {
+        if (result == null) {
             response.put("success", false);
-            response.put("error", "Version list timed out");
+            response.put("error", Messages.get("errors.update_check_timed_out"));
             return;
         }
-        java.util.Iterator<String> keys = resultRef[0].keys();
+        if (!result.has("error")) result.put("available", true);
+        copyUpdateResult(result, response);
+    }
+
+    private static void copyUpdateResult(JSONObject result, JSONObject response) throws Exception {
+        java.util.Iterator<String> keys = result.keys();
         while (keys.hasNext()) {
-            String k = keys.next();
-            response.put(k, resultRef[0].opt(k));
+            String key = keys.next();
+            response.put(key, result.opt(key));
         }
-        response.put("success", !resultRef[0].has("error"));
+        response.put("success", !result.has("error"));
     }
 
     /** Return the resolved update channel. */
@@ -2359,14 +2389,14 @@ public class SurveillanceIpcServer implements Runnable {
         // public mode any more than the HTTP twin lets a tunnel visitor do so).
         if (CameraDaemon.isPublicMode()) {
             response.put("success", false);
-            response.put("error", "Update disabled in public mode");
+            response.put("error", Messages.get("errors.update_disabled_in_public_mode"));
             return;
         }
         String value = request.optString("channel", "");
         if (!com.overdrive.app.updater.AppUpdater.CHANNEL_ALPHA.equals(value)
                 && !com.overdrive.app.updater.AppUpdater.CHANNEL_BRAVEHEART.equals(value)) {
             response.put("success", false);
-            response.put("error", "Invalid update channel");
+            response.put("error", Messages.get("errors.update_invalid_channel"));
             return;
         }
         boolean ok = com.overdrive.app.config.UnifiedConfigManager.setUpdateChannel(value);
@@ -2375,7 +2405,7 @@ public class SurveillanceIpcServer implements Runnable {
             com.overdrive.app.config.UnifiedConfigManager.forceReload();
             response.put("channel", value);
         } else {
-            response.put("error", "Could not save the update channel");
+            response.put("error", Messages.get("errors.update_channel_write_failed"));
         }
     }
 
@@ -2397,7 +2427,7 @@ public class SurveillanceIpcServer implements Runnable {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
-            response.put("error", "App context not ready");
+            response.put("error", Messages.get("errors.update_app_context_not_ready"));
             return;
         }
 
@@ -2405,7 +2435,7 @@ public class SurveillanceIpcServer implements Runnable {
         // is already owner-paired but this keeps the policy uniform.
         if (CameraDaemon.isPublicMode()) {
             response.put("success", false);
-            response.put("error", "Update disabled in public mode");
+            response.put("error", Messages.get("errors.update_disabled_in_public_mode"));
             return;
         }
 
@@ -2416,7 +2446,9 @@ public class SurveillanceIpcServer implements Runnable {
         // install, INSTALL_STALE_MS self-recovers).
         if (!com.overdrive.app.updater.AppUpdater.tryBeginInstall()) {
             response.put("success", false);
-            response.put("error", "Update already in progress");
+            response.put("error", Messages.get("errors.update_already_in_progress"));
+            // The app matches this code, not the localized text.
+            response.put("code", "update_in_progress");
             return;
         }
 
@@ -2443,7 +2475,7 @@ public class SurveillanceIpcServer implements Runnable {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Version is not on the active channel");
+                response.put("error", Messages.get("errors.update_channel_tag_mismatch"));
                 return;
             }
             // Bound the alpha resolve so it can't run past the app's IPC read
@@ -2492,14 +2524,19 @@ public class SurveillanceIpcServer implements Runnable {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Pre-install check failed: resolve timed out");
+                response.put("error", Messages.get("errors.update_check_timed_out"));
                 return;
             }
             if (aErr[0] != null) {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Pre-install check failed: " + aErr[0]);
+                // pt/he Telegram maps the English line to its own error_details text.
+                response.put("error", com.overdrive.app.telegram.TelegramMessages.mapsTechnicalDetails()
+                        ? Messages.withLocale("en", () -> Messages.get(
+                                "errors.update_pre_install_failed_with_detail", aErr[0]))
+                        : Messages.get("errors.update_pre_install_failed_with_detail",
+                                com.overdrive.app.updater.AppUpdater.userFacingCheckError(aErr[0])));
                 return;
             }
             versionRef[0] = aResolved[0];
@@ -2534,14 +2571,19 @@ public class SurveillanceIpcServer implements Runnable {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Pre-install check failed: " + err[0]);
+                // pt/he Telegram maps the English line to its own error_details text.
+                response.put("error", com.overdrive.app.telegram.TelegramMessages.mapsTechnicalDetails()
+                        ? Messages.withLocale("en", () -> Messages.get(
+                                "errors.update_pre_install_failed_with_detail", err[0]))
+                        : Messages.get("errors.update_pre_install_failed_with_detail",
+                                com.overdrive.app.updater.AppUpdater.userFacingCheckError(err[0])));
                 return;
             }
             if (!available[0]) {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "No update available");
+                response.put("error", Messages.get("errors.update_no_update_available"));
                 return;
             }
         }
@@ -2583,8 +2625,7 @@ public class SurveillanceIpcServer implements Runnable {
                         com.overdrive.app.updater.AppUpdater.channelOfLabel(versionRef[0]) != null
                                 ? versionRef[0]
                                 : com.overdrive.app.updater.AppUpdater.getInstalledVersion();
-                try (java.io.FileWriter fw = new java.io.FileWriter(
-                        com.overdrive.app.updater.UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE)) {
+                try (java.io.Writer fw = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(new java.io.File(com.overdrive.app.updater.UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE)), java.nio.charset.StandardCharsets.UTF_8)) {
                     fw.write(hintVersion);
                     fw.write('\n');
                 }
@@ -2597,7 +2638,7 @@ public class SurveillanceIpcServer implements Runnable {
             // phase=error or installing@100), then falsely abort/short-circuit a
             // perfectly healthy install. Seeding queued first guarantees the first
             // poll sees THIS install's state.
-            writeInstallProgress("queued", 0, "Update queued", null);
+            writeInstallProgress("queued", 0, Messages.get("messages.update_queued"), null);
 
             // Start install on a background thread. The IPC reply returns now
             // because the daemon dies mid-install; Telegram polls progress via a
@@ -2613,7 +2654,7 @@ public class SurveillanceIpcServer implements Runnable {
                         if (m.contains("Verifying")) phase = "verifying";
                         else if (m.contains("Stopping daemons")) phase = "stopping_daemons";
                         else if (m.contains("Installing") || m.contains("installed")) phase = "installing";
-                        writeInstallProgress(phase, -1, m, null);
+                        writeInstallProgress(phase, -1, UpdateProgress.stepMessage(phase, m), null);
                     }
                     @Override public void onDownloadProgress(int percent) {
                         // Coalesce: AppUpdater can fire this every percent;
@@ -2629,19 +2670,22 @@ public class SurveillanceIpcServer implements Runnable {
                         dlLastPct = percent;
                         dlLastAt = now;
                         writeInstallProgress("downloading", percent,
-                                percent < 0 ? "Downloading…" : "Downloading " + percent + "%",
+                                percent < 0
+                                    ? Messages.get("messages.update_downloading_indeterminate")
+                                    : Messages.get("messages.update_downloading_with_percent", percent),
                                 null);
                     }
                     private int dlLastPct = -1;
                     private long dlLastAt = 0;
                     @Override public void onSuccess() {
-                        writeInstallProgress("installing", 100, "Update installed, restarting…", null);
+                        writeInstallProgress("installing", 100,
+                                Messages.get("messages.update_installing_finishing"), null);
                         // Leave the gate held — pm install kills us; INSTALL_STALE_MS
                         // self-recovers. close() is idempotent/defensive.
                         try { updater.close(); } catch (Exception ignored) {}
                     }
                     @Override public void onError(String error) {
-                        writeInstallProgress("error", -1, "Install failed", error);
+                        writeInstallProgress("error", -1, Messages.get("messages.update_install_failed"), error);
                         // Install failed before process death — release the gate so
                         // a retry isn't blocked for INSTALL_STALE_MS.
                         com.overdrive.app.updater.AppUpdater.endInstall();
@@ -2658,7 +2702,7 @@ public class SurveillanceIpcServer implements Runnable {
                     }
                     });
                 } catch (Exception e) {
-                    writeInstallProgress("error", -1, "Install crashed", e.getMessage());
+                    writeInstallProgress("error", -1, Messages.get("messages.update_install_crashed"), e.getMessage());
                     com.overdrive.app.updater.AppUpdater.endInstall();
                     // Same pre-kill cleanup + owner notify as the onError branch.
                     surfaceIpcInstallFailure(e.getMessage());
@@ -2688,8 +2732,7 @@ public class SurveillanceIpcServer implements Runnable {
             if (error != null) r.put("error", error);
             r.put("ts", System.currentTimeMillis());
         } catch (Exception ignored) {}
-        try (java.io.FileWriter fw = new java.io.FileWriter(
-                com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"))) {
+        try (java.io.Writer fw = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"))), java.nio.charset.StandardCharsets.UTF_8)) {
             fw.write(r.toString());
         } catch (Exception ignored) {}
     }
@@ -2716,9 +2759,9 @@ public class SurveillanceIpcServer implements Runnable {
     private static void surfaceIpcInstallFailure(String error) {
         java.io.File hint = new java.io.File(
                 com.overdrive.app.updater.UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE);
-        boolean wasIpcTriggered = hint.exists();
+        boolean wasIpcTriggered = RemovableStorageFs.exists(hint);
         if (wasIpcTriggered) {
-            try { hint.delete(); } catch (Exception ignored) {}
+            try { RemovableStorageFs.delete(hint); } catch (Exception ignored) {}
         }
         if (!wasIpcTriggered) return;
         String raw = (error != null && !error.trim().isEmpty())
@@ -2750,48 +2793,34 @@ public class SurveillanceIpcServer implements Runnable {
     private void handleGetUpdateProgress(JSONObject response) throws Exception {
         response.put("success", true);
         java.io.File f = new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"));
-        if (!f.exists()) {
-            response.put("phase", "idle");
-            response.put("percent", -1);
-            response.put("message", "");
-            return;
-        }
         String json = null;
-        try (java.io.BufferedReader r = new java.io.BufferedReader(
-                new java.io.InputStreamReader(new java.io.FileInputStream(f)))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = r.readLine()) != null) sb.append(line);
-            json = sb.toString().trim();
-        } catch (Exception ignored) {}
-        if (json == null || json.isEmpty()) {
-            response.put("phase", "idle");
-            response.put("percent", -1);
-            response.put("message", "");
-            return;
+        if (RemovableStorageFs.exists(f)) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(RemovableStorageFs.openInput(f)))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+                json = sb.toString().trim();
+            } catch (Exception ignored) {}
         }
-        try {
-            JSONObject parsed = new JSONObject(json);
-            long ts = parsed.optLong("ts", 0);
-            String phase = parsed.optString("phase", "");
-            boolean terminal = "error".equals(phase) || "idle".equals(phase)
-                    || ("installing".equals(phase) && parsed.optInt("percent", -1) == 100);
-            if (!terminal && ts > 0 && (System.currentTimeMillis() - ts) > 5 * 60 * 1000L) {
-                response.put("phase", "idle");
-                response.put("percent", -1);
-                response.put("message", "");
+        JSONObject parsed = UpdateProgress.parse(json);
+        if (parsed != null) {
+            try {
+                response.put("phase", parsed.optString("phase", ""));
+                response.put("percent", parsed.optInt("percent", -1));
+                response.put("message", parsed.optString("message", ""));
+                if (parsed.has("error")) {
+                    String error = parsed.optString("error");
+                    response.put("error", com.overdrive.app.updater.AppUpdater.isStorageError(error)
+                            ? Messages.get("errors.update_storage_low") : error);
+                }
                 return;
-            }
-            response.put("phase", phase);
-            response.put("percent", parsed.optInt("percent", -1));
-            response.put("message", parsed.optString("message", ""));
-            if (parsed.has("error")) response.put("error", parsed.optString("error"));
-        } catch (Exception e) {
-            // Malformed JSON → report idle rather than wedge the app poll.
-            response.put("phase", "idle");
-            response.put("percent", -1);
-            response.put("message", "");
+            } catch (Exception ignored) {}
         }
+        JSONObject idle = UpdateProgress.idle();
+        response.put("phase", idle.optString("phase"));
+        response.put("percent", idle.optInt("percent", -1));
+        response.put("message", idle.optString("message"));
     }
 
     /**
@@ -2805,6 +2834,8 @@ public class SurveillanceIpcServer implements Runnable {
         if (!com.overdrive.app.logging.LogUploader.isUploadConfigured()) {
             response.put("success", false);
             response.put("error", "Log upload is not available in this build");
+            response.put("reason", "unavailable");
+            response.put("message", Messages.get("errors.logs_upload_unavailable"));
             return;
         }
         String daemon = request.optString("daemon", "");
@@ -2823,7 +2854,12 @@ public class SurveillanceIpcServer implements Runnable {
             response.put("code", res.code);
             response.put("daemon", daemon);
         } else {
+            // "error" stays English for Telegram; the app toast shows "message".
             response.put("error", res.error != null ? res.error : "upload failed");
+            if (res.reason != null) {
+                response.put("reason", res.reason);
+                response.put("message", Messages.get("errors.logs_upload_" + res.reason));
+            }
         }
     }
 

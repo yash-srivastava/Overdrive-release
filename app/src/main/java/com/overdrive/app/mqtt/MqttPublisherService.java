@@ -1,11 +1,11 @@
 package com.overdrive.app.mqtt;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.Messages;
 
 import org.eclipse.paho.client.mqttv3.MqttCallback;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
-import org.eclipse.paho.client.mqttv3.MqttDeliveryToken;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
@@ -56,8 +56,8 @@ public class MqttPublisherService implements MqttCallback {
     private final String deviceId;
 
     // Paho MQTT client. Volatile: mutated only under the instance lock (connect/
-    // disconnect), but read unsynchronized by status/IPC threads via isConnected()
-    // and getStatus() — those must see a current reference, and must read it ONCE
+    // disconnect), but read unsynchronized by status/IPC threads via getStatus().
+    // That method must see a current reference, and must read it ONCE
     // into a local (two reads can NPE if disconnect() nulls the field in between).
     private volatile MqttClient client;
     private volatile boolean running = false;
@@ -139,8 +139,7 @@ public class MqttPublisherService implements MqttCallback {
 
         String brokerUri = config.getBrokerUri();
         if (brokerUri.isEmpty()) {
-            lastError = "No broker URL configured";
-            logger.error(lastError);
+            logger.error(setLastError("network.mqtt_no_broker_url"));
             return false;
         }
 
@@ -167,10 +166,10 @@ public class MqttPublisherService implements MqttCallback {
             long waitedMs = now - proxyWaitStartMs;
             if (waitedMs < PROXY_WARMUP_GRACE_MS) {
                 connected = false;
-                lastError = "Proxy enabled but not reachable yet (127.0.0.1:"
-                        + ProxyHelper.getExpectedProxyPort() + ") — deferring connect until proxy is up";
+                String english = setLastError("network.mqtt_proxy_not_ready",
+                        String.valueOf(ProxyHelper.getExpectedProxyPort()));
                 if (!loggedProxyWait) {
-                    logger.warn(lastError);
+                    logger.warn(english);
                     loggedProxyWait = true;
                 }
                 return false;
@@ -382,8 +381,8 @@ public class MqttPublisherService implements MqttCallback {
             // real cause (SSL cert rejection, socket timeout, etc.) behind a generic message.
             // Walk the cause chain to extract the actual underlying exception.
             String rootCause = extractRootCause(e);
-            lastError = "Connect failed (reason=" + e.getReasonCode() + ") Cause: " + rootCause;
-            logger.error(lastError);
+            logger.error(setLastError("network.mqtt_connect_failed",
+                    String.valueOf(e.getReasonCode()), String.valueOf(rootCause)));
 
             // Invalidate proxy cache on connection failure — proxy state may have changed
             ProxyHelper.invalidateCache();
@@ -399,11 +398,12 @@ public class MqttPublisherService implements MqttCallback {
             consecutiveFailures++;
             lastFailureRefused = true;
             nextRetryAtNanos = System.nanoTime() + getBackoffSeconds() * 1_000_000_000L;
-            lastError = "Connect error: " + t.getClass().getSimpleName() + ": " + t.getMessage();
-            if (t.getCause() != null) {
-                lastError += " (caused by: " + t.getCause().getMessage() + ")";
-            }
-            logger.error(lastError);
+            String type = t.getClass().getSimpleName();
+            String message = String.valueOf(t.getMessage());
+            logger.error(t.getCause() != null
+                    ? setLastError("network.mqtt_connect_error_caused_by", type, message,
+                            String.valueOf(t.getCause().getMessage()))
+                    : setLastError("network.mqtt_connect_error", type, message));
 
             if (newClient != null) {
                 try { newClient.close(); } catch (Exception ignored) {}
@@ -480,6 +480,7 @@ public class MqttPublisherService implements MqttCallback {
      */
     public synchronized boolean publishTelemetry(JSONObject snapshot) {
         if (!running) return false;
+        if (config.isHomeAssistant()) snapshot = withArraySlots(snapshot);
 
         // Apply a deferred reset requested by the Paho callback thread (HA birth).
         // Done here, on the publish thread, so the differ's HashMap is only ever
@@ -615,15 +616,6 @@ public class MqttPublisherService implements MqttCallback {
     }
 
     /**
-     * Publish a JSON payload to the configured topic (backward-compatible helper —
-     * no change gating). Prefer {@link #publishTelemetry(JSONObject)}.
-     */
-    public synchronized boolean publish(JSONObject payload) {
-        if (!running) return false;
-        return publishString(config.topic, payload.toString(), config.retainMessages, config.qos);
-    }
-
-    /**
      * Publish an arbitrary payload to an arbitrary topic — the seam the automation
      * "Publish MQTT" action uses to notify Home Assistant (or any broker consumer). A
      * relative topic (no leading '/') is scoped under this connection's base topic so a
@@ -664,8 +656,7 @@ public class MqttPublisherService implements MqttCallback {
         } catch (MqttException e) {
             failedPublishes++;
             consecutiveFailures++;
-            lastError = "Publish failed: " + e.getMessage();
-            logger.warn(lastError);
+            logger.warn(setLastError("network.mqtt_publish_failed", String.valueOf(e.getMessage())));
             connected = false;
             ProxyHelper.invalidateCache();
             return false;
@@ -774,6 +765,72 @@ public class MqttPublisherService implements MqttCallback {
         }
         connected = false;
         return reconnectIfDue();
+    }
+
+    private static final String[] WINDOW_SLOTS = {"lf", "rf", "lr", "rr", "sunroof", "sunshade"};
+    private static final String[] SEAT_SLOTS = {"driver", "passenger"};
+
+    /** HA has no array entities: a copy of the snapshot that also carries one key per known array slot. */
+    static JSONObject withArraySlots(JSONObject snapshot) {
+        if (snapshot == null) return null;
+        JSONArray windows = snapshot.optJSONArray("window_open");
+        JSONArray belts = snapshot.optJSONArray("seatbelt");
+        JSONArray heat = snapshot.optJSONArray("seat_heat");
+        JSONArray cool = snapshot.optJSONArray("seat_cool");
+        JSONArray occupancy = snapshot.optJSONArray("passenger_detection");
+        if (windows == null && belts == null && heat == null && cool == null && occupancy == null) {
+            return snapshot;
+        }
+        try {
+            JSONObject out = new JSONObject();
+            Iterator<String> it = snapshot.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                out.put(k, snapshot.opt(k));
+            }
+            if (windows != null) {
+                // Like door_open: 1 once any window reads open, null until all four side windows read.
+                boolean anyOpen = false;
+                boolean sideUnknown = windows.length() < 4;
+                for (int i = 0; i < WINDOW_SLOTS.length && i < windows.length(); i++) {
+                    int v = slotInt(windows, i);
+                    if (v >= 0 && v <= 100) {
+                        out.put("window_open_" + WINDOW_SLOTS[i], v);
+                        if (v > 0) anyOpen = true;
+                    } else if (i < 4) {
+                        sideUnknown = true;
+                    }
+                }
+                out.put("window_open_any", anyOpen ? (Object) 1 : sideUnknown ? JSONObject.NULL : (Object) 0);
+            }
+            putSeatSlots(out, belts, "seatbelt_", 1);
+            putSeatSlots(out, heat, "seat_heat_level_", 9);
+            putSeatSlots(out, cool, "seat_cool_level_", 9);
+            if (occupancy != null && occupancy.length() > 0) {
+                int v = slotInt(occupancy, 0);
+                if (v == 0 || v == 1) out.put("passenger_occupied", v);
+            }
+            return out;
+        } catch (Exception e) {
+            return snapshot;
+        }
+    }
+
+    private static void putSeatSlots(JSONObject out, JSONArray values, String prefix, int maxValue)
+            throws Exception {
+        if (values == null) return;
+        for (int i = 0; i < SEAT_SLOTS.length && i < values.length(); i++) {
+            int v = slotInt(values, i);
+            if (v >= 0 && v <= maxValue) out.put(prefix + SEAT_SLOTS[i], v);
+        }
+    }
+
+    /** Integer slot value, or -1 for null, non-numeric or fractional entries. */
+    private static int slotInt(JSONArray values, int index) {
+        Object v = values.opt(index);
+        if (!(v instanceof Number)) return -1;
+        double d = ((Number) v).doubleValue();
+        return d == Math.rint(d) && d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE ? (int) d : -1;
     }
 
     private Set<String> discoverableKeys(JSONObject snap) {
@@ -934,8 +991,9 @@ public class MqttPublisherService implements MqttCallback {
     @Override
     public void connectionLost(Throwable cause) {
         connected = false;
-        lastError = "Connection lost: " + (cause != null ? extractRootCause(cause) : "unknown");
-        logger.warn(lastError);
+        logger.warn(cause != null
+                ? setLastError("network.mqtt_connection_lost", String.valueOf(extractRootCause(cause)))
+                : setLastError("network.mqtt_connection_lost_unknown"));
         ProxyHelper.invalidateCache();
     }
 
@@ -1042,6 +1100,12 @@ public class MqttPublisherService implements MqttCallback {
         // Delivery confirmed (QoS 1)
     }
 
+    /** Stores the card's last error in the app language and returns it in English for the log. */
+    private String setLastError(String key, Object... args) {
+        lastError = Messages.get(key, args);
+        return Messages.withLocale("en", () -> Messages.get(key, args));
+    }
+
     // ==================== STATUS ====================
 
     /**
@@ -1116,14 +1180,5 @@ public class MqttPublisherService implements MqttCallback {
     // ==================== GETTERS ====================
 
     public MqttConnectionConfig getConfig() { return config; }
-    /** Single volatile read into a local — see the note on {@link #client}. */
-    public boolean isConnected() {
-        MqttClient c = client;
-        return connected && c != null && c.isConnected();
-    }
     public boolean isRunning() { return running; }
-    public long getTotalPublishes() { return totalPublishes; }
-    public long getFailedPublishes() { return failedPublishes; }
-    public long getLastPublishTime() { return lastPublishTime; }
-    public String getLastError() { return lastError; }
 }

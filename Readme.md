@@ -13,11 +13,6 @@
   <a href="#home-assistant-integration">Home Assistant</a> •
   <a href="#translations">Translate</a>
 </p>
-<p align="center">
-  <a href="https://crowdin.com/project/overdrive">
-    <img src="https://badges.crowdin.net/overdrive/localized.svg" alt="Crowdin localization status">
-  </a>
-</p>
 
 Free, open-source dashcam and sentry mode app built specifically for BYD vehicles with DiLink v3. All data stays on your device — no cloud, no accounts, no subscriptions.
 
@@ -43,7 +38,7 @@ Download the latest APK from [GitHub Releases](https://github.com/yash-srivastav
 
 ### 2. Initial Configuration
 1. **Authorize ADB:** On first launch, accept the ADB authentication prompt on your device screen.
-2. **Background Persistence:** In Settings, ensure the **"Disable Autostart"** toggle is **unchecked**. This is critical for reliable background operation.
+2. **Background Persistence:** In Settings, ensure the **"Disable Autostart"** toggle is **unchecked**. This is critical for reliable background operation. On firmware with the BYD auto-start dialog, the setup guide's opt-in automatic recheck verifies the switch after an update (one pass, at most three attempts per install, when parked with the screen on). The WebUI dashboard shows the last observed switch state and time, not a live firmware reading. An unverified state may require an in-car check.
 
 > ⚠️ **CRITICAL: Hard Reboot Required**
 > After the first installation and initial run, you must hard reboot the device:
@@ -80,16 +75,53 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Optimized Recording Pipeline** — <28% CPU, ~150MB memory, <3s boot time
 - **Proximity Recording (Market First)** — Uses BYD's 8 parking radar sensors to trigger recording only when objects approach. Configurable trigger levels, pre-event buffer, and 500ms debouncing.
 - **Advanced Sentry Mode** — 24/7 surveillance with motion detection and AI object recognition
+- **Parked Impact Detection** — Confirmed accelerometer impacts can start or extend a sentry event recording (or be captured in continuous mode), with optional BYD Cloud flash-lights or horn-and-lights deterrence.
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
+- **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction, fan speed and run time, with optional driver and passenger seat heating. Edit saved climate presets in Key Mapping without deleting the dashboard button.
+- **Saved seat positions** — On the Sealion 7 in DiLink 5 mode, view and save the current driver seat and side mirror positions. Movement from saved positions is unavailable on this model.
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
-- **Recording Library** — Calendar view for browsing and managing recordings
+- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters.
+
+### DVR frame rate
+
+In **Settings → Recording → Dashcam**, choose a fixed 15 or 30 FPS for the
+OEM DVR, independent of the **Quality** tab's Camera FPS while driving.
+Choose **Follow** to track the recording frame rate instead. The Follow note
+shows the effective encode rate, which may differ from the requested rate.
+
+### Combined Live View (All + DVR)
+
+On vehicles with an OEM DVR camera configured, the Cameras card in Live View
+shows **All + DVR** (view 9). It combines the DVR with the four AVM cameras
+when simultaneous camera access has been confirmed. If the chip shows an
+information icon, tap it to see why the combined view is unavailable.
+
+On legacy AVMCamera vehicles such as DiLink 3, an unverified result can be
+checked by enabling **Test dual-camera support on next boot** in
+Diagnostics > Camera probe and saving the OEM dashcam settings. Restart
+while parked with ACC confirmed off and reload Live View after the check.
+The check is optional and can interrupt recording; it may be deferred if a
+camera pipeline is already active or ACC-off cannot be confirmed. If only
+single-client support is detected, continue using All Cameras and DVR
+separately. Working individual feeds do not establish simultaneous support.
 
 ## Remote Access
 
-Three options for viewing your car's cameras remotely:
+OverDrive offers four ways to reach the dashboard: locally over LAN, or
+remotely through Cloudflared, Zrok, or Tailscale. WireGuard is an additional
+private-network tunnel primarily intended for services such as MQTT; publishing
+the dashboard over WireGuard is optional and disabled by default.
+
+| Connection | Best suited for | Dashboard access |
+|---|---|---|
+| LAN | Devices on the same WiFi network | Available at the car's LAN address |
+| Cloudflared | Remote access over the internet | Available through the Cloudflare HTTPS tunnel |
+| Zrok | Remote access over the internet | Available through the zrok HTTPS share |
+| Tailscale | Devices connected to the same tailnet | Available through Tailscale |
+| WireGuard | The car reaching services on a private network (such as MQTT) | Off by default; enable dashboard access in WireGuard settings if needed |
 
 ### Local Network (LAN)
 Access at `http://<car-ip>:8080` when on the same WiFi. Zero setup, fastest streaming.
@@ -142,7 +174,7 @@ Only addresses in `AllowedIPs` go through the tunnel. Everything else, including
 - `PersistentKeepalive` defaults to 25 seconds when the config leaves it out. Without it, the mobile carrier's NAT drops the mapping and commands from Home Assistant stop reaching the car.
 - Saving a new config while the tunnel runs applies it within a few seconds.
 - If the Tailscale proxy runs as well, MQTT goes through Tailscale.
-- **Dashboard reachable over WireGuard** (settings dialog, off by default): serves the dashboard on the car's tunnel address, for example `http://10.8.0.2:8080`, so a device on your home network can open it through the WireGuard server like it would over Tailscale. Requests that arrive this way are treated as remote and must log in; only on-device callers skip the login. Switching it restarts the tunnel. Every peer that can reach the car's tunnel IP can reach the login page, so limit the car's address to trusted peers in the firewall rules of your WireGuard server (for example allow only your admin devices to reach it) and keep a strong dashboard password.
+- **Dashboard reachable over WireGuard** (settings dialog or WireGuard dashboard page, off by default): serves the dashboard on the car's tunnel address, for example `http://10.8.0.2:8080`, so a device on your home network can open it through the WireGuard server like it would over Tailscale. Requests that arrive this way are treated as remote and must log in; only on-device callers skip the login. Switching it in the car settings restarts the tunnel. The dashboard page saves the preference only; restart WireGuard on the car to apply it. When the running tunnel reports an exposed port, the dashboard page also shows its tunnel URLs, just like the car settings dialog. Every peer that can reach the car's tunnel IP can reach the login page, so limit the car's address to trusted peers in the firewall rules of your WireGuard server (for example allow only your admin devices to reach it) and keep a strong dashboard password.
 - The config, including the private key, is readable only by OverDrive's daemon user and is not part of config backups.
 
 ## Home Assistant Integration
@@ -330,18 +362,35 @@ Then build with Gradle:
 ./gradlew assembleRelease
 ```
 
-### Closed component: `libod.so`
+### What this repository doesn't include
 
-The blind-spot lens-projection coefficients ship as a prebuilt, closed-source
-`libod.so` (`app/src/main/jniLibs/arm64-v8a/`); its source (`cpp/od/`) is not
-part of this repository. At runtime the library authorizes against the app's
-signing certificate, so a **release** build signed with a different key will
-render the blind-spot camera card black.
+Official builds add a small private overlay to this tree. It holds:
 
-**Debug builds bypass this check** — `./gradlew assembleDebug` works normally
-from a clean clone, including for contributors, and the native build configures
-fine without the `od` source. Only release forks signed with a non-matching key
-are affected.
+- **Custom Layouts**: the full-cluster driver-display layouts, the Dashboard Builder and the cluster
+  carrier. Source builds use the no-op stand-ins in `app/src/oss/`. The Custom Layouts page and the
+  Dashboard Builder say they're part of the official build, and nothing else changes.
+- **DiLink 5 parked keep-alive transport**: shipped here as the prebuilt
+  `app/src/oss/jniLibs/arm64-v8a/libodpark.so`.
+- **Official signing key and service app IDs** (SafeKeep sign-in, log upload). Source builds
+  leave these empty, and SafeKeep asks for your own app registration.
+
+Everything else is in this repository, including the blind-spot lens projection (`app/src/main/cpp/od/`).
+A **release** build signed with a key other than the official one renders the blind-spot card black.
+Debug builds skip that check, so `./gradlew assembleDebug` works from a clean clone.
+
+### Verifying an official APK
+
+Official APKs are always signed with the same certificate:
+
+```bash
+apksigner verify --print-certs overdrive-release-*.apk
+# Signer #1 certificate SHA-256 digest: c4469339686b54b0696e62764586213e06b542cb23fc7e8bc249046b8fd410e5
+```
+
+Any other digest means the APK isn't an official build. From v65.1, every release also lists the APK's
+SHA-256 in `SHA256SUMS`, plus a `release-manifest.json` with the public source commit it was built from.
+The same commit is recorded inside the APK (`BuildConfig.SOURCE_SHA`).
+Building that commit yourself gives a different APK, because it lacks the private overlay and the official key.
 
 ## VLESS Proxy Setup (Optional)
 
@@ -388,27 +437,50 @@ If you want to use Zrok tunneling for remote access, you need your own Zrok invi
 
 ## Translations
 
-OverDrive's UI is translated through [Crowdin](https://crowdin.com/project/overdrive). The app currently ships in **16 languages** (English, German, Spanish, French, Hindi, Italian, Japanese, Korean, Dutch, Norwegian Bokmål, Brazilian Portuguese, Russian, Thai, Turkish, Vietnamese, Simplified Chinese, Traditional Chinese), with another ~14 languages open for community translation (Polish, Czech, Romanian, Catalan, Swedish, Finnish, Danish, Greek, Hungarian, Hebrew, Arabic, Serbian, Ukrainian, Afrikaans).
+OverDrive speaks 20 languages, all translated by drivers like you. Translating now works with one simple spreadsheet per language: no account, no coding.
 
 ### How to help
 
-1. Sign up at [crowdin.com](https://crowdin.com) (free).
-2. Visit the [OverDrive project](https://crowdin.com/project/overdrive) and click **Join**.
-3. Pick a language and translate strings directly in Crowdin's web editor — **no GitHub or coding required**.
+1. **Download your language** from the table below.
+2. **Open it** in Excel, Google Sheets, LibreOffice or Numbers.
+3. **Fill in the yellow cells** in the *translation* column. Untranslated lines are at the top. You can also correct any existing translation. Do as much or as little as you like.
+4. **Send it back:** open a [Translation update](https://github.com/yash-srivastava/Overdrive-release/issues/new?template=translation.yml) and drag your file in, or share it with us on [Discord](https://discord.gg/PZutk9fg4h).
 
-New strings get auto-pre-translated by AI; translators just need to review and correct rather than start from scratch. Brand names (BYD, OverDrive, Tailscale, etc.) are protected — Crowdin's glossary marks them "do not translate".
+Every line is checked before it ships (placeholders like `{name}` and `%s`, brand names, formatting), so a mistake can't break the app. Your translations go out with the next update.
 
-When you save translations they enter as suggestions. Once enough community translators agree, or a proofreader approves, they land in the next release via an automated pull request.
+**Spotted one wrong word?** Use the same [Translation update](https://github.com/yash-srivastava/Overdrive-release/issues/new?template=translation.yml) form: tell us where you saw it and what it should say. No sheet needed.
 
-### Want proofreader access?
+**Missing your language?** Open an issue and we'll set it up.
 
-If you've contributed substantial translations for a language, open an issue or DM the maintainer for **Proofreader** role — that lets you approve translations directly without waiting for review.
+| Language | Translated | Sheet |
+|---|---|---|
+| العربية (Arabic) | 86% | [OverDrive-ar.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ar.xlsx) |
+| 简体中文 (Chinese, Simplified) | 51% | [OverDrive-zh-CN.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-CN.xlsx) |
+| 繁體中文 (Chinese, Traditional) | 93% | [OverDrive-zh-TW.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-TW.xlsx) |
+| Čeština (Czech) | 39% | [OverDrive-cs.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-cs.xlsx) |
+| Nederlands (Dutch) | 95% | [OverDrive-nl.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nl.xlsx) |
+| Français (French) | 50% | [OverDrive-fr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-fr.xlsx) |
+| Deutsch (German) | 49% | [OverDrive-de.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-de.xlsx) |
+| עברית (Hebrew) | 97% | [OverDrive-he.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-he.xlsx) |
+| हिन्दी (Hindi) | 50% | [OverDrive-hi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-hi.xlsx) |
+| Italiano (Italian) | 50% | [OverDrive-it.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-it.xlsx) |
+| 日本語 (Japanese) | 50% | [OverDrive-ja.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ja.xlsx) |
+| 한국어 (Korean) | 50% | [OverDrive-ko.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ko.xlsx) |
+| Norsk bokmål (Norwegian) | 50% | [OverDrive-nb.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nb.xlsx) |
+| Português (Portuguese, Brazil) | 51% | [OverDrive-pt-BR.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-pt-BR.xlsx) |
+| Русский (Russian) | 76% | [OverDrive-ru.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ru.xlsx) |
+| Español (Spanish) | 81% | [OverDrive-es.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-es.xlsx) |
+| ไทย (Thai) | 56% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
+| Türkçe (Turkish) | 66% | [OverDrive-tr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-tr.xlsx) |
+| Tiếng Việt (Vietnamese) | 65% | [OverDrive-vi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-vi.xlsx) |
+
+Developers can still send pull requests on the language files: `app/src/main/assets/web/i18n/<lang>.json`, `app/src/main/assets/server-i18n/<lang>.json` and `app/src/main/res/values-<lang>/`.
 
 ## Community
 
 - [Discord Server](https://discord.gg/PZutk9fg4h)
 - [Report Issues](https://github.com/yash-srivastava/Overdrive-release/issues)
-- [Translate on Crowdin](https://crowdin.com/project/overdrive)
+- [Help translate](#translations)
 
 ## Acknowledgments
 
@@ -418,7 +490,104 @@ If you've contributed substantial translations for a language, open an issue or 
 
 ## Changelog
 
-Condensed highlights below. Full release notes for every version live in [RELEASE_NOTES.md](RELEASE_NOTES.md).
+The latest release in full, then earlier highlights. APKs and per-release notes are on
+[GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v67.0: Meet OverDrive Launcher, a Home Screen Made for Your Car, Plus Navigator on the Head Unit & 60+ Improvements
+
+#### 🚀 OverDrive Launcher
+
+Your head unit finally gets a home screen built for driving. OverDrive Launcher ships with this update and stays off until you switch it on in **Settings → Home launcher**. One tap brings BYD's home back whenever you want it.
+
+- **Four looks** — **Glass** for depth and shine, **Day** for bright sunshine, **Clear** for a calm, minimal screen, and **Auto** to switch with the light. A fresh home starts in Clear.
+- **A home for every moment** — 8 ready-made layouts, each with its own **Park**, **Drive** and **Charging** view, so the screen changes when the car does. Rearrange anything on a 12×6 grid and keep up to 6 layouts of your own.
+- **Your car, in 3D** — Your model in your paint, right on the home screen. Drag to spin it around.
+- **Live apps on the home screen** — Up to 4 live app panes per layout, plus floating and split views, including an OverDrive Map pane. They're real apps you can touch, not thumbnails.
+- **Driving views** — Glass and Clear driving screens show your lane, the traffic around you and your lights.
+- **About 25 cards** — Climate, vehicle controls, Sentry with its latest still, trips, charging and more, all in your units.
+- **Every reading is a shortcut** — Tap anything in the top strip or the Clear header to open what it shows. The bottom bar keeps your dock, climate and editor one tap away.
+- **Portrait too** — The whole home reflows for portrait screens, with its own climate panel.
+- **Plays nicely with CarPlay and Android Auto** — A slim bar over CarPlay and Android Auto, and leaving CarPlay through it tells your iPhone the screen has changed hands.
+
+#### ✨ New
+
+- **Navigator on the head unit** — A live, touchable copy of the app shown on your cluster, right on the head unit.
+- **Sealion 7** — Seat and mirror positions are read and saved, the speed-limit warning joins the switch-off-at-ignition list, and the lane-assist Off actions are confirmed with the car.
+- **Climate** — Long-press the temperature for a quick 17–33 °C wheel.
+- **Dashboard** — Tap the lock to unlock (with a confirmation), and the climate row opens the climate panel.
+- **DiLink 5 ADB** — "Restart ADB in classic mode", when you want the classic connection back.
+- **Languages** — Complete Italian and Portuguese (Brazil), more French, and dates that follow the app's language across the web pages.
+
+#### ⚡ Optimizations
+
+- **Smoother factory dashcam** — Clips are paced by capture time, for a steady frame rate even under load.
+- **Timeline** — Falls back to another decoder, with software last, when the hardware one can't start.
+- **Reverse** — No drive recording starts in R, and the cameras are released sooner.
+
+#### 🛠️ Fixes
+
+- **Sentry** — Stays on and keeps the panel lit when the car's power reading gets stuck on OFF.
+- **Key-fob lock** — After a parked unlock, it waits for a door to open first.
+- **Seats** — Memory works on DiLink 5 right-hand-drive cars, and controls for seat equipment your car doesn't have are hidden.
+- **Recordings** — Fullscreen keeps the clip's shape, Dashcam clips get the right layout tag on DiLink 5, and the list stays under its header on wide screens.
+- **Stability** — A rare freeze between the drivetrain check and battery health estimates is gone.
+- **And more** — The voice pill no longer sticks on "Thinking…", reset results report real failures, OverDrive says when auto-start was re-applied after an update, and the cluster keeps your saved Full setting while CarPlay has the screen.
+
+### Earlier releases
+
+- **v66.4** — Smoother DiLink 3 Recording, CarPlay on the Sealion 7 Cluster, Vietnamese & 30+ Improvements
+- **v66.3** — Smarter Custom Layouts Traffic, Sealion 7 Fixes, Lighter DiLink 3 Recording & 80+ Improvements
+- **v66.2** — Parked Impact Recording, Editable Climate Presets, Lighter Sentry & 50+ Improvements
+- **v66.1** — CarPlay & Android Auto on the Cluster, Live ADAS on Custom Layouts, Blind Spot per Side & 130+ Improvements
+- **v66.0** — Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements
+- **v65.5** — Continuous Playback, Smoother DiLink 5 Layouts & 120+ Improvements
+- **v65.4** — Calls Stay on Your Phone, Richer Custom Layouts & 80+ Fixes
+- **v65.2** — Lighter Surveillance, Smoother Live View & 60+ Fixes
+- **v65.0** — Take Control of Your Full Driver Cluster + Face ID Lock
+- **v64.3** — Living Layouts & Drive-Start Fixes
+- **v64.0** — Pick Your Dashboard or Build Your Own
+- **v63.4.1** — Dashboard Builder
+- **v63.1** — Service Mode, DVR Live View Fixes & More
+- **v63.0** — Custom Layouts for the Driver Display, All Cameras + DVR & More
+- **v62.0** — Recordings Timeline, DiLink 5 Fixes & More
+- **v61.0** — ADB Recovery, DiLink 5 Controls & Projection, Range Calibration, Module Faults & Fixes
+- **v60.4** — Watched Clips, Tailscale Hardening & Fixes
+- **v60.3** — Factory DVR on the Web, Live View Actions & Fixes
+- **v60.1** — Smart Recording Engine, Clip Timer & Fixes
+- **v60.0** — Smoother Screen While Recording & Fixes
+- **v59.0** — Redesigned Car App & Fixes
+- **v58.3** — Sign-in Alerts, Deterrent Markers & Fixes
+- **v58.1** — Signed-in Browsers, Sharper Recordings & Fixes
+- **v58.0** — Trip Briefing, Cluster Layouts, HUD Navigation, New Widgets & Reliability Improvements
+- **v57.0** — Widget Builder & New Navigation Map
+- **v56.0** — Redesigned Web App & BlindSpot Recording
+- **v55.0** — Proximity Lock/Unlock & Voice Assistant: Train Your Voice, Play Your Music
+- **v54.0** — WireGuard Tunnel & Vehicle Setup
+- **v53.1** — RoadSense Slope & Altitude, Atto 3 EVO 360 Camera
+- **v53.0** — Hands-Free Voice & Floating Shortcuts
+- **v52.0** — Widgets Your Way, Odometer & Local Charging Schedules
+- **v51.2** — Local Vehicle Commands
+- **v51.0** — Glass Widgets & BYD Shark 6
+- **v50.0** — SafeKeep Cloud Backup
+- **v49.0** — Parking Intelligence
+- **v48.13** — DiLink 3.0 & 5.0 Fixes, Tailscale HTTPS
+- **v48.0** — Camera Reliability, Telemetry & Projection
+- **v47.0** — Redesigned In-Car Interface
+- **v46.0** — Smarter AI Assistant & Faster DiLink 5 Cameras
+- **v45.9** — Wi‑Fi Controls, IVI Reboot & Remote Back
+- **v45.0** — BYD Sealion 7 & DiLink 5 Support
+- **v44** — Bring Your Own AI Assistant
+- **v43** — Remote Dev View
+- **v42** — Saved Seat Positions
+- **v41** — Live Cabin Audio
+- **v40.2**
+- **v40**
+- **v39.1** — Improved System Performance, Manual Automations & DVR Stability
+- **v39** — New Surveillance Engine
+- **v38**
+- **v37.2**
+- **v37** — Dashboard Refresh, Lite Vehicle Controls & Simpler Camera Setup
+- **v36** — Charging Tariffs, AC Switch-Off Timer & Cabin-Temperature Fixes
 
 ### v35.0 — July 2026: Blind-Spot Camera Fixes & Pick-Your-Overlay
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">Quay lại</string>
+    <string name="projection_cluster_home">Màn hình chính</string>
+    <string name="projection_cluster_volume_down">Âm lượng −</string>
+    <string name="projection_cluster_volume_up">Âm lượng +</string>
+    <string name="projection_cluster_control_unavailable">Không thể điều khiển cụm đồng hồ. Kiểm tra trình chiếu đang hoạt động và khởi động lại dịch vụ nền sau khi cập nhật.</string>
+</resources>

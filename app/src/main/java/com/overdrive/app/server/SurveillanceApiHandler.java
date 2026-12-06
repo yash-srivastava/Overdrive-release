@@ -1,5 +1,7 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.surveillance.GpuSurveillancePipeline;
 import com.overdrive.app.surveillance.SurveillanceConfig;
@@ -41,10 +43,15 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/impact/status") && method.equals("POST")) {
-            JSONObject report = new JSONObject(body == null ? "{}" : body);
-            com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
-                    report.optString("state", ""), report.optLong("samples", 0L),
-                    report.optString("sensor", ""));
+            try {
+                JSONObject report = new JSONObject(body == null ? "{}" : body);
+                com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
+                        report.optString("state", ""), report.optLong("samples", 0L),
+                        report.optString("sensor", ""));
+            } catch (Exception e) {
+                HttpResponse.sendJsonError(out, "Invalid JSON");
+                return true;
+            }
             HttpResponse.sendJsonSuccess(out);
             return true;
         }
@@ -238,7 +245,7 @@ public class SurveillanceApiHandler {
                 return;
             }
             java.io.File file = new java.io.File(path).getCanonicalFile();
-            if (!file.isFile() || file.length() == 0) {
+            if (!RemovableStorageFs.isFile(file) || RemovableStorageFs.length(file) == 0) {
                 HttpResponse.sendError(out, 404, "Deterrent asset missing");
                 return;
             }
@@ -250,8 +257,8 @@ public class SurveillanceApiHandler {
             else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) contentType = "image/jpeg";
             else contentType = "image/png";
             try {
-                input = new java.io.FileInputStream(file);
-                length = file.length();
+                input = RemovableStorageFs.openInput(file);
+                length = RemovableStorageFs.length(file);
             } catch (java.io.IOException missing) {
                 HttpResponse.sendError(out, 404, "Deterrent asset missing");
                 return;
@@ -345,13 +352,13 @@ public class SurveillanceApiHandler {
             OutputStream out, byte[] data, String ext, boolean isVideo) throws Exception {
         synchronized (SCREEN_DETERRENT_ASSET_LOCK) {
             java.io.File dir = new java.io.File(SCREEN_DETERRENT_DIR);
-            if (!dir.isDirectory() && !dir.mkdirs()) {
+            if (!RemovableStorageFs.isDirectory(dir) && !RemovableStorageFs.mkdirs(dir)) {
                 HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_deterrent_dir_failed"));
                 return;
             }
             try {
-                dir.setReadable(true, false);
-                dir.setExecutable(true, false);
+                RemovableStorageFs.setReadable(dir, true, false);
+                RemovableStorageFs.setExecutable(dir, true, false);
             } catch (Exception ignored) {}
 
             java.io.File tmpFile = null;
@@ -365,11 +372,11 @@ public class SurveillanceApiHandler {
                 tmpFile = java.io.File.createTempFile(
                         SCREEN_DETERRENT_PREFIX + "upload.", ".tmp", dir);
                 try (java.io.FileOutputStream fos =
-                             new java.io.FileOutputStream(tmpFile, false)) {
+                             RemovableStorageFs.openOutput(tmpFile, false)) {
                     fos.write(data);
                     fos.getFD().sync();
                 }
-                try { tmpFile.setReadable(true, false); } catch (Exception ignored) {}
+                try { RemovableStorageFs.setReadable(tmpFile, true, false); } catch (Exception ignored) {}
 
                 String reject = isVideo
                         ? validateDeterrentVideo(tmpFile)
@@ -392,7 +399,7 @@ public class SurveillanceApiHandler {
                             tmpFile.toPath(), outFile.toPath());
                 }
                 tmpFile = null;
-                try { outFile.setReadable(true, false); } catch (Exception ignored) {}
+                try { RemovableStorageFs.setReadable(outFile, true, false); } catch (Exception ignored) {}
 
                 boolean persisted =
                         com.overdrive.app.config.UnifiedConfigManager.updateValues(
@@ -401,7 +408,7 @@ public class SurveillanceApiHandler {
                                         "screenDeterrentImagePath",
                                         outFile.getAbsolutePath()));
                 if (!persisted) {
-                    try { outFile.delete(); } catch (Exception ignored) {}
+                    try { RemovableStorageFs.delete(outFile); } catch (Exception ignored) {}
                     HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_deterrent_save_failed"));
                     return;
                 }
@@ -419,7 +426,7 @@ public class SurveillanceApiHandler {
                 HttpResponse.sendJson(out, resp.toString());
             } catch (Throwable t) {
                 if (!configCommitted && outFile != null) {
-                    try { outFile.delete(); } catch (Exception ignored) {}
+                    try { RemovableStorageFs.delete(outFile); } catch (Exception ignored) {}
                 }
                 if (configCommitted) {
                     CameraDaemon.log("Screen deterrent asset committed but response failed: "
@@ -429,7 +436,7 @@ public class SurveillanceApiHandler {
                 }
             } finally {
                 if (tmpFile != null) {
-                    try { tmpFile.delete(); } catch (Exception ignored) {}
+                    try { RemovableStorageFs.delete(tmpFile); } catch (Exception ignored) {}
                 }
             }
         }
@@ -437,7 +444,7 @@ public class SurveillanceApiHandler {
 
     private static void deleteDeterrentAssetsExcept(
             java.io.File dir, java.io.File keep) {
-        java.io.File[] files = dir.listFiles();
+        java.io.File[] files = RemovableStorageFs.listFiles(dir);
         if (files == null) return;
         String keepPath = keep == null ? "" : keep.getAbsolutePath();
         for (java.io.File file : files) {
@@ -448,7 +455,7 @@ public class SurveillanceApiHandler {
             }
             boolean staging = name.endsWith(".tmp");
             if (!staging && !isAllowedDeterrentPath(file.getAbsolutePath())) continue;
-            try { file.delete(); } catch (Exception ignored) {}
+            try { RemovableStorageFs.delete(file); } catch (Exception ignored) {}
         }
     }
 
@@ -606,35 +613,8 @@ public class SurveillanceApiHandler {
             config.put("densityThreshold", sentryConfig.getDensityThreshold());
             config.put("alarmBlockThreshold", sentryConfig.getAlarmBlockThreshold());
             
-            // SOTA: Return sensitivity as slider value (1-5) based on requiredBlocks
-            int reqBlocks = sentryConfig.getRequiredBlocks();
-            int sensitivityLevel;
-            if (reqBlocks >= 4) {
-                sensitivityLevel = 1;  // Strict
-            } else if (reqBlocks == 3) {
-                sensitivityLevel = 2;  // Conservative
-            } else if (reqBlocks == 2) {
-                sensitivityLevel = 3;  // Default
-            } else {
-                sensitivityLevel = 5;  // Aggressive
-            }
-            config.put("sensitivity", sensitivityLevel);
-            
-            // SOTA: Return distance as slider value (1-5) based on minObjectSize
-            float minSize = sentryConfig.getMinObjectSize();
-            int distanceLevel;
-            if (minSize >= 0.22f) {
-                distanceLevel = 1;  // ~3m (near)
-            } else if (minSize >= 0.15f) {
-                distanceLevel = 2;  // ~5m
-            } else if (minSize >= 0.10f) {
-                distanceLevel = 3;  // ~8m
-            } else if (minSize >= 0.06f) {
-                distanceLevel = 4;  // ~10m
-            } else {
-                distanceLevel = 5;  // ~15m (far)
-            }
-            config.put("distance", distanceLevel);
+            config.put("sensitivity", SurveillanceConfigSliders.sensitivityLevel(sentryConfig.getRequiredBlocks()));
+            config.put("distance", SurveillanceConfigSliders.distanceLevel(sentryConfig.getMinObjectSize()));
         } else {
             config.put("sadThreshold", 0.05f);
             config.put("sensitivity", 3);  // Default slider value
@@ -669,7 +649,7 @@ public class SurveillanceApiHandler {
         
         try {
             java.io.File unifiedFile = new java.io.File(UNIFIED_CONFIG_FILE);
-            config.put("lastModified", unifiedFile.exists() ? unifiedFile.lastModified() : System.currentTimeMillis());
+            config.put("lastModified", RemovableStorageFs.exists(unifiedFile) ? RemovableStorageFs.lastModified(unifiedFile) : System.currentTimeMillis());
         } catch (Exception e) {
             config.put("lastModified", System.currentTimeMillis());
         }
@@ -694,8 +674,13 @@ public class SurveillanceApiHandler {
         config.put("deterrentAction", survConfig.optString("deterrentAction", "silent"));
         config.put("deterrentCooldownSeconds", survConfig.optInt("deterrentCooldownSeconds", 60));
         config.put("deterrentTrigger", survConfig.optString("deterrentTrigger", "any"));
+        config.put("deterrentZone", survConfig.optString("deterrentZone", "follow"));
+        config.put("deterrentScheduleEnabled", survConfig.optBoolean("deterrentScheduleEnabled", false));
+        config.put("deterrentScheduleStartMin", survConfig.optInt("deterrentScheduleStartMin", 1200));
+        config.put("deterrentScheduleEndMin", survConfig.optInt("deterrentScheduleEndMin", 360));
         config.put("impactDetection", survConfig.optBoolean("impactDetection", false));
         config.put("impactSensitivity", survConfig.optString("impactSensitivity", "medium"));
+        config.put("impactDeterrentAction", survConfig.optString("impactDeterrentAction", "silent"));
         config.put("screenDeterrentEnabled", survConfig.optBoolean("screenDeterrentEnabled", false));
         config.put("screenDeterrentDurationSeconds", survConfig.optInt("screenDeterrentDurationSeconds", 8));
         config.put("screenDeterrentMessage", survConfig.optString("screenDeterrentMessage", ""));
@@ -767,14 +752,18 @@ public class SurveillanceApiHandler {
         // modelSource=unset renderer default); the toggles stay disabled otherwise.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
-        config.put("assistOff",
-                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                        .fromVehicle(vehicleConfig).toJson());
+        org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
+                .fromVehicle(vehicleConfig).toJson();
+        config.put("assistOff", assistOffJson);
         config.put("assistOffAvailable",
                 com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
                         com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
                         vehicleConfig.optString("modelId", ""),
                         vehicleConfig.optString("modelSource", "")));
+        // D50F head units, any ingestion mode: only the DMS and SLW toggles apply
+        // (D50fDmsOffApplier).
+        config.put("assistOffDmsAvailable",
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.available());
         // HV-battery SoC surveillance cutoff (%). Lives in the "power" section
         // (the key SocCutoffMonitor reads), NOT "surveillance" — surface it on
         // the surveillance config so the General-tab slider can hydrate. 0=Off.
@@ -790,7 +779,7 @@ public class SurveillanceApiHandler {
         if (isAllowedDeterrentPath(imgPath)) {
             try {
                 java.io.File f = new java.io.File(imgPath).getCanonicalFile();
-                hasImage = f.isFile() && f.length() > 0;
+                hasImage = RemovableStorageFs.isFile(f) && RemovableStorageFs.length(f) > 0;
                 if (hasImage) imgPath = f.getAbsolutePath();
             } catch (Exception ignored) {}
         }
@@ -969,6 +958,14 @@ public class SurveillanceApiHandler {
                     config.put("dilink4ViewpointRc",
                         com.overdrive.app.camera.BydApaViewpointHelper.getLastAcquireRc());
                 }
+                // Recording engine (Camera probe): what the running pipeline uses and why.
+                com.overdrive.app.surveillance.GpuSurveillancePipeline enginePipeline =
+                    CameraDaemon.getGpuPipeline();
+                if (enginePipeline != null) {
+                    config.put("recordingEngineActive", enginePipeline.getRecordingEngineActive());
+                    String engineWhy = enginePipeline.getRecordingEngineWhy();
+                    if (engineWhy != null) config.put("recordingEngineWhy", engineWhy);
+                }
             } catch (Exception ignored) {}
         } else {
             config.put("environmentPreset", "outdoor");
@@ -1055,8 +1052,9 @@ public class SurveillanceApiHandler {
                         com.overdrive.app.camera.CameraProfiles.PROFILE_AUTO);
                 if (!com.overdrive.app.camera.CameraConfigResolver
                         .saveCameraProfile(requestedProfile)) {
+                    CameraDaemon.log("Failed to save camera profile: " + requestedProfile);
                     HttpResponse.sendJsonError(out,
-                        "Failed to save camera profile: " + requestedProfile);
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Camera profile saved: " + requestedProfile);
@@ -1084,7 +1082,8 @@ public class SurveillanceApiHandler {
                 }
                 if (mappingJson.optBoolean("clear", false)) {
                     if (!com.overdrive.app.camera.CameraConfigResolver.clearRoleMapping(role)) {
-                        HttpResponse.sendJsonError(out, "Failed to clear role mapping");
+                        HttpResponse.sendJsonError(out,
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                 } else {
@@ -1098,8 +1097,9 @@ public class SurveillanceApiHandler {
                     }
                     if (!com.overdrive.app.camera.CameraConfigResolver
                             .saveRoleMapping(role, source)) {
+                        CameraDaemon.log("Failed to save role mapping for " + role.getKey());
                         HttpResponse.sendJsonError(out,
-                            "Failed to save role mapping for " + role.getKey());
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                 }
@@ -1109,7 +1109,7 @@ public class SurveillanceApiHandler {
             if (configJson.optBoolean("clearCameraRoleMappings", false)) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Camera role mappings are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_role_mapping_dilink5"));
                     return;
                 }
                 for (com.overdrive.app.camera.CameraRole role
@@ -1117,7 +1117,7 @@ public class SurveillanceApiHandler {
                     if (!com.overdrive.app.camera.CameraConfigResolver
                             .clearRoleMapping(role)) {
                         HttpResponse.sendJsonError(out,
-                            "Failed to clear camera role mappings");
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                 }
@@ -1154,7 +1154,7 @@ public class SurveillanceApiHandler {
                     com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
                 if (!dilink5Selected) {
                     HttpResponse.sendJsonError(out,
-                        "DiLink 5 camera mapping is unavailable outside DiLink 5 mode");
+                        Messages.get("errors.surveillance_dilink5_mapping_mode_only"));
                     return;
                 }
                 String requested = configJson.optString(
@@ -1178,7 +1178,7 @@ public class SurveillanceApiHandler {
                 if (!com.overdrive.app.config.UnifiedConfigManager
                         .updateSection("camera", camCfg)) {
                     HttpResponse.sendJsonError(out,
-                        "Could not persist DiLink 5 camera mapping");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log(normalized.isEmpty()
@@ -1192,7 +1192,7 @@ public class SurveillanceApiHandler {
                     com.overdrive.app.camera.camera2.Camera2AvmBackend.CONFIG_SLICE_ORDER_KEY)) {
                 if (!com.overdrive.app.camera.camera2.Camera2Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "The 360 camera order is only available in Camera2 360 mode");
+                        Messages.get("errors.surveillance_camera_order_camera2_only"));
                     return;
                 }
                 String normalized = com.overdrive.app.camera.camera2.Camera2AvmBackend
@@ -1201,7 +1201,7 @@ public class SurveillanceApiHandler {
                             .CONFIG_SLICE_ORDER_KEY, ""));
                 if (normalized == null) {
                     HttpResponse.sendJsonError(out,
-                        "The 360 camera order must name F, R, L and B once each, e.g. B;L;R;F");
+                        Messages.get("errors.surveillance_camera_order_invalid"));
                     return;
                 }
                 org.json.JSONObject camCfg = new org.json.JSONObject();
@@ -1210,7 +1210,7 @@ public class SurveillanceApiHandler {
                     normalized);
                 if (!com.overdrive.app.config.UnifiedConfigManager
                         .updateSection("camera", camCfg)) {
-                    HttpResponse.sendJsonError(out, "Could not persist the 360 camera order");
+                    HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_camera_order_persist_failed"));
                     return;
                 }
                 CameraDaemon.log(normalized.isEmpty()
@@ -1243,18 +1243,7 @@ public class SurveillanceApiHandler {
                 if (sensVal instanceof Number) {
                     int sensitivityLevel = ((Number) sensVal).intValue();
                     if (sensitivityLevel >= 1 && sensitivityLevel <= 5) {
-                        // Map slider value to motion detection thresholds
-                        // 1=Strict (req=4), 2=Conservative (req=3), 3=Default (req=2), 4=Sensitive (req=2), 5=Aggressive (req=1)
-                        int requiredBlocks;
-                        switch (sensitivityLevel) {
-                            case 1: requiredBlocks = 4; break;
-                            case 2: requiredBlocks = 3; break;
-                            case 3: requiredBlocks = 2; break;
-                            case 4: requiredBlocks = 2; break;
-                            case 5: requiredBlocks = 1; break;
-                            default: requiredBlocks = 2; break;
-                        }
-                        
+                        int requiredBlocks = SurveillanceConfigSliders.requiredBlocks(sensitivityLevel);
                         int sensitivityPercent = sensitivityLevel * 20;
                         sentryConfig.setUnifiedSensitivity(sensitivityPercent);
                         sentryConfig.setRequiredBlocks(requiredBlocks);
@@ -1456,7 +1445,8 @@ public class SurveillanceApiHandler {
                 }
             }
             
-            if (configJson.has("impactDetection") || configJson.has("impactSensitivity")) {
+            if (configJson.has("impactDetection") || configJson.has("impactSensitivity")
+                    || configJson.has("impactDeterrentAction")) {
                 java.util.Map<String, Object> impactUpdates = new java.util.HashMap<>();
                 Object enabled = configJson.opt("impactDetection");
                 if (enabled instanceof Boolean) impactUpdates.put("impactDetection", enabled);
@@ -1464,9 +1454,22 @@ public class SurveillanceApiHandler {
                 if ("low".equals(sens) || "medium".equals(sens) || "high".equals(sens)) {
                     impactUpdates.put("impactSensitivity", sens);
                 }
+                String impactAction = configJson.optString("impactDeterrentAction", null);
+                if ("silent".equals(impactAction) || "flash_lights".equals(impactAction)
+                        || "find_car".equals(impactAction)) {
+                    impactUpdates.put("impactDeterrentAction", impactAction);
+                }
                 if (!impactUpdates.isEmpty()) {
-                    com.overdrive.app.config.UnifiedConfigManager.updateValues("surveillance", impactUpdates);
-                    com.overdrive.app.surveillance.impact.ParkedImpactController.reconcileNow();
+                    boolean persisted = com.overdrive.app.config.UnifiedConfigManager
+                            .updateValues("surveillance", impactUpdates);
+                    if (!persisted) {
+                        HttpResponse.sendJsonError(out,
+                                Messages.get("errors.surveillance_setting_save_failed"));
+                        return;
+                    }
+                    if (configJson.has("impactDetection") || configJson.has("impactSensitivity")) {
+                        com.overdrive.app.surveillance.impact.ParkedImpactController.reconcileNow();
+                    }
                 }
             }
 
@@ -1476,6 +1479,36 @@ public class SurveillanceApiHandler {
                         || "person_or_vehicle".equals(trigger)) {
                     com.overdrive.app.config.UnifiedConfigManager.updateValues(
                             "surveillance", java.util.Collections.singletonMap("deterrentTrigger", trigger));
+                }
+            }
+
+            // Deterrent zone: an extra filter on top of the detection zone; "follow" adds none.
+            if (configJson.has("deterrentZone")) {
+                String zone = configJson.optString("deterrentZone", "follow");
+                if ("follow".equals(zone) || "close".equals(zone)
+                        || "normal".equals(zone) || "extended".equals(zone)) {
+                    com.overdrive.app.config.UnifiedConfigManager.updateValues(
+                            "surveillance", java.util.Collections.singletonMap("deterrentZone", zone));
+                }
+            }
+
+            // Deterrent hours: minutes since local midnight, 0..1439.
+            if (configJson.has("deterrentScheduleEnabled") || configJson.has("deterrentScheduleStartMin")
+                    || configJson.has("deterrentScheduleEndMin")) {
+                java.util.Map<String, Object> scheduleUpdates = new java.util.HashMap<>();
+                Object scheduleEnabled = configJson.opt("deterrentScheduleEnabled");
+                if (scheduleEnabled instanceof Boolean) scheduleUpdates.put("deterrentScheduleEnabled", scheduleEnabled);
+                for (String key : new String[]{"deterrentScheduleStartMin", "deterrentScheduleEndMin"}) {
+                    Object minutes = configJson.opt(key);
+                    if (minutes instanceof Number) {
+                        int value = ((Number) minutes).intValue();
+                        if (value >= 0 && value <= 1439 && value == ((Number) minutes).doubleValue()) {
+                            scheduleUpdates.put(key, value);
+                        }
+                    }
+                }
+                if (!scheduleUpdates.isEmpty()) {
+                    com.overdrive.app.config.UnifiedConfigManager.updateValues("surveillance", scheduleUpdates);
                 }
             }
 
@@ -1813,7 +1846,7 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms: bool}}.
+            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw: bool}}.
             // Pure persist into the "vehicle" section; the app-process applier re-reads
             // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
             // explicitly confirmed Sealion 7 selection, so an off-platform preference is
@@ -1834,7 +1867,7 @@ public class SurveillanceApiHandler {
                 }
                 if (assistOffValues.isEmpty()) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw");
                     return;
                 }
                 boolean persisted = com.overdrive.app.config.UnifiedConfigManager
@@ -1864,7 +1897,7 @@ public class SurveillanceApiHandler {
                         return;
                     }
                     java.io.File dir = new java.io.File(SCREEN_DETERRENT_DIR);
-                    if (dir.isDirectory()) {
+                    if (RemovableStorageFs.isDirectory(dir)) {
                         deleteDeterrentAssetsExcept(dir, null);
                     }
                 }
@@ -1880,53 +1913,22 @@ public class SurveillanceApiHandler {
                 
                 CameraDaemon.log("Distance field received: " + distanceStr);
                 
-                // Map distance to minObjectSize for AI detection
-                float minObjSize;
-                String distanceLabel;
-                
+                SurveillanceConfigSliders.Distance distance;
                 try {
                     int distanceValue = Integer.parseInt(distanceStr);
-                    
                     if (distanceValue <= 5) {
-                        // Slider index mapping (1-5):
-                        // 1 = Close (~3m, 25%), 2 = Near (~5m, 18%), 3 = Medium (~8m, 12%), 
-                        // 4 = Far (~10m, 8%), 5 = Very Far (~15m, 5%)
-                        switch (distanceValue) {
-                            case 1: minObjSize = 0.25f; distanceLabel = "CLOSE (~3m)"; break;
-                            case 2: minObjSize = 0.18f; distanceLabel = "NEAR (~5m)"; break;
-                            case 3: minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                            case 4: minObjSize = 0.08f; distanceLabel = "FAR (~10m)"; break;
-                            case 5: minObjSize = 0.05f; distanceLabel = "VERY_FAR (~15m)"; break;
-                            default: minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                        }
-                        CameraDaemon.log("Distance slider index " + distanceValue + " mapped to: " + distanceLabel);
+                        distance = SurveillanceConfigSliders.Distance.forSlider(distanceValue);
+                        CameraDaemon.log("Distance slider index " + distanceValue + " mapped to: " + distance.label);
                     } else {
-                        // Treat as actual distance in meters (6m+)
-                        if (distanceValue <= 5) {
-                            minObjSize = 0.18f; distanceLabel = "NEAR (~5m)";
-                        } else if (distanceValue <= 8) {
-                            minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)";
-                        } else if (distanceValue <= 12) {
-                            minObjSize = 0.08f; distanceLabel = "FAR (~10m)";
-                        } else {
-                            minObjSize = 0.05f; distanceLabel = "VERY_FAR (~15m)";
-                        }
-                        CameraDaemon.log("Distance " + distanceValue + "m mapped to: " + distanceLabel);
+                        distance = SurveillanceConfigSliders.Distance.forMetres(distanceValue);
+                        CameraDaemon.log("Distance " + distanceValue + "m mapped to: " + distance.label);
                     }
                 } catch (NumberFormatException e) {
-                    // Handle preset names (CLOSE, MEDIUM, FAR, VERY_FAR)
-                    String presetName = distanceStr.toUpperCase();
-                    switch (presetName) {
-                        case "CLOSE": minObjSize = 0.25f; distanceLabel = "CLOSE (~3m)"; break;
-                        case "NEAR": minObjSize = 0.18f; distanceLabel = "NEAR (~5m)"; break;
-                        case "FAR": minObjSize = 0.08f; distanceLabel = "FAR (~10m)"; break;
-                        case "VERY_FAR": minObjSize = 0.05f; distanceLabel = "VERY_FAR (~15m)"; break;
-                        case "MEDIUM":
-                        default: minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                    }
-                    CameraDaemon.log("Distance preset name: " + distanceLabel);
+                    distance = SurveillanceConfigSliders.Distance.forName(distanceStr);
+                    CameraDaemon.log("Distance preset name: " + distance.label);
                 }
-                
+                float minObjSize = distance.minObjectSize;
+
                 // Only update minObjectSize - don't touch motion sensitivity settings
                 sentryConfig.setMinObjectSize(minObjSize);
                 configChanged = true;
@@ -1942,7 +1944,7 @@ public class SurveillanceApiHandler {
                 }
                 
                 CameraDaemon.log(String.format("Distance set: %s (minObjectSize=%.0f%%)",
-                    distanceLabel, minObjSize * 100));
+                    distance.label, minObjSize * 100));
             } else {
                 CameraDaemon.log("No distance field in request - using existing config");
             }
@@ -2102,8 +2104,8 @@ public class SurveillanceApiHandler {
                                 }
                                 sentryConfig.setRoiPolygon(q, polygon);
                                 // Per-quadrant versions preserve saved polygon rasterization.
-                                org.json.JSONObject survCfg =
-                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 String gridVersionKey = "roiGridVersion_" + quadrantKeys[q];
                                 survCfg.put(gridVersionKey, configJson.optInt(gridVersionKey,
                                         configJson.optInt("roiGridVersion", 1)));
@@ -2149,8 +2151,8 @@ public class SurveillanceApiHandler {
                             sentryConfig.setRoiEnabled(q, false);
                             if (sentry != null) sentry.clearQuadrantRoi(q);
                             try {
-                                org.json.JSONObject survCfg =
-                                    com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                    com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 survCfg.put(enabledKey, false);
                                 com.overdrive.app.config.UnifiedConfigManager.setSurveillance(survCfg);
                             } catch (Exception e) {
@@ -2198,7 +2200,8 @@ public class SurveillanceApiHandler {
                             }
                             // Persist the block array in unified config
                             try {
-                                org.json.JSONObject survCfg = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 survCfg.put(blocksKey, MotionPipelineV2.roiMaskToJson(blockMask));
                                 survCfg.put("roiEnabled_" + quadrantKeys[q], anyActive);
                                 com.overdrive.app.config.UnifiedConfigManager.setSurveillance(survCfg);
@@ -2228,7 +2231,8 @@ public class SurveillanceApiHandler {
                         }
                     }
                     // Persist schedule to unified config
-                    org.json.JSONObject survConfig = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                    org.json.JSONObject survConfig = new org.json.JSONObject(
+                            com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                     org.json.JSONObject scheduleJson = schedule.toJson();
                     survConfig.put("scheduleEnabled", scheduleJson.optBoolean("scheduleEnabled", false));
                     survConfig.put("scheduleRules", scheduleJson.optJSONArray("scheduleRules"));
@@ -2288,7 +2292,7 @@ public class SurveillanceApiHandler {
             if (configJson.has("manualCameraId")) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Manual camera IDs are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_manual_camera_id_dilink5"));
                     return;
                 }
                 int camId = configJson.optInt("manualCameraId", -1);
@@ -2296,8 +2300,7 @@ public class SurveillanceApiHandler {
                     if (!com.overdrive.app.camera.CameraConfigResolver
                             .isManualPanoCameraIdAllowed(camId)) {
                         HttpResponse.sendJsonError(out,
-                            "DiLink 4 uses the panoramic camera ID exposed "
-                                + "by the vehicle HAL");
+                            Messages.get("errors.surveillance_dilink4_manual_id_locked"));
                         return;
                     }
                     com.overdrive.app.camera.ResolvedCameraConfig resolvedCamera =
@@ -2321,7 +2324,7 @@ public class SurveillanceApiHandler {
                         CameraDaemon.log("Failed to persist manual camera ID " + camId
                             + " — UnifiedConfigManager.updateSection returned false");
                         HttpResponse.sendJsonError(out,
-                            "Could not persist camera config (filesystem permission?)");
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                     CameraDaemon.log("Manual camera ID set: " + camId
@@ -2350,18 +2353,33 @@ public class SurveillanceApiHandler {
                         + laneEnabled
                         + " — UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("decoupledEncoderLane set to " + laneEnabled
                     + " (legacy path only; takes effect on next camera restart)");
                 configChanged = true;
             }
+            // Recording engine: "cpu" / "gpu"; anything else = platform default.
+            // Persist-only like the lane above: applies on the next camera restart.
+            if (configJson.has("recordingEngine")) {
+                String engine = com.overdrive.app.surveillance.RecordingEngine
+                    .normalize(configJson.optString("recordingEngine", ""));
+                if (!com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngineMode(engine)) {
+                    CameraDaemon.log("Failed to persist recordingEngine=" + engine);
+                    HttpResponse.sendJsonError(out,
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
+                    return;
+                }
+                CameraDaemon.log("recordingEngine set to " + (engine.isEmpty() ? "auto" : engine)
+                    + " (takes effect on next camera restart)");
+                configChanged = true;
+            }
             if (configJson.has("clearManualCameraId")
                     && configJson.optBoolean("clearManualCameraId", false)) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Manual camera IDs are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_manual_camera_id_dilink5"));
                     return;
                 }
                 com.overdrive.app.camera.ResolvedCameraConfig resolvedCamera =
@@ -2385,7 +2403,7 @@ public class SurveillanceApiHandler {
                     CameraDaemon.log("Failed to clear manual camera ID — "
                         + "UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Manual camera ID cleared — will auto-detect on next pipeline init");
@@ -2420,7 +2438,7 @@ public class SurveillanceApiHandler {
                     .updateSection("camera", camCfg);
                 if (!saved) {
                     HttpResponse.sendJsonError(out,
-                        "Could not persist DiLink 4 compatibility options");
+                        Messages.get("errors.surveillance_dilink4_options_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("DiLink 4 compatibility options updated: " + camCfg);
@@ -2437,12 +2455,15 @@ public class SurveillanceApiHandler {
                     .toLowerCase(java.util.Locale.US);
                 if (com.overdrive.app.camera.camera2.Camera2Platform.isMode(mode)) {
                     mode = com.overdrive.app.camera.camera2.Camera2Platform.MODE;
+                } else if (com.overdrive.app.camera.AvmSurfaceTexturePlatform.isMode(mode)) {
+                    mode = com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE;
                 } else
                 if (!"default".equals(mode)
                         && !"dilink4".equals(mode)
                         && !"dilink5".equals(mode)) {
                     HttpResponse.sendJsonError(out,
-                        "cameraMode must be 'default', 'dilink4', or 'dilink5', got '"
+                        "cameraMode must be 'default', 'dilink4', 'dilink5', "
+                            + "'camera2', or 'surfacetexture', got '"
                             + mode + "'");
                     return;
                 }
@@ -2469,7 +2490,7 @@ public class SurveillanceApiHandler {
                     CameraDaemon.log("Failed to persist cameraMode=" + mode
                         + " — UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera mode (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_mode_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Camera ingestion mode set: " + mode
@@ -2503,7 +2524,8 @@ public class SurveillanceApiHandler {
             boolean recordingChanged = false;
             if (configJson.has("recordingQuality") || configJson.has("recordingBitrate") || configJson.has("recordingCodec")) {
                 try {
-                    JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
+                    JSONObject recording = new JSONObject(
+                            com.overdrive.app.config.UnifiedConfigManager.getRecording().toString());
                     String appliedTier = null;
                     if (configJson.has("recordingQuality")) {
                         appliedTier = configJson.optString("recordingQuality", "STANDARD");
@@ -2511,7 +2533,7 @@ public class SurveillanceApiHandler {
                         // Legacy path: translate LOW/MEDIUM/HIGH → tier name
                         // and persist under the canonical key.
                         String bitrate = configJson.optString("recordingBitrate", "MEDIUM");
-                        switch (bitrate.toUpperCase()) {
+                        switch (bitrate.toUpperCase(java.util.Locale.ROOT)) {
                             case "LOW":    appliedTier = "ECONOMY"; break;
                             case "MEDIUM": appliedTier = "STANDARD"; break;
                             case "HIGH":   appliedTier = "HIGH"; break;
@@ -3022,9 +3044,9 @@ public class SurveillanceApiHandler {
         try {
             com.overdrive.app.storage.StorageManager storage = com.overdrive.app.storage.StorageManager.getInstance();
             java.io.File survDir = storage.getSurveillanceDir();
-            if (survDir == null || !survDir.exists()) return null;
+            if (survDir == null || !RemovableStorageFs.exists(survDir)) return null;
             
-            java.io.File[] events = survDir.listFiles((dir, name) -> 
+            java.io.File[] events = RemovableStorageFs.listFiles(survDir, (dir, name) -> 
                     name.startsWith("event_") && name.endsWith(".mp4"));
             if (events == null || events.length == 0) return null;
             
@@ -3032,18 +3054,19 @@ public class SurveillanceApiHandler {
             java.util.Arrays.sort(events, (a, b) -> b.getName().compareTo(a.getName()));
             
             // Try the most recent file (fall back to next if extraction fails).
-            // Use the FileDescriptor overload — setDataSource(String) NPEs on the
-            // headless daemon because ActivityThread.currentApplication() is null.
             for (int i = 0; i < Math.min(3, events.length); i++) {
                 android.media.MediaMetadataRetriever retriever = new android.media.MediaMetadataRetriever();
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(events[i])) {
-                    retriever.setDataSource(fis.getFD());
+                try (java.io.FileInputStream fis = RemovableStorageFs.openInput(events[i])) {
+                    if (RemovableStorageFs.needsMediaDataSource(events[i])) RemovableStorageFs.setDataSource(retriever, events[i]);
+                    else retriever.setDataSource(fis.getFD());
                     android.graphics.Bitmap frame = retriever.getFrameAtTime(
                             1000000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     if (frame == null) {
                         frame = retriever.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     }
-                    if (frame != null) return frame;
+                    if (frame != null) {
+                        return com.overdrive.app.surveillance.LensTag.dewarpFrameForClip(frame, events[i]);
+                    }
                 } catch (Exception e) {
                     // Try next file
                 } finally {

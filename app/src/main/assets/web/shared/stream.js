@@ -45,8 +45,27 @@ BYD.stream = {
     latencyCheckInterval: null,
     streamStarted: false,
     selectedQuality: 'MEDIUM',
+    _qualityRequestId: 0,
+    _qualityRequestTail: Promise.resolve(),
+    _broadwayWorkerUrl: null,
     activeFps: 10,  // Updated from /api/stream/quality response; default matches MEDIUM preset
     isDiLink5: false,
+    // Diagnostics require an explicit session switch. No query strings are
+    // used: the Android page router matches /live-view verbatim.
+    diagnosticBroadway: (function() {
+        try { return sessionStorage.getItem('od.broadwayAbDiagnostic') === '1'; }
+        catch (e) { return false; }
+    }()),
+    forceBroadway: (function() {
+        try { return sessionStorage.getItem('od.broadwayAbDiagnostic') === '1'
+            && /^(off|on)$/.test(sessionStorage.getItem('od.broadwayAbMode') || ''); }
+        catch (e) { return false; }
+    }()),
+    reusePlaneTextures: (function() {
+        try { return sessionStorage.getItem('od.broadwayAbDiagnostic') === '1'
+            && sessionStorage.getItem('od.broadwayAbMode') === 'on'; }
+        catch (e) { return false; }
+    }()),
     // Last view mode the backend accepted; currentViewMode is set optimistically.
     confirmedViewMode: -1,
     // Bumped by stopStream. An async start/view-switch compares its captured
@@ -76,7 +95,7 @@ BYD.stream = {
     hasWebCodecs: typeof VideoDecoder !== 'undefined',
 
     _willUseBroadway() {
-        return this.decoderMode === 'broadway' ||
+        return this.forceBroadway || this.decoderMode === 'broadway' ||
             (!(this.hasWebCodecs && typeof SotaPlayer !== 'undefined') &&
              (this.isIOS || !window.MediaSource || typeof JMuxer === 'undefined'));
     },
@@ -96,7 +115,11 @@ BYD.stream = {
         // newer click. Mirrors recording.js _oemPollToken.
         const token = (this._viewPollToken || 0) + 1;
         this._viewPollToken = token;
-        const delays = [500, 1000, 2000, 3000, 4000];
+        // DVR-backed views (6 DVR, 9 All + DVR) wait out a multi-second camera warmup.
+        const dvrView = mode === 6 || mode === 9;
+        const delays = dvrView
+            ? [500, 1000, 1500, 2000, 3000, 3000, 4000]
+            : [500, 1000, 2000, 3000, 4000];
         let data = initialResponse;
         let toastShown = false;
         const cancelled = () => this._viewPollToken !== token
@@ -112,14 +135,14 @@ BYD.stream = {
             await new Promise(r => setTimeout(r, delays[i]));
             if (cancelled()) return { cancelled: true };
             try {
-                // DVR warm-up is completed by the daemon lifecycle worker.
-                // Polling the mutating route endpoint used to re-bind the OEM
-                // source every pass; on single-client HAL variants that could
-                // make the feed alternate between AVM and DVR. Observe mode 6
-                // through the read-only status endpoint after the first click.
-                data = mode === 6
-                    ? await this._requestViewStatus(mode, selectionToken)
-                    : await this._requestViewRoute(mode, selectionToken);
+                // The daemon lifecycle worker completes a DVR warm-up, so DVR views
+                // are observed read-only. Only the pano/stream bring-up, which the
+                // route itself performs, is retried through the route.
+                const routeStillNeeded = !dvrView || (data
+                    && (data.errorCode === 'pano_starting' || data.errorCode === 'stream_starting'));
+                data = routeStillNeeded
+                    ? await this._requestViewRoute(mode, selectionToken)
+                    : await this._requestViewStatus(mode, selectionToken);
             } catch (e) { continue; }
             if (data && data.cancelled) return data;
             if (cancelled()) return { cancelled: true };
@@ -135,7 +158,7 @@ BYD.stream = {
                 // path, hence the mode-based fallback.
                 const key = (data.errorCode && typeof data.errorCode === 'string')
                     ? 'stream.' + data.errorCode
-                    : (mode === 6 ? 'stream.oem_starting' : 'stream.pano_starting');
+                    : (dvrView ? 'stream.oem_starting' : 'stream.pano_starting');
                 const message = BYD.i18n.t(key);
                 if (typeof this.showStartupStatus === 'function') {
                     this.showStartupStatus(message);
@@ -246,91 +269,6 @@ BYD.stream = {
     },
 
     /**
-     * Set quality before streaming starts
-     */
-    setQualityUpfront(quality) {
-        this.selectedQuality = quality;
-        console.log('[Stream] Quality preset:', quality);
-    },
-    
-    /**
-     * Select camera and start streaming
-     */
-    async selectCamera(mode) {
-        this.currentViewMode = mode;
-        
-        // Highlight selected camera on the car diagram
-        this.updateCarDiagram(mode);
-        
-        // Start streaming
-        await this.startStream();
-    },
-    
-    /**
-     * Highlight car section on hover
-     */
-    hoverCam(section) {
-        const sectionMap = {
-            'front': 'hlFront',
-            'rear': 'hlRear', 
-            'left': 'hlLeft',
-            'right': 'hlRight'
-        };
-        
-        // Reset all highlights
-        Object.values(sectionMap).forEach(id => {
-            const el = document.getElementById(id);
-            if (el) {
-                el.style.fill = 'transparent';
-                el.style.stroke = 'transparent';
-            }
-        });
-        
-        // Apply highlight to hovered section
-        if (section && sectionMap[section]) {
-            const el = document.getElementById(sectionMap[section]);
-            if (el) {
-                el.style.fill = 'rgba(0, 212, 170, 0.15)';
-                el.style.stroke = 'rgba(0, 212, 170, 0.5)';
-            }
-        }
-        
-        // Also highlight the label
-        document.querySelectorAll('.cam-label').forEach(label => {
-            if (section && label.classList.contains(section)) {
-                label.classList.add('hover');
-            } else {
-                label.classList.remove('hover');
-            }
-        });
-    },
-    
-    /**
-     * Update car diagram selection
-     */
-    updateCarDiagram(mode) {
-        // Remove all active states
-        document.querySelectorAll('.cam-indicator').forEach(el => el.classList.remove('active'));
-        document.querySelectorAll('.cam-label').forEach(el => el.classList.remove('active'));
-        document.querySelectorAll('.cam-area').forEach(el => el.classList.remove('active'));
-        
-        // Add active state to selected
-        const camMap = { 0: 'all', 1: 'front', 2: 'right', 3: 'rear', 4: 'left' };
-        const camName = camMap[mode];
-        
-        if (mode === 0) {
-            // All cameras - highlight all
-            document.querySelectorAll('.cam-indicator').forEach(el => el.classList.add('active'));
-        } else {
-            const indicator = document.querySelector(`.cam-indicator[data-cam="${mode}"]`);
-            if (indicator) indicator.classList.add('active');
-        }
-        
-        const label = document.querySelector(`.cam-label.${camName}`);
-        if (label) label.classList.add('active');
-    },
-    
-    /**
      * Enable streaming on server
      */
     async enableStreaming() {
@@ -378,6 +316,10 @@ BYD.stream = {
      * Priority: WebCodecs > JMuxer > Broadway
      */
     async initDecoder() {
+        // Diagnostic override: choose Broadway before WebCodecs/JMuxer, and
+        // send decoder=broadway to the backend from the first request.
+        if (this.forceBroadway) return await this.initBroadway();
+
         // Try WebCodecs first (SOTA - best performance)
         if (this.hasWebCodecs && typeof SotaPlayer !== 'undefined') {
             const success = await this.initWebCodecs();
@@ -552,7 +494,7 @@ BYD.stream = {
             const wasmUrl = baseUrl + 'avc.wasm';
             
             // 2. Fetch Decoder.js source code
-            const decoderUrl = baseUrl + "Decoder.js";
+            const decoderUrl = baseUrl + "Decoder.js?v=pool1";
             const response = await fetch(decoderUrl);
             let decoderCode = await response.text();
             
@@ -575,15 +517,33 @@ BYD.stream = {
             // 5. Create Worker from modified source
             const blob = new Blob([decoderCode], { type: 'application/javascript' });
             const workerUrl = URL.createObjectURL(blob);
-            
+            this._broadwayWorkerUrl = workerUrl;
+
             this.broadwayPlayer = new Player({
                 useWorker: true,
+                // WebSocket packets are exclusively consumed by this decoder.
+                // Transfer their buffers instead of copying them on the UI thread.
+                transferMemory: true,
                 workerFile: workerUrl,
                 webgl: true,
-                reuseMemory: this.isDiLink5 === true,
+                // Opt-in diagnostics only; normal Broadway preserves the old GL path.
+                reusePlaneTextures: this.forceBroadway && this.reusePlaneTextures,
+                // GPU readback timings are collected only in forced diagnostic mode.
+                benchmarkPlaneTextures: this.forceBroadway === true,
+                // The canvas consumes each frame synchronously; return its
+                // transferred buffer to the bounded worker pool on every device.
+                reuseMemory: true,
                 size: { width: 1280, height: 960 }
             });
             
+            // The release WebView suppresses console logs; publish each 300-frame
+            // summary into the visible diagnostic overlay as well.
+            this.broadwayPlayer.onPlaneUploadSummary = (summary) => {
+                if (this.diagnosticBroadway && typeof this.showBroadwaySummary === 'function') {
+                    this.showBroadwaySummary(summary);
+                }
+            };
+
             // 6. Setup Canvas
             const container = document.getElementById('sw_container');
             if (container) {
@@ -738,6 +698,7 @@ BYD.stream = {
                 const data = new Uint8Array(event.data);
                 
                 if (this.decoderMode === 'broadway' && this.broadwayPlayer) {
+                    // Ownership moves to the worker; do not read data after decode.
                     this.broadwayPlayer.decode(data);
                 } else if (this.decoderMode === 'jmuxer' && this.jmuxer) {
                     this.jmuxer.feed({ video: data });
@@ -900,24 +861,6 @@ BYD.stream = {
     },
     
     /**
-     * Stop streaming and show camera selector
-     */
-    stopAndShowSelector() {
-        this.stopStream();
-        
-        // Show placeholder, hide overlay
-        const placeholder = document.getElementById('placeholder');
-        const overlay = document.getElementById('streamOverlay');
-        if (placeholder) placeholder.style.display = 'flex';
-        if (overlay) overlay.style.display = 'none';
-        
-        // Reset selection
-        this.currentViewMode = -1;
-        document.querySelectorAll('.cam-indicator').forEach(el => el.classList.remove('active'));
-        document.querySelectorAll('.cam-label').forEach(el => el.classList.remove('active'));
-    },
-    
-    /**
      * Stop streaming
      */
     stopStream(options) {
@@ -968,9 +911,16 @@ BYD.stream = {
         }
         
         if (this.broadwayPlayer) {
+            try {
+                if (this.broadwayPlayer.worker) this.broadwayPlayer.worker.terminate();
+            } catch (e) {}
             this.broadwayPlayer = null;
         }
-        
+        if (this._broadwayWorkerUrl) {
+            try { URL.revokeObjectURL(this._broadwayWorkerUrl); } catch (e) {}
+            this._broadwayWorkerUrl = null;
+        }
+
         // Hide video elements by dropping the .active class, NOT via an inline
         // display:none — inline style outranks the non-important `video.active`
         // rule, so a later restart could never make the legacy player visible.
@@ -1156,12 +1106,25 @@ BYD.stream = {
      * Set streaming quality (saves to backend)
      */
     async setQuality(quality) {
+        const requestId = ++this._qualityRequestId;
         this.selectedQuality = quality;
+        // One request at a time, so the last pick is the one the server keeps.
+        const previous = this._qualityRequestTail;
+        let release;
+        this._qualityRequestTail = new Promise(resolve => { release = resolve; });
         try {
+            await previous;
+            if (requestId !== this._qualityRequestId) return;
             const res = await this._postEmpty('/api/stream/quality/' + quality);
             const data = await res.json();
+            if (requestId !== this._qualityRequestId) return;
             if (data.success) {
-                const displayName = data.displayName || quality;
+                if (data.fps) this.activeFps = data.fps;
+                // Same catalog names as the quality menu; the server's English name is the fallback.
+                const nameKey = 'stream.quality_' + String(data.quality || quality).toLowerCase();
+                const localizedName = BYD.i18n.t(nameKey);
+                const displayName = (localizedName && localizedName !== nameKey)
+                    ? localizedName : (data.displayName || quality);
                 if (BYD.utils && BYD.utils.toast) {
                     // {name}-templated so locales that need a different
                     // separator/word-order can encode it inline rather
@@ -1169,30 +1132,32 @@ BYD.stream = {
                     const tmpl = BYD.i18n.t('stream.quality_set');
                     BYD.utils.toast(tmpl.replace('{name}', displayName), 'info');
                 }
-                // Server restarts encoder with new resolution — the existing WebSocket
-                // connection will receive new SPS/PPS and the decoder handles it automatically
+                // The server applies a new quality when the stream reconnects.
+                this._restartForQuality();
             }
         } catch (e) {
+            if (requestId !== this._qualityRequestId) return;
             console.error('[Stream] Set quality error:', e);
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('stream.quality_failed'), 'error');
+        } finally {
+            release();
         }
     },
-    
-    /**
-     * Toggle fullscreen
-     */
-    toggleFullscreen() {
-        const container = document.getElementById('streamContainer');
-        if (!container) return;
-        
-        this.isFullscreen = !this.isFullscreen;
-        container.classList.toggle('fullscreen', this.isFullscreen);
-        
-        if (this.isFullscreen && container.requestFullscreen) {
-            container.requestFullscreen().catch(() => {});
-        } else if (!this.isFullscreen && document.fullscreenElement) {
-            document.exitFullscreen();
-        }
+
+    // Reconnects the open camera so the new quality takes effect; a closed or hidden stream picks it up when it starts.
+    _restartForQuality() {
+        if (!this.streamStarted || document.hidden) return;
+        const mode = (typeof this.confirmedViewMode === 'number' && this.confirmedViewMode >= 0)
+            ? this.confirmedViewMode
+            : this.currentViewMode;
+        if (typeof mode !== 'number' || mode < 0) return;
+        console.log('[Stream] Quality changed - reconnecting camera:', mode);
+        this.stopStream();
+        // -1 so Live View's same-camera tap does not read this as a toggle-off.
+        this.currentViewMode = -1;
+        Promise.resolve(this.selectCamera(mode)).catch(e => {
+            console.error('[Stream] Reconnect after quality change failed:', e);
+        });
     },
     
     /**
@@ -1243,15 +1208,6 @@ BYD.stream = {
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isFullscreen) {
                 this.toggleFullscreen();
-            }
-        });
-        
-        // Fullscreen change handler
-        document.addEventListener('fullscreenchange', () => {
-            if (!document.fullscreenElement && this.isFullscreen) {
-                this.isFullscreen = false;
-                const container = document.getElementById('streamContainer');
-                if (container) container.classList.remove('fullscreen');
             }
         });
         

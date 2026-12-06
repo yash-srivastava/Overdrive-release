@@ -49,40 +49,11 @@ public final class GenAiVehicleHistory {
     private static final String SOURCE_NONE = "none";
     private static final String SORT_NEWEST = "newest";
 
-    private static final String[] TRIP_KEYS = {
-            "id", "startTime", "endTime", "distanceKm",
-            "odometerStartKm", "odometerEndKm", "durationSeconds",
-            "avgSpeedKmh", "maxSpeedKmh", "socStart", "socEnd",
-            "kwhStart", "kwhEnd", "elecConStart", "elecConEnd",
-            "energyUsedKwh", "signedEnergyKwh", "energyMetered",
-            "efficiencySocPerKm", "energyPerKm", "electricityRate",
-            "currency", "rateSource", "rateLabel", "tripCost",
-            "kinematicState", "gradientProfile", "elevationGainM",
-            "elevationLossM", "avgGradientPercent", "extTempC",
-            "anticipationScore", "smoothnessScore",
-            "speedDisciplineScore", "efficiencyScore",
-            "consistencyScore", "overallScore", "isPhev",
-            "fuelPctStart", "fuelPctEnd", "fuelConStart", "fuelConEnd",
-            "litresUsed", "fuelPricePerL", "fuelCost", "electricCost",
-            "iceSeconds"
-    };
-
     private static final String[] EVENT_KEYS = {
             "type", "timestamp", "dateFormatted", "timeFormatted",
             "peakSeverity", "peakProximity", "personCount",
             "vehicleCount", "bikeCount", "animalCount",
             "storage", "available"
-    };
-
-    private static final String[] CHARGING_KEYS = {
-            "startTime", "endTime", "inProgress", "chargingNow",
-            "startSoc", "endSoc", "energyAdded", "peakPower",
-            "avgPower", "rangeGained", "gunState", "isDc",
-            "electricityRate", "cost", "currency", "timeToFullMin",
-            "tempHigh", "tempLow", "tempAvg", "durationMinutes",
-            "placeLabel", "startOdometerKm", "tariffLabel",
-            "energySource", "energySocKwh", "energyCounterKwh",
-            "energyIncomplete", "energyEstimated"
     };
 
     private static final Set<String> EVENT_TYPES = setOf(
@@ -131,8 +102,7 @@ public final class GenAiVehicleHistory {
             GenAiRuntime runtime, JSONArray messages, String language)
             throws GenAiRuntime.GenAiException {
         if (runtime == null) {
-            throw new GenAiRuntime.GenAiException(
-                    503, "runtime_unavailable",
+            throw failure(503, "runtime_unavailable", "runtime_not_ready",
                     "GenAI runtime is not ready.");
         }
 
@@ -194,15 +164,17 @@ public final class GenAiVehicleHistory {
                     warnings.put(caveat);
                 }
             } catch (Exception ignored) {
-                warnings.put(
+                warnings.put(GenAiText.get(
+                        "genai.history_summary_unavailable",
                         "The grounded AI summary was unavailable; "
-                        + "the local results are still shown.");
+                        + "the local results are still shown."));
             }
         }
         if (result.truncated) {
-            warnings.put(
+            warnings.put(GenAiText.get("genai.history_scan_truncated",
                     "The bounded scan reached " + MAX_SCAN_ROWS
-                    + " records, so the match count is a lower bound.");
+                    + " records, so the match count is a lower bound.",
+                    String.valueOf(MAX_SCAN_ROWS)));
         }
 
         try {
@@ -342,7 +314,7 @@ public final class GenAiVehicleHistory {
     static Plan parsePlan(String raw, long nowMs)
             throws GenAiRuntime.GenAiException {
         JSONObject json = GenAiAutomation.extractObject(raw);
-        if (json == null) throw invalidPlan(
+        if (json == null) throw invalidPlan("history_plan_missing",
                 "The provider did not return a valid history plan.");
         try {
             requireShape(json,
@@ -354,18 +326,20 @@ public final class GenAiVehicleHistory {
             if (!isOneOf(source,
                     SOURCE_TRIPS, SOURCE_EVENTS,
                     SOURCE_CHARGING, SOURCE_NONE)) {
-                throw invalidPlan("Choose one supported history source.");
+                throw invalidPlan("history_plan_source_unsupported",
+                        "Choose one supported history source.");
             }
             String sort = requiredString(json, "sort", 16);
             if (!SORT_NEWEST.equals(sort)) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_sort_unsupported",
                         "Only newest-first history queries are supported.");
             }
             int limit = requiredInt(json, "limit");
             if (limit < 1 || limit > MAX_RESULTS) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_limit_range",
                         "History result limit must be from 1 to "
-                                + MAX_RESULTS + ".");
+                                + MAX_RESULTS + ".",
+                        String.valueOf(MAX_RESULTS));
             }
             long fromMs = requiredLong(json, "fromMs");
             long toMs = requiredLong(json, "toMs");
@@ -387,7 +361,7 @@ public final class GenAiVehicleHistory {
                         || !trip.isUnused()
                         || !event.isUnused()
                         || !charging.isUnused()) {
-                    throw invalidPlan(
+                    throw invalidPlan("history_plan_clarification_query",
                             "A clarification plan must not query history.");
                 }
                 return new Plan(
@@ -396,36 +370,37 @@ public final class GenAiVehicleHistory {
             }
 
             if (SOURCE_NONE.equals(source)) {
-                throw invalidPlan("A history source is required.");
+                throw invalidPlan("history_plan_source_required",
+                        "A history source is required.");
             }
             if (fromMs <= 0L || toMs <= 0L || fromMs > toMs) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_range_invalid",
                         "The history time range is invalid.");
             }
             if (toMs > nowMs + FUTURE_SLACK_MS) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_range_future",
                         "The history time range extends into the future.");
             }
             if (toMs - fromMs > MAX_WINDOW_MS) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_window_too_long",
                         "Choose a history window of 366 days or less.");
             }
             if (SOURCE_TRIPS.equals(source)
                     && (!event.isUnused()
                     || !charging.isUnused())) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_mixed_sources",
                         "The history plan mixes multiple sources.");
             }
             if (SOURCE_EVENTS.equals(source)
                     && (!trip.isUnused()
                     || !charging.isUnused())) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_mixed_sources",
                         "The history plan mixes multiple sources.");
             }
             if (SOURCE_CHARGING.equals(source)
                     && (!trip.isUnused()
                     || !event.isUnused())) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_mixed_sources",
                         "The history plan mixes multiple sources.");
             }
             return new Plan(
@@ -434,14 +409,14 @@ public final class GenAiVehicleHistory {
         } catch (GenAiRuntime.GenAiException e) {
             throw e;
         } catch (Exception e) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_unreadable",
                     "The provider returned an unreadable history plan.");
         }
     }
 
     static JSONObject safeTripCard(JSONObject row) throws Exception {
         long id = positiveId(row, "id");
-        JSONObject card = GenAiContext.copyAllowed(row, TRIP_KEYS);
+        JSONObject card = GenAiContext.copyTripFields(row);
         card.put("kind", "trip");
         card.put("id", id);
         return card;
@@ -465,8 +440,7 @@ public final class GenAiVehicleHistory {
 
     static JSONObject safeChargingCard(JSONObject row) throws Exception {
         long id = positiveId(row, "id");
-        JSONObject card = GenAiContext.copyAllowed(
-                row, CHARGING_KEYS);
+        JSONObject card = GenAiContext.copyChargingSessionFields(row);
         card.put("kind", "charging");
         card.put("id", id);
         return card;
@@ -534,19 +508,30 @@ public final class GenAiVehicleHistory {
                         f.minPeakPowerKw, f.maxPeakPowerKw);
     }
 
+    // The reply when nothing matched or the summary failed: one whole sentence per source.
     static String fallbackText(Execution result) {
         String noun = sourceNoun(result.source);
         if (result.totalMatches <= 0) {
-            return "No matching " + noun
-                    + " were found in the requested time range.";
+            return GenAiText.get("genai.history_none_" + result.source,
+                    "No matching " + noun
+                    + " were found in the requested time range.");
         }
-        String count = result.countIsExact
-                ? String.valueOf(result.totalMatches)
-                : "at least " + result.totalMatches;
-        return "Found " + count + " matching " + noun
-                + (result.cards.length() < result.totalMatches
-                || !result.countIsExact
-                ? "; showing " + result.cards.length() + "." : ".");
+        String key = "genai.history_found_" + result.source;
+        String total = String.valueOf(result.totalMatches);
+        String shown = String.valueOf(result.cards.length());
+        if (!result.countIsExact) {
+            return GenAiText.get(key + "_at_least", "Found at least "
+                    + total + " matching " + noun + "; showing " + shown
+                    + ".", total, shown);
+        }
+        if (result.cards.length() < result.totalMatches) {
+            return GenAiText.get(key + "_showing", "Found " + total
+                    + " matching " + noun + "; showing " + shown + ".",
+                    total, shown);
+        }
+        return GenAiText.get(
+                key + (result.totalMatches == 1 ? "_one" : "_many"),
+                "Found " + total + " matching " + noun + ".", total);
     }
 
     private static Execution executePlan(Plan plan)
@@ -560,7 +545,8 @@ public final class GenAiVehicleHistory {
         if (SOURCE_CHARGING.equals(plan.source)) {
             return executeCharging(plan);
         }
-        throw invalidPlan("A history source is required.");
+        throw invalidPlan("history_plan_source_required",
+                "A history source is required.");
     }
 
     private static Execution executeTrips(Plan plan)
@@ -568,7 +554,7 @@ public final class GenAiVehicleHistory {
         TripAnalyticsManager manager =
                 CameraDaemon.getTripAnalyticsManager();
         if (manager == null || manager.getDatabase() == null) {
-            throw sourceUnavailable(
+            throw sourceUnavailable("history_trip_analytics_unavailable",
                     "Trip analytics is unavailable.");
         }
         TripApiHandler handler = new TripApiHandler(manager);
@@ -587,7 +573,8 @@ public final class GenAiVehicleHistory {
             JSONObject response = handler.handleRequest(
                     uri, "GET", new HashMap<>(), null);
             JSONArray rows = successfulArray(
-                    response, "trips", "Trip history is unavailable.");
+                    response, "trips", "history_trips_unavailable",
+                    "Trip history is unavailable.");
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.optJSONObject(i);
                 if (row == null || !matchesTrip(plan, row)) continue;
@@ -610,7 +597,7 @@ public final class GenAiVehicleHistory {
     private static Execution executeCharging(Plan plan)
             throws GenAiRuntime.GenAiException {
         if (CameraDaemon.getChargingSessionManager() == null) {
-            throw sourceUnavailable(
+            throw sourceUnavailable("history_charging_analytics_unavailable",
                     "Charging analytics is unavailable.");
         }
         ChargingApiHandler handler = new ChargingApiHandler(
@@ -631,7 +618,7 @@ public final class GenAiVehicleHistory {
             JSONObject response = handler.handleRequest(
                     uri, "GET", new HashMap<>(), null);
             JSONArray rows = successfulArray(
-                    response, "sessions",
+                    response, "sessions", "history_charging_unavailable",
                     "Charging history is unavailable.");
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.optJSONObject(i);
@@ -657,14 +644,14 @@ public final class GenAiVehicleHistory {
             throws GenAiRuntime.GenAiException {
         RecordingsIndex index = RecordingsIndex.getInstance();
         if (!index.isAvailable()) {
-            throw sourceUnavailable(
+            throw sourceUnavailable("history_recordings_unavailable",
                     "Recording history is unavailable.");
         }
         RecordingsIndex.WarmupSnapshot warmup =
                 index.warmupState();
         if (!warmup.complete) {
-            throw new GenAiRuntime.GenAiException(
-                    503, "recordings_warming",
+            throw failure(503, "recordings_warming",
+                    "history_recordings_indexing",
                     "Recording history is still being indexed.");
         }
 
@@ -685,7 +672,7 @@ public final class GenAiVehicleHistory {
         List<JSONObject> rows = index.queryRecordings(
                 filter, plan.limit, 0);
         if (index.isUnavailableForClients()) {
-            throw sourceUnavailable(
+            throw sourceUnavailable("history_recordings_unavailable",
                     "Recording history is unavailable.");
         }
         JSONArray cards = new JSONArray();
@@ -756,14 +743,14 @@ public final class GenAiVehicleHistory {
     }
 
     private static JSONArray successfulArray(
-            JSONObject response, String key, String message)
-            throws GenAiRuntime.GenAiException {
+            JSONObject response, String key, String messageKey,
+            String message) throws GenAiRuntime.GenAiException {
         if (response == null
                 || !response.optBoolean("success", false)) {
-            throw sourceUnavailable(message);
+            throw sourceUnavailable(messageKey, message);
         }
         JSONArray rows = response.optJSONArray(key);
-        if (rows == null) throw sourceUnavailable(message);
+        if (rows == null) throw sourceUnavailable(messageKey, message);
         return rows;
     }
 
@@ -787,8 +774,8 @@ public final class GenAiVehicleHistory {
                 return question;
             }
         }
-        throw new GenAiRuntime.GenAiException(
-                400, "invalid_history_request",
+        throw failure(400, "invalid_history_request",
+                "history_question_required",
                 "A valid user history question is required.");
     }
 
@@ -873,19 +860,19 @@ public final class GenAiVehicleHistory {
     private static void requireShape(
             JSONObject object, String... requiredKeys)
             throws GenAiRuntime.GenAiException {
-        if (object == null) throw invalidPlan(
+        if (object == null) throw invalidPlan("history_plan_object_missing",
                 "A required history object is missing.");
         Set<String> allowed = setOf(requiredKeys);
         for (String key : requiredKeys) {
             if (!object.has(key)) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_field_missing",
                         "A required history field is missing.");
             }
         }
         Iterator<String> keys = object.keys();
         while (keys.hasNext()) {
             if (!allowed.contains(keys.next())) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_field_unsupported",
                         "The history plan contains an unsupported field.");
             }
         }
@@ -895,7 +882,7 @@ public final class GenAiVehicleHistory {
             JSONObject object, String key)
             throws GenAiRuntime.GenAiException {
         JSONObject value = object.optJSONObject(key);
-        if (value == null) throw invalidPlan(
+        if (value == null) throw invalidPlan("history_plan_filter_missing",
                 "A required history filter is missing.");
         return value;
     }
@@ -906,7 +893,7 @@ public final class GenAiVehicleHistory {
         Object value = object.opt(key);
         if (!(value instanceof String)
                 || ((String) value).length() > maxLength) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_string_invalid",
                     "A history string field is invalid.");
         }
         return (String) value;
@@ -917,7 +904,7 @@ public final class GenAiVehicleHistory {
             throws GenAiRuntime.GenAiException {
         Object value = object.opt(key);
         if (!(value instanceof Boolean)) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_boolean_invalid",
                     "A history boolean field is invalid.");
         }
         return ((Boolean) value).booleanValue();
@@ -929,7 +916,7 @@ public final class GenAiVehicleHistory {
         long value = requiredLong(object, key);
         if (value < Integer.MIN_VALUE
                 || value > Integer.MAX_VALUE) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_integer_invalid",
                     "A history integer field is invalid.");
         }
         return (int) value;
@@ -940,7 +927,7 @@ public final class GenAiVehicleHistory {
             throws GenAiRuntime.GenAiException {
         Object value = object.opt(key);
         if (!(value instanceof Number)) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_integer_invalid",
                     "A history integer field is invalid.");
         }
         double number = ((Number) value).doubleValue();
@@ -950,7 +937,7 @@ public final class GenAiVehicleHistory {
                 || number < Long.MIN_VALUE
                 || number > Long.MAX_VALUE
                 || (double) asLong != number) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_integer_invalid",
                     "A history integer field is invalid.");
         }
         return asLong;
@@ -961,14 +948,14 @@ public final class GenAiVehicleHistory {
             throws GenAiRuntime.GenAiException {
         Object value = object.opt(key);
         if (!(value instanceof Number)) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_number_invalid",
                     "A history numeric filter is invalid.");
         }
         double number = ((Number) value).doubleValue();
         if (!Double.isFinite(number)
                 || (number != -1d && number < 0d)
                 || (maximum >= 0d && number > maximum)) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_number_invalid",
                     "A history numeric filter is invalid.");
         }
         return number;
@@ -980,7 +967,7 @@ public final class GenAiVehicleHistory {
             throws GenAiRuntime.GenAiException {
         JSONArray array = object.optJSONArray(key);
         if (array == null || array.length() > maxItems) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_list_invalid",
                     "A history filter list is invalid.");
         }
         LinkedHashSet<String> out = new LinkedHashSet<>();
@@ -988,7 +975,7 @@ public final class GenAiVehicleHistory {
             Object value = array.opt(i);
             if (!(value instanceof String)
                     || !allowed.contains(value)) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_value_unsupported",
                         "A history filter value is unsupported.");
             }
             out.add((String) value);
@@ -1001,7 +988,7 @@ public final class GenAiVehicleHistory {
             throws GenAiRuntime.GenAiException {
         if (minimum >= 0d && maximum >= 0d
                 && minimum > maximum) {
-            throw invalidPlan(
+            throw invalidPlan("history_plan_min_over_max",
                     "A history minimum exceeds its maximum.");
         }
     }
@@ -1085,21 +1072,25 @@ public final class GenAiVehicleHistory {
         return new LinkedHashSet<>(Arrays.asList(values));
     }
 
+    /** English for logs; userMessage() in the app language for the client. */
+    private static GenAiRuntime.GenAiException failure(int status,
+            String code, String key, String english, Object... args) {
+        return new GenAiRuntime.GenAiException(status, code, english,
+                GenAiText.get("genai." + key, english, args));
+    }
+
     private static GenAiRuntime.GenAiException invalidPlan(
-            String message) {
-        return new GenAiRuntime.GenAiException(
-                422, "invalid_history_plan", message);
+            String key, String english, Object... args) {
+        return failure(422, "invalid_history_plan", key, english, args);
     }
 
     private static GenAiRuntime.GenAiException sourceUnavailable(
-            String message) {
-        return new GenAiRuntime.GenAiException(
-                503, "history_source_unavailable", message);
+            String key, String english) {
+        return failure(503, "history_source_unavailable", key, english);
     }
 
     private static GenAiRuntime.GenAiException internalError() {
-        return new GenAiRuntime.GenAiException(
-                500, "history_query_failed",
+        return failure(500, "history_query_failed", "history_query_failed",
                 "Could not complete the vehicle-history query.");
     }
 
@@ -1269,7 +1260,7 @@ public final class GenAiVehicleHistory {
                     json, "country", 2).trim();
             if (!country.isEmpty()
                     && !country.matches("[A-Za-z]{2}")) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_country_invalid",
                         "The event country filter is invalid.");
             }
             return new EventFilters(
@@ -1338,13 +1329,13 @@ public final class GenAiVehicleHistory {
                     "minPeakPowerKw", "maxPeakPowerKw");
             String type = requiredString(json, "type", 16);
             if (!isOneOf(type, "any", "ac", "dc")) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_charging_type_invalid",
                         "The charging type filter is invalid.");
             }
             String state = requiredString(json, "state", 16);
             if (!isOneOf(
                     state, "any", "completed", "in_progress")) {
-                throw invalidPlan(
+                throw invalidPlan("history_plan_charging_state_invalid",
                         "The charging state filter is invalid.");
             }
             ChargingFilters out = new ChargingFilters(

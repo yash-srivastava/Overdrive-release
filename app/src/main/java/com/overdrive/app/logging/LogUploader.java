@@ -53,12 +53,14 @@ public final class LogUploader {
     public static final class Result {
         public final boolean ok;
         public final String code;   // e.g. "7F3K-9QX2" on success
-        public final String error;  // non-null on failure
-        private Result(boolean ok, String code, String error) {
-            this.ok = ok; this.code = code; this.error = error;
+        public final String error;  // non-null on failure, English (logs, IPC)
+        /** Stable failure code: unavailable, read_failed, empty, rejected, no_code, network. */
+        public final String reason;
+        private Result(boolean ok, String code, String error, String reason) {
+            this.ok = ok; this.code = code; this.error = error; this.reason = reason;
         }
-        static Result success(String code) { return new Result(true, code, null); }
-        static Result failure(String error) { return new Result(false, null, error); }
+        static Result success(String code) { return new Result(true, code, null, null); }
+        static Result failure(String reason, String error) { return new Result(false, null, error, reason); }
     }
 
     /**
@@ -70,16 +72,16 @@ public final class LogUploader {
      */
     public static Result upload(String logFilePath, String daemonLabel, String appVersion) {
         if (!isUploadConfigured()) {
-            return Result.failure("Upload not configured in this build");
+            return Result.failure("unavailable", "Upload not configured in this build");
         }
         String content;
         try {
-            content = readTail(logFilePath, MAX_TAIL_BYTES);
+            content = readTailWithPrevious(logFilePath, MAX_TAIL_BYTES);
         } catch (Exception e) {
-            return Result.failure("Could not read log: " + e.getMessage());
+            return Result.failure("read_failed", "Could not read log: " + e.getMessage());
         }
         if (content == null || content.trim().isEmpty()) {
-            return Result.failure("Log is empty or missing");
+            return Result.failure("empty", "Log is empty or missing");
         }
         content = redact(content);
 
@@ -87,9 +89,35 @@ public final class LogUploader {
             return doUpload(content, daemonLabel, appVersion);
         } catch (Exception e) {
             Log.w(TAG, "Upload failed: " + e.getMessage());
-            return Result.failure(e.getMessage() != null ? e.getMessage() : "upload failed");
+            return Result.failure("network", e.getMessage() != null ? e.getMessage() : "upload failed");
         }
     }
+
+    /**
+     * #1911: the launcher rotates a daemon log to {@code <log>.1} on restart and when it grows past
+     * 5 MB. When the current file is shorter than the budget, the rest comes from the end of the
+     * previous generation, older text first and marked, so a restart doesn't hide what led up to it.
+     */
+    static String readTailWithPrevious(String path, long maxBytes) throws Exception {
+        String current = readTail(path, maxBytes);
+        long used = current == null ? 0 : current.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        long room = maxBytes - used - PREVIOUS_LOG_MARKER_BYTES;
+        if (room < MIN_PREVIOUS_LOG_BYTES) return current;
+        String previous;
+        try {
+            previous = readTail(path + ".1", room);
+        } catch (Exception unreadable) {
+            return current;
+        }
+        if (previous == null || previous.isEmpty()) return current;
+        return previous + (previous.endsWith("\n") ? "" : "\n")
+                + "----- previous log above (" + new File(path).getName() + ".1); current log below -----\n"
+                + (current == null ? "" : current);
+    }
+
+    private static final long PREVIOUS_LOG_MARKER_BYTES = 128;
+    /** Not worth adding less than this of the previous generation. */
+    private static final long MIN_PREVIOUS_LOG_BYTES = 16 * 1024;
 
     /** Read at most {@code maxBytes} from the END of the file (UTF-8). */
     static String readTail(String path, long maxBytes) throws Exception {
@@ -126,16 +154,16 @@ public final class LogUploader {
         // Bearer / Authorization tokens
         Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._-]{12,}"),
         // key=value or "key":"value" / key: value for sensitive key names.
-        // Require a leading word boundary so camelCase identifiers such as
-        // `resolveLeaseSpecialDevice: BYDAutoSpecialDevice` or `isAccStateAuthoritative`
-        // do not match mid-identifier, while still redacting `Device: <id>` prose lines
-        // when `Device` is a standalone token and the value is not a dotted Java FQN.
-        Pattern.compile("(?i)\\b(token|secret|password|passwd|apikey|api_key|authorization|auth_?token|deviceid|device_id|did|chat_?id)" +
+        // No leading \\b: prefixed keys (access_token, wifiPassword, client_secret,
+        // geminiApiKey) must stay masked. Bare `device` is handled by the prose rule below.
+        Pattern.compile("(?i)(token|secret|password|passwd|apikey|api_key|auth|deviceid|device_id|did|chat_?id)" +
                 "(\"?\\s*[:=]\\s*\"?)([A-Za-z0-9._:\\-]{4,})"),
     };
 
+    // "Device: <id>" prose (AuthManager). Skips camelCase keys (SpecialDevice:) and dotted
+    // FQN values, but still masks an id that ends a sentence.
     private static final Pattern PROSE_DEVICE_ID_REDACTOR =
-            Pattern.compile("(?i)(?<![A-Za-z0-9_.])(device)(\\s*:\\s*)([A-Za-z0-9_\\-]{8,})(?![A-Za-z0-9_.])");
+            Pattern.compile("(?i)(?<![A-Za-z0-9_.])(device)(\\s*:\\s*)([A-Za-z0-9_\\-]{4,})(?![A-Za-z0-9_]|\\.[A-Za-z0-9_])");
 
     // Signed thumb / parking-asset tokens in a logged request line: /thumb/x.jpg?t=<jws>.
     // The key name is a bare "t" so the sensitive-key pattern above misses it. Length bound
@@ -243,10 +271,10 @@ public final class LogUploader {
                 } catch (Exception ignored) {}
                 // Non-2xx is a definitive server verdict, not a transport
                 // failure — don't trigger the direct-retry for it.
-                return Result.failure(err);
+                return Result.failure("rejected", err);
             }
             String code = new JSONObject(body).optString("code", "");
-            if (code.isEmpty()) return Result.failure("No code returned");
+            if (code.isEmpty()) return Result.failure("no_code", "No code returned");
             return Result.success(code);
         }
     }

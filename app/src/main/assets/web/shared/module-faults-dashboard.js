@@ -3,6 +3,7 @@
     'use strict';
 
     var POLL_INTERVAL_MS = 60000;
+    var REQUEST_TIMEOUT_MS = 15000;
     var dashboard = {
         timer: null,
         request: null,
@@ -14,6 +15,15 @@
                 var value = window.BYD && BYD.i18n && BYD.i18n.t
                     ? BYD.i18n.t(fullKey, params) : null;
                 return value && value !== fullKey ? value : fallback;
+            } catch (_) { return fallback; }
+        },
+
+        count: function (n) {
+            var fallback = n === 1 ? '1 module warning' : n + ' module warnings';
+            try {
+                var key = 'moduleFaults.dashboard_warning_count';
+                var value = window.BYD && BYD.i18n && BYD.i18n.plural ? BYD.i18n.plural(key, n, { count: n }) : null;
+                return value && value !== key ? value : fallback;
             } catch (_) { return fallback; }
         },
 
@@ -32,23 +42,42 @@
         refresh: function () {
             if (this.request) return this.request;
             var self = this;
-            this.request = window.fetch('/api/diagnostics/module-faults', {
+            var options = {
                 method: 'GET',
                 cache: 'no-store',
                 headers: { 'Accept': 'application/json' }
+            };
+            var abort = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+            if (abort) options.signal = abort.signal;
+            var timeout;
+            var deadline = new Promise(function (resolve, reject) {
+                timeout = window.setTimeout(function () {
+                    reject(new Error('Module-fault diagnostics timed out'));
+                    if (abort) abort.abort();
+                }, REQUEST_TIMEOUT_MS);
+            });
+            var responsePayload = Promise.resolve().then(function () {
+                return window.fetch('/api/diagnostics/module-faults', options);
             }).then(function (response) {
                 return response.json().then(function (payload) {
                     if (!response.ok || !payload || payload.success !== true) {
                         throw new Error('Module-fault diagnostics unavailable');
                     }
-                    self.render(payload);
+                    return payload;
                 });
+            });
+            // Race the entire response, including its body. A timed-out response
+            // must never render, even on browsers that cannot abort fetch.
+            this.request = Promise.race([responsePayload, deadline]).then(function (payload) {
+                self.render(payload);
             }).catch(function () {
                 // A failed/stale diagnostics request must not imply that the
                 // vehicle is fault-free. Keep the last known warning visible.
             }).then(function () {
+                window.clearTimeout(timeout);
                 self.request = null;
             }, function () {
+                window.clearTimeout(timeout);
                 self.request = null;
             });
             return this.request;
@@ -75,11 +104,7 @@
             }
 
             countNode.textContent = String(warnings.length);
-            summaryNode.textContent = this.t(
-                'dashboard_warning_count',
-                warnings.length + ' module warning(s)',
-                { count: warnings.length }
-            );
+            summaryNode.textContent = this.count(warnings.length);
             while (listNode.firstChild) listNode.removeChild(listNode.firstChild);
             warnings.forEach(function (module) {
                 var item = document.createElement('li');

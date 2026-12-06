@@ -1,5 +1,6 @@
 package com.overdrive.app.navmap.motion
 
+import com.overdrive.app.navmap.nav.NavGeometry
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -270,7 +271,7 @@ class NavMotionModel {
     }
 
     companion object {
-        private const val M_PER_DEG = 6_371_000.0 * Math.PI / 180.0
+        private const val M_PER_DEG = NavGeometry.METERS_PER_DEGREE
         // Correction ease: ω 3.2/s settles a fix's error in ~1 s with no overshoot.
         private const val ALONG_OMEGA = 3.2
         private const val LATERAL_OMEGA = 3.0

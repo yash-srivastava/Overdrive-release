@@ -4,6 +4,7 @@ import android.os.IInterface;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -67,6 +68,90 @@ final class DiLink5DoorLockControl {
             this.state = state;
             this.observedAtElapsedMs = observedAtElapsedMs;
             this.reason = reason;
+        }
+    }
+
+    static final class ReadBackoff {
+        static final int FAILURE_THRESHOLD = 5;
+        static final long[] STEP_MS = { 10_000L, 30_000L, 60_000L };
+
+        private Object lastDevice;
+        private String lastModeGeneration;
+        private int consecutiveFailures;
+        private long nextProbeAtElapsedMs;
+        private ReadResult lastResult;
+
+        static boolean isUnsupportedReadback(ReadResult result) {
+            if (result == null || result.state != 0 || result.reason == null) return false;
+            return "driver-door lock readback unavailable".equals(result.reason)
+                    || result.reason.startsWith("typed door-lock read failed")
+                    || result.reason.startsWith("typed door-lock rail unavailable");
+        }
+
+        private static boolean sameFailure(ReadResult previous, ReadResult current) {
+            return previous != null
+                    && current != null
+                    && previous.nativeState == current.nativeState
+                    && Objects.equals(previous.reason, current.reason);
+        }
+
+        synchronized ReadResult cachedResultIfBackingOff(
+                Object device, String modeGeneration, long nowElapsedMs) {
+            if (device != lastDevice || !Objects.equals(modeGeneration, lastModeGeneration)) {
+                reset();
+                return null;
+            }
+            if (lastResult != null && nextProbeAtElapsedMs > 0L && nowElapsedMs < nextProbeAtElapsedMs) {
+                return lastResult;
+            }
+            return null;
+        }
+
+        synchronized void record(
+                Object device, String modeGeneration, ReadResult result, long nowElapsedMs) {
+            if (device != lastDevice || !Objects.equals(modeGeneration, lastModeGeneration)) {
+                reset();
+                lastDevice = device;
+                lastModeGeneration = modeGeneration;
+            }
+            if (result == null || result.state != 0) {
+                consecutiveFailures = 0;
+                nextProbeAtElapsedMs = 0L;
+                lastResult = null;
+                return;
+            }
+            if (isUnsupportedReadback(result)) {
+                if (sameFailure(lastResult, result)) {
+                    consecutiveFailures++;
+                } else {
+                    consecutiveFailures = 1;
+                }
+                lastResult = result;
+                if (consecutiveFailures >= FAILURE_THRESHOLD) {
+                    int step = Math.min(consecutiveFailures - FAILURE_THRESHOLD, STEP_MS.length - 1);
+                    nextProbeAtElapsedMs = nowElapsedMs + STEP_MS[step];
+                } else {
+                    nextProbeAtElapsedMs = 0L;
+                }
+                return;
+            }
+            reset();
+        }
+
+        synchronized void reset() {
+            lastDevice = null;
+            lastModeGeneration = null;
+            consecutiveFailures = 0;
+            nextProbeAtElapsedMs = 0L;
+            lastResult = null;
+        }
+
+        synchronized int consecutiveFailures() {
+            return consecutiveFailures;
+        }
+
+        synchronized long nextProbeAtElapsedMs() {
+            return nextProbeAtElapsedMs;
         }
     }
 

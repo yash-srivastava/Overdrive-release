@@ -1,8 +1,10 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import android.provider.Settings
 import com.overdrive.app.logging.LogManager
+import com.overdrive.app.util.ShellProcessScripts
 
 /**
  * Launches daemon processes via ADB shell using app_process.
@@ -20,6 +22,9 @@ class DaemonLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "DaemonLauncher"
         
@@ -99,9 +104,6 @@ class DaemonLauncher(
         // setPkg2AccWhiteList, stealing AVMCamera feed from the dashcam app.
         private const val USE_PRIVILEGED_SHELL_FOR_SENTRY = false
         
-        // ACC Sentry daemon MUST run via ADB shell (UID 2000) for screen control
-        private const val USE_ADB_SHELL_FOR_ACC_SENTRY = true
-        
         // Guards to prevent concurrent launch attempts (shared across all instances).
         //
         // These are TIMESTAMPED, not plain booleans: a launch sets the guard to
@@ -154,12 +156,11 @@ class DaemonLauncher(
          *         it can concatenate cleanly into a one-line payload.
          */
         fun psAwkKill(pattern: String): String =
-            "MY_PID=\$\$; ps -A -o PID,ARGS | grep -F '$pattern' | grep -v grep " +
-            "| awk '{print \$1}' | while read pid; do " +
-            "if [ \"\$pid\" != \"\$MY_PID\" ]; then kill -9 \$pid 2>/dev/null; fi; done"
+            ShellProcessScripts.psAwkKill(pattern)
 
         /** Newline-terminated form for use inside `buildString` script bodies. */
-        fun psAwkKillLine(pattern: String): String = psAwkKill(pattern) + "\n"
+        fun psAwkKillLine(pattern: String): String =
+            ShellProcessScripts.psAwkKillLine(pattern)
 
         const val CLOUDFLARED_STOPPED = "CLOUDFLARED_STOPPED"
         const val CLOUDFLARED_STILL_RUNNING = "CLOUDFLARED_STILL_RUNNING"
@@ -616,7 +617,6 @@ class DaemonLauncher(
                 "LOG_FILE=\"$ACC_SENTRY_DAEMON_LOG\"",
                 "LOCK_FILE=\"$lockFile\"",
                 "SENTINEL=\"${com.overdrive.app.util.ScratchRoot.path("acc_sentry_daemon.disabled")}\"",
-                "SENTINEL_ALT=\"${com.overdrive.app.util.ScratchRoot.counterpartPath("acc_sentry_daemon.disabled")}\"",
                 // "Vehicle ON only" parked-shutdown marker (ParkedShutdown.MARKER_PATH).
                 // Unlike every other watchdog, THIS one does NOT exit on it: acc_sentry_daemon
                 // is the parked ACC judge — the park reaper deliberately spares it, it is the
@@ -627,7 +627,6 @@ class DaemonLauncher(
                 // cadence (see the sleep at the bottom of the loop) so a crash-looping daemon
                 // cannot keep a parked head unit busy. In onAndOff it exists only after a low-battery cutoff.
                 "PARKED=\"${com.overdrive.app.util.ScratchRoot.path("overdrive_parked_shutdown")}\"",
-                "PARKED_ALT=\"${com.overdrive.app.util.ScratchRoot.counterpartPath("overdrive_parked_shutdown")}\"",
                 "PARKED_RESPAWNS=0",
                 *(if (enableDi5HealthSupervision) listOf(
                     "HEALTH_FILE=\"$healthFile\"",
@@ -651,7 +650,7 @@ class DaemonLauncher(
                 "echo \"[\$(date)] Waiting for system boot to complete...\" >> \$LOG_FILE",
                 "BOOT_WAIT=0",
                 "while [ \"\$(getprop sys.boot_completed)\" != \"1\" ] && [ \$BOOT_WAIT -lt 120 ]; do",
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user during boot-wait. Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -670,7 +669,7 @@ class DaemonLauncher(
                 // per respawn). Both truncate in place — see helper docs.
                 *logRotateGuardLines().toTypedArray(),
                 "",
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user (sentinel file exists). Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -696,7 +695,7 @@ class DaemonLauncher(
                     "  kill \$HEALTH_WATCH_PID 2>/dev/null; wait \$HEALTH_WATCH_PID 2>/dev/null",
                     "  rm -f \"\$HEALTH_FILE\" \"\$HEALTH_FILE\".tmp.* 2>/dev/null"
                 ) else emptyList()).toTypedArray(),
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user (sentinel written during shutdown). Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -719,7 +718,7 @@ class DaemonLauncher(
                 // Both back-offs poll the marker every 10 s so that the moment the
                 // park ends (marker erased on ACC-on) the judge is back within 10 s
                 // instead of at the end of a long sleep.
-                "  if [ -f \"\$PARKED\" ] || [ -f \"\$PARKED_ALT\" ]; then",
+                "  if [ -f \"\$PARKED\" ]; then",
                 "    PARKED_RESPAWNS=\$((PARKED_RESPAWNS + 1))",
                 "    if [ \$PARKED_RESPAWNS -gt 5 ]; then",
                 "      echo \"[\$(date)] Parked (marker present) — respawn #\$PARKED_RESPAWNS, backing off 5 min\" >> \"\$LOG_FILE\"",
@@ -728,7 +727,7 @@ class DaemonLauncher(
                 "      echo \"[\$(date)] Parked (marker present) — respawn #\$PARKED_RESPAWNS in 30s\" >> \"\$LOG_FILE\"",
                 "      PARK_WAIT=3",
                 "    fi",
-                "    while [ \$PARK_WAIT -gt 0 ] && { [ -f \"\$PARKED\" ] || [ -f \"\$PARKED_ALT\" ]; }; do",
+                "    while [ \$PARK_WAIT -gt 0 ] && [ -f \"\$PARKED\" ]; do",
                 "      sleep 10",
                 "      PARK_WAIT=\$((PARK_WAIT - 1))",
                 "    done",
@@ -774,9 +773,7 @@ class DaemonLauncher(
                 "LOG_FILE=\"$TELEGRAM_DAEMON_LOG\"",
                 "LOCK_FILE=\"${com.overdrive.app.util.ScratchRoot.path("telegram_bot_daemon.lock")}\"",
                 "SENTINEL=\"${com.overdrive.app.util.ScratchRoot.path("telegram_bot_daemon.disabled")}\"",
-                "SENTINEL_ALT=\"${com.overdrive.app.util.ScratchRoot.counterpartPath("telegram_bot_daemon.disabled")}\"",
                 "PARKED=\"${com.overdrive.app.util.ScratchRoot.path("overdrive_parked_shutdown")}\"",
-                "PARKED_ALT=\"${com.overdrive.app.util.ScratchRoot.counterpartPath("overdrive_parked_shutdown")}\"",
                 "APK_PATH=\"$apkPath\"",
                 "RETRY_COUNT=0",
                 "HEALTHY_UPTIME_SEC=300",
@@ -804,7 +801,7 @@ class DaemonLauncher(
                 // Catch a log left oversized by a previous run before relaunch;
                 // real-time bounding is the poller co-process below.
                 *logRotateGuardLines().toTypedArray(),
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ] || [ -f \"\$PARKED\" ] || [ -f \"\$PARKED_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$PARKED\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user (sentinel file exists). Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -838,7 +835,7 @@ class DaemonLauncher(
                 "  END_EPOCH=\$(awk '{print int(\$1)}' /proc/uptime 2>/dev/null || date +%s)",
                 "  UPTIME_SEC=\$((END_EPOCH - START_EPOCH))",
                 "  if [ \$UPTIME_SEC -lt 0 ]; then UPTIME_SEC=0; fi",
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ] || [ -f \"\$PARKED\" ] || [ -f \"\$PARKED_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$PARKED\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user (sentinel written during shutdown). Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -884,6 +881,7 @@ class DaemonLauncher(
             val appProcessLine =
                 "  CLASSPATH=${cameraClasspathPrefix()}$apkPath app_process " +
                 "-Djava.library.path=$nativeLibDir:/system/lib64:/vendor/lib64:/product/lib64:/odm/lib64 " +
+                com.overdrive.app.daemon.DaemonHeap.launchArgs(android.os.Build.VERSION.SDK_INT) +
                 "${proxyArgs}/system/bin " +
                 "--nice-name=$CAMERA_DAEMON_PROCESS " +
                 "com.overdrive.app.daemon.CameraDaemon " +
@@ -895,9 +893,7 @@ class DaemonLauncher(
                 "LOG_FILE=\"$CAMERA_DAEMON_LOG\"",
                 "LOCK_FILE=\"${com.overdrive.app.util.ScratchRoot.path("camera_daemon.lock")}\"",
                 "SENTINEL=\"${com.overdrive.app.util.ScratchRoot.path("camera_daemon.disabled")}\"",
-                "SENTINEL_ALT=\"${com.overdrive.app.util.ScratchRoot.counterpartPath("camera_daemon.disabled")}\"",
                 "PARKED=\"${com.overdrive.app.util.ScratchRoot.path("overdrive_parked_shutdown")}\"",
-                "PARKED_ALT=\"${com.overdrive.app.util.ScratchRoot.counterpartPath("overdrive_parked_shutdown")}\"",
                 "RETRY_COUNT=0",
                 "HEALTHY_UPTIME_SEC=300",
                 *watchdogOwnershipLines(
@@ -910,7 +906,7 @@ class DaemonLauncher(
                 // Catch a log left oversized by a previous run before relaunch;
                 // real-time bounding is the poller co-process below.
                 *logRotateGuardLines().toTypedArray(),
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ] || [ -f \"\$PARKED\" ] || [ -f \"\$PARKED_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$PARKED\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user (sentinel file exists). Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -926,7 +922,7 @@ class DaemonLauncher(
                 "  END_EPOCH=\$(awk '{print int(\$1)}' /proc/uptime 2>/dev/null || date +%s)",
                 "  UPTIME_SEC=\$((END_EPOCH - START_EPOCH))",
                 "  if [ \$UPTIME_SEC -lt 0 ]; then UPTIME_SEC=0; fi",
-                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$SENTINEL_ALT\" ] || [ -f \"\$PARKED\" ] || [ -f \"\$PARKED_ALT\" ]; then",
+                "  if [ -f \"\$SENTINEL\" ] || [ -f \"\$PARKED\" ]; then",
                 "    echo \"[\$(date)] Daemon disabled by user (sentinel written during shutdown). Exiting watchdog.\" >> \"\$LOG_FILE\"",
                 "    exit 0",
                 "  fi",
@@ -1184,6 +1180,7 @@ class DaemonLauncher(
             append("CLASSPATH=${cameraClasspathPrefix()}$apkPath ")
             append("app_process ")
             append("-Djava.library.path=$nativeLibDir:/system/lib64:/vendor/lib64:/product/lib64:/odm/lib64 ")
+            append(com.overdrive.app.daemon.DaemonHeap.launchArgs(android.os.Build.VERSION.SDK_INT))
             append(proxyArgs)
             append("/system/bin ")
             append("--nice-name=$CAMERA_DAEMON_PROCESS ")
@@ -1210,7 +1207,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch CameraDaemon: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -1362,7 +1359,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch SentryDaemon: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -1420,16 +1417,16 @@ class DaemonLauncher(
                 override fun onSuccess(logContent: String) {
                     if (logContent.trim().isNotEmpty()) {
                         logManager.error(TAG, "SentryDaemon failed to start. Log: $logContent")
-                        callback.onError("SentryDaemon failed to start. Log:\n$logContent")
+                        callback.onError(strings.getString(R.string.daemon_err_failed_to_start_log, "SentryDaemon", logContent))
                     } else {
                         logManager.error(TAG, "SentryDaemon process not found and no log output")
-                        callback.onError("SentryDaemon process not found and no log output")
+                        callback.onError(strings.getString(R.string.daemon_err_process_not_found, "SentryDaemon"))
                     }
                 }
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "SentryDaemon process not found and couldn't read log: $error")
-                    callback.onError("SentryDaemon process not found and no log output")
+                    callback.onError(strings.getString(R.string.daemon_err_process_not_found, "SentryDaemon"))
                 }
             }
         )
@@ -1521,7 +1518,7 @@ class DaemonLauncher(
         callback: LaunchCallback
     ) {
         if (guardHeld(accSentryLaunchStartedAt)) {
-            callback.onError("AccSentryDaemon launch already in progress")
+            callback.onError(strings.getString(R.string.daemon_err_launch_in_progress, "AccSentryDaemon"))
             return
         }
         accSentryLaunchStartedAt = System.currentTimeMillis()
@@ -1744,7 +1741,7 @@ class DaemonLauncher(
                 override fun onError(error: String) {
                     accSentryLaunchStartedAt = 0L  // Reset flag
                     logManager.error(TAG, "Failed to launch AccSentryDaemon (fallback): $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -1778,14 +1775,14 @@ class DaemonLauncher(
                                 override fun onSuccess(logContent: String) {
                                     if (logContent.trim().isNotEmpty()) {
                                         logManager.error(TAG, "AccSentryDaemon failed. Log: $logContent")
-                                        callback.onError("AccSentryDaemon failed:\n$logContent")
+                                        callback.onError(strings.getString(R.string.daemon_err_failed_log, "AccSentryDaemon", logContent))
                                     } else {
-                                        callback.onError("AccSentryDaemon not found and no log")
+                                        callback.onError(strings.getString(R.string.daemon_err_not_found_no_log, "AccSentryDaemon"))
                                     }
                                 }
                                 
                                 override fun onError(error: String) {
-                                    callback.onError("AccSentryDaemon not found")
+                                    callback.onError(strings.getString(R.string.daemon_err_not_found, "AccSentryDaemon"))
                                 }
                             }
                         )
@@ -1794,47 +1791,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     accSentryLaunchStartedAt = 0L  // Reset flag
-                    callback.onError("Failed to verify AccSentryDaemon: $error")
-                }
-            }
-        )
-    }
-    
-    /**
-     * Stop the AccSentryDaemon and its watchdog script.
-     * ps+awk+kill matches both daemon (--nice-name=acc_sentry_daemon) and
-     * watchdog shell (sh /data/local/tmp/start_acc_sentry.sh) in one pass.
-     */
-    fun stopAccSentryDaemon(callback: LaunchCallback) {
-        logManager.info(TAG, "Stopping AccSentryDaemon and watchdog...")
-        callback.onLog("Stopping AccSentryDaemon...")
-
-        // Use executeScript (tmpfile) so the calling shell's argv stays
-        // free of any pattern. Sentinel + chmod first (defense for any
-        // straggler watchdog that the kill misses), watchdog-script rm,
-        // ps+awk+kill, settle + lock-rm.
-        adbShellExecutor.executeScript(
-            scriptBody = "echo \"disabled by ui at \$(date)\" > /data/local/tmp/acc_sentry_daemon.disabled\n" +
-                "chmod 666 /data/local/tmp/acc_sentry_daemon.disabled 2>/dev/null\n" +
-                "rm -f /data/local/tmp/start_acc_sentry.sh 2>/dev/null\n" +
-                psAwkKillLine("acc_sentry") +
-                "sleep 1\n" +
-                "rm -f /data/local/tmp/acc_sentry_daemon.lock " +
-                "$ACC_SENTRY_WATCHDOG_PID_FILE 2>/dev/null\n" +
-                "rm -rf $ACC_SENTRY_WATCHDOG_LOCK_PATH 2>/dev/null\n" +
-                "echo done\n",
-            callback = object : AdbShellExecutor.ShellCallback {
-                override fun onSuccess(output: String) {
-                    logManager.info(TAG, "AccSentryDaemon stopped")
-                    callback.onLog("AccSentryDaemon stopped")
-                    callback.onLaunched()
-                }
-                
-                override fun onError(error: String) {
-                    // pkill returns error if no process found - that's fine
-                    logManager.info(TAG, "AccSentryDaemon stopped (or was not running)")
-                    callback.onLog("AccSentryDaemon stopped")
-                    callback.onLaunched()
+                    callback.onError(strings.getString(R.string.daemon_err_verify_failed, "AccSentryDaemon", error))
                 }
             }
         )
@@ -1915,7 +1872,7 @@ class DaemonLauncher(
                 override fun onSuccess(output: String) {
                     if (output.contains("USER_STOP")) {
                         logManager.info(TAG, "Telegram start aborted: user stop recorded")
-                        guarded.onError("Daemon was stopped by the user")
+                        guarded.onError(strings.getString(R.string.daemon_err_stopped_by_user))
                         return
                     }
                     if (output.contains("SUPERVISED:")) {
@@ -1932,7 +1889,7 @@ class DaemonLauncher(
                     // State unknown: never relaunch on it. Look once more only while this launch
                     // still owns the guard (past it, a newer launch may run), then report.
                     logManager.warn(TAG, "Telegram supervision probe failed: $error")
-                    val giveUp = { guarded.onError("Could not check the Telegram daemon: $error") }
+                    val giveUp = { guarded.onError(strings.getString(R.string.daemon_err_telegram_check_failed, error)) }
                     if (retriesLeft > 0 && telegramGuardHasRoom(launchEpoch)) {
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             if (telegramGuardHasRoom(launchEpoch)) {
@@ -2003,7 +1960,7 @@ class DaemonLauncher(
                 override fun onSuccess(output: String) {
                     if (output.contains("USER_STOP") || output.contains("aborted")) {
                         logManager.info(TAG, "Telegram launch aborted: user stop recorded")
-                        callback.onError("Daemon was stopped by the user")
+                        callback.onError(strings.getString(R.string.daemon_err_stopped_by_user))
                         return
                     }
                     logManager.info(TAG, "TelegramBotDaemon watchdog launched")
@@ -2045,7 +2002,7 @@ class DaemonLauncher(
                 }
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to write Telegram watchdog: $error")
-                    callback.onError("Watchdog script write failed: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_watchdog_write_failed, error))
                 }
             }
         )
@@ -2083,10 +2040,10 @@ class DaemonLauncher(
                     if (output.contains("MACHINE_STOP:")) {
                         val reason = output.substringAfter("MACHINE_STOP:").trim()
                         logManager.info(TAG, "Telegram launch held by a system stop: $reason")
-                        callback.onError("Daemon was stopped by the system ($reason)")
+                        callback.onError(strings.getString(R.string.daemon_err_stopped_by_system, reason))
                     } else if (output.contains("USER_STOP")) {
                         logManager.info(TAG, "Telegram launch superseded by a user stop")
-                        callback.onError("Daemon was stopped by the user")
+                        callback.onError(strings.getString(R.string.daemon_err_stopped_by_user))
                     } else if (output.trim().isNotEmpty()) {
                         val parts = output.trim().split(Regex("\\s+"))
                         val pid = parts.getOrNull(0) ?: "?"
@@ -2107,14 +2064,14 @@ class DaemonLauncher(
                                 override fun onSuccess(logContent: String) {
                                     if (logContent.trim().isNotEmpty()) {
                                         logManager.error(TAG, "TelegramBotDaemon failed. Log: $logContent")
-                                        callback.onError("TelegramBotDaemon failed:\n$logContent")
+                                        callback.onError(strings.getString(R.string.daemon_err_failed_log, "TelegramBotDaemon", logContent))
                                     } else {
-                                        callback.onError("TelegramBotDaemon not found and no log")
+                                        callback.onError(strings.getString(R.string.daemon_err_not_found_no_log, "TelegramBotDaemon"))
                                     }
                                 }
                                 
                                 override fun onError(error: String) {
-                                    callback.onError("TelegramBotDaemon not found")
+                                    callback.onError(strings.getString(R.string.daemon_err_not_found, "TelegramBotDaemon"))
                                 }
                             }
                         )
@@ -2128,7 +2085,7 @@ class DaemonLauncher(
                             verifyTelegramDaemonRunning(callback, retriesLeft - 1)
                         }, 3000)
                     } else {
-                        callback.onError("Failed to verify TelegramBotDaemon: $error")
+                        callback.onError(strings.getString(R.string.daemon_err_verify_failed, "TelegramBotDaemon", error))
                     }
                 }
             }
@@ -2356,13 +2313,7 @@ class DaemonLauncher(
                 command = "echo 'id' | nc localhost 1234 2>/dev/null | head -1",
                 callback = object : AdbShellExecutor.ShellCallback {
                     override fun onSuccess(output: String) {
-                        /*if (output.contains("uid=1000")) {
-                            logManager.info(TAG, "Privileged shell available (UID 1000 confirmed)")
-                            callback.onLog("Using privileged shell (UID 1000)...")
-                            // For privileged shell, redirect to /dev/null since system user can't write to /data/local/tmp
-                            val privCmd = "nohup sh -c '$innerCmd' > /dev/null 2>&1 &"
-                            launchProxyDaemonViaPrivilegedShell(privCmd, callback)
-                        } else*/ if (output.contains("uid=")) {
+                        if (output.contains("uid=")) {
                             logManager.warn(TAG, "Shell available but not UID 1000: $output")
                             callback.onLog("Shell not UID 1000, using ADB shell...")
                             val adbCmd = "nohup sh -c '$innerCmd' > $PROXY_DAEMON_LOG 2>&1 &"
@@ -2389,35 +2340,6 @@ class DaemonLauncher(
         }
     }
     
-    private fun launchProxyDaemonViaPrivilegedShell(cmd: String, callback: LaunchCallback) {
-        // Escape single quotes for piping through nc
-        // Replace ' with '\'' (end quote, escaped quote, start quote)
-        val escapedCmd = cmd.replace("'", "'\\''")
-        val ncCmd = "echo '$escapedCmd' | nc localhost 1234"
-        
-        logManager.debug(TAG, "Executing via privileged shell: $ncCmd")
-        
-        adbShellExecutor.execute(
-            command = ncCmd,
-            callback = object : AdbShellExecutor.ShellCallback {
-                override fun onSuccess(output: String) {
-                    logManager.info(TAG, "ProxyDaemon launch via privileged shell: $output")
-                    callback.onLog("Launch command sent via privileged shell, verifying...")
-                    
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        verifyDaemonRunning(PROXY_DAEMON_PROCESS, "ProxyDaemon", PROXY_DAEMON_LOG, callback)
-                    }, 2000)
-                }
-                
-                override fun onError(error: String) {
-                    logManager.error(TAG, "Privileged shell launch failed: $error, falling back to ADB")
-                    callback.onLog("Privileged shell failed, using ADB shell...")
-                    launchProxyDaemonViaAdb(cmd, callback)
-                }
-            }
-        )
-    }
-    
     private fun launchProxyDaemonViaAdb(cmd: String, callback: LaunchCallback) {
         adbShellExecutor.execute(
             command = cmd,
@@ -2433,7 +2355,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch ProxyDaemon: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -2485,13 +2407,6 @@ class DaemonLauncher(
                 }
             }
         )
-    }
-    
-    /**
-     * Check if proxy daemon is running.
-     */
-    fun isProxyDaemonRunning(callback: (Boolean) -> Unit) {
-        isDaemonRunning(PROXY_DAEMON_PROCESS, callback)
     }
     
     /**
@@ -3073,7 +2988,7 @@ class DaemonLauncher(
                 override fun onSuccess(logContent: String) {
                     if (logContent.trim().isNotEmpty()) {
                         logManager.error(TAG, "$daemonName failed to start. Log: $logContent")
-                        callback.onError("$daemonName failed to start. Log:\n$logContent")
+                        callback.onError(strings.getString(R.string.daemon_err_failed_to_start_log, daemonName, logContent))
                     } else {
                         // Check if log file exists at all
                         adbShellExecutor.execute(
@@ -3081,12 +2996,12 @@ class DaemonLauncher(
                             callback = object : AdbShellExecutor.ShellCallback {
                                 override fun onSuccess(debugOutput: String) {
                                     logManager.error(TAG, "$daemonName process not found. Debug: $debugOutput")
-                                    callback.onError("$daemonName process not found and no log output.\nDebug: $debugOutput")
+                                    callback.onError(strings.getString(R.string.daemon_err_process_not_found_debug, daemonName, debugOutput))
                                 }
                                 
                                 override fun onError(error: String) {
                                     logManager.error(TAG, "$daemonName process not found and no log output")
-                                    callback.onError("$daemonName process not found and no log output")
+                                    callback.onError(strings.getString(R.string.daemon_err_process_not_found, daemonName))
                                 }
                             }
                         )
@@ -3095,7 +3010,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "$daemonName process not found and couldn't read log: $error")
-                    callback.onError("$daemonName process not found and no log output")
+                    callback.onError(strings.getString(R.string.daemon_err_process_not_found, daemonName))
                 }
             }
         )
@@ -3111,7 +3026,7 @@ class DaemonLauncher(
         
         logManager.debug(TAG, "Granting bodywork permissions...")
         
-        val commands = permissions.map { "pm grant $packageName $it 2>/dev/null || true" }
+        val commands = permissions.map { "pm grant ${com.overdrive.app.util.ShellUser.flag()} $packageName $it 2>/dev/null || true" }
         
         executeCommandSequence(commands, 0) {
             logManager.info(TAG, "Bodywork permissions granted")

@@ -14,7 +14,6 @@ import com.overdrive.app.surveillance.HardwareEventRecorderGpu;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -55,6 +54,7 @@ public class HttpServer {
 
     private static final String WEB_ROOT = com.overdrive.app.util.ScratchRoot.path("web");
     private final int port;
+    private final AssetCatalogCache assetCatalogs = new AssetCatalogCache();
     // stop() runs on a different thread from start()/accept(); volatile is
     // required so it always closes the currently published listener socket.
     private volatile ServerSocket serverSocket;
@@ -68,6 +68,11 @@ public class HttpServer {
     // LinkedBlockingQueue, allowing slow clients to accumulate sockets/Fds.
     private static final int HTTP_WORKER_THREADS = 32;
     private static final int HTTP_PENDING_CONNECTIONS = 64;
+    // Accept-loop only (single thread): throttle for the capacity warning.
+    private long lastCapacityWarnNs = 0L;
+    private int suppressedCapacityWarns = 0;
+    private long lastRefusedPeerLogNs = 0L;
+    private int suppressedRefusedPeers = 0;
     private final ExecutorService threadPool = new ThreadPoolExecutor(
             HTTP_WORKER_THREADS,
             HTTP_WORKER_THREADS,
@@ -83,6 +88,11 @@ public class HttpServer {
 
     /** Pending-connection backlog for the listening socket (see run loop). */
     static final int LISTEN_BACKLOG = 128;
+    /**
+     * Read-ahead for a request: a typical head and small body in one fill. Bulk body and
+     * WebSocket payload reads of at least this size bypass it, as with the former 8 KB.
+     */
+    static final int REQUEST_INPUT_BUFFER_BYTES = 2048;
 
     public HttpServer(int port) {
         this.port = port;
@@ -116,6 +126,7 @@ public class HttpServer {
             File webRoot = new File(WEB_ROOT);
             boolean cacheHit = expectedStamp != null
                     && webAssetCacheValid(webRoot, expectedStamp);
+            StringBuilder manifest = new StringBuilder();
             if (cacheHit) {
                 CameraDaemon.log("Reusing existing web assets (APK unchanged)");
             } else {
@@ -130,19 +141,19 @@ public class HttpServer {
                 }
             
                 // Extract web/local and web/shared directories
-                extractAssetDir(assetManager, "web/local", new File(WEB_ROOT, "local"));
-                extractAssetDir(assetManager, "web/shared", new File(WEB_ROOT, "shared"));
+                extractAssetDir(assetManager, "web/local", new File(WEB_ROOT, "local"), manifest);
+                extractAssetDir(assetManager, "web/shared", new File(WEB_ROOT, "shared"), manifest);
                 // Extract i18n catalogs (one JSON per supported locale).
                 // The web/i18n directory is created by the NLLB translation pipeline
                 // — at minimum web/i18n/en.json must exist for the runtime to load.
-                extractAssetDir(assetManager, "web/i18n", new File(WEB_ROOT, "i18n"));
+                extractAssetDir(assetManager, "web/i18n", new File(WEB_ROOT, "i18n"), manifest);
                 // Extract server-side i18n catalogs (Messages.java lookup source).
                 // Kept distinct from web/i18n so the HTTP /i18n/ route doesn't accidentally
                 // expose internal error keys, and the two catalogs can diverge if needed.
-                extractAssetDir(assetManager, "server-i18n", new File(WEB_ROOT, "server-i18n"));
+                extractAssetDir(assetManager, "server-i18n", new File(WEB_ROOT, "server-i18n"), manifest);
 
                 // Extract overlay icons for telemetry overlay
-                extractAssetDir(assetManager, "overlay", new File(com.overdrive.app.util.ScratchRoot.path("overlay")));
+                extractAssetDir(assetManager, "overlay", new File(com.overdrive.app.util.ScratchRoot.path("overlay")), manifest);
             
             }
 
@@ -184,9 +195,14 @@ public class HttpServer {
             // were extracted successfully. A crash before rename will cause
             // the next daemon start to retry the full extraction.
             if (!cacheHit && expectedStamp != null) {
-                writeWebAssetStamp(webRoot, expectedStamp);
+                writeWebAssetStamp(webRoot, expectedStamp, manifest);
             }
-            if (!cacheHit) CameraDaemon.log("Web assets extracted to " + WEB_ROOT);
+            if (!cacheHit) {
+                // Catalogs looked up before this point (boot recovery) came from the previous
+                // build's copy; drop them so this build's server-i18n keys resolve from now on.
+                Messages.invalidate();
+                CameraDaemon.log("Web assets extracted to " + WEB_ROOT);
+            }
         } catch (Exception e) {
             CameraDaemon.log("Failed to extract web assets: " + e.getMessage());
         }
@@ -229,17 +245,30 @@ public class HttpServer {
         if (!marker.isFile()) return false;
         try (BufferedReader in = new BufferedReader(new InputStreamReader(
                 new FileInputStream(marker), java.nio.charset.StandardCharsets.UTF_8))) {
-            return expectedStamp.equals(in.readLine()) && in.readLine() == null;
-        } catch (java.io.IOException ignored) {
+            if (!expectedStamp.equals(in.readLine())) return false;
+            // Every extracted file must still exist at its recorded size.
+            int entries = 0;
+            for (String line; (line = in.readLine()) != null; ) {
+                if (line.isEmpty()) continue;
+                int tab = line.indexOf('\t');
+                if (tab <= 0) return false;
+                File f = new File(line.substring(tab + 1));
+                if (!f.isFile() || f.length() != Long.parseLong(line.substring(0, tab))) return false;
+                entries++;
+            }
+            return entries > 0;
+        } catch (java.io.IOException | NumberFormatException ignored) {
             return false;
         }
     }
 
-    private static void writeWebAssetStamp(File webRoot, String stamp) throws java.io.IOException {
+    /** Stamp line, then one "size<TAB>absolute path" line per extracted file. */
+    private static void writeWebAssetStamp(File webRoot, String stamp, CharSequence manifest)
+            throws java.io.IOException {
         File marker = new File(webRoot, WEB_ASSET_STAMP);
         File pending = new File(webRoot, WEB_ASSET_STAMP + ".tmp");
         try (FileOutputStream out = new FileOutputStream(pending)) {
-            out.write((stamp + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.write((stamp + "\n" + manifest).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             out.getFD().sync();
         }
         if (!pending.renameTo(marker)) {
@@ -259,7 +288,8 @@ public class HttpServer {
         file.delete();
     }
     
-    private static void extractAssetDir(AssetManager assetManager, String assetPath, File destDir) throws Exception {
+    private static void extractAssetDir(AssetManager assetManager, String assetPath, File destDir,
+                                        StringBuilder manifest) throws Exception {
         if (!destDir.exists()) {
             destDir.mkdirs();
         }
@@ -276,7 +306,7 @@ public class HttpServer {
             
             String[] subFiles = assetManager.list(assetFilePath);
             if (subFiles != null && subFiles.length > 0) {
-                extractAssetDir(assetManager, assetFilePath, destFile);
+                extractAssetDir(assetManager, assetFilePath, destFile, manifest);
             } else {
                 try (InputStream in = assetManager.open(assetFilePath);
                      FileOutputStream out = new FileOutputStream(destFile)) {
@@ -285,7 +315,11 @@ public class HttpServer {
                     while ((read = in.read(buffer)) != -1) {
                         out.write(buffer, 0, read);
                     }
+                    // Durable before the stamp is published: car power can drop at any time.
+                    out.getFD().sync();
                 }
+                manifest.append(destFile.length()).append('\t')
+                        .append(destFile.getAbsolutePath()).append('\n');
                 CameraDaemon.log("Extracted: " + assetFilePath + " -> " + destFile.getAbsolutePath());
             }
         }
@@ -297,7 +331,14 @@ public class HttpServer {
         // Initialize auth system
         AuthManager.initialize();
         CameraDaemon.log("Auth system initialized");
-        
+        // Apply persisted pause gates before the first HTTP request can dispatch actions.
+        try {
+            ServiceModeManager.start();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode startup failed: " + error.getMessage());
+        }
+        HeadUnitClock.setting(); // start the 12/24-hour read before the first page asks
+
         while (running && CameraDaemon.isRunning()) {
             try {
                 if (serverSocket != null && !serverSocket.isClosed()) {
@@ -333,6 +374,11 @@ public class HttpServer {
                 while (running && CameraDaemon.isRunning() && !boundSocket.isClosed()) {
                     try {
                         Socket client = boundSocket.accept();
+                        if (refusesPeer(client.getInetAddress())) {
+                            try { client.close(); } catch (Exception ignored) {}
+                            logRefusedPeer(client.getInetAddress());
+                            continue;
+                        }
                         // (Removed per-accept "HTTP client:" log — it fired for
                         // EVERY request including the blind-spot overlay's 250ms
                         // /api/stream/turn poll, flooding the daemon log. The
@@ -361,7 +407,16 @@ public class HttpServer {
                         if (!accepted) {
                             try { client.close(); } catch (Exception ignored) {}
                             if (running) {
-                                CameraDaemon.log("WARN: HTTP client capacity reached; rejected connection");
+                                // At most one line per 10 s: a wedged pool under 4 Hz polls would flood the log.
+                                long nowNs = System.nanoTime();
+                                if (lastCapacityWarnNs == 0L || nowNs - lastCapacityWarnNs >= 10_000_000_000L) {
+                                    CameraDaemon.log("WARN: HTTP client capacity reached; rejected connection"
+                                            + (suppressedCapacityWarns > 0 ? " (+" + suppressedCapacityWarns + " more)" : ""));
+                                    lastCapacityWarnNs = nowNs;
+                                    suppressedCapacityWarns = 0;
+                                } else {
+                                    suppressedCapacityWarns++;
+                                }
                             }
                         }
                     } catch (java.net.SocketException e) {
@@ -394,6 +449,183 @@ public class HttpServer {
         }
         
         CameraDaemon.log("HTTP server stopped");
+    }
+
+    /**
+     * Largest body read for a caller before its route's check has admitted it. Login bodies,
+     * relays and settings saves are far smaller; uploads (backups, audio, widgets) carry a session.
+     */
+    static final int PRE_AUTH_BODY_BYTES = 64 * 1024;
+    /** Bodies over PRE_AUTH_BODY_BYTES on public routes, where no credential is checked, in flight at once. */
+    static final long UNVERIFIED_BODY_BUDGET_BYTES = 8L * 1024 * 1024;
+    private static final java.util.concurrent.atomic.AtomicLong unverifiedBodyBytes =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static volatile long lastBusyLogNs = 0L;
+
+    static boolean isWebSocketUpgrade(String wsPathOnly, String websocketKey, String upgradeHeader) {
+        return (wsPathOnly.equals("/ws")
+                || wsPathOnly.equals("/ws/communicate")
+                || wsPathOnly.equals("/ws/cabin-audio")
+                || wsPathOnly.equals(GenAiVoiceWebSocket.PATH)
+                || wsPathOnly.equals(GenAiChatWebSocket.PATH)
+                || wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH))
+                && websocketKey != null
+                && "websocket".equalsIgnoreCase(upgradeHeader);
+    }
+
+    /**
+     * Promote a ?token= query param into a synthetic Authorization header so
+     * AuthMiddleware's existing Bearer-token path handles it (WebSocket upgrades only).
+     */
+    static String webSocketAuthHeader(String authHeader, String path) throws Exception {
+        String wsAuthHeader = authHeader;
+        if (wsAuthHeader == null && path.contains("?")) {
+            String query = path.substring(path.indexOf("?") + 1);
+            for (String param : query.split("&")) {
+                int eq = param.indexOf('=');
+                if (eq > 0 && "token".equals(param.substring(0, eq))) {
+                    wsAuthHeader = "Bearer " + java.net.URLDecoder.decode(
+                        param.substring(eq + 1), "UTF-8");
+                    break;
+                }
+            }
+        }
+        return wsAuthHeader;
+    }
+
+    /**
+     * Asked before a body is read past PRE_AUTH_BODY_BYTES. The caller's credential is checked
+     * the way its route checks it, and a caller the route would refuse gets the route's own
+     * refusal with the rest of the body unread. Where a route checks with checkJwtOnly this
+     * asks checkAuth, which admits everyone checkJwtOnly admits (plus the public, signed-token
+     * and loopback tiers), so no caller a route admits is refused here; a caller admitted here
+     * that its route then refuses is refused after the read, as before. Public routes keep
+     * reading, within UNVERIFIED_BODY_BUDGET_BYTES for all of them together.
+     */
+    static final class LargeBodyAdmission implements HttpRequestHead.LargeBodyGate {
+        private final String requestLine;
+        private final String cookieHeader;
+        private final String authHeader;
+        private final String websocketKey;
+        private final String upgradeHeader;
+        private final Socket client;
+        private final boolean hasTunnelHeaders;
+        private final String originHeader;
+        private final String hostHeader;
+        private final OutputStream out;
+        private int verdict; // 0 not asked yet, else ADMITTED, PUBLIC or REFUSED
+        private long reserved;
+
+        private static final int ADMITTED = 1;
+        private static final int PUBLIC = 2;
+        private static final int REFUSED = 3;
+
+        LargeBodyAdmission(String requestLine, String cookieHeader, String authHeader,
+                           String websocketKey, String upgradeHeader, Socket client,
+                           boolean hasTunnelHeaders, String originHeader, String hostHeader,
+                           OutputStream out) {
+            this.requestLine = requestLine;
+            this.cookieHeader = cookieHeader;
+            this.authHeader = authHeader;
+            this.websocketKey = websocketKey;
+            this.upgradeHeader = upgradeHeader;
+            this.client = client;
+            this.hasTunnelHeaders = hasTunnelHeaders;
+            this.originHeader = originHeader;
+            this.hostHeader = hostHeader;
+            this.out = out;
+        }
+
+        @Override
+        public boolean mayRead(long bodyBytes) throws java.io.IOException {
+            if (verdict == 0) verdict = decide();
+            if (verdict == ADMITTED) return true;
+            if (verdict == REFUSED) return false;
+            long more = bodyBytes - reserved;
+            if (more <= 0) return true;
+            if (unverifiedBodyBytes.addAndGet(more) > UNVERIFIED_BODY_BUDGET_BYTES) {
+                unverifiedBodyBytes.addAndGet(-more);
+                verdict = REFUSED;
+                long now = System.nanoTime();
+                if (lastBusyLogNs == 0L || now - lastBusyLogNs >= 10_000_000_000L) {
+                    lastBusyLogNs = now;
+                    CameraDaemon.log("WARN: HTTP refused a large body on a public route: "
+                            + "unverified bodies in flight are at their limit");
+                }
+                try {
+                    HttpResponse.sendError(out, 503, "Server busy");
+                } catch (Exception e) {
+                    throw new java.io.IOException(e);
+                }
+                return false;
+            }
+            reserved += more;
+            return true;
+        }
+
+        void release() {
+            if (reserved > 0) unverifiedBodyBytes.addAndGet(-reserved);
+            reserved = 0;
+        }
+
+        private int decide() {
+            String[] parts = requestLine.split(" ");
+            try {
+                if (parts.length < 2) {
+                    HttpResponse.sendError(out, 400, "Bad Request");
+                    return REFUSED;
+                }
+                String method = parts[0];
+                String path = parts[1];
+                String pathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+                if (isWebSocketUpgrade(pathOnly, websocketKey, upgradeHeader)) {
+                    String wsAuthHeader;
+                    try {
+                        wsAuthHeader = webSocketAuthHeader(authHeader, path);
+                    } catch (Exception undecodable) {
+                        return ADMITTED; // fails as before, after the read
+                    }
+                    return checkAuth(pathOnly, wsAuthHeader) ? ADMITTED : REFUSED;
+                }
+                // Reached with no credential: auth endpoints, the login page, CORS preflight, public assets.
+                if (path.startsWith("/auth/") || pathOnly.equals("/login") || pathOnly.equals("/login.html")
+                        || method.equals("OPTIONS") || AuthMiddleware.isPublicPath(path)) {
+                    return PUBLIC;
+                }
+                return AuthMiddleware.isShortcutAuthorized(method, pathOnly, authHeader)
+                        || checkAuth(path, authHeader) ? ADMITTED : REFUSED;
+            } catch (Exception unexpected) {
+                return ADMITTED; // the route's own check runs after the read and fails as before
+            }
+        }
+
+        private boolean checkAuth(String path, String auth) throws Exception {
+            return AuthMiddleware.checkAuth(path, cookieHeader, auth, out,
+                    client.getRemoteSocketAddress(), hasTunnelHeaders,
+                    originHeader, client.getLocalPort(), hostHeader);
+        }
+    }
+
+    /**
+     * Android binds 0.0.0.0 as the dual-stack [::], which also accepts IPv6 on every interface,
+     * a cellular or Wi-Fi global address included. The callers are IPv4 LAN clients and loopback
+     * (the app, the in-car UI and every tunnel connect to 127.0.0.1), so an IPv6 peer other than
+     * ::1 is refused before anything is read. IPv4 peers arrive as Inet4Address.
+     */
+    static boolean refusesPeer(InetAddress peer) {
+        return peer instanceof java.net.Inet6Address && !peer.isLoopbackAddress();
+    }
+
+    private void logRefusedPeer(InetAddress peer) {
+        long nowNs = System.nanoTime();
+        if (lastRefusedPeerLogNs == 0L || nowNs - lastRefusedPeerLogNs >= 60_000_000_000L) {
+            CameraDaemon.log("WARN: HTTP refused an IPv6 connection from " + peer.getHostAddress()
+                    + (suppressedRefusedPeers > 0 ? " (+" + suppressedRefusedPeers + " more)" : ""));
+            lastRefusedPeerLogNs = nowNs;
+            suppressedRefusedPeers = 0;
+        } else {
+            suppressedRefusedPeers++;
+        }
     }
 
     public void stop() {
@@ -433,6 +665,10 @@ public class HttpServer {
         // so an ordinary short `t=` param (a cache-buster, a timestamp) is left readable.
         if (out.indexOf("t=") >= 0) {
             out = out.replaceAll("([?&]t=)[A-Za-z0-9._~-]{20,}", "$1<redacted>");
+        }
+        // The Trip Briefing context on /ws/genai carries the destination.
+        if (out.indexOf("brief=") >= 0) {
+            out = out.replaceAll("([?&]brief=)[^& ]*", "$1<redacted>");
         }
         return out;
     }
@@ -534,14 +770,23 @@ public class HttpServer {
 
     private void handleClient(Socket client) {
         OutputStream out = null;
+        MarkerHeaderOutputStream marked = null;
+        LargeBodyAdmission largeBody = null;
+        int routinePoll = RoutinePollLog.NONE;
+        String routineLine = null;
+        // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
+        boolean routed = false;
         try {
             client.setSoTimeout(15000);
+            try { client.setTcpNoDelay(true); } catch (Exception ignored) {}
             // Read network-controlled request lines/headers as bounded bytes,
             // without letting BufferedReader.readLine() allocate indefinitely.
             // Reuse this same stream for the body: no header-byte read-ahead is lost.
-            BufferedInputStream input = new BufferedInputStream(client.getInputStream(), 8192);
+            BufferedInputStream input = new BufferedInputStream(
+                    client.getInputStream(), REQUEST_INPUT_BUFFER_BYTES);
             HttpRequestHead head = new HttpRequestHead(input);
-            out = new BufferedOutputStream(client.getOutputStream());
+            out = marked = new MarkerHeaderOutputStream(
+                    new GrowingBufferedOutputStream(client.getOutputStream()));
 
             String requestLine = head.readRequestLine();
             if (requestLine == null) {
@@ -580,17 +825,33 @@ public class HttpServer {
             // (safety turn-indicator read) and /api/bs/status during warm, the blind-spot
             // preview streams /api/bs/live while a slider is dragged, and the
             // UI polls /status — at ~4-8 req/s these drown out everything else.
-            // The glass widgets poll /api/widgets/live (1 Hz while driving) and
-            // /api/widgets/foreground (home-screen check). The voice assistant polls its media
+            // The glass widgets poll /api/widgets/live (1 Hz while driving),
+            // /api/widgets/foreground (home-screen check) and, for MQTT-fed custom widgets,
+            // /api/widgets/mqtt (every 5 s). The voice assistant polls its media
             // state as /api/vehicle/media?poll=… (1 Hz while armed); its pause/resume calls use
-            // the plain path and still log. All other requests still log.
-            if (!(requestLine.contains("/api/stream/turn")
+            // the plain path and still log. The proximity signal relay and the automations list
+            // are 0.5-1 Hz background polls; a refused non-local relay call logs below. The Trip Briefing card
+            // reads /api/briefing/gear at 4 Hz while it is up. The Custom Layouts cluster's heartbeat and
+            // config polls log the first of a run, a count a minute and every non-200 (RoutinePollLog).
+            // All other requests still log.
+            routinePoll = RoutinePollLog.kind(requestLine);
+            if (routinePoll != RoutinePollLog.NONE) {
+                routineLine = redactQueryToken(requestLine);
+                if (RoutinePollLog.onRequest(routinePoll, System.nanoTime() / 1_000_000L)) {
+                    CameraDaemon.log("HTTP: " + routineLine);
+                }
+            } else if (!(requestLine.contains("/api/stream/turn")
+                    || requestLine.contains("/api/stream/combined-availability")
                     || requestLine.contains("/api/bs/status")
                     || requestLine.contains("/api/bs/live")
                     || requestLine.startsWith("GET /status")
                     || requestLine.startsWith("GET /api/widgets/live")
                     || requestLine.startsWith("GET /api/widgets/foreground")
-                    || requestLine.startsWith("POST /api/vehicle/media?poll="))) {
+                    || requestLine.startsWith("GET /api/widgets/mqtt?")
+                    || requestLine.startsWith("POST /api/vehicle/media?poll=")
+                    || requestLine.startsWith("GET /api/briefing/gear")
+                    || requestLine.contains("/api/remote-access/relay")
+                    || requestLine.contains("/api/automations/list"))) {
                 CameraDaemon.log("HTTP: " + redactQueryToken(requestLine));
             }
 
@@ -607,6 +868,7 @@ public class HttpServer {
             String ifNoneMatchHeader = null;
             String cookieHeader = null;
             String authHeader = null;
+            String userAgentHeader = null;
             // Reverse-proxy fingerprints — used by AuthMiddleware to disable
             // the loopback safety net when a tunnel relayed the request.
             // Tailscale Serve, zrok and ngrok inject X-Forwarded-*;
@@ -619,6 +881,9 @@ public class HttpServer {
             // before forwarding, and stashes the original public hostname in
             // X-Forwarded-Host. Captured here so isPwaOrigin can match it.
             String forwardedHostHeader = null;
+            String secFetchSiteHeader = null;
+            String stepUpHeader = null;
+            String statusViewHeader = null;
 
             while (!(line = head.readHeaderLine()).isEmpty()) {
                 framing.accept(line);
@@ -637,6 +902,8 @@ public class HttpServer {
                     cookieHeader = line.substring(7).trim();
                 } else if (lower.startsWith("authorization:")) {
                     authHeader = line.substring(14).trim();
+                } else if (lower.startsWith("user-agent:")) {
+                    userAgentHeader = line.substring(11).trim();
                 } else if (lower.startsWith("accept-language:")) {
                     // First-touch locale hint. Only used if the user has never
                     // explicitly chosen via the picker (LocaleManager file empty).
@@ -653,6 +920,12 @@ public class HttpServer {
                     // Multiple Origin fields are not a browser origin. Keep an
                     // opaque value so neither auth fallback nor GenAI accepts it.
                     originHeader = originHeader == null ? line.substring(7).trim() : "null";
+                } else if (lower.startsWith("sec-fetch-site:")) {
+                    secFetchSiteHeader = line.substring(15).trim();
+                } else if (lower.startsWith("x-od-stepup:")) {
+                    stepUpHeader = line.substring(12).trim();
+                } else if (lower.startsWith("x-od-status-view:")) {
+                    statusViewHeader = line.substring("x-od-status-view:".length()).trim();
                 } else if (lower.startsWith("x-forwarded-for:")) {
                     hasTunnelHeaders = true;
                     forwardedFor = forwardedForValue(
@@ -691,7 +964,26 @@ public class HttpServer {
                 HttpResponse.sendError(out, 413, "Payload too large");
                 return;
             }
-            String body = HttpRequestHead.readUtf8Body(input, contentLength);
+            // The body is read before routing; past 64 KB only for a caller its route admits.
+            if (contentLength > PRE_AUTH_BODY_BYTES || framing.isChunked()) {
+                largeBody = new LargeBodyAdmission(requestLine, cookieHeader, authHeader, websocketKey,
+                        upgradeHeader, client, hasTunnelHeaders, originHeader, hostHeader, out);
+            }
+            if (contentLength > PRE_AUTH_BODY_BYTES && !largeBody.mayRead(contentLength)) {
+                client.close();
+                return;
+            }
+            String body;
+            try {
+                body = framing.isChunked()
+                        ? HttpRequestHead.readChunkedUtf8Body(
+                                input, maxBodyBytes, PRE_AUTH_BODY_BYTES, largeBody)
+                        : HttpRequestHead.readUtf8Body(input, contentLength);
+            } catch (HttpRequestHead.BodyRefused refused) {
+                client.close();
+                return;
+            }
+            routed = true;
 
             String[] parts = requestLine.split(" ");
             if (parts.length < 2) {
@@ -708,20 +1000,20 @@ public class HttpServer {
                 path.startsWith("/api/vehicle/unlock") || path.startsWith("/api/vehicle/flash")) {
                 client.setSoTimeout(60000);
             }
-            
+
+            boolean socketLoopback = client.getInetAddress() != null
+                    && client.getInetAddress().isLoopbackAddress();
+            String publicHost = DaemonsApiHandler.bareHost(
+                    forwardedHostHeader != null ? forwardedHostHeader : hostHeader);
+            String rawQuery = path.indexOf('?') >= 0 ? path.substring(path.indexOf('?') + 1) : null;
+
             // WebSocket upgrades (check auth first). /ws is the H.264 stream;
             // /ws/communicate is the inbound PCM push-to-talk stream. Query
             // tokens are supported because browser WebSocket clients cannot set
             // arbitrary Authorization headers.
             String wsPathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
-            if ((wsPathOnly.equals("/ws")
-                    || wsPathOnly.equals("/ws/communicate")
-                    || wsPathOnly.equals("/ws/cabin-audio")
-                    || wsPathOnly.equals(GenAiVoiceWebSocket.PATH)
-                    || wsPathOnly.equals(GenAiChatWebSocket.PATH)
-                    || wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH))
-                    && websocketKey != null
-                    && "websocket".equalsIgnoreCase(upgradeHeader)) {
+            if (isWebSocketUpgrade(wsPathOnly, websocketKey, upgradeHeader)) {
+                routed = false;
                 if (GenAiRequestSecurity.isGenAiPath(wsPathOnly)
                         && !GenAiRequestSecurity.isAllowedOrigin(
                                 originHeader, hostHeader, forwardedHostHeader)) {
@@ -729,31 +1021,22 @@ public class HttpServer {
                     client.close();
                     return;
                 }
-                // Promote ?token= query param into a synthetic Authorization header
-                // so AuthMiddleware's existing Bearer-token path handles it.
-                String wsAuthHeader = authHeader;
-                if (wsAuthHeader == null && path.contains("?")) {
-                    String query = path.substring(path.indexOf("?") + 1);
-                    for (String param : query.split("&")) {
-                        int eq = param.indexOf('=');
-                        if (eq > 0 && "token".equals(param.substring(0, eq))) {
-                            wsAuthHeader = "Bearer " + java.net.URLDecoder.decode(
-                                param.substring(eq + 1), "UTF-8");
-                            break;
-                        }
-                    }
-                }
+                String wsAuthHeader = webSocketAuthHeader(authHeader, path);
                 boolean wsAuthenticated = wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH)
                         || GenAiRequestSecurity.isGenAiPath(wsPathOnly)
                     ? AuthMiddleware.checkJwtOnly(
                         wsPathOnly, cookieHeader, wsAuthHeader, out)
                     : AuthMiddleware.checkAuth(wsPathOnly, cookieHeader, wsAuthHeader, out,
                         client.getRemoteSocketAddress(), hasTunnelHeaders,
-                        originHeader, client.getLocalPort());
+                        originHeader, client.getLocalPort(), hostHeader);
                 if (!wsAuthenticated) {
                     client.close();
                     return;
                 }
+                // The session runs on this thread, so StepUpGate sees the WebSocket's caller.
+                CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, wsAuthHeader, socketLoopback,
+                        publicHost, stepUpHeader, method, wsPathOnly, rawQuery, hasProxyProtocol,
+                        client.getInetAddress(), body));
                 if (wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH)) {
                     String devViewSession = RemoteDevViewWebSocketStream
                         .sessionFromProtocols(websocketProtocolHeader);
@@ -766,16 +1049,26 @@ public class HttpServer {
                     }
                     RemoteDevViewWebSocketStream.handle(client, websocketKey, devViewSession);
                 } else if (wsPathOnly.equals("/ws/communicate")) {
-                    RemoteCommunicationWebSocket.handle(client, websocketKey);
+                    // Keep HTTP read-ahead across audio/AI WebSocket upgrades.
+                    RemoteCommunicationWebSocket.handle(client, websocketKey, input);
                 } else if (wsPathOnly.equals("/ws/cabin-audio")) {
-                    CabinAudioWebSocket.handle(client, websocketKey);
+                    CabinAudioWebSocket.handle(client, websocketKey, input);
                 } else if (wsPathOnly.equals(GenAiVoiceWebSocket.PATH)) {
+                    // Voice commands run on another thread, so the exemption is captured here.
+                    boolean voiceExempt;
+                    try {
+                        voiceExempt = StepUpGate.captureExemption();
+                    } catch (Throwable t) {
+                        voiceExempt = false;
+                    }
                     GenAiVoiceWebSocket.handle(
                             client, websocketKey,
                             GenAiApiHandler.queryParam(path, "lang"),
-                            GenAiApiHandler.queryParam(path, "mic"));
+                            GenAiApiHandler.queryParam(path, "mic"),
+                            GenAiApiHandler.queryParam(path, "brief"),
+                            voiceExempt, input);
                 } else if (wsPathOnly.equals(GenAiChatWebSocket.PATH)) {
-                    GenAiChatWebSocket.handle(client, websocketKey);
+                    GenAiChatWebSocket.handle(client, websocketKey, input);
                 } else {
                     handleWebSocketUpgrade(
                             client,
@@ -811,7 +1104,8 @@ public class HttpServer {
                 // it bounds a caller that rotates X-Forwarded-For to escape the bucket above.
                 String socketIp = client.getInetAddress() == null
                         ? "unknown" : client.getInetAddress().getHostAddress();
-                AuthApiHandler.handle(method, path, body, out, clientIdentity, socketIp);
+                AuthApiHandler.handle(method, path, body, out, clientIdentity, socketIp,
+                        AuthMiddleware.sessionToken(cookieHeader, authHeader), userAgentHeader);
                 client.close();
                 return;
             }
@@ -826,6 +1120,20 @@ public class HttpServer {
                 return;
             }
             
+            boolean destructiveStorageFormatRequest = pathOnly.equals("/api/storage/external/format");
+            boolean storageFormatApi = destructiveStorageFormatRequest
+                    || pathOnly.equals("/api/storage/external/format/target")
+                    || pathOnly.equals("/api/storage/external/format/status");
+            // Native bridge POSTs have no Origin. Foreign Origins are refused.
+            if (destructiveStorageFormatRequest && !method.equals("OPTIONS")
+                    && !GenAiRequestSecurity.isAllowedOrigin(
+                            originHeader, hostHeader, forwardedHostHeader)) {
+                CameraDaemon.log("SD format: rejected foreign Origin");
+                HttpResponse.sendJsonNoCors(out, 403,
+                        "{\"success\":false,\"error\":\"Forbidden origin\"}");
+                client.close();
+                return;
+            }
             boolean genAiRequest = GenAiRequestSecurity.isGenAiPath(pathOnly);
             if (genAiRequest && !GenAiRequestSecurity.isAllowedOrigin(
                     originHeader, hostHeader, forwardedHostHeader)) {
@@ -839,6 +1147,12 @@ public class HttpServer {
             // The in-app WebView is same-origin so it skips this, but the external webapp needs it.
             // Must be handled BEFORE auth check — preflight requests don't carry cookies/tokens.
             if (method.equals("OPTIONS")) {
+                if (storageFormatApi) {
+                    HttpResponse.sendJsonNoCors(out, 403,
+                            "{\"success\":false,\"error\":\"Cross-origin formatting is not allowed\"}");
+                    client.close();
+                    return;
+                }
                 if (genAiRequest) {
                     HttpResponse.sendCorsPreflightResponse(out, originHeader);
                 } else {
@@ -857,12 +1171,80 @@ public class HttpServer {
                     || pathOnly.equals("/wireguard.html")
                     || pathOnly.equals("/api/wireguard")
                     || pathOnly.startsWith("/api/wireguard/");
+            // This UI and its mutating API require a JWT even on loopback.
+            boolean serviceModeRequest = pathOnly.equals("/service-mode")
+                    || pathOnly.equals("/service-mode.html")
+                    || pathOnly.startsWith("/api/service-mode/");
             boolean remoteAccessRequest = pathOnly.equals("/remote-access")
                     || pathOnly.equals("/remote-access.html")
                     || pathOnly.startsWith("/api/remote-access/");
+            // Home/Work and saved places: a session is required, loopback callers included.
+            boolean briefingRequest = pathOnly.equals("/api/briefing") || pathOnly.startsWith("/api/briefing/");
+            // The app taking the device secret, or asking for a new one: a session, from this head unit only.
+            boolean secretRequest = pathOnly.equals("/api/auth/handoff") || pathOnly.equals("/api/auth/regenerate");
+            // Signed-in browsers: a real session, and changes only from this site's own pages.
+            boolean sessionsRequest = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/")
+                    // #1483: managing Shortcut tokens needs a real browser session too.
+                    || pathOnly.equals("/api/auth/shortcut-tokens")
+                    || pathOnly.startsWith("/api/auth/shortcut-tokens/");
+            if (sessionsRequest && !method.equals("GET") && !method.equals("OPTIONS")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
+            // Range calibration steers every range figure: a session, and changes only from this site's own pages.
+            boolean rangeCalibrationWrite = pathOnly.equals("/api/trips/range/calibration")
+                    && !method.equals("GET") && !method.equals("OPTIONS");
+            if (rangeCalibrationWrite
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
+            // The raw ADAS CAN capture writes up to its size cap to the scratch root and, in debug builds, adds
+            // receive-table entries: a session, loopback callers included, and changes only from this site's own pages.
+            boolean adasCaptureWrite = pathOnly.equals(AdasDebugApiHandler.CAN_CAPTURE_PATH)
+                    && !method.equals("GET") && !method.equals("OPTIONS");
+            if (adasCaptureWrite
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
+            // Service Mode disables apps: changes only from this site's own pages.
+            if (pathOnly.startsWith("/api/service-mode/")
+                    && !method.equals("GET") && !method.equals("OPTIONS")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
+            if (pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
             if (pathOnly.equals("/api/remote-access/relay")
                     && (!client.getInetAddress().isLoopbackAddress() || hasTunnelHeaders)) {
+                CameraDaemon.log("HTTP: refused non-local " + redactQueryToken(requestLine));
                 HttpResponse.sendError(out, 403, "Signal relay is local only");
+                client.close();
+                return;
+            }
+            boolean dashboardBuilderRequest = com.overdrive.app.customlayouts.daemon.DashboardApi.matches(pathOnly);
+            if (dashboardBuilderRequest && !method.equals("GET") && !method.equals("OPTIONS")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
+            // The projection stream and controls are private to the head unit.
+            if (pathOnly.startsWith("/api/custom-layouts/") && !dashboardBuilderRequest
+                    && (!client.getInetAddress().isLoopbackAddress() || hasTunnelHeaders)) {
+                CameraDaemon.log("HTTP: refused non-local " + redactQueryToken(requestLine));
+                HttpResponse.sendError(out, 403, "Custom Layouts is local only");
                 client.close();
                 return;
             }
@@ -870,12 +1252,22 @@ public class HttpServer {
             // the glassWidgets settings, like the built-ins: the car's own arrange mode writes those over loopback.
             boolean widgetWriteRequest = !method.equals("GET")
                     && (isCustomWidgetsPath(pathOnly) || isCommunityWidgetsPath(pathOnly));
-            boolean authenticated = remoteDevRequest || genAiRequest || wireGuardRequest || remoteAccessRequest
-                    || widgetWriteRequest
+            // Factory DVR footage always requires an authenticated web session, even on loopback.
+            boolean factoryDvrRequest = pathOnly.equals("/factory-dvr")
+                    || pathOnly.equals("/factory-dvr.html")
+                    || pathOnly.equals("/api/factory-dvr")
+                    || pathOnly.startsWith("/api/factory-dvr/");
+            // #1483: an iPhone Shortcut token authorizes only the exact climate routes.
+            boolean shortcutAuthorized = AuthMiddleware.isShortcutAuthorized(method, pathOnly, authHeader);
+            boolean authenticated = shortcutAuthorized || (remoteDevRequest || genAiRequest || wireGuardRequest
+                    || remoteAccessRequest
+                    || widgetWriteRequest || dashboardBuilderRequest || briefingRequest || secretRequest || sessionsRequest
+                    || factoryDvrRequest || rangeCalibrationWrite || serviceModeRequest || storageFormatApi
+                    || adasCaptureWrite
                 ? AuthMiddleware.checkJwtOnly(path, cookieHeader, authHeader, out)
                 : AuthMiddleware.checkAuth(path, cookieHeader, authHeader, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
-                    originHeader, client.getLocalPort());
+                    originHeader, client.getLocalPort(), hostHeader));
             if (!authenticated) {
                 client.close();
                 return;
@@ -883,10 +1275,15 @@ public class HttpServer {
 
             // Record who this is for canGrantShellAccess(). Set for every network
             // request so a socket caller can never inherit the in-process default.
-            CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, authHeader));
+            CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, authHeader, socketLoopback,
+                    publicHost, stepUpHeader, method, pathOnly, rawQuery, hasProxyProtocol,
+                    client.getInetAddress(), body));
+            TimelineApiHandler.bindRequest(client, secFetchSiteHeader);
 
-            // Route to modular handlers first
-            if (routeToHandlers(method, path, body, rangeHeader, ifNoneMatchHeader, out)) {
+            // Negotiate a smaller, uncached response only after normal /status authentication.
+            if (isOverlayStatusRequest(method, path, statusViewHeader, socketLoopback, hasTunnelHeaders)) {
+                sendOverlayStatus(out);
+            } else if (routeToHandlers(method, path, body, rangeHeader, ifNoneMatchHeader, out)) {
                 // Handled by a modular handler
             }
             // Static pages
@@ -907,7 +1304,7 @@ public class HttpServer {
                     HttpResponse.sendError(out, 404, "communicate.html not found");
                 }
             } else if (path.startsWith("/manifest.json")) {
-                if (!serveStaticFile(out, "local/manifest.json")) {
+                if (!serveManifest(out)) {
                     HttpResponse.sendError(out, 404, "manifest.json not found");
                 }
             } else if (path.startsWith("/sw.js")) {
@@ -917,6 +1314,10 @@ public class HttpServer {
             } else if (path.equals("/recording.html") || path.equals("/recording")) {
                 if (!serveStaticFile(out, "local/recording.html")) {
                     HttpResponse.sendError(out, 404, "recording.html not found");
+                }
+            } else if (path.equals("/factory-dvr.html") || path.equals("/factory-dvr")) {
+                if (!serveStaticFile(out, "local/factory-dvr.html")) {
+                    HttpResponse.sendError(out, 404, "factory-dvr.html not found");
                 }
             } else if (path.equals("/storage.html") || path.equals("/storage")) {
                 if (!serveStaticFile(out, "local/storage.html")) {
@@ -943,6 +1344,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/module-faults.html")) {
                     HttpResponse.sendError(out, 404, "module-faults.html not found");
                 }
+            } else if (path.equals("/service-mode.html") || path.equals("/service-mode")) {
+                if (!serveStaticFile(out, "local/service-mode.html")) {
+                    HttpResponse.sendError(out, 404, "service-mode.html not found");
+                }
             } else if (path.equals("/remote-dev-view.html") || path.equals("/remote-dev-view")) {
                 if (!serveStaticFile(out, "local/remote-dev-view.html")) {
                     HttpResponse.sendError(out, 404, "remote-dev-view.html not found");
@@ -959,11 +1364,11 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/wireguard.html")) {
                     HttpResponse.sendError(out, 404, "wireguard.html not found");
                 }
-            } else if (path.equals("/trips.html") || path.equals("/trips")) {
+            } else if (pathOnly.equals("/trips.html") || pathOnly.equals("/trips")) {
                 if (!serveStaticFile(out, "local/trips.html")) {
                     HttpResponse.sendError(out, 404, "trips.html not found");
                 }
-            } else if (path.equals("/charging.html") || path.equals("/charging")) {
+            } else if (pathOnly.equals("/charging.html") || pathOnly.equals("/charging")) {
                 if (!serveStaticFile(out, "local/charging.html")) {
                     HttpResponse.sendError(out, 404, "charging.html not found");
                 }
@@ -999,6 +1404,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/widgets.html")) {
                     HttpResponse.sendError(out, 404, "widgets.html not found");
                 }
+            } else if (pathOnly.equals("/dashboard-builder.html") || pathOnly.equals("/dashboard-builder")) {
+                if (!serveStaticFile(out, "local/dashboard-builder.html")) {
+                    HttpResponse.sendError(out, 404, "dashboard-builder.html not found");
+                }
             } else if (pathOnly.equals("/widget-builder.html") || pathOnly.equals("/widget-builder")) {
                 if (!serveStaticFile(out, "local/widget-builder.html")) {
                     HttpResponse.sendError(out, 404, "widget-builder.html not found");
@@ -1018,6 +1427,14 @@ public class HttpServer {
             } else if (path.equals("/key-mapping.html") || path.equals("/key-mapping")) {
                 if (!serveStaticFile(out, "local/key-mapping.html")) {
                     HttpResponse.sendError(out, 404, "key-mapping.html not found");
+                }
+            } else if (path.equals("/daemons.html") || path.equals("/daemons")) {
+                if (!serveStaticFile(out, "local/daemons.html")) {
+                    HttpResponse.sendError(out, 404, "daemons.html not found");
+                }
+            } else if (path.equals("/sessions.html") || path.equals("/sessions")) {
+                if (!serveStaticFile(out, "local/sessions.html")) {
+                    HttpResponse.sendError(out, 404, "sessions.html not found");
                 }
             } else if (path.equals("/about.html") || path.equals("/about")) {
                 if (!serveStaticFile(out, "local/about.html")) {
@@ -1080,19 +1497,33 @@ public class HttpServer {
                 // Legacy view page - redirect
                 HttpResponse.sendHtml(out, "<html><head><meta http-equiv='refresh' content='0;url=/'></head></html>");
             } else {
-                HttpResponse.sendError(out, 404, "Not Found");
+                HttpResponse.sendError(out, 404, Messages.get("errors.page_not_found"));
             }
         } catch (HttpRequestHead.HeadException e) {
             // Fail before authentication/routing: do not echo attacker-supplied
             // header values or request targets in this response.
+            CameraDaemon.log("HTTP: rejected request head " + e.status + " " + e.getMessage());
             if (out != null) {
                 try { HttpResponse.sendError(out, e.status, e.getMessage()); }
                 catch (Exception ignored) { /* peer may have disconnected */ }
             }
         } catch (Exception e) {
             CameraDaemon.log("HTTP error: " + e.getMessage());
+            if (routed && marked != null && marked.status() < 0) {
+                try {
+                    HttpResponse.sendJsonError(out, Messages.get("errors.internal_server_error"));
+                } catch (Exception ignored) { /* peer may have disconnected */ }
+            }
         } finally {
+            if (largeBody != null) largeBody.release();
+            if (routinePoll != RoutinePollLog.NONE) {
+                try { RoutinePollLog.onResponse(routinePoll, routineLine, marked != null ? marked.status() : -1); }
+                catch (Throwable ignored) {}
+            }
             CALLER.remove();
+            // Guarded so a gate failure can never skip the socket close below.
+            try { StepUpGate.clearThread(); } catch (Throwable ignored) {}
+            TimelineApiHandler.bindRequest(null, null);
             try { client.close(); } catch (Exception e) {}
         }
     }
@@ -1138,12 +1569,109 @@ public class HttpServer {
         final boolean tunnelRelayed;
         final String cookieHeader;
         final String authHeader;
+        final boolean loopback;
+        final String publicHost;
+        final String stepUpHeader;
+        final String method;
+        final String path;
+        final String query;
+        final boolean viaProxyProtocol;
+        final InetAddress remoteAddress;
+        final String body;
+        private CallerFacts facts;
 
-        CallerContext(boolean tunnelRelayed, String cookieHeader, String authHeader) {
+        CallerContext(boolean tunnelRelayed, String cookieHeader, String authHeader, boolean loopback,
+                      String publicHost, String stepUpHeader, String method, String path, String query,
+                      boolean viaProxyProtocol, InetAddress remoteAddress, String body) {
             this.tunnelRelayed = tunnelRelayed;
             this.cookieHeader = cookieHeader;
             this.authHeader = authHeader;
+            this.loopback = loopback;
+            this.publicHost = publicHost;
+            this.stepUpHeader = stepUpHeader;
+            this.method = method;
+            this.path = path;
+            this.query = query;
+            this.viaProxyProtocol = viaProxyProtocol;
+            this.remoteAddress = remoteAddress;
+            this.body = body;
         }
+
+        CallerFacts facts() {
+            if (facts == null) {
+                facts = new CallerFacts(loopback, tunnelRelayed, publicHost,
+                        AuthMiddleware.sessionToken(cookieHeader, authHeader), stepUpHeader, method, path,
+                        viaProxyProtocol, remoteAddress, query, bodyHash(body));
+            }
+            return facts;
+        }
+    }
+
+    /** Base64url SHA-256 of the UTF-8 body; "" when there is none. */
+    static String bodyHash(String body) {
+        if (body == null || body.isEmpty()) return "";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** The current HTTP request's caller, for the step-up gate. */
+    public static final class CallerFacts {
+        public final boolean loopback, tunnelRelayed;
+        /** X-Forwarded-Host else Host, lower-case, no port; may be null. */
+        public final String publicHost;
+        /** The session token as sent (not validated); may be null. */
+        public final String sessionToken;
+        /** Raw X-OD-StepUp value; may be null. */
+        public final String stepUpHeader;
+        /** Request method and path without query. */
+        public final String method, path;
+        /** PROXY v1 preamble: Tailscale TCP or wgproxy, a plain-http tunnel. */
+        public final boolean viaProxyProtocol;
+        /** Socket peer; may be null. */
+        public final InetAddress remoteAddress;
+        /** Raw query string (may hold ?token=, never log it); null when absent. */
+        public final String query;
+        /** Base64url SHA-256 of the UTF-8 body; "" when there is none. */
+        public final String bodyHash;
+
+        CallerFacts(boolean loopback, boolean tunnelRelayed, String publicHost, String sessionToken,
+                    String stepUpHeader, String method, String path, boolean viaProxyProtocol,
+                    InetAddress remoteAddress, String query, String bodyHash) {
+            this.loopback = loopback;
+            this.tunnelRelayed = tunnelRelayed;
+            this.publicHost = publicHost;
+            this.sessionToken = sessionToken;
+            this.stepUpHeader = stepUpHeader;
+            this.method = method;
+            this.path = path;
+            this.viaProxyProtocol = viaProxyProtocol;
+            this.remoteAddress = remoteAddress;
+            this.query = query;
+            this.bodyHash = bodyHash;
+        }
+    }
+
+    /** Null outside an HTTP request thread. */
+    public static CallerFacts callerFacts() {
+        CallerContext c = CALLER.get();
+        return c == null ? null : c.facts();
+    }
+
+    /** A caller on this head unit (not relayed through a tunnel) holding a valid session: the app itself. */
+    static boolean isLocalSessionCaller() {
+        CallerContext c = CALLER.get();
+        return c != null && c.loopback && !c.tunnelRelayed && AuthMiddleware.hasValidJwt(c.cookieHeader, c.authHeader);
+    }
+
+    /** The caller holds a valid session (any network, tunnels included). */
+    public static boolean callerHasSession() {
+        CallerContext c = CALLER.get();
+        return c != null && AuthMiddleware.hasValidJwt(c.cookieHeader, c.authHeader);
     }
 
     // Cleared in handleClient's finally so a pooled thread cannot leak one request's
@@ -1180,6 +1708,10 @@ public class HttpServer {
         // Destructive system action: exact route only. The handler independently requires
         // Park and a persisted reboot-loop guard before it starts the reboot command.
         if (clean.equals("/api/system/ivi-reboot")) return true;
+        // Exact route only: the rest of /api/audio/ (uploads, playback, mic probes) stays off this surface.
+        if (clean.equals("/api/audio/engine-sound")) return true;
+        // Exact route only: re-presents OverDrive's own active cluster cast (#1687), never starts one.
+        if (clean.equals("/api/cluster/reclaim")) return true;
         if (clean.startsWith("/api/surveillance/")) {
             return clean.equals("/api/surveillance/enable")
                     || clean.equals("/api/surveillance/disable")
@@ -1238,7 +1770,7 @@ public class HttpServer {
     /** CustomWidgetsApiHandler's routes; the JWT-only check and the router must agree, so both use this. */
     private static boolean isCustomWidgetsPath(String path) {
         String p = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
-        return p.equals("/api/widgets/signals") || p.equals("/api/widgets/values")
+        return p.equals("/api/widgets/signals") || p.equals("/api/widgets/values") || p.equals("/api/widgets/mqtt")
                 || p.equals("/api/widgets/custom") || p.startsWith("/api/widgets/custom/");
     }
 
@@ -1254,6 +1786,26 @@ public class HttpServer {
      */
     private boolean routeToHandlers(String method, String path, String body, String rangeHeader,
                                      String ifNoneMatchHeader, OutputStream out) throws Exception {
+        if (path.startsWith("/api/service-mode/")) {
+            return ServiceModeApiHandler.handle(method, path, body, out);
+        }
+        if (path.equals("/api/auth/handoff") || path.equals("/api/auth/regenerate")) {
+            AuthApiHandler.handleSecret(method, path, isLocalSessionCaller(), out);
+            return true;
+        }
+        if (path.equals("/api/auth/shortcut-tokens") || path.startsWith("/api/auth/shortcut-tokens/")) {
+            AuthApiHandler.handleShortcutTokens(method, path, body, out);
+            return true;
+        }
+        if (path.equals("/api/auth/sessions") || path.startsWith("/api/auth/sessions/")) {
+            CallerContext caller = CALLER.get();
+            AuthApiHandler.handleSessions(method, path, body, out, caller == null ? null
+                    : AuthMiddleware.sessionToken(caller.cookieHeader, caller.authHeader));
+            return true;
+        }
+        if (path.startsWith("/api/stepup/")) {
+            return StepUpApiHandler.handle(method, path, body, out);
+        }
         if (path.startsWith("/api/remote-access/")) {
             try {
                 if (path.equals("/api/remote-access/relay") && method.equals("POST")) {
@@ -1348,6 +1900,23 @@ public class HttpServer {
             return true;
         }
 
+        if (path.startsWith("/api/cluster/layouts")) {
+            return ClusterLayoutsApiHandler.handle(method, path, body, out);
+        }
+        // Custom Layouts (cluster renderer); unrelated to the multi-app Layouts above.
+        if ((path.startsWith(com.overdrive.app.customlayouts.daemon.DashboardApi.LOCAL)
+                || path.startsWith(com.overdrive.app.customlayouts.daemon.DashboardApi.COMMUNITY))
+                && com.overdrive.app.customlayouts.daemon.DashboardApi.handle(method, path, body, out)) {
+            return true;
+        }
+        if (path.startsWith("/api/custom-layouts/")) {
+            return com.overdrive.app.customlayouts.daemon.CustomLayoutsApiHandler
+                    .handle(method, path, body, out);
+        }
+        if (path.startsWith("/api/cluster/guidance")) {
+            return ClusterGuidanceApiHandler.handle(method, path, body, out);
+        }
+
         // Launcher aggregation API — stable public /api/launcher/v1/* face over
         // existing internal handlers (summary/traffic/apps/vehicle/appearance).
         // Additive, read-mostly; dispatched here like the other modular handlers.
@@ -1362,10 +1931,16 @@ public class HttpServer {
             return AboutApiHandler.handle(method, path, body, out);
         }
 
+        // Factory DVR API uses the read-only scanner added in issue #529.
+        if (FactoryDvrApiHandler.handle(method, path, rangeHeader, out)) return true;
         // Recordings API (with Range header support for video seeking) + thumbnails + event timelines
         if (path.startsWith("/api/recordings") || path.startsWith("/video/") ||
             path.startsWith("/thumb/") || path.startsWith("/api/events/")) {
             return RecordingsApiHandler.handleWithRange(method, path, body, rangeHeader, ifNoneMatchHeader, out);
+        }
+        // Recordings timeline: window/day JSON, scrub frames, HLS playlists and segments
+        if (path.startsWith("/api/timeline") || path.startsWith("/hls/")) {
+            if (TimelineApiHandler.handle(method, path, rangeHeader, ifNoneMatchHeader, out)) return true;
         }
         
         // Surveillance API
@@ -1374,6 +1949,11 @@ public class HttpServer {
         }
         if (path.startsWith("/api/surveillance")) {
             return SurveillanceApiHandler.handle(method, path, body, out);
+        }
+
+        // Trip Briefing API
+        if (path.startsWith("/api/briefing")) {
+            return com.overdrive.app.briefing.daemon.TripBriefingApiHandler.handle(method, path, body, out);
         }
 
         // Parking Intelligence: sessions / neighbours API + session stills
@@ -1402,7 +1982,18 @@ public class HttpServer {
         if (path.startsWith("/api/gps")) {
             return GpsApiHandler.handle(method, path, body, out);
         }
-        
+
+        // Cloudflared tunnel settings (#1670): token pasted from the web instead of the car keyboard.
+        if (path.equals(CloudflaredConfigApiHandler.PATH)
+                || path.startsWith(CloudflaredConfigApiHandler.PATH + "?")) {
+            return CloudflaredConfigApiHandler.handle(method, path, body, out);
+        }
+
+        // Read-only daemon status for the web Daemons page.
+        if (path.equals("/api/daemons") || path.startsWith("/api/daemons?")) {
+            return DaemonsApiHandler.handle(method, path, body, out);
+        }
+
         // Quality Settings API (includes storage settings)
         if (path.startsWith("/api/settings/")) {
             return QualitySettingsApiHandler.handle(method, path, body, out);
@@ -1506,7 +2097,7 @@ public class HttpServer {
                     return true;
                 }
             } else {
-                HttpResponse.sendJsonError(out, "Trip analytics not initialized");
+                HttpResponse.sendJsonError(out, Messages.get("errors.trips_analytics_not_initialized"));
                 return true;
             }
         }
@@ -1534,7 +2125,7 @@ public class HttpServer {
                     return true;
                 }
             } else {
-                HttpResponse.sendJsonError(out, "Charging analytics not initialized");
+                HttpResponse.sendJsonError(out, Messages.get("errors.charging_analytics_not_initialized"));
                 return true;
             }
         }
@@ -1598,6 +2189,14 @@ public class HttpServer {
         // for automation ApiActions in AUTOMATION_ALLOWED_PREFIXES).
         if (path.startsWith("/api/apps/")) {
             return AppsApiHandler.handle(method, path, body, out);
+        }
+        if (path.startsWith("/api/cluster/apps/")) {
+            return ClusterAppToolsApiHandler.handle(method, path, body, out);
+        }
+        // #1687: take the Sealion 7 HDMI cluster back from CarPlay's map.
+        if (path.equals(ClusterReclaimApiHandler.PATH)
+                || path.startsWith(ClusterReclaimApiHandler.PATH + "?")) {
+            return ClusterReclaimApiHandler.handle(method, path, out);
         }
 
         // Autoservice AIDL debug sweep — read-only reach probes for the BYD
@@ -1664,17 +2263,6 @@ public class HttpServer {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
 
-        // THROWAWAY de-risk spike for the native SurfaceControl blind-spot path:
-        // proves whether a non-fullscreen, GL-fed, positioned SurfaceControl layer
-        // composites on this firmware. Renders a red 400x300 box at (100,100) for
-        // ~6s and returns a capability report. Remove with BsSurfaceControlSpike.
-        if (path.startsWith("/api/debug/bs-spike")) {
-            org.json.JSONObject report =
-                com.overdrive.app.surveillance.BsSurfaceControlSpike.run();
-            HttpResponse.sendJson(out, report.toString());
-            return true;
-        }
-
         // Performance API
         if (path.startsWith("/api/performance")) {
             return PerformanceApiHandler.handle(method, path, body, out);
@@ -1684,6 +2272,11 @@ public class HttpServer {
         // WebSocket entry points require a real JWT (no loopback fallback).
         if (path.startsWith("/api/dev-view/")) {
             return RemoteDevViewApiHandler.handle(method, path, body, out);
+        }
+
+        // The car's Wi-Fi client radio for the web dashboard (separate from the hotspot).
+        if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")) {
+            return WifiClientApiHandler.handle(method, path, body, out);
         }
 
         // Network & Hotspot API (AP on/off, clients, session stats, data limit, proxy)
@@ -1766,15 +2359,24 @@ public class HttpServer {
                         "Cache-Control: no-cache\r\n" +
                         "Connection: close\r\n\r\n";
         out.write(headers.getBytes());
+        out.write(frame);
         out.flush();
-        
-        int offset = 0;
-        while (offset < frame.length) {
-            int count = Math.min(frame.length - offset, 1024);
-            out.write(frame, offset, count);
-            out.flush();
-            offset += count;
-        }
+    }
+
+    static boolean isOverlayStatusRequest(String method, String path, String view,
+                                          boolean loopback, boolean tunnelRelayed) {
+        return loopback && !tunnelRelayed && "GET".equals(method)
+                && "/status".equals(path) && "overlay".equals(view);
+    }
+
+    private void sendOverlayStatus(OutputStream out) throws Exception {
+        JSONObject status = new JSONObject();
+        status.put("status", "ok");
+        // Preserve the client's legacy fallback if recordingStatus cannot be assembled.
+        status.put("recording", TcpCommandServer.getRecordingCameras());
+        status.put("acc", AccMonitor.isAccOn());
+        appendOverlayStatus(status);
+        HttpResponse.sendJsonNoCors(out, status.toString());
     }
 
     private void sendStatus(OutputStream out) throws Exception {
@@ -1791,8 +2393,21 @@ public class HttpServer {
             // is temporarily unreadable during a cross-process replacement.
             status.put("screenshotPrivacyMode", false);
         }
+        try {
+            status.put("personalizedRangeFirst",
+                    com.overdrive.app.config.UnifiedConfigManager.isPersonalizedRangeFirst());
+        } catch (Exception ignored) {
+            status.put("personalizedRangeFirst", true);
+        }
         status.put("genAiDashboardEnabled",
                 GenAiConfig.isDashboardPresentationEnabled());
+        // Only expose observations where the BYD auto-start dialog applies,
+        // and never in public mode.
+        if (!CameraDaemon.isPublicMode()) {
+            JSONObject autoStart = com.overdrive.app.services.AutoStartObservation.read(
+                    CameraDaemon.getAppContext());
+            if (autoStart != null) status.put("autoStartObservation", autoStart);
+        }
 
         // Vehicle-data readiness, surfaced explicitly so the web UI can render
         // a "waiting for vehicle…" state instead of silently leaving every
@@ -1916,6 +2531,14 @@ public class HttpServer {
             CameraDaemon.log("status: vehicle data block failed: " + e);
             status.put("vehicleDataError", e.getClass().getSimpleName() + ": " + e.getMessage());
         }
+        // Head unit's 12/24-hour switch: true/false, null when never set there, absent until read.
+        try {
+            String clock = HeadUnitClock.setting();
+            if (clock != null) {
+                status.put("clock24h", clock.isEmpty() ? JSONObject.NULL : (Object) "24".equals(clock));
+            }
+        } catch (Exception ignored) {
+        }
         try {
             JSONObject soh = new JSONObject();
             boolean hasSoh = false;
@@ -1937,6 +2560,85 @@ public class HttpServer {
             // SOH not available
         }
         
+        appendOverlayStatus(status);
+
+        // GPS location
+        com.overdrive.app.monitor.GpsMonitor gps = com.overdrive.app.monitor.GpsMonitor.getInstance();
+        status.put("gps", gps.getLocationJson());
+
+        // Network info (WiFi SSID + IP or Mobile Data)
+        status.put("network", com.overdrive.app.monitor.NetworkMonitor.getNetworkInfo());
+        status.put("bluetooth", BluetoothRadioStatusReader.current());
+
+        // Pre-record buffer health — exposes byte-ring stats so the UI can
+        // detect a degraded session (post-OOM "no pre-record" mode, key
+        // drops under sustained pin-stall, etc.) and warn the user. Without
+        // this, all those degraded states are silent.
+        try {
+            com.overdrive.app.surveillance.GpuSurveillancePipeline preRecPipeline = CameraDaemon.getGpuPipeline();
+            if (preRecPipeline != null) {
+                com.overdrive.app.surveillance.HardwareEventRecorderGpu enc = preRecPipeline.getEncoder();
+                if (enc != null) {
+                    JSONObject preRec = new JSONObject();
+                    boolean preRecOn = enc.isPreRecordEnabled();
+                    preRec.put("preRecordEnabled", preRecOn);
+                    com.overdrive.app.surveillance.H264ByteRingBuffer ring = enc.getPreRecordBuffer();
+                    if (ring != null) {
+                        preRec.put("currentSeconds", Math.round(ring.getDurationSeconds() * 10) / 10.0);
+                        preRec.put("currentMB", Math.round(ring.storedBytes() / (1024.0 * 1024.0) * 10) / 10.0);
+                        preRec.put("maxSeconds", ring.getMaxDurationUs() / 1_000_000L);
+                        preRec.put("packetCount", ring.size());
+                        // Structured drop counters so the UI can warn on
+                        // sustained key drops without parsing the free-form
+                        // stats string. Negative-pressure indicators only —
+                        // healthy steady-state has all three at zero.
+                        preRec.put("totalAdds", ring.getTotalAdds());
+                        preRec.put("totalEvictions", ring.getTotalEvictions());
+                        preRec.put("totalKeyDrops", ring.getTotalKeyDrops());
+                        preRec.put("totalPDrops", ring.getTotalPDrops());
+                        preRec.put("stats", ring.getStats());
+                    } else {
+                        // Distinguish stream-only encoders (deliberately no
+                        // pre-record) from byte-ring allocation failures.
+                        boolean ooMd = enc.isPreRecordAllocFailed();
+                        preRec.put("degraded", ooMd);
+                        preRec.put("reason", ooMd
+                            ? "byte-ring allocation failed at boot — pre-record disabled this session"
+                            : "stream-only encoder (no pre-record by design)");
+                    }
+                    status.put("preRecord", preRec);
+                }
+            }
+        } catch (Exception e) {
+            // Pre-record stats are diagnostic; failure here mustn't block /status.
+        }
+
+        // The phone keeps an offline copy only for a tunnel host that survives restarts.
+        // Unknown leaves offlineCopy out: the service worker purges only on an explicit false.
+        CallerContext linkCaller = CALLER.get();
+        JSONObject link = new JSONObject();
+        Boolean offlineCopy = linkCaller == null || !linkCaller.tunnelRelayed
+                ? Boolean.FALSE : DaemonsApiHandler.stablePublicHostState(linkCaller.publicHost);
+        if (offlineCopy != null) link.put("offlineCopy", offlineCopy.booleanValue());
+        status.put("link", link);
+
+        // Status assembly below the charging block can be substantial. Revalidate immediately before
+        // serialization so a stop or taper-close during that work cannot leak the earlier positive.
+        if (chargingPublication != null
+                && chargingPublication.hasPositivePresentation()
+                && !chargingPublication.isStillCurrent()) {
+            chargingPublication =
+                com.overdrive.app.charging.ChargingApiHandler
+                    .readLivePublication(
+                        com.overdrive.app.monitor.SocHistoryDatabase.getInstance());
+            status.put("charging", chargingPublication.toStatusJson());
+        }
+        // No CORS: loopback callers need no session, so a page in the head unit's browser could read live GPS.
+        HttpResponse.sendJsonNoCors(out, status.toString());
+    }
+
+    /** Shared live recording, replay, trip and briefing state for both status views. */
+    private void appendOverlayStatus(JSONObject status) throws Exception {
         // GPU surveillance status — only true when actually in sentry/surveillance mode,
         // not when pipeline is running for normal recording (CONTINUOUS, PROXIMITY_GUARD)
         com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
@@ -1985,6 +2687,21 @@ public class HttpServer {
             // would silently disable the self-heal whenever rmm is unavailable — exactly
             // the degraded case where it matters most. Two volatile field reads, no lock.
             if (pipeline != null) {
+                // The clip being written, for the dashboard's clip timer. Elapsed is computed here
+                // so the browser never compares its clock with the head unit's.
+                com.overdrive.app.surveillance.HardwareEventRecorderGpu clipEncoder = pipeline.getEncoder();
+                long clipStartWallMs = clipEncoder != null ? clipEncoder.getSegmentStartWallMs() : 0;
+                if (clipStartWallMs > 0 && pipeline.isRecording()) {
+                    JSONObject clip = new JSONObject();
+                    clip.put("elapsedMs", Math.max(0, System.currentTimeMillis() - clipStartWallMs));
+                    clip.put("durationMs", clipEncoder.getSegmentDurationMs());
+                    clip.put("rotationPending", clipEncoder.isSegmentRotationPending());
+                    clip.put("audio", clipEncoder.isAudioMuxingActive());
+                    clip.put("layout", pipeline.getActiveRecordingLayout() == 1 ? "dashcam" : "standard");
+                    clip.put("kind", pipeline.isSurveillanceMode() ? "SURVEILLANCE"
+                            : rmm != null ? rmm.getCurrentMode().name() : "UNKNOWN");
+                    recordingStatus.put("clip", clip);
+                }
                 recordingStatus.put("camViewActive", pipeline.isCamViewActive());
                 recordingStatus.put("camViewTarget", pipeline.getCamViewTargetString());
                 // Blind-spot card state, so the overlay can RECONCILE its floating ✕ from
@@ -2068,69 +2785,25 @@ public class HttpServer {
             // Trip status not available
         }
         
-        // GPS location
-        com.overdrive.app.monitor.GpsMonitor gps = com.overdrive.app.monitor.GpsMonitor.getInstance();
-        status.put("gps", gps.getLocationJson());
-        
-        // Network info (WiFi SSID + IP or Mobile Data)
-        status.put("network", com.overdrive.app.monitor.NetworkMonitor.getNetworkInfo());
-        status.put("bluetooth", BluetoothRadioStatusReader.current());
-
-        // Pre-record buffer health — exposes byte-ring stats so the UI can
-        // detect a degraded session (post-OOM "no pre-record" mode, key
-        // drops under sustained pin-stall, etc.) and warn the user. Without
-        // this, all those degraded states are silent.
+        // Trip Briefing offer, only while one is pending; "soon" while one is being prepared (in-memory reads)
         try {
-            com.overdrive.app.surveillance.GpuSurveillancePipeline preRecPipeline = CameraDaemon.getGpuPipeline();
-            if (preRecPipeline != null) {
-                com.overdrive.app.surveillance.HardwareEventRecorderGpu enc = preRecPipeline.getEncoder();
-                if (enc != null) {
-                    JSONObject preRec = new JSONObject();
-                    boolean preRecOn = enc.isPreRecordEnabled();
-                    preRec.put("preRecordEnabled", preRecOn);
-                    com.overdrive.app.surveillance.H264ByteRingBuffer ring = enc.getPreRecordBuffer();
-                    if (ring != null) {
-                        preRec.put("currentSeconds", Math.round(ring.getDurationSeconds() * 10) / 10.0);
-                        preRec.put("currentMB", Math.round(ring.storedBytes() / (1024.0 * 1024.0) * 10) / 10.0);
-                        preRec.put("maxSeconds", ring.getMaxDurationUs() / 1_000_000L);
-                        preRec.put("packetCount", ring.size());
-                        // Structured drop counters so the UI can warn on
-                        // sustained key drops without parsing the free-form
-                        // stats string. Negative-pressure indicators only —
-                        // healthy steady-state has all three at zero.
-                        preRec.put("totalAdds", ring.getTotalAdds());
-                        preRec.put("totalEvictions", ring.getTotalEvictions());
-                        preRec.put("totalKeyDrops", ring.getTotalKeyDrops());
-                        preRec.put("totalPDrops", ring.getTotalPDrops());
-                        preRec.put("stats", ring.getStats());
-                    } else {
-                        // Distinguish stream-only encoders (deliberately no
-                        // pre-record) from byte-ring allocation failures.
-                        boolean ooMd = enc.isPreRecordAllocFailed();
-                        preRec.put("degraded", ooMd);
-                        preRec.put("reason", ooMd
-                            ? "byte-ring allocation failed at boot — pre-record disabled this session"
-                            : "stream-only encoder (no pre-record by design)");
-                    }
-                    status.put("preRecord", preRec);
-                }
+            com.overdrive.app.briefing.daemon.TripBriefingService briefing =
+                    com.overdrive.app.briefing.daemon.TripBriefingService.get();
+            // Only {id, expiresAt}: /status needs no session, the offer itself is read from /api/briefing/offer.
+            JSONObject tripBriefing = briefing.pendingOfferMarker();
+            if (tripBriefing != null) status.put("tripBriefing", tripBriefing);
+            if (tripBriefing != null && briefing.movingNow()) status.put("tripBriefingMoving", true);
+            if (tripBriefing != null) {
+                String gear = briefing.gearNow();
+                if (gear != null) status.put("tripBriefingGear", gear);
+                double kmh = briefing.speedKmhNow();
+                if (!Double.isNaN(kmh) && !Double.isInfinite(kmh)) status.put("tripBriefingKmh", Math.round(kmh));
             }
-        } catch (Exception e) {
-            // Pre-record stats are diagnostic; failure here mustn't block /status.
+            if (briefing.preparingOffer()) status.put("tripBriefingSoon", true);
+            if (briefing.syncWanted()) status.put("tripBriefingSync", true);
+        } catch (Throwable t) {
+            // Trip briefing not available
         }
-
-        // Status assembly below the charging block can be substantial. Revalidate immediately before
-        // serialization so a stop or taper-close during that work cannot leak the earlier positive.
-        if (chargingPublication != null
-                && chargingPublication.hasPositivePresentation()
-                && !chargingPublication.isStillCurrent()) {
-            chargingPublication =
-                com.overdrive.app.charging.ChargingApiHandler
-                    .readLivePublication(
-                        com.overdrive.app.monitor.SocHistoryDatabase.getInstance());
-            status.put("charging", chargingPublication.toStatusJson());
-        }
-        HttpResponse.sendJson(out, status.toString());
     }
 
     static boolean resolveChargingPlugged(
@@ -2239,6 +2912,27 @@ public class HttpServer {
         return serveStaticFile(out, relativePath, null);
     }
 
+    /** The PWA manifest with the install dialog's name and description in the app language. */
+    private boolean serveManifest(OutputStream out) throws Exception {
+        if ("en".equals(LocaleManager.get()) || !Messages.hasOwnTranslation("pwa.name")) {
+            return serveStaticFile(out, "local/manifest.json");
+        }
+        byte[] body;
+        try {
+            File file = new File(WEB_ROOT, "local/manifest.json");
+            JSONObject manifest = new JSONObject(new String(
+                    java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            manifest.put("name", Messages.get("pwa.name"));
+            manifest.put("description", Messages.get("pwa.description"));
+            body = manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            CameraDaemon.log("Localized manifest failed: " + e.getMessage());
+            return serveStaticFile(out, "local/manifest.json");
+        }
+        HttpResponse.sendBinaryNoStore(out, getContentType("manifest.json"), body, null);
+        return true;
+    }
+
     private boolean serveStaticFile(OutputStream out, String relativePath, String ifNoneMatch) {
         if (relativePath.contains("..")) {
             return false;
@@ -2321,7 +3015,12 @@ public class HttpServer {
                    .append("Content-Type: ").append(contentType).append("\r\n")
                    .append("Content-Length: ").append(file.length()).append("\r\n")
                    .append("ETag: ").append(etag).append("\r\n")
-                   .append("Cache-Control: ").append(cacheControl).append("\r\n");
+                   .append("Cache-Control: ").append(cacheControl).append("\r\n")
+                   // SECURITY (run-2 fix): CSP + XFO on every static response;
+                   // HTML pages get the full policy, other assets get nosniff/XFO.
+                   .append(relativePath.endsWith(".html")
+                           ? HttpResponse.SECURITY_HEADERS
+                           : "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n");
             if (relativePath.endsWith(".html")) {
                 headers.append("Pragma: no-cache\r\n")
                        .append("Expires: 0\r\n");
@@ -2351,17 +3050,7 @@ public class HttpServer {
      * same-length translation edit as unchanged across app versions.
      */
     static String assetContentEtag(byte[] data) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
-            StringBuilder hex = new StringBuilder(digest.length * 2 + 2);
-            hex.append('"');
-            for (byte value : digest) {
-                hex.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
-            }
-            return hex.append('"').toString();
-        } catch (Exception impossible) {
-            return "\"" + Integer.toHexString(java.util.Arrays.hashCode(data)) + "\"";
-        }
+        return AssetCatalogCache.contentEtag(data);
     }
 
     /**
@@ -2381,18 +3070,13 @@ public class HttpServer {
 
         android.content.Context context =
                 com.overdrive.app.daemon.DaemonBootstrap.getContext();
-        if (context == null || context.getAssets() == null) return false;
-        try (InputStream in = context.getAssets().open(
-                "web/i18n/" + requested + ".json")) {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = in.read(buffer)) != -1) {
-                bytes.write(buffer, 0, count);
-            }
-            byte[] data = bytes.toByteArray();
+        AssetManager assets = context == null ? null : context.getAssets();
+        if (assets == null) return false;
+        try {
+            AssetCatalogCache.Entry catalog = assetCatalogs.get(assets, requested,
+                    () -> assets.open("web/i18n/" + requested + ".json"));
             String cacheControl = "public, max-age=3600, must-revalidate";
-            String etag = assetContentEtag(data);
+            String etag = catalog.etag;
             if (ifNoneMatch != null && etag.equals(ifNoneMatch.trim())) {
                 out.write(("HTTP/1.1 304 Not Modified\r\n"
                         + "ETag: " + etag + "\r\n"
@@ -2403,12 +3087,12 @@ public class HttpServer {
             }
             String headers = "HTTP/1.1 200 OK\r\n"
                     + "Content-Type: application/json; charset=utf-8\r\n"
-                    + "Content-Length: " + data.length + "\r\n"
+                    + "Content-Length: " + catalog.length() + "\r\n"
                     + "ETag: " + etag + "\r\n"
                     + "Cache-Control: " + cacheControl + "\r\n"
                     + "Connection: close\r\n\r\n";
             out.write(headers.getBytes("UTF-8"));
-            out.write(data);
+            catalog.writeTo(out);
             out.flush();
             return true;
         } catch (Exception e) {
@@ -2569,6 +3253,15 @@ public class HttpServer {
                             profileChanged = profileChanged
                                     || existingEncoder.getFps() != q.fps
                                     || existingEncoder.getBitrate() != q.bitrate;
+                        } else if (!diLink5) {
+                            // Smooth/Max/Ultra share 1280x960: compare the requested fps and bitrate too.
+                            int requestedFps = pipeline.getRequestedStreamFps();
+                            int requestedBitrate = pipeline.getRequestedStreamBitrate();
+                            if (requestedFps > 0 && requestedBitrate > 0) {
+                                profileChanged = profileChanged
+                                        || requestedFps != q.fps
+                                        || requestedBitrate != q.bitrate;
+                            }
                         }
                         if (profileChanged) {
                             CameraDaemon.log("WS: Quality changed ("
@@ -2607,7 +3300,7 @@ public class HttpServer {
             // into the AVM mosaic branch — the "DVR view shows the 4-pano mosaic" bug
             // described in the block below. For view 6 we leave the scaler on its
             // previous view until the bind lands, then set it in the routed branch.
-            if (savedViewMode > 0 && savedViewMode != 6) {
+            if (savedViewMode > 0 && savedViewMode != 6 && savedViewMode != 9) {
                 pipeline.setStreamViewMode(savedViewMode);
                 CameraDaemon.log("WS: View mode " + savedViewMode);
             }
@@ -2664,6 +3357,38 @@ public class HttpServer {
                 }
             }
             
+            // Combined view 9 keeps the pano encoder as the WebSocket source,
+            // but must rebind the OEM camera as the scaler's secondary texture
+            // after a fresh stream scaler is created on reconnect.
+            if (savedViewMode == 9
+                    && StreamingApiHandler.getLastDesiredViewMode() == 9) {
+                try {
+                    org.json.JSONObject cameraCfg =
+                        com.overdrive.app.config.UnifiedConfigManager.loadConfig()
+                            .optJSONObject("camera");
+                    com.overdrive.app.camera.OemDashcamPipeline oem =
+                        CameraDaemon.getOemDashcamPipeline();
+                    boolean supported = cameraCfg != null
+                        && cameraCfg.optInt("concurrentAvmSupported", -1) == 1;
+                    boolean rebound = supported && oem != null
+                        && oem.isRouteReady()
+                        && pipeline.activateCombinedViewIfDesired(oem);
+                    if (rebound) {
+                        CameraDaemon.log("WS: Restored combined AVM + DVR view");
+                    } else {
+                        // Preserve the latest selection. In particular, never
+                        // replace a concurrent 9 -> 6 request with view 0.
+                        // As view 6: let the lifecycle worker start and rebind the DVR.
+                        CameraDaemon.log("WS: Combined view not yet available; preserving view intent");
+                        if (supported) {
+                            com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
+                        }
+                    }
+                } catch (Throwable t) {
+                    CameraDaemon.log("WS: Combined view restore failed (intent preserved): " + t.getMessage());
+                }
+            }
+
             // Stream callback with congestion control
             final java.util.concurrent.atomic.AtomicBoolean headersReceived =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -2702,13 +3427,9 @@ public class HttpServer {
                     }
                     
                     // Runs on the encoder drain thread: everything here is
-                    // non-blocking. Skip the copy for frames the policy is
-                    // discarding anyway while it waits for the next IDR.
-                    if (frameQueue.discardsWhileSkipping(isKeyframe)) return;
-                    byte[] frame = new byte[info.size];
-                    data.position(info.offset);
-                    data.get(frame);
-                    if (!frameQueue.offerVideo(frame, isKeyframe, info.presentationTimeUs)
+                    // non-blocking. Admission precedes the copy, and the queue
+                    // owns the pooled payload until the sender finishes.
+                    if (!frameQueue.offerVideo(data, info.offset, info.size, isKeyframe, info.presentationTimeUs)
                             && frameQueue.consumeSyncFrameRequest()) {
                         // Entered skip: ask for an IDR so the gap ends at the
                         // next possible frame rather than the next natural GOP.
@@ -2779,9 +3500,9 @@ public class HttpServer {
                         try {
                             // Log first few frames for debugging
                             if (frameCount < 5) {
-                                CameraDaemon.log("WS: Frame " + frameCount + " size=" + frame.length + " bytes");
+                                CameraDaemon.log("WS: Frame " + frameCount + " size=" + queued.length + " bytes");
                             }
-                            sendWebSocketBinaryFrame(out, frame);
+                            sendWebSocketBinaryFrame(out, frame, queued.length);
                             lastFrameTime = System.currentTimeMillis();
                             frameCount++;
                             
@@ -2798,6 +3519,8 @@ public class HttpServer {
                         } catch (java.io.IOException e) {
                             CameraDaemon.log("WS: Write error (" + e.getMessage() + ")");
                             break;
+                        } finally {
+                            frameQueue.release(queued);
                         }
                     } else {
                         // No frame for 5 seconds — send ping to keep alive
@@ -2884,17 +3607,17 @@ public class HttpServer {
      */
     private static final int MAX_WS_FRAME_SIZE = 32768;  // 32KB per WebSocket frame
     
-    private void sendWebSocketBinaryFrame(OutputStream out, byte[] data) throws Exception {
-        if (data.length <= MAX_WS_FRAME_SIZE) {
+    private void sendWebSocketBinaryFrame(OutputStream out, byte[] data, int length) throws Exception {
+        if (length <= MAX_WS_FRAME_SIZE) {
             // Small frame — send as single message
-            sendWebSocketRawFrame(out, data, 0, data.length, 0x82, true);
+            sendWebSocketRawFrame(out, data, 0, length, 0x82, true);
         } else {
             // Large frame — fragment into continuation frames
             int offset = 0;
             boolean first = true;
-            while (offset < data.length) {
-                int chunkSize = Math.min(MAX_WS_FRAME_SIZE, data.length - offset);
-                boolean last = (offset + chunkSize >= data.length);
+            while (offset < length) {
+                int chunkSize = Math.min(MAX_WS_FRAME_SIZE, length - offset);
+                boolean last = (offset + chunkSize >= length);
                 int opcode = first ? 0x02 : 0x00;  // binary for first, continuation for rest
                 sendWebSocketRawFrame(out, data, offset, chunkSize, opcode, last);
                 offset += chunkSize;

@@ -210,7 +210,7 @@ public class ParkingControllerLifecycleTest {
     public void toggleStartsAndStopsLive() throws Exception {
         controller.attach();
         source.set("enabled", true);
-        await(controller::isStarted, 3000);
+        awaitStartedWithHooks();
         assertTrue(ParkingHooks.isActive());
         assertNotNull(env.baselineListener);
         assertNotNull(env.doorListener);
@@ -231,10 +231,17 @@ public class ParkingControllerLifecycleTest {
 
     // ==================== SESSION LIFECYCLE ====================
 
+    // start() publishes started before it installs the hooks (so no edge is dropped during
+    // start-up), so wait for the hooks too, not just the flag.
+    private void awaitStartedWithHooks() throws Exception {
+        await(() -> controller.isStarted() && ParkingHooks.isActive()
+                && env.baselineListener != null && env.doorListener != null, 3000);
+    }
+
     private void startEnabled() throws Exception {
         source.set("enabled", true);
         controller.attach();
-        await(controller::isStarted, 3000);
+        awaitStartedWithHooks();
     }
 
     @Test
@@ -480,7 +487,7 @@ public class ParkingControllerLifecycleTest {
         assertFalse(controller.isStarted());
         assertNull(ParkingHooks.currentSessionId());
         controller.attach();
-        await(controller::isStarted, 3000);
+        awaitStartedWithHooks();
     }
 
     @Test
@@ -597,7 +604,7 @@ public class ParkingControllerLifecycleTest {
         source.set("enabled", false);
         await(() -> !controller.isStarted(), 3000);
         source.set("enabled", true);
-        await(controller::isStarted, 3000);
+        awaitStartedWithHooks();
         ParkingSession s = controller.store().getSession(sid);
         assertFalse("closed when the user switched the feature off", s.isOpen());
         assertEquals(ParkingSession.END_DISABLED, s.endTrigger);
@@ -828,6 +835,15 @@ public class ParkingControllerLifecycleTest {
     }
 
     @Test
+    public void signageLabelIsRebuiltFromTheStoredFieldsAndReadsAsBeforeInEnglish() throws Exception {
+        assertEquals("Level 2 · Zone C · Bay 142", ParkingNotifier.signageLabel(new JSONObject()
+                .put("level", "Level 2").put("zone", "C").put("bay", "142"), null));
+        assertEquals("Roof", ParkingNotifier.signageLabel(new JSONObject().put("level", "Roof"), null));
+        assertEquals("B2 · Bay 7", ParkingNotifier.signageLabel(new JSONObject().put("level", "B2").put("bay", "7"), null));
+        assertEquals("B2", ParkingNotifier.signageLabel(null, "B2"));
+    }
+
+    @Test
     public void withoutModelsTheSessionIsMarkedUnavailableOnce() throws Exception {
         env.ocrText = null;
         startEnabled();
@@ -914,7 +930,7 @@ public class ParkingControllerLifecycleTest {
         ParkingSession closed = controller.store().getSession(s.sessionId);
         assertEquals(1, closed.neighbourCount);
         NotificationEvent ended = env.published.get(1);
-        assertTrue(ended.body, ended.body.contains("1 vehicles came or went"));
+        assertTrue(ended.body, ended.body.contains("1 vehicle came or went"));
         assertEquals(1, ended.data.getInt("neighboursMoved"));
     }
 

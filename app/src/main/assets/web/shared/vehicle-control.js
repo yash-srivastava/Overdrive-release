@@ -54,7 +54,7 @@ var VC = {
         lockScope: 'unknown',
         lockSource: null,
         trunkOpen: false,
-        doors: { lf: 1, rf: 1, lr: 1, rr: 1, trunk: -1, hood: -1 },
+        doors: { lf: -1, rf: -1, lr: -1, rr: -1, trunk: -1, hood: -1 },
         windows: { lf: 0, rf: 0, lr: 0, rr: 0, sunroof: 0, sunshade: 0 },
         windowOpen: { lf: null, rf: null, lr: null, rr: null, sunroof: null, sunshade: null },
         lights: { dayTimeLight: false, ambientColour: 1, ambientOptions: [] },
@@ -73,14 +73,15 @@ var VC = {
         // null = not read yet. The wheel heater is on/off only (no low/high), and
         // an unread state must not render as "off" — see updateSteeringHeatUI.
         steeringHeat: null,
-        // Cloud-only readback; null until a fresh snapshot reports it.
-        batteryHeat: null,
+        batteryHeatStatus: 'unknown',
         acChargeCurrentLimit: {
             state: null,
             supported: null,
             available: false,
             checked: false
-        }
+        },
+        // GET /api/vehicle/v2l: { supported, state, adapterConnected, remainingMinutes }.
+        v2l: {}
     },
 
     pollInterval: null,
@@ -98,8 +99,10 @@ var VC = {
     _seatPending: 0,
     _steeringHeatRevision: 0,
     _steeringHeatPending: 0,
-    _batteryHeatRevision: 0,
-    _batteryHeatPending: 0,
+    _batteryHeatPoll: 0,
+    _batteryHeatLastPoll: 0,
+    _batteryHeatPending: null,
+    _batteryHeatRequestedAt: 0,
     _climateScheduleRevision: 0,
     _climateScheduleFetchRevision: 0,
     _climateScheduleDirty: false,
@@ -110,6 +113,10 @@ var VC = {
     _acChargeCurrentRevision: 0,
     _acChargeCurrentFetchRevision: 0,
     _acChargeCurrentPendingRevision: 0,
+    _v2lPending: false,
+    // Once a car has shown V2L the row stays, so a failed read can never hide Stop.
+    _v2lSeen: false,
+    _v2lLastOn: false,
     _chargingScheduleRevision: 0,
     _chargingScheduleFetchRevision: 0,
     _scheduleDirty: false,
@@ -125,13 +132,25 @@ var VC = {
     // pixel back at this hex on screen — without that step a saturated red
     // like #C8102E renders pinkish.
     colorPresets: [
-        { name: 'Aurora White', hex: '#E8E8EC' },
-        { name: 'Cosmos Black', hex: '#1A1A1E' },
-        { name: 'Atlantic Blue', hex: '#1E3A5F' },
-        { name: 'Deepsea Green', hex: '#1B4D3E' },
-        { name: 'Cherry Red',   hex: '#C8102E' },
-        { name: 'Storm Grey',   hex: '#5C5C66' }
+        { name: 'Aurora White', key: 'vehicle.paint_aurora_white', hex: '#E8E8EC' },
+        { name: 'Cosmos Black', key: 'vehicle.paint_cosmos_black', hex: '#1A1A1E' },
+        { name: 'Atlantic Blue', key: 'vehicle.paint_atlantic_blue', hex: '#1E3A5F' },
+        { name: 'Deepsea Green', key: 'vehicle.paint_deepsea_green', hex: '#1B4D3E' },
+        { name: 'Cherry Red',   key: 'vehicle.paint_cherry_red', hex: '#C8102E' },
+        { name: 'Storm Grey',   key: 'vehicle.paint_storm_grey', hex: '#5C5C66' }
     ],
+
+    // Interior colours of the car pictures (OverDrive Launcher, the app's dashboard): the
+    // seats, door cards and headliner take it; '' keeps the model's own interior.
+    interiorPresets: [
+        { name: "Model's own", key: 'vehicle.interior_default', hex: '' },
+        { name: 'Black',       key: 'vehicle.interior_black', hex: '#2B2B2E' },
+        { name: 'Grey',        key: 'vehicle.interior_grey', hex: '#8C8F94' },
+        { name: 'Tan',         key: 'vehicle.interior_tan', hex: '#93633F' },
+        { name: 'Blue-grey',   key: 'vehicle.interior_blue_grey', hex: '#5B6B7D' },
+        { name: 'Beige',       key: 'vehicle.interior_beige', hex: '#D9CFBD' }
+    ],
+    _savedInterior: '',
 
     // Active 3D model id — populated from manifest in loadSavedModel().
     // The default 'seal' is bundled in the APK; everything else is downloaded on demand
@@ -158,12 +177,15 @@ var VC = {
         if (BYD.i18n && typeof BYD.i18n.onChange === 'function') {
             BYD.i18n.onChange(function() {
                 self.refreshModelPickerNames();
+                self.refreshPaintNames();
+                self._syncViewModeChip();
                 // These labels are live state, not static translated copy.
                 // Re-render after hydration so the i18n pass can never reset
                 // them to the HTML's initial "Checking" / "Unknown" text.
                 self.updateHUD();
                 self.updateCloudIndicator();
                 self.updateCloudControlAvailability();
+                self.updateBatteryHeatUI();
             });
         }
         if (this.liteMode) {
@@ -173,6 +195,7 @@ var VC = {
         }
         this.bindControls();
         this.bindSafetyControls();
+        this.bindStepUpControls();
         this.bindRemoteKeyDiagControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
@@ -184,6 +207,10 @@ var VC = {
         this.initCloudModal();
         this.initVisibilitySync();
         this.initViewModeToggle();
+        if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            BYD.offline.onReconnect(function() { self.refreshAfterReconnect(); });
+        }
+        this.openPanelFromHash();
     },
 
     /**
@@ -219,8 +246,11 @@ var VC = {
             // Apply persisted color BEFORE loading the model so the model's body-paint
             // traversal picks up the saved baseColor on first paint, no recolor flash.
             if (selected && selected.color) {
+                self._savedColor = selected.color;
                 self.applyColor(selected.color, true);
             }
+            self._savedInterior = selected && typeof selected.interior === 'string' ? selected.interior : '';
+            self._markInterior(self._savedInterior);
             // Server has already validated modelId against the manifest, so trust the response.
             var chosenId = (selected && selected.modelId) || self.manifest['default'] || 'seal';
             var sel = document.getElementById('modelPicker');
@@ -473,7 +503,7 @@ var VC = {
      */
     _teardownImmersiveScene: function() {
         if (this._3dViewActive) this.stop3dView(true);
-        this._renderLoopActive = false;
+        this._stopRenderLoop();
 
         if (this._modelLoadTimeout) {
             clearTimeout(this._modelLoadTimeout);
@@ -501,6 +531,9 @@ var VC = {
         if (this.renderer) {
             var old = this.renderer.domElement;
             this.renderer.dispose();
+            // dispose() alone leaves the WebGL context alive until browser GC.
+            // The canvas is replaced below, so explicitly release its backing store.
+            try { this.renderer.forceContextLoss(); } catch (e) {}
             if (old && old.parentNode) {
                 var fresh = document.createElement('canvas');
                 fresh.id = old.id;
@@ -859,7 +892,7 @@ var VC = {
         // Sanity check — if Three.js failed to load (e.g. local extraction failed),
         // bail with a clear message instead of throwing in the loader constructor.
         if (typeof THREE === 'undefined' || !THREE.GLTFLoader) {
-            this._showModelError('3D engine failed to load. Tap Retry to reload.');
+            this._showModelError(BYD.i18n.t('vehicle.engine_load_failed_retry'));
             return;
         }
 
@@ -896,7 +929,7 @@ var VC = {
         if (this._modelLoadTimeout) clearTimeout(this._modelLoadTimeout);
         this._modelLoadTimeout = setTimeout(function() {
             if (!self._modelLoadComplete) {
-                self._showModelError('Model load timed out. Tap Retry.');
+                self._showModelError(BYD.i18n.t('vehicle.model_load_timeout'));
             }
         }, 60000);  // 60s — generous enough to cover a ~2MB download on slow head-unit LTE
 
@@ -921,7 +954,6 @@ var VC = {
 
     _disposeCarModel: function() {
         if (!this.carModel) return;
-        var self = this;
 
         // Tear down satellite state that's *attached to* the car before removing
         // the car itself. Order matters: these helpers reference this.carModel and
@@ -932,22 +964,31 @@ var VC = {
             for (var k = 0; k < keys.length; k++) this.removeStateGlow(keys[k]);
         }
 
-        this.carModel.traverse(function(node) {
-            if (node.isMesh) {
-                if (node.geometry) node.geometry.dispose();
-                if (node.material) {
-                    if (Array.isArray(node.material)) {
-                        for (var i = 0; i < node.material.length; i++) node.material[i].dispose();
-                    } else {
-                        node.material.dispose();
-                    }
-                }
-            }
-        });
+        this._disposeModelMeshes(this.carModel);
         if (this.scene) this.scene.remove(this.carModel);
         this.carModel = null;
         this._modelSourceScale = null;
         this.bodyPaintMeshes = [];
+    },
+
+    _disposeModelMeshes: function(model) {
+        var geometries = new Set(), materials = new Set(), textures = new Set();
+        model.traverse(function(node) {
+            if (!node.isMesh) return;
+            if (node.geometry) geometries.add(node.geometry);
+            var mats = Array.isArray(node.material) ? node.material : [node.material];
+            for (var i = 0; i < mats.length; i++) {
+                var mat = mats[i];
+                if (!mat) continue;
+                materials.add(mat);
+                Object.keys(mat).forEach(function(key) {
+                    if (mat[key] && mat[key].isTexture) textures.add(mat[key]);
+                });
+            }
+        });
+        textures.forEach(function(texture) { texture.dispose(); });
+        materials.forEach(function(material) { material.dispose(); });
+        geometries.forEach(function(geometry) { geometry.dispose(); });
     },
 
     /**
@@ -1021,10 +1062,31 @@ var VC = {
         });
         loader.setDRACOLoader(dracoLoader);
 
+        // A successful GLB load has finished its decode tasks. Retire its
+        // worker pool and blob URL instead of retaining up to four workers
+        // per completed model selection for the lifetime of this page.
+        // A failed load can still have pending decode tasks; cancellation is
+        // deliberately left to a separate loader-lifecycle change.
+        function releaseDecoder() {
+            dracoLoader.dispose();
+            // Preload may still be pending if a GLB did not need any workers.
+            if (dracoLoader.decoderPending) {
+                dracoLoader.decoderPending.then(function() {
+                    if (dracoLoader.workerSourceURL) {
+                        URL.revokeObjectURL(dracoLoader.workerSourceURL);
+                        dracoLoader.workerSourceURL = '';
+                    }
+                }, function() {});
+            }
+        }
         loader.load(
             modelPath,
             function(gltf) {
-                if (gen !== self._loadGen) return; // a newer load has superseded this one
+                releaseDecoder();
+                if (gen !== self._loadGen) {
+                    self._disposeModelMeshes(gltf.scene);
+                    return; // a newer load has superseded this one
+                }
                 self._modelLoadComplete = true;
                 if (self._modelLoadTimeout) { clearTimeout(self._modelLoadTimeout); self._modelLoadTimeout = null; }
                 self.carModel = gltf.scene;
@@ -1174,18 +1236,32 @@ var VC = {
         this._tyreLastW = 0; this._tyreLastH = 0;
     },
 
+    _stopRenderLoop: function() {
+        this._renderLoopActive = false;
+        // Invalidate a callback even if it was already dequeued by the browser.
+        this._renderLoopGeneration = (this._renderLoopGeneration || 0) + 1;
+        if (this._renderFrame != null) cancelAnimationFrame(this._renderFrame);
+        this._renderFrame = null;
+        this._lastRenderFrame = null;
+    },
+
     animate: function(frameTime) {
         var self = this;
-        // Entry with no frame time is a fresh start; re-entry after the scene
-        // was torn down (lite switch) must end the loop rather than render
-        // against a disposed context.
+        if (document.hidden || !this.renderer) return;
+        // Only one callback chain per immersive scene. A stale callback from
+        // a previous scene must not join a newly started chain after a lite flip.
         if (typeof frameTime !== 'number') {
             if (this._renderLoopActive) return;
             this._renderLoopActive = true;
+            this._renderLoopGeneration = (this._renderLoopGeneration || 0) + 1;
+            this._lastRenderFrame = null;
         } else if (!this._renderLoopActive) {
             return;
         }
-        requestAnimationFrame(function(nextFrameTime) {
+        var generation = this._renderLoopGeneration;
+        this._renderFrame = requestAnimationFrame(function(nextFrameTime) {
+            if (generation !== self._renderLoopGeneration) return;
+            self._renderFrame = null;
             self.animate(typeof nextFrameTime === 'number' ? nextFrameTime : 0);
         });
         // 30fps is smooth for this fixed automotive display. Together with
@@ -1195,13 +1271,15 @@ var VC = {
             var now = typeof frameTime === 'number'
                 ? frameTime
                 : (window.performance && performance.now ? performance.now() : Date.now());
-            if (this._lastRenderFrame
+            if (this._lastRenderFrame != null
                     && now - this._lastRenderFrame < 32) return;
             this._lastRenderFrame = now;
         }
         if (this.controls) this.controls.update();
-        // Update canvas texture each frame when 3D view is active
-        if (this._3dViewActive && this._videoTexture) {
+        // Current players mark the texture only when the canvas changes.
+        // Keep the old upload behavior if a cached older player is in use.
+        if (this._3dViewActive && this._videoTexture &&
+                (!this._sotaPlayer || typeof this._sotaPlayer.onCanvasChanged !== 'function')) {
             this._videoTexture.needsUpdate = true;
         }
         if (this.renderer && this.scene && this.camera) {
@@ -1448,7 +1526,7 @@ var VC = {
                 var swatch = document.createElement('div');
                 swatch.className = 'vc-swatch' + (idx === 0 ? ' active' : '');
                 swatch.style.backgroundColor = preset.hex;
-                swatch.title = preset.name;
+                swatch.title = self.paintName(preset);
                 swatch.setAttribute('data-hex', preset.hex);
                 swatch.addEventListener('click', function(e) {
                     e.stopPropagation();
@@ -1479,7 +1557,109 @@ var VC = {
         });
         container.appendChild(custom);
 
+        // The interior colour: a seat button opening the choice (it colours the car pictures,
+        // not this 3D view).
+        var interior = document.createElement('button');
+        interior.type = 'button';
+        interior.className = 'vc-swatch-custom vc-swatch-interior';
+        interior.id = 'interiorSwatch';
+        interior.setAttribute('data-i18n-attr', 'title:vehicle.interior_title;aria-label:vehicle.interior_title');
+        interior.title = BYD.i18n.t('vehicle.interior_title');
+        interior.setAttribute('aria-label', interior.title);
+        interior.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+            'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M7 4.5c0-.8.7-1.5 1.5-1.5h3c.8 0 1.4.6 1.5 1.4l.9 8.6H8.2L7 4.5z"/>' +
+            '<path d="M6 13h11a1.5 1.5 0 0 1 1.5 1.5V17H7.5A1.5 1.5 0 0 1 6 15.5V13z"/>' +
+            '<path d="M8.5 17v3.5M16 17v3.5"/></svg>';
+        interior.addEventListener('click', function(e) {
+            e.stopPropagation();
+            self.openInteriorModal();
+        });
+        container.appendChild(interior);
+
         this.initColorModal();
+        this.initInteriorModal();
+        this._markInterior(this._savedInterior);
+    },
+
+    /** The interior choice: one cell per preset, applied and saved on tap. */
+    initInteriorModal: function() {
+        var self = this;
+        var overlay = document.getElementById('interiorModal');
+        var grid = document.getElementById('interiorModalGrid');
+        if (!overlay || !grid || overlay._vcBound) return;
+        overlay._vcBound = true;
+        for (var i = 0; i < this.interiorPresets.length; i++) {
+            (function(preset) {
+                var cell = document.createElement('button');
+                cell.type = 'button';
+                cell.className = 'vc-interior-cell';
+                cell.setAttribute('role', 'radio');
+                cell.setAttribute('data-hex', preset.hex);
+                var dot = document.createElement('span');
+                dot.className = 'vc-interior-dot' + (preset.hex ? '' : ' vc-interior-dot--own');
+                if (preset.hex) dot.style.backgroundColor = preset.hex;
+                dot.setAttribute('aria-hidden', 'true');
+                var name = document.createElement('span');
+                name.className = 'vc-interior-name';
+                name.setAttribute('data-i18n', preset.key);
+                name.textContent = self.paintName(preset);
+                cell.appendChild(dot);
+                cell.appendChild(name);
+                cell.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    self.setInterior(preset.hex);
+                    self.closeInteriorModal();
+                });
+                grid.appendChild(cell);
+            })(this.interiorPresets[i]);
+        }
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) self.closeInteriorModal();
+        });
+        var close = document.getElementById('interiorModalClose');
+        if (close) close.addEventListener('click', function() { self.closeInteriorModal(); });
+    },
+
+    openInteriorModal: function() {
+        var overlay = document.getElementById('interiorModal');
+        if (!overlay) return;
+        this._markInterior(this._savedInterior);
+        overlay.classList.add('visible');
+    },
+
+    closeInteriorModal: function() {
+        var overlay = document.getElementById('interiorModal');
+        if (overlay) overlay.classList.remove('visible');
+    },
+
+    /** Saves the interior colour ('' for the model's own); the launcher and dashboard re-bake their car. */
+    setInterior: function(hex) {
+        this._savedInterior = hex || '';
+        this._markInterior(this._savedInterior);
+        this._saveSelected({ interior: this._savedInterior });
+    },
+
+    /** Marks the chosen interior cell, and shows the colour on the seat button. */
+    _markInterior: function(hex) {
+        var value = (hex || '').toLowerCase();
+        var cells = document.querySelectorAll('.vc-interior-cell');
+        for (var i = 0; i < cells.length; i++) {
+            var on = (cells[i].getAttribute('data-hex') || '').toLowerCase() === value;
+            cells[i].classList.toggle('active', on);
+            cells[i].setAttribute('aria-checked', on ? 'true' : 'false');
+        }
+        var button = document.getElementById('interiorSwatch');
+        if (!button) return;
+        button.classList.toggle('active', !!value);
+        button.style.backgroundColor = value ? hex : '';
+        // the seat drawn light on a dark colour, dark on a light one
+        var light = false;
+        if (value) {
+            var c = parseInt(value.slice(1), 16);
+            light = (0.299 * (c >> 16) + 0.587 * ((c >> 8) & 255) + 0.114 * (c & 255)) > 150;
+        }
+        button.style.color = value ? (light ? '#1A1A1E' : '#FFFFFF') : '';
     },
 
     /**
@@ -1503,7 +1683,7 @@ var VC = {
                 cell.type = 'button';
                 cell.className = 'vc-color-cell';
                 cell.style.backgroundColor = preset.hex;
-                cell.title = preset.name;
+                cell.title = self.paintName(preset);
                 cell.setAttribute('data-hex', preset.hex);
                 cell.addEventListener('click', function(e) {
                     e.stopPropagation();
@@ -1581,9 +1761,10 @@ var VC = {
 
     openColorModal: function() {
         var overlay = document.getElementById('colorModal');
-        if (!overlay || !this.baseColor) return;
-        this._setColorModalDraft(
-            '#' + this.baseColor.clone().convertLinearToSRGB().getHexString());
+        if (!overlay) return;
+        this._setColorModalDraft(this.baseColor
+            ? '#' + this.baseColor.clone().convertLinearToSRGB().getHexString()
+            : (this._savedColor || this.colorPresets[0].hex));
         overlay.classList.add('visible');
     },
 
@@ -1731,28 +1912,31 @@ var VC = {
         // pose only — no need to track body colour while we're inside the bowl.
         if (this.rimLight && !this._3dViewActive) this.rimLight.color.copy(linearColor);
 
-        if (syncSwatch) {
-            var swatches = document.querySelectorAll('.vc-swatch');
-            for (var j = 0; j < swatches.length; j++) {
-                swatches[j].classList.remove('active');
-                var dataHex = swatches[j].getAttribute('data-hex');
-                if (dataHex && dataHex.toLowerCase() === hex.toLowerCase()) {
-                    swatches[j].classList.add('active');
-                }
+        if (syncSwatch) this._markSwatch(hex);
+    },
+
+    /** Highlights the preset matching [hex], else the custom button (a saved custom paint). */
+    _markSwatch: function(hex) {
+        var swatches = document.querySelectorAll('.vc-swatch');
+        var matched = false;
+        for (var j = 0; j < swatches.length; j++) {
+            swatches[j].classList.remove('active');
+            var dataHex = swatches[j].getAttribute('data-hex');
+            if (dataHex && hex && dataHex.toLowerCase() === hex.toLowerCase()) {
+                swatches[j].classList.add('active');
+                matched = true;
             }
         }
+        var custom = document.getElementById('colorSwatchCustom');
+        if (custom) custom.classList.toggle('active', !matched && !!hex);
     },
 
     setColor: function(hex, activeSwatch) {
-        // The row is populated while the vendor stack is still downloading, so
-        // there may be no THREE and no baseColor to paint into yet.
-        if (!this.baseColor) return;
-        this.applyColor(hex, false);
-
-        var swatches = document.querySelectorAll('.vc-swatch');
-        for (var i = 0; i < swatches.length; i++) swatches[i].classList.remove('active');
-        if (activeSwatch) activeSwatch.classList.add('active');
-
+        // The row is filled while the vendor stack is still downloading: save the pick
+        // now and paint it once the scene exists (its load reads the saved colour).
+        this._savedColor = hex;
+        if (this.baseColor) this.applyColor(hex, false);
+        this._markSwatch(hex);
         this._saveSelected({ color: hex });
     },
 
@@ -1857,7 +2041,11 @@ var VC = {
             var self = this;
             var entry = this.findEntry(manifest, id);
             if (!entry) {
-                onDone(null, 'Unknown model: ' + id);
+                var unknown = window.BYD && BYD.i18n && typeof BYD.i18n.t === 'function'
+                    ? BYD.i18n.t('vehicle.unknown_model', { id: id })
+                    : null;
+                onDone(null, unknown && unknown !== 'vehicle.unknown_model'
+                    ? unknown : 'Unknown model: ' + id);
                 return;
             }
             var url = this.modelUrl(entry.file);
@@ -1954,7 +2142,16 @@ var VC = {
                         return;
                     }
                     if (s.state === 'error') {
-                        onDone(null, s.error || BYD.i18n.t('vehicle.download_failed'));
+                        // s.error is English for logs; show the localized text for its errorCode.
+                        // Only an HTTP status ("HTTP 404") is shown as is.
+                        // t() answers null before the catalog loads; never hand onDone a null error.
+                        var codeKey = { storage: 'vehicle.download_failed_storage',
+                            corrupt: 'vehicle.download_failed_corrupt',
+                            network: 'vehicle.download_failed_network' }[s.errorCode];
+                        onDone(null, (codeKey && BYD.i18n.t(codeKey))
+                            || (s.errorCode === 'http' && s.error
+                                && BYD.i18n.t('vehicle.download_failed_with_detail', { detail: s.error }))
+                            || BYD.i18n.t('vehicle.download_failed') || 'Download failed');
                         return;
                     }
                     if (onProgress) {
@@ -2125,6 +2322,14 @@ var VC = {
 
     _activePanel: null,
 
+    openPanelFromHash: function() {
+        if (!window.location) return;
+        var hash = (window.location.hash || '').replace(/^#/, '');
+        if (hash !== 'climate') return;
+        var tab = document.querySelector('.vc-tab[data-panel="panelClimate"]');
+        this.togglePanel('panelClimate', tab);
+    },
+
     togglePanel: function(panelId, tabEl) {
         var panel = document.getElementById('vcPanel');
         var allPanels = panel.querySelectorAll('.vc-panel-row');
@@ -2166,6 +2371,7 @@ var VC = {
         // Re-read on open: Automations → Safety writes the same settings.
         if (panelId === 'panelSafety') {
             this.fetchSafetySettings();
+            this.openStepUp();
         }
         if (panelId === 'panelRemoteKeyDiag') {
             this.fetchRemoteKeyDiag();
@@ -2174,6 +2380,7 @@ var VC = {
             this.fetchChargingSchedule();
             this.fetchChargeCap();
             this.fetchAcChargeCurrentLimit();
+            this.fetchV2l();
         }
         if (panelId === 'panelClimate') {
             this.fetchClimateSchedule();
@@ -2195,12 +2402,28 @@ var VC = {
      */
     fetchEngineSoundState: function() {
         var self = this;
+        // Overlapping reads: a reply paints unless a newer one that worked did; a failure (the "unavailable"
+        // hint) only if nothing newer painted.
+        var seq = this._engineSoundSeq = (this._engineSoundSeq || 0) + 1;
+        var applies = function(ok) {
+            if (ok ? seq < (self._engineSoundOk || 0) : seq < (self._engineSoundLast || 0)) return false;
+            if (ok) self._engineSoundOk = seq;
+            if (seq > (self._engineSoundLast || 0)) self._engineSoundLast = seq;
+            return true;
+        };
         fetch('/api/audio/engine-sound').then(function(resp) {
             return resp.json();
         }).then(function(data) {
+            // An error reply ({success:false}, also the car-unreachable one) counts as a failed read.
+            var ok = !!data && data.success !== false;
+            if (!applies(ok)) return;
             var hint = document.getElementById('avasUnavailableHint');
             var engineRow = document.getElementById('engineSoundRow');
-            if (!data || data.avasAvailable === false) {
+            if (!ok) {
+                if (hint) hint.style.display = '';
+                return;
+            }
+            if (data.avasAvailable === false) {
                 if (hint) hint.style.display = '';
                 if (engineRow) engineRow.style.display = 'none';
                 return;
@@ -2213,6 +2436,7 @@ var VC = {
             }
             self.updateEngineSoundUI();
         }).catch(function() {
+            if (!applies(false)) return;
             var hint = document.getElementById('avasUnavailableHint');
             if (hint) hint.style.display = '';
         });
@@ -2385,19 +2609,19 @@ var VC = {
         bindPower('btnPowerOff', false);
 
         this.bindBtn('btnIviReboot', function() {
-            var body =
-                'The display and OverDrive will be unavailable while the IVI restarts.';
+            var body = self.translatedText('vehicle.ivi_reboot_confirm_body',
+                'The display and OverDrive will be unavailable while the IVI restarts.');
+            var title = self.translatedText('vehicle.ivi_reboot_confirm_title', 'Reboot IVI?');
             var confirmation = window.BYD && BYD.utils
                     && BYD.utils.confirmDialog
                 ? BYD.utils.confirmDialog({
-                    title: 'Reboot IVI?',
+                    title: title,
                     body: body,
-                    confirmLabel: 'Reboot IVI',
-                    cancelLabel: 'Cancel',
+                    confirmLabel: self.translatedText('vehicle.ivi_reboot', 'Reboot IVI'),
+                    cancelLabel: self.translatedText('common.cancel', 'Cancel'),
                     danger: true
                 })
-                : Promise.resolve(window.confirm(
-                    'Reboot the IVI now? ' + body));
+                : Promise.resolve(window.confirm(title + ' ' + body));
             Promise.resolve(confirmation).then(function(confirmed) {
                 if (!confirmed) return;
                 self.setPending('btnIviReboot', true);
@@ -2407,41 +2631,14 @@ var VC = {
                     self.setPending('btnIviReboot', false);
                     self.toastFromResult(
                         result,
-                        'IVI reboot requested',
-                        'IVI reboot failed');
+                        self.translatedText('vehicle.ivi_reboot_requested', 'IVI reboot requested'),
+                        self.translatedText('vehicle.ivi_reboot_failed', 'IVI reboot failed'));
                 });
             });
         });
 
-        // Battery preconditioning heat — cloud-only in both directions. The state
-        // now comes from the cloud snapshot via /api/vehicle/state, so the tile
-        // reflects reality across reloads; previously it was write-only, and after
-        // a reload every tap re-sent "on" with no way to switch it off.
-        this.bindBtn('btnBatteryHeat', function() {
-            if (!self.requireCloud()) return;
-            var current = !!(self.vehicleState && self.vehicleState.batteryHeat);
-            var next = !current;
-            var revision = ++self._batteryHeatRevision;
-            self._batteryHeatPending = revision;
-            self.setPending('btnBatteryHeat', true);
-            self.apiPost('/api/vehicle/battery-heat', { enabled: next }).then(function(result) {
-                if (revision !== self._batteryHeatRevision) return;
-                self._batteryHeatPending = 0;
-                self.setPending('btnBatteryHeat', false);
-                if (result.success) {
-                    if (!self.vehicleState) self.vehicleState = {};
-                    self.vehicleState.batteryHeat = next;
-                    self.updateBatteryHeatUI();
-                }
-                self.toastFromResult(result, BYD.i18n.t('vehicle_control.battery_heat_label'), null);
-            }).catch(function(e) {
-                if (revision !== self._batteryHeatRevision) return;
-                self._batteryHeatPending = 0;
-                self.setPending('btnBatteryHeat', false);
-                self.toastFromResult({ success: false, error: e.message }, null,
-                    BYD.i18n.t('vehicle_control.battery_heat_label'));
-            });
-        });
+        this.bindBtn('btnBatteryHeatOn', function() { self.requestBatteryHeat(true); });
+        this.bindBtn('btnBatteryHeatOff', function() { self.requestBatteryHeat(false); });
 
         // Per-window preset levels — backend runs closed-loop to drive the
         // window to the target % and auto-stops. UI just sends the target.
@@ -2916,6 +3113,24 @@ var VC = {
         }
         this.updateAcChargeCurrentUI();
 
+        // === V2L (SDK_ONLY, parked only) ===
+        // Starts or stops V2L. The car keeps its own timer; a start needs the adapter plugged in.
+        // Only a state read as off offers a start; any other state, unread included, offers Stop.
+        this.bindBtn('btnV2lToggle', function() {
+            var v2l = self.vehicleState.v2l || {};
+            if (self._v2lPending || !self._v2lSeen) return;
+            var start = v2l.state === 'off';
+            self._v2lPending = true;
+            self.updateV2lUI();
+            self.apiPost('/api/vehicle/v2l', { action: start ? 'start' : 'stop' }).then(function(result) {
+                self._v2lPending = false;
+                if (result && result.v2l) self.vehicleState.v2l = result.v2l;
+                self.updateV2lUI();
+                self.toastFromResult(result, null, null);
+                if (result && result.success) self.followV2l(start ? 'running' : 'off', 5);
+            });
+        });
+
         // === CLIMATE CONTROLS ===
         function submitClimateValue(field, next, request) {
             var property = field === 'temp' ? 'acTemp' : 'acFan';
@@ -2997,6 +3212,9 @@ var VC = {
             // Cool pulse for temp down
             self.triggerSonarVFX(0, 0.6, 0, new THREE.Color(t < 20 ? 0x38BDF8 : 0x00D4AA));
             submitClimateValue('temp', t, { action: 'set_temp', zone: 1, temp: t });
+        });
+        self.bindAcTempWheel(function(t, request) {
+            submitClimateValue('temp', t, request);
         });
         this.bindBtn('btnFanUp', function() {
             var f = Math.min(7, self.vehicleState.acFan + 1);
@@ -3208,10 +3426,6 @@ var VC = {
         });
 
         // Seat heating — cycles 0→1→2→0
-        var seatPositions = {
-            1: { x: 0.5, y: 0.4, z: 0.2 },   // driver
-            2: { x: -0.5, y: 0.4, z: 0.2 }    // passenger
-        };
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
@@ -3233,8 +3447,8 @@ var VC = {
         }
 
         function showSeatLevelVfx(pos, kind, level) {
-            var sp = seatPositions[pos];
-            if (!sp || level <= 0) return;
+            if ((pos !== 1 && pos !== 2) || level <= 0) return;
+            var sp = self.seatGlowPosition(pos);
             if (kind === 'heating') {
                 var heatColor = level === 2 ? 0xFF4500 : 0xFF8C00;
                 self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(heatColor));
@@ -3378,7 +3592,7 @@ var VC = {
                 self.bindTileTapHold('btnSeatMemory' + pos,
                     function() {
                         // TAP → recall. Blue sonar at the driver seat.
-                        var sp = seatPositions[1];
+                        var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00BFFF));
                         self.toast(BYD.i18n.t('vehicle.seat_memory_position', {pos: pos}), 'success');
                         self.apiPost('/api/vehicle/seat', { action: 'position', position: pos });
@@ -3386,12 +3600,231 @@ var VC = {
                     function() {
                         // LONG-PRESS → save current position. Green sonar to signal
                         // "stored" (distinct from the blue recall pulse).
-                        var sp = seatPositions[1];
+                        var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00D4AA));
                         self.toast(BYD.i18n.t('vehicle.seat_memory_saved', {pos: pos}), 'success');
                         self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
                     });
             })(smi);
+        }
+    },
+
+    /**
+     * Long-press the cabin-temp readout to open a vertical picker wheel (17–33 °C).
+     * Drag up to raise the setpoint; release commits one set_temp mutation.
+     */
+    bindAcTempWheel: function(submitTemp) {
+        var el = document.getElementById('acTemp');
+        if (!el || el._tempWheelWired) return;
+        el._tempWheelWired = true;
+        el.classList.add('vc-readout--temp-wheel');
+        var self = this;
+        var MIN = 17, MAX = 33, RANGE = MAX - MIN + 1;
+        var ITEM_H = 44;
+        var HOLD_MS = 580;
+        var SLOP = 12;
+        var VIEW_H = 220;
+        var overlay = null;
+        var wheelInner = null;
+        var holdTimer = null;
+        var active = false;
+        var wheelOpen = false;
+        var startX = 0, startY = 0, lastY = 0;
+        var dragStartY = 0;
+        var dragStartIndex = 0;
+        var selectedIndex = 0;
+        var captureEl = null;
+        var capturePointerId = null;
+
+        function clampIndex(i) {
+            if (i < 0) return 0;
+            if (i > RANGE - 1) return RANGE - 1;
+            return i;
+        }
+        function currentIndex() {
+            return clampIndex(self.vehicleState.acTemp - MIN);
+        }
+        function buildOverlay() {
+            overlay = document.createElement('div');
+            overlay.className = 'vc-temp-wheel-overlay';
+            overlay.setAttribute('aria-hidden', 'true');
+            var wheel = document.createElement('div');
+            wheel.className = 'vc-temp-wheel';
+            var windowEl = document.createElement('div');
+            windowEl.className = 'vc-temp-wheel-window';
+            wheelInner = document.createElement('div');
+            wheelInner.className = 'vc-temp-wheel-inner';
+            for (var v = MIN; v <= MAX; v++) {
+                var row = document.createElement('div');
+                row.className = 'vc-temp-wheel-item';
+                row.textContent = v + '\u00B0';
+                wheelInner.appendChild(row);
+            }
+            windowEl.appendChild(wheelInner);
+            wheel.appendChild(windowEl);
+            var centerMark = document.createElement('div');
+            centerMark.className = 'vc-temp-wheel-center';
+            centerMark.setAttribute('aria-hidden', 'true');
+            wheel.appendChild(centerMark);
+            overlay.appendChild(wheel);
+            document.body.appendChild(overlay);
+        }
+        function paintWheel() {
+            if (!wheelInner) return;
+            var centerOffset = (VIEW_H - ITEM_H) / 2;
+            var translateY = centerOffset - selectedIndex * ITEM_H;
+            wheelInner.style.webkitTransform = 'translateY(' + translateY + 'px)';
+            wheelInner.style.transform = 'translateY(' + translateY + 'px)';
+            var items = wheelInner.children;
+            for (var i = 0; i < items.length; i++) {
+                var dist = Math.abs(i - selectedIndex);
+                var op = dist === 0 ? 1 : dist === 1 ? 0.72 : dist === 2 ? 0.48 : dist === 3 ? 0.28 : 0.14;
+                var sc = dist === 0 ? 1 : dist === 1 ? 0.94 : dist === 2 ? 0.88 : 0.82;
+                items[i].style.opacity = String(op);
+                items[i].style.webkitTransform = 'scale(' + sc + ')';
+                items[i].style.transform = 'scale(' + sc + ')';
+            }
+        }
+        function armDocTrack() {
+            if (window.PointerEvent) {
+                document.addEventListener('pointermove', onDocMove);
+                document.addEventListener('pointerup', onDocEnd);
+                document.addEventListener('pointercancel', onDocCancel);
+            } else {
+                document.addEventListener('touchmove', onDocMove, { passive: true });
+                document.addEventListener('touchend', onDocEnd);
+                document.addEventListener('touchcancel', onDocCancel);
+            }
+        }
+        function disarmDocTrack() {
+            document.removeEventListener('pointermove', onDocMove);
+            document.removeEventListener('pointerup', onDocEnd);
+            document.removeEventListener('pointercancel', onDocCancel);
+            document.removeEventListener('touchmove', onDocMove);
+            document.removeEventListener('touchend', onDocEnd);
+            document.removeEventListener('touchcancel', onDocCancel);
+        }
+        function openWheel(y) {
+            if (!overlay) buildOverlay();
+            selectedIndex = currentIndex();
+            dragStartIndex = selectedIndex;
+            dragStartY = y;
+            wheelOpen = true;
+            overlay.setAttribute('aria-hidden', 'false');
+            paintWheel();
+            requestAnimationFrame(function() {
+                if (overlay) overlay.classList.add('is-visible');
+            });
+            armDocTrack();
+        }
+        function closeWheel(apply) {
+            if (!wheelOpen || !overlay) return;
+            wheelOpen = false;
+            overlay.classList.remove('is-visible');
+            overlay.setAttribute('aria-hidden', 'true');
+            disarmDocTrack();
+            if (captureEl && captureEl.releasePointerCapture && capturePointerId != null) {
+                try { captureEl.releasePointerCapture(capturePointerId); } catch (ignored) {}
+            }
+            captureEl = null;
+            capturePointerId = null;
+            if (apply) {
+                var chosen = MIN + selectedIndex;
+                var cur = self.vehicleState.acTemp;
+                if (chosen !== cur) {
+                    submitTemp(chosen, { action: 'set_temp', zone: 1, temp: chosen });
+                }
+            }
+        }
+        function clearHold() {
+            if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+        }
+        function onDocMove(e) {
+            if (!wheelOpen) return;
+            var y = e.clientY;
+            if (y == null && e.touches && e.touches[0]) y = e.touches[0].clientY;
+            if (typeof y !== 'number') return;
+            lastY = y;
+            var delta = dragStartY - y;
+            selectedIndex = clampIndex(dragStartIndex + Math.round(delta / ITEM_H));
+            paintWheel();
+        }
+        function onDocEnd(e) {
+            if (!wheelOpen) return;
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            closeWheel(true);
+            active = false;
+        }
+        function onDocCancel() {
+            if (!wheelOpen) return;
+            closeWheel(false);
+            active = false;
+        }
+
+        el.addEventListener('contextmenu', function(e) { e.preventDefault(); });
+
+        function begin(x, y, target, pointerId) {
+            if (active || wheelOpen) return;
+            active = true;
+            startX = x; startY = y; lastY = y;
+            captureEl = target || el;
+            capturePointerId = pointerId;
+            clearHold();
+            holdTimer = setTimeout(function() {
+                holdTimer = null;
+                if (captureEl && captureEl.setPointerCapture && pointerId != null) {
+                    try { captureEl.setPointerCapture(pointerId); } catch (ignored2) {}
+                }
+                openWheel(lastY);
+            }, HOLD_MS);
+        }
+        function move(x, y) {
+            lastY = y;
+            if (wheelOpen) {
+                onDocMove({ clientY: y });
+                return;
+            }
+            if (!active) return;
+            if (Math.abs(x - startX) > SLOP || Math.abs(y - startY) > SLOP) {
+                active = false;
+                clearHold();
+            }
+        }
+        function end(commit) {
+            clearHold();
+            if (wheelOpen) {
+                if (commit) closeWheel(true); else closeWheel(false);
+                active = false;
+                return;
+            }
+            active = false;
+        }
+
+        if (window.PointerEvent) {
+            el.addEventListener('pointerdown', function(e) {
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                begin(e.clientX, e.clientY, el, e.pointerId);
+            });
+            el.addEventListener('pointermove', function(e) { move(e.clientX, e.clientY); });
+            el.addEventListener('pointerup', function(e) { end(true); });
+            el.addEventListener('pointercancel', function() { end(false); });
+        } else {
+            el.addEventListener('touchstart', function(e) {
+                var t = e.touches[0];
+                begin(t ? t.clientX : 0, t ? t.clientY : 0, el, null);
+            }, { passive: true });
+            el.addEventListener('touchmove', function(e) {
+                var t = e.touches[0];
+                if (t) move(t.clientX, t.clientY);
+            }, { passive: true });
+            el.addEventListener('touchend', function(e) {
+                e.preventDefault();
+                end(true);
+            }, { passive: false });
+            el.addEventListener('touchcancel', function() { end(false); });
+            el.addEventListener('mousedown', function(e) { begin(e.clientX, e.clientY, el, null); });
+            el.addEventListener('mousemove', function(e) { move(e.clientX, e.clientY); });
+            el.addEventListener('mouseup', function() { end(true); });
         }
     },
 
@@ -3438,7 +3871,7 @@ var VC = {
             // second begin() before end() would orphan the first hold timer, which
             // then fires a spurious onHold (save) after release. Ignore any press
             // that arrives while one is already active.
-            if (active) return;
+            if (active || el.disabled) return;
             active = true; held = false;
             startX = x; startY = y;
             // reflow so the fill animation restarts each press
@@ -3502,6 +3935,8 @@ var VC = {
         // de-duplicate via a 500ms guard so only one fire per real interaction.
         var lastFire = 0;
         function fire(e) {
+            // Touch events still reach a disabled button on the head unit's WebView.
+            if (el.disabled) return;
             var now = Date.now();
             if (now - lastFire < 500) return;
             lastFire = now;
@@ -3606,8 +4041,10 @@ var VC = {
         var self = this;
         document.addEventListener('visibilitychange', function() {
             if (document.hidden) {
+                self._stopRenderLoop();
                 self.stopSyncPollers();
             } else {
+                if (self.renderer) self.animate();
                 self.startStateSync();
                 self.startAcChargeCurrentSync();
                 self.startCloudStatusSync();
@@ -3626,6 +4063,47 @@ var VC = {
         }
     },
 
+    /**
+     * The car answers again: the pollers restart as on a return to the page, and the open panel reads what
+     * opening it reads. Safety and diagnostics forms that loaded stay. While hidden, all of it waits for the
+     * next return, once; that return's visibility handler restarts the pollers itself.
+     */
+    refreshAfterReconnect: function(afterReturn) {
+        var self = this;
+        if (document.hidden) {
+            if (this._reconnectDeferred) return;
+            this._reconnectDeferred = true;
+            document.addEventListener('visibilitychange', function shown() {
+                if (document.hidden) return;
+                document.removeEventListener('visibilitychange', shown);
+                self._reconnectDeferred = false;
+                self.refreshAfterReconnect(true);
+            });
+            return;
+        }
+        if (!afterReturn) {
+            this.startStateSync();
+            this.startAcChargeCurrentSync();
+            this.startCloudStatusSync();
+            this.startCloudLockSync();
+        }
+        if (!this._safetyLoaded) this.fetchSafetySettings();
+        var panel = this._activePanel;
+        if (panel === 'panelSafety') {
+            this.fetchStepUpStatus();
+        } else if (panel === 'panelCharging') {
+            this.fetchChargingSchedule();
+            this.fetchChargeCap();
+            this.fetchV2l();
+        } else if (panel === 'panelClimate') {
+            this.fetchClimateSchedule();
+        } else if (panel === 'panelSound') {
+            this.fetchEngineSoundState();
+        } else if (panel === 'panelRemoteKeyDiag' && !this._rkdiagLoaded) {
+            this.fetchRemoteKeyDiag();
+        }
+    },
+
     fetchState: function() {
         var self = this;
         var climatePowerRevision = this._climatePowerRevision;
@@ -3633,10 +4111,11 @@ var VC = {
         var climateFanRevision = this._climateFanRevision;
         var seatCommandRevision = this._seatCommandRevision;
         var steeringHeatRevision = this._steeringHeatRevision;
-        var batteryHeatRevision = this._batteryHeatRevision;
+        var batteryHeatPoll = ++this._batteryHeatPoll;
         fetch('/api/vehicle/state').then(function(resp) {
             return resp.json();
         }).then(function(data) {
+            self.receiveBatteryHeat(data, batteryHeatPoll);
             var systemTab = document.querySelector('[data-panel="panelSystem"]');
             var systemAvailable = data.iviRebootAvailable === true
                 || data.dilink5 === true;
@@ -3793,31 +4272,33 @@ var VC = {
                     && data.seats && typeof data.seats.steeringHeat === 'boolean') {
                 self.vehicleState.steeringHeat = data.seats.steeringHeat;
             }
-            // Cloud-only, and omitted when no fresh snapshot reported it — so an
-            // absent key leaves the previous reading rather than asserting "off".
-            if (batteryHeatRevision === self._batteryHeatRevision
-                    && !self._batteryHeatPending
-                    && typeof data.batteryHeat === 'boolean') {
-                self.vehicleState.batteryHeat = data.batteryHeat;
-            }
             if (data.seats) {
-                var seatSupport = data.seats.ventilatedSupportedBySeat;
+                var seats = data.seats;
+                self.applySeatDriveSide(seats.rightHandDrive === true);
+                var coolSupport = seats.ventilatedSupportedBySeat;
+                var heatSupport = seats.heatSupportedBySeat;
                 for (var ci = 0; ci < 2; ci++) {
-                    var coolBtn = document.getElementById('btnSeatCool' + (ci + 1));
-                    if (!coolBtn) continue;
-                    var unsupported = Array.isArray(seatSupport)
-                        ? seatSupport[ci] === false
-                        : data.seats.ventilatedSupported === false;
-                    if (unsupported) {
-                        coolBtn.setAttribute('disabled', 'true');
-                        coolBtn.classList.add('disabled');
-                        coolBtn.title = 'Ventilated seat not available on this trim';
-                    } else {
-                        coolBtn.removeAttribute('disabled');
-                        coolBtn.classList.remove('disabled');
-                        coolBtn.title = ci === 0
-                            ? 'Driver Seat Cool' : 'Passenger Seat Cool';
-                    }
+                    var coolMissing = Array.isArray(coolSupport)
+                        ? coolSupport[ci] === false
+                        : seats.ventilatedSupported === false;
+                    self.setTileSupported('btnSeatCool' + (ci + 1), !coolMissing,
+                        'vehicle.seat_cool_unavailable', 'Ventilated seat not available on this trim',
+                        self.seatSideKey(ci, 'cool'),
+                        self.seatSideOnLeft(ci) ? 'Left cool' : 'Right cool');
+                    self.setTileSupported('btnSeatHeat' + (ci + 1),
+                        !(Array.isArray(heatSupport) && heatSupport[ci] === false),
+                        'vehicle.seat_heat_unavailable', 'Heated seat not available on this car',
+                        self.seatSideKey(ci, 'heat'),
+                        self.seatSideOnLeft(ci) ? 'Left heat' : 'Right heat');
+                }
+                self.setTileSupported('btnSteeringHeat', seats.steeringHeatSupported !== false,
+                    'vehicle.steering_heat_unavailable', 'Heated steering wheel not available on this car',
+                    'vehicle.steering_heat', 'Steering wheel heater');
+                for (var mi = 1; mi <= 2; mi++) {
+                    self.setTileSupported('btnSeatMemory' + mi, seats.memorySupported !== false,
+                        'vehicle.seat_memory_unavailable', 'Seat memory not available on this car',
+                        'vehicle.seat_pos_' + mi + '_title',
+                        'Position ' + mi + ' — tap to recall, hold to save');
                 }
             }
 
@@ -3830,7 +4311,6 @@ var VC = {
             self.updateClimateUI();
             self.updateSeatUI();
             self.updateSteeringHeatUI();
-            self.updateBatteryHeatUI();
             self.updateSeatGlows();
             self.updateTabIndicators();
             self.updateLightsUI();
@@ -3842,6 +4322,7 @@ var VC = {
 
         }).catch(function(e) {
             console.warn('[VC] State fetch error:', e);
+            self.receiveBatteryHeat({}, batteryHeatPoll);
             if (window.BYD && BYD.skeleton) {
                 BYD.skeleton.resolve('vcLock');
                 BYD.skeleton.resolve('vcTyres');
@@ -3925,7 +4406,8 @@ var VC = {
             // fresh partial reading and get promoted to scope 'vehicle'.
             var isStale = s.lockState === 'unknown'
                     || s.lastMessageAge === -1
-                    || (typeof s.lastMessageAge === 'number' && s.lastMessageAge > self.STALE_RESPONSE_AGE_S);
+                    || (typeof s.lastMessageAge === 'number' && s.lastMessageAge > self.STALE_RESPONSE_AGE_S)
+                    || document.documentElement.getAttribute('data-od-offline') === '1';
             var haveLocalReading =
                     self.vehicleState.locked === true || self.vehicleState.locked === false;
             if (!localIsAuthoritative && !(isStale && haveLocalReading)) {
@@ -4026,6 +4508,8 @@ var VC = {
         if (result && result.success) return;
         // A movement-gate refusal is answered by the Safety tab, not by an account.
         if (result && result.outcome === 'blocked_driving') return;
+        // Nor is a Face ID / fingerprint refusal or a link that can't reach the car.
+        if (result && /^(step_up_|car_unreachable$)/.test(String(result.code || result.error || ''))) return;
         if (this.vehicleState.cloudConfigured) return;
         this.showCloudModal();
     },
@@ -4236,7 +4720,9 @@ var VC = {
                 return resp.json().then(function(data) {
                     if (!resp.ok || !data || data.success !== true
                             || !self.applySafetySettings(data.drivingSafety)) {
-                        throw new Error('safety setting was not persisted');
+                        var refused = new Error('safety setting was not persisted');
+                        refused.reply = data;
+                        throw refused;
                     }
                 });
             }).then(function() {
@@ -4246,11 +4732,813 @@ var VC = {
                 console.warn('[VC] Failed to save safety setting:', e);
                 el.checked = !enabled;
                 self._safetySaving = false;
-                self.toast(self.translatedText('common.settings_save_failed',
-                    'Failed to save settings'), 'error');
+                var reply = e && e.reply;
+                var said = reply && typeof reply.message === 'string' && reply.message ? reply.message
+                    : (reply && typeof reply.error === 'string' ? reply.error : '');
+                self.toast(said || self.translatedText('common.settings_save_failed', 'Failed to save settings'),
+                    self.stepUpToastType(reply));
                 // The write may have landed before its response was lost, so re-read it.
                 return self.fetchSafetySettings();
             });
+        });
+    },
+
+    // ==================== FACE ID / FINGERPRINT LOCK ====================
+
+    // The section appears only once /api/stepup/status answers (older daemons have no such API).
+    // One request runs at a time; every change ends with a fresh status read.
+    _stepUp: null,
+    _stepUpJson: null,
+    _stepUpRevision: 0,
+    _stepUpBusy: false,
+    // Car-screen pairing { id, state, code, expiresAt, known, until }: waiting/ready poll the pairing
+    // every second; used (the phone is creating its passkey) polls the status every 2 s for 3 min.
+    _stepUpPair: null,
+    _stepUpPairTimer: null,
+    _stepUpPairInFlight: false,
+    // Phone: register/options reply { id, publicKey, label, failed }, kept until success or expiry.
+    _stepUpReg: null,
+    _stepUpRegTimer: null,
+    // Used when a reply carries no message (replies through auth.js always do).
+    STEP_UP_CODE_TEXT: {
+        step_up_no_phone: ['stepup.enable_needs_phone', 'Add a phone first.'],
+        step_up_wrong_code: ['stepup.wrong_code', "That code didn't work. Check it and try again."],
+        step_up_too_many_codes: ['stepup.too_many_codes', 'Too many wrong codes. Start again on the car screen.'],
+        step_up_code_expired: ['stepup.pair_expired', 'The code expired. Start again.'],
+        step_up_already_added: ['stepup.already_added', 'This phone is already added.']
+    },
+
+    stepUpText: function(key, fallback, vars) {
+        var value = BYD.i18n && typeof BYD.i18n.t === 'function' ? BYD.i18n.t(key, vars) : null;
+        if (value && value !== key) return value;
+        return String(fallback).replace(/\{(\w+)\}/g, function(match, name) {
+            return vars && vars[name] != null ? vars[name] : match;
+        });
+    },
+
+    showStepUpEl: function(id, show) {
+        var el = document.getElementById(id);
+        if (el) el.style.display = show ? '' : 'none';
+    },
+
+    stepUpCode: function(data) {
+        var code = data ? (data.code || data.error) : '';
+        return typeof code === 'string' ? code : '';
+    },
+
+    bindStepUpControls: function() {
+        var self = this;
+        var enable = document.getElementById('vcStepUpEnable');
+        if (enable) {
+            enable.addEventListener('change', function() {
+                self.saveStepUpSettings({ enabled: !!enable.checked });
+            });
+        }
+        var boxes = document.querySelectorAll('#vcStepUp [data-vc-stepup-action]');
+        for (var i = 0; i < boxes.length; i++) {
+            boxes[i].addEventListener('change', function() {
+                var actions = {};
+                actions[this.getAttribute('data-vc-stepup-action')] = !!this.checked;
+                self.saveStepUpSettings({ actions: actions });
+            });
+        }
+        this.bindBtn('vcStepUpPairStart', function() { self.startStepUpPairing(); });
+        this.bindBtn('vcStepUpPairCancel', function() { self.cancelStepUpPairing(); });
+        this.bindBtn('vcStepUpRegOpen', function() { self.showStepUpForm(!self.stepUpFormOpen()); });
+        this.bindBtn('vcStepUpRegCancel', function() { self.showStepUpForm(false); });
+        this.bindBtn('vcStepUpCreateCancel', function() {
+            self.dropStepUpRegistration();
+            self.renderStepUpRegistration();
+        });
+        var form = document.getElementById('vcStepUpRegForm');
+        if (form) {
+            form.addEventListener('submit', function(e) {
+                e.preventDefault();
+                self.registerStepUpPhone();
+            });
+        }
+        // A plain click handler: create() has to run inside the tap's own user gesture.
+        var create = document.getElementById('vcStepUpCreate');
+        if (create) create.addEventListener('click', function() { self.createStepUpPasskey(); });
+        if (BYD.i18n && typeof BYD.i18n.onChange === 'function') {
+            BYD.i18n.onChange(function() { self.renderStepUp(); });
+        }
+        document.addEventListener('visibilitychange', function() {
+            // Back on screen: the car, not this clock, says where a pairing stands.
+            if (!document.hidden && self._activePanel === 'panelSafety') self.fetchStepUpStatus();
+        });
+    },
+
+    /** Safety panel opened: drop a finished pairing's message and re-read the lock. */
+    openStepUp: function() {
+        if (this._stepUpPair && !this.stepUpPairActive(this._stepUpPair)) this.endStepUpPairing();
+        return this.fetchStepUpStatus();
+    },
+
+    stepUpRequest: function(url, method, body) {
+        var init = { method: method, cache: 'no-store' };
+        if (body) {
+            init.headers = { 'Content-Type': 'application/json' };
+            init.body = JSON.stringify(body);
+        }
+        return fetch(url, init).then(function(resp) {
+            return resp.json().catch(function() { return null; }).then(function(data) {
+                return { ok: resp.ok && !!data && data.success !== false, status: resp.status, data: data };
+            });
+        }, function() {
+            return { ok: false, status: 0, data: null };
+        });
+    },
+
+    fetchStepUpStatus: function() {
+        var self = this;
+        var revision = ++this._stepUpRevision;
+        return this.stepUpRequest('/api/stepup/status', 'GET').then(function(result) {
+            // A write in flight repaints from its own follow-up read.
+            if (revision !== self._stepUpRevision || self._stepUpBusy) return;
+            var data = result.data;
+            // Only a missing API (404 or a non-JSON reply) hides the section; a dropped link or a
+            // 5xx keeps the last state and lets pairing or registration carry on.
+            if (result.status === 404 || (result.status !== 0 && !data)) {
+                self._stepUp = null;
+                self._stepUpJson = null;
+                self.renderStepUp();
+                return;
+            }
+            if (result.ok && data.success === true) {
+                var json = JSON.stringify(data);
+                // An unchanged reply leaves the rendered rows, and their focus, alone.
+                if (json !== self._stepUpJson) {
+                    self._stepUp = data;
+                    self._stepUpJson = json;
+                    self.renderStepUp();
+                }
+                self.noteStepUpPhones();
+            }
+            self.resumeStepUpPairing();
+        });
+    },
+
+    // Write replies share the status shape; fields a reply leaves out keep their last value.
+    adoptStepUp: function(data) {
+        if (!data || !Array.isArray(data.credentials) || !this._stepUp) return;
+        this._stepUp = Object.assign({}, this._stepUp, data);
+        this._stepUpJson = null;
+    },
+
+    setStepUpBusy: function(busy) {
+        this._stepUpBusy = busy;
+        this.renderStepUp();
+    },
+
+    stepUpToastType: function(data) {
+        var code = this.stepUpCode(data);
+        return code === 'step_up_busy' || code === 'step_up_cancelled' ? 'info' : 'error';
+    },
+
+    stepUpErrorText: function(data) {
+        if (data && typeof data.message === 'string' && data.message) return data.message;
+        var code = this.stepUpCode(data);
+        if (Object.prototype.hasOwnProperty.call(this.STEP_UP_CODE_TEXT, code)) {
+            return this.stepUpText(this.STEP_UP_CODE_TEXT[code][0], this.STEP_UP_CODE_TEXT[code][1]);
+        }
+        return this.stepUpText('stepup.error_generic', "Couldn't save. Try again.");
+    },
+
+    renderStepUp: function() {
+        var root = document.getElementById('vcStepUp');
+        var st = this._stepUp;
+        if (!root) return;
+        if (!st) {
+            root.style.display = 'none';
+            return;
+        }
+        var creds = Array.isArray(st.credentials) ? st.credentials : [];
+        var caller = st.caller || {};
+        var actions = st.actions || {};
+        var busy = this._stepUpBusy;
+        var enabled = st.enabled === true;
+        var viewActive = st.remoteViewActive === true;
+        var i;
+        root.style.display = '';
+        var enable = document.getElementById('vcStepUpEnable');
+        if (enable) {
+            enable.checked = enabled;
+            // Switching the lock off stays possible even with no phone left.
+            enable.disabled = busy || (!enabled && creds.length === 0);
+        }
+        this.showStepUpEl('vcStepUpEnableHint', creds.length === 0);
+        var boxes = root.querySelectorAll('[data-vc-stepup-action]');
+        for (i = 0; i < boxes.length; i++) {
+            boxes[i].checked = actions[boxes[i].getAttribute('data-vc-stepup-action')] === true;
+            boxes[i].disabled = busy;
+        }
+        this.renderStepUpPhones(creds, busy);
+        this.showStepUpEl('vcStepUpPair', caller.canPair === true && !viewActive);
+        this.showStepUpEl('vcStepUpPairBlocked', viewActive && (caller.canPair === true || caller.inCar === true));
+        this.showStepUpEl('vcStepUpRegister', caller.canRegister === true);
+        this.showStepUpEl('vcStepUpNeedLink', caller.canRegister !== true && caller.inCar !== true
+                && (caller.remote === true || caller.lan === true));
+        this.showStepUpEl('vcStepUpWarnAdb', st.remoteAdbOn === true);
+        this.showStepUpEl('vcStepUpWarnView', viewActive);
+        var buttons = ['vcStepUpPairStart', 'vcStepUpPairCancel', 'vcStepUpRegOpen', 'vcStepUpRegSubmit',
+            'vcStepUpRegCancel', 'vcStepUpCreate', 'vcStepUpCreateCancel'];
+        for (i = 0; i < buttons.length; i++) {
+            var button = document.getElementById(buttons[i]);
+            if (button) button.disabled = busy;
+        }
+        if (this._stepUpPair && !this.stepUpCanPair()) this.cancelStepUpPairing();
+        else this.renderStepUpPairing();
+        this.renderStepUpRegistration();
+    },
+
+    renderStepUpPhones: function(creds, busy) {
+        var self = this;
+        var list = document.getElementById('vcStepUpPhones');
+        if (!list) return;
+        while (list.firstChild) list.removeChild(list.firstChild);
+        this.showStepUpEl('vcStepUpPhonesEmpty', creds.length === 0);
+        creds.forEach(function(cred, index) {
+            if (!cred || typeof cred !== 'object') return;
+            var row = document.createElement('div');
+            row.className = 'vc-safety-row vc-stepup-phone';
+            var info = document.createElement('div');
+            info.className = 'vc-safety-info';
+            var name = document.createElement('span');
+            name.className = 'vc-safety-name';
+            name.id = 'vcStepUpPhoneName' + index;
+            name.textContent = cred.label || cred.rpId || '';
+            info.appendChild(name);
+            if (cred.rpId) {
+                var host = document.createElement('span');
+                host.className = 'vc-safety-desc';
+                host.setAttribute('data-screenshot-private', '');
+                host.textContent = cred.rpId;
+                info.appendChild(host);
+            }
+            var dates = [];
+            if (cred.createdAt > 0) {
+                dates.push(self.stepUpText('stepup.phone_added', 'Added {date}',
+                    { date: self.stepUpDate(cred.createdAt) }));
+            }
+            if (cred.lastUsedAt > 0) {
+                dates.push(self.stepUpText('stepup.phone_last_used', 'Last used {date}',
+                    { date: self.stepUpDate(cred.lastUsedAt) }));
+            }
+            if (dates.length) {
+                var when = document.createElement('span');
+                when.className = 'vc-safety-desc';
+                when.textContent = dates.join(' · ');
+                info.appendChild(when);
+            }
+            row.appendChild(info);
+            var remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'vc-modal-btn vc-stepup-remove';
+            remove.id = 'vcStepUpRemove' + index;
+            remove.textContent = self.stepUpText('stepup.phone_remove', 'Remove');
+            remove.setAttribute('aria-describedby', name.id);
+            remove.disabled = busy;
+            row.appendChild(remove);
+            list.appendChild(row);
+            self.bindBtn(remove.id, function() { self.removeStepUpPhone(cred); });
+        });
+    },
+
+    stepUpDate: function(ms) {
+        var d = new Date(Number(ms));
+        var lang = BYD.i18n && typeof BYD.i18n.getLang === 'function' ? BYD.i18n.getLang() : undefined;
+        try {
+            return d.toLocaleDateString(lang, { year: 'numeric', month: 'short', day: 'numeric' });
+        } catch (e) {
+            return d.toLocaleDateString();
+        }
+    },
+
+    stepUpPhoneIds: function() {
+        var st = this._stepUp;
+        var creds = st && Array.isArray(st.credentials) ? st.credentials : [];
+        return creds.map(function(cred) { return cred ? String(cred.id) : ''; });
+    },
+
+    saveStepUpSettings: function(patch) {
+        var self = this;
+        if (this._stepUpBusy || !this._stepUp) {
+            this.renderStepUp();
+            return;
+        }
+        this.setStepUpBusy(true);
+        this.stepUpRequest('/api/stepup/settings', 'POST', patch).then(function(result) {
+            // A refused write repaints the last verified state.
+            if (result.ok) self.adoptStepUp(result.data);
+            self.setStepUpBusy(false);
+            if (!result.ok) self.toast(self.stepUpErrorText(result.data), self.stepUpToastType(result.data));
+            return self.fetchStepUpStatus();
+        });
+    },
+
+    removeStepUpPhone: function(cred) {
+        var self = this;
+        var st = this._stepUp;
+        if (this._stepUpBusy || !st || !cred || cred.id == null) return;
+        var creds = Array.isArray(st.credentials) ? st.credentials : [];
+        var body = creds.length === 1 && st.enabled === true
+            ? this.stepUpText('stepup.remove_last_confirm',
+                'This is the last phone. Removing it turns the lock off. Continue?')
+            : this.stepUpText('stepup.phone_remove_confirm',
+                'Remove this phone? It will no longer be able to approve remote actions.');
+        var removeLabel = this.stepUpText('stepup.phone_remove', 'Remove');
+        var confirmation = window.BYD && BYD.utils && BYD.utils.confirmDialog
+            ? BYD.utils.confirmDialog({
+                title: cred.label || removeLabel,
+                body: body,
+                confirmLabel: removeLabel,
+                cancelLabel: this.stepUpText('stepup.cancel', 'Cancel'),
+                danger: true
+            })
+            : Promise.resolve(window.confirm(body));
+        Promise.resolve(confirmation).then(function(confirmed) {
+            if (!confirmed || self._stepUpBusy) return;
+            self.setStepUpBusy(true);
+            return self.stepUpRequest('/api/stepup/credentials/' + encodeURIComponent(cred.id), 'DELETE')
+                .then(function(result) {
+                    if (result.ok) self.adoptStepUp(result.data);
+                    self.setStepUpBusy(false);
+                    if (!result.ok) self.toast(self.stepUpErrorText(result.data), self.stepUpToastType(result.data));
+                    return self.fetchStepUpStatus();
+                });
+        });
+    },
+
+    stepUpCanPair: function() {
+        var st = this._stepUp;
+        return !!st && !!st.caller && st.caller.canPair === true && st.remoteViewActive !== true;
+    },
+
+    stepUpPairActive: function(pair) {
+        return !!pair && (pair.state === 'waiting' || pair.state === 'ready' || pair.state === 'used');
+    },
+
+    startStepUpPairing: function() {
+        var self = this;
+        var pair = this._stepUpPair;
+        if (this._stepUpBusy || !this.stepUpCanPair() || (pair && pair.state === 'used')) return;
+        this.endStepUpPairing();
+        // Phones already listed now can't be the one this pairing adds.
+        var known = this.stepUpPhoneIds();
+        this.setStepUpBusy(true);
+        this.stepUpRequest('/api/stepup/pairing/start', 'POST', {}).then(function(result) {
+            self.setStepUpBusy(false);
+            var data = result.data;
+            if (!result.ok || data.pairingId == null) {
+                self.toast(self.stepUpErrorText(data), 'error');
+                return self.fetchStepUpStatus();
+            }
+            self._stepUpPair = {
+                id: String(data.pairingId),
+                state: data.state === 'ready' ? 'ready' : 'waiting',
+                code: null,
+                expiresAt: Number(data.expiresAt) || 0,
+                known: known,
+                until: 0
+            };
+            self.renderStepUpPairing();
+            self.resumeStepUpPairing();
+        });
+    },
+
+    /** Cancel on the car, or remote screen control took over: tell the car, then forget it here. */
+    cancelStepUpPairing: function() {
+        var self = this;
+        var pair = this._stepUpPair;
+        if (!this.stepUpPairActive(pair)) {
+            this.endStepUpPairing();
+            return;
+        }
+        this.haltStepUpPairPoll();
+        // The car may already have saved the phone: then say so instead of "cancelled".
+        this.stepUpRequest('/api/stepup/pairing/' + encodeURIComponent(pair.id), 'DELETE').then(function(result) {
+            if (self._stepUpPair !== pair) return;
+            var data = (result && result.data) || {};
+            if (result && result.status === 409
+                    && (data.code || data.error) === 'step_up_already_added') {
+                pair.state = 'added';
+                self.renderStepUpPairing();
+                self.fetchStepUpStatus();
+                return;
+            }
+            self.endStepUpPairing();
+        });
+    },
+
+    endStepUpPairing: function() {
+        this.haltStepUpPairPoll();
+        this._stepUpPair = null;
+        this.renderStepUpPairing();
+    },
+
+    haltStepUpPairPoll: function() {
+        if (this._stepUpPairTimer) clearInterval(this._stepUpPairTimer);
+        this._stepUpPairTimer = null;
+    },
+
+    stepUpPairVisible: function() {
+        return this._activePanel === 'panelSafety' && !document.hidden && this.stepUpCanPair();
+    },
+
+    resumeStepUpPairing: function() {
+        var self = this;
+        var pair = this._stepUpPair;
+        if (!this.stepUpPairActive(pair) || this._stepUpPairTimer || !this.stepUpPairVisible()) return;
+        this._stepUpPairTimer = setInterval(function() { self.tickStepUpPairing(); },
+            pair.state === 'used' ? 2000 : 1000);
+        this.tickStepUpPairing();
+    },
+
+    // Car screen: the pairing's phone is done once a passkey that wasn't listed at the start shows up.
+    noteStepUpPhones: function() {
+        var pair = this._stepUpPair;
+        if (!pair || pair.state !== 'used' || !this._stepUp) return;
+        var ids = this.stepUpPhoneIds();
+        for (var i = 0; i < ids.length; i++) {
+            if (pair.known.indexOf(ids[i]) < 0) {
+                pair.state = 'added';
+                this.haltStepUpPairPoll();
+                this.renderStepUpPairing();
+                return;
+            }
+        }
+    },
+
+    // Never expires a code from this clock (the head unit's can jump): every tick asks the car, and
+    // for a used code reads the phone list first.
+    tickStepUpPairing: function() {
+        var self = this;
+        var pair = this._stepUpPair;
+        if (!this.stepUpPairActive(pair) || !this.stepUpPairVisible()) {
+            this.haltStepUpPairPoll();
+            return;
+        }
+        this.renderStepUpPairing();
+        if (this._stepUpPairInFlight) return;
+        this._stepUpPairInFlight = true;
+        var phones = pair.state === 'used' ? this.fetchStepUpStatus() : Promise.resolve();
+        phones.then(function() {
+            if (self._stepUpPair !== pair || !self.stepUpPairActive(pair)) return null;
+            return self.stepUpRequest('/api/stepup/pairing/' + encodeURIComponent(pair.id), 'GET');
+        }).then(function(result) {
+            self._stepUpPairInFlight = false;
+            if (result && self._stepUpPair === pair && self.stepUpPairActive(pair)) {
+                self.applyStepUpPairing(pair, result);
+            }
+        }, function() {
+            self._stepUpPairInFlight = false;
+        });
+    },
+
+    // Monotonic where available: the 3 min watch must not follow a wall-clock jump.
+    stepUpClock: function() {
+        return window.performance && typeof performance.now === 'function' ? performance.now() : Date.now();
+    },
+
+    applyStepUpPairing: function(pair, result) {
+        var data = result.data;
+        var wasUsed = pair.state === 'used';
+        if (result.status === 403) {
+            // Remote screen control started: the status read shows why.
+            this.cancelStepUpPairing();
+            this.fetchStepUpStatus();
+            return;
+        }
+        if (result.status === 200 && data && typeof data.state === 'string') {
+            pair.state = ['waiting', 'ready', 'used'].indexOf(data.state) >= 0 ? data.state : 'expired';
+            if (data.code != null) pair.code = String(data.code);
+            if (Number(data.expiresAt) > 0) pair.expiresAt = Number(data.expiresAt);
+        } else if (result.status >= 400 && result.status < 500) {
+            pair.state = 'expired';
+        } else {
+            return;
+        }
+        if (pair.state === 'used' && !wasUsed) {
+            pair.until = this.stepUpClock() + 180000;
+            this.haltStepUpPairPoll();
+            this.renderStepUpPairing();
+            this.resumeStepUpPairing();
+            return;
+        }
+        // The car keeps a used code "used"; with no new phone after 3 min the watch ends as expired.
+        if (pair.state === 'used' && this.stepUpClock() >= pair.until) {
+            pair.state = 'expired';
+            this.haltStepUpPairPoll();
+            this.renderStepUpPairing();
+            return;
+        }
+        if (!this.stepUpPairActive(pair)) this.haltStepUpPairPoll();
+        this.renderStepUpPairing();
+    },
+
+    renderStepUpPairing: function() {
+        var pair = this._stepUpPair;
+        var state = pair ? pair.state : null;
+        var polling = state === 'waiting' || state === 'ready';
+        this.showStepUpEl('vcStepUpPairStart', !polling);
+        var start = document.getElementById('vcStepUpPairStart');
+        // One phone at a time: "Add a phone" waits while the last code's phone is still finishing.
+        if (start) start.disabled = this._stepUpBusy || state === 'used';
+        this.showStepUpEl('vcStepUpPairArea', !!pair);
+        this.showStepUpEl('vcStepUpPairPresence', state === 'waiting');
+        this.showStepUpEl('vcStepUpPairReady', state === 'ready');
+        this.showStepUpEl('vcStepUpPairCountdown', state === 'ready');
+        this.showStepUpEl('vcStepUpPairWaiting', state === 'used');
+        this.showStepUpEl('vcStepUpPairDone', state === 'added');
+        this.showStepUpEl('vcStepUpPairExpired', state === 'expired');
+        this.showStepUpEl('vcStepUpPairCancel', polling || state === 'used');
+        if (state !== 'ready') return;
+        var code = document.getElementById('vcStepUpPairCode');
+        if (code && code.textContent !== (pair.code || '')) code.textContent = pair.code || '';
+        var countdown = document.getElementById('vcStepUpPairCountdown');
+        if (!countdown) return;
+        var seconds = pair.expiresAt ? Math.ceil((pair.expiresAt - Date.now()) / 1000) : 0;
+        countdown.textContent = seconds > 0
+            ? this.stepUpText('stepup.pair_expires', 'Code expires in {seconds} s', { seconds: seconds })
+            : '';
+    },
+
+    stepUpFormOpen: function() {
+        var form = document.getElementById('vcStepUpRegForm');
+        return !!form && form.style.display !== 'none';
+    },
+
+    showStepUpForm: function(open) {
+        var toggle = document.getElementById('vcStepUpRegOpen');
+        this.showStepUpEl('vcStepUpRegForm', open);
+        if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (!open) return;
+        this.setStepUpResult(null);
+        var label = document.getElementById('vcStepUpLabel');
+        if (label && !label.value) label.value = this.stepUpDefaultLabel();
+        var code = document.getElementById('vcStepUpCode');
+        if (code) {
+            try { code.focus(); } catch (e) { /* not focusable */ }
+        }
+    },
+
+    /** The phone flow's outcome, read out from its live region; focus moves there when asked. */
+    setStepUpResult: function(message, isError, focus) {
+        var el = document.getElementById('vcStepUpRegResult');
+        if (!el) return;
+        el.textContent = message || '';
+        el.style.display = message ? '' : 'none';
+        if (isError) el.classList.add('is-error');
+        else el.classList.remove('is-error');
+        if (message && focus) {
+            try { el.focus(); } catch (e) { /* not focusable */ }
+        }
+    },
+
+    stepUpDefaultLabel: function() {
+        var ua = navigator.userAgent || '';
+        if (/iPhone/.test(ua)) return 'iPhone';
+        if (/iPad/.test(ua)) return 'iPad';
+        if (/Android/.test(ua)) return 'Android';
+        return '';
+    },
+
+    // Decimal digits of any script (Arabic-Indic, Devanagari, full-width...) as ASCII; the rest dropped.
+    stepUpDigits: function(value) {
+        var zeros = [0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66,
+            0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0, 0xF20, 0x1040, 0x17E0, 0x1810, 0xFF10];
+        var text = String(value || '');
+        var out = '';
+        for (var i = 0; i < text.length; i++) {
+            var c = text.charCodeAt(i);
+            for (var z = 0; z < zeros.length; z++) {
+                if (c >= zeros[z] && c <= zeros[z] + 9) {
+                    out += String(c - zeros[z]);
+                    break;
+                }
+            }
+        }
+        return out;
+    },
+
+    // Checked before register/options, which spends the car's code.
+    stepUpSupportsCreate: function() {
+        var Attestation = window.AuthenticatorAttestationResponse;
+        var proto = Attestation && Attestation.prototype;
+        return typeof BYDAuth !== 'undefined' && typeof BYDAuth.b64urlEncode === 'function'
+            && !!window.PublicKeyCredential && !!navigator.credentials
+            && typeof navigator.credentials.create === 'function' && !!proto
+            && typeof proto.getPublicKey === 'function'
+            && typeof proto.getAuthenticatorData === 'function'
+            && typeof proto.getPublicKeyAlgorithm === 'function';
+    },
+
+    registerStepUpErrorText: function(err) {
+        var name = err && err.name;
+        if (name === 'InvalidStateError') {
+            return this.stepUpText('stepup.already_added', 'This phone is already added.');
+        }
+        if (name === 'NotAllowedError' || name === 'AbortError') {
+            return this.stepUpText('stepup.setup_cancelled', 'Cancelled. Nothing was added.');
+        }
+        if (name === 'NotSupportedError' || name === 'SecurityError') {
+            return this.stepUpText('stepup.not_supported', "This browser can't use Face ID or fingerprint here.");
+        }
+        return this.stepUpText('stepup.error_generic', "Couldn't save. Try again.");
+    },
+
+    decodeStepUpCreation: function(auth, pk) {
+        var out = Object.assign({}, pk);
+        out.challenge = auth.b64urlDecode(pk.challenge);
+        if (pk.user) out.user = Object.assign({}, pk.user, { id: auth.b64urlDecode(pk.user.id) });
+        if (Array.isArray(pk.excludeCredentials)) {
+            out.excludeCredentials = pk.excludeCredentials.map(function(cred) {
+                return Object.assign({}, cred, { id: auth.b64urlDecode(cred.id) });
+            });
+        }
+        return out;
+    },
+
+    /** Form submit (Enter or Add): spend the code for passkey options, then offer "Create passkey". */
+    registerStepUpPhone: function() {
+        var self = this;
+        if (this._stepUpBusy || this._stepUpReg) return;
+        var codeEl = document.getElementById('vcStepUpCode');
+        var labelEl = document.getElementById('vcStepUpLabel');
+        var code = this.stepUpDigits(codeEl ? codeEl.value : '');
+        var label = labelEl ? String(labelEl.value || '').trim() : '';
+        if (code.length !== 6) {
+            this.setStepUpResult(this.stepUpText('stepup.wrong_code',
+                "That code didn't work. Check it and try again."), true, true);
+            return;
+        }
+        if (!this.stepUpSupportsCreate()) {
+            this.setStepUpResult(this.stepUpText('stepup.not_supported',
+                "This browser can't use Face ID or fingerprint here."), true, true);
+            return;
+        }
+        if (document.activeElement && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+        }
+        this.setStepUpResult(null);
+        this.setStepUpBusy(true);
+        this.stepUpRequest('/api/stepup/register/options', 'POST', {
+            code: code, rpId: window.location.hostname, label: label
+        }).then(function(result) {
+            self.setStepUpBusy(false);
+            var data = result.data;
+            if (!result.ok || !data.registrationId || !data.publicKey) {
+                self.setStepUpResult(self.stepUpErrorText(data), true, true);
+                return;
+            }
+            if (codeEl) codeEl.value = '';
+            self.holdStepUpRegistration(data, label);
+            var create = document.getElementById('vcStepUpCreate');
+            if (create) {
+                try { create.focus(); } catch (e) { /* not focusable */ }
+            }
+        });
+    },
+
+    holdStepUpRegistration: function(data, label) {
+        var self = this;
+        this.dropStepUpRegistration();
+        var reg = { id: data.registrationId, publicKey: data.publicKey, label: label, failed: false, finish: null };
+        this._stepUpReg = reg;
+        this._stepUpRegTimer = setTimeout(function() { self.lapseStepUpRegistration(reg); }, 170000);
+        this.renderStepUpRegistration();
+    },
+
+    // The car keeps a registration 180 s. Near the end no new passkey is offered (it could only be
+    // orphaned on the phone); one already made is sent once more and the car's answer decides.
+    lapseStepUpRegistration: function(reg) {
+        var self = this;
+        if (this._stepUpReg !== reg) return;
+        if (this._stepUpBusy) {
+            this._stepUpRegTimer = setTimeout(function() { self.lapseStepUpRegistration(reg); }, 5000);
+            return;
+        }
+        if (reg.finish) {
+            this.finishStepUpRegistration(reg);
+            return;
+        }
+        this.dropStepUpRegistration();
+        this.renderStepUpRegistration();
+        this.setStepUpResult(this.stepUpText('stepup.pair_expired', 'The code expired. Start again.'), true, false);
+    },
+
+    dropStepUpRegistration: function() {
+        if (this._stepUpRegTimer) clearTimeout(this._stepUpRegTimer);
+        this._stepUpRegTimer = null;
+        this._stepUpReg = null;
+    },
+
+    renderStepUpRegistration: function() {
+        var reg = this._stepUpReg;
+        this.showStepUpEl('vcStepUpCreateRow', !!reg);
+        this.showStepUpEl('vcStepUpRegOpen', !reg);
+        if (reg && this.stepUpFormOpen()) this.showStepUpForm(false);
+        var create = document.getElementById('vcStepUpCreate');
+        if (!create) return;
+        var key = reg && reg.failed ? 'stepup.try_again' : 'stepup.create_passkey';
+        // data-i18n follows the label so a locale re-hydrate keeps it.
+        create.setAttribute('data-i18n', key);
+        create.textContent = this.stepUpText(key, reg && reg.failed ? 'Try again' : 'Create passkey');
+        create.disabled = this._stepUpBusy;
+    },
+
+    /** "Create passkey" / "Try again". create() runs synchronously in this tap; a passkey this phone
+     *  already made is only ever re-sent to the car, never made twice. */
+    createStepUpPasskey: function() {
+        var self = this;
+        var reg = this._stepUpReg;
+        if (!reg || this._stepUpBusy || typeof BYDAuth === 'undefined') return;
+        if (reg.finish) {
+            this.finishStepUpRegistration(reg);
+            return;
+        }
+        var auth = BYDAuth;
+        var pending;
+        try {
+            pending = navigator.credentials.create({ publicKey: this.decodeStepUpCreation(auth, reg.publicKey) });
+        } catch (e) {
+            pending = Promise.reject(e);
+        }
+        this.setStepUpResult(null);
+        this.setStepUpBusy(true);
+        Promise.resolve(pending).then(function(cred) {
+            var response = cred && cred.response;
+            var publicKey = response && typeof response.getPublicKey === 'function'
+                    && typeof response.getAuthenticatorData === 'function'
+                    && typeof response.getPublicKeyAlgorithm === 'function'
+                ? response.getPublicKey() : null;
+            if (!publicKey) {
+                var unsupported = new Error('passkey public key unavailable');
+                unsupported.name = 'NotSupportedError';
+                throw unsupported;
+            }
+            reg.finish = {
+                registrationId: reg.id,
+                id: auth.b64urlEncode(cred.rawId),
+                clientDataJSON: auth.b64urlEncode(response.clientDataJSON),
+                authenticatorData: auth.b64urlEncode(response.getAuthenticatorData()),
+                publicKey: auth.b64urlEncode(publicKey),
+                publicKeyAlgorithm: response.getPublicKeyAlgorithm(),
+                label: reg.label
+            };
+        }).then(function() {
+            self.setStepUpBusy(false);
+            if (self._stepUpReg === reg) return self.finishStepUpRegistration(reg);
+        }, function(err) {
+            // Only create() failed, so "Try again" runs it again, unless the phone already has a passkey here.
+            if (err && err.name === 'InvalidStateError') self.dropStepUpRegistration();
+            else if (self._stepUpReg === reg) reg.failed = true;
+            self.setStepUpBusy(false);
+            self.setStepUpResult(self.registerStepUpErrorText(err), true, true);
+        });
+    },
+
+    /** Sends the stored finish payload. Unanswered or 5xx: keep it for "Try again". Expired or already
+     *  added: the phone list decides (an earlier send may have landed with its reply lost). Other 4xx: over. */
+    finishStepUpRegistration: function(reg) {
+        var self = this;
+        this.setStepUpResult(null);
+        this.setStepUpBusy(true);
+        return this.stepUpRequest('/api/stepup/register/finish', 'POST', reg.finish).then(function(result) {
+            var code = self.stepUpCode(result.data);
+            if (result.ok) return { added: true, done: true, data: result.data };
+            // No answer or a 5xx (link check included): the same payload can go again.
+            if (result.status === 0 || result.status >= 500) return { added: false, done: false, data: result.data };
+            if (result.status === 410 || code === 'step_up_code_expired' || code === 'step_up_already_added') {
+                return self.stepUpRequest('/api/stepup/status', 'GET').then(function(status) {
+                    // An unreadable list settles nothing: keep the payload for "Try again".
+                    if (!status.ok || status.data.success !== true) {
+                        return { added: false, done: false, data: status.data };
+                    }
+                    var creds = Array.isArray(status.data.credentials) ? status.data.credentials : [];
+                    var listed = creds.some(function(cred) { return !!cred && String(cred.id) === reg.finish.id; });
+                    return { added: listed, done: true, data: listed ? status.data : result.data };
+                });
+            }
+            // Any other refusal won't change on a re-send: start over from the car screen.
+            return { added: false, done: true, restart: true, data: result.data };
+        }).then(function(outcome) {
+            if (outcome.done) {
+                if (self._stepUpReg === reg) self.dropStepUpRegistration();
+            } else if (self._stepUpReg === reg) {
+                reg.failed = true;
+            }
+            if (outcome.added) self.adoptStepUp(outcome.data);
+            self.setStepUpBusy(false);
+            var message = outcome.added
+                ? self.stepUpText('stepup.added_ok', 'This phone can now approve remote actions.')
+                : outcome.restart
+                    ? self.stepUpText('stepup.start_on_car',
+                        'Start on the car screen: Vehicle Control → Safety → Add a phone. Then enter the code here.')
+                    : self.stepUpErrorText(outcome.data);
+            self.setStepUpResult(message, !outcome.added, true);
+            return self.fetchStepUpStatus();
         });
     },
 
@@ -4398,6 +5686,25 @@ var VC = {
     },
 
     // ==================== UI UPDATES ====================
+
+    paintName: function(preset) {
+        return preset.key ? this.translatedText(preset.key, preset.name) : preset.name;
+    },
+
+    // Paint swatch tooltips are written once at build time; re-read them on a live
+    // locale switch so they follow the new language.
+    refreshPaintNames: function() {
+        var nodes = document.querySelectorAll('#colorPicker .vc-swatch[data-hex], .vc-color-cell[data-hex]');
+        for (var i = 0; i < nodes.length; i++) {
+            var hex = nodes[i].getAttribute('data-hex');
+            for (var j = 0; j < this.colorPresets.length; j++) {
+                if (this.colorPresets[j].hex === hex) {
+                    nodes[i].title = this.paintName(this.colorPresets[j]);
+                    break;
+                }
+            }
+        }
+    },
 
     translatedText: function(key, fallback) {
         var value = BYD.i18n && typeof BYD.i18n.t === 'function'
@@ -4694,6 +6001,69 @@ var VC = {
         }
     },
 
+    /**
+     * Seat 0 is the driver, 1 the passenger (the SDK's positions 1 and 2). The tiles are labelled
+     * by side, so on a right-hand-drive car the driver's tiles move to the right and read "Right"
+     * (#1844). Only the car's own answer turns this on (DiLink 5's steering-wheel setting, else
+     * DiLink 3's market, as the server's seats.rightHandDrive says).
+     */
+    seatSideOnLeft: function(seat) {
+        return this._seatRhd ? seat === 1 : seat === 0;
+    },
+
+    seatSideKey: function(seat, kind) {
+        return 'vehicle.' + (this.seatSideOnLeft(seat) ? 'driver_' : 'passenger_') + kind;
+    },
+
+    /**
+     * Where seat {@code pos} (1 driver, 2 passenger) glows on the 3D car: +x is the car's left
+     * (the left doors sit at x 1.0), so the driver's seat is on the right of a right-hand-drive car.
+     */
+    seatGlowPosition: function(pos) {
+        var onLeft = this.seatSideOnLeft(pos - 1);
+        return { x: onLeft ? 0.5 : -0.5, y: 0.4, z: 0.2 };
+    },
+
+    applySeatDriveSide: function(rhd) {
+        if (this._seatRhd === rhd) return;
+        this._seatRhd = rhd;
+        // A glow already running sits over the old side; the next updateSeatGlows starts it again.
+        this._stopSeatSonar('seat_1');
+        this._stopSeatSonar('seat_2');
+        var panel = document.getElementById('panelSeats');
+        if (panel) panel.classList.toggle('vc-seats-rhd', rhd);
+        for (var seat = 0; seat < 2; seat++) {
+            var kinds = ['heat', 'cool'];
+            for (var k = 0; k < kinds.length; k++) {
+                var btn = document.getElementById(
+                    (kinds[k] === 'heat' ? 'btnSeatHeat' : 'btnSeatCool') + (seat + 1));
+                var label = btn && btn.querySelector('span[data-i18n]');
+                if (!label) continue;
+                var key = this.seatSideKey(seat, kinds[k]);
+                label.setAttribute('data-i18n', key);
+                label.textContent = this.translatedText(key,
+                    (this.seatSideOnLeft(seat) ? 'Left ' : 'Right ') + kinds[k]);
+            }
+        }
+    },
+
+    /** Disable a tile the car does not have, with a tooltip that says so; re-enable otherwise. */
+    setTileSupported: function(id, supported, missingKey, missingText, titleKey, titleText) {
+        var btn = document.getElementById(id);
+        if (!btn) return;
+        var key = supported ? titleKey : missingKey;
+        if (supported) {
+            btn.removeAttribute('disabled');
+            btn.classList.remove('disabled');
+        } else {
+            btn.setAttribute('disabled', 'true');
+            btn.classList.add('disabled');
+        }
+        // data-i18n-attr keeps the tooltip right across a live locale switch.
+        btn.setAttribute('data-i18n-attr', 'title:' + key);
+        btn.title = this.translatedText(key, supported ? titleText : missingText);
+    },
+
     updateSeatUI: function() {
         for (var i = 0; i < 2; i++) {
             var heatBtn = document.getElementById('btnSeatHeat' + (i + 1));
@@ -4725,12 +6095,70 @@ var VC = {
         if (this.vehicleState.steeringHeat === true) btn.classList.add('on2');
     },
 
-    /** Battery preconditioning tile. Unlit for both "off" and "not yet read". */
+    requestBatteryHeat: function(enabled) {
+        if (this._batteryHeatPending || !this.requireCloud()) return;
+        var self = this;
+        var pending = { enabled: enabled, accepted: false };
+        this._batteryHeatPending = pending;
+        this.updateBatteryHeatUI();
+        // A lost response or a car that never reports back must leave the controls usable.
+        pending.timeout = setTimeout(function() {
+            if (self._batteryHeatPending !== pending) return;
+            self._batteryHeatPending = null;
+            if (!pending.accepted) self.vehicleState.batteryHeatStatus = 'unknown';
+            self.updateBatteryHeatUI();
+        }, 60000);
+        this.apiPost('/api/vehicle/battery-heat', { enabled: enabled }).then(function(result) {
+            if (self._batteryHeatPending !== pending) return;
+            if (result.success) {
+                pending.accepted = true;
+                self._batteryHeatRequestedAt = Number(result.requestedAtMs) || 0;
+                self.vehicleState.batteryHeatStatus = 'unknown';
+                // Discard any poll already in flight when the command was acknowledged.
+                self._batteryHeatLastPoll = self._batteryHeatPoll;
+                self.fetchState();
+            } else {
+                clearTimeout(pending.timeout);
+                self._batteryHeatPending = null;
+            }
+            self.updateBatteryHeatUI();
+            self.toastFromResult(result, self.translatedText('status.waiting_vehicle', 'Waiting for vehicle…'), null);
+        });
+    },
+
+    receiveBatteryHeat: function(data, poll) {
+        if (poll <= this._batteryHeatLastPoll) return;
+        this._batteryHeatLastPoll = poll;
+        var status = data.batteryHeatStatus;
+        if (status === undefined && typeof data.batteryHeat === 'boolean') {
+            status = data.batteryHeat ? 'on' : 'off';
+        }
+        if (status !== 'on' && status !== 'off' && status !== 'completed') status = 'unknown';
+        var observedAt = Number(data.batteryHeatObservedAtMs) || 0;
+        if (this._batteryHeatRequestedAt && observedAt < this._batteryHeatRequestedAt) status = 'unknown';
+        this.vehicleState.batteryHeatStatus = status;
+        var pending = this._batteryHeatPending;
+        if (pending && pending.accepted && status !== 'unknown'
+                && (status === (pending.enabled ? 'on' : 'off') || status === 'completed')) {
+            clearTimeout(pending.timeout);
+            this._batteryHeatPending = null;
+        }
+        this.updateBatteryHeatUI();
+    },
+
     updateBatteryHeatUI: function() {
-        var btn = document.getElementById('btnBatteryHeat');
-        if (!btn) return;
-        if (this.vehicleState.batteryHeat === true) btn.classList.add('on');
-        else btn.classList.remove('on');
+        var status = document.getElementById('batteryHeatStatus');
+        if (!status) return;
+        var pending = this._batteryHeatPending;
+        var value = this.vehicleState.batteryHeatStatus;
+        var text = this.translatedText('common.unknown', 'Unknown');
+        if (pending) text = this.translatedText('status.waiting_vehicle', 'Waiting for vehicle…');
+        else if (value === 'on') text = this.translatedText('keymap.on', 'On');
+        else if (value === 'off') text = this.translatedText('keymap.off', 'Off');
+        else if (value === 'completed') text = this.translatedText('common.done', 'Done');
+        if (status.textContent !== text) status.textContent = text;
+        document.getElementById('btnBatteryHeatOn').disabled = !!pending;
+        document.getElementById('btnBatteryHeatOff').disabled = !!pending;
     },
 
     updateLightsUI: function() {
@@ -5005,6 +6433,60 @@ var VC = {
                 || state.supported !== true
                 || state.available !== true;
         }
+    },
+
+    /**
+     * Shows the V2L block once the car has shown V2L, with the state and the car's time left.
+     * Stop stays usable when a later read fails, and the switch keeps the last known on or off.
+     */
+    updateV2lUI: function() {
+        var v2l = this.vehicleState.v2l || {};
+        if (v2l.supported === true) this._v2lSeen = true;
+        var section = document.getElementById('v2lSection');
+        if (section) section.style.display = this._v2lSeen ? '' : 'none';
+        if (/^(off|starting|running|stopping)$/.test(v2l.state || '')) {
+            this._v2lLastOn = v2l.state === 'running' || v2l.state === 'starting';
+        }
+        var start = v2l.state === 'off';
+        var btn = document.getElementById('btnV2lToggle');
+        if (btn) {
+            if (!start && this._v2lLastOn) btn.classList.add('on'); else btn.classList.remove('on');
+            btn.disabled = !!this._v2lPending || !this._v2lSeen
+                || (start && v2l.adapterConnected !== true);
+        }
+        var readout = document.getElementById('v2lReadout');
+        if (!readout) return;
+        var minutes = v2l.remainingMinutes;
+        if (v2l.state === 'running' && typeof minutes === 'number') {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_running_left',
+                { h: Math.floor(minutes / 60), m: minutes % 60 });
+        } else if (v2l.state === 'off' && v2l.adapterConnected === false) {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_no_adapter');
+        } else if (/^(off|starting|running|stopping)$/.test(v2l.state || '')) {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_' + v2l.state);
+        } else {
+            readout.textContent = '—';
+        }
+    },
+
+    fetchV2l: function() {
+        var self = this;
+        return fetch('/api/vehicle/v2l').then(function(resp) {
+            return resp.json();
+        }).then(function(data) {
+            if (self._v2lPending || !data || !data.success) return;
+            self.vehicleState.v2l = data;
+            self.updateV2lUI();
+        }).catch(function(e) { console.debug('[VC] V2L GET threw', e); });
+    },
+
+    /** After a start or stop, reads V2L every 2 s until it reads as wanted, up to {@code tries}. */
+    followV2l: function(want, tries) {
+        var self = this;
+        if (tries <= 0 || (this.vehicleState.v2l || {}).state === want) return;
+        setTimeout(function() {
+            self.fetchV2l().then(function() { self.followV2l(want, tries - 1); });
+        }, 2000);
     },
 
     startAcChargeCurrentSync: function() {
@@ -5369,12 +6851,6 @@ var VC = {
         if (!this._seatSonarIntervals) this._seatSonarIntervals = {};
         if (!this._seatSonarMeshes) this._seatSonarMeshes = {};
 
-        // Seat positions on the 3D model (approximate interior positions)
-        var seatPositions = {
-            1: { x: 0.5, y: 0.4, z: 0.2 },   // driver
-            2: { x: -0.5, y: 0.4, z: 0.2 }    // passenger
-        };
-
         for (var pos = 1; pos <= 2; pos++) {
             var heatLvl = this.vehicleState.seatHeat[pos - 1] || 0;
             var coolLvl = this.vehicleState.seatCool[pos - 1] || 0;
@@ -5395,7 +6871,8 @@ var VC = {
                 // Clear existing interval for this seat if any
                 this._stopSeatSonar(key);
 
-                var sp = seatPositions[pos];
+                // Seat position on the 3D model (approximate interior position), by drive side
+                var sp = this.seatGlowPosition(pos);
                 (function(seatKey, seatPos, seatColor) {
                     if (!self._seatSonarMeshes[seatKey]) self._seatSonarMeshes[seatKey] = [];
 
@@ -5562,10 +7039,16 @@ var VC = {
                     if (self._3dTimeout) { clearTimeout(self._3dTimeout); self._3dTimeout = null; }
                     self.toast(BYD.i18n.t('vehicle.stream_3d_connected'), 'success');
                 };
-                this._sotaPlayer.onFrame = function() {
-                    // Mark texture as needing update on each decoded frame
-                    if (self._videoTexture) self._videoTexture.needsUpdate = true;
-                };
+                var player = this._sotaPlayer;
+                if ('onCanvasChanged' in player) {
+                    player.onCanvasChanged = function() {
+                        // A retired player must not dirty a replacement texture.
+                        if (self._sotaPlayer === player && self._videoTexture &&
+                                self._3dCanvas === player.canvas) {
+                            self._videoTexture.needsUpdate = true;
+                        }
+                    };
+                }
                 this._sotaPlayer.onDisconnected = function() {
                     console.log('[VC] 3D WebCodecs stream disconnected');
                 };
@@ -7094,7 +8577,9 @@ var VC = {
         }).then(function(resp) {
             return resp.json();
         }).catch(function(e) {
-            return { success: false, error: BYD.i18n.t('vehicle.network_error_msg', {message: e.message}) };
+            // No reply or a non-JSON page: the browser's error text is English, so it goes to the log only.
+            console.warn('POST ' + url + ' got no usable reply:', e);
+            return { success: false, code: 'car_unreachable', error: BYD.i18n.t('offline.car_unreachable') };
         });
     },
 
@@ -7124,6 +8609,7 @@ var VC = {
         if (result.success) type = 'success';
         else if (result.outcome === 'auth_required') type = 'info';
         else if (result.outcome === 'rate_limited') type = 'info';
+        else if (result.code === 'step_up_busy' || result.code === 'step_up_cancelled') type = 'info';
         else type = 'error';
         this.toast(msg, type);
     },
@@ -7149,7 +8635,28 @@ var VC = {
 // the time we execute, in which case boot immediately. (Also correct for
 // any legacy page that still includes this file with a static tag.)
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function() { VC.init(); });
+    document.addEventListener('DOMContentLoaded', function() { VC.init(); VC_openTab(); });
 } else {
     VC.init();
+    VC_openTab();
+}
+
+// lv2-fixmisc: deep links into a dock panel (the app's page tab). "schedule" is the Climate panel on its
+// preconditioning booking (the launcher's Departure card); "climate" and "charging" open those panels.
+function VC_openTab() {
+    var PANELS = { schedule: 'panelClimate', climate: 'panelClimate', charging: 'panelCharging' };
+    window.OT_setActiveTab = function (tab) {
+        var id = PANELS[String(tab || '')];
+        var panel = id && document.getElementById(id);
+        if (!panel) return false;
+        if (VC._activePanel !== id) VC.togglePanel(id, document.querySelector('.vc-tab[data-panel="' + id + '"]'));
+        if (tab === 'schedule') {
+            var s = document.getElementById('climateScheduleSection');
+            if (s && s.style.display !== 'none' && s.scrollIntoView) s.scrollIntoView({ block: 'center' });
+        }
+        return true;
+    };
+    var pending = window.VC_PENDING_TAB;
+    window.VC_PENDING_TAB = null;
+    if (pending) window.OT_setActiveTab(pending);
 }

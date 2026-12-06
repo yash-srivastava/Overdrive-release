@@ -267,7 +267,7 @@ public class UnifiedConfigManagerDurabilityContractTest {
         String optionalLock = between(
                 source,
                 "private fun <T> withConfigFileLockOrNull(",
-                "/**\n     * Persist a config mutated");
+                "/**\n     * Persist the geocoding-schema migration");
 
         assertTrue(optionalLock.contains(
                 "catch (e: ConfigLockUnavailableException)"));
@@ -285,7 +285,7 @@ public class UnifiedConfigManagerDurabilityContractTest {
         String isolated = between(
                 source,
                 "private fun loadIsolatedConfigForMutation(): JSONObject",
-                "/**\n     * Get the config file path");
+                "/**\n     * Check if config file exists");
         String updateSection = between(
                 source,
                 "fun updateSection(section: String",
@@ -396,7 +396,7 @@ public class UnifiedConfigManagerDurabilityContractTest {
                 "loadConfigUnderFileLock(configFile)");
         assertOrdered(
                 lockedLoad,
-                "val content = readLiveConfigText(configFile)",
+                "val contentBytes = readLiveConfigBytes(configFile)",
                 "var config = JSONObject(content)",
                 "persistMigrationUnderLock()?.let",
                 "config = committedMigration",

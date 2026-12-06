@@ -1,5 +1,7 @@
 package com.overdrive.app.daemon;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import android.os.Handler;
 import android.os.Looper;
 
@@ -16,6 +18,7 @@ import com.overdrive.app.server.TcpCommandServer;
 import com.overdrive.app.daemon.proxy.Safe;
 
 import java.io.File;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -34,12 +37,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - AccMonitor: Sentry mode when ACC goes off
  */
 public class CameraDaemon {
-    /** SECURITY (V60-05): never log the raw DID — it is the CredentialCipher key seed. */
-    static String redactDid(String did) {
-        if (did == null || did.length() <= 8) return "****";
-        return did.substring(0, 4) + "…" + did.substring(did.length() - 4) + " (redacted)";
-    }
-
 
     private static final String TAG = "CameraDaemon";
 
@@ -170,14 +167,6 @@ public class CameraDaemon {
     // an old init/retry drain can resurrect the opposite state after a newer
     // edge has already arrived.
     private static long pendingAccTransitionGeneration = 0L;
-
-    // DiLink 4 post-ACC-OFF camera-open grace duration. oem hardcodes 60 s
-    // (FlameoutService p111dh/C4995i.java:407 m22726w(60_000L)). Earlier
-    // AVMCamera.open races the MCU/ISP power-down and yields all-zero
-    // frames forever. The actual gate lives in PanoramicCameraGpu and
-    // covers ALL open paths (sentry, streaming, OEM, recording-mode).
-    // Legacy fleet never arms it.
-    private static final long DILINK4_SENTRY_DEFER_MS = 60_000L;
 
     // ==================== DOOR LOCK GATE (surveillance arm/disarm) ====================
     // Lock detection runs in CameraDaemon's process where cloud MQTT is active.
@@ -362,8 +351,10 @@ public class CameraDaemon {
     private static final class AccProbeResult {
         final boolean accIsOff;
         final boolean trustworthy;
+        final long sourceElapsedMs;
 
-        AccProbeResult(boolean accIsOff, boolean trustworthy) {
+        AccProbeResult(boolean accIsOff, boolean trustworthy, long sourceElapsedMs) {
+            this.sourceElapsedMs = sourceElapsedMs;
             this.accIsOff = accIsOff;
             this.trustworthy = trustworthy;
         }
@@ -565,7 +556,7 @@ public class CameraDaemon {
 
     // Build stamp printed at startup so logs identify the running build.
     // BUMP THIS on every code change you intend to deploy + verify.
-    private static final String BUILD_TAG = "20261020-fob-near-snappy-locks-1+cluster-overlay-4";
+    private static final String BUILD_TAG = "20261121-dashboard-builder-63.4.1-1";
     // Source contract for the DiLink 5 generation-owned ACC authority and
     // heartbeat recovery path. Kept separate from BUILD_TAG so unrelated
     // camera build diagnostics retain their established identifier.
@@ -580,6 +571,8 @@ public class CameraDaemon {
     public static void main(String[] args) {
         com.overdrive.app.util.ScratchRoot.bootstrapFromEnv();
         initFileLogging();
+        String heapLine = DaemonHeap.liftSmallGrowthLimit();
+        if (heapLine != null) log(heapLine);
 
         // CRITICAL: Acquire singleton lock FIRST - exit if another instance is running
         if (!acquireSingletonLock()) {
@@ -620,6 +613,7 @@ public class CameraDaemon {
         // restarts after the mode marker changed), this synchronously raises the
         // cross-mode fence while stale DI5 compositor ownership is recovered.
         try {
+            com.overdrive.app.launcher.ClusterLayouts.initializeRecoveryFence();
             com.overdrive.app.launcher.ClusterCast.reparentStrandedCastAtBoot();
         } catch (Exception ignored) {}
 
@@ -746,19 +740,18 @@ public class CameraDaemon {
         }
 
         // Create directories
-        new File(outputDir).mkdirs();
-        new File(STREAM_DIR()).mkdirs();
-        new File(APP_STREAM_DIR).mkdirs();
+        RemovableStorageFs.mkdirs(new File(outputDir));
+        RemovableStorageFs.mkdirs(new File(STREAM_DIR()));
+        RemovableStorageFs.mkdirs(new File(APP_STREAM_DIR));
 
         // Generate device ID
         generateDeviceId();
 
         log("Output dir: " + outputDir);
-        log("Device ID: " + redactDid(deviceId));
+        log("Device ID: " + didForLog(deviceId));
 
         // Camera scan disabled — opening/closing all camera IDs can briefly
         // disrupt the BYD dashcam. Camera ID is auto-detected in GpuSurveillancePipeline.init()
-        // scanCameras();
 
         // === RECOVERY-FIRST STARTUP ===
         // Construct + spawn the HTTP/TCP/IPC servers BEFORE any subsystem that
@@ -832,6 +825,35 @@ public class CameraDaemon {
             try {
                 sharedAppContext = createAppContext();
             } catch (Throwable ignored) {}
+        }
+        // BYD SDK vehicle events on their own thread, bound before the first device is made (BydEventThread): on the
+        // main thread they fell minutes behind on a drive (2026-12-05).
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            com.overdrive.app.byd.BydEventThread.startAndBind(sharedAppContext);
+        }
+        // #1831: this process reads the bodywork power level too; give its readers the same
+        // check on a stuck OFF as AccSentry (see IgnitionBroadcastOverride).
+        if (com.overdrive.app.power.IgnitionBroadcastOverride.register(sharedAppContext,
+                mainHandler, (action, on) -> log("BYD ignition broadcast "
+                        + action.substring(action.lastIndexOf('.') + 1))) == null) {
+            log("BYD ignition broadcast receiver could not be registered");
+        }
+
+        try {
+            com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
+        } catch (Throwable failure) {
+            log("Cluster density boot recovery unavailable: " + failure.getClass().getSimpleName());
+        }
+        try {
+            com.overdrive.app.launcher.ClusterLayouts.recoverAtBoot();
+        } catch (Throwable failure) {
+            log("Cluster layout boot recovery unavailable: " + failure.getClass().getSimpleName());
+        }
+        // Custom Layouts: owner of its cluster session in this process only; idle costs nothing.
+        try {
+            com.overdrive.app.customlayouts.daemon.CustomLayoutsController.init(sharedAppContext);
+        } catch (Throwable failure) {
+            log("Custom Layouts init skipped: " + failure.getClass().getSimpleName());
         }
 
         // Dark-panel recovery (boot). If a previous session turned the backlight
@@ -986,6 +1008,8 @@ public class CameraDaemon {
         // a hole where the HTTP server returned empty recordings until the
         // user cycled ACC OFF→ON.
         storageManager.startSdCardWatchdog();
+        // Journal recovery runs even when all configured storage is INTERNAL.
+        com.overdrive.app.storage.SdCardFormatter.getInstance().recoverAtDaemonStart();
 
         // Start the accessibility bind watchdog. Key mapping rides on the
         // app-process KeepAliveAccessibilityService, whose OS bind can wedge in
@@ -1069,12 +1093,14 @@ public class CameraDaemon {
             Thread dataLayerThread = new Thread(() -> {
                 try {
                     log("Initializing RecordingsIndex (parallel)...");
+                    try { com.overdrive.app.server.timeline.TimelineJournal.daemonStarted(); } catch (Throwable ignored) { }
                     long t0 = System.currentTimeMillis();
                     boolean idxOk = com.overdrive.app.server.RecordingsIndex.getInstance().init();
                     if (idxOk) {
                         log("RecordingsIndex initialized in "
                                 + (System.currentTimeMillis() - t0) + "ms — kicking off async warmup");
                         com.overdrive.app.server.RecordingsIndex.getInstance().warmupAsync();
+                        try { com.overdrive.app.server.timeline.TimelineEnricher.start(); } catch (Throwable ignored) { }
                         try {
                             RecordingsIndexFileWatcher.getInstance().start();
                         } catch (Throwable t) {
@@ -1182,7 +1208,7 @@ public class CameraDaemon {
         // listener that start()s/stop()s it live when the user flips the toggle. No daemon
         // restart needed either way.
         try {
-            roadSense = new com.overdrive.app.roadsense.RoadSenseController(sharedAppContext);
+            roadSense = new com.overdrive.app.roadsense.RoadSenseController();
             roadSense.attach();
             log("RoadSense controller attached (starts iff enabled)");
         } catch (Throwable t) {
@@ -1194,6 +1220,14 @@ public class CameraDaemon {
             com.overdrive.app.surveillance.impact.ParkedImpactController.attach();
         } catch (Throwable t) {
             log("Parked impact attach failed: " + t.getMessage());
+        }
+
+        // Proximity collector: the head unit can kill the app process at switch-off, taking
+        // the phone collector with it. Same posture: a disabled feature costs a config read per tick.
+        try {
+            com.overdrive.app.remoteaccess.ProximityCollectorWatchdog.attach();
+        } catch (Throwable t) {
+            log("Proximity collector watchdog attach failed: " + t.getMessage());
         }
 
         // Parking Intelligence: same posture. attach() reads parking.enabled and
@@ -1276,13 +1310,14 @@ public class CameraDaemon {
                             new com.overdrive.app.trips.TripAnalyticsManager();
                     tam.init(sharedAppContext, telemetryDataCollector, sohEstSnapshot);
                     boolean initializedEnabled = tam.isEnabled();
-                    if (!publishTripAnalyticsManager(
-                            tam, sohEstSnapshot)) {
+                    if (!publishTripAnalyticsManager(tam)) {
                         log("Trip Analytics initialized after shutdown admission; "
                                 + "closing it without publication");
                         tam.shutdown();
                         return;
                     }
+                    // Outside the lifecycle lock: shutdown joins this thread's future instead.
+                    replayAccStateToTripAnalytics(tam);
                     log("Trip Analytics initialized in "
                             + (System.currentTimeMillis() - t0) + "ms (enabled="
                             + initializedEnabled + ")");
@@ -1298,6 +1333,13 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Trip Analytics thread spawn failed: " + t.getMessage());
             tripAnalyticsInitFuture.complete(null);
+        }
+
+        // Trip Briefing: learns on its own threads once the trip database above is usable.
+        try {
+            com.overdrive.app.briefing.daemon.TripBriefingService.get().start();
+        } catch (Throwable t) {
+            log("Trip Briefing start failed: " + t.getMessage());
         }
 
         // SafeKeep: installs its config listener; starts its engine only when the master
@@ -1457,7 +1499,7 @@ public class CameraDaemon {
                 log("RECOVERY: hardware probe superseded by live ACC admission");
             } else if (accIsOff) {
                 log("RECOVERY: Hardware probe shows ACC OFF — entering sentry mode");
-                onObservedAccStateChanged(true, recoveryProbeGeneration, "startup-recovery");
+                onObservedAccStateChanged(true, recoveryProbeGeneration, "startup-recovery", recoveryProbe.sourceElapsedMs);
                 // The ACC transition normally starts the heartbeat itself.
                 // Reconcile once more from the now-admitted state so a daemon
                 // restart cannot leave the provider idle if cloud startup and
@@ -1466,7 +1508,13 @@ public class CameraDaemon {
                         "confirmed startup recovery");
             } else if (!hasPendingAccState(false)
                     && recordingModeManager != null
-                    && !recordingModeManager.isAccOn()) {
+                    && (!recordingModeManager.isAccOn()
+                        || (!Boolean.FALSE.equals(latestAccIsOff)
+                            && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                            && com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
+                                    .isIgnitionEvidenceEnabled()))) {
+                // Recording can already be drive-safe ON from an earlier undecided read.
+                // Admit the first trustworthy Sealion 7 startup probe for the cluster as well.
                 // Symmetric ACC ON recovery: daemon restarted while car is on.
                 // RecordingModeManager hasn't been seeded by an ACC IPC, so the
                 // recording-mode dispatcher won't start CONTINUOUS / DRIVE_MODE
@@ -1481,7 +1529,7 @@ public class CameraDaemon {
                 // restart). lastDispatchedAccIsOff is null on cold boot, so the
                 // dedup short-circuit can't fire and the full chain runs once.
                 log("RECOVERY: Hardware probe shows ACC ON — dispatching full ACC ON chain");
-                onObservedAccStateChanged(false, recoveryProbeGeneration, "startup-recovery");
+                onObservedAccStateChanged(false, recoveryProbeGeneration, "startup-recovery", recoveryProbe.sourceElapsedMs);
             } else if (!accIsOff && recordingModeManager == null) {
                 // FIX (audit R1): initSurveillance early-returned with
                 // sharedAppContext null, leaving rmm uncreated. The previous
@@ -1495,7 +1543,7 @@ public class CameraDaemon {
                     + "queuing pendingAccOn for delayed seed");
                 onObservedAccStateChanged(
                     false, recoveryProbeGeneration,
-                    "startup-recovery/deferred");
+                    "startup-recovery/deferred", recoveryProbe.sourceElapsedMs);
             }
         } catch (Exception e) {
             log("ACC hardware probe error: " + e.getMessage());
@@ -1547,6 +1595,33 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("ClusterViewMirrorService register failed: " + t.getMessage());
         }
+        // Launcher rails: core's Binder for the companion launcher, registered with the main app's
+        // broker (and again whenever the app restarts). Starts its own threads and returns at once.
+        try {
+            com.overdrive.app.rails.host.RailsHost.start();
+        } catch (Throwable t) {
+            log("Launcher rails start failed: " + t.getMessage());
+        }
+        // lv2-bar: the system bar (rails extension "bar"); starts its own threads and returns at once.
+        com.overdrive.app.rails.bar.BarHost.start();
+        com.overdrive.app.rails.widgets.WidgetsHost.start(); // lv2-widgets: the launcher's widgets extension
+        com.overdrive.app.rails.models.ModelsExtension.start(); // lv2-drive: car models for the launcher (never throws)
+        com.overdrive.app.rails.log.LauncherLogExtension.start(); // lv2-log: the launcher's lines in this log (debug, Braveheart)
+        // lv2-panes: the launcher's app panes (rails extension "panes"); own thread, returns at once.
+        try {
+            com.overdrive.app.rails.panes.PaneHost.start();
+        } catch (Throwable t) {
+            log("Launcher panes start failed: " + t.getMessage());
+        }
+        // lv2-bundle: keeps the launcher the app carries installed and current, and moves HOME (own thread, never throws).
+        com.overdrive.app.rails.bundle.LauncherBundle.start();
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            try {
+                com.overdrive.app.byd.dilink5.NativeVehicleWriteService.register(getAppContext());
+            } catch (Throwable t) {
+                log("Native vehicle service register failed: " + t.getMessage());
+            }
+        }
 
         log("Daemon ready on TCP:" + TCP_PORT + " HTTP:" + HTTP_PORT);
 
@@ -1557,6 +1632,9 @@ public class CameraDaemon {
         // one ActivityManager.getMemoryInfo() + one Runtime.totalMemory()
         // every 5 minutes.
         startPeriodicMemoryLogging();
+        com.overdrive.app.updater.AutoUpdateScheduler.start(getAppContext());
+        // Library and SDK threads (H2 writers, MQTT, OkHttp, the BYD SDK's event thread) onto their tiers.
+        DaemonThreads.startSweep();
 
         // RESILIENT LOOPER: BYD framework listeners (gearbox, bodywork, etc.) can throw
         // uncaught exceptions from their internal processing (e.g., learningEPB → CarSettings
@@ -1601,7 +1679,7 @@ public class CameraDaemon {
             if (codec != null) {
                 // Just update the config, don't reinitialize encoder
                 com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec videoCodec;
-                switch (codec.toUpperCase()) {
+                switch (codec.toUpperCase(Locale.ROOT)) {
                     case "H265":
                     case "HEVC":
                         videoCodec = com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec.H265;
@@ -1957,14 +2035,6 @@ public class CameraDaemon {
         }
     }
 
-    /**
-     * Force stop a camera, even if recording.
-     * Use this when user explicitly wants to stop everything.
-     */
-    public static void forceStopCamera(int viewId) {
-        stopCamera(viewId, true);
-    }
-
     public static boolean stopAllCameras() {
         return stopAllCameras(true);
     }
@@ -2025,9 +2095,13 @@ public class CameraDaemon {
         if (dilink4 || pipelineLive) {
             if (!local.isActive()) {
                 local.startKeepAlive();
-                log("AVC keep-alive started (dilink4=" + dilink4
-                    + ", pipelineLive=" + pipelineLive
-                    + ", accOn=" + AccMonitor.isAccOn() + ")");
+                // Platforms without the legacy keep-alive (DiLink 5, Camera2, DiLink 100)
+                // return from startKeepAlive() without starting it.
+                if (local.isActive()) {
+                    log("AVC keep-alive started (dilink4=" + dilink4
+                        + ", pipelineLive=" + pipelineLive
+                        + ", accOn=" + AccMonitor.isAccOn() + ")");
+                }
             }
             // Heartbeat is dilink4-only and self-gates inside; safe on legacy.
             startCameraActiveHeartbeatIfNeeded();
@@ -2129,10 +2203,11 @@ public class CameraDaemon {
      */
     private static AccProbeResult probeAccStateWithBackoff(String tag) {
         boolean lastReading = !com.overdrive.app.monitor.AccMonitor.isAccOn();
+        java.util.concurrent.atomic.AtomicLong sourceElapsedMs = new java.util.concurrent.atomic.AtomicLong();
         for (int attempt = 0; attempt < 3; attempt++) {
             Integer level;
             synchronized (ACC_HARDWARE_PROBE_LOCK) {
-                level = readRawAccPowerLevelBounded();
+                level = readRawAccPowerLevelBounded(sourceElapsedMs);
             }
             if (level != null && level >= 0 && level <= 3) {
                 boolean reading = level < 2;
@@ -2144,7 +2219,7 @@ public class CameraDaemon {
                 lastReading = reading;
                 log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
                     + reading + " level=" + level + " on attempt " + (attempt + 1));
-                return new AccProbeResult(reading, true);
+                return new AccProbeResult(reading, true, sourceElapsedMs.get());
             }
             log("WARN: ACC HW probe (" + tag + ") attempt " + attempt
                 + " returned no clean power level; retrying");
@@ -2158,7 +2233,7 @@ public class CameraDaemon {
         boolean cacheFallback = !com.overdrive.app.monitor.AccMonitor.isAccOn();
         log("WARN: ACC HW probe (" + tag + ") remained untrustworthy; "
             + "preserving state instead of admitting accIsOff=" + cacheFallback);
-        return new AccProbeResult(cacheFallback, false);
+        return new AccProbeResult(cacheFallback, false, 0L);
     }
 
     /**
@@ -2239,6 +2314,10 @@ public class CameraDaemon {
     }
 
     private static Integer readRawAccPowerLevelBounded() {
+        return readRawAccPowerLevelBounded(null);
+    }
+
+    private static Integer readRawAccPowerLevelBounded(java.util.concurrent.atomic.AtomicLong sourceElapsedMs) {
         Thread existing = RAW_ACC_PROBE_WORKER.get();
         if (existing != null && existing.isAlive()) {
             existing.interrupt();
@@ -2255,7 +2334,7 @@ public class CameraDaemon {
         try {
             worker = new Thread(() -> {
                 try {
-                    result.set(readRawAccPowerLevel());
+                    result.set(readRawAccPowerLevel(sourceElapsedMs));
                 } catch (Throwable failure) {
                     log("Raw ACC power probe failed: " + failure.getMessage());
                 } finally {
@@ -2334,7 +2413,7 @@ public class CameraDaemon {
             "hardware query recovery: " + reason);
     }
 
-    private static Integer readRawAccPowerLevel() throws Exception {
+    private static Integer readRawAccPowerLevel(java.util.concurrent.atomic.AtomicLong sourceElapsedMs) throws Exception {
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
             Boolean accOn = com.overdrive.app.monitor.AccMonitor
                     .probeDiLink5AccOnForTransition(
@@ -2342,7 +2421,7 @@ public class CameraDaemon {
                             com.overdrive.app.monitor.AccMonitor
                                     .isAccStateAuthoritative()
                                     && com.overdrive.app.monitor.AccMonitor
-                                            .isAccOn());
+                                            .isAccOn(), false, sourceElapsedMs);
             return accOn == null ? null : Integer.valueOf(accOn ? 2 : 0);
         }
         if (!rawAccReflectionResolved && !rawAccReflectionFailed) {
@@ -2366,8 +2445,11 @@ public class CameraDaemon {
         Object device = rawAccGetInstanceMethod.invoke(null, sharedAppContext);
         if (device == null) return null;
         Object value = rawAccGetPowerLevelMethod.invoke(device);
+        // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
         return value instanceof Number
-            ? Integer.valueOf(((Number) value).intValue()) : null;
+            ? Integer.valueOf(com.overdrive.app.power.IgnitionBroadcastOverride
+                .correct(((Number) value).intValue()))
+            : null;
     }
 
     private static boolean isDilink4ModeActive() {
@@ -2432,17 +2514,17 @@ public class CameraDaemon {
             // fsync every 4s on the car-ON path would be a real disk-flush cost on
             // exactly the path this change exists to make cheap, so it's omitted.
             java.io.File tmp = new java.io.File(CAMERA_ACTIVE_LEASE_PATH + ".tmp");
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+            try (java.io.FileOutputStream fos = RemovableStorageFs.openOutput(tmp)) {
                 fos.write(payload);
             }
             java.io.File dest = new java.io.File(CAMERA_ACTIVE_LEASE_PATH);
-            if (!tmp.renameTo(dest)) {
+            if (!RemovableStorageFs.renameTo(tmp, dest)) {
                 // Rename can fail across some FUSE quirks — fall back to a direct
                 // overwrite (the value is a single token, torn read fails safe).
-                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dest)) {
+                try (java.io.FileOutputStream fos = RemovableStorageFs.openOutput(dest)) {
                     fos.write(payload);
                 }
-                tmp.delete();
+                RemovableStorageFs.delete(tmp);
             }
             // Match the UnifiedConfigManager invariant for /data/local/tmp files:
             // world-readable/writable so a non-creator UID could open it. The only
@@ -2450,8 +2532,8 @@ public class CameraDaemon {
             // strictly required now, but it keeps parity with the config files and
             // future-proofs against an app-UID (10xxx) reader. Cheap: perms are
             // sticky to the inode, so this is a no-op stat/chmod once set.
-            dest.setReadable(true, false);
-            dest.setWritable(true, false);
+            RemovableStorageFs.setReadable(dest, true, false);
+            RemovableStorageFs.setWritable(dest, true, false);
         } catch (Throwable t) {
             // Throttled by the caller's cadence; a failed lease write just means
             // the peer daemon may run one backlight-off tick during active camera,
@@ -2461,11 +2543,6 @@ public class CameraDaemon {
     }
 
     // ==================== GETTERS ====================
-
-    public static java.util.Map<Integer, Object> getVirtualViews() {
-        // GPU pipeline doesn't use VirtualView - return empty map for compatibility
-        return new java.util.HashMap<>();
-    }
 
     public static boolean isRunning() {
         return running.get();
@@ -2509,6 +2586,24 @@ public class CameraDaemon {
         memoryLogScheduler.scheduleAtFixedRate(
             CameraDaemon::logMemoryStatus,
             1, 5, java.util.concurrent.TimeUnit.MINUTES);
+        if (com.overdrive.app.BuildConfig.DEBUG) {
+            // Heap dump / allocation sample on request (see DaemonHeapProbe); a stat() per tick.
+            memoryLogScheduler.scheduleWithFixedDelay(() -> {
+                try {
+                    DaemonHeapProbe.poll();
+                } catch (Throwable ignored) {
+                }
+            }, 10, 10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        // Age the read-only phone automation signal even if the Bluetooth collector stops.
+        // Reuse this daemon's existing scheduler: no new worker or proximity actuator.
+        memoryLogScheduler.scheduleAtFixedRate(() -> {
+            try {
+                com.overdrive.app.server.RemoteAccessApiHandler.refreshAutomationPresence();
+            } catch (Throwable t) {
+                log("Proximity automation maintenance failed: " + t.getClass().getSimpleName());
+            }
+        }, 5, 5, java.util.concurrent.TimeUnit.SECONDS);
         // Piggy-back recording-cache prune onto the same scheduler. The
         // RecordingsApiHandler.RECORDING_CACHE is invalidated synchronously
         // when the daemon itself rotates an mp4 (HardwareEventRecorderGpu)
@@ -2572,11 +2667,7 @@ public class CameraDaemon {
         // a stuck geocode tick on it would stall those. Its own single thread keeps
         // the blocking I/O off the watchdog's cadence. Same try/catch guard so one
         // bad tick (flapping SD, network burp) can't cancel the recurring task.
-        geoBackfillScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "GeoBackfill");
-            t.setDaemon(true);
-            return t;
-        });
+        geoBackfillScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("GeoBackfill", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         geoBackfillScheduler.scheduleAtFixedRate(() -> {
             try {
                 com.overdrive.app.geo.GeoBackfillSweep.run();
@@ -2641,9 +2732,9 @@ public class CameraDaemon {
             long nativeSizeMB = android.os.Debug.getNativeHeapSize() / 1024 / 1024;
 
             log(String.format(
-                "MEM: heap=%d/%dMB (max=%d), native=%d/%dMB%s",
+                "MEM: heap=%d/%dMB (max=%d), native=%d/%dMB%s%s",
                 heapUsedMB, heapTotalMB, heapMaxMB,
-                nativeHeapMB, nativeSizeMB, sysLine));
+                nativeHeapMB, nativeSizeMB, sysLine, DaemonHeap.gcStats()));
         } catch (Throwable t) {
             log("logMemoryStatus error: " + t.getMessage());
         }
@@ -2658,6 +2749,7 @@ public class CameraDaemon {
     private static final String DISABLE_SENTINEL = com.overdrive.app.util.ScratchRoot.path("camera_daemon.disabled");
 
     public static void shutdown() {
+        com.overdrive.app.updater.AutoUpdateScheduler.stop();
         shutdownInternal(true);
     }
 
@@ -2687,6 +2779,7 @@ public class CameraDaemon {
 
     private static boolean parkTerminate(long expectedGeneration) {
         log("onOnly parkTerminate — planting parked-shutdown marker + graceful shutdown");
+        com.overdrive.app.server.SurveillanceIpcServer.awaitPendingDiLink5AccSync(3_000L);
         // Run any automation already triggered by this ACC-off edge (notably a "when power turns
         // off" rule) BEFORE killing the process. The queue's worker is a daemon thread, so without
         // this the trigger fires and the actions are lost to the exit. Twelve seconds covers one
@@ -2726,7 +2819,7 @@ public class CameraDaemon {
             abortUncommittedAutomationDrain("ACC changed during shutdown drain");
             return false;
         }
-        if (!com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) {
+        if (!com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()) {
             log("parkTerminate canceled — operating mode changed to onAndOff during shutdown drain");
             abortUncommittedAutomationDrain("operating mode changed during shutdown drain");
             forceLatestAccStateReconciliation("operating mode changed during shutdown drain");
@@ -2840,8 +2933,8 @@ public class CameraDaemon {
 
     private static boolean parkedShutdownMarkerExists() {
         try {
-            return new java.io.File(
-                com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH).exists();
+            return RemovableStorageFs.exists(new java.io.File(
+                com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH));
         } catch (Throwable ignored) {
             return true;
         }
@@ -2961,7 +3054,7 @@ public class CameraDaemon {
             byte[] contents = (Long.toString(timestampMs) + "\n")
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
             try (java.io.FileOutputStream output =
-                    new java.io.FileOutputStream(temporary, false)) {
+                    RemovableStorageFs.openOutput(temporary, false)) {
                 output.write(contents);
                 output.flush();
                 output.getFD().sync();
@@ -2980,10 +3073,10 @@ public class CameraDaemon {
                 return false;
             }
             try {
-                marker.setReadable(true, false);
-                marker.setWritable(true, false);
+                RemovableStorageFs.setReadable(marker, true, false);
+                RemovableStorageFs.setWritable(marker, true, false);
             } catch (Exception ignored) {}
-            if (!marker.exists() || marker.length() == 0L) {
+            if (!RemovableStorageFs.exists(marker) || RemovableStorageFs.length(marker) == 0L) {
                 log("WARNING: Parked-shutdown marker write could not be verified: " + path);
                 return false;
             }
@@ -3065,7 +3158,7 @@ public class CameraDaemon {
         try {
             java.io.File marker = new java.io.File(path);
             java.io.File parent = marker.getParentFile();
-            if (!marker.exists()) {
+            if (!RemovableStorageFs.exists(marker)) {
                 boolean synced = forceDirectorySync(parent);
                 if (synced) {
                     parkMarkerGeneration = 0L;
@@ -3073,7 +3166,7 @@ public class CameraDaemon {
                 }
                 return synced;
             }
-            if (!java.nio.file.Files.deleteIfExists(marker.toPath()) || marker.exists()) {
+            if (!java.nio.file.Files.deleteIfExists(marker.toPath()) || RemovableStorageFs.exists(marker)) {
                 log("WARNING: ACC ON could not clear parked-shutdown marker: " + path);
                 return false;
             }
@@ -3090,6 +3183,7 @@ public class CameraDaemon {
     }
 
     private static void shutdownInternal(boolean writeDisableSentinel) {
+        com.overdrive.app.updater.AutoUpdateScheduler.stop();
         synchronized (TRIP_ANALYTICS_LIFECYCLE_LOCK) {
             if (!shutdownStarted.compareAndSet(false, true)) {
                 return;
@@ -3188,12 +3282,30 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Screen deterrent shutdown error: " + t.getMessage());
         }
+        // lv2-bar: BYD's bar back and our bar windows gone before the rails close.
+        com.overdrive.app.rails.bar.BarHost.stop("daemon-shutdown");
+        com.overdrive.app.rails.widgets.WidgetsHost.stop("daemon-shutdown"); // lv2-widgets
+        com.overdrive.app.rails.models.ModelsExtension.stop(); // lv2-drive
+        com.overdrive.app.rails.log.LauncherLogExtension.stop(); // lv2-log
+        com.overdrive.app.rails.bundle.LauncherBundle.stop(); // lv2-bundle
+        try {
+            com.overdrive.app.rails.host.RailsHost.stop("daemon-shutdown");
+        } catch (Throwable ignored) {
+            // Best effort: clients see this process die either way.
+        }
+        com.overdrive.app.byd.BydEventThread.stop("daemon-shutdown");
+        // lv2-panes: pane apps go to the head unit behind the launcher before their displays are released.
+        try {
+            com.overdrive.app.rails.panes.PaneHost.stop("daemon-shutdown");
+        } catch (Throwable ignored) {
+            // Best effort: the displays go with this process either way.
+        }
         try {
             com.overdrive.app.receiver.CastPackageWatcher.unregister(getAppContext());
             com.overdrive.app.surveillance.ClusterViewMirrorService
                 .forceDetachIfActive("daemon-shutdown");
             com.overdrive.app.surveillance.ClusterMirrorController.shutdownIfActive();
-            if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+            if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
                 if (!com.overdrive.app.launcher.DiLink5ClusterCast
                         .shutdownIfActive()) {
                     log("DI5 cluster shutdown incomplete; recovery marker retained");
@@ -3512,7 +3624,7 @@ public class CameraDaemon {
      */
     private static void writeDisableSentinel() {
         try {
-            java.io.FileWriter fw = new java.io.FileWriter(DISABLE_SENTINEL);
+            java.io.Writer fw = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(new java.io.File(DISABLE_SENTINEL)), java.nio.charset.StandardCharsets.UTF_8);
             fw.write("disabled at " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
                 java.util.Locale.US).format(new java.util.Date()) + "\n");
             fw.write("pid=" + android.os.Process.myPid() + "\n");
@@ -3531,23 +3643,23 @@ public class CameraDaemon {
         try {
             // Try PID file first
             java.io.File pidFile = new java.io.File(com.overdrive.app.util.ScratchRoot.path("cam_watchdog.pid"));
-            if (pidFile.exists()) {
+            if (RemovableStorageFs.exists(pidFile)) {
                 String pid = new java.util.Scanner(pidFile).useDelimiter("\\A").next().trim();
                 Runtime.getRuntime().exec(new String[]{"kill", "-9", pid});
                 log("Killed watchdog wrapper via PID file (pid=" + pid + ")");
-                pidFile.delete();
+                RemovableStorageFs.delete(pidFile);
             }
             // Also pkill as fallback
             Runtime.getRuntime().exec(new String[]{"pkill", "-9", "-f", "start_cam_daemon"});
             // Delete the script so it can't be accidentally re-run
-            new java.io.File(com.overdrive.app.util.ScratchRoot.path("start_cam_daemon.sh")).delete();
+            RemovableStorageFs.delete(new java.io.File(com.overdrive.app.util.ScratchRoot.path("start_cam_daemon.sh")));
             // SIGKILL bypasses the watchdog EXIT trap. Remove the exact
             // directory-lock contents so a later start is not blocked by
             // stale ownership.
             java.io.File watchdogLock =
                 new java.io.File(com.overdrive.app.util.ScratchRoot.path("cam_watchdog.lock"));
-            new java.io.File(watchdogLock, "pid").delete();
-            watchdogLock.delete();
+            RemovableStorageFs.delete(new java.io.File(watchdogLock, "pid"));
+            RemovableStorageFs.delete(watchdogLock);
         } catch (Exception e) {
             log("Watchdog wrapper kill error (non-fatal): " + e.getMessage());
         }
@@ -3559,7 +3671,7 @@ public class CameraDaemon {
      * Also callable from Java to check state.
      */
     public static boolean isDisabledBySentinel() {
-        return new java.io.File(DISABLE_SENTINEL).exists();
+        return RemovableStorageFs.exists(new java.io.File(DISABLE_SENTINEL));
     }
 
     /**
@@ -3602,7 +3714,7 @@ public class CameraDaemon {
                         if (pid == myPid) {
                             stale = true;
                             reason = "lock held by our own PID (previous crash)";
-                        } else if (!new File("/proc/" + pid).exists()) {
+                        } else if (!RemovableStorageFs.exists(new File("/proc/" + pid))) {
                             stale = true;
                             reason = "dead PID " + pid;
                         } else {
@@ -3666,7 +3778,7 @@ public class CameraDaemon {
                     }
                     log("Singleton: stale lock (" + reason + ") — cleaning up");
                     try { lockFile.close(); } catch (Exception ignored) {}
-                    lockFileObj.delete();
+                    RemovableStorageFs.delete(lockFileObj);
 
                     // Small delay so the kernel releases the inode lock before retry
                     try { Thread.sleep(200); } catch (InterruptedException ignored) {}
@@ -3787,6 +3899,22 @@ public class CameraDaemon {
                 //     close) while our VD is still bound faults SurfaceFlinger natively.
                 //     shutdownIfActive is SYNCHRONOUS (unbind+destroy the VD, bounded await)
                 //     so it completes before the projection close. No-op if never started.
+                // lv2-bar: BYD's bar back and our bar windows gone before the rails close.
+                com.overdrive.app.rails.bar.BarHost.stop("shutdown-hook");
+                com.overdrive.app.rails.widgets.WidgetsHost.stop("shutdown-hook"); // lv2-widgets
+                com.overdrive.app.rails.bundle.LauncherBundle.stop(); // lv2-bundle
+                try {
+                    com.overdrive.app.rails.host.RailsHost.stop("shutdown-hook");
+                } catch (Throwable ignored) {
+                    // Best effort: clients see this process die either way.
+                }
+                com.overdrive.app.byd.BydEventThread.stop("shutdown-hook");
+                // lv2-panes: as at daemon shutdown.
+                try {
+                    com.overdrive.app.rails.panes.PaneHost.stop("shutdown-hook");
+                } catch (Throwable ignored) {
+                    // Best effort: the displays go with this process either way.
+                }
                 try {
                     com.overdrive.app.receiver.CastPackageWatcher.unregister(getAppContext());
                 } catch (Exception e) {
@@ -3803,7 +3931,7 @@ public class CameraDaemon {
                 // 0.5b THEN close the OEM cluster projection + restore gauges.
                 try {
                     boolean diLink5ProjectionRestored = true;
-                    if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+                    if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
                         diLink5ProjectionRestored =
                                 com.overdrive.app.launcher.DiLink5ClusterCast
                                         .shutdownIfActive();
@@ -4054,8 +4182,8 @@ public class CameraDaemon {
      */
     private static CmdlineMatch classifyCmdline(int pid) {
         java.io.File f = new java.io.File("/proc/" + pid + "/cmdline");
-        if (!f.exists()) return CmdlineMatch.NO_MATCH; // PID gone in our window
-        if (!f.canRead()) return CmdlineMatch.UNKNOWN; // EACCES / hidepid
+        if (!RemovableStorageFs.exists(f)) return CmdlineMatch.NO_MATCH; // PID gone in our window
+        if (!RemovableStorageFs.canRead(f)) return CmdlineMatch.UNKNOWN; // EACCES / hidepid
         String cmdline = readProcCmdline(pid);
         if (cmdline.isEmpty()) {
             // canRead() said yes but read produced nothing — could be a
@@ -4080,8 +4208,8 @@ public class CameraDaemon {
      */
     private static String readProcCmdline(int pid) {
         java.io.File f = new java.io.File("/proc/" + pid + "/cmdline");
-        if (!f.exists()) return "";
-        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+        if (!RemovableStorageFs.exists(f)) return "";
+        try (java.io.FileInputStream fis = RemovableStorageFs.openInput(f)) {
             byte[] buf = new byte[4096];
             int total = 0;
             int n;
@@ -4146,7 +4274,7 @@ public class CameraDaemon {
 
     /** Sweep /proc for a daemon process other than ourselves. */
     private static DaemonScan scanForRivalDaemon(StringBuilder describeInto) {
-        String[] entries = new java.io.File("/proc").list();
+        String[] entries = RemovableStorageFs.list(new java.io.File("/proc"));
         if (entries == null) return DaemonScan.UNKNOWN;
         int myPid = android.os.Process.myPid();
         for (String entry : entries) {
@@ -4181,22 +4309,10 @@ public class CameraDaemon {
                 lockFile = null;
             }
             // Delete lock file
-            new File(LOCK_FILE).delete();
+            RemovableStorageFs.delete(new File(LOCK_FILE));
             log("Released singleton lock");
         } catch (Exception e) {
             log("Error releasing singleton lock: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Check if a port is already in use (fallback check).
-     */
-    private static boolean isPortInUse(int port) {
-        try (java.net.ServerSocket socket = new java.net.ServerSocket(port)) {
-            socket.setReuseAddress(true);
-            return false;
-        } catch (java.io.IOException e) {
-            return true;
         }
     }
 
@@ -4217,8 +4333,7 @@ public class CameraDaemon {
     }
 
     private static boolean publishTripAnalyticsManager(
-            com.overdrive.app.trips.TripAnalyticsManager manager,
-            SohEstimator sohEstimatorSnapshot) {
+            com.overdrive.app.trips.TripAnalyticsManager manager) {
         synchronized (TRIP_ANALYTICS_LIFECYCLE_LOCK) {
             if (manager == null
                     || TRIP_ANALYTICS_SHUTDOWN_REQUESTED.get()
@@ -4232,9 +4347,6 @@ public class CameraDaemon {
                 // initialized manager before releasing the admission lock.
                 // Shutdown marks its intent under this same lock, so it cannot
                 // close the manager mid-publication.
-                runTripConsumptionBucketMigration(
-                        manager, sohEstimatorSnapshot);
-
                 // initSurveillance() currently runs before this thread starts.
                 // Re-read the volatile defensively so a future ordering change
                 // still binds the final collector before shutdown intervenes.
@@ -4263,41 +4375,40 @@ public class CameraDaemon {
         }
     }
 
-    private static void runTripConsumptionBucketMigration(
-            com.overdrive.app.trips.TripAnalyticsManager manager,
-            SohEstimator sohEstimatorSnapshot) {
-        // ONE-TIME migration: clear poisoned consumption buckets if this is a
-        // PHEV and the migration has not already completed.
-        try {
-            java.io.File marker = new java.io.File(
-                    com.overdrive.app.util.ScratchRoot.path("overdrive_bucket_migration_done"));
-            if (sohEstimatorSnapshot == null
-                    || sohEstimatorSnapshot.getNominalCapacityKwh() <= 0
-                    || sohEstimatorSnapshot.getNominalCapacityKwh() >= 30.0
-                    || manager.getDatabase() == null
-                    || marker.exists()) {
-                return;
-            }
-            manager.getDatabase().clearConsumptionBuckets();
-            com.overdrive.app.trips.RangeEstimator estimator =
-                    manager.getRangeEstimator();
-            if (estimator == null) {
-                log("WARNING: PHEV bucket migration could not request "
-                        + "backfill; marker not written");
-                return;
-            }
-            log("One-time PHEV bucket migration: cleared poisoned "
-                    + "consumption data; buckets refill as trips complete");
+    /** Background, low priority: recovers journaled clips in every recording folder. */
+    private static void startInterruptedClipRecovery() {
+        // Set before the startup sweeps run so they keep every journaled orphan for the passes.
+        com.overdrive.app.surveillance.SegmentRecovery.beginStartupPasses();
+        Thread t = new Thread(() -> {
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
             try {
-                new java.io.FileWriter(marker).close();
-            } catch (Exception markerFailure) {
-                log("WARNING: Could not write bucket migration marker: "
-                        + markerFailure.getMessage());
+                // Re-read the folders each pass: an SD/USB card can mount after startup.
+                long[] delaysMs = {0L, 15_000L, 60_000L, 180_000L};
+                for (long delayMs : delaysMs) {
+                    if (delayMs > 0) Thread.sleep(delayMs);
+                    com.overdrive.app.storage.StorageManager sm =
+                            com.overdrive.app.storage.StorageManager.getInstance();
+                    java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+                    java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
+                    dirs.addAll(sm.getAllSurveillanceDirs());
+                    dirs.addAll(sm.getAllProximityDirs());
+                    dirs.addAll(sm.getAllRecordingsDirs());
+                    int recovered = 0;
+                    for (java.io.File dir : dirs) {
+                        if (dir != null && seen.add(dir.getAbsolutePath())) {
+                            recovered += com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dir);
+                        }
+                    }
+                    if (recovered > 0) log("Interrupted-clip recovery: " + recovered + " clip(s) rebuilt");
+                }
+            } catch (Throwable t2) {
+                log("Interrupted-clip recovery error: " + t2.getMessage());
+            } finally {
+                com.overdrive.app.surveillance.SegmentRecovery.endStartupPasses();
             }
-        } catch (Throwable migrationFailure) {
-            log("WARNING: PHEV bucket migration failed: "
-                    + migrationFailure.getMessage());
-        }
+        }, "ClipRecovery");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static void markTripAnalyticsShutdownRequested() {
@@ -4771,7 +4882,7 @@ public class CameraDaemon {
             String persistedCodec = HttpServer.getRecordingCodec();
             if (persistedCodec != null) {
                 com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec videoCodec;
-                switch (persistedCodec.toUpperCase()) {
+                switch (persistedCodec.toUpperCase(Locale.ROOT)) {
                     case "H265":
                     case "HEVC":
                         videoCodec = com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec.H265;
@@ -4802,26 +4913,27 @@ public class CameraDaemon {
                 log("Pre-init: Set quality to " + tier + " (" + effectiveBitrate / 1_000_000 + " Mbps for " +
                     freshPipeline.getConfig().getVideoCodec() + ")");
             } else {
-                // Fall back to legacy bitrate preset for installs that haven't
-                // migrated to the tier-based config yet.
+                // Resolve the legacy LOW/MEDIUM/HIGH override through the
+                // canonical tier without the retired BitratePreset wrapper.
                 String persistedBitrate = HttpServer.getRecordingBitrate();
                 if (persistedBitrate != null) {
-                    com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset preset;
-                    switch (persistedBitrate.toUpperCase()) {
+                    com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality tier;
+                    switch (persistedBitrate.toUpperCase(Locale.ROOT)) {
                         case "LOW":
-                            preset = com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset.LOW;
+                            tier = com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality.ECONOMY;
                             break;
                         case "HIGH":
-                            preset = com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset.HIGH;
+                            tier = com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality.HIGH;
                             break;
                         case "MEDIUM":
                         default:
-                            preset = com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset.MEDIUM;
+                            tier = com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality.STANDARD;
                             break;
                     }
-                    freshPipeline.getConfig().setBitratePreset(preset);
+                    int legacyBitrate = tier.getBitrateForCodec(freshPipeline.getConfig().getVideoCodec());
+                    freshPipeline.getConfig().setCustomBitrate(legacyBitrate);
                     int effectiveBitrate = freshPipeline.getConfig().getEffectiveBitrate();
-                    log("Pre-init: Set bitrate to " + persistedBitrate + " (" + effectiveBitrate / 1_000_000 + " Mbps for " +
+                    log("Pre-init: Set legacy bitrate to " + tier + " (" + effectiveBitrate / 1_000_000 + " Mbps for " +
                         freshPipeline.getConfig().getVideoCodec() + ")");
                 }
             }
@@ -4834,6 +4946,9 @@ public class CameraDaemon {
                 + ", size=" + resolvedCamera.getPanoWidth() + "x" + resolvedCamera.getPanoHeight()
                 + " -> " + resolvedCamera.getProfile().getEncoderWidth()
                 + "x" + resolvedCamera.getProfile().getEncoderHeight() + " (mosaic)");
+
+            // Rebuild clips a crash left unfinished (journaled .mp4.tmp) before any sweep reaps them.
+            startInterruptedClipRecovery();
 
             // Clean up orphaned .tmp files from previous crashed recordings
             try {
@@ -5063,7 +5178,7 @@ public class CameraDaemon {
                                     onObservedAccStateChanged(
                                         false,
                                         replayProbeGeneration,
-                                        "retry-replay");
+                                        "retry-replay", replayProbe.sourceElapsedMs);
                                     // Release the power latch the queued edge already set, same as the
                                     // main() drain — otherwise a retracted "off" keeps suppressing the
                                     // true state until the next ACC dispatch.
@@ -5084,7 +5199,7 @@ public class CameraDaemon {
                                     onObservedAccStateChanged(
                                         true,
                                         replayProbeGeneration,
-                                        "retry-replay");
+                                        "retry-replay", replayProbe.sourceElapsedMs);
                                     // Symmetric to the ACC OFF replay above — release the retracted edge.
                                     com.overdrive.app.automation.condition.BydEvent
                                         .resetPowerEdge(true);
@@ -5337,6 +5452,7 @@ public class CameraDaemon {
                         lease, source + " AVC keep-alive")) {
                     return false;
                 }
+                try { com.overdrive.app.server.timeline.TimelineJournal.surveillanceOn(); } catch (Throwable ignored) { }
                 log("Surveillance mode activated successfully (AVC keep-alive on)");
                 return true;
             } catch (Throwable e) {
@@ -5364,6 +5480,11 @@ public class CameraDaemon {
             return latestAccIsOff.booleanValue()
                 ? accTransitionGeneration : -1L;
         }
+    }
+
+    /** Lock-free read of the admitted ACC state: TRUE off, FALSE on, null not yet known. */
+    public static Boolean admittedAccOffHint() {
+        return latestAccIsOff;
     }
 
     /** False while ACC is ON or not yet known; {@link #enableSurveillance()} arms nothing then. */
@@ -5500,6 +5621,7 @@ public class CameraDaemon {
             }
         } catch (Throwable ignored) {}
         log("Disabling surveillance mode (caller=" + caller + ")");
+        try { com.overdrive.app.server.timeline.TimelineJournal.surveillanceOff(caller); } catch (Throwable ignored) { }
         surveillanceEnabled = false;
 
         if (gpuPipeline != null) {
@@ -5843,6 +5965,7 @@ public class CameraDaemon {
                     // teardown so its "returned" stills race ahead of the
                     // camera stop; non-blocking hand-off, null check when off.
                     com.overdrive.app.parking.ParkingHooks.onUnlockWhileParked();
+                    try { com.overdrive.app.server.timeline.TimelineJournal.reasonHint("owner_returned"); } catch (Throwable ignored) { }
                     disableSurveillance();
                     doorLockListenerArmed = false;
                     if (stopStaleAccTransition(
@@ -5939,6 +6062,7 @@ public class CameraDaemon {
             worker = new Thread(() -> {
                 try {
                     log("ACC-ON disarm watchdog started");
+                    boolean deterrentOnPending = false;
                     while (true) {
                         try {
                             Thread.sleep(
@@ -5972,12 +6096,13 @@ public class CameraDaemon {
                                 com.overdrive.app.power
                                     .IgnitionBroadcastHint
                                     .isFresh(offEnteredAtElapsedMs);
+                            java.util.concurrent.atomic.AtomicLong since = new java.util.concurrent.atomic.AtomicLong();
                             Boolean isOn =
                                 com.overdrive.app.monitor.AccMonitor
                                     .probeDiLink5AccOnForTransition(
                                         sharedAppContext,
                                         false,
-                                        ignitionHint);
+                                        ignitionHint, since);
                             if (!isAccObservationCurrent(
                                     observationGeneration)) {
                                 return;
@@ -5996,7 +6121,7 @@ public class CameraDaemon {
                                 onObservedAccStateChanged(
                                     false,
                                     observationGeneration,
-                                    "di5-disarm-watchdog");
+                                    "di5-disarm-watchdog", since.get());
                                 return;
                             }
                             // A weak IVI-awake row without the independent
@@ -6012,6 +6137,13 @@ public class CameraDaemon {
                             return;
                         }
                         if (!probe.accIsOff && probe.trustworthy) {
+                            // Our own deterrent frame can bounce the reading: require the next probe too.
+                            if (!deterrentOnPending
+                                    && com.overdrive.app.byd.cloud.BydCloudDeterrent.isActuationWindowLive()) {
+                                deterrentOnPending = true;
+                                log("ACC-ON disarm watchdog: ON during deterrent actuation — confirming on the next probe");
+                                continue;
+                            }
                             log("ACC-ON disarm watchdog: clean hardware ON observation");
                             onObservedAccStateChanged(
                                 false,
@@ -6019,6 +6151,7 @@ public class CameraDaemon {
                                 "disarm-watchdog");
                             return;
                         }
+                        if (probe.accIsOff) deterrentOnPending = false;
                         if (!probe.accIsOff && !probe.trustworthy
                                 && surveillanceEnabled) {
                             log("ACC-ON disarm watchdog: ignoring untrustworthy ON default");
@@ -7119,7 +7252,8 @@ public class CameraDaemon {
      */
     private static long accReconciliationRevision;
     /** Latest ACC edge admitted at method ingress, including one still running its side effects. */
-    private static Boolean latestAccIsOff;
+    // volatile: written under parkTerminateLock; onGearChanged reads it lock-free.
+    private static volatile Boolean latestAccIsOff;
     /**
      * Elapsed-realtime stamp of the latest admitted ACC edge. Duplicate IPCs
      * and pending replays do not refresh it, so an ignition hint from before
@@ -7155,8 +7289,6 @@ public class CameraDaemon {
     // Failed attempts release their claim so reconciliation can retry.
     private static final int ACC_EFFECT_LEDGER_SIZE = 64;
     private static final AccEffectLedger persistedAccEventGenerations =
-        new AccEffectLedger();
-    private static final AccEffectLedger notifiedTripAccGenerations =
         new AccEffectLedger();
     // Once-per-generation guard for the RecordingModeManager ACC-OFF dispatch
     // (audit: arm/disarm notification storm). RMM's OFF handler activates mode
@@ -7285,15 +7417,6 @@ public class CameraDaemon {
             }
             return latestAccTransitionAdmittedAtElapsedMs;
         }
-    }
-
-    private static boolean isAccOnRequestedOrCached() {
-        synchronized (parkTerminateLock) {
-            if (latestAccIsOff != null) {
-                return !latestAccIsOff.booleanValue();
-            }
-        }
-        return com.overdrive.app.monitor.AccMonitor.isAccOn();
     }
 
     private static long captureAccObservationGeneration() {
@@ -7929,7 +8052,7 @@ public class CameraDaemon {
                 } else {
                     trustedAccHardwareRecoveryRequested = false;
                     onObservedAccStateChanged(
-                        probe.accIsOff, generation, "autonomous-recovery");
+                        probe.accIsOff, generation, "autonomous-recovery", probe.sourceElapsedMs);
                 }
             } else if (accIsOff != null) {
                 onAccStateChanged(accIsOff.booleanValue(), generation);
@@ -7990,7 +8113,7 @@ public class CameraDaemon {
         onObservedAccStateChanged(
             probe.accIsOff,
             observationGeneration,
-            "pending-reconcile");
+            "pending-reconcile", probe.sourceElapsedMs);
         com.overdrive.app.automation.condition.BydEvent
             .resetPowerEdge(!pendingIsOff);
         return true;
@@ -8101,6 +8224,34 @@ public class CameraDaemon {
         } catch (Throwable failure) {
             log("Trip Analytics ACC " + (accIsOff ? "OFF" : "ON")
                     + " error: " + failure.getMessage());
+        }
+    }
+
+    /**
+     * ACC and gear edges admitted before publication hit a null manager; re-deliver the current
+     * state. Unknown ACC replays nothing: its first edge still comes.
+     */
+    private static void replayAccStateToTripAnalytics(
+            com.overdrive.app.trips.TripAnalyticsManager manager) {
+        if (TRIP_ANALYTICS_SHUTDOWN_REQUESTED.get() || shutdownStarted.get() || !running.get()) {
+            return;
+        }
+        Boolean accIsOff;
+        synchronized (parkTerminateLock) {
+            accIsOff = latestAccIsOff;
+        }
+        if (accIsOff == null) return;
+        try {
+            if (!accIsOff) {
+                // Probes the live gear: starts an IDLE trip, resumes a PARK_PENDING one.
+                manager.onAccOn();
+            }
+            // Re-read: ends a trip started above if ACC went OFF meanwhile, never one a newer ACC ON started.
+            if (isAccOffAdmitted()) {
+                manager.onAccOff();
+            }
+        } catch (Throwable failure) {
+            log("Trip Analytics ACC replay error: " + failure.getMessage());
         }
     }
 
@@ -8229,6 +8380,25 @@ public class CameraDaemon {
      *        claimed from a pending queue replay
      */
     private static void onAccStateChanged(boolean accIsOff, long requiredGeneration) {
+        onAccStateChanged(accIsOff, requiredGeneration, 0L);
+    }
+
+    public static void onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs) {
+        onSentryAccStateChanged(accIsOff, edgeElapsedMs, false);
+    }
+
+    public static boolean onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs, boolean heldStateReplay) {
+        com.overdrive.app.power.IgnitionBroadcastOverride.setAccSentrySaysOff(accIsOff);
+        return onAccStateChanged(accIsOff, 0L, edgeElapsedMs, heldStateReplay);
+    }
+
+    private static void onAccStateChanged(boolean accIsOff, long requiredGeneration, long edgeElapsedMs) {
+        onAccStateChanged(accIsOff, requiredGeneration, edgeElapsedMs, false);
+    }
+
+    private static boolean onAccStateChanged(
+            boolean accIsOff, long requiredGeneration, long edgeElapsedMs, boolean heldStateReplay) {
+        if (!accIsOff) com.overdrive.app.surveillance.CameraLoadProbe.recordingStarting("acc_on");
         final long transitionGeneration;
         synchronized (parkTerminateLock) {
             if (requiredGeneration != 0L
@@ -8237,7 +8407,16 @@ public class CameraDaemon {
                         || latestAccIsOff.booleanValue() != accIsOff)) {
                 log("Skipping stale pending ACC " + (accIsOff ? "OFF" : "ON")
                     + " replay gen=" + requiredGeneration);
-                return;
+                return false;
+            }
+            if (requiredGeneration == 0L && heldStateReplay && accIsOff && edgeElapsedMs > 0L
+                    && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                long newerOn = AccMonitor.newerDiLink5IgnitionOnAfter(edgeElapsedMs);
+                if (newerOn > 0L) {
+                    log("Ignoring stale held ACC OFF replay (edgeElapsedMs=" + edgeElapsedMs
+                        + " < admitted ON " + newerOn + ")");
+                    return false;
+                }
             }
             trustedAccHardwareRecoveryRequested = false;
 
@@ -8250,6 +8429,11 @@ public class CameraDaemon {
                 accTransitionGeneration++;
                 latestAccTransitionAdmittedAtElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
+                if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                    long since = edgeElapsedMs > 0L && edgeElapsedMs <= latestAccTransitionAdmittedAtElapsedMs
+                            ? edgeElapsedMs : latestAccTransitionAdmittedAtElapsedMs;
+                    AccMonitor.noteDiLink5IgnitionAdmission(!accIsOff, since);
+                }
                 // The old latch describes the previous completed phase. Clear
                 // it until this generation finishes so a heartbeat can retry if
                 // this invocation is interrupted before publishing completion.
@@ -8264,6 +8448,7 @@ public class CameraDaemon {
             transitionGeneration = accTransitionGeneration;
         }
         runAdmittedAccTransition(accIsOff, transitionGeneration);
+        return true;
     }
 
     /**
@@ -8273,6 +8458,11 @@ public class CameraDaemon {
      */
     private static void onObservedAccStateChanged(
             boolean accIsOff, long observationGeneration, String source) {
+        onObservedAccStateChanged(accIsOff, observationGeneration, source, 0L);
+    }
+
+    private static void onObservedAccStateChanged(
+            boolean accIsOff, long observationGeneration, String source, long sourceElapsedMs) {
         final long transitionGeneration;
         synchronized (parkTerminateLock) {
             if (observationGeneration != accTransitionGeneration) {
@@ -8290,6 +8480,10 @@ public class CameraDaemon {
                 accTransitionGeneration++;
                 latestAccTransitionAdmittedAtElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
+                if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                    AccMonitor.noteDiLink5IgnitionAdmission(!accIsOff,
+                            sourceElapsedMs > 0L ? sourceElapsedMs : latestAccTransitionAdmittedAtElapsedMs);
+                }
                 lastDispatchedAccIsOff = null;
                 if (accIsOff) {
                     pendingAccOn = false;
@@ -8304,6 +8498,9 @@ public class CameraDaemon {
 
     private static void runAdmittedAccTransition(
             boolean accIsOff, long transitionGeneration) {
+        // Recording engine follows ACC (CPU while on, GPU in sentry); non-blocking.
+        com.overdrive.app.surveillance.GpuSurveillancePipeline enginePipeline = gpuPipeline;
+        if (enginePipeline != null) enginePipeline.onAccEdgeForRecordingEngine();
         AccTransitionLease lease = claimAccTransitionLease(
             transitionGeneration, accIsOff);
         if (lease == null) {
@@ -8320,7 +8517,6 @@ public class CameraDaemon {
             requestAccTransitionReconciliation(false);
             return;
         }
-
         AccApplyContext context = new AccApplyContext(
             transitionGeneration, accIsOff, lease.token, lease.revision);
         ACC_APPLY_CONTEXT.set(context);
@@ -8348,9 +8544,25 @@ public class CameraDaemon {
             // protected by a monitor held across external IPC; a newer generation
             // can run immediately, and the post-call currency check re-drives it.
             com.overdrive.app.monitor.AccMonitor.setAccState(!accIsOff);
+            com.overdrive.app.server.SurveillanceIpcServer
+                    .notifyDiLink5ProducerAccState(!accIsOff);
+            if (!accIsOff) {
+                try {
+                    com.overdrive.app.launcher.ClusterAppDensity.recoverWhenAccOn();
+                    com.overdrive.app.launcher.ClusterLayouts.recoverWhenAccOn();
+                } catch (Throwable densityRecoveryFailure) {
+                    log("Cluster density recovery deferred: " + densityRecoveryFailure.getMessage());
+                }
+            }
             if (stopStaleAccTransition(
                     transitionGeneration, accIsOff, "ACC cache publication")) {
                 return;
+            }
+            try {
+                com.overdrive.app.navmap.cluster.ClusterGuidanceDaemon.onAccStateChanged(
+                        accIsOff, transitionGeneration);
+            } catch (Throwable failure) {
+                log("Cluster guidance ACC cleanup unavailable: " + failure.getClass().getSimpleName());
             }
             reconcileDi5CloudKeepAliveForAccState(
                     transitionGeneration, accIsOff, "ACC transition");
@@ -8573,6 +8785,13 @@ public class CameraDaemon {
 
         log("ACC state changed: " + (accIsOff ? "OFF (entering sentry)" : "ON (exiting sentry)"));
         com.overdrive.app.telenav.DeferredNavManager.onAccStateChanged(accIsOff);
+        try {
+            com.overdrive.app.briefing.daemon.TripBriefingService.get().onAccChanged(!accIsOff);
+        } catch (Throwable t) {
+            log("Trip Briefing ACC edge failed: " + t.getMessage());
+        }
+        // A scheduled AI insight the car slept through (or the provider kept refusing) is made at the next start.
+        if (!accIsOff) com.overdrive.app.genai.GenAiInsights.catchUpAsync();
 
         if (accIsOff) {
             // DiLink 5 must retain an independent local ACC-ON recovery path
@@ -8710,8 +8929,9 @@ public class CameraDaemon {
                     markCurrentAccApplyRetry();
                 }
 
+                // Includes DiLink 5 without parked keep-alive (#1588): sleep while parked.
                 boolean onOnly = com.overdrive.app.config.UnifiedConfigManager
-                        .isVehicleOnOnlyMode();
+                        .isParkedSentryHoldSuppressed();
                 // The trip was already finalized synchronously above, so the
                 // pollers it needed can be released immediately.
                 stopTripRequiredPollersForAccOff(transitionGeneration);
@@ -8869,8 +9089,7 @@ public class CameraDaemon {
                             transitionGeneration, true, "sentry pipeline initialization")) {
                         return;
                     }
-                    gpuPipeline.setRecordingMode(
-                        com.overdrive.app.surveillance.GpuPipelineConfig.RecordingMode.SENTRY);
+                    gpuPipeline.enableSentryMode();
                     // AVC keep-alive for sentry — same 60s poke we use during ACC-ON
                     // and streaming/recording-mode. See enableSurveillance() for why.
                     startAvcKeepAliveIfNeeded();
@@ -9329,6 +9548,15 @@ public class CameraDaemon {
         try {
             com.overdrive.app.monitor.ParkedPosition.get().onGear(gear);
         } catch (Throwable ignored) {}
+        try {
+            com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
+        } catch (Throwable ignored) {}
+        // BYD100F drive mode window (#1002): float OverDrive's screen if the car is about to cover it.
+        if (!redundant) {
+            try {
+                com.overdrive.app.launcher.DriveModeWindow.onGear(gear);
+            } catch (Throwable ignored) {}
+        }
 
         // DiLink 5 deliberately does NOT arbitrate the cameras on gear changes.
         // The Qualcomm AIS server multiplexes the QCarCam inputs to every
@@ -9343,7 +9571,13 @@ public class CameraDaemon {
         // here; the detector re-probes the live gear on publication.
         com.overdrive.app.trips.TripAnalyticsManager tripManager =
                 tripAnalyticsManager;
-        if (tripManager != null) {
+        // While ACC is known OFF a driving gear must not open a trip; the ACC-ON probe starts it.
+        boolean tripGearGated = Boolean.TRUE.equals(latestAccIsOff)
+                && gear != com.overdrive.app.monitor.GearMonitor.GEAR_P;
+        if (tripManager != null && tripGearGated && !redundant) {
+            log("Trip Analytics: gear " + gearName + " ignored while ACC is OFF");
+        }
+        if (tripManager != null && !tripGearGated) {
             try {
                 tripManager.onGearChanged(gear);
             } catch (Throwable failure) {
@@ -9384,6 +9618,35 @@ public class CameraDaemon {
      */
     public static boolean isSurveillanceEnabled() {
         return surveillanceEnabled;
+    }
+
+    /** Fail closed unless ACC OFF is confirmed for 30 minutes and cameras are idle.
+     * Cold-boot OFF defaults and stale DiLink 5 parking states are not sufficient. */
+    public static boolean isSafeForAutomaticUpdate() {
+        if (!running.get() || isProcessRestartPending()
+                || !isAccOffAdmitted() || isParkShutdownCommitted() || surveillanceEnabled
+                || com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled()
+                || doorLockListenerArmed || pendingAccOn || pendingAccOff) {
+            return false;
+        }
+        final long generation = captureAccObservationGeneration();
+        final long offSince = captureCurrentAccOffEnteredAtElapsedMs(generation);
+        final long now = android.os.SystemClock.elapsedRealtime();
+        if (offSince <= 0L || now - offSince < 30L * 60L * 1000L) return false;
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            // Never trust a cached ACC OFF while the driver sits in P.
+            Boolean live = com.overdrive.app.monitor.AccMonitor
+                    .probeDiLink5AccOnForTransition(sharedAppContext, false, false);
+            if (!Boolean.FALSE.equals(live) || !isAccObservationCurrent(generation)) return false;
+        }
+        com.overdrive.app.surveillance.GpuSurveillancePipeline pano = gpuPipeline;
+        // Do not infer idle from a missing recorder during daemon startup.
+        if (pano == null || pano.isRecording()
+                || pano.getPendingRecordingPrefix() != null) {
+            return false;
+        }
+        com.overdrive.app.camera.OemDashcamPipeline oem = oemDashcamPipeline;
+        return oem == null || !oem.isRecording();
     }
 
     /** True if surveillance was requested but suppressed because car is in a safe zone. */
@@ -9517,6 +9780,7 @@ public class CameraDaemon {
                             }
                             log("SCHEDULE: Time window ended (" + schedule.getSummary() +
                                 ") — stopping surveillance");
+                            try { com.overdrive.app.server.timeline.TimelineJournal.reasonHint("schedule_end"); } catch (Throwable ignored) { }
                             disableSurveillance();
                             if (stopStaleAccTransition(
                                     transitionGeneration,
@@ -9636,7 +9900,7 @@ public class CameraDaemon {
 
         gpuPipeline.getConfig().setRecordingQuality(tier);
         int effectiveBitrate = gpuPipeline.getConfig().getEffectiveBitrate();
-        gpuPipeline.applyBitrateChange(effectiveBitrate);
+        gpuPipeline.applyTierBitrate();
         log("Recording quality set to: " + tier
             + " (" + effectiveBitrate / 1_000_000 + " Mbps for "
             + gpuPipeline.getConfig().getVideoCodec() + ")");
@@ -9664,7 +9928,7 @@ public class CameraDaemon {
     public static void setRecordingBitrate(String bitrate) {
         if (bitrate == null) return;
         String tier;
-        switch (bitrate.toUpperCase()) {
+        switch (bitrate.toUpperCase(Locale.ROOT)) {
             case "LOW":    tier = "ECONOMY"; break;
             case "MEDIUM": tier = "STANDARD"; break;
             case "HIGH":   tier = "HIGH"; break;
@@ -9686,7 +9950,7 @@ public class CameraDaemon {
 
         try {
             com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec videoCodec;
-            switch (codec.toUpperCase()) {
+            switch (codec.toUpperCase(Locale.ROOT)) {
                 case "H265":
                 case "HEVC":
                     videoCodec = com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec.H265;
@@ -9714,21 +9978,10 @@ public class CameraDaemon {
 
     /**
      * Get current recording quality tier (ECONOMY..MAX).
-     * Canonical accessor — prefer this over the deprecated bitrate alias.
      */
     public static String getRecordingQuality() {
         if (gpuPipeline == null || gpuPipeline.getConfig() == null) return "STANDARD";
         return gpuPipeline.getConfig().getRecordingQuality().name();
-    }
-
-    /**
-     * Get current recording bitrate setting.
-     * @deprecated Use {@link #getRecordingQuality()} for the canonical tier.
-     */
-    @Deprecated
-    public static String getRecordingBitrate() {
-        if (gpuPipeline == null) return "MEDIUM";
-        return gpuPipeline.getConfig().getBitratePreset().name();
     }
 
     /**
@@ -9844,7 +10097,7 @@ public class CameraDaemon {
 
         try {
             com.overdrive.app.recording.RecordingModeManager.Mode modeEnum =
-                com.overdrive.app.recording.RecordingModeManager.Mode.valueOf(mode.toUpperCase());
+                com.overdrive.app.recording.RecordingModeManager.Mode.valueOf(mode.toUpperCase(java.util.Locale.ROOT));
             recordingModeManager.setMode(modeEnum);
             log("Recording mode set to: " + mode);
         } catch (IllegalArgumentException e) {
@@ -9945,14 +10198,6 @@ public class CameraDaemon {
         return status;
     }
 
-    /**
-     * Count event recordings from today.
-     * Looks for files matching pattern: event_YYYYMMDD_*.mp4 in sentry_events directory
-     */
-    private static int countTodaysEvents() {
-        return getTodaysEvents().size();
-    }
-
     /** Map battery capacity to ABRP car model name */
     private static String capacityToModelName(double capacityKwh) {
         if (capacityKwh >= 105) return "byd:seal:23:108";     // Tang EV
@@ -9983,24 +10228,24 @@ public class CameraDaemon {
             java.io.File sentryDir = storageManager.getSurveillanceDir();
             java.io.File[] files = null;
 
-            if (sentryDir.exists() && sentryDir.isDirectory()) {
-                files = sentryDir.listFiles((dir, name) ->
+            if (RemovableStorageFs.exists(sentryDir) && RemovableStorageFs.isDirectory(sentryDir)) {
+                files = RemovableStorageFs.listFiles(sentryDir, (dir, name) ->
                     name.startsWith(todayPrefix) && name.endsWith(".mp4"));
             }
 
             // Fallback to legacy locations for backward compatibility
             if (files == null || files.length == 0) {
                 sentryDir = new java.io.File(outputDir, "sentry_events");
-                if (sentryDir.exists() && sentryDir.isDirectory()) {
-                    files = sentryDir.listFiles((dir, name) ->
+                if (RemovableStorageFs.exists(sentryDir) && RemovableStorageFs.isDirectory(sentryDir)) {
+                    files = RemovableStorageFs.listFiles(sentryDir, (dir, name) ->
                         name.startsWith(todayPrefix) && name.endsWith(".mp4"));
                 }
             }
 
             if (files == null || files.length == 0) {
                 sentryDir = new java.io.File("/storage/emulated/0/Android/data/com.overdrive.app/files/sentry_events");
-                if (sentryDir.exists() && sentryDir.isDirectory()) {
-                    files = sentryDir.listFiles((dir, name) ->
+                if (RemovableStorageFs.exists(sentryDir) && RemovableStorageFs.isDirectory(sentryDir)) {
+                    files = RemovableStorageFs.listFiles(sentryDir, (dir, name) ->
                         name.startsWith(todayPrefix) && name.endsWith(".mp4"));
                 }
             }
@@ -10012,7 +10257,7 @@ public class CameraDaemon {
                 for (java.io.File file : files) {
                     java.util.Map<String, Object> event = new java.util.HashMap<>();
                     event.put("filename", file.getName());
-                    event.put("size", file.length() / 1024); // KB
+                    event.put("size", RemovableStorageFs.length(file) / 1024); // KB
 
                     // Extract time from filename: event_YYYYMMDD_HHMMSS.mp4
                     String name = file.getName();
@@ -10084,7 +10329,7 @@ public class CameraDaemon {
      */
     private static void saveStreamMode(String mode) {
         try {
-            java.io.FileWriter writer = new java.io.FileWriter(PATH_STREAM_MODE_FILE());
+            java.io.Writer writer = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(new java.io.File(PATH_STREAM_MODE_FILE())), java.nio.charset.StandardCharsets.UTF_8);
             writer.write(mode);
             writer.close();
         } catch (Exception e) {
@@ -10098,7 +10343,7 @@ public class CameraDaemon {
     private static void loadStreamMode() {
         try {
             File file = new File(PATH_STREAM_MODE_FILE());
-            if (file.exists()) {
+            if (RemovableStorageFs.exists(file)) {
                 java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file));
                 String mode = reader.readLine();
                 reader.close();
@@ -10130,21 +10375,6 @@ public class CameraDaemon {
         return STREAM_MODE_PUBLIC.equals(streamMode);
     }
 
-    /**
-     * Get list of recording cameras (helper for status).
-     */
-    private static java.util.List<Integer> getRecordingCameras() {
-        java.util.List<Integer> recording = new java.util.ArrayList<>();
-        // GPU pipeline records all 4 cameras in mosaic
-        if (gpuPipeline != null && gpuPipeline.isRunning()) {
-            recording.add(1);
-            recording.add(2);
-            recording.add(3);
-            recording.add(4);
-        }
-        return recording;
-    }
-
     // ==================== INITIALIZATION ====================
 
     private static void generateDeviceId() {
@@ -10152,7 +10382,7 @@ public class CameraDaemon {
         // This ensures daemon uses the same ID as the app
         try {
             File idFile = new File(PATH_DEVICE_ID_FILE());
-            if (idFile.exists()) {
+            if (RemovableStorageFs.exists(idFile)) {
                 // Self-heal for older installs: the legacy saveDeviceId()
                 // didn't chmod the file, leaving it at the shell-UID-only
                 // mode 0600 default. The app UID couldn't read it, so
@@ -10162,15 +10392,15 @@ public class CameraDaemon {
                 // install. Apply on every daemon start so a re-deploy
                 // repairs older devices automatically.
                 try {
-                    idFile.setReadable(true, false);
-                    idFile.setWritable(true, false);
+                    RemovableStorageFs.setReadable(idFile, true, false);
+                    RemovableStorageFs.setWritable(idFile, true, false);
                 } catch (Exception ignored) {}
                 java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(idFile));
                 String fileId = reader.readLine();
                 reader.close();
                 if (fileId != null && !fileId.isEmpty() && fileId.startsWith("byd-")) {
                     deviceId = fileId;
-                    log("Device ID loaded from file: " + redactDid(deviceId));
+                    log("Device ID loaded from file: " + didForLog(deviceId));
                     return;
                 }
             }
@@ -10194,13 +10424,18 @@ public class CameraDaemon {
         }
         deviceId = hex.toString();
         saveDeviceId(deviceId);
-        log("Device ID generated randomly: " + redactDid(deviceId));
+        log("Device ID generated randomly: " + didForLog(deviceId));
+    }
+
+    /** The ID seeds the credential cipher, so logs only show its last 4 characters. */
+    static String didForLog(String id) {
+        return id == null || id.length() <= 8 ? "****" : "…" + id.substring(id.length() - 4);
     }
 
     private static void saveDeviceId(String id) {
         try {
             File idFile = new File(PATH_DEVICE_ID_FILE());
-            java.io.FileWriter writer = new java.io.FileWriter(idFile);
+            java.io.Writer writer = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(idFile), java.nio.charset.StandardCharsets.UTF_8);
             writer.write(id);
             writer.close();
             // Files created in /data/local/tmp by the shell-UID daemon land
@@ -10211,8 +10446,8 @@ public class CameraDaemon {
             // Set world-readable so both UIDs read the same DID and derive
             // the same key. setWritable too so the app can update the DID
             // if a future migration ever needs to.
-            idFile.setReadable(true, false);
-            idFile.setWritable(true, false);
+            RemovableStorageFs.setReadable(idFile, true, false);
+            RemovableStorageFs.setWritable(idFile, true, false);
         } catch (Exception e) {
             log("WARN: Could not save device ID to file: " + e.getMessage());
         }
@@ -10300,7 +10535,7 @@ public class CameraDaemon {
         };
 
         for (String libPath : surveillancePaths) {
-            if (new File(libPath).exists()) {
+            if (RemovableStorageFs.exists(new File(libPath))) {
                 try {
                     System.load(libPath);
                     log("SUCCESS: Surveillance library loaded from: " + libPath);
@@ -10310,61 +10545,6 @@ public class CameraDaemon {
                 }
             }
         }
-    }
-
-    private static void scanCameras() {
-        log("--- CAMERA SCAN ---");
-        try {
-            Class<?> infoClass = Class.forName("android.hardware.BmmCameraInfo");
-            java.lang.reflect.Method mGetTags = infoClass.getDeclaredMethod("getValidCameraTag");
-            mGetTags.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            java.util.List<String> tags = (java.util.List<String>) mGetTags.invoke(null);
-
-            java.lang.reflect.Method mGetId = infoClass.getDeclaredMethod("getCameraId", String.class);
-            mGetId.setAccessible(true);
-
-            if (tags != null) {
-                for (String tag : tags) {
-                    int id = (int) mGetId.invoke(null, tag);
-                    log("FOUND: [" + tag.toUpperCase() + "] -> ID: " + id);
-                }
-            }
-        } catch (Exception e) {
-            log("WARN: BmmCamera scan failed: " + e.getMessage());
-        }
-
-        // Probe AVMCamera IDs 0-5 to find which cameras exist on this device
-        try {
-            Class<?> avmClass = Class.forName("android.hardware.AVMCamera");
-            java.lang.reflect.Constructor<?> ctor = avmClass.getDeclaredConstructor(int.class);
-            ctor.setAccessible(true);
-            java.lang.reflect.Method mOpen = avmClass.getDeclaredMethod("open");
-            mOpen.setAccessible(true);
-            java.lang.reflect.Method mClose = avmClass.getDeclaredMethod("close");
-            mClose.setAccessible(true);
-
-            for (int id = 0; id <= 5; id++) {
-                try {
-                    Object cam = ctor.newInstance(id);
-                    boolean opened = (boolean) mOpen.invoke(cam);
-                    if (opened) {
-                        log("AVMCamera ID " + id + ": AVAILABLE");
-                        mClose.invoke(cam);
-                    } else {
-                        log("AVMCamera ID " + id + ": open() returned false");
-                    }
-                } catch (Exception e) {
-                    // Camera ID doesn't exist or can't be opened
-                }
-            }
-        } catch (ClassNotFoundException e) {
-            log("WARN: AVMCamera not available on this device");
-        } catch (Exception e) {
-            log("WARN: AVMCamera probe failed: " + e.getMessage());
-        }
-
-        log("--- END SCAN ---");
     }
 
     /**
@@ -10506,7 +10686,7 @@ public class CameraDaemon {
         }
 
         java.io.File pushDir = new java.io.File(com.overdrive.app.util.ScratchRoot.path(".push"));
-        if (!pushDir.exists()) pushDir.mkdirs();
+        if (!RemovableStorageFs.exists(pushDir)) RemovableStorageFs.mkdirs(pushDir);
 
         com.overdrive.app.notifications.push.VapidKeyStore keyStore =
                 new com.overdrive.app.notifications.push.VapidKeyStore(
@@ -10623,35 +10803,6 @@ public class CameraDaemon {
             log("Failed to initialize GPS Monitor with context: " + e.getMessage());
             log("Falling back to daemon mode (shell commands)");
             com.overdrive.app.monitor.GpsMonitor.getInstance().init(null);
-        }
-    }
-
-    /**
-     * Grant location permissions to the app via shell commands.
-     * The daemon runs with elevated privileges so it can grant permissions.
-     */
-    private static void grantLocationPermissions() {
-        String[] permissions = {
-            "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.ACCESS_COARSE_LOCATION",
-            "android.permission.ACCESS_BACKGROUND_LOCATION"
-        };
-
-        log("Granting location permissions...");
-
-        for (String perm : permissions) {
-            try {
-                Process process = Runtime.getRuntime().exec(
-                    "pm grant com.overdrive.app " + perm);
-                int exitCode = process.waitFor();
-                if (exitCode == 0) {
-                    log("Granted: " + perm);
-                } else {
-                    log("Failed to grant: " + perm + " (exit=" + exitCode + ")");
-                }
-            } catch (Exception e) {
-                log("Error granting " + perm + ": " + e.getMessage());
-            }
         }
     }
 
@@ -10783,7 +10934,7 @@ public class CameraDaemon {
             if (capacitySohSnapshotForMigration != null
                     && capacitySohSnapshotForMigration.getNominalCapacityKwh() > 0
                     && capacitySohSnapshotForMigration.getNominalCapacityKwh() < 30.0) {
-                Thread migration = new Thread(() -> {
+                Thread migration = com.overdrive.app.daemon.DaemonThreads.thread("SocHistoryMigration", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, () -> {
                     try {
                         long t0 = System.currentTimeMillis();
                         log("Fixing stale kWh records for PHEV (nominal="
@@ -10798,9 +10949,7 @@ public class CameraDaemon {
                     } catch (Throwable t) {
                         log("Stale kWh migration failed: " + t.getMessage());
                     }
-                }, "SocHistoryMigration");
-                migration.setDaemon(true);
-                migration.setPriority(Thread.MIN_PRIORITY);
+                });
                 migration.start();
             }
 

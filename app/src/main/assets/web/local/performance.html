@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.performance_title">Performance - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=11"></script>
-    <script src="../shared/app-shell.js?v=19"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Bottom-tab manifest — performance dashboard splits into 4 tabs
       so the long single-scroll page stops being a wall of charts:
@@ -26,9 +26,9 @@
             { id: 'reset',   label: 'Reset',   i18n: 'performance.tab_reset',   svg: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', readOnly: true }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=3"></script>
-    <link rel="stylesheet" href="../shared/styles.css?v=38">
-    <link rel="stylesheet" href="../shared/revamp.css?v=2">
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <style>
         /* Performance Dashboard Specific Styles */
         .metrics-grid {
@@ -805,7 +805,7 @@
 <body>
     <div class="app-layout">
         <!-- Sidebar -->
-        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=19) -->
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
         <div id="app-shell-mount"></div>
         <!-- Main Content -->
         <main class="main-content">
@@ -1027,11 +1027,11 @@
                         </div>
                         <div class="metric-value"><span id="cpuValue">--</span><span class="unit">%</span></div>
                         <div class="metric-subtitle" data-i18n="performance.system_cpu_basis">Whole device · all cores combined (0–100%).</div>
-                        <div class="metric-subtitle"><span data-i18n="performance.card_overdrive_app">OverDrive app</span>: <span id="cpuAppValue">--</span>% <span style="opacity:0.6">device</span></div>
+                        <div class="metric-subtitle"><span data-i18n="performance.card_overdrive_app">OverDrive app</span>: <span id="cpuAppValue">--</span>% <span style="opacity:0.6" data-i18n="performance.cpu_scope_device">device</span></div>
                         <div class="metric-bar"><div class="metric-bar-fill" id="cpuBar" style="width: 0%"></div></div>
                         <!-- Android top uses a per-core scale: 100% means one fully busy core. -->
                         <div class="metric-subtitle" style="font-family:'JetBrains Mono',monospace;font-size:11px;opacity:0.7;margin-top:4px">
-                            <span data-i18n="performance.cpu_per_core_prefix">Per-core (top)</span> · app <span id="cpuTopApp">--</span>% · system <span id="cpuTopSys">--</span>% · <span id="cpuCores">--</span> cores (max <span id="cpuTopMax">--</span>%)
+                            <span data-i18n="performance.cpu_per_core_prefix">Per-core (top)</span> · <span data-i18n="performance.cpu_per_core_app">app</span> <span id="cpuTopApp">--</span>% · <span data-i18n="performance.cpu_per_core_system">system</span> <span id="cpuTopSys">--</span>% · <span id="cpuCores">--</span> <span data-i18n="performance.cpu_cores">cores</span> (<span data-i18n="performance.cpu_max">max</span> <span id="cpuTopMax">--</span>%)
                         </div>
                         <div class="stats-row">
                             <div class="stat-item">
@@ -1057,7 +1057,7 @@
                             </div>
                         </div>
                         <div class="metric-value"><span id="memValue">--</span><span class="unit">%</span></div>
-                        <div class="metric-subtitle"><span id="memUsed">--</span> / <span id="memTotal">--</span> MB</div>
+                        <div class="metric-subtitle" id="memUsedTotal">--</div>
                         <div class="metric-subtitle" data-i18n="performance.system_ram_basis">Used = total − available; reclaimable cache is excluded.</div>
                         <div class="metric-bar"><div class="metric-bar-fill" id="memBar" style="width: 0%"></div></div>
                         <div class="memory-breakdown" data-i18n-attr="title:performance.app_memory_basis">
@@ -1118,7 +1118,7 @@
                                 <span data-i18n="performance.card_app_stats">App Stats</span>
                             </div>
                         </div>
-                        <div class="metric-value"><span id="threadCount">--</span><span class="unit">threads</span></div>
+                        <div class="metric-value"><span id="threadCount">--</span><span class="unit" data-i18n="performance.unit_threads">threads</span></div>
                         <div class="metric-subtitle" data-i18n="performance.card_active_threads">Active Threads</div>
                         <div class="stats-row">
                             <div class="stat-item">
@@ -1162,6 +1162,40 @@
                             <div class="stat-item">
                                 <span class="stat-label" data-i18n="performance.card_status">Status</span>
                                 <span class="stat-value" id="evChargingStatus">--</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Battery cells: live readings from the car; hidden when it reports none. -->
+                    <div class="metric-card" data-tab="battery" id="hvCellsCard" style="display:none;">
+                        <div class="metric-header">
+                            <div class="metric-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="3" y="6" width="18" height="12" rx="2"/>
+                                    <line x1="9" y1="6" x2="9" y2="18"/>
+                                    <line x1="15" y1="6" x2="15" y2="18"/>
+                                </svg>
+                                <span data-i18n="performance.card_cells">Battery cells</span>
+                            </div>
+                        </div>
+                        <div class="metric-value"><span id="hvCellSpread">--</span><span class="unit">mV</span></div>
+                        <div class="metric-subtitle" data-i18n="performance.cells_spread_desc">Voltage gap between the highest and lowest cell</div>
+                        <div class="stats-row">
+                            <div class="stat-item">
+                                <span class="stat-label" data-i18n="performance.cells_lowest">Lowest</span>
+                                <span class="stat-value" id="hvCellMin">--</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-label" data-i18n="performance.cells_highest">Highest</span>
+                                <span class="stat-value" id="hvCellMax">--</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-label" data-i18n="performance.cells_pack">Pack</span>
+                                <span class="stat-value" id="hvPackVolt">--</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-label" data-i18n="performance.cells_avg_temp">Avg temp</span>
+                                <span class="stat-value" id="hvCellTemp">--</span>
                             </div>
                         </div>
                     </div>
@@ -1421,10 +1455,10 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js"></script>
-    <script src="../shared/core.js?v=24"></script>
-    <script src="../shared/update-flow.js?v=3"></script>
-    <script src="../shared/performance.js?v=14"></script>
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/performance.js?v=31"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -1432,10 +1466,8 @@
         }
         BYD.i18n.init().then(function () {
             BYD.core.init();
-            // init() is async + fire-and-forget; catch so a sync throw in an
-            // early step (initCharts/startPolling) surfaces in the console
-            // instead of silently aborting the rest of init (which would leave
-            // late-initialized cards like Data Usage blank).
+            // Report loading is owned by the active subview. Surface init
+            // errors instead of silently leaving its cards uninitialized.
             try { Promise.resolve(BYD.performance.init()).catch(function (e) {
                 console.error('[Performance] init failed:', e);
             }); } catch (e) { console.error('[Performance] init threw:', e); }

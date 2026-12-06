@@ -152,12 +152,26 @@ public final class BydFeatureIds {
     /** EV/HEV selector command used by BYDAutoEnergyDevice.setEnergyMode(int). */
     public static final int ENERGY_MODE_SET =
             resolveOrFallback("ENERGY_MODE_SET", 734003254);
-    /** EV/HEV selector readback observed from the OEM control: 1=EV, 3=HEV. */
+    /** The cluster's EV/HEV register, read raw by getEnergyMode: 1 EV, 2 HEV, 3 forced EV (SelectedEnergyMode). */
     public static final int ENERGY_MODE_INSTRUMENT =
             resolveOrFallback("ENERGY_MODE_INSTRUMENT", 874512420);
     /** Live road-surface selector: 1=common, 2=snow on the connected DiCar profile. */
     public static final int ENERGY_ROAD_SURFACE_MODE =
             resolveOrFallback("Energy.ENERGY_ROAD_SURFACE_MODE", 0x24000033);
+    // Unverified Normal/Eco discriminators, read only by the [mode-diag] dump. The cluster lamps
+    // resolve to 0 when this framework doesn't define them; the dump then reads both protocol ids.
+    public static final int INSTRUMENT_ECO_MODE_LAMP =
+            resolveOrFallback("INSTRUMENT_2IN1_FAULT_ECO_INDICATOR", 0);
+    public static final int INSTRUMENT_NORMAL_MODE_LAMP =
+            resolveOrFallback("INSTRUMENT_2IN1_FAULT_NORMAL_INDICATOR", 0);
+    public static final int INSTRUMENT_SPORT_MODE_LAMP =
+            resolveOrFallback("INSTRUMENT_2IN1_FAULT_SPORT_INDICATOR", 0);
+    public static final int ENERGY_OPERATION_MODE_SET =
+            resolveOrFallback("ENERGY_OPERATION_MODE_SET", 0x2bc0001d);
+    public static final int ENERGY_OPERATION_MODE2_SET =
+            resolveOrFallback("ENERGY_OPERATION_MODE2_SET", 0x00070c6a);
+    public static final int SET_MODE_BUTTON =
+            resolveOrFallback("SET_MODE_BUTTON", 0x28d00024);
 
     // ==================== BODY ====================
     public static final int BODY_ATMOSPHERE_LIGHT_SWITCH = resolveOrFallback("Body.ATMOSPHERE_LIGHT_SWITCH_EXECUTE", 489701406);
@@ -196,6 +210,25 @@ public final class BydFeatureIds {
     public static final int LIGHT_ATMOSPHERE_CUSTOM_COLOR = resolveOrFallback("Light.ATMOSPHERE_CUSTOM_COLOR", 657457168);
     public static final int LIGHT_ATMOSPHERE_CUSTOM_COLOR_SET = resolveOrFallback("Light.ATMOSPHERE_CUSTOM_COLOR_SET", 1276194864);
     public static final int LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE = resolveOrFallback("Light.LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE", 985661476);
+    // The light device's pushes of the registers its getters read (BYDAutoLightDevice). The ids depend on the car's bus,
+    // so only the running framework's are used: unresolved, no push is taken for them and the getters are read.
+    /** getTurnLightFlashState's register. */
+    public static final int LIGHT_TURN_SIGNAL_FLASH_STATE = resolveOrFallback("LIGHT_TURN_SIGNAL_LIGHT", UNRESOLVED_ID);
+    /** getStopLightState's register. */
+    public static final int LIGHT_STOP_LIGHT_STATE = resolveOrFallback("LIGHT_CMD_STOP_LIGHT_STATE", UNRESOLVED_ID);
+    /** getReversingLightState's register. */
+    public static final int LIGHT_REVERSING_LIGHT_STATE = resolveOrFallback("LIGHT_CMD_REVERSING_LIGHT_STATE", UNRESOLVED_ID);
+    /** getLightStatus(2) and (3): low and high beam. */
+    public static final int LIGHT_LOW_BEAM_STATE = resolveOrFallback("LIGHT_LOW_BEAM_LIGHT", UNRESOLVED_ID);
+    public static final int LIGHT_HIGH_BEAM_STATE = resolveOrFallback("LIGHT_HIGH_BEAM_LIGHT", UNRESOLVED_ID);
+    /** getLightStatus(6) and (7): the same ids on every bus. */
+    public static final int LIGHT_FRONT_FOG_STATE = 321912846;
+    public static final int LIGHT_REAR_FOG_STATE = 321912847;
+
+    // ==================== SPEED ====================
+    // The speed device's pushes of getCurrentSpeed's and getBrakeDeepness's registers (BYDAutoSpeedDevice), bus-dependent.
+    public static final int SPEED_AUTO_SPEED = resolveOrFallback("SPEED_AUTO_SPEED", UNRESOLVED_ID);
+    public static final int SPEED_BRAKE_S = resolveOrFallback("SPEED_BRAKE_S", UNRESOLVED_ID);
 
     // ==================== INSTRUMENT ====================
     public static final int INSTRUMENT_DD_MAIN_SAFETYBELT_STATE = resolveOrFallback("Instrument.INSTRUMENT_DD_MAIN_SAFETYBELT_STATE", 692060184);
@@ -215,6 +248,8 @@ public final class BydFeatureIds {
     public static final int INSTRUMENT_NAVI_TYPE_SET = resolveOrFallback("Instrument.NAVI_TYPE_SET", 1276157976);
     public static final int INSTRUMENT_2IN1_CURRENT_JOURNEY_DRIVE_MILEAGE = resolveOrFallback("Instrument.INSTRUMENT_2IN1_CURRENT_JOURNEY_DRIVE_MILEAGE", 1246801948);
     public static final int INSTRUMENT_2IN1_CURRENT_JOURNEY_DRIVE_TIME = resolveOrFallback("Instrument.INSTRUMENT_2IN1_CURRENT_JOURNEY_DRIVE_TIME", 1246801938);
+    /** Unit of the STAT_DD_MILEAGE trip meters: 1 = km, 2 = miles. */
+    public static final int INSTRUMENT_DD_MILEAGE_UNIT_03 = resolveOrFallback("Instrument.INSTRUMENT_DD_MILEAGE_UNIT_03", 1246769212);
     // Instrument tyre temperature feature IDs — used for two-arg listener
     // registration and polled get() calls. May return null on some firmwares
     // but are the correct channel for TPMS temperature on others.
@@ -240,6 +275,13 @@ public final class BydFeatureIds {
     public static final int INSTRUMENT_CHARGING_CHARGE_REST_MINUTE_DD = resolveOrFallback("Instrument.CHARGING_CHARGE_REST_MINUTE_DD", 842006576);
 
     // ==================== CHARGING ====================
+    // The framework selects the register for its vehicle protocol.
+    public static final int CHARGING_PREHEAT_STATUS =
+            resolveOrFallback("Charging.CHARGING_PREHEAT_STATUS", UNRESOLVED_ID);
+    public static final int CHARGING_PREHEAT_FUNCTION_CONFIG =
+            resolveOrFallback("Charging.CHARGING_PREHEAT_FUNCTION_CONFIG", UNRESOLVED_ID);
+    public static final int BODYWORK_PREHEAT_REPORT_ONLINE =
+            resolveOrFallback("Bodywork.BODYWORK_ONLINE_HAS_0x034700", UNRESOLVED_ID);
     public static final int CHARGING_WIRELESS_STATE = resolveOrFallback("Charging.WIRELESS_CHARGING_STATE", 1105199113);
     public static final int CHARGING_WIRELESS_LEFT_SWITCH_DIRECT = resolveOrFallback("Charging.WIRELESS_CHARGING_LEFT_SWITCH_DIRECT", 1276182564);
     public static final int CHARGING_WIRELESS_RIGHT_SWITCH_DIRECT = resolveOrFallback("Charging.WIRELESS_CHARGING_RIGHT_SWITCH_DIRECT", 1276182566);
@@ -379,6 +421,9 @@ public final class BydFeatureIds {
     public static final int STAT_THIS_TRIP_ELEC_CONSUMPTION = resolveOrFallback("Statistic.STATISTIC_THIS_TRIP_TOTAL_ELEC_CONSUMPTION", 1246801976);
     public static final int STAT_BATTERY_HEALTHY_INDEX = resolveOrFallback("Statistic.STATISTIC_BATTERY_HEALTHY_INDEX", 1145045032);
     public static final int STAT_MILEAGE_AFTER_ZEROING = resolveOrFallback("Statistic.STATISTICS_MILEAGE_AFTER_ZEROING", 1245753360);
+    /** The cluster's driver-resettable TRIP A / TRIP B meters (int, 0.1 units; CarSetting's meter page). */
+    public static final int STAT_DD_MILEAGE1 = resolveOrFallback("Statistic.STATISTIC_DD_MILEAGE1", 1246769168);
+    public static final int STAT_DD_MILEAGE2 = resolveOrFallback("Statistic.STATISTIC_DD_MILEAGE2", 1246769188);
     public static final int STAT_MILEAGE_HEV = resolveOrFallback("Statistic.STATISTIC_MILEAGE_HEV", 1246773264);
     public static final int STAT_TOTAL_MILEAGE = resolveOrFallback("Statistic.STATISTIC_TOTAL_MILEAGE", 1246765072);
     public static final int STAT_ELEC_PERCENTAGE = resolveOrFallback("Statistic.STATISTIC_ELEC_PERCENTAGE", 1246777400);
@@ -420,6 +465,94 @@ public final class BydFeatureIds {
             resolveOrFallback("AC_CTRL_MODE_SET", 0x1DE00018);
     public static final int AC_CTRL_SOURCE_SET =
             resolveOrFallback("AC_CTRL_SOURCE_SET", 0x1DE00015);
+
+    // ── Electric air vents (front) ───────────────────────────────────────
+    // No numeric fallbacks: these ids differ per platform, so an id this framework does not
+    // publish stays UNRESOLVED and the vent API reports unsupported. See AcVentControl.
+    /** 2/3/4 = the car has electric (motorised) front vents. */
+    public static final int AC_FRONT_ELECTRIC_TUYERE_SELF_STUDY_MARKER =
+            resolveOrFallback("Ac.AC_FRONT_ELECTRIC_TUYERE_SELF_STUDY_MARKER", UNRESOLVED_ID);
+    /** Number of airflow (wind) modes the car offers: 5 or 7. */
+    public static final int AC_WIND_MODE_NUM =
+            resolveOrFallback("Ac.AC_WIND_MODE_NUM", UNRESOLVED_ID);
+
+    public static final int AC_MAIN_DRIVE_FREE_WIND_BUTTON_STATUS =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_FREE_WIND_BUTTON_STATUS", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_FREE_WIND_BUTTON_STATUS_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_FREE_WIND_BUTTON_STATUS_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_BLOWS_MODE_SIGNAL_TO_PEOPLE =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_BLOWS_MODE_SIGNAL_TO_PEOPLE", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_BLOWS_MODE_SIGNAL_TO_PEOPLE_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_BLOWS_MODE_SIGNAL_TO_PEOPLE_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_LEFT_AND_RIGHT_SWEEP_SIGNAL =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_LEFT_AND_RIGHT_SWEEP_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_LEFT_AND_RIGHT_SWEEP_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_LEFT_AND_RIGHT_SWEEP_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_TUYERE_CLOSING_SIGNAL =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_TUYERE_CLOSING_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_TUYERE_CLOSING_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_TUYERE_CLOSING_SIGNAL_SET", UNRESOLVED_ID);
+
+    public static final int AC_PASSENGER_FREE_WIND_BUTTON_STATUS =
+            resolveOrFallback("Ac.AC_PASSENGER_FREE_WIND_BUTTON_STATUS", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_FREE_WIND_BUTTON_STATUS_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_FREE_WIND_BUTTON_STATUS_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_BLOWS_MODE_SIGNAL_TO_PEOPLE =
+            resolveOrFallback("Ac.AC_PASSENGER_BLOWS_MODE_SIGNAL_TO_PEOPLE", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_BLOWS_MODE_SIGNAL_TO_PEOPLE_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_BLOWS_MODE_SIGNAL_TO_PEOPLE_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE =
+            resolveOrFallback("Ac.AC_PASSENGER_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_SIDE_TO_AVOID_BLOWING_MODE_SIGNAL_TO_PEOPLE_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_LEFT_AND_RIGHT_SWEEP_SIGNAL =
+            resolveOrFallback("Ac.AC_PASSENGER_LEFT_AND_RIGHT_SWEEP_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_LEFT_AND_RIGHT_SWEEP_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_LEFT_AND_RIGHT_SWEEP_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_TUYERE_CLOSING_SIGNAL =
+            resolveOrFallback("Ac.AC_PASSENGER_TUYERE_CLOSING_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_TUYERE_CLOSING_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_TUYERE_CLOSING_SIGNAL_SET", UNRESOLVED_ID);
+
+    // Per-vent direction. LR = horizontal, UD = vertical. The driver-right LR write id carries
+    // the framework's own spelling, RIGHR.
+    public static final int AC_MAIN_DRIVE_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_PASSENGER_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_PASSENGER_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_PASSENGER_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL =
+            resolveOrFallback("Ac.AC_PASSENGER_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL", UNRESOLVED_ID);
+
+    public static final int AC_MAIN_DRIVE_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_RIGHR_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_MAIN_DRIVE_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_MAIN_DRIVE_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_LEFT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_LEFT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_RIGHT_TUYERE_LEFT_AND_RIGHT_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
+    public static final int AC_PASSENGER_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET =
+            resolveOrFallback("Ac.AC_PASSENGER_RIGHT_TUYERE_UP_AND_DOWN_ADJUSTMENT_SIGNAL_SET", UNRESOLVED_ID);
 
     // ==================== ADAS ====================
     public static final int ADAS_OMS_DRIVER_DETECTION = resolveOrFallback("Adas.OMS_DRIVER_DETECTION_RESULT", 834666600);

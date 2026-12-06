@@ -1,5 +1,9 @@
 package com.overdrive.app.charging;
 
+import static com.overdrive.app.util.AnalyticsQueryParams.parseQueryParams;
+import static com.overdrive.app.util.AnalyticsQueryParams.getIntParam;
+import static com.overdrive.app.util.AnalyticsQueryParams.getLongParam;
+
 import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.abrp.SohEstimator;
@@ -10,8 +14,10 @@ import com.overdrive.app.monitor.ChargingStateData;
 import com.overdrive.app.monitor.DrivingRangeData;
 import com.overdrive.app.monitor.SocHistoryDatabase;
 import com.overdrive.app.monitor.VehicleDataMonitor;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.trips.TripAnalyticsManager;
 import com.overdrive.app.trips.TripConfig;
+import com.overdrive.app.util.AnalyticsResponses;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,11 +43,8 @@ public class ChargingApiHandler {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("ChargingApiHandler");
 
-    private static final Pattern SESSION_ID_PATTERN = Pattern.compile("^/api/charging/(\\d+)$");
-    private static final Pattern SESSION_SAMPLES_PATTERN = Pattern.compile("^/api/charging/(\\d+)/samples$");
-    // POST fallback for per-session delete (the in-app WebView can drop DELETE).
-    private static final Pattern SESSION_DELETE_PATTERN = Pattern.compile("^/api/charging/(\\d+)/delete$");
-    private static final Pattern SESSION_COST_PATTERN = Pattern.compile("^/api/charging/(\\d+)/cost$");
+    private static final Pattern SESSION_ROUTE =
+            Pattern.compile("^/api/charging/(\\d+)(?:/(samples|delete|cost))?$");
 
     private final ChargingSessionManager manager;
     private final Supplier<TripAnalyticsManager>
@@ -68,90 +71,54 @@ public class ChargingApiHandler {
 
     public JSONObject handleRequest(String uri, String method, Map<String, String> params, String body) {
         try {
-            String path = uri.contains("?") ? uri.substring(0, uri.indexOf("?")) : uri;
+            int queryStart = uri.indexOf('?');
+            String path = queryStart >= 0 ? uri.substring(0, queryStart) : uri;
             if (params == null) params = new HashMap<>();
-            if (uri.contains("?")) parseQueryParams(uri.substring(uri.indexOf("?") + 1), params);
+            if (queryStart >= 0) parseQueryParams(uri.substring(queryStart + 1), params);
 
-            // Composite first-paint payload (must precede the more general routes).
-            if (path.equals("/api/charging/bootstrap") && "GET".equals(method)) {
-                return handleGetBootstrap(params);
-            }
-
-            if (path.equals("/api/charging/overview") && "GET".equals(method)) {
-                return handleGetOverview(params);
-            }
-
-            if (path.equals("/api/charging/summary") && "GET".equals(method)) {
-                return handleGetSummary(params);
-            }
-
-            if (path.equals("/api/charging/soc") && "GET".equals(method)) {
-                return handleGetSoc(params);
-            }
-
-            if (path.equals("/api/charging/config")) {
-                if ("GET".equals(method)) return handleGetConfig();
-                if ("POST".equals(method)) return handlePostConfig(body);
-            }
-
-            // Location-aware tariffs. POST doubles as create/update (an "id" in
-            // the body means update) so the WebView never needs PUT, which it
-            // drops on some head-unit builds — same reason /delete exists below.
-            if (path.equals("/api/charging/tariffs")) {
-                if ("GET".equals(method)) return handleGetTariffs();
-                if ("POST".equals(method)) return handlePostTariff(body);
-                if ("PUT".equals(method)) return handlePostTariff(body);
-                if ("DELETE".equals(method)) return handleDeleteTariff(body);
-            }
-            // POST fallback for delete (the in-app WebView can drop DELETE bodies).
-            if (path.equals("/api/charging/tariffs/delete") && "POST".equals(method)) {
-                return handleDeleteTariff(body);
-            }
-            // Pin the fallback tariff used when a charge location matches nothing.
-            if (path.equals("/api/charging/tariffs/default") && "POST".equals(method)) {
-                return handleSetDefaultTariff(body);
-            }
-
-            if (path.equals("/api/charging/history") && "DELETE".equals(method)) {
-                return handleClearHistory();
-            }
-            // Some WebViews drop DELETE bodies / methods; allow POST .../history/clear too.
-            if (path.equals("/api/charging/history/clear") && "POST".equals(method)) {
-                return handleClearHistory();
-            }
-
-            // GET /api/charging/{id}/samples
-            Matcher samplesMatcher = SESSION_SAMPLES_PATTERN.matcher(path);
-            if (samplesMatcher.matches() && "GET".equals(method)) {
-                long id = Long.parseLong(samplesMatcher.group(1));
-                return handleGetSamples(id);
-            }
-
-            // POST /api/charging/{id}/delete — DELETE fallback for the WebView.
-            Matcher delMatcher = SESSION_DELETE_PATTERN.matcher(path);
-            if (delMatcher.matches() && "POST".equals(method)) {
-                long id = Long.parseLong(delMatcher.group(1));
-                return handleDeleteSession(id);
-            }
-
-            // POST /api/charging/{id}/cost — update a completed session's cost.
-            Matcher costMatcher = SESSION_COST_PATTERN.matcher(path);
-            if (costMatcher.matches() && "POST".equals(method)) {
-                long id = Long.parseLong(costMatcher.group(1));
-                return handleUpdateSessionCost(id, body);
-            }
-
-            // GET/DELETE /api/charging/{id}
-            Matcher idMatcher = SESSION_ID_PATTERN.matcher(path);
-            if (idMatcher.matches()) {
-                long id = Long.parseLong(idMatcher.group(1));
-                if ("GET".equals(method)) return handleGetSession(id);
-                if ("DELETE".equals(method)) return handleDeleteSession(id);
-            }
-
-            // GET /api/charging (list)
-            if ((path.equals("/api/charging") || path.equals("/api/charging/")) && "GET".equals(method)) {
-                return handleListSessions(params);
+            switch (path) {
+                case "/api/charging/bootstrap":
+                    if ("GET".equals(method)) return handleGetBootstrap(params);
+                    break;
+                case "/api/charging/overview":
+                    if ("GET".equals(method)) return handleGetOverview(params);
+                    break;
+                case "/api/charging/summary":
+                    if ("GET".equals(method)) return handleGetSummary(params);
+                    break;
+                case "/api/charging/soc":
+                    if ("GET".equals(method)) return handleGetSoc(params);
+                    break;
+                case "/api/charging/config":
+                    if ("GET".equals(method)) return handleGetConfig();
+                    if ("POST".equals(method)) return handlePostConfig(body);
+                    break;
+                case "/api/charging/tariffs":
+                    if ("GET".equals(method)) return handleGetTariffs();
+                    // POST aliases PUT because some head-unit WebViews drop PUT.
+                    if ("POST".equals(method) || "PUT".equals(method)) return handlePostTariff(body);
+                    if ("DELETE".equals(method)) return handleDeleteTariff(body);
+                    break;
+                // POST delete/clear aliases remain for WebViews that drop DELETE.
+                case "/api/charging/tariffs/delete":
+                    if ("POST".equals(method)) return handleDeleteTariff(body);
+                    break;
+                case "/api/charging/tariffs/default":
+                    if ("POST".equals(method)) return handleSetDefaultTariff(body);
+                    break;
+                case "/api/charging/history":
+                    if ("DELETE".equals(method)) return handleClearHistory();
+                    break;
+                case "/api/charging/history/clear":
+                    if ("POST".equals(method)) return handleClearHistory();
+                    break;
+                case "/api/charging":
+                case "/api/charging/":
+                    if ("GET".equals(method)) return handleListSessions(params);
+                    break;
+                default:
+                    Matcher matcher = SESSION_ROUTE.matcher(path);
+                    if (matcher.matches()) return handleSessionRoute(matcher, method, body);
             }
 
             return errorResponse("Not found", 404);
@@ -159,6 +126,26 @@ public class ChargingApiHandler {
             logger.error("Error handling request: " + uri, e);
             return errorResponse("Internal error: " + e.getMessage(), 500);
         }
+    }
+
+    private JSONObject handleSessionRoute(Matcher matcher, String method, String body) {
+        String action = matcher.group(2);
+        if (action != null && !("samples".equals(action) ? "GET" : "POST").equals(method)) {
+            return errorResponse("Not found", 404);
+        }
+        // The bare ID route historically parses the ID even for unsupported verbs.
+        long id = Long.parseLong(matcher.group(1));
+        if (action == null) {
+            if ("GET".equals(method)) return handleGetSession(id);
+            if ("DELETE".equals(method)) return handleDeleteSession(id);
+        } else {
+            switch (action) {
+                case "samples": return handleGetSamples(id);
+                case "delete": return handleDeleteSession(id); // WebView POST fallback.
+                case "cost": return handleUpdateSessionCost(id, body);
+            }
+        }
+        return errorResponse("Not found", 404);
     }
 
     // ==================== ENDPOINT HANDLERS ====================
@@ -185,11 +172,7 @@ public class ChargingApiHandler {
                     bootstrapParam(params, "points", "300"));
             bootstrap.put("soc", invokeSectionStripped(() -> handleGetSoc(socParams)));
 
-            Map<String, String> sessionsParams =
-                    bootstrapPeriodParams(params);
-            sessionsParams.put("limit",
-                    bootstrapParam(params, "limit", "20"));
-            sessionsParams.put("offset", "0");
+            Map<String, String> sessionsParams = bootstrapSessionParams(params);
             bootstrap.put("sessions", invokeSectionStripped(() -> handleListSessions(sessionsParams)));
 
             // Tariffs ride first paint so the settings tab renders its list
@@ -209,11 +192,7 @@ public class ChargingApiHandler {
             response.put("bootstrap", bootstrap);
         } catch (Exception e) {
             logger.error("Error building charging bootstrap", e);
-            try {
-                if (!response.has("success")) response.put("success", false);
-                if (!response.has("bootstrap")) response.put("bootstrap", bootstrap);
-                response.put("error", e.getMessage() != null ? e.getMessage() : "bootstrap failed");
-            } catch (Exception ignored) {}
+            AnalyticsResponses.completeBootstrapFailure(response, bootstrap, e);
         }
         return response;
     }
@@ -231,11 +210,7 @@ public class ChargingApiHandler {
                 return errorResponse("Failed to build charging overview", 500);
             }
 
-            Map<String, String> sessionsParams =
-                    bootstrapPeriodParams(params);
-            sessionsParams.put("limit",
-                    bootstrapParam(params, "limit", "20"));
-            sessionsParams.put("offset", "0");
+            Map<String, String> sessionsParams = bootstrapSessionParams(params);
             JSONObject sessionsResponse =
                     handleListSessions(sessionsParams);
             if (!sessionsResponse.optBoolean("success", false)) {
@@ -252,9 +227,7 @@ public class ChargingApiHandler {
             summary.put("live", finalLive);
             overwriteSessionLiveState(sessions, finalLive);
 
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("summary", summary);
+            JSONObject response = successResponse("summary", summary);
             response.put("sessions", sessions);
             return response;
         } catch (Exception e) {
@@ -288,21 +261,12 @@ public class ChargingApiHandler {
         if (charging) {
             for (int i = 0; i < sessions.length(); i++) {
                 JSONObject session = sessions.optJSONObject(i);
-                if (session != null
-                        && session.optBoolean("inProgress", false)
-                        && session.optBoolean("chargingNow", false)) {
+                if (session == null || !session.optBoolean("inProgress", false)) continue;
+                // Prefer the first previously active row; otherwise use the first open row.
+                if (liveIndex < 0) liveIndex = i;
+                if (session.optBoolean("chargingNow", false)) {
                     liveIndex = i;
                     break;
-                }
-            }
-            if (liveIndex < 0) {
-                for (int i = 0; i < sessions.length(); i++) {
-                    JSONObject session = sessions.optJSONObject(i);
-                    if (session != null
-                            && session.optBoolean("inProgress", false)) {
-                        liveIndex = i;
-                        break;
-                    }
                 }
             }
         }
@@ -353,6 +317,13 @@ public class ChargingApiHandler {
         return period;
     }
 
+    private static Map<String, String> bootstrapSessionParams(Map<String, String> params) {
+        Map<String, String> period = bootstrapPeriodParams(params);
+        period.put("limit", bootstrapParam(params, "limit", "20"));
+        period.put("offset", "0");
+        return period;
+    }
+
     static String bootstrapParam(
             Map<String, String> params,
             String key,
@@ -364,23 +335,26 @@ public class ChargingApiHandler {
     }
 
     private JSONObject invokeSectionStripped(java.util.function.Supplier<JSONObject> handler) {
-        JSONObject section;
-        try {
-            section = handler.get();
-        } catch (Exception e) {
-            logger.warn("Bootstrap section failed: " + e.getMessage());
-            JSONObject err = new JSONObject();
-            try { err.put("error", e.getMessage() != null ? e.getMessage() : "section failed"); } catch (Exception ignored) {}
-            return err;
+        return AnalyticsResponses.section(handler, logger::warn);
+    }
+
+    /** Explicit bounds take precedence over rolling days; nonpositive days mean all time. */
+    static final class HistoryPeriod {
+        final int days;
+        final long fromMs;
+        final long toMs;
+
+        HistoryPeriod(Map<String, String> params) {
+            long from = getLongParam(params, "from", -1);
+            long to = getLongParam(params, "to", -1);
+            days = from >= 0 || to >= 0 ? 0 : getIntParam(params, "days", 30);
+            fromMs = Math.max(0, from);
+            toMs = to >= 0 ? to : Long.MAX_VALUE;
         }
-        if (section == null) {
-            JSONObject err = new JSONObject();
-            try { err.put("error", "empty section"); } catch (Exception ignored) {}
-            return err;
+
+        boolean isRange() {
+            return days <= 0;
         }
-        section.remove("success");
-        section.remove("_status");
-        return section;
     }
 
     /**
@@ -390,40 +364,18 @@ public class ChargingApiHandler {
      * well beyond the 90-day quick filters.
      */
     private JSONObject handleListSessions(Map<String, String> params) {
-        JSONObject response = new JSONObject();
         try {
-            int limit = getIntParam(params, "limit", 20);
-            int offset = getIntParam(params, "offset", 0);
-            if (limit < 1) limit = 1;
-            if (limit > 200) limit = 200;
-            if (offset < 0) offset = 0;
-            JSONArray sessions;
-            long from = getLongParam(params, "from", -1);
-            long to = getLongParam(params, "to", -1);
-            if (from >= 0 || to >= 0) {
-                // Custom date range. Defaults: from=0 (epoch), to=now+1day slack.
-                long fromMs = from >= 0 ? from : 0;
-                long toMs = to >= 0 ? to : Long.MAX_VALUE;
-                sessions = db().getChargingSessionsV2RangeStrict(
-                        fromMs, toMs, limit, offset);
-            } else {
-                int days = getIntParam(params, "days", 30);
-                // days<=0 = ALL TIME (epoch→now), else the rolling window.
-                if (days <= 0) {
-                    sessions = db().getChargingSessionsV2RangeStrict(
-                            0, Long.MAX_VALUE, limit, offset);
-                } else {
-                    sessions = db().getChargingSessionsV2Strict(
-                            days, limit, offset);
-                }
-            }
-            response.put("success", true);
-            response.put("sessions", sessions);
+            int limit = Math.max(1, Math.min(200, getIntParam(params, "limit", 20)));
+            int offset = Math.max(0, getIntParam(params, "offset", 0));
+            HistoryPeriod period = new HistoryPeriod(params);
+            JSONArray sessions = period.isRange()
+                    ? db().getChargingSessionsV2RangeStrict(period.fromMs, period.toMs, limit, offset)
+                    : db().getChargingSessionsV2Strict(period.days, limit, offset);
+            return successResponse("sessions", sessions);
         } catch (Exception e) {
             logger.error("Error listing charging sessions", e);
             return errorResponse("Failed to list sessions", 500);
         }
-        return response;
     }
 
     /** GET /api/charging/{id} — single session. */
@@ -431,10 +383,7 @@ public class ChargingApiHandler {
         try {
             JSONObject session = db().getChargingSessionByIdStrict(id);
             if (session == null) return errorResponse("Session not found", 404);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("session", session);
-            return response;
+            return successResponse("session", session);
         } catch (Exception e) {
             logger.error("Error getting charging session " + id, e);
             return errorResponse("Failed to get session", 500);
@@ -446,9 +395,7 @@ public class ChargingApiHandler {
         try {
             boolean ok = db().deleteChargingSession(id);
             if (!ok) return errorResponse("Failed to delete session", 500);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            return response;
+            return successResponse();
         } catch (Exception e) {
             logger.error("Error deleting charging session " + id, e);
             return errorResponse("Failed to delete session", 500);
@@ -486,9 +433,7 @@ public class ChargingApiHandler {
                         "Failed to update session cost (session may be in progress or not found)",
                         500);
             }
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            return response;
+            return successResponse();
         } catch (Exception e) {
             logger.error("Error updating cost for session " + id, e);
             return errorResponse("Failed to update cost", 500);
@@ -499,10 +444,7 @@ public class ChargingApiHandler {
     private JSONObject handleGetSamples(long id) {
         try {
             JSONArray samples = db().getChargingSamplesStrict(id);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("samples", samples);
-            return response;
+            return successResponse("samples", samples);
         } catch (Exception e) {
             logger.error("Error getting samples for session " + id, e);
             return errorResponse("Failed to get samples", 500);
@@ -520,10 +462,7 @@ public class ChargingApiHandler {
             if (points < 10) points = 10;
             if (points > 1000) points = 1000;
             JSONArray soc = db().getSocHistoryStrict(hours, points);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("soc", soc);
-            return response;
+            return successResponse("soc", soc);
         } catch (Exception e) {
             logger.error("Error getting soc history", e);
             return errorResponse("Failed to get SoC history", 500);
@@ -535,33 +474,17 @@ public class ChargingApiHandler {
      * state. Period honors days(30) OR a custom from/to range (epoch-ms).
      */
     private JSONObject handleGetSummary(Map<String, String> params) {
-        JSONObject response = new JSONObject();
         try {
-            long from = getLongParam(params, "from", -1);
-            long to = getLongParam(params, "to", -1);
-            JSONObject summary;
-            if (from >= 0 || to >= 0) {
-                long fromMs = from >= 0 ? from : 0;
-                long toMs = to >= 0 ? to : Long.MAX_VALUE;
-                summary = db().getChargingSummaryRangeStrict(
-                        fromMs, toMs);
-            } else {
-                int days = getIntParam(params, "days", 30);
-                if (days <= 0) {
-                    summary = db().getChargingSummaryRangeStrict(
-                            0, Long.MAX_VALUE);
-                } else {
-                    summary = db().getChargingSummaryStrict(days);
-                }
-            }
+            HistoryPeriod period = new HistoryPeriod(params);
+            JSONObject summary = period.isRange()
+                    ? db().getChargingSummaryRangeStrict(period.fromMs, period.toMs)
+                    : db().getChargingSummaryStrict(period.days);
             summary.put("live", buildLiveBlock());
-            response.put("success", true);
-            response.put("summary", summary);
+            return successResponse("summary", summary);
         } catch (Exception e) {
             logger.error("Error building charging summary", e);
             return errorResponse("Failed to build summary", 500);
         }
-        return response;
     }
 
     /**
@@ -1037,40 +960,34 @@ public class ChargingApiHandler {
     }
 
     private JSONObject handleGetConfig() {
-        JSONObject response = new JSONObject();
         try {
             ChargingConfig liveConfig = manager.getConfig();
-            ChargingConfig config = liveConfig != null
-                    ? liveConfig.loadSnapshot() : null;
+            ChargingConfig config = liveConfig != null ? liveConfig.loadSnapshot() : null;
             if (liveConfig != null && config == null) {
                 return errorResponse("Failed to load config", 500);
             }
-            JSONObject configJson =
-                    config != null ? config.toJson() : new JSONObject();
-            enrichConfigResponse(configJson);
-            response.put("success", true);
-            response.put("config", configJson);
+            return configResponse(config);
         } catch (Exception e) {
             logger.error("Error building charging config response", e);
             return errorResponse("Failed to get config", 500);
         }
-        return response;
     }
 
     private JSONObject handleGetConfigFromRoot(JSONObject root) {
-        JSONObject response = new JSONObject();
         try {
             ChargingConfig config = new ChargingConfig();
             config.loadFromRoot(root);
-            JSONObject configJson = config.toJson();
-            enrichConfigResponse(configJson);
-            response.put("success", true);
-            response.put("config", configJson);
+            return configResponse(config);
         } catch (Exception e) {
             logger.error("Error building charging config response", e);
             return errorResponse("Failed to get config", 500);
         }
-        return response;
+    }
+
+    private JSONObject configResponse(ChargingConfig config) throws Exception {
+        JSONObject configJson = config != null ? config.toJson() : new JSONObject();
+        enrichConfigResponse(configJson);
+        return successResponse("config", configJson);
     }
 
     private void enrichConfigResponse(JSONObject configJson) {
@@ -1180,7 +1097,7 @@ public class ChargingApiHandler {
             // Mirror the charging tariff into the trips config so trip costs
             // use the rate the user just saved.
             if (tripAnalyticsManager != null) {
-                com.overdrive.app.trips.TripConfig tripConfig =
+                TripConfig tripConfig =
                         tripAnalyticsManager.getConfig();
                 if (tripConfig != null) {
                     tripConfig.setElectricityRate(
@@ -1194,12 +1111,8 @@ public class ChargingApiHandler {
             // state it reloads.
             manager.onConfigChanged();
         }
-        JSONObject response = new JSONObject();
-        response.put("success", true);
-        // Deliberately NO re-price here. Sessions priced by the global rate
-        // keep the rate snapshotted when they closed. Only named location
-        // tariffs are re-priceable.
-        return response;
+        // Sessions priced by the global rate keep their closing rate; only named tariffs reprice.
+        return successResponse();
     }
 
     // ==================== TARIFFS ====================
@@ -1219,7 +1132,6 @@ public class ChargingApiHandler {
     }
 
     private JSONObject handleGetTariffsFromRoot(JSONObject root) {
-        JSONObject response = new JSONObject();
         try {
             double[] loc = currentLocation();
             JSONObject payload = TariffManager.getInstance()
@@ -1231,14 +1143,13 @@ public class ChargingApiHandler {
             payload.put("globalRate", cfg.getElectricityRate());
             payload.put("globalDcRate", cfg.getDcRate());
             payload.put("currency", cfg.getCurrency());
-            response.put("success", true);
-            response.put("tariffs", payload.optJSONArray("tariffs"));
+            JSONObject response = successResponse("tariffs", payload.optJSONArray("tariffs"));
             response.put("meta", payload);
+            return response;
         } catch (Exception e) {
             logger.error("Error listing tariffs", e);
             return errorResponse("Failed to list tariffs", 500);
         }
-        return response;
     }
 
     /**
@@ -1269,17 +1180,13 @@ public class ChargingApiHandler {
                 TariffManager.RepriceIntent intent;
                 synchronized (mgr) {
                     if (!mgr.update(id, b)) {
-                        return errorResponse("Could not save tariff", 500);
+                        return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                     }
                     intent = mgr.pendingRepriceIntent(id);
                 }
                 RepriceOutcome repricing =
                         repriceHistory(intent);
-                JSONObject response = new JSONObject();
-                response.put("success", true);
-                response.put("tariff", tariffJson(mgr, id));
-                appendRepricing(response, repricing);
-                return response;
+                return repricedResponse(successResponse("tariff", tariffJson(mgr, id)), repricing);
             }
 
             double lat = b.optDouble("lat", Double.NaN);
@@ -1292,7 +1199,7 @@ public class ChargingApiHandler {
             if (lat == 0 && lng == 0) {
                 // Without a position the profile could never match a charge, so
                 // refuse rather than silently creating a dead entry at (0,0).
-                return errorResponse("No location available — wait for a GPS fix or pass lat/lng", 400);
+                return errorResponse(Messages.get("errors.charging_tariff_no_location"), 400);
             }
 
             ChargingConfig cfg = manager.getConfig();
@@ -1309,7 +1216,7 @@ public class ChargingApiHandler {
                         b.optDouble("dcRate", 0),
                         b.optString("currency", fallbackCurrency));
                 if (p == null) {
-                    return errorResponse("Could not save tariff", 500);
+                    return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                 }
                 intent = mgr.pendingRepriceIntent(p.getId());
             }
@@ -1317,14 +1224,11 @@ public class ChargingApiHandler {
             // A brand-new tariff can retroactively own past charges at this place.
             RepriceOutcome repricing =
                     repriceHistory(intent);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("tariff", p.toJson());
-            appendRepricing(response, repricing);
-            return response;
+            return repricedResponse(successResponse("tariff", p.toJson()), repricing);
         } catch (Exception e) {
             logger.error("Error saving tariff", e);
-            return errorResponse("Failed to save tariff: " + e.getMessage(), 400);
+            return errorResponse(
+                    Messages.get("errors.charging_tariff_save_failed_with_detail", e.getMessage()), 400);
         }
     }
 
@@ -1337,7 +1241,7 @@ public class ChargingApiHandler {
             TariffManager.RepriceIntent intent;
             synchronized (mgr) {
                 if (!mgr.remove(id)) {
-                    return errorResponse("Could not save tariff", 500);
+                    return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                 }
                 intent = mgr.pendingRepriceIntent("");
             }
@@ -1349,10 +1253,7 @@ public class ChargingApiHandler {
             // cost is never restated.)
             RepriceOutcome repricing =
                     repriceHistory(intent);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            appendRepricing(response, repricing);
-            return response;
+            return repricedResponse(successResponse(), repricing);
         } catch (Exception e) {
             logger.error("Error deleting tariff", e);
             return errorResponse("Failed to delete tariff", 400);
@@ -1367,7 +1268,7 @@ public class ChargingApiHandler {
             TariffManager.RepriceIntent intent;
             synchronized (mgr) {
                 if (!mgr.setDefault(id)) {
-                    return errorResponse("Could not save tariff", 500);
+                    return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                 }
                 intent = mgr.pendingRepriceIntent("");
             }
@@ -1376,11 +1277,8 @@ public class ChargingApiHandler {
             // that are on the global rate before AND after are left untouched.
             RepriceOutcome repricing =
                     repriceHistory(intent);
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("defaultTariffId", TariffManager.getInstance().getDefaultId());
-            appendRepricing(response, repricing);
-            return response;
+            return repricedResponse(
+                    successResponse("defaultTariffId", TariffManager.getInstance().getDefaultId()), repricing);
         } catch (Exception e) {
             logger.error("Error setting default tariff", e);
             return errorResponse("Failed to set default tariff", 400);
@@ -1404,27 +1302,28 @@ public class ChargingApiHandler {
         double dc = b.has("dcRate") ? b.optDouble("dcRate", -1) : -1;
 
         if (b.has("acRate") && (Double.isNaN(ac) || ac < 0 || ac >= 100000)) {
-            return "AC rate must be between 0 and 100000";
+            return Messages.get("errors.charging_tariff_ac_rate_range");
         }
         if (b.has("dcRate") && (Double.isNaN(dc) || dc < 0 || dc >= 100000)) {
-            return "DC rate must be between 0 and 100000";
+            return Messages.get("errors.charging_tariff_dc_rate_range");
         }
         if (isCreate && !(ac > 0) && !(dc > 0)) {
-            return "Enter an AC or DC rate";
+            return Messages.get("errors.charging_tariff_rate_required");
         }
         // A complete zero-rate update can be rejected without reading state.
         // Partial updates are validated against the fresh durable profile by
         // TariffManager.update() under the config lock.
         if (!isCreate && b.has("acRate") && b.has("dcRate")
                 && !(ac > 0) && !(dc > 0)) {
-            return "Enter an AC or DC rate";
+            return Messages.get("errors.charging_tariff_rate_required");
         }
 
         if (b.has("radiusM")) {
             int r = b.optInt("radiusM", -1);
             if (r < TariffProfile.MIN_RADIUS_M || r > TariffProfile.MAX_RADIUS_M) {
-                return "Radius must be between " + TariffProfile.MIN_RADIUS_M
-                        + " and " + TariffProfile.MAX_RADIUS_M + " m";
+                return Messages.get("errors.charging_tariff_radius_range",
+                        String.valueOf(TariffProfile.MIN_RADIUS_M),
+                        String.valueOf(TariffProfile.MAX_RADIUS_M));
             }
         }
         // Validate each coordinate that was SUPPLIED. optDouble yields NaN for a
@@ -1433,14 +1332,14 @@ public class ChargingApiHandler {
         // would be accepted and produce a tariff that can never match.
         if (b.has("lat")) {
             double lat = b.optDouble("lat", Double.NaN);
-            if (Double.isNaN(lat) || lat < -90 || lat > 90) return "Latitude out of range";
+            if (Double.isNaN(lat) || lat < -90 || lat > 90) return Messages.get("errors.charging_tariff_latitude_range");
         }
         if (b.has("lng")) {
             double lng = b.optDouble("lng", Double.NaN);
-            if (Double.isNaN(lng) || lng < -180 || lng > 180) return "Longitude out of range";
+            if (Double.isNaN(lng) || lng < -180 || lng > 180) return Messages.get("errors.charging_tariff_longitude_range");
         }
         if (b.has("label") && b.optString("label", "").length() > 48) {
-            return "Label is too long";
+            return Messages.get("errors.charging_tariff_label_too_long");
         }
         return null;
     }
@@ -1497,7 +1396,13 @@ public class ChargingApiHandler {
         }
         return new RepriceOutcome(
                 0, "failed", false, false,
-                "Tariff was saved, but history repricing could not be queued");
+                Messages.get("errors.charging_tariff_reprice_queue_failed"));
+    }
+
+    private static JSONObject repricedResponse(JSONObject response, RepriceOutcome outcome)
+            throws Exception {
+        appendRepricing(response, outcome);
+        return response;
     }
 
     static void appendRepricing(
@@ -1611,48 +1516,15 @@ public class ChargingApiHandler {
         return manager.getSocDb();
     }
 
-    private void parseQueryParams(String queryString, Map<String, String> params) {
-        if (queryString == null || queryString.isEmpty()) return;
-        String[] pairs = queryString.split("&");
-        for (String pair : pairs) {
-            int eq = pair.indexOf('=');
-            if (eq > 0) {
-                String key = pair.substring(0, eq);
-                String value = eq < pair.length() - 1 ? pair.substring(eq + 1) : "";
-                params.put(key, value);
-            }
-        }
+    private static JSONObject successResponse() throws org.json.JSONException {
+        return new JSONObject().put("success", true);
     }
 
-    private int getIntParam(Map<String, String> params, String key, int defaultValue) {
-        String value = params.get(key);
-        if (value == null || value.isEmpty()) return defaultValue;
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    private long getLongParam(Map<String, String> params, String key, long defaultValue) {
-        String value = params.get(key);
-        if (value == null || value.isEmpty()) return defaultValue;
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
+    private static JSONObject successResponse(String key, Object value) throws org.json.JSONException {
+        return successResponse().put(key, value);
     }
 
     private JSONObject errorResponse(String message, int status) {
-        JSONObject response = new JSONObject();
-        try {
-            response.put("success", false);
-            response.put("error", message);
-            response.put("_status", status);
-        } catch (Exception e) {
-            logger.error("Error building error response", e);
-        }
-        return response;
+        return AnalyticsResponses.error(message, status, logger::error);
     }
 }

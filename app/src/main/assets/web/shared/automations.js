@@ -126,6 +126,21 @@ function escapeHtml(value) {
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// The scheduled AI insights automation is saved with an English name
+// (GenAiInsights.scheduleName); show it in the page language.
+function automationDisplayName(name) {
+    const m = /^AI Insights \u00b7 (Daily|Weekly) (\d{2}:\d{2})$/.exec(name || '');
+    if (!m) return name;
+    return BYD.i18n.t(m[1] === 'Weekly' ? 'automation.insights_schedule_weekly'
+        : 'automation.insights_schedule_daily', { time: m[2] });
+}
+
+// BYD.i18n.plural has no English fallback for a key the active catalog lacks; t() has one.
+function countText(key, n, vars) {
+    const text = BYD.i18n.plural(key, n, vars);
+    return (text && text !== key) ? text : BYD.i18n.t(key, vars);
+}
+
 // ── List sort ──────────────────────────────────────────────────────────────
 // Persisted sort order for the local automation list (automations.html). Pure
 // client-side reordering of what /api/automations/list returned — 'default'
@@ -179,10 +194,54 @@ BYD.automations = {
                 if (id === 'groups') { this.hideGroupForm(); this.loadGroups(); }
             } catch (_) {}
         });
+        if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            BYD.offline.onReconnect(() => this._refreshAfterReconnect());
+        }
+    },
+
+    /** Back online: what failed to load, or is still on its way, loads now; loaded lists and an open form stay.
+     *  While hidden: on the next return to the page, once. */
+    _refreshAfterReconnect() {
+        if (document.hidden) {
+            if (this._reconnectDeferred) return;
+            this._reconnectDeferred = true;
+            const shown = () => {
+                if (document.hidden) return;
+                document.removeEventListener('visibilitychange', shown);
+                this._reconnectDeferred = false;
+                this._refreshAfterReconnect();
+            };
+            document.addEventListener('visibilitychange', shown);
+            return;
+        }
+        // The page's lists didn't load from the car, so the sounds list (a sibling read) likely didn't either.
+        const outage = !!(this._listFailed || this._listPending || this._groupsFailed || this._groupsPending);
+        // Read again on the next form open: an outage fails open to "configured".
+        this._cloudConfigured = null;
+        if (this._appList && !this._appList.length) {
+            this._appList = null;
+            this._appListPromise = null;
+        }
+        if (this._positionListFailed) {
+            this._positionList = null;
+            this._positionListPromise = null;
+            this.loadPositionList();
+        }
+        if (this._listFailed || this._listPending) this.loadAutomations();
+        if (this._groupsFailed || this._groupsPending) this.loadGroups();
+        if (!this.schemaSections().length) this.loadAutomationSchema();
+        // Safety settings still loading or unavailable read again.
+        const box = document.getElementById('safetySettingsStatus');
+        const safety = document.getElementById('safetySettingsStatusText');
+        const shownKey = box && !box.hidden && safety ? safety.getAttribute('data-i18n') : null;
+        if (shownKey === 'automation.safety_unavailable' || shownKey === 'automation.safety_loading') this.loadSettings();
+        if (outage && window.AudioLibrary && typeof AudioLibrary.refresh === 'function') AudioLibrary.refresh();
     },
 
     // Automation-wide settings. Kept separate from the per-automation CRUD above.
     async loadSettings() {
+        // Overlapping reads: a success applies unless a newer success did, a failure only if nothing newer applied.
+        const seq = this._settingsSeq = (this._settingsSeq || 0) + 1;
         const controls = document.getElementById('safetySettingsControls');
         const status = document.getElementById('safetySettingsStatus');
         const statusText = document.getElementById('safetySettingsStatusText');
@@ -214,6 +273,9 @@ BYD.automations = {
                     || typeof data.drivingSafety !== 'object') {
                 throw new Error('invalid safety settings response');
             }
+            if (seq < (this._settingsOk || 0)) return;
+            this._settingsOk = seq;
+            if (seq > (this._settingsLast || 0)) this._settingsLast = seq;
             const el = document.getElementById('autoAllowShell');
             if (el) el.checked = !!data.allowShell;
             const safety = data.drivingSafety;
@@ -231,6 +293,8 @@ BYD.automations = {
             if (controls) controls.hidden = false;
             if (status) status.hidden = true;
         } catch (e) {
+            if (seq < (this._settingsLast || 0)) return;
+            this._settingsLast = seq;
             if (controls) controls.hidden = true;
             if (status) {
                 status.hidden = false;
@@ -399,7 +463,7 @@ BYD.automations = {
             .then(data => {
                 if (data && data.success) {
                     this.loadAutomations();
-                    this.toast(BYD.i18n.t('automation.backup_imported').replace('{0}', String(data.imported)), 'success');
+                    this.toast(countText('automation.backup_imported', data.imported, { 0: String(data.imported) }), 'success');
                 } else {
                     this.toast((data && data.error) ? data.error : BYD.i18n.t('automation.backup_import_failed'), 'error');
                 }
@@ -411,18 +475,24 @@ BYD.automations = {
     },
 
     async loadAutomations() {
+        // Overlapping reads: a success applies unless a newer success did, a failure only if nothing newer
+        // applied. Failed (an error reply carries success:false) and pending feed the reconnect handler.
+        const seq = this._listSeq = (this._listSeq || 0) + 1;
+        this._listPending = true;
+        let data = null;
         try {
             const resp = await fetch('/api/automations/list');
-            const data = await resp.json();
-            if (data) {
-                this.automations = data;
-            } else {
-                this.automations = {};
-            }
+            data = await resp.json();
         } catch (e) {
             console.warn('[Automations] Failed to load automations:', e);
-            this.automations = {};
         }
+        const ok = !!data && data.success !== false;
+        if (ok ? seq < (this._listOk || 0) : seq < (this._listLast || 0)) return;
+        if (ok) this._listOk = seq;
+        if (seq > (this._listLast || 0)) this._listLast = seq;
+        if (seq === this._listSeq) this._listPending = false;
+        this._listFailed = !ok;
+        this.automations = ok ? data : {};
         this.render();
     },
 
@@ -448,6 +518,10 @@ BYD.automations = {
         }
         this.render();
         this.renderForm();
+        // Group cards build their recipe from the schema; skip until the list itself has loaded.
+        if (this._groupsLoaded) {
+            try { this.renderGroupList(); } catch (_) {}
+        }
     },
 
     async refreshLocale() {
@@ -726,11 +800,13 @@ BYD.automations = {
     // `opts.recipe` (local list cards only): wrap the SAME text pieces in recipe markup —
     // block marker, joiners, one chip per step with its icon/hue — so the card's text is
     // unchanged. Without it (community cards) the output is the plain prose, as before.
+    // `opts.sections` limits the output to those section ids (the action-group cards).
     buildAutomationText(automation, opts) {
         const sections = this.schemaSections();
         if (!sections.length) return BYD.i18n.t('automation.failed_to_load_schema');
 
         const recipe = !!(opts && opts.recipe);
+        const onlySections = (opts && Array.isArray(opts.sections)) ? opts.sections : null;
         const chip = (text, hue, iconKey, extraClass) => '<span class="recipe-chip' + (extraClass ? ' ' + extraClass : '')
             + '" data-step-cat="' + hue + '">' + autoIconSvg(iconKey || hue) + '<span class="recipe-text">' + text + '</span></span>';
         const mark = (text, sectionId) => {
@@ -755,7 +831,7 @@ BYD.automations = {
             // optional metadata — absent on older automations, so the card reads
             // exactly as before for them.
             if (automation.name) {
-                result += '<strong class="automation-name">' + escapeHtml(automation.name) + '</strong><br>';
+                result += '<strong class="automation-name">' + escapeHtml(automationDisplayName(automation.name)) + '</strong><br>';
             }
             const runs = automation.triggerCount || 0;
             if (runs > 0) {
@@ -767,6 +843,7 @@ BYD.automations = {
                 result += '<span class="automation-stats">' + stats + '</span><br>';
             }
             for (const section of sections) {
+                if (onlySections && onlySections.indexOf(section.id) < 0) continue;
                 if (section.options && section.options.length) {
                     const sectionData = (automation[section.id] != null) ? automation[section.id] : [];
                     // Skip an empty else section entirely so automations without an
@@ -844,14 +921,16 @@ BYD.automations = {
             if (gvar) out += '(' + this.automationValueToText(gvar, entryVars[gvar.id]) + ') ';
             return out;
         }
-        if (dataVars.length) out += '(';
+        const parts = [];
         for (const variable of dataVars) {
+            // A shared/older entry has no value for a variable added later: leave it out.
+            if (!variable.signalAddress && entryVars[variable.id] === undefined) continue;
             const raw = variable.signalAddress
                 ? this._lhsAddress(entryVars[variable.id], entryVars.name, data)
                 : entryVars[variable.id];
-            out += variable.label + '=' + this.automationValueToText(variable, raw) + ',';
+            parts.push(variable.label + '=' + this.automationValueToText(variable, raw));
         }
-        if (dataVars.length) out = out.slice(0, out.length - 1) + ') ';
+        if (parts.length) out += '(' + parts.join(',') + ') ';
         // comparator/value live directly on the entry (not under .variables).
         if (data.comparator && data.value) {
             for (const variable of ['comparator', 'value']) {
@@ -3500,182 +3579,104 @@ BYD.automations = {
         return d.innerHTML;
     },
 
-    // Installed-app dropdown, populated live from GET /api/apps/list. The value
-    // stored is the package name; the label shown is the app's display name.
-    // Unlike enum, options are NOT in the schema (apps differ per device).
+    // All live pickers share the same placeholder, missing-value preservation and
+    // validation lifecycle. Loaders keep their own caching and endpoint policies.
+    createAsyncPicker(data, defaultValue, eventListener, config) {
+        const selector = document.createElement('select');
+        selector.classList.add('input', 'enum', config.cssClass);
+        const appendOption = (parent, value, label) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            parent.append(option);
+        };
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = data.label;
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        placeholder.hidden = true;
+        selector.append(placeholder);
+
+        const changeEvent = () => {
+            const ok = !!selector.value;
+            selector.classList.toggle('invalid', !ok);
+            if (ok && eventListener) eventListener(selector, selector.value);
+        };
+        const sync = () => {
+            changeEvent();
+            // The form may have checked validity before the async options arrived.
+            this._syncSaveDisabled();
+        };
+        selector.addEventListener('change', changeEvent);
+
+        config.load().then(items => {
+            while (selector.options.length > 1) selector.remove(1);
+            const add = (parent, item) => appendOption(parent, config.value(item), config.label(item));
+            if (config.render) {
+                config.render(selector, items, add);
+            } else {
+                items.forEach(item => add(selector, item));
+            }
+            // Retain deleted/uninstalled targets instead of silently losing the binding.
+            if (defaultValue && !items.some(item => config.value(item) === defaultValue)) {
+                const label = config.missingLabel ? config.missingLabel(defaultValue)
+                    : defaultValue + ' ' + BYD.i18n.t('automation.cond_signal_missing');
+                appendOption(selector, defaultValue, label);
+            }
+            if (defaultValue) selector.value = defaultValue;
+            sync();
+        }).catch(sync);
+        changeEvent();
+        return selector;
+    },
+
+    // Installed apps store the package name, not the display label.
     createAppInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'app');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (apps) => {
-            // Drop any previously-added app options (keep the placeholder at index 0).
-            while (selector.options.length > 1) selector.remove(1);
-            for (const app of apps) {
-                const opt = document.createElement('option');
-                opt.value = app.package;
-                opt.textContent = app.label || app.package;
-                selector.append(opt);
-            }
-            // If the stored package isn't in the list (uninstalled since), add it so
-            // the binding still shows what it points at rather than silently blanking.
-            if (defaultValue && !apps.some(a => a.package === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue;
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            // The list resolves asynchronously — AFTER showForm() already ran
-            // _syncSaveDisabled() while this field was still the placeholder-only
-            // (invalid) state. Re-sync now that a valid default may have cleared
-            // .invalid, or Save stays stuck disabled (pointer-events:none) until
-            // the user touches another field.
-            this._syncSaveDisabled();
-        };
-
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-
-        // Async-load the app list once; reuse the cache on subsequent renders.
-        this.loadAppList().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'app', load: () => this.loadAppList(),
+            value: app => app.package, label: app => app.label || app.package,
+            missingLabel: value => value
+        });
     },
 
-    // Saved seat/mirror position dropdown, populated live from GET /api/positions. The
-    // value stored is the position ID, never its name: a captured position's name is
-    // rebuilt from the car on every capture, so a name-keyed binding would silently stop
-    // matching after a rename in the car. Options are NOT in the schema (positions are
-    // created and deleted at runtime, and captured ones differ per signed-in DiLink
-    // profile). Mirrors createAppInput, with optgroups because the list mixes the user's
-    // own positions with the car's slots for one or more profiles.
+    // Seat/mirror positions store the stable id, grouped by ownership/profile.
     createSeatPositionInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'seat-position');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (positions) => {
-            while (selector.options.length > 1) selector.remove(1);
-
-            const add = (parent, p) => {
-                const opt = document.createElement('option');
-                opt.value = p.id;
-                opt.textContent = p.name || p.id;
-                parent.append(opt);
-            };
-            const group = (label) => {
-                const g = document.createElement('optgroup');
-                g.label = label;
-                selector.append(g);
-                return g;
-            };
-
-            const mine = positions.filter(p => p.source === 'user');
-            if (mine.length) {
-                const g = group(BYD.i18n.t('automation.positions_mine'));
-                mine.forEach(p => add(g, p));
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'seat-position', load: () => this.loadPositionList(),
+            value: p => p.id, label: p => p.name || p.id,
+            missingLabel: value => value + ' (' + BYD.i18n.t('automation.position_missing') + ')',
+            render: (selector, positions, add) => {
+                const group = label => {
+                    const g = document.createElement('optgroup');
+                    g.label = label;
+                    selector.append(g);
+                    return g;
+                };
+                const mine = positions.filter(p => p.source === 'user');
+                if (mine.length) {
+                    const g = group(BYD.i18n.t('automation.positions_mine'));
+                    mine.forEach(p => add(g, p));
+                }
+                // Preserve profile order and keep captured slots separate from user positions.
+                const profiles = [];
+                positions.forEach(p => {
+                    if (p.source === 'captured' && profiles.indexOf(p.profile) === -1) profiles.push(p.profile);
+                });
+                profiles.forEach(prof => {
+                    const g = group(BYD.i18n.t('automation.positions_from_car') + ' — ' + prof);
+                    positions.filter(p => p.source === 'captured' && p.profile === prof).forEach(p => add(g, p));
+                });
             }
-            // Captured positions are per-profile, so group by profile — the same slot
-            // number means different geometry for a different signed-in account.
-            const profiles = [];
-            positions.forEach(p => {
-                if (p.source === 'captured' && profiles.indexOf(p.profile) === -1) profiles.push(p.profile);
-            });
-            profiles.forEach(prof => {
-                const g = group(BYD.i18n.t('automation.positions_from_car') + ' — ' + prof);
-                positions.filter(p => p.source === 'captured' && p.profile === prof).forEach(p => add(g, p));
-            });
-
-            // If the stored id isn't in the list (deleted since), add it so the binding
-            // shows what it points at rather than silently blanking — same as apps.
-            if (defaultValue && !positions.some(p => p.id === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (' + BYD.i18n.t('automation.position_missing') + ')';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            // Same reason as createAppInput: the list resolves after showForm() already
-            // ran _syncSaveDisabled() against the placeholder-only state.
-            this._syncSaveDisabled();
-        };
-
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-
-        this.loadPositionList().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        });
     },
 
-    // Uploaded-sound dropdown, populated live from GET /api/audio/library. The value
-    // stored is the sound's filename; options are NOT in the schema (they differ per
-    // device and change as the user uploads/deletes). Mirrors createAppInput.
+    // Uploaded sounds store the filename.
     createAudioInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'audio');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (sounds) => {
-            while (selector.options.length > 1) selector.remove(1);
-            for (const s of sounds) {
-                const opt = document.createElement('option');
-                opt.value = s.name;
-                opt.textContent = s.name;
-                selector.append(opt);
-            }
-            // If the stored sound was deleted since, keep showing it so the binding
-            // reveals what it points at rather than silently blanking.
-            if (defaultValue && !sounds.some(s => s.name === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (missing)';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            this._syncSaveDisabled();
-        };
-
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-
-        this.loadAudioList().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'audio', load: () => this.loadAudioList(),
+            value: s => s.name, label: s => s.name
+        });
     },
 
     // Fetch (fresh each render — no cache, since the user may have just uploaded a
@@ -3687,48 +3688,12 @@ BYD.automations = {
             .catch(() => []);
     },
 
-    // Live-populated action-group dropdown (mirrors createAudioInput): the stored value
-    // is the group id; the label shows the group name. Fetched fresh each render since
-    // the user may have just created a group. A stored id that no longer resolves is
-    // still shown (marked missing) so the binding reveals what it points at.
+    // Action groups store the group id, not its name.
     createActionGroupInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'action-group');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (groups) => {
-            while (selector.options.length > 1) selector.remove(1);
-            for (const g of groups) {
-                const opt = document.createElement('option');
-                opt.value = g.id;
-                opt.textContent = g.name;
-                selector.append(opt);
-            }
-            if (defaultValue && !groups.some(g => g.id === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (missing)';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            this._syncSaveDisabled();
-        };
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-        this.loadActionGroups().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'action-group', load: () => this.loadActionGroups(),
+            value: g => g.id, label: g => g.name
+        });
     },
 
     // Fetch the saved action groups. Resolves to [{id, name}]. Fresh each render.
@@ -3739,47 +3704,12 @@ BYD.automations = {
             .catch(() => []);
     },
 
-    // Live-populated OTHER-automation picker for the "Control Automation" action. Value
-    // is the target automation's id; label is its name (or generated fallback). Excludes
-    // the automation currently being edited so a rule can't target itself in the picker.
+    // Control Automation stores the target id; the loader excludes the edited rule.
     createAutomationRefInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'automation-ref');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (autos) => {
-            while (selector.options.length > 1) selector.remove(1);
-            for (const a of autos) {
-                const opt = document.createElement('option');
-                opt.value = a.id;
-                opt.textContent = a.name;
-                selector.append(opt);
-            }
-            if (defaultValue && !autos.some(a => a.id === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (missing)';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            this._syncSaveDisabled();
-        };
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-        this.loadAutomationRefs().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'automation-ref', load: () => this.loadAutomationRefs(),
+            value: a => a.id, label: a => automationDisplayName(a.name)
+        });
     },
 
     // Fetch the [{id,name}] picker list, excluding the automation being edited.
@@ -3816,6 +3746,7 @@ BYD.automations = {
             .then(r => r.json())
             .then(j => {
                 this._positionList = (j && Array.isArray(j.positions)) ? j.positions : [];
+                this._positionListFailed = !(j && Array.isArray(j.positions));
                 // Re-render the automation list now the cache is fresh, or a card summary
                 // would show the raw position id until the next full reload. loadPositions
                 // and loadAutomations race on init. Cheap no-op when the list is empty.
@@ -3824,7 +3755,7 @@ BYD.automations = {
                 } catch (_) {}
                 return this._positionList;
             })
-            .catch(() => { this._positionList = []; return this._positionList; });
+            .catch(() => { this._positionList = []; this._positionListFailed = true; return this._positionList; });
         return this._positionListPromise;
     },
 
@@ -4030,20 +3961,30 @@ BYD.automations = {
 
     groupData: null,      // the group currently open in the editor, or null
     _groups: [],          // cached [{id, name, actions}] for the list
+    _groupsLoaded: false, // true once loadGroups() has filled _groups at least once
 
     // Load + render the saved groups into #groupList (called on init + after any change).
     async loadGroups() {
+        // Same reply rule and failed/pending flags as loadAutomations.
+        const seq = this._groupsSeq = (this._groupsSeq || 0) + 1;
+        this._groupsPending = true;
+        let map = null;
         try {
             const resp = await fetch('/api/action-groups', { cache: 'no-store' });
-            const map = await resp.json();
-            // Shape: { id: {name, actions:[...]} }. Flatten to an array for the list.
-            this._groups = Object.keys(map || {}).map(id => ({
-                id, name: (map[id] && map[id].name) || id,
-                actions: (map[id] && map[id].actions) || []
-            }));
-        } catch (e) {
-            this._groups = [];
-        }
+            map = await resp.json();
+        } catch (e) { /* counted as a failed read below */ }
+        const ok = !!map && map.success !== false;
+        if (ok ? seq < (this._groupsOk || 0) : seq < (this._groupsLast || 0)) return;
+        if (ok) this._groupsOk = seq;
+        if (seq > (this._groupsLast || 0)) this._groupsLast = seq;
+        if (seq === this._groupsSeq) this._groupsPending = false;
+        this._groupsFailed = !ok;
+        // Shape: { id: {name, actions:[...]} }. Flatten to an array for the list.
+        this._groups = ok ? Object.keys(map).map(id => ({
+            id, name: (map[id] && map[id].name) || id,
+            actions: (map[id] && map[id].actions) || []
+        })) : [];
+        this._groupsLoaded = true;
         this.renderGroupList();
         // The saved-automation cards resolve an "Action Group" action's stored UUID to
         // its friendly name via this._groups (see automationValueToText). loadGroups()
@@ -4109,8 +4050,8 @@ BYD.automations = {
                     // Refreshes the group list AND re-renders the automation cards, so an
                     // "Action Group" action shows the imported group's name, not its UUID.
                     this.loadGroups();
-                    this.toast(BYD.i18n.t('automation.groups_backup_imported')
-                        .replace('{0}', String(data.imported)), 'success');
+                    this.toast(countText('automation.groups_backup_imported', data.imported,
+                        { 0: String(data.imported) }), 'success');
                 } else {
                     this.toast((data && data.error) ? data.error : BYD.i18n.t('automation.groups_backup_import_failed'), 'error');
                 }
@@ -4131,36 +4072,70 @@ BYD.automations = {
             return;
         }
         if (empty) empty.style.display = 'none';
-        for (const g of this._groups) {
-            const card = document.createElement('div');
-            card.classList.add('card', 'group-card');
-            const body = document.createElement('div');
-            body.classList.add('group-card-body');
-            const info = document.createElement('div');
-            info.classList.add('group-card-info');
-            const name = document.createElement('div');
-            name.classList.add('group-card-name');
-            name.textContent = g.name;
-            const meta = document.createElement('div');
-            meta.classList.add('group-card-meta');
-            meta.textContent = BYD.i18n.t('automation.group_action_count').replace('{n}', (g.actions || []).length);
-            info.append(name, meta);
-            const actions = document.createElement('div');
-            actions.classList.add('group-card-actions');
-            const edit = document.createElement('button');
-            edit.classList.add('btn', 'btn-secondary');
-            edit.textContent = BYD.i18n.t('common.edit');
-            edit.addEventListener('click', () => this.showGroupForm(g));
-            const del = document.createElement('button');
-            del.classList.add('delete', 'icon-btn', 'danger');
-            del.title = BYD.i18n.t('automation.delete_row');
-            del.innerHTML = deleteIcon;
-            del.addEventListener('click', () => this.deleteGroup(g.id, g.name));
-            actions.append(edit, del);
-            body.append(info, actions);
-            card.append(body);
-            list.append(card);
+        for (const g of this._groups) list.append(this.createGroupElement(g));
+    },
+
+    // Same card shape as an automation (recipe chips + icon actions), minus the mode row.
+    createGroupElement(g) {
+        const card = document.createElement('div');
+        card.classList.add('card', 'group-card');
+        card.setAttribute('data-group-id', g.id);
+
+        const header = document.createElement('div');
+        header.classList.add('header');
+        card.append(header);
+
+        const info = document.createElement('div');
+        info.classList.add('info', 'recipe-info');
+        const acts = Array.isArray(g.actions) ? g.actions : [];
+        let html = '<strong class="automation-name">' + escapeHtml(g.name) + '</strong><br>'
+            + '<span class="automation-stats">'
+            + escapeHtml(countText('automation.group_action_count', acts.length, { n: acts.length }))
+            + '</span><br>';
+        if (this.schemaSections().length) {
+            html += this.buildAutomationText({ actions: acts }, { recipe: true, sections: ['actions'] });
         }
+        info.innerHTML = html;
+        header.append(info);
+
+        const actions = document.createElement('div');
+        actions.classList.add('actions');
+        header.append(actions);
+        const addButton = (title, icon, extra, onClick) => {
+            const b = document.createElement('button');
+            b.classList.add('action', 'icon-btn');
+            if (extra) b.classList.add(extra);
+            b.title = title;
+            b.setAttribute('aria-label', title);
+            b.innerHTML = icon;
+            b.addEventListener('click', () => onClick(b));
+            actions.append(b);
+            return b;
+        };
+        addButton(BYD.i18n.t('automation.trigger'), triggerIcon, 'run-btn', (b) => this.runGroup(g.id, b));
+        // No id, so Save creates a new group (mirrors the automation copy button).
+        addButton(BYD.i18n.t('automation.copy_group'), copyIcon, null,
+            () => this.showGroupForm({ name: g.name, actions: acts }));
+        addButton(BYD.i18n.t('automation.edit_group'), editIcon, null, () => this.showGroupForm(g));
+        addButton(BYD.i18n.t('common.delete'), deleteIcon, 'danger', () => this.deleteGroup(g.id, g.name));
+        return card;
+    },
+
+    async runGroup(id, btn) {
+        const card = btn && btn.closest ? btn.closest('.card') : null;
+        if (btn) {
+            if (btn.classList.contains('is-running')) return;
+            this._setRunState(btn, card, 'running');
+        }
+        let ok = false;
+        try {
+            const resp = await fetch('/api/action-groups/' + encodeURIComponent(id) + '/run', { method: 'POST' });
+            const result = await resp.json();
+            ok = !!(result && result.success);
+        } catch (e) {}
+        if (btn) this._setRunState(btn, card, ok ? 'done' : 'failed');
+        if (ok) return this.toast(BYD.i18n.t('automation.toast_group_ran'), 'success');
+        this.toast(BYD.i18n.t('errors.generic'), 'error');
     },
 
     // Open the group editor for a new (g == null) or existing group. Deep-clones so

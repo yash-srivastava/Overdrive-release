@@ -13,7 +13,6 @@ import com.overdrive.app.monitor.VehicleDataMonitor;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,7 +51,7 @@ public class MqttConnectionManager {
 
     // Serial executor for connection lifecycle (connect/disconnect). Paho's connect blocks up to
     // ~10s and disconnect up to 5s; running them on the caller's thread would blow the IPC socket's
-    // 3s read timeout (MqttApiHandler) and make add/update/delete look like they failed. Offloading
+    // 3s read timeout (DaemonIpcHttpProxy) and make add/update/delete look like they failed. Offloading
     // here lets the IPC call return immediately while the broker is (re)connected in the background.
     private final ExecutorService controlExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "MQTT-control");
@@ -559,23 +558,6 @@ public class MqttConnectionManager {
     }
 
     /**
-     * Get status of a single connection.
-     */
-    public JSONObject getConnectionStatus(String id) {
-        MqttConnectionConfig config = store.getById(id);
-        if (config == null) return null;
-
-        JSONObject entry = config.toSafeJson();
-        MqttPublisherService publisher = publishers.get(id);
-        if (publisher != null) {
-            try {
-                entry.put("status", publisher.getStatus());
-            } catch (Exception ignored) {}
-        }
-        return entry;
-    }
-
-    /**
      * Get the latest telemetry snapshot (for UI preview).
      */
     public JSONObject getLatestTelemetry() {
@@ -676,6 +658,8 @@ public class MqttConnectionManager {
             // visible while this publisher is online without a current vehicle snapshot.
             payload.put("cabin_temp", JSONObject.NULL);
             payload.put("inside_temp", JSONObject.NULL);
+            // Clear a formerly retained mode when the new session cannot identify it.
+            payload.put("op_mode", JSONObject.NULL);
 
             // Read BYD data from cached snapshot (refreshed by BydDataCollector's 5s polling timer)
             BydDataCollector collector = BydDataCollector.getInstance();
@@ -1192,7 +1176,7 @@ public class MqttConnectionManager {
 
                 // Energy / range / consumption
                 if (vd.energyMode != BydVehicleData.UNAVAILABLE) payload.put("energy_mode", vd.energyMode);
-                if (vd.operationMode != BydVehicleData.UNAVAILABLE) payload.put("op_mode", vd.operationMode);
+                if (vd.operationMode >= 1 && vd.operationMode <= 4) payload.put("op_mode", vd.operationMode);
                 if (!Double.isNaN(vd.totalElecCon) && vd.totalElecCon >= 0) payload.put("total_elec_con", vd.totalElecCon);
                 if (!Double.isNaN(vd.totalFuelCon) && vd.totalFuelCon >= 0) payload.put("total_fuel_con", vd.totalFuelCon);
                 if (vd.fuelRangeKm != BydVehicleData.UNAVAILABLE
@@ -1711,8 +1695,6 @@ public class MqttConnectionManager {
 
     // ==================== GETTERS ====================
 
-    public MqttConnectionStore getStore() { return store; }
-    public boolean isInitialized() { return initialized; }
     public int getActiveCount() { return publishers.size(); }
 
     /**

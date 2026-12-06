@@ -18,21 +18,16 @@ class SingboxController(
     override val type = DaemonType.SINGBOX_PROXY
     
     override fun start(callback: DaemonCallback) {
+        // #1700: only the official build carries a VLESS server; never route traffic otherwise.
+        if (!com.overdrive.app.daemon.proxy.ProxyConfiguration.isConfigured()) {
+            callback.onError(AppLocaleContext.of(context).getString(R.string.singbox_not_configured))
+            return
+        }
         callback.onStatusChanged(DaemonStatus.STARTING, "Starting sing-box proxy...")
         
-        adbLauncher.launchProxyDaemon(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {
-                callback.onStatusChanged(DaemonStatus.STARTING, message)
-            }
-            
-            override fun onLaunched() {
-                callback.onStatusChanged(DaemonStatus.RUNNING, AppLocaleContext.of(context).getString(R.string.singbox_status_running))
-            }
-            
-            override fun onError(error: String) {
-                callback.onError(error)
-            }
-        })
+        adbLauncher.launchProxyDaemon(callback.startCallback(message = {
+            AppLocaleContext.of(context).getString(R.string.singbox_status_running)
+        }))
     }
     
     override fun stop(callback: DaemonCallback) {
@@ -47,43 +42,23 @@ class SingboxController(
         // already routes through executeScript (tmpfile, no self-match)
         // and clears the global http_proxy settings as part of its
         // body — so we don't also need restoreProxySettings here.
-        adbLauncher.stopSentryProxy(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {}
-            override fun onLaunched() {
-                callback.onStatusChanged(DaemonStatus.STOPPED, "Sing-box proxy stopped")
-            }
-            override fun onError(error: String) {
-                callback.onStatusChanged(DaemonStatus.STOPPED, "Sing-box proxy stopped")
-            }
-        })
+        adbLauncher.stopSentryProxy(
+            callback.stopCallback("Sing-box proxy stopped", reportFailureAsStopped = true)
+        )
     }
     
     override fun isRunning(callback: (Boolean) -> Unit) {
         adbLauncher.executeShellCommand(
-            "ps -A | grep sing-box | grep -v grep",
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {
-                    callback(message.trim().isNotEmpty())
-                }
-                override fun onLaunched() {}
-                override fun onError(error: String) {
-                    callback(false)
-                }
-            }
+            // pidof reports the process itself, never its `sh -c` probe wrapper.
+            "pidof sing-box 2>/dev/null || true",
+            runningProbeCallback(callback)
         )
     }
     
     override fun cleanup() {
         // Same pattern as stop() — kill both sing-box and its sentry_proxy
         // parent so we don't leak a zombie wrapper.
-        adbLauncher.stopSentryProxy(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {}
-            override fun onLaunched() {}
-            override fun onError(error: String) {}
-        })
+        adbLauncher.stopSentryProxy(CleanupLaunchCallback)
     }
-    
-    // restoreProxySettings() removed — stopSentryProxy already clears
-    // global_http_proxy_host/port/exclusion_list in its tmpfile script,
-    // which is correct for the GlobalProxyDaemon-managed flow.
+
 }

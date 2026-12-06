@@ -33,8 +33,7 @@ public class TelegramApiHandler {
 
     // SecureRandom (not Math.random()) — the PIN gates Telegram pairing,
     // which is the only authentication boundary between an attacker who
-    // can reach the bot and our device. Use the same RNG flavor that
-    // PairingManager uses for its in-memory PIN.
+    // can reach the bot and our device.
     private static final java.security.SecureRandom PIN_RNG =
             new java.security.SecureRandom();
 
@@ -126,6 +125,7 @@ public class TelegramApiHandler {
         response.put("videoUploads",        UnifiedTelegramConfig.isVideoUploads());
         response.put("autoStartAccOff",     UnifiedTelegramConfig.isAutoStartAccOff());
         response.put("tyreAlerts",          UnifiedTelegramConfig.isTyreAlerts());
+        response.put("loginAlerts",         UnifiedTelegramConfig.isLoginAlerts());
         response.put("parkingMessages",     UnifiedTelegramConfig.isParkingMessages());
         // The native Daemons-screen switch ("keep the bot running") is a separate,
         // stronger signal than the parked-only autoStartAccOff toggle above. Both
@@ -159,17 +159,18 @@ public class TelegramApiHandler {
             String token = req.optString("token", "").trim();
             if (token.isEmpty()) {
                 response.put("success", false);
-                response.put("error", "Token is empty");
+                response.put("error", Messages.get("errors.telegram_token_empty"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
             // Quick format sanity — Telegram tokens are "<digits>:<base64ish>".
             if (!token.contains(":") || token.length() < 30) {
                 response.put("success", false);
-                response.put("error", "Invalid token format");
+                response.put("error", Messages.get("errors.telegram_token_invalid_format"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_telegram"), out)) return;
 
             GetMeResult gm = telegramGetMe(token);
             if (gm.result == null) {
@@ -179,11 +180,10 @@ public class TelegramApiHandler {
                 // so the user knows what to fix instead of a vague combined msg.
                 if (gm.rejectedByTelegram) {
                     response.put("error", gm.description != null && !gm.description.isEmpty()
-                            ? ("Telegram rejected this token: " + gm.description)
-                            : "Telegram rejected this token — check it's correct and not revoked");
+                            ? Messages.get("errors.telegram_token_rejected_with_reason", gm.description)
+                            : Messages.get("errors.telegram_token_rejected"));
                 } else {
-                    response.put("error", "Couldn't reach Telegram. Check the head unit's "
-                            + "internet/proxy connection and try again.");
+                    response.put("error", Messages.get("errors.telegram_unreachable"));
                 }
                 HttpResponse.sendJson(out, response.toString());
                 return;
@@ -238,6 +238,7 @@ public class TelegramApiHandler {
         JSONObject response = new JSONObject();
         try {
             JSONObject req = new JSONObject(body == null ? "{}" : body);
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_telegram"), out)) return;
             String[][] map = new String[][]{
                 { "videoUploads",        UnifiedTelegramConfig.K_VIDEO_UPLOADS },
                 { "autoStartAccOff",     UnifiedTelegramConfig.K_AUTO_START },
@@ -245,6 +246,7 @@ public class TelegramApiHandler {
                 { "connectivityUpdates", UnifiedTelegramConfig.K_CONNECTIVITY },
                 { "motionText",          UnifiedTelegramConfig.K_MOTION_TEXT },
                 { "tyreAlerts",          UnifiedTelegramConfig.K_TYRE_ALERTS },
+                { "loginAlerts",         UnifiedTelegramConfig.K_LOGIN_ALERTS },
                 { "parkingMessages",     UnifiedTelegramConfig.K_PARKING_MESSAGES }
             };
             for (int i = 0; i < map.length; i++) {
@@ -285,10 +287,11 @@ public class TelegramApiHandler {
         try {
             if (!UnifiedTelegramConfig.hasBotToken()) {
                 response.put("success", false);
-                response.put("error", "Set the bot token first");
+                response.put("error", Messages.get("errors.telegram_token_required"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_telegram"), out)) return;
             // Generate a 6-digit zero-padded PIN.
             int n = PIN_RNG.nextInt(1_000_000);
             String pin = String.format(java.util.Locale.US, "%06d", n);
@@ -309,6 +312,7 @@ public class TelegramApiHandler {
 
     /** POST /api/telegram/owner/clear — unpair without losing the bot token. */
     private static void handleOwnerClear(OutputStream out) throws Exception {
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_telegram"), out)) return;
         UnifiedTelegramConfig.clearOwner();
 
         JSONObject response = new JSONObject();
@@ -318,6 +322,7 @@ public class TelegramApiHandler {
 
     /** POST /api/telegram/clear — full wipe (token + bot info + owner). */
     private static void handleClear(OutputStream out) throws Exception {
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_telegram"), out)) return;
         UnifiedTelegramConfig.clearAll();
 
         JSONObject response = new JSONObject();

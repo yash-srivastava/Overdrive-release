@@ -53,30 +53,20 @@ public class GlobalProxyDaemon {
     private static String SINGBOX_NAME() { return Safe.s("DctRKb8o3mNJ2B6M4PEoFg=="); }
     /** pgrep -f sing-box */
     private static String PGREP_SINGBOX() { return Safe.s("9ipr8gAWZBFa60ui235T/rrplvZH34LqrU8QEESPJhQ="); }
-    /** pkill -9 -f sing-box */
-    private static String KILL_SINGBOX() { return Safe.s("nmb9om2QcwiF1T7zMRJPyl8AlCmIEFx3vJQ/XJLYoW4="); }
-    /** settings put global http_proxy */
-    private static String SETTINGS_HTTP_PROXY() { return Safe.s("kSl507BgPZXbv0JUusGzZtZZFBcjQ2R+d3/C7e8ZtUQuYsjHLD46mEwmaY7YR2cV"); }
-    /** settings put global global_http_proxy_host */
-    private static String SETTINGS_PROXY_HOST() { return Safe.s("kSl507BgPZXbv0JUusGzZnGKkVWqt0LyYis5GQNSnGHkz6qPd6BcemXYwtnBTDajEUEt+3yL2O7fuOSB90onng=="); }
-    /** settings put global global_http_proxy_port */
-    private static String SETTINGS_PROXY_PORT() { return Safe.s("kSl507BgPZXbv0JUusGzZnGKkVWqt0LyYis5GQNSnGH6LFCzLqbGFlD2EngMGefa"); }
-    /** settings put global global_http_proxy_exclusion_list */
-    private static String SETTINGS_PROXY_EXCLUSION() { return Safe.s("kSl507BgPZXbv0JUusGzZnGKkVWqt0LyYis5GQNSnGGOecWapYNZORy+W9AwDB7WjWi7RBAdzApKbsHlHhozKw=="); }
-    /** localhost,127.0.0.1,*.local,10.*,192.168.* */
-    private static String PROXY_EXCLUSIONS() { return Safe.s("W7U2p2zXmYFyuvgULJIqsoxZjUDWIXt7EPxQTiIZSC2LArvfp3HcABvEZcmXXayC"); }
 
-    // ==================== VLESS SERVER CREDENTIALS (encrypted) ====================
+    // ==================== VLESS SERVER CREDENTIALS ====================
+    // #1700: one source (Enc, filled from the official build's private properties); empty in
+    // open-source builds, where the proxy refuses to start.
     /** [VLESS server IP] */
-    private static String SERVER_IP() { return Safe.s("Z1e89edb4BHkcdq18ZwS4g=="); }
+    private static String SERVER_IP() { return com.overdrive.app.daemon.proxy.Enc.PROXY_SERVER_IP; }
     /** [VLESS UUID] */
-    private static String UUID() { return Safe.s("Y4LjDZ/o19unOrs5FoJBf5MjCDMSI/PGZXX9WqDp2Y4JJPBSUh2sYkt1ymAV0v2L"); }
+    private static String UUID() { return com.overdrive.app.daemon.proxy.Enc.PROXY_UUID; }
     /** [VLESS short_id] */
-    private static String SHORT_ID() { return Safe.s("o/bXp+lFk608hy8OWTfuELQgU4pZxSk/2VDwpg+KW/o="); }
+    private static String SHORT_ID() { return com.overdrive.app.daemon.proxy.Enc.PROXY_SHORT_ID; }
     /** [VLESS public_key] */
-    private static String PUBLIC_KEY() { return Safe.s("A37D/HxqBdi7vuJ5cyw8gh2VvwTgbS9cbhEaDv78GqpZznF3x5JiRMDj9WJpQ7Gm"); }
+    private static String PUBLIC_KEY() { return com.overdrive.app.daemon.proxy.Enc.PROXY_PUBLIC_KEY; }
     /** [VLESS SNI] */
-    private static String SNI() { return Safe.s("u7674GDA85JNqEffkyiqRg=="); }
+    private static String SNI() { return com.overdrive.app.daemon.proxy.Enc.PROXY_SNI; }
 
     public static void main(String[] args) {
         com.overdrive.app.util.ScratchRoot.bootstrapFromEnv();
@@ -84,6 +74,12 @@ public class GlobalProxyDaemon {
 
         try {
             // Acquire WakeLock to keep CPU running when screen is off
+            if (!com.overdrive.app.daemon.proxy.ProxyConfiguration.INSTANCE.isConfigured()) {
+                // #1700: no VLESS server in this build. Never route traffic anywhere by default.
+                log("No VLESS server configured in this build — sing-box proxy not started");
+                return;
+            }
+
             acquireWakeLock();
 
             enableProxy();
@@ -162,9 +158,8 @@ public class GlobalProxyDaemon {
     }
 
     /**
-     * Inbound bind address. Always loopback: SECURITY (run-2 fix) — the 8119
-     * mixed-in must never be widened to the wildcard address. Tethered clients
-     * use the dedicated, authenticated clients-in inbound on 8122 instead.
+     * Inbound bind address: always loopback. Hotspot clients use the cellular relay (8121) or the
+     * client tunnel (8122); a wide bind here only opened this unauthenticated proxy to any LAN.
      */
     private static String inboundListen() {
         return LOCALHOST();
@@ -329,12 +324,6 @@ public class GlobalProxyDaemon {
         // - ABRP/Telegram/Updater: ProxyHelper.getHttpProxy() via OkHttp
         // - MQTT: ProxyHelper.getMqttSocketFactory() via Paho
         // - Zrok/Cloudflared: HTTP_PROXY env var set per-process at launch
-        //
-        // execShell(SETTINGS_HTTP_PROXY() + PROXY_PORT);
-        // execShell(SETTINGS_PROXY_HOST());
-        // execShell(SETTINGS_PROXY_PORT() + PROXY_PORT);
-        // execShell(SETTINGS_PROXY_EXCLUSION() + PROXY_EXCLUSIONS() + "\"");
-        
         // Clear any stale proxy settings from previous versions
         execShell("settings delete global http_proxy 2>/dev/null");
         execShell("settings delete global global_http_proxy_host 2>/dev/null");

@@ -1,24 +1,20 @@
 package com.overdrive.app.server;
 
-import android.util.Base64;
-
 import com.overdrive.app.communication.CabinAudioController;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
 import com.overdrive.app.communication.VehicleCommunicationSafety;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.WebSocketFrames.Frame;
+import com.overdrive.app.server.WebSocketFrames.IdleReadTimeout;
 
 import org.json.JSONObject;
 
-import java.io.BufferedOutputStream;
-import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -28,8 +24,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Authenticated cabin-microphone listener at {@code /ws/cabin-audio}. */
 public final class CabinAudioWebSocket {
 
-    private static final String WS_MAGIC =
-            "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private static final DaemonLogger logger =
             DaemonLogger.getInstance("CabinAudio");
     private static final AtomicReference<Session> ACTIVE = new AtomicReference<>();
@@ -58,12 +52,16 @@ public final class CabinAudioWebSocket {
     }
 
     public static void handle(Socket client, String websocketKey) {
+        handle(client, websocketKey, null);
+    }
+
+    static void handle(Socket client, String websocketKey, InputStream upgradedInput) {
         Session session = new Session(client);
         try {
-            session.handshake(websocketKey);
+            session.handshake(websocketKey, upgradedInput);
             if (!ACTIVE.compareAndSet(null, session)) {
                 session.failAndClose(
-                        "Another cabin listener is already active", 1013);
+                        Messages.get("communicate.availability.listener_busy_reason"), 1013);
                 return;
             }
             session.run();
@@ -117,19 +115,10 @@ public final class CabinAudioWebSocket {
             }
         }
 
-        void handshake(String key) throws Exception {
-            input = socket.getInputStream();
-            output = new BufferedOutputStream(socket.getOutputStream(), 16 * 1024);
-            String response = "HTTP/1.1 101 Switching Protocols\r\n"
-                    + "Upgrade: websocket\r\n"
-                    + "Connection: Upgrade\r\n"
-                    + "Sec-WebSocket-Accept: " + websocketAccept(key)
-                    + "\r\n\r\n";
-            output.write(response.getBytes(StandardCharsets.US_ASCII));
-            output.flush();
-            socket.setTcpNoDelay(true);
-            socket.setKeepAlive(true);
-            socket.setSoTimeout(1_000);
+        void handshake(String key, InputStream upgradedInput) throws Exception {
+            input = WebSocketFrames.sessionInput(socket, upgradedInput);
+            output = WebSocketFrames.sessionOutput(socket);
+            WebSocketFrames.handshake(socket, output, key);
         }
 
         void run() throws Exception {
@@ -141,7 +130,8 @@ public final class CabinAudioWebSocket {
                             settings,
                             false);
             if (!availability.ready) {
-                failAndClose(availability.reason, 1008);
+                failAndClose(
+                        RemoteCommunicationApiHandler.availabilityReason(availability), 1008);
                 return;
             }
 
@@ -157,27 +147,27 @@ public final class CabinAudioWebSocket {
             while (!stopRequested && !socket.isClosed()) {
                 long now = System.currentTimeMillis();
                 if (VehicleCommunicationSafety.isCarKnownOff()) {
-                    stopReason = "The car is off, so cabin listening is unavailable";
+                    stopReason = Messages.get("communicate.listener_car_off");
                     break;
                 }
                 if (!talkPaused
                         && !readySent
                         && now - awaitingPcmSince >= FIRST_PCM_TIMEOUT_MS) {
-                    failAndClose("The cabin microphone did not start", 1011);
+                    failAndClose(Messages.get("communicate.listener_mic_not_started"), 1011);
                     break;
                 }
                 if (!talkPaused
                         && readySent
                         && now - lastPcmAt >= PCM_INACTIVITY_MS) {
                     failAndClose(
-                            "The cabin microphone stream became inactive", 1011);
+                            Messages.get("communicate.listener_mic_inactive"), 1011);
                     break;
                 }
                 if (!talkPaused
                         && readySent
                         && now - lastSendProgressAt >= CLIENT_STALL_TIMEOUT_MS) {
-                    stopReason = "The cabin audio client stopped receiving data";
-                    logger.warn(stopReason);
+                    stopReason = Messages.get("communicate.listener_client_stalled");
+                    logger.warn("The cabin audio client stopped receiving data");
                     requestStop(stopReason);
                     try { socket.close(); } catch (Throwable ignored) {}
                     break;
@@ -185,7 +175,7 @@ public final class CabinAudioWebSocket {
 
                 Frame frame;
                 try {
-                    frame = readFrame(input);
+                    frame = WebSocketFrames.readFrame(input, MAX_PCM_BYTES);
                 } catch (IdleReadTimeout timeout) {
                     continue;
                 }
@@ -296,7 +286,7 @@ public final class CabinAudioWebSocket {
                         sendJson(new JSONObject()
                                 .put("type", paused ? "paused" : "resumed")
                                 .put("reason",
-                                        paused ? "Push-to-talk active" : ""));
+                                        paused ? Messages.get("communicate.listener_ptt_active") : ""));
                         lastSendProgressAt = System.currentTimeMillis();
                         continue;
                     }
@@ -321,7 +311,7 @@ public final class CabinAudioWebSocket {
                         break;
                     }
                 } catch (Throwable error) {
-                    requestStop("Cabin audio connection was lost");
+                    requestStop(Messages.get("communicate.listener_connection_lost"));
                     break;
                 } finally {
                     if (frame != null) pool.offer(frame);
@@ -340,30 +330,13 @@ public final class CabinAudioWebSocket {
         }
 
         private void sendClose(int code, String reason) throws IOException {
-            byte[] reasonBytes = reason == null
-                    ? new byte[0] : reason.getBytes(StandardCharsets.UTF_8);
-            int reasonLength = Math.min(reasonBytes.length, 123);
-            byte[] payload = new byte[2 + reasonLength];
-            payload[0] = (byte) ((code >>> 8) & 0xFF);
-            payload[1] = (byte) (code & 0xFF);
-            System.arraycopy(reasonBytes, 0, payload, 2, reasonLength);
+            byte[] payload = WebSocketFrames.closePayload(code, reason);
             sendFrame(0x8, payload, payload.length);
         }
 
         private void sendFrame(int opcode, byte[] payload, int length)
                 throws IOException {
-            synchronized (outputLock) {
-                output.write(0x80 | (opcode & 0x0F));
-                if (length <= 125) {
-                    output.write(length);
-                } else {
-                    output.write(126);
-                    output.write((length >>> 8) & 0xFF);
-                    output.write(length & 0xFF);
-                }
-                output.write(payload, 0, length);
-                output.flush();
-            }
+            WebSocketFrames.writeFrame(output, outputLock, opcode, payload, length);
         }
     }
 
@@ -374,81 +347,5 @@ public final class CabinAudioWebSocket {
         PcmFrame(int capacity) {
             data = new byte[capacity];
         }
-    }
-
-    private static final class Frame {
-        final int opcode;
-        final byte[] payload;
-
-        Frame(int opcode, byte[] payload) {
-            this.opcode = opcode;
-            this.payload = payload;
-        }
-    }
-
-    private static final class IdleReadTimeout extends SocketTimeoutException {
-        IdleReadTimeout() {
-            super("No WebSocket frame started before the idle timeout");
-        }
-    }
-
-    private static Frame readFrame(InputStream input) throws IOException {
-        int first;
-        try {
-            first = input.read();
-        } catch (SocketTimeoutException timeout) {
-            throw new IdleReadTimeout();
-        }
-        if (first < 0) return null;
-        int second = input.read();
-        if (second < 0) throw new EOFException();
-        boolean fin = (first & 0x80) != 0;
-        int opcode = first & 0x0F;
-        boolean masked = (second & 0x80) != 0;
-        long length = second & 0x7F;
-        if (!fin) throw new IOException("Fragmented client frames are unsupported");
-        if (!masked) throw new IOException("Client WebSocket frame was not masked");
-        if (length == 126) {
-            length = ((long) readRequired(input) << 8) | readRequired(input);
-        } else if (length == 127) {
-            length = 0L;
-            for (int i = 0; i < 8; i++) {
-                length = (length << 8) | readRequired(input);
-            }
-        }
-        if (length < 0 || length > 8 * 1024) {
-            throw new IOException("WebSocket frame is too large");
-        }
-        byte[] mask = new byte[4];
-        readFully(input, mask);
-        byte[] payload = new byte[(int) length];
-        readFully(input, payload);
-        for (int i = 0; i < payload.length; i++) {
-            payload[i] = (byte) (payload[i] ^ mask[i & 3]);
-        }
-        return new Frame(opcode, payload);
-    }
-
-    private static int readRequired(InputStream input) throws IOException {
-        int value = input.read();
-        if (value < 0) throw new EOFException();
-        return value;
-    }
-
-    private static void readFully(InputStream input, byte[] target)
-            throws IOException {
-        int offset = 0;
-        while (offset < target.length) {
-            int read = input.read(target, offset, target.length - offset);
-            if (read < 0) throw new EOFException();
-            offset += read;
-        }
-    }
-
-    private static String websocketAccept(String key) throws Exception {
-        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-        byte[] digest = sha1.digest(
-                (key + WS_MAGIC).getBytes(StandardCharsets.UTF_8));
-        return Base64.encodeToString(digest, Base64.NO_WRAP);
     }
 }

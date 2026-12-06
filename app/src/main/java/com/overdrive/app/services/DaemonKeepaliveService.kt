@@ -10,6 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -57,6 +61,13 @@ class DaemonKeepaliveService : Service() {
         const val ACTION_VEHICLE_MODE_SYNC =
             "com.overdrive.app.action.VEHICLE_MODE_SYNC"
         const val EXTRA_ACTIVE_MODE = "active_mode"
+        const val ACTION_DI5_ACC_SYNC =
+            "com.overdrive.app.action.DI5_ACC_SYNC"
+        const val EXTRA_ACC_ON = "acc_on"
+        private val di5AccSyncExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "Di5KeepaliveAccSync").apply { isDaemon = true }
+            }
         private const val SUMMARY_NOTIFICATION_ID = 19875
         private const val SUMMARY_CHANNEL_ID = "overdrive_status_summary"
         private const val VEHICLE_MODE_SYNC_MAX_ATTEMPTS = 3
@@ -78,11 +89,33 @@ class DaemonKeepaliveService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, DaemonKeepaliveService::class.java))
         }
+
+        @Volatile private var instance: DaemonKeepaliveService? = null
+
+        /** The app's language pick does not reach services: re-post the channels and
+         *  notifications so the shade shows the new language now. */
+        fun relocalizeIfRunning() {
+            val s = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (instance !== s) return@post
+                try {
+                    s.createNotificationChannel()
+                    s.createSummaryChannel()
+                    s.getSystemService(NotificationManager::class.java)
+                        ?.notify(NOTIFICATION_ID, s.buildNotification())
+                    s.postOrUpdateSummary()
+                } catch (e: Exception) {
+                    Log.w(TAG, "relocalize notifications failed: ${e.message}")
+                }
+            }
+        }
     }
     
     private var wakeLock: PowerManager.WakeLock? = null
     private var screenOffReceiver: ScreenOffReceiver? = null
     private var powerStateReceiver: BroadcastReceiver? = null
+    private var recoveryNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var recoveryStateListener: com.overdrive.app.launcher.AdbShellExecutor.ConnectionStateListener? = null
     private var startupOnOnlySnapshot: Boolean? = null
     private val vehicleModeSyncLock = Any()
     private val vehicleModeSyncHandler = Handler(Looper.getMainLooper())
@@ -97,13 +130,14 @@ class DaemonKeepaliveService : Service() {
         createSummaryChannel()
         startForegroundWithNotification()
         postOrUpdateSummary()
+        instance = this
         // A service started with startForegroundService must promote itself
         // before any shared-storage read. Keep the bounded, lock-free mode read
         // after startForeground, and reuse it for the first onStartCommand so a
         // cold AVM request never parses the same config twice on the main thread.
         val onOnlySnapshot =
             com.overdrive.app.config.UnifiedConfigManager
-                .isVehicleOnOnlyModeSnapshot()
+                .isParkedSentryHoldSuppressedSnapshot()
         startupOnOnlySnapshot = onOnlySnapshot
         acquireWakeLock()
         registerScreenOffReceiver()
@@ -119,6 +153,8 @@ class DaemonKeepaliveService : Service() {
         // The release is MODE-GATED at fire time, so onAndOff keeps holding the lock
         // exactly as before (byte-identical behaviour).
         registerPowerStateReceiver()
+        // Recovery callbacks are registered only after onStartCommand proves this
+        // process is not in the parked-shutdown state.
         // ...but SCREEN_OFF is an EDGE broadcast: if this service is (re)created while
         // the vehicle is ALREADY parked with the screen already off — e.g. a START_STICKY
         // respawn or a ProcessRevival-driven relaunch while parked — no SCREEN_OFF will
@@ -159,13 +195,16 @@ class DaemonKeepaliveService : Service() {
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.ACTION_STOP_AVM
         val probeDiLink5Avm = intent?.action ==
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.ACTION_PROBE_AVM
+        val di5AccSync = intent?.action == ACTION_DI5_ACC_SYNC
+            && intent.hasExtra(EXTRA_ACC_ON)
+        val di5AccOn = intent?.getBooleanExtra(EXTRA_ACC_ON, false) ?: false
         val startupSnapshot = startupOnOnlySnapshot
         val onOnlySnapshot = if (startupSnapshot != null) {
             startupOnOnlySnapshot = null
             startupSnapshot
         } else {
             com.overdrive.app.config.UnifiedConfigManager
-                .isVehicleOnOnlyModeSnapshot()
+                .isParkedSentryHoldSuppressedSnapshot()
         }
         val diLink5AvmCompletion =
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.RequestCompletion {
@@ -199,6 +238,12 @@ class DaemonKeepaliveService : Service() {
                 // and we SHOULD stay up.
                 DaemonStartupManager.noteParkObserved()
                 Log.i(TAG, "parked-shutdown marker present (onOnly=$onOnlySnapshot, not recovering) — not rebuilding; stopping keepalive service")
+                if (di5AccSync && !di5AccOn) {
+                    di5AccSyncExecutor.execute {
+                        com.overdrive.app.byd.BydDataCollector
+                            .syncDiLink5ProducerAuthoritativeAccState(false)
+                    }
+                }
                 if (startDiLink5Avm) {
                     com.overdrive.app.camera.dilink5.TsAvmCoordinator
                         .sendAppProcessResult(
@@ -231,6 +276,14 @@ class DaemonKeepaliveService : Service() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "parked-marker onStartCommand gate failed (${e.message}) — proceeding")
+        }
+
+        if (adbRecoveryAllowedByParkedGate() &&
+            recoveryNetworkCallback == null && recoveryStateListener == null
+        ) {
+            registerAdbRecoveryLifecycle()
+            com.overdrive.app.launcher.adb.AdbRecoveryManager
+                .get(applicationContext).triggerAutomatic()
         }
 
         if (vehicleModeSync) {
@@ -282,6 +335,19 @@ class DaemonKeepaliveService : Service() {
                         "DiLink 5 camera mode is unavailable"
                     )
                 Log.w(TAG, "Ignoring DiLink 5 AVM request while platform is disabled")
+            }
+            return START_STICKY
+        }
+
+        if (di5AccSync) {
+            di5AccSyncExecutor.execute {
+                com.overdrive.app.byd.BydDataCollector
+                    .syncDiLink5ProducerAuthoritativeAccState(di5AccOn)
+            }
+            if (!di5AccOn && onOnlySnapshot) {
+                Log.i(TAG, "onOnly + authoritative DI5 ACC_OFF — full app-side standdown")
+                parkStanddown(applicationContext)
+                return START_NOT_STICKY
             }
             return START_STICKY
         }
@@ -349,6 +415,7 @@ class DaemonKeepaliveService : Service() {
     
     override fun onDestroy() {
         Log.i(TAG, "Service onDestroy")
+        if (instance === this) instance = null
 
         // Drop the group-summary so the user doesn't see a stale "Overdrive"
         // row after the keepalive service stops. The per-service FGS notifs
@@ -364,6 +431,9 @@ class DaemonKeepaliveService : Service() {
 
         unregisterScreenOffReceiver()
         unregisterPowerStateReceiver()
+        com.overdrive.app.launcher.adb.AdbRecoveryManager
+            .get(applicationContext).cancelAutomatic()
+        unregisterAdbRecoveryLifecycle()
         com.overdrive.app.byd.BydDataCollector.stopDiLink5Producer()
         releaseWakeLock()
 
@@ -376,10 +446,10 @@ class DaemonKeepaliveService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Daemon Keepalive",
+                com.overdrive.app.util.AppLocaleContext.of(this).getString(R.string.notif_channel_keepalive),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps daemons running in background"
+                description = com.overdrive.app.util.AppLocaleContext.of(this@DaemonKeepaliveService).getString(R.string.notif_channel_keepalive_desc)
                 setShowBadge(false)
             }
             
@@ -412,8 +482,9 @@ class DaemonKeepaliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = getString(R.string.daemon_keepalive_notif_title)
-        val text  = getString(R.string.daemon_keepalive_notif_text)
+        val strings = com.overdrive.app.util.AppLocaleContext.of(this)
+        val title = strings.getString(R.string.daemon_keepalive_notif_title)
+        val text  = strings.getString(R.string.daemon_keepalive_notif_text)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle(title)
@@ -447,10 +518,10 @@ class DaemonKeepaliveService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 SUMMARY_CHANNEL_ID,
-                "Overdrive Status",
+                com.overdrive.app.util.AppLocaleContext.of(this).getString(R.string.notif_channel_summary),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Combined status row for Overdrive's background services"
+                description = com.overdrive.app.util.AppLocaleContext.of(this@DaemonKeepaliveService).getString(R.string.notif_channel_summary_desc)
                 setShowBadge(false)
             }
             val manager = getSystemService(NotificationManager::class.java)
@@ -495,8 +566,8 @@ class DaemonKeepaliveService : Service() {
             Notification.Builder(this)
         }
         val notification = builder
-            .setContentTitle(getString(R.string.overdrive_status_summary_title))
-            .setContentText(getString(R.string.overdrive_status_summary_text))
+            .setContentTitle(com.overdrive.app.util.AppLocaleContext.of(this).getString(R.string.overdrive_status_summary_title))
+            .setContentText(com.overdrive.app.util.AppLocaleContext.of(this).getString(R.string.overdrive_status_summary_text))
             .setSmallIcon(R.drawable.ic_sentry)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -583,7 +654,7 @@ class DaemonKeepaliveService : Service() {
                         // the daemon stack is being terminated (reaper + parkTerminate), so
                         // the app must also stop keeping itself/anything alive.
                         if (com.overdrive.app.config.UnifiedConfigManager
-                                .isVehicleOnOnlyModeSnapshot()) {
+                                .isParkedSentryHoldSuppressedSnapshot()) {
                             Log.i(TAG, "onOnly + ACC_OFF — full app-side standdown (release wakelock, stop health-check, cancel revival, stop service)")
                             parkStanddown(applicationContext)
                         }
@@ -593,14 +664,19 @@ class DaemonKeepaliveService : Service() {
                         // only release the wakelock here (safe — moot while ACC powers the
                         // AP). Do NOT do the heavy standdown on a mere screen-off.
                         if (com.overdrive.app.config.UnifiedConfigManager
-                                .isVehicleOnOnlyModeSnapshot()) {
+                                .isParkedSentryHoldSuppressedSnapshot()) {
                             Log.i(TAG, "onOnly + SCREEN_OFF — releasing keep-alive wakelock (secondary)")
                             releaseWakeLock()
                         }
                     }
                     Intent.ACTION_SCREEN_ON,
+                    Intent.ACTION_USER_PRESENT,
                     "com.byd.action.ACC_ON",
                     "com.byd.action.IGN_ON" -> {
+                        if (adbRecoveryAllowedByParkedGate()) {
+                    com.overdrive.app.launcher.adb.AdbRecoveryManager
+                                .get(applicationContext).triggerAutomatic()
+                        }
                         // Some DiLink 5 builds deliver the vendor ignition edge
                         // only to registered receivers. Mirror BootReceiver's
                         // publication from this long-lived dynamic receiver so
@@ -626,6 +702,7 @@ class DaemonKeepaliveService : Service() {
             addAction("com.byd.action.ACC_OFF")
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
             addAction("com.byd.action.ACC_ON")
             addAction("com.byd.action.IGN_ON")
         }
@@ -640,6 +717,61 @@ class DaemonKeepaliveService : Service() {
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to register PowerStateReceiver: ${t.message}")
         }
+    }
+
+    private fun adbRecoveryAllowedByParkedGate(): Boolean =
+        com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate.allowed()
+
+    private fun registerAdbRecoveryLifecycle() {
+        if (recoveryNetworkCallback != null || recoveryStateListener != null) return
+        val coordinator = com.overdrive.app.launcher.adb.AdbRecoveryManager
+            .get(applicationContext)
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    && adbRecoveryAllowedByParkedGate()) {
+                    coordinator.triggerAutomatic()
+                }
+            }
+        }
+        try {
+            connectivity?.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    .build(),
+                callback,
+            )
+            recoveryNetworkCallback = callback
+        } catch (t: Throwable) {
+            Log.w(TAG, "ADB recovery network callback unavailable: ${t.message}")
+        }
+        val listener = com.overdrive.app.launcher.AdbShellExecutor.ConnectionStateListener { state, _ ->
+            if ((state == com.overdrive.app.launcher.AdbShellExecutor.ConnectionState.DISCONNECTED ||
+                state == com.overdrive.app.launcher.AdbShellExecutor.ConnectionState.CONNECTED) &&
+                adbRecoveryAllowedByParkedGate()) {
+                coordinator.triggerAutomatic()
+            }
+        }
+        com.overdrive.app.launcher.AdbShellExecutor.addConnectionStateListener(listener)
+        recoveryStateListener = listener
+    }
+
+    private fun unregisterAdbRecoveryLifecycle() {
+        recoveryNetworkCallback?.let { callback ->
+            try {
+                getSystemService(ConnectivityManager::class.java)
+                    ?.unregisterNetworkCallback(callback)
+            } catch (_: Throwable) {
+            }
+        }
+        recoveryNetworkCallback = null
+        recoveryStateListener?.let {
+            com.overdrive.app.launcher.AdbShellExecutor.removeConnectionStateListener(it)
+        }
+        recoveryStateListener = null
     }
 
     private fun unregisterPowerStateReceiver() {
@@ -943,6 +1075,8 @@ class DaemonKeepaliveService : Service() {
         // (marker gone after having been present) and rebuild the stack even though
         // its process-lifetime guard is still set from the pre-park session.
         DaemonStartupManager.noteParkObserved()
+        com.overdrive.app.launcher.adb.AdbRecoveryManager
+            .get(appCtx).cancelAutomatic()
         try { DaemonStartupManager.stopHealthChecks() } catch (t: Throwable) {
             Log.w(TAG, "parkStanddown: stopHealthChecks failed: ${t.message}")
         }

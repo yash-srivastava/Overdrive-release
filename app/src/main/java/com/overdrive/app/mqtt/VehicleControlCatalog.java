@@ -4,6 +4,7 @@ import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -222,6 +223,11 @@ public final class VehicleControlCatalog {
                 }
 
                 if (payload != null && "toggle".equalsIgnoreCase(payload.trim())) {
+                    // The DiPilot route only supports explicit Off commands on the Sealion 7.
+                    if (DiLink5Platform.isSelected()
+                            && ("lane_assist".equals(key) || "adas_elka".equals(key))) {
+                        return null;
+                    }
                     // Two toggle strategies:
                     //  (a) SWITCH with a live state reader → flip the reported on/off.
                     //  (b) SELECT with a fixed option list but NO telemetry readback
@@ -574,6 +580,18 @@ public final class VehicleControlCatalog {
     }
 
     // ── factories ───────────────────────────────────────────────────────
+    /** The same entity, advertised only while [avail] holds (equipment the car may lack). */
+    static ControlEntity withAvailable(ControlEntity e, AvailableFn avail) {
+        return new ControlEntity(e.key, e.platform, e.name, e.icon, e.category, e.sensitive,
+                e.stateKey, e.min, e.max, e.step, e.unit, e.options, e.deviceClass, e.onVal,
+                e.offVal, e.cmd, avail, e.stateValueTemplate, e.state, e.selectState);
+    }
+
+    private static boolean seatMemoryMissing() {
+        android.content.Context ctx = BydDataCollector.getInstance().getRuntimeContext();
+        return ctx != null && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
+    }
+
     static ControlEntity sw(String key, String name, String icon, String category, String stateKey,
                             String onVal, String offVal, CommandFn cmd) {
         return new ControlEntity(key, "switch", name, icon, category, false, stateKey,
@@ -981,7 +999,7 @@ public final class VehicleControlCatalog {
         }));
 
         // ── Seat heating (driver/passenger) — select off/low/high ───────
-        register(select("seat_heat_driver", "Driver Seat Heating", "mdi:car-seat-heater", null,
+        register(withAvailable(select("seat_heat_driver", "Driver Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_driver", SEAT_LEVELS, (sub, payload, snap) -> {
             int lvl = seatLevel(payload);
             boolean fresh = hasCurrentCompleteSeatState(snap);
@@ -989,8 +1007,9 @@ public final class VehicleControlCatalog {
                     lvl, seatCool(snap, 0), seatHeat(snap, 1), seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
             return ControlAction.echo(c, "seat_heat_driver", SEAT_LEVELS.get(lvl));
-        }));
-        register(select("seat_heat_passenger", "Passenger Seat Heating", "mdi:car-seat-heater", null,
+        }), snap -> !Boolean.FALSE.equals(
+                BydDataCollector.getInstance().getSeatHeatingSupport(1))));
+        register(withAvailable(select("seat_heat_passenger", "Passenger Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_passenger", SEAT_LEVELS, (sub, payload, snap) -> {
             int lvl = seatLevel(payload);
             boolean fresh = hasCurrentCompleteSeatState(snap);
@@ -998,7 +1017,8 @@ public final class VehicleControlCatalog {
                     seatHeat(snap, 0), seatCool(snap, 0), lvl, seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
             return ControlAction.echo(c, "seat_heat_passenger", SEAT_LEVELS.get(lvl));
-        }));
+        }), snap -> !Boolean.FALSE.equals(
+                BydDataCollector.getInstance().getSeatHeatingSupport(2))));
 
         // ── Seat ventilation (driver/passenger) — select ────────────────
         register(select("seat_vent_driver", "Driver Seat Ventilation", "mdi:car-seat-cooler", null,
@@ -1030,7 +1050,7 @@ public final class VehicleControlCatalog {
         // ALSO echoes optimistically so a cloud-executed press on a trim with no local
         // readback still updates HA instantly. The StateFn makes "toggle" flip the live
         // state where the getter answers.
-        register(sw("steering_heat", "Steering Wheel Heating", "mdi:steering", null,
+        register(withAvailable(sw("steering_heat", "Steering Wheel Heating", "mdi:steering", null,
                 "steering_wheel_heat", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.SteeringWheelHeatCommand(truthy(payload)),
@@ -1041,12 +1061,14 @@ public final class VehicleControlCatalog {
                     if (snap.steeringWheelHeat == 2) return Boolean.TRUE;
                     if (snap.steeringWheelHeat == 1) return Boolean.FALSE;
                     return null;
-                }));
+                }), snap -> !Boolean.FALSE.equals(
+                BydDataCollector.getInstance().getSteeringWheelHeatSupport())));
 
         // ── Seat memory recall — buttons ────────────────────────────────
         register(new ControlEntity("seat_memory_driver", "button", "Recall Driver Seat", "mdi:seat-recline-extra",
                 null, false, null, 0, 0, 0, null, null, null, null, null,
-                (sub, payload, snap) -> ControlAction.of(new VehicleCommandRouter.SeatMemoryCommand(1)), null));
+                (sub, payload, snap) -> ControlAction.of(new VehicleCommandRouter.SeatMemoryCommand(1)),
+                snap -> !seatMemoryMissing()));
 
         // ── Daytime running lights — switch (real state, toggle-capable) ─
         register(sw("drl", "Daytime Running Lights", "mdi:car-light-dimmed", null, "light_drl", "1", "0",
@@ -1168,7 +1190,7 @@ public final class VehicleControlCatalog {
                         "itac", truthy(payload) ? "1" : "0")));
 
         // ── ADAS lane assist — select (Off/LDW/LDP/LDW+LDP), live readback ───
-        // Multi-mode via BYDAutoADASDevice.setLKSMode. The payload IS the app-level
+        // Multi-mode via BYDAutoADASDevice.setLKSMode on legacy cars. The payload IS the app-level
         // mode int ("0".."3"); a "toggle"/cycle press advances to the next option using
         // the live getLaneAssistMode readback (parity with the OEM read-then-flip).
         register(select("lane_assist", "Lane Assist", "mdi:road-variant", "config", null,
@@ -1359,14 +1381,8 @@ public final class VehicleControlCatalog {
         // select entities: HA renders a dropdown, keymap binds one option, the
         // automation UI exposes the same option set. Payloads are readable words
         // mapped to the BYD SDK int enum; pInt() also accepts a raw int.
-        // drive_mode: telemetry publishes operationMode under "op_mode" (not
-        // "operation_mode") as a raw int; bind the state topic there and map the
-        // int→word via value_template so the HA select accepts live telemetry.
-        // The echo emits the option word directly (in-domain).
-        // drive_mode: op_mode telemetry is normalized onto the OverDrive config axis
-        // (NORMAL=1, ECO=2, SPORT=3, SNOW=4). BydDataCollector maps the authoritative
-        // energy-device getOperationMode value onto this axis and uses getDriveConfig only
-        // as a legacy fallback. Echo the word and map int→word using the same values.
+        // The collector resolves all drive-mode sources to Normal=1, Eco=2, Sport=3, Snow=4.
+        // A confirmed command echo uses the corresponding option word on the same topic.
         register(select("drive_mode", "Drive Mode", "mdi:car-shift-pattern", null, "op_mode",
                 DRIVE_MODES,
                 "{% set m = value | int(-1) %}{{ 'normal' if m == 1 else 'eco' if m == 2 else 'sport' if m == 3 else 'snow' if m == 4 else value }}",

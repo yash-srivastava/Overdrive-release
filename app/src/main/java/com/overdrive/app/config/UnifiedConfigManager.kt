@@ -79,12 +79,19 @@ object UnifiedConfigManager {
     //                    snapshot — even with ext4 second-granular mtime or a
     //                    skewed RTC (BYD head units boot with a wrong clock).
     //
-    // Hardcoded app-private path (UCM is a Context-free singleton object). Must
-    // match the application's package — Context.filesDir resolves here.
+    // App-private path without a Context (UCM is a singleton object): Context.filesDir
+    // of the user the app runs in. /data/data is user 0's, which DiLink 100 (app in
+    // user 10) cannot reach.
     private const val APP_PACKAGE = "com.overdrive.app"
-    private const val APP_PRIVATE_DIR = "/data/data/$APP_PACKAGE/files"
-    private const val APP_PRIVATE_BAK_PATH = "$APP_PRIVATE_DIR/overdrive_config.json.bak"
-    private const val APP_PRIVATE_BAK_LOCK_PATH = "$APP_PRIVATE_BAK_PATH.lock"
+    private val APP_PRIVATE_DIR = appPrivateDir()
+    private val APP_PRIVATE_BAK_PATH = "$APP_PRIVATE_DIR/overdrive_config.json.bak"
+    private val APP_PRIVATE_BAK_LOCK_PATH = "$APP_PRIVATE_BAK_PATH.lock"
+
+    private fun appPrivateDir(): String = try {
+        "/data/user/${android.os.Process.myUid() / 100000}/$APP_PACKAGE/files"
+    } catch (_: Throwable) {
+        "/data/data/$APP_PACKAGE/files"
+    }
     private const val DIRECTORY_SYNC_ATTEMPTS = 3
     // Monotonic write sequence. Absent (legacy configs) reads as 0; saveConfig
     // bumps it. Stripped from backup bundles (see ConfigBackupService) so an
@@ -98,6 +105,12 @@ object UnifiedConfigManager {
     private const val MUTATION_CLOCKS_KEY = "__overdriveMutationClocks"
     private val processMutationOrigin = UUID.randomUUID().toString()
     private val processMutationSequence = AtomicLong(0)
+    // Per origin: "wallMs:configSeq" of its last applied write (not a section name).
+    private const val MUTATION_TOUCH_KEY = "@touched"
+    // In the clocks object: the same pair, from when origins without a touch began ageing.
+    private const val MUTATION_UNTOUCHED_KEY = "@untouched"
+    private const val MUTATION_CLOCK_PRUNE_MS = 7L * 24 * 60 * 60 * 1000
+    private const val MUTATION_CLOCK_PRUNE_COMMITS = 1_000L
 
     // Daemon IPC: the app process (UID >= 10000) cannot create the .tmp sibling
     // needed for an atomic write in sticky /data/local/tmp/. App-process writes are
@@ -125,6 +138,12 @@ object UnifiedConfigManager {
     private const val IPC_RECONCILE_ATTEMPTS = 4
     private const val IPC_RECONCILE_DELAY_MS = 75L
     private const val CACHE_REVALIDATE_MS = 1000L
+    // Longest one parse is reused by content revalidation before a full reparse. The bytes
+    // are compared every second, so this only bounds how long an in-place edit of the shared
+    // object could outlive the file; each reparse of the ~50 KB config allocates ~0.7 MB.
+    private const val CONTENT_REVALIDATE_MAX_MS = 60_000L
+    // Content revalidation compares the file in chunks of this size instead of reading it whole.
+    private const val CONTENT_COMPARE_CHUNK = 8192
     // Upper bound on any wait for the config locks; the app main thread never waits.
     private const val LOCK_WAIT_MS = 10_000L
     private const val LOCK_POLL_MAX_MS = 50L
@@ -142,6 +161,17 @@ object UnifiedConfigManager {
     private var cachedConfig: JSONObject? = null
     private val lastModified = AtomicLong(0)
     private val lastFreshnessCheckNanos = AtomicLong(0)
+    private val freshnessGeneration = AtomicLong(0)
+
+    /** The exact bytes [config] was parsed from, recorded only where nothing was applied on top. */
+    private class CacheSource(
+        val generation: Long,
+        val config: JSONObject,
+        val bytes: ByteArray,
+        val parsedAtNanos: Long
+    )
+    @Volatile
+    private var cacheSource: CacheSource? = null
     @Volatile
     private var pendingRootPromotion: JSONObject? = null
     private val appPrivateBackupMonitor = Any()
@@ -150,11 +180,62 @@ object UnifiedConfigManager {
      * Record the freshness key (the file mtime) for the bytes now cached. Call
      * everywhere the cache is (re)populated. 0 = "force re-read next time".
      */
-    private fun stampFreshness(mtime: Long) {
+    private fun stampFreshness(mtime: Long): Long {
+        val generation = freshnessGeneration.incrementAndGet()
+        cacheSource = null
         lastModified.set(mtime)
         lastFreshnessCheckNanos.set(
             if (mtime > 0L) System.nanoTime() else 0L
         )
+        return generation
+    }
+
+    /**
+     * After the 1 s TTL, keep the cache when the file still holds exactly the bytes it was
+     * parsed from: the reparse would rebuild the same object. Same mtime and same-second
+     * guard as [isCacheFresh]; any difference, a newer stamp, a corruption latch or more
+     * than [CONTENT_REVALIDATE_MAX_MS] since the parse falls back to the full reload.
+     */
+    private fun revalidateCacheByContent(configFile: File, cached: JSONObject): Boolean {
+        val source = cacheSource ?: return false
+        if (source.config !== cached || corruptionDetected) return false
+        val stamped = lastModified.get()
+        if (stamped <= 0L || configFile.lastModified() != stamped) return false
+        if ((System.currentTimeMillis() / 1000L) <= (stamped / 1000L)) return false
+        val readStartNanos = System.nanoTime()
+        // Leave room for the TTL this restamp grants, so a parse is reused at most 5 s.
+        if (readStartNanos - source.parsedAtNanos >= java.util.concurrent.TimeUnit.MILLISECONDS
+                .toNanos(CONTENT_REVALIDATE_MAX_MS - CACHE_REVALIDATE_MS)) return false
+        val same = try { fileHoldsExactly(configFile, source.bytes) } catch (e: Exception) { return false }
+        if (!same || freshnessGeneration.get() != source.generation) {
+            return false
+        }
+        lastFreshnessCheckNanos.set(readStartNanos)
+        return true
+    }
+
+    // One reusable chunk per reading thread: revalidation runs about once a second, and a
+    // whole-file read allocated a ~50 KB array (a large-object-space allocation) each time.
+    private val contentCompareChunk = ThreadLocal.withInitial { ByteArray(CONTENT_COMPARE_CHUNK) }
+
+    /** True iff [file] holds exactly [expected], compared chunk by chunk without copying it. */
+    @JvmStatic
+    @androidx.annotation.VisibleForTesting
+    fun fileHoldsExactly(file: File, expected: ByteArray): Boolean {
+        if (file.length() != expected.size.toLong()) return false
+        val chunk = contentCompareChunk.get()
+        java.io.FileInputStream(file).use { input ->
+            var offset = 0
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) return offset == expected.size
+                if (offset + n > expected.size) return false
+                for (i in 0 until n) {
+                    if (chunk[i] != expected[offset + i]) return false
+                }
+                offset += n
+            }
+        }
     }
 
     /**
@@ -287,6 +368,9 @@ object UnifiedConfigManager {
             Log.i(TAG, "Unified config exists at $CONFIG_PATH")
             loadConfig()
         }
+        // Daemons configure DaemonLogger before init(), so the saved level is applied only
+        // here, after restore-journal recovery; later in-process changes follow a listener.
+        com.overdrive.app.logging.DaemonLogger.syncMinLevelFromConfig()
     }
 
     /** Create the lock file 0666 (daemon UID) so the app UID can later open it. */
@@ -511,6 +595,14 @@ object UnifiedConfigManager {
         readDurableConfigLockedStrict()
     }
 
+    /** Strict worker read with an elapsed-realtime deadline. Null means the config lock was busy. */
+    internal fun readDurableConfigBefore(deadlineMs: Long): JSONObject? = try {
+        withConfigFileLock(deadlineMs) { readDurableConfigLockedStrict() }
+    } catch (e: ConfigLockUnavailableException) {
+        if (!e.contended) throw e
+        null
+    }
+
     /**
      * Restore is allowed to replace a genuinely absent or malformed root, but
      * an I/O or lock failure remains transient and must abort the operation.
@@ -593,6 +685,13 @@ object UnifiedConfigManager {
         config.optJSONObject("keymap") ?: JSONObject().also {
             config.put("keymap", it)
         }
+        val adbRecovery = config.optJSONObject("adbRecovery") ?: JSONObject().also {
+            config.put("adbRecovery", it)
+        }
+        if (!adbRecovery.has("automaticRestore")) adbRecovery.put("automaticRestore", false)
+        if (!adbRecovery.has("dialogAutoConfirm")) adbRecovery.put("dialogAutoConfirm", false)
+        if (!adbRecovery.has("dialogAutoConfirmNetwork")) adbRecovery.put("dialogAutoConfirmNetwork", "")
+        if (!adbRecovery.has("networkWriteTimes")) adbRecovery.put("networkWriteTimes", JSONObject())
 
         // Surveillance defaults
         if (!surveillance.has("minObjectSize")) surveillance.put("minObjectSize", 0.08)
@@ -665,7 +764,7 @@ object UnifiedConfigManager {
         //   ApHold           — vendor.peripheral shutdown-critical token; also
         //                      requires ApHoldPreflightPassed (written only by the
         //                      diagnostics flow after a recorded on-car pre-flight)
-        //   ReassertSeconds  — MCU-hold re-assert cadence ("DiPlus mode-3 parity")
+        //   ReassertSeconds  — MCU-hold re-assert cadence ("reference mode-3 parity")
         //   CutoffVoltage / CutoffSamples / VoltageMaxAgeSeconds — best-effort
         //                      12 V cutoff guard (NOT BatteryVoltageMonitorV2's
         //                      MCU thresholds); missing/stale samples do not
@@ -702,6 +801,7 @@ object UnifiedConfigManager {
         if (!surveillance.has("operatingMode")) surveillance.put("operatingMode", "onAndOff")
         if (!surveillance.has("deterrentAction")) surveillance.put("deterrentAction", "silent")
         if (!surveillance.has("deterrentCooldownSeconds")) surveillance.put("deterrentCooldownSeconds", 15)
+        if (!surveillance.has("impactDeterrentAction")) surveillance.put("impactDeterrentAction", "silent")
         if (!surveillance.has("screenDeterrentEnabled")) surveillance.put("screenDeterrentEnabled", false)
         if (!surveillance.has("screenDeterrentDurationSeconds")) surveillance.put("screenDeterrentDurationSeconds", 8)
         if (!surveillance.has("screenDeterrentImagePath")) surveillance.put("screenDeterrentImagePath", "")
@@ -962,6 +1062,8 @@ object UnifiedConfigManager {
         // clips well under the budget without user tuning.
         if (!oemDashcam.has("recordingQuality")) oemDashcam.put("recordingQuality", "STANDARD")
         if (!oemDashcam.has("codec")) oemDashcam.put("codec", "H264")
+        // fps = the OEM camera HAL rate. fpsMode is NOT seeded here: the daemon's
+        // one-time migrateOemFpsMode() writes it (follow) so the choice is recorded.
         if (!oemDashcam.has("fps")) oemDashcam.put("fps", 30)
         // ---- OEM parked-idle low-power throttle (default OFF = byte-identical) ----
         // When parked + smart surveillance + vehicle OFF, the OEM dashcam is kept
@@ -1145,6 +1247,8 @@ object UnifiedConfigManager {
         if (!projection.has("di5SharedDisplayPreference")) {
             projection.put("di5SharedDisplayPreference", "")
         }
+        com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
+            .applyDefaults(projection)
 
         // Vehicle appearance defaults — selected 3D model and body paint color.
         // Stored unified so AVN and remote (phone-over-tunnel) clients show the
@@ -1179,7 +1283,7 @@ object UnifiedConfigManager {
             )
         }
         // Opt-in DiLink 5 assist-off profile: one flag per driver-assistance control
-        // (CPD, LDA/LKA mode, ELKA, DMS), all default OFF. Each turns its feature off
+        // (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each turns its feature off
         // at every ignition. Runtime eligibility additionally requires DiLink 5 mode
         // AND an explicitly confirmed sealion7 selection (modelSource != unset) —
         // evaluated by the applier in the app process, never here.
@@ -1187,6 +1291,13 @@ object UnifiedConfigManager {
         if (!vehicle.has("assistOffLda")) vehicle.put("assistOffLda", false)
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)
         if (!vehicle.has("assistOffDms")) vehicle.put("assistOffDms", false)
+        if (!vehicle.has("assistOffSlw")) vehicle.put("assistOffSlw", false)
+        // Optional native vehicle writes remain unavailable until the owner explicitly selects
+        // this compatibility-unverified manual profile. This key does not change route policy or
+        // grant any automation surface access.
+        if (!vehicle.has(NATIVE_VEHICLE_PROFILE_KEY)) {
+            vehicle.put(NATIVE_VEHICLE_PROFILE_KEY, NATIVE_VEHICLE_PROFILE_DISABLED)
+        }
         if (!vehicle.has("color")) vehicle.put("color", "#E8E8EC")  // Aurora White
 
         // Geocoding (place-name tagging) defaults — opt-in, fully offline by
@@ -1249,9 +1360,14 @@ object UnifiedConfigManager {
         cause: Throwable? = null
     ) : IllegalStateException(message, cause)
 
-    private fun readLiveConfigText(configFile: File): String {
+    private fun readLiveConfigText(configFile: File): String =
+        String(readLiveConfigBytes(configFile), Charsets.UTF_8)
+
+    // One read of the exact bytes: File.readText() grows a StringBuffer through every size up
+    // to the file's and copies it again, several large arrays for the ~50 KB config.
+    private fun readLiveConfigBytes(configFile: File): ByteArray {
         return try {
-            configFile.readText()
+            configFile.readBytes()
         } catch (e: Exception) {
             throw ConfigReadUnavailableException(
                 "Config bytes unavailable at ${configFile.path}: " +
@@ -1306,6 +1422,10 @@ object UnifiedConfigManager {
             if (isCacheFresh(configFile)) {
                 return cached
             }
+            if (android.os.Process.myUid() == SHELL_DAEMON_UID
+                    && revalidateCacheByContent(configFile, cached)) {
+                return cached
+            }
         }
         
         val loaded = try {
@@ -1340,7 +1460,8 @@ object UnifiedConfigManager {
     private fun loadConfigUnderFileLock(configFile: File): JSONObject {
         return try {
                 if (configFile.exists()) {
-                    val content = readLiveConfigText(configFile)
+                    val contentBytes = readLiveConfigBytes(configFile)
+                    val content = String(contentBytes, Charsets.UTF_8)
                     var config = JSONObject(content)
                     // Run schema migration on every load. applyDefaults is
                     // idempotent — it only fills in absent fields and only
@@ -1375,6 +1496,7 @@ object UnifiedConfigManager {
                         // applyDefaults must run once to classify them as legacy.
                         val vehicle = config.optJSONObject("vehicle") ?: return@run true
                         if (!vehicle.has("modelSource")) return@run true
+                        if (!vehicle.has(NATIVE_VEHICLE_PROFILE_KEY)) return@run true
                         val geo = config.optJSONObject("geocoding") ?: return@run true
                         geo.has("enabled") || geo.has("allowOnline")
                             || geo.has("customNominatimBase")
@@ -1402,7 +1524,12 @@ object UnifiedConfigManager {
                     corruptionDetected = false
 
                     cachedConfig = config
-                    stampFreshness(configFile.lastModified())
+                    val publishedGeneration = stampFreshness(configFile.lastModified())
+                    if (!migrationNeeded) {
+                        cacheSource = CacheSource(
+                            publishedGeneration, config, contentBytes, System.nanoTime()
+                        )
+                    }
                     // DEBUG-only: this fires on every genuine reparse (the mtime
                     // early-return above gates unchanged loads), so a 2-3Hz writer
                     // makes it the dominant logcat line. Each Log.d is a synchronous
@@ -2288,11 +2415,35 @@ object UnifiedConfigManager {
     }
     
     /**
-     * Get streaming config section.
+     * Get logging config section.
      */
     @JvmStatic
-    fun getStreaming(): JSONObject {
-        return loadConfig().optJSONObject("streaming") ?: JSONObject()
+    fun getLogging(): JSONObject {
+        return loadConfig().optJSONObject("logging") ?: JSONObject()
+    }
+
+    /** The level the user saved, or null when none was ever saved (code defaults apply). */
+    @JvmStatic
+    fun getPersistedLogLevel(): String? {
+        return canonicalLogLevel(getLogging().optString("minLevel", ""))
+    }
+
+    @JvmStatic
+    fun canonicalLogLevel(level: String?): String? = when (level?.trim()?.uppercase(java.util.Locale.US)) {
+        "DEBUG" -> "DEBUG"
+        "INFO" -> "INFO"
+        "WARN" -> "WARN"
+        "ERROR" -> "ERROR"
+        else -> null
+    }
+
+    /**
+     * Persist the minimum log level for the daemons. Off the UI looper only, like every write.
+     */
+    @JvmStatic
+    fun setLogLevel(level: String): Boolean {
+        val canonical = canonicalLogLevel(level) ?: return false
+        return updateValues("logging", mapOf("minLevel" to canonical))
     }
 
     /** Blind Spot overlay config section: {enabled, rearFov, sideFov, yaw, roll,
@@ -2376,6 +2527,35 @@ object UnifiedConfigManager {
     fun getOemIdleFps(): Int =
         getOemDashcam().optInt("idleFps", 5).coerceIn(1, 15)
 
+    const val OEM_FPS_MODE_FOLLOW = "follow"
+    const val OEM_FPS_MODE_FIXED = "fixed"
+
+    /** True when the OEM DVR follows the recording fps. Absent (migration not yet run) = fixed. */
+    @JvmStatic
+    fun isOemFpsFollow(): Boolean = try {
+        OEM_FPS_MODE_FOLLOW == getOemDashcam().optString("fpsMode", OEM_FPS_MODE_FIXED)
+    } catch (t: Throwable) { false }
+
+    /** ACC-on recording fps (camera.targetFps) the OEM DVR follows while driving. */
+    @JvmStatic
+    fun getOemFollowFps(): Int = try {
+        (loadConfig().optJSONObject("camera")?.optInt("targetFps", 15) ?: 15).coerceIn(1, 60)
+    } catch (t: Throwable) { 15 }
+
+    /** Parked (surveillance) recording fps the OEM DVR follows: camera.surveillanceTargetFps, else targetFps. */
+    @JvmStatic
+    fun getOemFollowParkedFps(): Int = try {
+        val cam = loadConfig().optJSONObject("camera")
+        val drive = cam?.optInt("targetFps", 15) ?: 15
+        (cam?.optInt("surveillanceTargetFps", drive) ?: drive).coerceIn(1, 60)
+    } catch (t: Throwable) { 15 }
+
+    /** Opt-in: stride the warm DVR to the Proximity monitor rate while it waits. Default FALSE. */
+    @JvmStatic
+    fun isOemProximityIdleThrottle(): Boolean = try {
+        getOemDashcam().optBoolean("proximityIdleThrottle", false)
+    } catch (t: Throwable) { false }
+
     /** Blind-spot display target: "head_unit" (default) or "cluster". */
     @JvmStatic
     fun getBlindSpotTarget(): String =
@@ -2436,9 +2616,6 @@ object UnifiedConfigManager {
     /** Camera-view display target: "head_unit" (default) or "cluster". */
     @JvmStatic
     fun getCamViewTarget(): String = getCamView().optString("target", "head_unit")
-
-    @JvmStatic
-    fun isCamViewCluster(): Boolean = "cluster" == getCamViewTarget()
 
     /** Auto-hide timeout in seconds (0 = stay until explicitly hidden). */
     @JvmStatic
@@ -2540,10 +2717,6 @@ object UnifiedConfigManager {
             true
         }
 
-    @JvmStatic
-    fun setWifiAutoEnableEnabled(enabled: Boolean): Boolean =
-        setWifiKeepAliveSuppressed(!enabled)
-
     /** Persist user/automation WiFi-off intent only. The hotspot owns its separate
      *  suppressedByHotspot marker. Single-key merge on the "radio" section, off the
      *  main looper (updateValues routes an app-process write to the daemon). */
@@ -2570,8 +2743,8 @@ object UnifiedConfigManager {
 
     /** Whether the parked cellular keep-alive is enabled (Surveillance → General).
      *  On some models the data module sleeps a while after the car is switched off;
-     *  when this is ON, AccSentryDaemon re-asserts the mobile-data master switch each
-     *  parked tick so cellular stays reachable. Defaults FALSE — holding the bearer up
+     *  when this is ON, AccSentryDaemon turns the mobile-data master switch back on
+     *  when a parked tick reads it off. Defaults FALSE — holding the bearer up
      *  costs battery and data on firmware that doesn't need it, so it is opt-in.
      *  Fail-CLOSED on read error (returns false → no keep-alive), the opposite of the
      *  suppression flag above: a config glitch must never start spending power. */
@@ -2769,6 +2942,17 @@ object UnifiedConfigManager {
         return raw.coerceIn(0, 100)
     }
 
+    /** Playback opens in the Dashcam view where it can be composed (recordings.dashcamViewDefault, default on). */
+    @JvmStatic
+    fun isDashcamViewDefault(): Boolean = try {
+        loadConfig().optJSONObject("recordings")?.optBoolean("dashcamViewDefault", true) ?: true
+    } catch (_: Throwable) {
+        true
+    }
+
+    @JvmStatic
+    fun setDashcamViewDefault(on: Boolean): Boolean = updateValues("recordings", mapOf("dashcamViewDefault" to on))
+
     /** Set the shared recording/surveillance dewarp strength (0..100). */
     @JvmStatic
     fun setRectifyStrength(strength: Int): Boolean {
@@ -2859,22 +3043,6 @@ object UnifiedConfigManager {
     }
     
     /**
-     * Update telegram config section.
-     */
-    @JvmStatic
-    fun setTelegram(telegram: JSONObject): Boolean {
-        return updateSection("telegram", telegram)
-    }
-    
-    /**
-     * Update proximity guard config section.
-     */
-    @JvmStatic
-    fun setProximityGuard(proximityGuard: JSONObject): Boolean {
-        return updateSection("proximityGuard", proximityGuard)
-    }
-    
-    /**
      * Update telemetry overlay config section.
      */
     @JvmStatic
@@ -2936,7 +3104,7 @@ object UnifiedConfigManager {
     @JvmStatic
     fun setTelemetryOverlayFields(flow: String, fieldKeys: org.json.JSONArray): Boolean {
         val tel = getTelemetryOverlay()
-        val fields = tel.optJSONObject("fields") ?: JSONObject()
+        val fields = tel.optJSONObject("fields")?.let { JSONObject(it.toString()) } ?: JSONObject()
         fields.put(fieldsKeyForFlow(flow), fieldKeys)
         val delta = JSONObject()
         delta.put("fields", fields)
@@ -3127,6 +3295,25 @@ object UnifiedConfigManager {
     }
 
     /**
+     * One-time: a config without oemDashcam.fpsMode gets fpsMode="follow" written,
+     * raising oemDashcam.fps (camera rate) only when the stored rate can't reach
+     * the drive follow rate. A stored fpsMode (fixed or follow) is never touched.
+     * Called only from the camera daemon's boot hook, before any OEM session
+     * starts; check and write share the cross-process config lock.
+     */
+    @JvmStatic
+    fun migrateOemFpsMode(): Boolean = withConfigFileLock {
+        val oem = forceReload().optJSONObject("oemDashcam") ?: return@withConfigFileLock false
+        if (oem.has("fpsMode")) return@withConfigFileLock false
+        val delta = JSONObject().put("fpsMode", OEM_FPS_MODE_FOLLOW)
+        val stored = oem.optInt("fps", 30)
+        val hal = com.overdrive.app.camera.OemDashcamPipeline.followHalFps(stored, 30, getOemFollowFps())
+        if (hal != stored.coerceIn(15, 60)) delta.put("fps", hal)
+        Log.i(TAG, "OEM fpsMode migration: $delta (stored fps=$stored)")
+        updateSection("oemDashcam", delta)
+    }
+
+    /**
      * Resolve the effective OEM Dashcam AVMCamera id.
      *
      * Symmetric to pano's default: pano defaults to id=1 (see
@@ -3160,20 +3347,14 @@ object UnifiedConfigManager {
      */
     @JvmStatic
     fun resolveOemDashcamId(): Int {
-        val camera = loadConfig().optJSONObject("camera")
+        val camera = loadConfig().optJSONObject("camera") ?: return 0
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return -1
-        if (camera != null && camera.optBoolean("oemDashcamManualOverride", false)) {
+        if (camera.optBoolean("oemDashcamManualOverride", false)) {
             return camera.optInt("oemDashcamCameraId", -1)
         }
-        // DiLink 100: the head unit's BMM camera config lists only the 360
-        // super-frame (cam_sort "pano_h:0;"), and BYD's own recorder (com.byd.cdr)
-        // reports no DVR camera; the windshield camera belongs to the ADAS
-        // controller. Auto-picking 0 opens the 360 camera and 1 is unconfigured,
-        // so there is no OEM dashcam unless the owner picks an id by hand.
-        // Checked before the missing-section default below, so a config without
-        // a camera section cannot auto-pick camera 0 either.
-        if (com.overdrive.app.camera.DiLink100Platform.isDiLink100()) return -1
-        if (camera == null) return 0
+        // BYD100F in Default mode: the camera list is only pano_h:0 and BYD's recorder reports no
+        // DVR camera (the windshield camera belongs to ADAS), so nothing is auto-picked (#741).
+        if (com.overdrive.app.camera.DiLink100Platform.isAvmPathActive()) return -1
         val panoId = if (camera.optBoolean("manualOverride", false)) {
             camera.optInt("manualCameraId", -1)
         } else {
@@ -3186,28 +3367,6 @@ object UnifiedConfigManager {
         }
     }
     
-    /**
-     * Get trip analytics config section.
-     * Defaults to enabled=true (matching TripConfig.DEFAULT_ENABLED and the
-     * applyDefaults seed) when the section is absent — the old `false` here
-     * disagreed with every other default and would silently disable trips for
-     * any future caller that trusted it.
-     */
-    @JvmStatic
-    fun getTripAnalytics(): JSONObject {
-        return loadConfig().optJSONObject("tripAnalytics") ?: JSONObject().apply {
-            put("enabled", true)
-        }
-    }
-    
-    /**
-     * Update trip analytics config section.
-     */
-    @JvmStatic
-    fun setTripAnalytics(tripAnalytics: JSONObject): Boolean {
-        return updateSection("tripAnalytics", tripAnalytics)
-    }
-
     /**
      * Resolve the active update channel ("alpha" | "braveheart").
      *
@@ -3240,6 +3399,16 @@ object UnifiedConfigManager {
     fun setUpdateChannel(channel: String): Boolean {
         return updateSection("updates", JSONObject().put("channel", channel))
     }
+
+    /** Disabled for old configs; signed local builds can still be replaced when enabled. */
+    @JvmStatic
+    fun isAutoUpdateEnabled(): Boolean =
+        loadConfig().optJSONObject("updates")?.optBoolean("autoInstall", false) ?: false
+
+    /** Merged write so switching channels never clears auto-install consent. */
+    @JvmStatic
+    fun setAutoUpdateEnabled(enabled: Boolean): Boolean =
+        updateValues("updates", mapOf("autoInstall" to enabled))
 
     /**
      * Get status-overlay (floating pill) visibility section.
@@ -3276,11 +3445,6 @@ object UnifiedConfigManager {
         }
     }
 
-    @JvmStatic
-    fun setRemoteCommunication(remoteCommunication: JSONObject): Boolean {
-        return updateSection("remoteCommunication", remoteCommunication)
-    }
-    
     /**
      * Get BYD Cloud config section.
      * Defaults to enabled=false if section doesn't exist.
@@ -3292,14 +3456,6 @@ object UnifiedConfigManager {
         }
     }
     
-    /**
-     * Update BYD Cloud config section.
-     */
-    @JvmStatic
-    fun setBydCloud(bydCloud: JSONObject): Boolean {
-        return updateSection("bydCloud", bydCloud)
-    }
-
     /**
      * Get Cloudflared config section.
      */
@@ -3371,7 +3527,8 @@ object UnifiedConfigManager {
     @JvmStatic
     fun getVehicle(): JSONObject {
         val config = loadConfig()
-        val stored = config.optJSONObject("vehicle")
+        // Backfill a copy: the section is a live reference into the shared cache.
+        val stored = config.optJSONObject("vehicle")?.let { JSONObject(it.toString()) }
         if (stored != null) {
             // Backfill driveSide on configs written before this field existed
             // so call sites can read it unconditionally without a default.
@@ -3384,6 +3541,9 @@ object UnifiedConfigManager {
                     )
                 )
             }
+            if (!stored.has(NATIVE_VEHICLE_PROFILE_KEY)) {
+                stored.put(NATIVE_VEHICLE_PROFILE_KEY, NATIVE_VEHICLE_PROFILE_DISABLED)
+            }
             return stored
         }
         return JSONObject().apply {
@@ -3391,6 +3551,7 @@ object UnifiedConfigManager {
             put("modelSource", VehicleModelSelection.SOURCE_UNSET)
             put("color", "#E8E8EC")
             put("driveSide", "rhd")
+            put(NATIVE_VEHICLE_PROFILE_KEY, NATIVE_VEHICLE_PROFILE_DISABLED)
         }
     }
 
@@ -3526,14 +3687,16 @@ object UnifiedConfigManager {
      * than leaking an invalid token to formatters.
      */
     @JvmStatic
-    fun getTyrePressureUnit(): String {
-        val stored = loadConfig().optJSONObject("tyres")
-            ?.optString("pressureUnit", "") ?: ""
-        return when (stored.lowercase()) {
-            "kpa", "psi", "bar" -> stored.lowercase()
+    fun getTyrePressureUnit(): String = getTyrePressureUnit(loadConfig())
+
+    fun getTyrePressureUnit(config: JSONObject): String =
+        normalizeTyrePressureUnit(config.optJSONObject("tyres")?.optString("pressureUnit"))
+
+    fun normalizeTyrePressureUnit(stored: String?): String =
+        when (val unit = stored?.lowercase()) {
+            "kpa", "psi", "bar" -> unit
             else -> TYRE_PRESSURE_UNIT_DEFAULT
         }
-    }
 
     /**
      * Physical vehicle model selected by the user or a future verified
@@ -3546,6 +3709,14 @@ object UnifiedConfigManager {
             vehicle.optString("modelId", ""),
             vehicle.optString("modelSource", "")
         )
+    }
+
+    /** In-process selection for display-frame reads. Unloaded and unconfirmed models are unavailable. */
+    internal fun cachedUserSelectedVehicleModelIs(expected: String): Boolean {
+        val vehicle = cachedConfig?.optJSONObject("vehicle") ?: return false
+        val id = vehicle.optString("modelId")
+        val source = VehicleModelSelection.normalizeSource(vehicle.optString("modelSource"), id)
+        return source == VehicleModelSelection.SOURCE_USER && expected.equals(id.trim(), ignoreCase = true)
     }
 
     /**
@@ -3585,6 +3756,36 @@ object UnifiedConfigManager {
     fun setVehicle(vehicle: JSONObject): Boolean {
         return updateSection("vehicle", vehicle)
     }
+
+    const val NATIVE_VEHICLE_PROFILE_KEY = "nativeManualProfile"
+    const val NATIVE_VEHICLE_PROFILE_DISABLED = "disabled"
+    const val NATIVE_VEHICLE_PROFILE_UNVERIFIED = "manual_unverified"
+
+    @JvmStatic
+    fun isNativeVehicleManualProfileEnabled(): Boolean =
+        isNativeVehicleManualProfileEnabled(getVehicle())
+
+    @JvmStatic
+    fun isNativeVehicleManualProfileEnabled(vehicle: JSONObject?): Boolean =
+        vehicle?.optString(NATIVE_VEHICLE_PROFILE_KEY, NATIVE_VEHICLE_PROFILE_DISABLED) ==
+            NATIVE_VEHICLE_PROFILE_UNVERIFIED
+
+    /** Persists only the profile selector. No routing or automation setting is modified. */
+    @JvmStatic
+    fun setNativeVehicleManualProfileEnabled(enabled: Boolean): Boolean =
+        setVehicle(JSONObject().put(
+            NATIVE_VEHICLE_PROFILE_KEY,
+            if (enabled) NATIVE_VEHICLE_PROFILE_UNVERIFIED else NATIVE_VEHICLE_PROFILE_DISABLED
+        ))
+
+    /** Shared dashboard headline preference; defaults to the historical personalized-first UI. */
+    @JvmStatic
+    fun isPersonalizedRangeFirst(): Boolean =
+        loadConfig().optJSONObject("dashboard")?.optBoolean("personalizedRangeFirst", true) ?: true
+
+    @JvmStatic
+    fun setPersonalizedRangeFirst(enabled: Boolean): Boolean =
+        updateSection("dashboard", JSONObject().put("personalizedRangeFirst", enabled))
 
     /**
      * Web-shell appearance preference (theme picker shipped in the WebView
@@ -3922,8 +4123,57 @@ object UnifiedConfigManager {
             sectionClock.put(key, stamp.sequence)
         }
         originClock.put(section, sectionClock)
+        val now = System.currentTimeMillis()
+        val seq = seqOf(config)
+        originClock.put(MUTATION_TOUCH_KEY, "$now:$seq")
         clocks.put(stamp.origin, originClock)
+        pruneMutationClocks(clocks, now, seq)
         config.put(MUTATION_CLOCKS_KEY, clocks)
+    }
+
+    /**
+     * Drop the clocks of origins (one per process start) untouched for both
+     * [MUTATION_CLOCK_PRUNE_MS] and [MUTATION_CLOCK_PRUNE_COMMITS] commits. A clock
+     * only orders its own origin's writes, and a stamped write resolves within its
+     * IPC and lock timeouts (seconds), so nothing from a pruned origin is in flight;
+     * a later write from it carries a higher sequence and applies as it should. The
+     * commit bound keeps an RTC jump forward from pruning alone; a clock stepped back
+     * never prunes. Origins with no touch (written before touches existed) share one
+     * [MUTATION_UNTOUCHED_KEY] age, so they cost no bytes each. This process's origin
+     * is never pruned.
+     */
+    private fun pruneMutationClocks(clocks: JSONObject, now: Long, seq: Long) {
+        val untouchedSince = mutationTouch(clocks.opt(MUTATION_UNTOUCHED_KEY))
+        var untouchedLeft = false
+        val origins = ArrayList<String>()
+        clocks.keys().forEach { origins.add(it) }
+        for (origin in origins) {
+            if (origin.startsWith("@") || origin == processMutationOrigin) continue
+            val clock = clocks.optJSONObject(origin) ?: continue
+            val own = mutationTouch(clock.opt(MUTATION_TOUCH_KEY))
+            // also drops a touch in an older, unparseable shape
+            if (own == null) clock.remove(MUTATION_TOUCH_KEY)
+            val touched = own ?: untouchedSince
+            if (touched != null
+                    && now - touched[0] >= MUTATION_CLOCK_PRUNE_MS
+                    && seq - touched[1] >= MUTATION_CLOCK_PRUNE_COMMITS) {
+                clocks.remove(origin)
+            } else if (own == null) {
+                untouchedLeft = true
+            }
+        }
+        if (!untouchedLeft) clocks.remove(MUTATION_UNTOUCHED_KEY)
+        else if (untouchedSince == null) clocks.put(MUTATION_UNTOUCHED_KEY, "$now:$seq")
+    }
+
+    /** A "wallMs:configSeq" touch, or null. */
+    private fun mutationTouch(v: Any?): LongArray? {
+        val text = v as? String ?: return null
+        val sep = text.indexOf(':')
+        if (sep <= 0) return null
+        val ms = text.substring(0, sep).toLongOrNull() ?: return null
+        val sq = text.substring(sep + 1).toLongOrNull() ?: return null
+        return longArrayOf(ms, sq)
     }
 
     private fun isBluetoothPreferenceKey(section: String, key: String): Boolean =
@@ -4260,30 +4510,6 @@ object UnifiedConfigManager {
     // ==================== CONVENIENCE METHODS ====================
     
     /**
-     * Get a specific surveillance value.
-     */
-    @JvmStatic
-    fun getSurveillanceValue(key: String, default: Any): Any {
-        return getSurveillance().opt(key) ?: default
-    }
-    
-    /**
-     * Get a specific recording value.
-     */
-    @JvmStatic
-    fun getRecordingValue(key: String, default: Any): Any {
-        return getRecording().opt(key) ?: default
-    }
-    
-    /**
-     * Get a specific proximity guard value.
-     */
-    @JvmStatic
-    fun getProximityGuardValue(key: String, default: Any): Any {
-        return getProximityGuard().opt(key) ?: default
-    }
-    
-    /**
      * Check if surveillance is enabled in config (user preference for ACC OFF auto-start).
      */
     @JvmStatic
@@ -4334,6 +4560,51 @@ object UnifiedConfigManager {
         (try { getSurveillance().optString("operatingMode", "onAndOff") == "onOnly" }
         catch (t: Throwable) { false }) ||
             com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()
+
+    /**
+     * DiLink 5 ingestion mode with "DiLink 5 parked keep-alive" off (#1588). There the car
+     * suspends the head unit to RAM about 5 minutes after switch-off regardless of wake locks;
+     * when sentry's parked holds (core wake lock, userActivity keep-alive, RTC_WAKEUP revival)
+     * wake it back out, the car's power manager hard-cuts the head unit (boot reason
+     * shutdown,carpower) and sentry loses the park anyway. Sentry must then let the car sleep
+     * the way "Vehicle ON only" does.
+     */
+    @JvmStatic
+    fun isDi5SentryWithoutKeepAlive(): Boolean =
+        try { isDi5SentryWithoutKeepAlive(loadConfig()) } catch (t: Throwable) { false }
+
+    @JvmStatic
+    fun isDi5SentryWithoutKeepAlive(root: JSONObject?): Boolean {
+        if (root == null) return false
+        val mode = root.optJSONObject("camera")?.optString("cameraMode", "")
+            ?.trim()?.lowercase(java.util.Locale.US)
+        if (mode != "dilink5") return false
+        return root.optJSONObject("surveillance")?.optBoolean("di5ParkedKeepAlive", false) != true
+    }
+
+    /**
+     * Whether sentry's parked holds stay off while the car is off: "Vehicle ON only", the
+     * low-battery cutoff latch, or DiLink 5 without parked keep-alive. Use this (not
+     * [isVehicleOnOnlyMode]) for the wake lock, keep-alive loop, revival chain and parked
+     * camera teardown; proximity and remote access keep reading [isVehicleOnOnlyMode].
+     */
+    @JvmStatic
+    fun isParkedSentryHoldSuppressed(): Boolean =
+        isVehicleOnOnlyMode() || isDi5SentryWithoutKeepAlive()
+
+    /** [isParkedSentryHoldSuppressed] from the lock-free snapshot read. */
+    @JvmStatic
+    fun isParkedSentryHoldSuppressedSnapshot(): Boolean {
+        if (isVehicleOnOnlyModeSnapshot()) return true
+        return try {
+            val file = File(CONFIG_PATH)
+            val length = file.length()
+            file.isFile && length > 0L && length <= LIFECYCLE_SNAPSHOT_MAX_BYTES &&
+                isDi5SentryWithoutKeepAlive(JSONObject(file.readText()))
+        } catch (t: Throwable) {
+            false
+        }
+    }
 
     /**
      * Lock-free, fail-open snapshot for lifecycle entry points that run on the
@@ -4592,9 +4863,12 @@ object UnifiedConfigManager {
     // outermost holder owns the OS lock; inner calls just run body().
     private val holdingFileLock = ThreadLocal.withInitial { false }
 
-    private fun <T> withConfigFileLock(body: () -> T): T {
-        val waitMs = lockWaitMs()
-        val deadline = SystemClock.elapsedRealtime() + waitMs
+    private fun <T> withConfigFileLock(body: () -> T): T = withConfigFileLock(Long.MAX_VALUE, body)
+
+    private fun <T> withConfigFileLock(deadlineMs: Long, body: () -> T): T {
+        val now = SystemClock.elapsedRealtime()
+        val deadline = minOf(now + lockWaitMs(), deadlineMs)
+        val waitMs = (deadline - now).coerceAtLeast(0L)
         if (!acquireConfigLock(deadline)) {
             // The owner may itself be waiting on a peer process, so name both.
             reportStableLockUnavailable(waitMs) {
@@ -4718,23 +4992,6 @@ object UnifiedConfigManager {
     }
 
     /**
-     * Persist a config mutated by loadConfig()'s self-heal/migration paths,
-     * cross-process-safely. Gated to the daemon (UID 2000): only it can
-     * reliably atomic-rename, and routing all real persists through the daemon
-     * keeps a single locked writer. A non-daemon (app UID) caller skips the
-     * write and keeps the migrated object in memory — the daemon re-persists it
-     * on its next locked write, so nothing is lost on disk. Re-entrant: if the
-     * caller already holds the file lock (the updateSection path) this nests
-     * harmlessly.
-     */
-    private fun persistSelfHeal(config: JSONObject) {
-        if (android.os.Process.myUid() != SHELL_DAEMON_UID) return
-        withConfigFileLockOrNull("Config self-heal persistence") {
-            saveConfigInternal(config)
-        }
-    }
-
-    /**
      * Persist the geocoding-schema migration WITHOUT clobbering a peer's
      * concurrently-written section. Daemon-only. Acquires the cross-process
      * lock, RE-READS the current on-disk bytes (which may now carry a peer's
@@ -4792,12 +5049,6 @@ object UnifiedConfigManager {
      */
     private fun loadIsolatedConfigForMutation(): JSONObject =
         JSONObject(loadConfigFresh().toString())
-    
-    /**
-     * Get the config file path (for debugging).
-     */
-    @JvmStatic
-    fun getConfigPath(): String = CONFIG_PATH
     
     /**
      * Check if config file exists.

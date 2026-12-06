@@ -1,5 +1,6 @@
 package com.overdrive.app.overlay
 
+import com.overdrive.app.overlay.glass.GlassStrings
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,9 +27,9 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import com.overdrive.app.R
+import com.overdrive.glasskit.R as GlassR
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.overlay.glass.CustomDoc
-import com.overdrive.app.overlay.glass.CustomSignals
 import com.overdrive.app.overlay.glass.GlassArrangeLayer
 import com.overdrive.app.overlay.glass.GlassOrbWindow
 import com.overdrive.app.overlay.glass.GlassBatteryView
@@ -41,6 +42,7 @@ import com.overdrive.app.overlay.glass.GlassFreeLayout
 import com.overdrive.app.overlay.glass.GlassPickerSheet
 import com.overdrive.app.overlay.glass.GlassPowerView
 import com.overdrive.app.overlay.glass.GlassRoadSenseView
+import com.overdrive.app.overlay.glass.GlassSeatsView
 import com.overdrive.app.overlay.glass.GlassShortcutsView
 import com.overdrive.app.overlay.glass.GlassSurface
 import com.overdrive.app.overlay.glass.GlassTheme
@@ -50,8 +52,11 @@ import com.overdrive.app.overlay.glass.GlassEnv
 import com.overdrive.app.overlay.glass.GlassWidgetView
 import com.overdrive.app.overlay.glass.GlassWidgets
 import com.overdrive.app.overlay.glass.GlassWidgetsHost
+import com.overdrive.app.overlay.glass.TemplateWords
+import com.overdrive.app.server.LocaleManager
 import com.overdrive.app.services.DaemonKeepaliveService
 import com.overdrive.app.services.KeyMapDispatcher
+import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.app.util.ScratchRoot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -131,13 +136,13 @@ class GlassWidgetsOverlayService : Service() {
             private const val MAX_CUSTOM = 40
 
             /** [units] is the app-wide tyre pressure display unit, not a widget setting. */
-            fun from(o: JSONObject?, units: String, miles: Boolean = false): Settings {
+            fun from(o: JSONObject?, units: String, miles: Boolean = false, paused: Boolean = false): Settings {
                 val list = o?.optJSONArray("widgets")
                 val widgets = if (list == null) listOf("battery", "charging", "trip", "power")
                 else (0 until list.length()).map { list.optString(it) }.filter { it in ALL }.distinct()
                 val custom = custom(o?.optJSONArray("custom"))
                 return Settings(
-                    enabled = o?.optBoolean("enabled", false) ?: false,
+                    enabled = (o?.optBoolean("enabled", false) ?: false) && !paused,
                     mode = if (o?.optString("mode") == "global") "global" else "home",
                     widgets = widgets,
                     position = o?.optString("position")?.takeIf { it in POSITIONS } ?: "bottom-left",
@@ -192,6 +197,8 @@ class GlassWidgetsOverlayService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var ioThread: HandlerThread? = null
     private var io: Handler? = null
+    // RoadSense's live overlay state from the daemon (io thread only)
+    private val roadState = com.overdrive.app.roadsense.overlay.RoadSenseOverlayClient()
     private var feedThread: HandlerThread? = null
     private var feed: Handler? = null
     // the live drive samples get their own thread: the summary poll's latency would space them unevenly
@@ -289,8 +296,26 @@ class GlassWidgetsOverlayService : Service() {
     private var customFrom: List<String> = emptyList()
     private var customLive: GlassWidgetsFeed.Live? = null
     private var customLiveAt = 0L
+    // the seats widget: core's saved positions (null until first read), and an apply under way or its outcome for a moment
+    private var seatsList: GlassWidgetsFeed.Seats? = null
+    private var seatsBusy: String? = null
+    private var seatsDone: String? = null
+    private var seatsFail: String? = null
+    private var seatsSeq = 0
+    // the last values of the MQTT channels shown custom widgets read, keyed "mqtt:<channel>"
+    private var mqttValues: Map<String, Any?> = emptyMap()
+    // car-off sleep: the start of an unbroken run of "off" summaries, the last summary that wasn't one,
+    // and the last ignition broadcast
+    private var offSince = 0L
+    private var onSeenAt = 0L
+    private var ignitionAt = 0L
+    private var wakeOn = false
 
     // io / feed threads
+    // the car is off: no windows, no polling but a slow summary (written on main)
+    @Volatile private var asleep = false
+    // asleep, a hint that the car may be on reads the summary at the parked rate until then
+    @Volatile private var hintUntil = 0L
     @Volatile private var running = false
     @Volatile private var readSettings: Settings? = null
     @Volatile private var lastOk = 0L
@@ -301,16 +326,28 @@ class GlassWidgetsOverlayService : Service() {
     // drive dynamics shows: the live poll runs four times a second and reads the pedals too
     @Volatile private var liveDynamics = false
     @Volatile private var liveMs = LIVE_MS
+    // hidden behind another app: the poll only keeps the drive trace's samples, at its once-a-second pace
+    @Volatile private var liveTraceOnly = false
     @Volatile private var feedDriving = false
     @Volatile private var feedHidden = false
     // a shown custom widget reads the pedals (the live poll asks for them), or RoadSense (read like the widget's)
     @Volatile private var livePedals = false
+    // a shown custom widget reads power: the live poll asks for a plug-in hybrid's drive power too
+    @Volatile private var livePower = false
     @Volatile private var customRoad = false
     // the custom widgets' docs as last read (io thread)
     private var docsVersion = 0
     private var docsList: List<String>? = null
     private var docsAsked: Set<String> = emptySet()
     private var docsFails = 0
+    // the language the ready-made widgets' words were last read in (io thread writes)
+    @Volatile private var bundledLang: String? = null
+    // the seats widget is on screen: its list is read now, then every two minutes while parked (feed thread)
+    @Volatile private var wantSeats = false
+    private var lastSeats = 0L
+    // the MQTT channels to poll ("a,b"), every five seconds while a shown custom widget reads them (feed thread)
+    @Volatile private var mqttQuery: String? = null
+    private var mqttLoop = false
     private var lastVehicleState = 0L
     private var lastCalibrated = 0L
     private var lastAutos = 0L
@@ -328,11 +365,16 @@ class GlassWidgetsOverlayService : Service() {
     private var probeAt = 0L
     // the powertrain from the last summary that said (feed thread)
     private var lastPhev: Boolean? = null
+    // the last full summary's version, the powertrain it was parsed with and the result (feed thread)
+    private var summaryV = ""
+    private var summaryVPhev: Boolean? = null
+    private var summarySnap: GlassWidgetsFeed.Snapshot? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        GlassStrings.attach(this, AppLocaleContext::of)
         createChannel()
         startForegroundCompat()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -341,9 +383,15 @@ class GlassWidgetsOverlayService : Service() {
         feedThread = HandlerThread("glass-widgets-feed").also { it.start(); feed = Handler(it.looper) }
         liveThread = HandlerThread("glass-widgets-live").also { it.start(); liveH = Handler(it.looper) }
         instance = this
+        val wakeFilter = IntentFilter().apply {
+            addAction(ACTION_ACC_ON); addAction(ACTION_IGN_ON); addAction(ACTION_ACC_MODE)
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+        }
+        wakeOn = try { registerReceiver(wakeReceiver, wakeFilter); true } catch (_: Exception) { false }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        GlassStrings.attach(this, AppLocaleContext::of)
         val s = loadSettings(force = true)
         if (s == null || !s.enabled) {
             Log.i(TAG, "glass widgets disabled - stopping")
@@ -355,14 +403,17 @@ class GlassWidgetsOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // asleep, only arranging wakes the widgets: keepalive restarts land here too
+        val arrangeAsked = intent?.getStringExtra("action") == "arrange"
+        if (arrangeAsked) wake("arrange")
         apply(withPending(s))
-        if (surface == null) {
+        if (surface == null && !asleep) {
             stopSelf()
             return START_NOT_STICKY
         }
         startPolling()
         // the Widgets page's "Arrange on screen": once there's data to show
-        if (intent?.getStringExtra("action") == "arrange") {
+        if (arrangeAsked) {
             if (snapshot != null && !offline) enterArrange() else { pendingArrange = true; pendingArrangeAt = SystemClock.elapsedRealtime() }
         }
         return START_STICKY
@@ -370,6 +421,9 @@ class GlassWidgetsOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        GlassStrings.attach(this, AppLocaleContext::of)
+        // under the Auto language a system locale change lands here: the ready-made widgets' words come with their docs
+        if (bundledLang.let { it != null && it != widgetsLang() }) io?.post { docsList = null; docsAsked = emptySet() }
         val s = settings ?: return
         applyTheme(s)
         val dm = realMetrics()
@@ -395,6 +449,7 @@ class GlassWidgetsOverlayService : Service() {
         io?.removeCallbacksAndMessages(null)
         feed?.removeCallbacksAndMessages(null)
         liveH?.removeCallbacksAndMessages(null)
+        roadState.close()
         ioThread?.quitSafely()
         feedThread?.quitSafely()
         liveThread?.quitSafely()
@@ -402,6 +457,7 @@ class GlassWidgetsOverlayService : Service() {
         writer.shutdown()
         closePicker()
         unregisterHomeKeys()
+        if (wakeOn) { wakeOn = false; try { unregisterReceiver(wakeReceiver) } catch (_: Exception) { } }
         arrange?.let { removeArrange(it) }
         arrange = null
         removeStack()
@@ -419,14 +475,15 @@ class GlassWidgetsOverlayService : Service() {
         val cfg = UnifiedConfigManager.loadConfig()
         val section = cfg.optJSONObject(SECTION)
         // tyre pressures show in the unit picked under Notifications, like everywhere else in the app
-        val units = UnifiedConfigManager.getTyrePressureUnit()
+        val units = UnifiedConfigManager.getTyrePressureUnit(cfg)
         // distances and speeds in the unit picked for trips
-        val miles = cfg.optJSONObject("tripAnalytics")?.optString("distanceUnit") == "mi"
-        val raw = "$units|$miles|$section"
+        val miles = com.overdrive.app.overlay.glass.GlassUnits.usesMiles(cfg)
+        val paused = com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("widgets")
+        val raw = "$units|$miles|$section|serviceModePaused=$paused"
         // read on the io thread and, at start, on main: the text and what it parsed to stay one pair
         synchronized(settingsLock) {
             if (!force && raw == lastSettings) readSettings
-            else Settings.from(section, units, miles).also { lastSettings = raw; readSettings = it }
+            else Settings.from(section, units, miles, paused).also { lastSettings = raw; readSettings = it }
         }
     } catch (t: Throwable) {
         Log.w(TAG, "config unavailable: ${t.message}")
@@ -465,7 +522,7 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     private fun applyTheme(s: Settings) {
-        val n = if (s.theme == "auto") systemNight() else s.theme == "night"
+        val n = GlassAppNight.of(this, s.theme).isNight()
         if (n == night) return
         night = n
         env.theme = GlassTheme.of(n)
@@ -479,7 +536,7 @@ class GlassWidgetsOverlayService : Service() {
 
     /** The floating shortcuts button, when chosen: a window of its own, over every app. */
     private fun ensureOrb(s: Settings) {
-        if (!s.floating || destroyed) {
+        if (!s.floating || destroyed || asleep) {
             orb?.let { if (pickerFromOrb) closePicker(); it.release() }
             orb = null
             return
@@ -502,20 +559,11 @@ class GlassWidgetsOverlayService : Service() {
         o.setHidden(hide)
     }
 
-    private fun systemNight(): Boolean {
-        val mode = androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode()
-        return when (mode) {
-            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES -> true
-            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO -> false
-            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }
-    }
-
     // ── surfaces ─────────────────────────────────────────────────────────────
 
-    /** The stack until the user arranges the widgets, a window per widget after; never while arranging. */
+    /** The stack until the user arranges the widgets, a window per widget after; never while arranging or asleep. */
     private fun ensureSurface(s: Settings) {
-        if (arrange != null) return
+        if (arrange != null || asleep) return
         val wantFree = s.layout.isNotEmpty() && (s.layoutPortrait == null || s.layoutPortrait == portrait())
         if (wantFree && free == null) {
             closePicker()
@@ -540,8 +588,7 @@ class GlassWidgetsOverlayService : Service() {
         snapshot?.let { bindAll(it, animate = false) }
     }
 
-    private fun createOverlay() {
-        val h = GlassWidgetsHost(this, env, ticker) { enterArrange() }
+    private fun stackWindowParams(title: String): WindowManager.LayoutParams {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -554,7 +601,13 @@ class GlassWidgetsOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         )
-        params.title = "GlassWidgets"
+        params.title = title
+        return params
+    }
+
+    private fun createOverlay() {
+        val h = GlassWidgetsHost(this, env, ticker) { enterArrange() }
+        val params = stackWindowParams("GlassWidgets")
         lp = params
         host = h
         settings?.let { placeWindow(it, update = false) }
@@ -584,34 +637,44 @@ class GlassWidgetsOverlayService : Service() {
         val d = resources.displayMetrics.density
         val k = d * env.scale
         val ox = s.offsetX * d; val oy = s.offsetY * d
+        anchorStackWindow(params, s.position, ox, oy, k)
+        if (update) updateWindow()
+        if (customHost != null) placeCustom(s)
+    }
+
+    /** Apply the shared shadow-margin correction to either stack window. */
+    private fun anchorStackWindow(params: WindowManager.LayoutParams, position: String, ox: Float, oy: Float, k: Float) {
         val left = ox - GlassWidgetView.PAD_L * k; val right = ox - GlassWidgetView.PAD_R * k
         val top = oy - GlassWidgetView.PAD_T * k; val bottom = oy - GlassWidgetView.PAD_B * k
         val centreX = (GlassWidgetView.PAD_R - GlassWidgetView.PAD_L) / 2f * k
         val centreY = (GlassWidgetView.PAD_B - GlassWidgetView.PAD_T) / 2f * k
-        val (g, x, y) = when (s.position) {
-            "bottom-center" -> Triple(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, centreX, bottom)
-            "bottom-right" -> Triple(Gravity.BOTTOM or Gravity.END, right, bottom)
-            "top-left" -> Triple(Gravity.TOP or Gravity.START, left, top)
-            "top-right" -> Triple(Gravity.TOP or Gravity.END, right, top)
-            "left" -> Triple(Gravity.CENTER_VERTICAL or Gravity.START, left, centreY)
-            "right" -> Triple(Gravity.CENTER_VERTICAL or Gravity.END, right, centreY)
-            else -> Triple(Gravity.BOTTOM or Gravity.START, left, bottom)
+        val (x, y) = when (position) {
+            "bottom-center" -> centreX to bottom
+            "bottom-right" -> right to bottom
+            "top-left" -> left to top
+            "top-right" -> right to top
+            "left" -> left to centreY
+            "right" -> right to centreY
+            else -> left to bottom
         }
-        params.gravity = g
+        params.gravity = stackGravity(position)
         params.x = x.toInt()
         params.y = y.toInt()
-        if (update) updateWindow()
-        if (customHost != null) placeCustom(s)
     }
 
     /** The stack takes touches whenever it shows (a long press arranges); hidden, it never blocks the screen. */
     private fun setTouchable(touchable: Boolean) {
         val params = lp ?: return
+        if (!setStackTouchable(params, touchable)) return
+        updateWindow()
+    }
+
+    private fun setStackTouchable(params: WindowManager.LayoutParams, touchable: Boolean): Boolean {
         val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         val next = if (touchable) params.flags and flag.inv() else params.flags or flag
-        if (next == params.flags) return
+        if (next == params.flags) return false
         params.flags = next
-        updateWindow()
+        return true
     }
 
     private fun updateWindow() {
@@ -641,18 +704,7 @@ class GlassWidgetsOverlayService : Service() {
         customScale = s.scale
         val e = GlassEnv().also { it.copyFrom(env); it.scale = customScale }
         val h = GlassWidgetsHost(this, e, ticker) { enterArrange() }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT,
-        )
-        params.title = "GlassWidgetsCustom"
+        val params = stackWindowParams("GlassWidgetsCustom")
         customHost = h; customLp = params; customEnv = e
         placeCustom(s, update = false)
         try {
@@ -682,11 +734,7 @@ class GlassWidgetsOverlayService : Service() {
     /** The custom row's scale: the user's, shrunk (never grown) to fit the screen, as the built-ins' row does. */
     private fun fitCustom(s: Settings, ids: List<String>) {
         val h = customHost ?: return
-        val dm = resources.displayMetrics
-        val extent = h.extent(ids, s.vertical)
-        val room = if (s.vertical) dm.heightPixels / dm.density - 2f * s.offsetY else dm.widthPixels / dm.density - 2f * s.offsetX
-        val fit = if (extent > 0f) (room / extent).coerceAtLeast(0.4f) else s.scale
-        val next = minOf(s.scale, fit)
+        val next = fittedStackScale(s, h, ids)
         if (next == customScale) return
         customScale = next
         syncCustomEnv()
@@ -707,33 +755,14 @@ class GlassWidgetsOverlayService : Service() {
             else (if (s.vertical) beside.maxOf { GlassWidgets.size(it).first } else beside.maxOf { GlassWidgets.size(it).second }) * kb + GlassWidgetView.GAP * kb
         val ox = s.offsetX * d + (if (s.vertical) reach else 0f)
         val oy = s.offsetY * d + (if (s.vertical) 0f else reach)
-        // as placeWindow anchors the built-ins' stack
-        val left = ox - GlassWidgetView.PAD_L * k; val right = ox - GlassWidgetView.PAD_R * k
-        val top = oy - GlassWidgetView.PAD_T * k; val bottom = oy - GlassWidgetView.PAD_B * k
-        val centreX = (GlassWidgetView.PAD_R - GlassWidgetView.PAD_L) / 2f * k
-        val centreY = (GlassWidgetView.PAD_B - GlassWidgetView.PAD_T) / 2f * k
-        val (g, x, y) = when (s.position) {
-            "bottom-center" -> Triple(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, centreX, bottom)
-            "bottom-right" -> Triple(Gravity.BOTTOM or Gravity.END, right, bottom)
-            "top-left" -> Triple(Gravity.TOP or Gravity.START, left, top)
-            "top-right" -> Triple(Gravity.TOP or Gravity.END, right, top)
-            "left" -> Triple(Gravity.CENTER_VERTICAL or Gravity.START, left, centreY)
-            "right" -> Triple(Gravity.CENTER_VERTICAL or Gravity.END, right, centreY)
-            else -> Triple(Gravity.BOTTOM or Gravity.START, left, bottom)
-        }
-        params.gravity = g
-        params.x = x.toInt()
-        params.y = y.toInt()
+        anchorStackWindow(params, s.position, ox, oy, k)
         if (update) customHost?.let { try { windowManager.updateViewLayout(it, params) } catch (e: Exception) { Log.w(TAG, "custom row layout: ${e.message}") } }
     }
 
     private fun setCustomTouchable(touchable: Boolean) {
         val v = customHost ?: return
         val params = customLp ?: return
-        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        val next = if (touchable) params.flags and flag.inv() else params.flags or flag
-        if (next == params.flags) return
-        params.flags = next
+        if (!setStackTouchable(params, touchable)) return
         try { windowManager.updateViewLayout(v, params) } catch (e: Exception) { Log.w(TAG, "custom row layout: ${e.message}") }
     }
 
@@ -762,7 +791,7 @@ class GlassWidgetsOverlayService : Service() {
     /** Every listed widget over a dimmed screen, to be dragged where it should live. */
     private fun enterArrange() {
         // with core unreachable nothing arranged could be saved
-        if (arrange != null || destroyed || offline) return
+        if (arrange != null || destroyed || offline || asleep) return
         val s = settings ?: return
         // arranging is a parked job: while driving or reversing the request is dropped
         if (env.driving || snapshot?.reversing == true) { pendingArrange = false; return }
@@ -987,6 +1016,7 @@ class GlassWidgetsOverlayService : Service() {
                 "charging" -> !(s.chargingAuto && !charging)
                 "battery" -> seenBattery
                 "trip", "drive" -> seenTrip
+                "seats" -> seatsList != null
                 else -> true
             }
         }
@@ -1019,13 +1049,34 @@ class GlassWidgetsOverlayService : Service() {
         setTouchable(!hidden && (if (customHost == null) ids.isNotEmpty() else ids.any { !GlassWidgets.isCustom(it) }))
         // the live poll feeds the drive trace, drive dynamics and the power widget's blind-spot zones;
         // custom widgets that read live signals get it once a second (or with whichever runs faster)
-        liveDynamics = "dynamics" in ids
-        livePedals = (need and NEED_PEDALS) != 0
+        // while hidden the drive trace still takes its once-a-second sample, so the 5-minute window has no gap
+        // for the time another app was on top; nothing else is read or drawn then
+        liveTraceOnly = hidden && "drive" in ids
+        liveDynamics = "dynamics" in ids && !liveTraceOnly
+        livePedals = (need and NEED_PEDALS) != 0 && !liveTraceOnly
+        livePower = (need and NEED_POWER) != 0 && !liveTraceOnly
         customRoad = (need and NEED_ROAD) != 0
         val liveCustom = (need and NEED_LIVE) != 0
         liveMs = if (liveDynamics) LIVE_DYNAMICS_MS else if ("drive" in ids || (liveCustom && !("power" in ids && s.showBs))) LIVE_MS else LIVE_BS_MS
-        setWantLive(("drive" in ids || liveDynamics || ("power" in ids && s.showBs) || liveCustom) && !hidden && env.driving)
+        val liveShown = ("drive" in ids || liveDynamics || ("power" in ids && s.showBs) || liveCustom) && !hidden
+        setWantLive((liveShown || liveTraceOnly) && env.driving)
+        // the seats widget's list: read as it comes on screen, then every two minutes from the feed loop
+        val seatsOn = "seats" in s.widgets && !hidden
+        if (seatsOn && !wantSeats) askSeats()
+        wantSeats = seatsOn
+        setMqtt(customChannels(s, ids), paused = hidden)
         wire()
+    }
+
+    // the MQTT channels the shown custom widgets read, as the poll asks for them ("a,b"); null for none
+    private fun customChannels(s: Settings, ids: List<String>): String? {
+        if (s.custom.isEmpty() || !GlassWidgets.hasDocs()) return null
+        var channels: java.util.TreeSet<String>? = null
+        for (id in ids) {
+            val d = GlassWidgets.doc(id) ?: continue
+            for (c in d.mqttChannels) if (MQTT_CHANNEL.matches(c)) (channels ?: java.util.TreeSet<String>().also { channels = it }).add(c)
+        }
+        return channels?.take(MQTT_MAX)?.joinToString(",")
     }
 
     // what the shown custom widgets read beyond the summary: live samples, the pedals, RoadSense, the learned range
@@ -1037,6 +1088,7 @@ class GlassWidgetsOverlayService : Service() {
             if (d.needsLive) need = need or NEED_LIVE
             for (k in d.signals) need = need or when {
                 k in PEDAL_KEYS -> NEED_LIVE or NEED_PEDALS
+                k == "power" -> NEED_LIVE or NEED_POWER
                 k.startsWith("hazard_") -> NEED_ROAD
                 k == "calibrated_range_km" -> NEED_RANGE
                 else -> 0
@@ -1066,6 +1118,10 @@ class GlassWidgetsOverlayService : Service() {
             v.onRun = ::runShortcut
             v.onEdit = ::openPicker
         }
+        sf.widget<GlassSeatsView>("seats")?.let { v ->
+            v.onApply = ::applySeat
+            v.onMore = ::openSeatsPicker
+        }
     }
 
     /** The window's anchored edges, which the host packs its widgets against. */
@@ -1079,14 +1135,18 @@ class GlassWidgetsOverlayService : Service() {
         else -> Gravity.BOTTOM or Gravity.START
     }
 
-    /** Shrink (never grow) the user's scale just enough for the stack to fit the screen with the same margin both sides. */
-    private fun fitScale(s: Settings, ids: List<String>) {
-        val h = host ?: return
+    private fun fittedStackScale(s: Settings, h: GlassWidgetsHost, ids: List<String>): Float {
         val dm = resources.displayMetrics
         val extent = h.extent(ids, s.vertical)
         val room = if (s.vertical) dm.heightPixels / dm.density - 2f * s.offsetY else dm.widthPixels / dm.density - 2f * s.offsetX
         val fit = if (extent > 0f) (room / extent).coerceAtLeast(0.4f) else s.scale
-        val next = minOf(s.scale, fit)
+        return minOf(s.scale, fit)
+    }
+
+    /** Shrink (never grow) the user's scale just enough for the stack to fit the screen with the same margin both sides. */
+    private fun fitScale(s: Settings, ids: List<String>) {
+        val h = host ?: return
+        val next = fittedStackScale(s, h, ids)
         if (next == env.scale) return
         env.scale = next
         h.rescale()
@@ -1153,6 +1213,8 @@ class GlassWidgetsOverlayService : Service() {
         bindRoad(animate, forceUnits)
         bindShortcuts(animate)
         bindCustom(animate, force = forcePower || forceUnits)
+        // arrange mode's tray can preview the seats widget before its list was ever read
+        if (seatsList != null) bindSeats(animate) else if (arrange != null && sf.widget<GlassSeatsView>("seats") != null) askSeats()
     }
 
     /**
@@ -1169,7 +1231,8 @@ class GlassWidgetsOverlayService : Service() {
         var values: Map<String, Any?>? = null
         for (id in ids) {
             val v = (customHost?.widget<GlassWidgetView>(id) ?: sf.widget<GlassWidgetView>(id)) as? GlassCustomView ?: continue
-            val m = values ?: CustomSignals.values(snapshot, road, freshLive(), calibratedKm).also { values = it }
+            val m = values ?: GlassWidgetsFeed.customValues(snapshot, road, freshLive(), calibratedKm)
+                .let { if (mqttValues.isEmpty()) it else it + mqttValues }.also { values = it }
             if (sampleAt >= 0L) v.addSample(sampleAt, m)
             v.bind(m, animate, force)
         }
@@ -1258,7 +1321,9 @@ class GlassWidgetsOverlayService : Service() {
 
     private fun pollLive() {
         // a fixed-rate read: a slow core mustn't stretch the gaps between samples
-        val path = if (liveDynamics || livePedals) "/api/widgets/live?dyn=1" else "/api/widgets/live"
+        val path = if (liveDynamics || livePedals) {
+            if (livePower) "/api/widgets/live?dyn=1&drive=1" else "/api/widgets/live?dyn=1"
+        } else if (livePower) "/api/widgets/live?drive=1" else "/api/widgets/live"
         val (code, text) = http("GET", path, "", readTimeoutMs = LIVE_TIMEOUT_MS)
         if (code != 200) return
         val v = try { GlassWidgetsFeed.live(JSONObject(text)) } catch (_: Throwable) { return }
@@ -1284,6 +1349,7 @@ class GlassWidgetsOverlayService : Service() {
             lastDriveSampleAt = at
             sf.widget<GlassDriveView>("drive")?.addSample(at, kw, v.kmh)
         }
+        if (liveTraceOnly) return
         sf.widget<GlassDynamicsView>("dynamics")?.addSample(at, v.kmh, kw, v.accel, v.brake, v.rpm)
         if (v.hasBs) {
             val prev = freshBs()
@@ -1303,6 +1369,36 @@ class GlassWidgetsOverlayService : Service() {
     private fun freshBs(): GlassWidgetsFeed.Live? = liveBs?.takeIf { SystemClock.uptimeMillis() - liveBsAt < LIVE_BS_FRESH_MS }
 
     private fun regenPct(): Int? = if (driveKwh >= 0.3) (regenKwh / driveKwh * 100.0).roundToInt().coerceIn(0, 99) else null
+
+    // ── MQTT channels in custom widgets ──────────────────────────────────────
+
+    // main thread: a new set of channels is read at once, then every five seconds; hidden, the poll pauses and
+    // the last values stay; no channels, they go
+    private fun setMqtt(channels: String?, paused: Boolean) {
+        if (channels == null && mqttValues.isNotEmpty()) { mqttValues = emptyMap(); bindCustom(animate = false) }
+        val q = if (paused) null else channels
+        if (q == mqttQuery) return
+        mqttQuery = q
+        if (q != null) feed?.post { if (!mqttLoop) { mqttLoop = true; mqttTick.run() } else pollMqtt(q) }
+    }
+
+    private val mqttTick = object : Runnable {
+        override fun run() {
+            val q = mqttQuery
+            if (!running || q == null) { mqttLoop = false; return }
+            pollMqtt(q)
+            feed?.postDelayed(this, MQTT_MS)
+        }
+    }
+
+    private fun pollMqtt(query: String) {
+        val (code, text) = http("GET", "/api/widgets/mqtt?channels=$query", "", readTimeoutMs = MQTT_TIMEOUT_MS)
+        if (code != 200) return
+        val vals = try { JSONObject(text).takeIf { !GlassWidgetsFeed.failed(it) }?.optJSONObject("values") } catch (_: Throwable) { null } ?: return
+        val out = HashMap<String, Any?>()
+        for (c in query.split(',')) out["mqtt:$c"] = GlassWidgetsFeed.mqttValue(vals, c)
+        main.post { if (!destroyed && query == mqttQuery && out != mqttValues) { mqttValues = out; bindCustom(animate = true) } }
+    }
 
     // ── shortcuts ────────────────────────────────────────────────────────────
 
@@ -1404,16 +1500,21 @@ class GlassWidgetsOverlayService : Service() {
             shell = sf.shells()["shortcuts"] ?: return
             view = sf.widget<GlassShortcutsView>("shortcuts") ?: return
         }
-        val k = resources.displayMetrics.density * env.scale
         val failed = autos == null && autosFailed && autosInFlight == 0
-        val sheet = GlassPickerSheet(this, env, ticker, "Shortcut ${slot + 1}", autos, failed,
+        val sheet = GlassPickerSheet(this, env, ticker, GlassStrings.get(GlassR.string.glass_shortcut_n, slot + 1), autos, failed,
             s.shortcuts.getOrNull(slot)?.id,
             onPick = { item -> setShortcut(slot, Shortcut(item.id, item.name, item.glyph)); closePicker() },
             onRemove = { setShortcut(slot, null); closePicker() })
+        if (!placePicker(sheet, shell, shell.left + view.slotCenterFraction(slot) * shell.width())) return
+        pickerFailed = failed
+    }
+
+    /** Opens [sheet] centred on [cx] by the widget glass [shell] (screen px): above it if there's room, else below. */
+    private fun placePicker(sheet: GlassPickerSheet, shell: RectF, cx: Float): Boolean {
+        val k = resources.displayMetrics.density * env.scale
         val dm = realMetrics()
         val w = sheet.baseW * k; val h = sheet.baseH * k
         val margin = 12f * resources.displayMetrics.density
-        val cx = shell.left + view.slotCenterFraction(slot) * shell.width()
         val left = (cx - w / 2f).coerceIn(margin, max(margin, dm.widthPixels - margin - w))
         val above = shell.top - margin - h
         // below the widget it stays clear of a navigation bar or a car's dock, which draw over it
@@ -1439,11 +1540,11 @@ class GlassWidgetsOverlayService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "picker addView: ${e.message}")
             sheet.release()
-            return
+            return false
         }
         picker = frame
-        pickerFailed = failed
         sheet.enter(0L)
+        return true
     }
 
     /** Holds the sheet at its screen spot (px); a press anywhere off the sheet's glass closes it. */
@@ -1558,6 +1659,77 @@ class GlassWidgetsOverlayService : Service() {
     private fun background(block: () -> Unit) {
         if (destroyed) return
         try { net.execute(block) } catch (_: RejectedExecutionException) { }
+    }
+
+    // ── saved seats ──────────────────────────────────────────────────────────
+
+    // the list as the widget comes on screen, unless it was read just now
+    private fun askSeats() {
+        feed?.post { if (SystemClock.elapsedRealtime() - lastSeats > SEATS_SHOW_MS) refreshSeats() }
+    }
+
+    // feed thread: core's saved positions, and whether the car lets one be applied now
+    private fun refreshSeats() {
+        lastSeats = SystemClock.elapsedRealtime()
+        val (code, text) = http("GET", "/api/positions", "")
+        val list = if (code == 200) try { GlassWidgetsFeed.seats(JSONObject(text)) } catch (_: Throwable) { null } else null
+        if (list == null) return
+        main.post {
+            if (destroyed) return@post
+            val first = seatsList == null
+            seatsList = list
+            // the widget shows once its first list is in
+            if (first) refreshStack()
+            bindSeats(animate = !first)
+        }
+    }
+
+    private fun bindSeats(animate: Boolean) {
+        val list = seatsList ?: return
+        val v = surface?.widget<GlassSeatsView>("seats") ?: return
+        // moving a seat is a parked job: while driving every pill rests dimmed under the usual hint
+        val blocked = list.blocked || env.driving
+        v.bind(GlassSeatsView.State(list.entries, blocked, if (list.blocked) list.reason else null, seatsBusy, seatsDone, seatsFail), animate)
+    }
+
+    // a pill tapped, or a position picked under More: one move at a time, parked, and only when the car allows it
+    private fun applySeat(id: String) {
+        val list = seatsList ?: return
+        if (list.blocked || env.driving || offline || destroyed || seatsBusy != null) return
+        seatsBusy = id; seatsDone = null; seatsFail = null
+        val seq = ++seatsSeq
+        bindSeats(true)
+        val enc = try { URLEncoder.encode(id, "UTF-8").replace("+", "%20") } catch (_: Throwable) { id }
+        background {
+            val (code, text) = http("POST", "/api/positions/apply?id=$enc", "{}", readTimeoutMs = SEAT_TIMEOUT_MS)
+            val fail = GlassWidgetsFeed.seatFailure(code, text)
+            main.post {
+                if (destroyed || seq != seatsSeq) return@post
+                seatsBusy = null
+                if (fail == null) seatsDone = id else seatsFail = fail
+                bindSeats(true)
+                // the tick, or the reason it failed, shows for a moment
+                main.postDelayed({
+                    if (!destroyed && seq == seatsSeq) { seatsDone = null; seatsFail = null; bindSeats(true) }
+                }, if (fail == null) SEAT_DONE_MS else SEAT_FAIL_MS)
+            }
+            // the list again after an apply
+            feed?.post { refreshSeats() }
+        }
+    }
+
+    // More: every saved position in the chooser over the widget; a pick applies it as a tap would
+    private fun openSeatsPicker() {
+        val list = seatsList ?: return
+        if (env.driving || destroyed || offline || list.blocked) return
+        val shell = surface?.shells()?.get("seats") ?: return
+        closePicker()
+        val items = list.entries.map { GlassPickerSheet.Item(it.id, it.name, "manual", GlassPickerSheet.SEAT) }
+        val sheet = GlassPickerSheet(this, env, ticker, GlassStrings.get(GlassR.string.glass_w_seats), items, false, null,
+            onPick = { item -> closePicker(); applySeat(item.id) },
+            onRemove = { closePicker() },
+            subtitle = GlassStrings.get(GlassR.string.glass_seats_pick_hint), badges = false, icon = GlassPickerSheet.SEAT)
+        placePicker(sheet, shell, shell.centerX())
     }
 
     // ── commands ─────────────────────────────────────────────────────────────
@@ -1686,14 +1858,22 @@ class GlassWidgetsOverlayService : Service() {
                 Log.w(TAG, "ready-made widgets unavailable: ${t.message}")
             }
         }
+        val lang = widgetsLang()
+        bundledLang = lang
         for (stem in stems) {
             val id = GlassWidgets.BUNDLED + stem
             // the id's pattern keeps the name to a plain file in the templates folder
             if (!Settings.CUSTOM_ID.matches(id)) continue
             val text = try { assets.open("$TEMPLATES/$stem.json").bufferedReader().use { it.readText() } } catch (_: Throwable) { continue }
-            parseDoc(id, text)?.let { out[id] = it }
+            // the words it draws in the widgets' language, as the Widget Builder shows them
+            val local = TemplateWords.localize(text, lang) { assets.open("web/i18n/$it.json").bufferedReader().use { r -> r.readText() } }
+            parseDoc(id, local)?.let { out[id] = it }
         }
     }
+
+    // the language GlassStrings draws the labels in, as a web catalog's tag
+    private fun widgetsLang(): String =
+        try { LocaleManager.resolve(AppLocaleContext.of(this).resources.configuration.locales[0].toLanguageTag()) } catch (_: Throwable) { "en" }
 
     // a doc that doesn't validate is skipped
     private fun parseDoc(id: String, text: String): Loaded? {
@@ -1770,24 +1950,103 @@ class GlassWidgetsOverlayService : Service() {
     private fun startPolling() {
         if (running) return
         running = true
-        io?.post(object : Runnable {
-            override fun run() {
-                if (!running) return
-                ioTick()
-                io?.postDelayed(this, POLL_MS)
+        io?.post(ioLoop)
+        feed?.post(feedLoop)
+    }
+
+    // asleep, the io loop stops; waking starts it again
+    private val ioLoop = object : Runnable {
+        override fun run() {
+            if (!running || asleep) return
+            ioTick()
+            io?.postDelayed(this, POLL_MS)
+        }
+    }
+
+    private val feedLoop = object : Runnable {
+        override fun run() {
+            if (!running) return
+            pollSummary()
+            // asleep, only the summary, slowly: it still tells the car is on should no ignition broadcast come
+            if (asleep) {
+                feed?.postDelayed(this, if (SystemClock.elapsedRealtime() < hintUntil) POLL_PARKED_MS else ASLEEP_POLL_MS)
+                return
             }
-        })
-        feed?.post(object : Runnable {
-            override fun run() {
-                if (!running) return
-                pollSummary()
-                val now = SystemClock.elapsedRealtime()
-                if (wantVehicleState && !feedDriving && now - lastVehicleState > VEHICLE_STATE_MS) refreshVehicleState()
-                if (wantCalibrated && !feedHidden && now - lastCalibrated > CALIBRATED_MS) refreshCalibrated()
-                if (wantAutos && !feedHidden) main.post { refreshAutos() }
-                feed?.postDelayed(this, if (feedHidden) POLL_HIDDEN_MS else if (feedDriving) POLL_DRIVING_MS else POLL_PARKED_MS)
+            val now = SystemClock.elapsedRealtime()
+            if (wantVehicleState && !feedDriving && now - lastVehicleState > VEHICLE_STATE_MS) refreshVehicleState()
+            if (wantCalibrated && !feedHidden && now - lastCalibrated > CALIBRATED_MS) refreshCalibrated()
+            if (wantSeats && !feedHidden && !feedDriving && now - lastSeats > SEATS_MS) refreshSeats()
+            if (wantAutos && !feedHidden) main.post { refreshAutos() }
+            feed?.postDelayed(this, if (feedHidden) POLL_HIDDEN_MS else if (feedDriving) POLL_DRIVING_MS else POLL_PARKED_MS)
+        }
+    }
+
+    /** Runs [loop] now, on its own thread and in place of its pending turn, so it never runs as two chains. */
+    private fun kick(h: Handler?, loop: Runnable) {
+        h?.post { h.removeCallbacks(loop); loop.run() }
+    }
+
+    // ── car-off sleep ────────────────────────────────────────────────────────
+
+    // the ignition wakes the widgets at once; the vendor's both-ways ACC broadcast or a screen coming on asks core
+    private val wakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            when (i?.action) {
+                ACTION_ACC_ON, ACTION_IGN_ON -> { ignitionAt = SystemClock.elapsedRealtime(); offSince = 0L; wake("ignition") }
+                // core can learn of the change a moment after the broadcast
+                else -> if (asleep) { hintUntil = SystemClock.elapsedRealtime() + HINT_MS; kick(feed, feedLoop) }
             }
-        })
+        }
+    }
+
+    /**
+     * Main thread, per summary: core reading the car as off for [SLEEP_AFTER_MS] puts the widgets to sleep, any
+     * other reading wakes them. Core's state can trail an ignition broadcast, so after one an "off" counts only
+     * once core has read the car on.
+     */
+    private fun updateSleep(snap: GlassWidgetsFeed.Snapshot) {
+        if (destroyed) return
+        val now = SystemClock.elapsedRealtime()
+        if (!snap.carOff || snap.charging || snap.driving || snap.reversing) {
+            onSeenAt = now
+            offSince = 0L
+            wake("car on")
+            return
+        }
+        if (asleep) return
+        // arranging or a command under way counts as use: the wait starts after it
+        if (offSince == 0L || arrange != null || pendingArrange || commandsInFlight.isNotEmpty()) offSince = now
+        val doubted = ignitionAt > onSeenAt && now - ignitionAt < IGNITION_HOLD_MS
+        if (now - offSince >= SLEEP_AFTER_MS && !doubted) sleep()
+    }
+
+    private fun sleep() {
+        asleep = true
+        Log.i(TAG, "car off: widgets asleep")
+        closePicker()
+        removeStack()
+        free?.release(); free = null
+        orb?.release(); orb = null
+        surface = null
+        ticker.stop()
+        wantVehicleState = false
+        wantCalibrated = false
+        wantAutos = false
+        wantSeats = false
+        setWantLive(false)
+        setMqtt(null, paused = true)
+    }
+
+    private fun wake(why: String) {
+        if (!asleep || destroyed) return
+        asleep = false
+        offSince = 0L
+        Log.i(TAG, "widgets awake: $why")
+        settings?.let { ensureSurface(it); ensureOrb(it); refreshStack() }
+        // as at start, a window the system refuses ends the service
+        if (surface == null) { stopSelf(); return }
+        kick(io, ioLoop)
+        kick(feed, feedLoop)
     }
 
     private fun ioTick() {
@@ -1805,10 +2064,7 @@ class GlassWidgetsOverlayService : Service() {
         // after the settings that list them: docs land once their ids are known on main
         syncDocs(s)
         if ("roadsense" in s.widgets || customRoad) {
-            val o = try {
-                UnifiedConfigManager.loadConfig().optJSONObject(ROADSENSE_SECTION)?.optJSONObject(ROADSENSE_KEY)
-            } catch (_: Throwable) { null }
-            val r = GlassWidgetsFeed.road(o, System.currentTimeMillis())
+            val r = GlassWidgetsFeed.road(roadState.read(), System.currentTimeMillis())
             val key = "${r.feed}|${r.clear}|${r.kind}|${r.severity}|${r.distanceM}|${r.cluster}"
             if (key != lastRoadKey) {
                 lastRoadKey = key
@@ -1823,17 +2079,36 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     private fun pollSummary() {
-        val (code, text) = http("GET", "/api/launcher/v1/summary", "")
+        // the version of the last body read: an unchanged summary answers in a line and reuses its reading
+        val known = summarySnap?.takeIf { summaryVPhev == lastPhev }?.let { summaryV } ?: ""
+        val (code, text) = http("GET", "/api/launcher/v1/summary?v=$known", "")
         val now = SystemClock.elapsedRealtime()
         // core answers some failures with 200 and {"success": false}: no data, a failed poll
-        val snap = if (code == 200) try { JSONObject(text).takeIf { !GlassWidgetsFeed.failed(it) }?.let { GlassWidgetsFeed.parse(it, lastPhev) } } catch (t: Throwable) { null } else null
+        val o = if (code == 200) try { JSONObject(text).takeIf { !GlassWidgetsFeed.failed(it) } } catch (t: Throwable) { null } else null
+        val same = o != null && known.isNotEmpty() && o.optBoolean("unchanged", false) && o.optString("v") == known
+        val snap = when {
+            same -> summarySnap
+            // an "unchanged" for a version we no longer hold carries no data
+            o == null || o.optBoolean("unchanged", false) -> null
+            else -> try { GlassWidgetsFeed.parse(o, lastPhev) } catch (t: Throwable) { null }
+        }
+        if (!same) {
+            // a core without versions sends no v: every read stays a full one
+            summaryV = if (snap != null) o?.optString("v", "").orEmpty() else ""
+            summaryVPhev = lastPhev
+            summarySnap = snap?.takeIf { summaryV.isNotEmpty() }
+        }
         snap?.let { lastPhev = it.phev }
         if (snap != null) {
             lastOk = now
-            main.post { onSnapshot(snap) }
-        } else if (lastOk > 0L && now - lastOk > OFFLINE_AFTER_MS) {
-            val minutes = ((now - lastOk) / 60_000L).toInt().coerceAtLeast(1)
-            main.post { onOffline(minutes) }
+            main.post { onSnapshot(snap); updateSleep(snap) }
+        } else {
+            // a failed read breaks a run of "off" readings: core restarting reads off until it knows
+            main.post { offSince = 0L }
+            if (lastOk > 0L && now - lastOk > OFFLINE_AFTER_MS) {
+                val minutes = ((now - lastOk) / 60_000L).toInt().coerceAtLeast(1)
+                main.post { onOffline(minutes) }
+            }
         }
     }
 
@@ -1919,18 +2194,18 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     /**
-     * The accessibility service's last activity, for when the daemon doesn't answer. A launcher's other
-     * activities count as off home only once its home activity has been seen, so a launcher whose
-     * reported class never matches keeps the widgets shown; nothing known at all shows them too.
+     * The accessibility service's last activity, for when the daemon doesn't answer. See
+     * [GlassHomeRule.accessibilityHome]: until home has been confirmed once, nothing is shown over an
+     * unknown or non-home window (#1592: the app drawer and source picker right after start).
      */
     private fun accessibilityHome(): Boolean {
-        val top = KeyMapDispatcher.topApp() ?: return true
-        val pkg = top.pkg ?: return true
-        if (pkg !in homePackages()) return false
-        val cls = top.cls ?: return true
+        val top = KeyMapDispatcher.topApp()
         val homes = homeActivities()
-        if (homes.isEmpty() || cls in homes) { homeActivitySeen = true; return true }
-        return !homeActivitySeen
+        val cls = top?.cls
+        val pkg = top?.pkg
+        if (pkg != null && cls != null && pkg in homePackages() && cls in homes) homeActivitySeen = true
+        return GlassHomeRule.accessibilityHome(
+            pkg, cls, homePackages(), homes, homeActivitySeen, daemonAnswered)
     }
 
     /** Asks the daemon which activity is on top of the main screen; the answer is kept until the next ask. */
@@ -1939,6 +2214,7 @@ class GlassWidgetsOverlayService : Service() {
         val (code, text) = http("GET", "/api/widgets/foreground", "", readTimeoutMs = PROBE_TIMEOUT_MS)
         val o = if (code == 200) try { JSONObject(text) } catch (_: Throwable) { null } else null
         probeAt = SystemClock.elapsedRealtime()
+        if (o != null && !o.isNull("pkg")) daemonAnswered = true
         probePkg = o?.let { str(it, "pkg") }
         probeCls = o?.let { str(it, "cls") }
         probeBase = o?.let { str(it, "base") }
@@ -1951,6 +2227,8 @@ class GlassWidgetsOverlayService : Service() {
     private var homeActs: Set<String>? = null
     private var homesAt = 0L
     private var homeActivitySeen = false
+    /** Set once the daemon has reported the top app; from then on its answers confirm home. */
+    private var daemonAnswered = false
 
     private fun homePackages(): Set<String> {
         resolveHomes()
@@ -2029,7 +2307,7 @@ class GlassWidgetsOverlayService : Service() {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL, "Widgets overlay", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(CHANNEL, GlassStrings.get(GlassR.string.glass_channel_name), NotificationManager.IMPORTANCE_LOW)
             ch.setShowBadge(false)
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
         }
@@ -2038,8 +2316,8 @@ class GlassWidgetsOverlayService : Service() {
     private fun buildNotification(): Notification {
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL)
         else @Suppress("DEPRECATION") Notification.Builder(this)
-        return b.setContentTitle("Widgets")
-            .setContentText("Widgets overlay active")
+        return b.setContentTitle(GlassStrings.get(GlassR.string.glass_notif_title))
+            .setContentText(GlassStrings.get(GlassR.string.glass_notif_text))
             .setSmallIcon(R.drawable.ic_widgets)
             .setOngoing(true)
             .setGroup(DaemonKeepaliveService.NOTIFICATION_GROUP_KEY)
@@ -2049,8 +2327,6 @@ class GlassWidgetsOverlayService : Service() {
     companion object {
         private const val TAG = "GlassWidgets"
         private const val SECTION = "glassWidgets"
-        private const val ROADSENSE_SECTION = "roadSense"
-        private const val ROADSENSE_KEY = "overlayState"
         private const val CHANNEL = "glass_widgets_overlay"
         private const val NOTIFICATION_ID = 9988
         private const val PREFS = "glass_widgets"
@@ -2060,6 +2336,17 @@ class GlassWidgetsOverlayService : Service() {
         private const val POLL_PARKED_MS = 4000L
         private const val POLL_DRIVING_MS = 2000L
         private const val POLL_HIDDEN_MS = 10_000L
+        /** Core must read the car as off this long, unbroken, before the widgets sleep: a starting core reads off until its ACC probe. */
+        private const val SLEEP_AFTER_MS = 180_000L
+        /** Asleep, the summary is read this often: the fallback for a firmware without the ignition broadcast. */
+        private const val ASLEEP_POLL_MS = 30_000L
+        /** After an ignition broadcast, how long core's "off" is doubted while it hasn't read the car on. */
+        private const val IGNITION_HOLD_MS = 10 * 60_000L
+        /** Asleep, how long after a power or screen broadcast the summary is read at the parked rate. */
+        private const val HINT_MS = 30_000L
+        private const val ACTION_ACC_ON = "com.byd.action.ACC_ON"
+        private const val ACTION_IGN_ON = "com.byd.action.IGN_ON"
+        private const val ACTION_ACC_MODE = "com.byd.accmode.ACC_MODE_CHANGED"
         private const val LIVE_MS = 1000L
         private const val LIVE_DYNAMICS_MS = 250L
         private const val LIVE_BS_MS = 500L
@@ -2113,10 +2400,38 @@ class GlassWidgetsOverlayService : Service() {
         private const val NEED_PEDALS = 2
         private const val NEED_ROAD = 4
         private const val NEED_RANGE = 8
+        private const val NEED_POWER = 16
         /** Signals the live poll carries only when it asks for the pedals too. */
         private val PEDAL_KEYS = setOf("accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm")
+        /** The seats list is read this often while it shows parked, and again on showing if older than [SEATS_SHOW_MS]. */
+        private const val SEATS_MS = 120_000L
+        private const val SEATS_SHOW_MS = 10_000L
+        private const val SEAT_TIMEOUT_MS = 20_000
+        private const val SEAT_DONE_MS = 2_000L
+        private const val SEAT_FAIL_MS = 3_000L
+        private const val MQTT_MS = 5_000L
+        private const val MQTT_TIMEOUT_MS = 3_000
+        /** Channels one poll asks for at most, as core answers. */
+        private const val MQTT_MAX = 16
+        private val MQTT_CHANNEL = Regex("[A-Za-z0-9._-]{1,64}")
 
         @Volatile private var instance: GlassWidgetsOverlayService? = null
+
+        /** The app's language pick reaches activities only: re-resolve the widgets' strings now.
+         *  Labels fed by live data pick the new language up on the next poll. */
+        fun relocalizeIfRunning() {
+            val s = instance ?: return
+            s.main.post {
+                if (s.destroyed) return@post
+                GlassStrings.attach(s, AppLocaleContext::of)
+                // the ready-made widgets' words come with their docs: read those again
+                s.io?.post { s.docsList = null; s.docsAsked = emptySet() }
+                s.surface?.themeChanged()
+                s.customRow { it.themeChanged() }
+                s.orb?.themeChanged()
+                (s.picker?.getChildAt(0) as? GlassWidgetView)?.themeChanged()
+            }
+        }
 
         /** The app's theme pick reaches activities only: re-resolve the widgets' theme now. */
         fun refreshThemeIfRunning() {
@@ -2127,7 +2442,9 @@ class GlassWidgetsOverlayService : Service() {
         /** App-side reconcile with the saved master toggle (boot / keepalive path). */
         fun syncWithConfig(context: Context): Boolean {
             val enabled = try {
-                UnifiedConfigManager.loadConfig().optJSONObject(SECTION)?.optBoolean("enabled", false) ?: false
+                val config = UnifiedConfigManager.loadConfig()
+                (config.optJSONObject(SECTION)?.optBoolean("enabled", false) ?: false) &&
+                    !com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("widgets")
             } catch (t: Throwable) {
                 false
             }

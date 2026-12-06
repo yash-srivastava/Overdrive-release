@@ -1,35 +1,48 @@
 package com.overdrive.app.ui
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
+import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.ImageButton
+import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.TooltipCompat
+import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.FloatValueHolder
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import androidx.navigation.NavController
+import androidx.navigation.NavDestination
 import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.navigateUp
 import androidx.navigation.ui.setupActionBarWithNavController
-import com.overdrive.app.logging.LogLevel
-import com.overdrive.app.logging.LogManager
 // import com.overdrive.app.shell.PrivilegedShellSetup
 import com.overdrive.app.storage.StorageSetup
 import com.overdrive.app.ui.daemon.DaemonStartupManager
-import com.overdrive.app.ui.model.DaemonStatus
 import com.overdrive.app.ui.model.DaemonType
 import com.overdrive.app.ui.model.NavigationRailSwipePolicy
 import com.overdrive.app.ui.model.TunnelDisplayPolicy
@@ -37,9 +50,9 @@ import com.overdrive.app.ui.fragment.SettingsFragment
 import com.overdrive.app.ui.navigation.NavigationRailCatalog
 import com.overdrive.app.ui.privacy.ScreenshotPrivacyController
 import com.overdrive.app.ui.util.PreferencesManager
+import com.overdrive.app.ui.widget.RailPlateDrawable
 import com.overdrive.app.ui.widget.SwipeExpandableRailScrollView
 import com.overdrive.app.ui.viewmodel.DaemonsViewModel
-import com.overdrive.app.ui.viewmodel.LogsViewModel
 import com.overdrive.app.ui.viewmodel.MainViewModel
 import com.overdrive.app.launcher.AdbDaemonLauncher
 import com.google.android.material.appbar.MaterialToolbar
@@ -65,7 +78,6 @@ open class MainActivity : AppCompatActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
     private val daemonsViewModel: DaemonsViewModel by viewModels()
-    private val logsViewModel: LogsViewModel by viewModels()
     private var appUpdater: com.overdrive.app.updater.AppUpdater? = null
     private var updateProgressHandle:
         com.overdrive.app.updater.UpdateDialog.ProgressHandle? = null
@@ -85,25 +97,36 @@ open class MainActivity : AppCompatActivity() {
     // Daemon startup manager
     private lateinit var daemonStartupManager: DaemonStartupManager
     private var onboardingHost: com.overdrive.app.onboarding.OnboardingHost? = null
+    // lv2-optin: the invitation to try OverDrive Launcher; null once answered and in builds without it.
+    private var launcherOptIn: com.overdrive.app.rails.bundle.LauncherOptIn? = null
     private var vehicleSetupAssistant: com.overdrive.app.setup.VehicleSetupAssistant? = null
     // Bounded poll while waiting for an onboarding navigation to commit (~2s total).
     private val NAV_POLL_INTERVAL_MS = 100L
     private val NAV_POLL_MAX_ATTEMPTS = 20
     private val RAIL_COMPACT_WIDTH_DP = 80
     private val RAIL_EXPANDED_WIDTH_DP = 216
-    private val RAIL_ANIMATION_MS = 350L
-    // Floor for a re-toggle that interrupts a slide part-way: the duration
-    // scales with the distance left, but never gets so short it reads as a snap.
-    private val RAIL_ANIMATION_MIN_MS = 140L
+    // Rubber-band limits past the expanded and compact widths while dragging.
+    private val RAIL_STRETCH_ABOVE_DP = 24
+    private val RAIL_STRETCH_BELOW_DP = 12
+    private val RAIL_RUBBER_BAND = 0.55f
+    private val RAIL_SPRING_STIFFNESS = 500f
+    private val RAIL_FLING_DP_PER_S = 800f
+    // Labels stay hidden for the first 40% of the slide, then fade in linearly.
+    private val RAIL_LABEL_FADE_START = 0.4f
+    private val RAIL_SECTION_LABEL_ALPHA = 0.85f
+    private val RAIL_SCRIM_ALPHA = 0.32f
+    private val RAIL_MARK_COMPACT_SCALE = 0.75f
+    private val REMOTE_ROW_TINT_ALPHA = 26
+    private val REMOTE_POPOVER_ENTER_MS = 220L
+    private val REMOTE_POPOVER_EXIT_MS = 120L
     // The always-pinned rows. Every other key lives in NavigationRailCatalog,
     // which is the set the user can hide.
     private val RAIL_KEY_DASHBOARD = "dashboard"
     private val RAIL_KEY_SETTINGS = "settings"
     private val RAIL_KEY_ABOUT = "about"
+    // Docked (landscape) expanded preference; the overlay rail always starts compact.
     private val KEY_RAIL_EXPANDED = "navigation_rail_expanded"
-    // M3 emphasized-decelerate — same curve ZoomableVideoView uses, so the rail
-    // shares the app's motion vocabulary instead of a stock Decelerate.
-    private val RAIL_EASING = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
+    private val KEY_RAIL_AUTO_OVERRIDE = "navigation_rail_auto_override"
 
     // Handler + runnable owned by the activity so they can be cancelled in
     // onDestroy() — prevents the periodic update check from leaking the
@@ -121,24 +144,55 @@ open class MainActivity : AppCompatActivity() {
     // the user's current task. The marker is consumed from both cold and
     // singleTop warm intents so a later launcher tap gates normally.
     private var headlessBootSilenceGate: Boolean = false
+    private var pinCover: android.view.View? = null
     private var remoteDevSession: Boolean = false
 
     // UI elements
     private lateinit var toolbar: MaterialToolbar
     private lateinit var navigationRail: LinearLayout
     private lateinit var navigationRailScroll: SwipeExpandableRailScrollView
-    // The rail's outer column: wordmark, scrolling destinations, pinned
-    // collapse row. Width animates here, not on the scroller.
+    // The rail's outer column: brand, scrolling destinations, pinned footer.
     private lateinit var navigationRailContainer: LinearLayout
     private var navigationRailBrand: TextView? = null
     private var navigationRailCollapseRow: LinearLayout? = null
+    // Target state; railCommittedExpanded is what the layout currently holds.
     private var navigationRailExpanded = false
-    private var navigationRailAnimator: ValueAnimator? = null
-    // Which form the rows currently hold. Rows sit in expanded form for the
-    // whole slide and only return to compact once a collapse settles, so a
-    // starting slide can skip a redundant 17-row relayout on its first frame.
-    // Starts false to match item_rail_destination.xml's compact form.
-    private var navigationRailRowsExpandedForm = false
+    private var railCommittedExpanded: Boolean? = null
+    // Docked = landscape push; otherwise the rail overlays the stage over shellRailScrim.
+    private var railDockedMode = true
+    private var railUserExpanded = true
+    private var railAutoCollapsed = false
+    private var railAutoCollapseOverridden = false
+    private var railSliding = false
+    // A finger is driving the rail; any programmatic toggle clears it and wins.
+    private var railDragInProgress = false
+    private var railVisualWidth = 0f
+    private var railDragOrigin = 0f
+    private var railPlateVisibleWidth = Int.MAX_VALUE
+    private var railLabelsShown: Boolean? = null
+    private var railRevealAnimated = false
+    private val railSpringValue = FloatValueHolder()
+    private var railSpring: SpringAnimation? = null
+    private val railClipRect = Rect()
+    private var railBackCallback: OnBackPressedCallback? = null
+    private var railStage: View? = null
+    private var railScrim: View? = null
+    private var railBrandMark: View? = null
+    private var railDivider: View? = null
+    private var railCollapseIcon: View? = null
+    private var railRemoteText: View? = null
+    private var railLabelViews: List<View> = emptyList()
+    private var railSectionViews: List<Pair<View, View>> = emptyList()
+    private var railTooltipRows: List<Pair<View, String>> = emptyList()
+    private var railPlateRows: List<View> = emptyList()
+    private var appBarLayout: View? = null
+    private var subPageHeaderVisible = false
+    private var contentImmersive = false
+    private var remoteHalo: View? = null
+    private var remotePopoverContent: View? = null
+    private var remotePopover: PopupWindow? = null
+    private var remoteProviderLabel: String? = null
+    private var themeSnapshotView: ImageView? = null
     private var railItems: List<RailItem> = emptyList()
     private var railActionItems: List<RailActionItem> = emptyList()
     // Order here must track the include order in both activity_main_new.xml
@@ -159,6 +213,7 @@ open class MainActivity : AppCompatActivity() {
                 NavigationRailCatalog.PROXIMITY,
                 NavigationRailCatalog.SEAT_POSITIONS,
                 NavigationRailCatalog.PROJECTION,
+                NavigationRailCatalog.CUSTOM_LAYOUTS,
                 NavigationRailCatalog.CHARGING,
             )
         ),
@@ -182,6 +237,7 @@ open class MainActivity : AppCompatActivity() {
         RailSection(
             R.id.railSectionSystem, R.string.rail_section_system,
             setOf(
+                NavigationRailCatalog.NOTIFICATIONS,
                 NavigationRailCatalog.NETWORK,
                 NavigationRailCatalog.DIAGNOSTICS,
                 RAIL_KEY_SETTINGS,
@@ -261,6 +317,7 @@ open class MainActivity : AppCompatActivity() {
         }
 
         setContentView(R.layout.activity_main_new)
+        showThemeSnapshot()
 
         // Storage setup is posted off the onCreate critical path so a failure
         // (e.g. ROM lacking the All-Files-Access Settings activity on BYD SL7)
@@ -292,8 +349,7 @@ open class MainActivity : AppCompatActivity() {
             // Generate device ID early - this syncs to file for daemon compatibility
             // Must happen BEFORE any daemon starts
             val deviceId = com.overdrive.app.util.DeviceIdGenerator.generateDeviceId(this)
-
-            android.util.Log.i("MainActivity", "Device ID initialized: " + redactDeviceIdForLog(deviceId))
+            android.util.Log.i("MainActivity", "Device ID initialized: ${com.overdrive.app.util.DeviceIdGenerator.forLog(deviceId)}")
 
             // Apply BYD whitelist (ACC + data cache) to prevent background killing
             // CRITICAL: Run on background thread to avoid blocking UI on boot
@@ -330,21 +386,21 @@ open class MainActivity : AppCompatActivity() {
         initViews()
         screenshotPrivacyController = ScreenshotPrivacyController(this).also { it.start() }
         setupNavigation(savedInstanceState)
-        handleNavigateExtra(intent)
+        // A restore (even after process death) replays the original launch intent; only a fresh start obeys it.
+        if (savedInstanceState == null) handleNavigateExtra(intent)
         setupCopyButton()
-        if (!remoteDevSession) setupLogListener()
         observeViewModels()
         
         // Initialize daemon startup manager
         daemonStartupManager = DaemonStartupManager(this, daemonsViewModel)
         daemonsViewModel.setStartupManager(daemonStartupManager)
+        // A second restore path independent of CameraDaemon.start(): if the
+        // daemon is unavailable past the deadline, try authenticated app-side ADB.
+        com.overdrive.app.server.ServiceModeAppRecovery.tryRestore(applicationContext)
         
         // Setup ADB auth callback to re-initialize when auth is granted
         if (!remoteDevSession) setupAdbAuthCallback()
         
-        // Log app start
-        logsViewModel.info("App", "OverDrive started")
-
         // Seed out-of-process revival watchdog so the process gets resurrected
         // if it ever gets force-stopped or OOM-killed without an external event.
         if (!remoteDevSession) try {
@@ -352,9 +408,6 @@ open class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             android.util.Log.w("MainActivity", "ProcessRevivalReceiver.schedule failed: ${e.message}")
         }
-        
-        // Setup privileged shell (UID 1000) - required for daemon management
-        // setupPrivilegedShell()
         
         // Start daemons and services
         // Device ID is already synced above via generateDeviceId() which writes to file async
@@ -369,9 +422,6 @@ open class MainActivity : AppCompatActivity() {
         // dead before the new daemon launcher starts. See UpdateLifecycle for
         // the sentinel handshake details.
         if (!remoteDevSession) runDaemonStartup(intent, fromOnCreate = true)
-        
-        // Handle Location start intent (from SentryDaemon restart)
-        if (!remoteDevSession) handleLocationStartIntent(intent)
         
         // Check traffic monitor status early so drawer shows correct state
         checkTrafficMonitorStatus()
@@ -401,8 +451,7 @@ open class MainActivity : AppCompatActivity() {
                 // toast never fires on a failed install).
                 val installError = com.overdrive.app.updater.AppUpdater.consumeFailedUpdateError(this)
                 if (installError != null) {
-                    Toast.makeText(this, getString(R.string.toast_update_install_failed, installError), Toast.LENGTH_LONG).show()
-                    logsViewModel.warn("Update", "Install failed: $installError")
+                    Toast.makeText(this, getString(R.string.toast_update_install_failed, updateErrorText(installError)), Toast.LENGTH_LONG).show()
                 }
 
                 // Show post-update message if app was just updated.
@@ -421,7 +470,6 @@ open class MainActivity : AppCompatActivity() {
                     val shown = if (justUpdated.isNotEmpty()) justUpdated
                                 else com.overdrive.app.updater.AppUpdater.getDisplayVersion(this)
                     Toast.makeText(this, getString(R.string.toast_updated_to, shown), Toast.LENGTH_LONG).show()
-                    logsViewModel.info("Update", "App updated to $shown")
                 }
             }
 
@@ -433,7 +481,13 @@ open class MainActivity : AppCompatActivity() {
         
         // Status overlay: start immediately if permission granted, show guide if not
         if (!remoteDevSession) startStatusOverlay()
-        
+
+        // lv2-optin: the one-time invitation to try OverDrive Launcher (builds that carry it), never over the guide.
+        if (!remoteDevSession) {
+            launcherOptIn = com.overdrive.app.rails.bundle.LauncherOptIn.attach(
+                this, navController, R.id.dashboardFragment,
+            ) { onboardingHost?.isRunning == true }
+        }
     }
     
     /**
@@ -445,11 +499,9 @@ open class MainActivity : AppCompatActivity() {
     private fun startStatusOverlay() {
         val hasPermission = com.overdrive.app.overlay.StatusOverlayService.hasOverlayPermission(this)
         android.util.Log.i("MainActivity", "Overlay permission: $hasPermission")
-        logsViewModel.info("Overlay", "Overlay permission: $hasPermission")
 
         if (hasPermission) {
             com.overdrive.app.overlay.StatusOverlayService.startIfPermitted(this)
-            logsViewModel.info("Overlay", "Status overlay service started")
         }
 
         // RoadSense floating overlay (D-024): start only when the feature is enabled.
@@ -486,9 +538,7 @@ open class MainActivity : AppCompatActivity() {
                 startVehicleSetup(fromOnboarding = false) { maybeStartOnboarding(0L) }) {
                 return@Runnable
             }
-            val host = onboardingHost ?: com.overdrive.app.onboarding.OnboardingHost(
-                this, daemonStartupManager.adbLauncher,
-            ).also { onboardingHost = it }
+            val host = ensureOnboardingHost()
             host.startIfNeeded()
         }
         if (delayMs <= 0L) runOnUiThread(runner)
@@ -519,7 +569,6 @@ open class MainActivity : AppCompatActivity() {
         // moveTaskToBack drives the matching onPause below.
         if (!headlessLaunch) maybeShowPinLock()
         intent?.let {
-            if (!remoteDevSession) handleLocationStartIntent(it)
             handleNavigateExtra(it)
             // Critical: when MainActivity is already running and the install
             // script's `am start --ez post_update true` re-delivers the
@@ -545,30 +594,165 @@ open class MainActivity : AppCompatActivity() {
      * Deep-link entry for external surfaces (the OverDrive launcher's glance
      * widgets, notifications). A plain string extra keeps the contract stable
      * across both APKs without sharing code: `--es navigate_to trips`.
-     * The extra is STRIPPED once consumed so an OS task-restore of the same
-     * intent record cannot replay the navigation over the user's later state.
+     * The extra is STRIPPED once consumed, and onCreate skips it on a restore (which
+     * replays the original launch intent), so it never replays over the user's later state.
      * Unknown values are ignored (forward/backward compatible).
      */
     private fun handleNavigateExtra(intent: android.content.Intent) {
-        val target = intent.getStringExtra(EXTRA_NAVIGATE_TO) ?: return
+        val raw = intent.getStringExtra(EXTRA_NAVIGATE_TO) ?: return
         intent.removeExtra(EXTRA_NAVIGATE_TO)
         setIntent(intent)
+        val parsed = NavigateTarget.parse(raw) ?: return
+        val target = parsed.page
+        if (target == "assistant_briefing") {
+            // Trip Briefing's "Name this place": the Assistant page, opened on its Trip Briefing tab.
+            val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
+            if (navController.currentDestination?.id == R.id.genAiFragment &&
+                open?.view != null && open.isForPagePath("/assistant")
+            ) {
+                open.showPagePath("/assistant#briefing")
+                return
+            }
+            // The tab goes in its own argument so no #briefing pins later reloads to it.
+            navigateToRailDestination(
+                R.id.genAiFragment,
+                android.os.Bundle().apply {
+                    putString("page_path", "/assistant")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "briefing")
+                },
+            )
+            return
+        }
+        // lv2-fixmisc: the launcher's Departure card: the vehicle page with its Climate panel open on the
+        // preconditioning schedule (the booking the card shows).
+        if (target == "departure") {
+            val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
+            if (navController.currentDestination?.id == R.id.vehicleControlFragment &&
+                open?.view != null && open.isForPagePath("/vehicle-control")
+            ) {
+                open.showPagePath("/vehicle-control#schedule")
+                return
+            }
+            navigateToRailDestination(
+                R.id.vehicleControlFragment,
+                android.os.Bundle().apply {
+                    putString("page_path", "/vehicle-control")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "schedule")
+                },
+            )
+            return
+        }
+        // lv2-fixux: the launcher's Customise > Units: the notifications page's Vehicle tab, where the tyre
+        // pressure unit is set.
+        if (target == "notifications") {
+            val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
+            if (navController.currentDestination?.id == R.id.notificationsFragment &&
+                open?.view != null && open.isForPagePath("/notifications")
+            ) {
+                open.showPagePath("/notifications#vehicle")
+                return
+            }
+            navigateToRailDestination(
+                R.id.notificationsFragment,
+                android.os.Bundle().apply {
+                    putString("page_path", "/notifications")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "vehicle")
+                },
+            )
+            return
+        }
+        // lv2-fixmisc: the launcher's Sentry card: the recordings on their Surveillance (sentry events) segment.
+        // lv2-sentry: with an event ("sentry:<id>"), that event's clip in the player over them; the list stays as the
+        // fallback when the clip can't be found.
+        if (target == "sentry") {
+            navigateToRailDestination(R.id.recordingsFragment, android.os.Bundle().apply { putString("filter", "sentry") })
+            parsed.clipId?.let(::openSentryClip)
+            return
+        }
         val destinationId = when (target) {
             "trips" -> R.id.tripsFragment
             "charging" -> R.id.chargingFragment
             "roadsense" -> R.id.roadSenseFragment
             "widgets" -> R.id.widgetsFragment
+            "custom_layouts" -> R.id.customLayoutsFragment
             "recordings" -> R.id.recordingsFragment
             "parking" -> R.id.parkingFragment
             "live" -> R.id.liveViewFragment
             "vehicle" -> R.id.vehicleControlFragment
             "dashboard" -> R.id.dashboardFragment
             "assistant" -> R.id.genAiFragment
+            "automations" -> R.id.automationsFragment // lv2-fixmisc: the launcher's Shortcuts card
+            "seats" -> R.id.seatPositionsFragment // lv2-fixmisc: the launcher's Seats card
             else -> return
         }
         // navigateToRailDestination self-defers via pendingRailDestination when
         // FragmentManager state is saved, so this is safe from onCreate/onNewIntent.
         navigateToRailDestination(destinationId)
+    }
+
+    // ── lv2-sentry: the launcher's Sentry card's event clip ─────────────────────────────────────────────────────
+
+    private var sentryClipRequest = 0
+    private var pendingSentryClip: android.os.Bundle? = null
+
+    /**
+     * Plays recording [clipId] in the player, once the recordings index names it among the newest Sentry and proximity
+     * clips; the Sentry list under it is the fallback. The newest request wins; a late answer is dropped.
+     */
+    private fun openSentryClip(clipId: String) {
+        val request = ++sentryClipRequest
+        Thread({
+            val clip = findSentryClip(clipId)
+            runOnUiThread {
+                if (request != sentryClipRequest || isFinishing || isDestroyed || clip == null) return@runOnUiThread
+                showSentryClip(android.os.Bundle().apply {
+                    putString(com.overdrive.app.ui.fragment.VideoPlayerFragment.ARG_VIDEO_PATH, clip.playbackSource)
+                    putString(
+                        com.overdrive.app.ui.fragment.VideoPlayerFragment.ARG_VIDEO_TITLE,
+                        com.overdrive.app.ui.util.RecordingUiText.headline(this@MainActivity, clip),
+                    )
+                })
+            }
+        }, "OpenSentryClip").start()
+    }
+
+    /** The clip [clipId] among the newest Sentry and proximity clips, or null. Blocks: a background thread only. */
+    private fun findSentryClip(clipId: String): com.overdrive.app.ui.model.RecordingFile? {
+        val filter = com.overdrive.app.ui.util.RecordingsApiClient.Filter(types = setOf("sentry", "proximity"))
+        for (attempt in 0 until 3) {
+            val page = com.overdrive.app.ui.util.RecordingsApiClient.fetchRecordings(filter, 1, 50)
+            page?.recordings?.firstOrNull { it.recordingId == clipId }?.let { return it }
+            // a warming, reconciling or reconnecting index may name it a moment later
+            if (page != null && !page.warming && !page.reconciling && !page.indexUnavailable) return null
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(1_200L)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+        }
+        return null
+    }
+
+    private fun showSentryClip(args: android.os.Bundle) {
+        // Navigation can't commit once state is saved: onResume plays it.
+        if (supportFragmentManager.isStateSaved) {
+            pendingSentryClip = args
+            return
+        }
+        pendingSentryClip = null
+        try {
+            navController.navigate(
+                R.id.action_global_videoPlayer,
+                args,
+                com.overdrive.app.ui.util.NavOptionsExt.m3SharedAxisZ(),
+            )
+        } catch (_: IllegalArgumentException) {
+            // Destination not in graph: defensive only.
+        } catch (_: IllegalStateException) {
+            if (supportFragmentManager.isStateSaved) pendingSentryClip = args
+        }
     }
 
     /**
@@ -637,8 +821,6 @@ open class MainActivity : AppCompatActivity() {
                     }
 
                     if (isPostUpdate) {
-                        logsViewModel.info("Update",
-                            "Post-update launch — hard-resetting daemons before startup")
                         // Watchdog: if hardResetDaemons silently drops its
                         // callback (synchronous throw inside the launcher,
                         // unexpected shell exec failure mode), the inFlight
@@ -733,15 +915,18 @@ open class MainActivity : AppCompatActivity() {
      * Both consume* methods clear their backing markers, so calling this
      * twice in one process lifetime fires toasts only once.
      */
+    // The detached install script records the storage error in English.
+    private fun updateErrorText(error: String): String =
+        if (com.overdrive.app.updater.AppUpdater.isStorageError(error)) getString(R.string.update_storage_low) else error
+
     private fun showPostUpdateToasts() {
         val installError = com.overdrive.app.updater.AppUpdater
             .consumeFailedUpdateError(this)
         if (installError != null) {
             runOnUiThread {
                 Toast.makeText(this,
-                    getString(R.string.toast_update_install_failed, installError),
+                    getString(R.string.toast_update_install_failed, updateErrorText(installError)),
                     Toast.LENGTH_LONG).show()
-                logsViewModel.warn("Update", "Install failed: $installError")
             }
         }
         val justUpdated = com.overdrive.app.updater.AppUpdater
@@ -761,7 +946,6 @@ open class MainActivity : AppCompatActivity() {
                 Toast.makeText(this,
                     getString(R.string.toast_updated_to, shown),
                     Toast.LENGTH_LONG).show()
-                logsViewModel.info("Update", "App updated to $shown")
             }
             try {
                 // Reuse the shared adbLauncher; see comment at the rm site
@@ -797,6 +981,16 @@ open class MainActivity : AppCompatActivity() {
     }
 
     
+    override fun onStart() {
+        super.onStart()
+        com.overdrive.app.ui.fragment.WebViewTimers.activityStarted()
+    }
+
+    override fun onStop() {
+        com.overdrive.app.ui.fragment.WebViewTimers.activityStopped()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // PIN gate: if Settings → Security has the app lock enabled and the
@@ -807,6 +1001,20 @@ open class MainActivity : AppCompatActivity() {
         // destination. Daemons / surveillance / DeterrentActivity are
         // never affected by this gate.
         maybeShowPinLock()
+
+        // The setup guide stays away when auto-start was re-applied by itself after an update:
+        // say so once, on the first real open (not the minimized boot/update launch).
+        if (!remoteDevSession && !headlessBootSilenceGate &&
+            com.overdrive.app.services.AutoStartReapply.takeDoneNotice(this)) {
+            Toast.makeText(this, R.string.setup_autostart_reapplied_notice, Toast.LENGTH_LONG).show()
+        }
+
+        // BYD100F drive mode window (#1002): let the daemon float this screen before the car
+        // leaves P. Off the main thread; a no-op unless the user opted in.
+        if (!remoteDevSession && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
+            Thread({ com.overdrive.app.ui.util.DriveModeWindowClient.notifyResumed() },
+                "DriveModeWindowResume").start()
+        }
 
         // Try to start overlay if permission was just granted (user returned from settings)
         if (!remoteDevSession) {
@@ -835,8 +1043,10 @@ open class MainActivity : AppCompatActivity() {
         // and clears the pending value, so this can't loop or fire a stale destination.
         pendingRailDestination?.let { dest ->
             pendingRailDestination = null
-            navigateToRailDestination(dest)
+            navigateToRailDestination(dest, pendingRailArgs, pendingRailReselect)
         }
+        // lv2-sentry: then the Sentry card's clip over it, if its answer came while state was saved
+        pendingSentryClip?.let(::showSentryClip)
     }
 
     /**
@@ -884,6 +1094,48 @@ open class MainActivity : AppCompatActivity() {
             android.util.Log.i("MainActivity", "Boot-silence latch consumed on first onPause")
         }
         if (!remoteDevSession) com.overdrive.app.auth.PinSession.notePaused()
+        if (isChangingConfigurations) captureThemeSnapshot()
+        else if (!remoteDevSession) coverForPinLock()
+    }
+
+    /** Leaving with PIN lock on: secure the window and cover it, so recents and the return frame show nothing. */
+    private fun coverForPinLock() {
+        try {
+            if (!com.overdrive.app.auth.PinManager.isEnabled()) return
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            setPinCover(true)
+        } catch (t: Throwable) {
+            android.util.Log.w("MainActivity", "PIN cover failed: ${t.message}")
+        }
+    }
+
+    /** Opaque, touch-swallowing view over the whole window while the PIN lock is due. */
+    private fun setPinCover(show: Boolean) {
+        val root = window.decorView as? android.view.ViewGroup ?: return
+        val existing = pinCover
+        if (!show) {
+            if (existing != null) root.removeView(existing)
+            pinCover = null
+            return
+        }
+        if (existing != null) {
+            existing.bringToFront()
+            return
+        }
+        val value = android.util.TypedValue()
+        val color = if (theme.resolveAttribute(android.R.attr.colorBackground, value, true)
+                && value.type >= android.util.TypedValue.TYPE_FIRST_COLOR_INT
+                && value.type <= android.util.TypedValue.TYPE_LAST_COLOR_INT) value.data
+            else android.graphics.Color.BLACK
+        val cover = android.view.View(this).apply {
+            setBackgroundColor(color)
+            isClickable = true
+            isFocusable = true
+        }
+        root.addView(cover, android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+        pinCover = cover
     }
 
     /**
@@ -913,14 +1165,11 @@ open class MainActivity : AppCompatActivity() {
         if (remoteDevSession) return
         try {
             val pinEnabled = com.overdrive.app.auth.PinManager.isEnabled()
-            // Apply / clear FLAG_SECURE based on current lock state, regardless
-            // of whether we're about to gate (covers the unlock-now path too).
-            if (pinEnabled && !com.overdrive.app.auth.PinSession.isUnlocked()) {
-                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-            } else {
+            if (!pinEnabled) {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                setPinCover(false)
+                return
             }
-            if (!pinEnabled) return
 
             // Headless boot: BootReceiver may launch us with minimize_on_start
             // so the app process exists for daemon stability, but the user
@@ -929,10 +1178,19 @@ open class MainActivity : AppCompatActivity() {
             // flag is one-shot per Activity instance (latched in onCreate
             // from the original launch intent) and explicitly cleared on
             // any subsequent user-driven foreground entry below.
-            if (headlessBootSilenceGate) return
-
-            val autoLock = com.overdrive.app.auth.PinManager.getAutoLockMs()
-            if (com.overdrive.app.auth.PinSession.shouldGate(autoLock)) {
+            //
+            // Decide the gate before securing the window: shouldGate re-locks a timed-out session,
+            // and the window must already be secure and covered while the PIN screen comes up.
+            val gate = !headlessBootSilenceGate && com.overdrive.app.auth.PinSession.shouldGate(
+                com.overdrive.app.auth.PinManager.getAutoLockMs())
+            val locked = gate || !com.overdrive.app.auth.PinSession.isUnlocked()
+            if (locked) {
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            setPinCover(locked)
+            if (gate) {
                 val pinIntent = android.content.Intent(this, com.overdrive.app.ui.PinLockActivity::class.java)
                 pinIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 startActivity(pinIntent)
@@ -948,18 +1206,10 @@ open class MainActivity : AppCompatActivity() {
      */
     private fun setupAdbAuthCallback() {
         com.overdrive.app.launcher.AdbShellExecutor.setAuthCallback(object : com.overdrive.app.launcher.AdbShellExecutor.AdbAuthCallback {
-            override fun onAuthPending() {
-                runOnUiThread {
-                    logsViewModel.info("ADB", "⏳ Waiting for ADB authorization...")
-                    logsViewModel.info("ADB", "Please accept the USB debugging prompt")
-                }
-            }
+            override fun onAuthPending() = Unit
             
             override fun onAuthGranted() {
                 runOnUiThread {
-                    logsViewModel.info("ADB", "ADB authorization granted")
-                    logsViewModel.info("ADB", "Re-initializing daemons...")
-
                     // Advance the onboarding Step-0 (daemon auth) if it's waiting. This
                     // is the SINGLE process-wide auth callback slot, so we notify the
                     // host here rather than registering a second callback.
@@ -989,11 +1239,7 @@ open class MainActivity : AppCompatActivity() {
                 }
             }
             
-            override fun onAuthFailed(error: String) {
-                runOnUiThread {
-                    logsViewModel.error("ADB", "ADB connection failed: $error")
-                }
-            }
+            override fun onAuthFailed(error: String) = Unit
         })
     }
     
@@ -1001,16 +1247,10 @@ open class MainActivity : AppCompatActivity() {
      * Check GitHub for app updates and show dialog if available.
      */
     private fun checkForAppUpdate() {
-        logsViewModel.info("Update", "Checking for updates (channel: ${com.overdrive.app.config.UnifiedConfigManager.getUpdateChannel()})...")
         val updater = com.overdrive.app.updater.AppUpdater(this)
         appUpdater = updater
         updater.checkForUpdate(object : com.overdrive.app.updater.AppUpdater.UpdateCallback {
             override fun onUpdateAvailable(currentVersion: String, newVersion: String, releaseNotes: String) {
-                if (currentVersion.trim() == newVersion.trim()) {
-                    logsViewModel.debug("Update", "Suppressed update offer with identical version ($currentVersion)")
-                    updater.close()
-                    return
-                }
                 // Don't close updater here — performAppUpdate will use it.
                 com.overdrive.app.updater.UpdateDialog.showUpdateAvailable(
                     this@MainActivity, currentVersion, newVersion, releaseNotes,
@@ -1020,13 +1260,11 @@ open class MainActivity : AppCompatActivity() {
             }
 
             override fun onNoUpdate(currentVersion: String) {
-                logsViewModel.debug("Update", "App is up to date (v$currentVersion)")
                 // No further use — release per-instance executor.
                 updater.close()
             }
 
             override fun onError(error: String) {
-                logsViewModel.debug("Update", "Update check failed: $error")
                 updater.close()
             }
         })
@@ -1106,12 +1344,6 @@ open class MainActivity : AppCompatActivity() {
                     updater.close()
                     return
                 }
-                if (currentVersion.trim() == newVersion.trim()) {
-                    logsViewModel.debug("Update", "Suppressed manual update offer with identical version ($currentVersion)")
-                    Toast.makeText(this@MainActivity, getString(R.string.toast_app_up_to_date, currentVersion), Toast.LENGTH_LONG).show()
-                    updater.close()
-                    return
-                }
                 com.overdrive.app.updater.UpdateDialog.showUpdateAvailable(
                     this@MainActivity, currentVersion, newVersion, releaseNotes,
                     {
@@ -1139,7 +1371,7 @@ open class MainActivity : AppCompatActivity() {
                     updater.close()
                     return
                 }
-                Toast.makeText(this@MainActivity, getString(R.string.toast_update_check_failed, error), Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, getString(R.string.toast_update_check_failed, updateCheckErrorText(error)), Toast.LENGTH_LONG).show()
                 updater.close()
             }
         })
@@ -1188,10 +1420,23 @@ open class MainActivity : AppCompatActivity() {
                     return
                 }
                 Toast.makeText(this@MainActivity,
-                    getString(R.string.toast_update_check_failed, error), Toast.LENGTH_LONG).show()
+                    getString(R.string.toast_update_check_failed, updateCheckErrorText(error)), Toast.LENGTH_LONG).show()
                 updater.close()
             }
         })
+    }
+
+    /** AppUpdater reports check failures in English for the log; show them in the app language. */
+    private fun updateCheckErrorText(error: String): String {
+        val status = com.overdrive.app.updater.AppUpdater.githubHttpStatus(error)
+        return when {
+            status > 0 -> getString(R.string.update_check_error_github_http, status)
+            com.overdrive.app.updater.AppUpdater.isNoApkError(error) ->
+                getString(R.string.update_check_error_no_apk)
+            com.overdrive.app.updater.AppUpdater.isNetworkError(error) ->
+                getString(R.string.update_check_error_unreachable)
+            else -> error
+        }
     }
 
     /**
@@ -1286,7 +1531,10 @@ open class MainActivity : AppCompatActivity() {
                     || "scheduled" == resp.optString("status")
                 if (!ok) {
                     val err = resp.optString("error", getString(R.string.errors_network))
-                    if (err.contains("already in progress", ignoreCase = true)) {
+                    // The daemon tags the install-gate race with a code (its text is
+                    // localized); the English match covers an older daemon.
+                    if (resp.optString("code") == "update_in_progress" ||
+                        err.contains("already in progress", ignoreCase = true)) {
                         // Race: the preflight saw idle just before another
                         // surface scheduled the update. Attach this dialog to
                         // the daemon's existing job instead of presenting the
@@ -1551,15 +1799,9 @@ open class MainActivity : AppCompatActivity() {
             // Android 11+ Settings result
             if (StorageSetup.checkStoragePermission(this)) {
                 android.util.Log.i("MainActivity", "Storage permission granted! Creating directories...")
-                val success = StorageSetup.setupDirectories()
-                if (success) {
-                    logsViewModel.info("Storage", "Storage directories created (App is owner)")
-                } else {
-                    logsViewModel.warn("Storage", "Some directories could not be created")
-                }
+                StorageSetup.setupDirectories()
             } else {
                 android.util.Log.e("MainActivity", "Storage permission denied by user")
-                logsViewModel.error("Storage", "Storage permission denied - recordings may not work")
                 Toast.makeText(this, getString(R.string.toast_storage_permission_required), Toast.LENGTH_LONG).show()
             }
         }
@@ -1575,15 +1817,9 @@ open class MainActivity : AppCompatActivity() {
             
             if (granted) {
                 android.util.Log.i("MainActivity", "Storage permission granted! Creating directories...")
-                val success = StorageSetup.setupDirectories()
-                if (success) {
-                    logsViewModel.info("Storage", "Storage directories created (App is owner)")
-                } else {
-                    logsViewModel.warn("Storage", "Some directories could not be created")
-                }
+                StorageSetup.setupDirectories()
             } else {
                 android.util.Log.e("MainActivity", "Storage permission denied by user")
-                logsViewModel.error("Storage", "Storage permission denied - recordings may not work")
                 Toast.makeText(this, getString(R.string.toast_storage_permission_required), Toast.LENGTH_LONG).show()
             }
         }
@@ -1595,84 +1831,13 @@ open class MainActivity : AppCompatActivity() {
      * This runs silently in the background and is monitored by SentryDaemon.
      */
     private fun startLocationSidecarService() {
-        logsViewModel.info("Location", "Auto-starting Location Sidecar service via ADB...")
-        
         daemonsViewModel.startLocationSidecarService(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {
-                logsViewModel.debug("Location", message)
-            }
+            override fun onLog(message: String) = Unit
             
-            override fun onLaunched() {
-                logsViewModel.info("Location", "Location Sidecar service started successfully")
-            }
+            override fun onLaunched() = Unit
             
-            override fun onError(error: String) {
-                logsViewModel.error("Location", "Failed to start Location Sidecar: $error")
-            }
+            override fun onError(error: String) = Unit
         })
-    }
-    
-    /**
-     * Handle Location start intent from SentryDaemon or boot receiver.
-     * This is called when the daemon detects Location service died and launches the app to restart it.
-     */
-    private fun handleLocationStartIntent(intent: android.content.Intent) {
-        val action = intent.action
-        val startLocation = intent.getBooleanExtra("start_location", false)
-        
-        if (action == "com.overdrive.app.START_LOCATION_ACTIVITY" || startLocation) {
-            logsViewModel.info("Location", "Received Location start intent from SentryDaemon")
-            
-            // Start LocationSidecarService directly
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                logsViewModel.info("Location", "Auto-starting Location service...")
-                try {
-                    val serviceIntent = android.content.Intent(this, com.overdrive.app.services.LocationSidecarService::class.java)
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        startForegroundService(serviceIntent)
-                    } else {
-                        startService(serviceIntent)
-                    }
-                    logsViewModel.info("Location", "Location service start requested")
-                } catch (e: Exception) {
-                    logsViewModel.error("Location", "Failed to start Location service: ${e.message}")
-                }
-            }, 1000)
-        }
-    }
-    
-    /**
-     * Setup the privileged shell (UID 1000) for daemon management.
-     * This must be done before starting any daemons that need elevated privileges.
-     */
-    private fun setupPrivilegedShell() {
-        logsViewModel.info("Shell", "Setting up privileged shell...")
-        
-        // PrivilegedShellSetup disabled — all daemons now run via ADB shell (UID 2000)
-        // PrivilegedShellSetup.init(this)
-        // 
-        // PrivilegedShellSetup.setup(object : PrivilegedShellSetup.SetupCallback {
-        //     override fun onSuccess() {
-        //         runOnUiThread {
-        //             logsViewModel.info("Shell", "✓ Privileged shell ready (UID 1000)")
-        //             daemonStartupManager.checkAllDaemonStatuses()
-        //         }
-        //     }
-        //     
-        //     override fun onFailure(reason: String) {
-        //         runOnUiThread {
-        //             logsViewModel.warn("Shell", "⚠ Privileged shell setup failed: $reason")
-        //             logsViewModel.info("Shell", "Falling back to ADB shell for daemon management")
-        //             daemonStartupManager.checkAllDaemonStatuses()
-        //         }
-        //     }
-        //     
-        //     override fun onProgress(message: String) {
-        //         runOnUiThread {
-        //             logsViewModel.debug("Shell", "→ $message")
-        //         }
-        //     }
-        // })
     }
     
     private fun initViews() {
@@ -1688,7 +1853,21 @@ open class MainActivity : AppCompatActivity() {
         statusIndicator = findViewById(R.id.statusIndicator)
         urlStatusDot = findViewById(R.id.urlStatusDot)
         btnCopyUrl = findViewById(R.id.btnCopyUrl)
-        
+        appBarLayout = findViewById(R.id.appBarLayout)
+        railStage = findViewById(R.id.shellStage)
+        // shellRailScrim only exists in the overlay (portrait) variant.
+        railScrim = findViewById(R.id.shellRailScrim)
+        railDockedMode = railScrim == null
+        railBrandMark = findViewById(R.id.shellBrandMark)
+        railDivider = findViewById(R.id.shellRailDivider)
+        railRemoteText = findViewById(R.id.shellRemoteText)
+        remoteHalo = findViewById(R.id.shellRemoteHalo)
+        // The popover body ships inside the footer; it is shown in a PopupWindow instead.
+        remotePopoverContent = findViewById<View>(R.id.shellRemotePopover)?.also { content ->
+            (content.parent as? ViewGroup)?.removeView(content)
+            content.visibility = View.VISIBLE
+        }
+
         // Brand version + device id used to live in the drawer header; in the
         // rail-based shell they're surfaced on the Dashboard card instead.
     }
@@ -1701,9 +1880,32 @@ open class MainActivity : AppCompatActivity() {
     /** Hide the rail and app bar while a screen fills the window. Any navigation restores them. */
     fun setContentImmersive(immersive: Boolean) {
         if (!::navigationRailContainer.isInitialized) return
-        val visibility = if (immersive) View.GONE else View.VISIBLE
-        navigationRailContainer.visibility = visibility
-        findViewById<View>(R.id.appBarLayout)?.visibility = visibility
+        contentImmersive = immersive
+        if (immersive) {
+            dismissRemotePopover()
+            if (!railDockedMode && navigationRailExpanded) {
+                setNavigationRailExpanded(false, animate = false)
+            } else if (railSliding) {
+                settleRailNow()
+            }
+        }
+        navigationRailContainer.visibility = if (immersive) View.GONE else View.VISIBLE
+        // The overlay stage reserves the compact rail's slot with a margin.
+        val stage = railStage
+        val params = stage?.layoutParams as? ViewGroup.MarginLayoutParams
+        if (!railDockedMode && stage != null && params != null) {
+            val start = if (immersive) 0 else dp(RAIL_COMPACT_WIDTH_DP)
+            if (params.marginStart != start) {
+                params.marginStart = start
+                stage.layoutParams = params
+            }
+        }
+        applySubPageHeader()
+    }
+
+    private fun applySubPageHeader() {
+        appBarLayout?.visibility =
+            if (subPageHeaderVisible && !contentImmersive) View.VISIBLE else View.GONE
     }
 
     private fun setupNavigation(savedInstanceState: Bundle?) {
@@ -1723,8 +1925,10 @@ open class MainActivity : AppCompatActivity() {
                 R.id.parkingFragment,
                 R.id.vehicleControlFragment,
                 R.id.remoteAccessFragment,
+                R.id.notificationsFragment,
                 R.id.seatPositionsFragment,
                 R.id.projectionFragment,
+                R.id.customLayoutsFragment,
                 R.id.tripsFragment,
                 R.id.chargingFragment,
                 R.id.automationsFragment,
@@ -1745,13 +1949,16 @@ open class MainActivity : AppCompatActivity() {
 
         // Settings is a top-level rail destination, so NavigationUI hides the
         // up caret; it has to be restored when Recordings opens it as a child.
+        // The toolbar is a sub-page header: shown only where there is an up caret.
         navController.addOnDestinationChangedListener { _, destination, arguments ->
-            setContentImmersive(false)
-            if (destination.id == R.id.settingsFragment &&
+            val fromRecordings = destination.id == R.id.settingsFragment &&
                 arguments?.getBoolean(SettingsFragment.KEY_FROM_RECORDINGS) == true
-            ) {
+            if (fromRecordings) {
                 supportActionBar?.setDisplayHomeAsUpEnabled(true)
             }
+            subPageHeaderVisible = fromRecordings ||
+                destination.id !in appBarConfiguration.topLevelDestinations
+            setContentImmersive(false)
         }
 
         setupCustomRail(savedInstanceState)
@@ -1780,6 +1987,7 @@ open class MainActivity : AppCompatActivity() {
                 R.id.recordingsFragment, R.drawable.ic_recording, R.string.rail_recordings,
                 ownedDestinationIds = setOf(
                     R.id.videoPlayerFragment,
+                    R.id.factoryDvrFragment,
                     R.id.surveillanceSettingsWebFragment,
                     R.id.recordingSettingsWebFragment,
                 )),
@@ -1797,6 +2005,9 @@ open class MainActivity : AppCompatActivity() {
             RailItem(NavigationRailCatalog.PROJECTION, R.id.railDestProjection,
                 R.id.projectionFragment,
                 R.drawable.ic_projection, R.string.rail_projection),
+            RailItem(NavigationRailCatalog.CUSTOM_LAYOUTS, R.id.railDestCustomLayouts,
+                R.id.customLayoutsFragment,
+                R.drawable.ic_custom_layouts, R.string.rail_custom_layouts),
             RailItem(NavigationRailCatalog.CHARGING, R.id.railDestCharging,
                 R.id.chargingFragment,
                 R.drawable.ic_charging, R.string.rail_charging),
@@ -1829,37 +2040,34 @@ open class MainActivity : AppCompatActivity() {
                     R.id.bydCloudFragment,
                     R.id.safeKeepFragment,
                 )),
+            RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
+                R.id.notificationsFragment,
+                R.drawable.ic_notifications, R.string.rail_notifications),
             RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
                 R.id.networkFragment,
                 R.drawable.ic_hotspot, R.string.rail_network),
             RailItem(NavigationRailCatalog.DIAGNOSTICS, R.id.railDestDiagnostics,
                 R.id.diagnosticsFragment,
                 R.drawable.ic_diagnostics, R.string.rail_diagnostics,
-                ownedDestinationIds = setOf(R.id.adbConsoleFragment)),
+                ownedDestinationIds = setOf(R.id.adbConsoleFragment, R.id.moduleFaultsFragment)),
             RailItem(RAIL_KEY_SETTINGS, R.id.railDestSettings, R.id.settingsFragment,
                 R.drawable.ic_settings, R.string.rail_settings,
                 ownedDestinationIds = setOf(
                     R.id.daemonsFragment,
+                    R.id.settingsAdbFragment,
                     R.id.settingsSecurityFragment,
+                    R.id.serviceModeFragment,
                 )),
             RailItem(RAIL_KEY_ABOUT, R.id.railDestAbout, R.id.settingsAboutFragment,
                 R.drawable.ic_update, R.string.settings_section_about)
         )
         railItems = items
 
-        val languageClick = View.OnClickListener {
-            com.overdrive.app.ui.dialog.LanguagePickerDialog.show(this) {
-                recreate()
-            }
+        val helpClick = View.OnClickListener {
+            collapseRailOverlay()
+            startOnboardingReplay()
         }
-        val helpClick = View.OnClickListener { startOnboardingReplay() }
         val actions = listOf(
-            RailActionItem(
-                R.id.railLanguageButton,
-                R.drawable.ic_language,
-                R.string.settings_language_label,
-                languageClick
-            ),
             RailActionItem(
                 R.id.railHelpButton,
                 R.drawable.ic_help,
@@ -1878,6 +2086,7 @@ open class MainActivity : AppCompatActivity() {
             row.contentDescription = label
             TooltipCompat.setTooltipText(row, label)
             row.setOnClickListener {
+                collapseRailOverlay()
                 val activity = item.launchActivity
                 if (activity != null) {
                     startActivity(Intent(this, activity))
@@ -1903,11 +2112,6 @@ open class MainActivity : AppCompatActivity() {
                 ?.setText(section.labelRes)
         }
 
-        // Portrait keeps these actions in the toolbar. Landscape renders
-        // them as full rail rows after the destination list.
-        findViewById<View>(R.id.toolbarLanguageButton)?.setOnClickListener(languageClick)
-        findViewById<View>(R.id.toolbarHelpButton)?.setOnClickListener(helpClick)
-
         navigationRailCollapseRow?.let { row ->
             row.findViewById<ImageView>(R.id.railItemIcon)
                 ?.setImageResource(R.drawable.ic_chevron_right)
@@ -1916,22 +2120,22 @@ open class MainActivity : AppCompatActivity() {
             row.findViewById<TextView>(R.id.railItemLabel)
                 ?.setText(R.string.rail_collapse_label)
             row.setOnClickListener {
-                setNavigationRailExpanded(!navigationRailExpanded, animate = true)
+                val expand = !navigationRailExpanded
+                onUserRailChoice(expand)
+                setNavigationRailExpanded(expand, animate = true)
             }
         }
-        navigationRailScroll.onRailSwipe = { action ->
-            when (action) {
-                NavigationRailSwipePolicy.Action.EXPAND ->
-                    setNavigationRailExpanded(true, animate = true)
-                NavigationRailSwipePolicy.Action.COLLAPSE ->
-                    setNavigationRailExpanded(false, animate = true)
-                NavigationRailSwipePolicy.Action.NONE -> Unit
-            }
+        railScrim?.setOnClickListener { collapseRailOverlay() }
+        if (!railDockedMode) {
+            railBackCallback = object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() = collapseRailOverlay()
+            }.also { onBackPressedDispatcher.addCallback(this, it) }
         }
-        setNavigationRailExpanded(
-            savedInstanceState?.getBoolean(KEY_RAIL_EXPANDED, true) ?: true,
-            animate = false
-        )
+        bindRailViews()
+        navigationRailScroll.railDragListener = railDragListener
+        railUserExpanded = savedInstanceState?.getBoolean(KEY_RAIL_EXPANDED, true) ?: true
+        railAutoCollapseOverridden = savedInstanceState?.getBoolean(KEY_RAIL_AUTO_OVERRIDE, false) ?: false
+        setNavigationRailExpanded(railDockedMode && railUserExpanded, animate = false)
         refreshNavigationRailVisibility()
 
         // Selection sync — light up the row whose destinationId matches
@@ -1943,26 +2147,25 @@ open class MainActivity : AppCompatActivity() {
         // colliding with the matcher.
         val syncItems = items.filter { it.launchActivity == null && it.destinationId != 0 }
         navController.addOnDestinationChangedListener { _, destination, _ ->
-            var node: androidx.navigation.NavDestination? = destination
-            while (node != null) {
+            dismissRemotePopover()
+            collapseRailOverlay()
+            updateSettingsRailCollapse(destination)
+            var match: RailItem? = null
+            var node: NavDestination? = destination
+            while (node != null && match == null) {
                 val nodeId = node.id
-                val match = syncItems.firstOrNull {
+                match = syncItems.firstOrNull {
                     it.destinationId == nodeId || nodeId in it.ownedDestinationIds
-                }
-                if (match != null) {
-                    applyNavigationRailVisibility(match.key)
-                    syncItems.forEach { item ->
-                        navigationRail.findViewById<View>(item.rowId)?.isSelected =
-                            (item.key == match.key)
-                    }
-                    return@addOnDestinationChangedListener
                 }
                 node = node.parent
             }
+            val activeKey = match?.key
+            applyNavigationRailVisibility(activeKey)
             syncItems.forEach { item ->
-                navigationRail.findViewById<View>(item.rowId)?.isSelected = false
+                navigationRail.findViewById<View>(item.rowId)?.isSelected = item.key == activeKey
             }
-            applyNavigationRailVisibility(activeKey = null)
+            match?.let { navigationRail.findViewById<View>(it.rowId) }
+                ?.let(::revealRailRowWhenLaidOut)
         }
 
     }
@@ -2035,303 +2238,396 @@ open class MainActivity : AppCompatActivity() {
     )
 
     /**
-     * Expanded is the default so destinations are named without requiring a gesture.
-     * A left swipe (or chevron button) still collapses to the compact 80dp icon rail;
-     * right reverses it.
-     *
-     * Rows are switched to their expanded (horizontal) form up-front and stay
-     * there for the whole slide. Both widths put the icon centre on the same
-     * 40dp line, so holding one form keeps the icons visually static instead of
-     * letting them drift to the centre of the widening rail and snap back at
-     * the end. Labels then only need to cross-fade.
+     * Moves the rail to [expanded]. Docked (landscape) pushes the stage by translation; overlay
+     * (portrait) slides over the scrim. Widths commit once the spring settles, and a call during a
+     * slide re-targets the running spring from its current value and velocity.
      */
-    private fun setNavigationRailExpanded(expanded: Boolean, animate: Boolean) {
-        val stateChanged = navigationRailExpanded != expanded
+    private fun setNavigationRailExpanded(
+        expanded: Boolean,
+        animate: Boolean,
+        velocity: Float = 0f,
+    ) {
         navigationRailExpanded = expanded
-        // Capture the in-flight width before cancelling so an interrupted slide
-        // resumes from where it is rather than jumping to a stale edge.
-        val startWidth = navigationRailContainer.width
-            .takeIf { it > 0 } ?: navigationRailContainer.layoutParams.width
-        // Clear the field BEFORE cancelling: cancel() delivers onAnimationEnd
-        // synchronously, and the identity check there is what stops the outgoing
-        // slide from settling rows to a state this call is about to replace.
-        val outgoing = navigationRailAnimator
-        navigationRailAnimator = null
-        outgoing?.cancel()
-
-        val targetWidth = dp(
-            if (expanded) RAIL_EXPANDED_WIDTH_DP else RAIL_COMPACT_WIDTH_DP
-        )
-        if (!animate || !stateChanged || !navigationRailContainer.isLaidOut) {
-            updateRailExpandButton(expanded, animate = false, durationMs = 0L)
-            navigationRailContainer.layoutParams =
-                navigationRailContainer.layoutParams.apply { width = targetWidth }
-            // force: this is the assert-the-truth path (first bind, rotation,
-            // density change), so it must re-apply even if the memo agrees —
-            // dp() padding is density-derived and can go stale.
-            applyRailItemLayout(expanded, force = true)
-            if (expanded) setRailLabelsVisible(true, durationMs = 0L)
-            setRailSectionsExpanded(expanded, durationMs = 0L)
+        railDragInProgress = false
+        updateRailExpandButton(expanded)
+        railBackCallback?.isEnabled = expanded && !railDockedMode
+        if (!railSliding && railCommittedExpanded == expanded) return
+        val container = navigationRailContainer
+        if (!animate || !ValueAnimator.areAnimatorsEnabled() || !container.isLaidOut ||
+            container.visibility != View.VISIBLE
+        ) {
+            railSpring?.cancel()
+            commitRail(expanded)
             return
         }
+        beginRailSlide()
+        val spring = railSpring ?: createRailSpring().also { railSpring = it }
+        if (!spring.isRunning) {
+            railSpringValue.value = railVisualWidth
+            spring.setStartVelocity(velocity)
+        } else if (velocity != 0f) {
+            spring.setStartVelocity(velocity)
+        }
+        val target = dp(if (expanded) RAIL_EXPANDED_WIDTH_DP else RAIL_COMPACT_WIDTH_DP)
+        spring.animateToFinalPosition(target.toFloat())
+    }
 
-        // Interrupting a slide part-way shortens the remaining travel, so scale
-        // the duration to it — otherwise a re-toggle crawls the last few dp.
-        val travel = Math.abs(targetWidth - startWidth)
-        val fullTravel = dp(RAIL_EXPANDED_WIDTH_DP - RAIL_COMPACT_WIDTH_DP)
-        val slideMs = (
-            if (fullTravel > 0) RAIL_ANIMATION_MS * travel / fullTravel
-            else RAIL_ANIMATION_MS
-            ).coerceAtLeast(RAIL_ANIMATION_MIN_MS)
-
-        updateRailExpandButton(expanded, animate = true, durationMs = slideMs)
-        // Expanded row geometry for the entire slide — see the kdoc above.
-        applyRailItemLayout(true)
-        setRailLabelsVisible(expanded, durationMs = slideMs)
-        setRailSectionsExpanded(expanded, durationMs = slideMs)
-
-        navigationRailAnimator = ValueAnimator.ofInt(startWidth, targetWidth).apply {
-            duration = slideMs
-            interpolator = RAIL_EASING
-            addUpdateListener { animator ->
-                navigationRailContainer.layoutParams =
-                    navigationRailContainer.layoutParams.apply {
-                        width = animator.animatedValue as Int
-                    }
+    private fun createRailSpring(): SpringAnimation =
+        SpringAnimation(railSpringValue).apply {
+            setSpring(
+                SpringForce()
+                    .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)
+                    .setStiffness(RAIL_SPRING_STIFFNESS)
+            )
+            setMinimumVisibleChange(DynamicAnimation.MIN_VISIBLE_CHANGE_PIXELS)
+            addUpdateListener { _, value, _ -> applyRailFrame(value) }
+            addEndListener { _, canceled, _, _ ->
+                if (!canceled) commitRail(navigationRailExpanded)
             }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    // Identity separates "this slide finished" from "this slide
-                    // was cancelled by a re-toggle" — the caller clears the field
-                    // before cancelling, so a superseded slide bails here.
-                    if (navigationRailAnimator !== this@apply) return
-                    navigationRailAnimator = null
-                    // Expanding needs no settle: the rows already hold expanded
-                    // geometry, so a completed expand costs zero relayout.
-                    if (!expanded) applyRailItemLayout(false)
+        }
+
+    /** Lays the rail out at its widest once; frames then move only the clip and transforms. */
+    private fun beginRailSlide() {
+        if (railSliding) return
+        railSliding = true
+        val container = navigationRailContainer
+        container.layoutParams = container.layoutParams.apply {
+            width = dp(RAIL_EXPANDED_WIDTH_DP + RAIL_STRETCH_ABOVE_DP)
+        }
+        setRailTextSlack(dp(RAIL_STRETCH_ABOVE_DP))
+        setRailLabelsShown(true)
+        if (railDockedMode) {
+            pinRailStage()
+        } else {
+            railScrim?.visibility = View.VISIBLE
+        }
+        applyRailFrame(railVisualWidth)
+    }
+
+    /** End padding for the stretch slack, so text ellipsizes exactly as in the settled rail. */
+    private fun setRailTextSlack(extra: Int) {
+        val rowEnd = resources.getDimensionPixelSize(R.dimen.shell_rail_content_inset) + extra
+        railPlateRows.forEach { row ->
+            if (row.paddingEnd != rowEnd) {
+                row.setPaddingRelative(row.paddingStart, row.paddingTop, rowEnd, row.paddingBottom)
+            }
+        }
+        val sectionEnd = resources.getDimensionPixelSize(R.dimen.shell_rail_plate_inset_h) + extra
+        railSectionViews.forEach { (label, _) ->
+            if (label.paddingEnd != sectionEnd) {
+                label.setPaddingRelative(
+                    label.paddingStart, label.paddingTop, sectionEnd, label.paddingBottom,
+                )
+            }
+        }
+    }
+
+    /** Holds the stage at its widest during a docked slide, so it reflows at most once. */
+    private fun pinRailStage() {
+        val stage = railStage ?: return
+        val body = stage.parent as? View ?: return
+        val params = stage.layoutParams as? LinearLayout.LayoutParams ?: return
+        params.width = (body.width - body.paddingLeft - body.paddingRight -
+            dp(RAIL_COMPACT_WIDTH_DP)).coerceAtLeast(0)
+        params.weight = 0f
+        stage.layoutParams = params
+    }
+
+    private fun unpinRailStage() {
+        val stage = railStage ?: return
+        stage.translationX = 0f
+        val params = stage.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (params.width == 0 && params.weight == 1f) return
+        params.width = 0
+        params.weight = 1f
+        stage.layoutParams = params
+    }
+
+    private fun applyRailFrame(width: Float) {
+        val compact = dp(RAIL_COMPACT_WIDTH_DP)
+        val expanded = dp(RAIL_EXPANDED_WIDTH_DP)
+        val container = navigationRailContainer
+        val layoutWidth = container.layoutParams.width
+        val visual = width.coerceIn(
+            (compact - dp(RAIL_STRETCH_BELOW_DP)).toFloat(),
+            layoutWidth.toFloat(),
+        )
+        railVisualWidth = visual
+        val visible = kotlin.math.ceil(visual).toInt().coerceIn(0, layoutWidth)
+        val rtl = isRailRtl()
+        if (rtl) {
+            railClipRect.set(layoutWidth - visible, 0, layoutWidth, container.height)
+        } else {
+            railClipRect.set(0, 0, visible, container.height)
+        }
+        container.clipBounds = railClipRect
+        val progress = ((visual - compact) / (expanded - compact)).coerceIn(0f, 1f)
+        if (railDockedMode) {
+            railStage?.translationX = (visual - layoutWidth) * (if (rtl) -1f else 1f)
+        } else {
+            railScrim?.alpha = progress * RAIL_SCRIM_ALPHA
+        }
+        applyRailProgress(progress, visible)
+    }
+
+    /** Cross-fades labels and moves the brand, chevron and divider for [progress] 0 (compact)..1. */
+    private fun applyRailProgress(progress: Float, visibleWidth: Int) {
+        val labelAlpha = ((progress - RAIL_LABEL_FADE_START) / (1f - RAIL_LABEL_FADE_START))
+            .coerceIn(0f, 1f)
+        railLabelViews.forEach { it.alpha = labelAlpha }
+        railSectionViews.forEach { (label, rule) ->
+            label.alpha = labelAlpha * RAIL_SECTION_LABEL_ALPHA
+            rule.alpha = 1f - labelAlpha
+        }
+        navigationRailBrand?.alpha = labelAlpha
+        railRemoteText?.alpha = labelAlpha
+        // ic_chevron_right auto-mirrors in RTL, so rotation only tracks the slide.
+        railCollapseIcon?.rotation = 180f * progress
+        applyRailBrandMark(progress)
+        applyRailDivider(visibleWidth)
+        if (railPlateVisibleWidth != visibleWidth) {
+            railPlateVisibleWidth = visibleWidth
+            railPlateRows.forEach { row ->
+                if (row.isSelected || row.isPressed || row.isFocused || row.isHovered ||
+                    row === navigationRailCollapseRow || row === statusPill
+                ) {
+                    row.invalidate()
                 }
-            })
-            start()
-        }
-    }
-
-    /**
-     * Cross-fade the destination labels. Rows stay in their expanded form for
-     * the whole slide, so the labels are laid out either way — fading them
-     * beats flipping GONE/VISIBLE at the boundary, which is what made them pop.
-     * The collapse settle in [applyRailRowLayout] takes them back to GONE.
-     *
-     * A duration of 0 applies the end state immediately.
-     */
-    private fun setRailLabelsVisible(visible: Boolean, durationMs: Long) {
-        forEachRailRow { row, _ ->
-            val label = row.findViewById<TextView>(R.id.railItemLabel) ?: return@forEachRailRow
-            label.animate().cancel()
-            if (durationMs <= 0L) {
-                label.alpha = if (visible) 1f else 0f
-                label.visibility = View.VISIBLE
-                return@forEachRailRow
             }
-            // Coming from GONE the alpha is whatever it was left at (the XML
-            // default is opaque), so seed it to 0 or the fade-in would be a pop.
-            // An interrupted slide is already VISIBLE mid-fade — resume from
-            // its current alpha instead.
-            if (visible && label.visibility != View.VISIBLE) label.alpha = 0f
-            label.visibility = View.VISIBLE
-            label.animate()
-                .alpha(if (visible) 1f else 0f)
-                // Fade in over the back half, once the rail has the room for
-                // text; fade out over the front half so it never squeezes into
-                // a narrowing rail.
-                .setStartDelay(if (visible) durationMs / 2 else 0L)
-                .setDuration(durationMs / 2)
-                .setInterpolator(RAIL_EASING)
-                .start()
         }
     }
 
-    /**
-     * Cross-fade each category header between its label and the hairline that
-     * stands in for it at the compact 80dp width. Header height is fixed, so
-     * neither state relayouts the rail. A duration of 0 applies the end state
-     * immediately.
-     */
-    private fun setRailSectionsExpanded(expanded: Boolean, durationMs: Long) {
-        railSections.forEach { section ->
-            val header = navigationRail.findViewById<View>(section.headerId)
-                ?: return@forEach
-            val label = header.findViewById<TextView>(R.id.railSectionLabel)
-                ?: return@forEach
-            val rule = header.findViewById<View>(R.id.railSectionRule) ?: return@forEach
-            label.animate().cancel()
-            rule.animate().cancel()
-            if (durationMs <= 0L) {
-                label.alpha = if (expanded) 1f else 0f
-                // INVISIBLE, not GONE: the fixed height stays either way, and
-                // this keeps the hidden label out of the a11y tree.
-                label.visibility = if (expanded) View.VISIBLE else View.INVISIBLE
-                rule.alpha = if (expanded) 0f else 1f
-                return@forEach
+    /** Mark at 24dp beside the wordmark when expanded; centred at 75% scale when compact. */
+    private fun applyRailBrandMark(progress: Float) {
+        val mark = railBrandMark ?: return
+        val markWidth = mark.layoutParams.width.toFloat()
+        val inset = resources.getDimension(R.dimen.shell_rail_brand_inset)
+        val compactStart = (dp(RAIL_COMPACT_WIDTH_DP) - markWidth * RAIL_MARK_COMPACT_SCALE) / 2f
+        val start = compactStart + (inset - compactStart) * progress
+        val scale = RAIL_MARK_COMPACT_SCALE + (1f - RAIL_MARK_COMPACT_SCALE) * progress
+        val rtl = isRailRtl()
+        mark.pivotX = if (rtl) markWidth else 0f
+        mark.pivotY = mark.layoutParams.height / 2f
+        mark.scaleX = scale
+        mark.scaleY = scale
+        mark.translationX = (start - inset) * (if (rtl) -1f else 1f)
+    }
+
+    /** The divider keeps its 28dp side margins at every visible width. */
+    private fun applyRailDivider(visibleWidth: Int) {
+        val divider = railDivider ?: return
+        val margins = 2 * resources.getDimensionPixelSize(R.dimen.shell_rail_content_inset)
+        val laidOut = navigationRailContainer.layoutParams.width - margins
+        if (laidOut <= 0) return
+        divider.pivotX = if (isRailRtl()) laidOut.toFloat() else 0f
+        divider.scaleX = ((visibleWidth - margins).toFloat() / laidOut).coerceIn(0f, 1f)
+    }
+
+    private fun setRailLabelsShown(shown: Boolean) {
+        if (railLabelsShown == shown) return
+        railLabelsShown = shown
+        val visibility = if (shown) View.VISIBLE else View.GONE
+        railLabelViews.forEach { it.visibility = visibility }
+        // INVISIBLE keeps the fixed header height and the hidden label out of the a11y tree.
+        railSectionViews.forEach { (label, _) ->
+            label.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        }
+        navigationRailBrand?.visibility = visibility
+        railRemoteText?.visibility = visibility
+        railTooltipRows.forEach { (row, label) ->
+            TooltipCompat.setTooltipText(row, if (shown) null else label)
+        }
+    }
+
+    private fun commitRail(expanded: Boolean) {
+        val container = navigationRailContainer
+        val target = dp(if (expanded) RAIL_EXPANDED_WIDTH_DP else RAIL_COMPACT_WIDTH_DP)
+        railSliding = false
+        railCommittedExpanded = expanded
+        railVisualWidth = target.toFloat()
+        container.clipBounds = null
+        if (container.layoutParams.width != target) {
+            container.layoutParams = container.layoutParams.apply { width = target }
+        }
+        setRailTextSlack(0)
+        if (railDockedMode) {
+            unpinRailStage()
+        } else {
+            railScrim?.alpha = if (expanded) RAIL_SCRIM_ALPHA else 0f
+            railScrim?.visibility = if (expanded) View.VISIBLE else View.GONE
+            // The open overlay is modal for accessibility, like a drawer.
+            railStage?.importantForAccessibility =
+                if (expanded) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            (railStage as? ViewGroup)?.descendantFocusability =
+                if (expanded) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+            if (expanded) {
+                // Keys and typing must not reach the page behind the scrim.
+                railStage?.findFocus()?.let { focused ->
+                    (getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                        ?.hideSoftInputFromWindow(focused.windowToken, 0)
+                    focused.clearFocus()
+                }
             }
-            label.visibility = View.VISIBLE
-            label.animate()
-                .alpha(if (expanded) 1f else 0f)
-                // Same halves as the row labels: text arrives once the rail has
-                // the width for it, and leaves before the rail narrows.
-                .setStartDelay(if (expanded) durationMs / 2 else 0L)
-                .setDuration(durationMs / 2)
-                .setInterpolator(RAIL_EASING)
-                .withEndAction { if (!expanded) label.visibility = View.INVISIBLE }
-                .start()
-            rule.animate()
-                .alpha(if (expanded) 0f else 1f)
-                .setStartDelay(if (expanded) 0L else durationMs / 2)
-                .setDuration(durationMs / 2)
-                .setInterpolator(RAIL_EASING)
-                .start()
+        }
+        setRailLabelsShown(expanded)
+        applyRailProgress(if (expanded) 1f else 0f, Int.MAX_VALUE)
+    }
+
+    private fun settleRailNow() {
+        railSpring?.cancel()
+        commitRail(navigationRailExpanded)
+    }
+
+    private fun isRailRtl(): Boolean =
+        resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+
+    private val railDragListener = object : SwipeExpandableRailScrollView.RailDragListener {
+        override fun onRailDragStart() {
+            dismissRemotePopover()
+            railSpring?.cancel()
+            beginRailSlide()
+            railDragOrigin = railVisualWidth
+            railDragInProgress = true
+        }
+
+        override fun onRailDrag(delta: Float) {
+            // Something committed or retargeted the rail mid-drag; stop tracking.
+            if (!railSliding || !railDragInProgress) return
+            val compact = dp(RAIL_COMPACT_WIDTH_DP).toFloat()
+            val expanded = dp(RAIL_EXPANDED_WIDTH_DP).toFloat()
+            var width = railDragOrigin + delta
+            if (width > expanded) {
+                width = expanded + rubberBand(width - expanded, dp(RAIL_STRETCH_ABOVE_DP).toFloat())
+            } else if (width < compact) {
+                width = compact - rubberBand(compact - width, dp(RAIL_STRETCH_BELOW_DP).toFloat())
+            }
+            applyRailFrame(width)
+        }
+
+        override fun onRailDragEnd(velocity: Float) {
+            if (!railSliding || !railDragInProgress) return
+            railDragInProgress = false
+            val expand = NavigationRailSwipePolicy.settleExpanded(
+                railVisualWidth,
+                dp(RAIL_COMPACT_WIDTH_DP).toFloat(),
+                dp(RAIL_EXPANDED_WIDTH_DP).toFloat(),
+                velocity,
+                RAIL_FLING_DP_PER_S * resources.displayMetrics.density,
+            )
+            // A drag released toward the state already targeted is not a new preference.
+            if (expand != navigationRailExpanded) onUserRailChoice(expand)
+            setNavigationRailExpanded(expand, animate = true, velocity = velocity)
         }
     }
 
-    /** Drops any queued label / chevron view animations. */
-    private fun cancelRailViewAnimations() {
-        forEachRailRow { row, _ ->
-            row.findViewById<TextView>(R.id.railItemLabel)?.animate()?.cancel()
-        }
-        railSections.forEach { section ->
-            val header = navigationRail.findViewById<View>(section.headerId)
-                ?: return@forEach
-            header.findViewById<TextView>(R.id.railSectionLabel)?.animate()?.cancel()
-            header.findViewById<View>(R.id.railSectionRule)?.animate()?.cancel()
-        }
-        navigationRailCollapseRow
-            ?.findViewById<ImageView>(R.id.railItemIcon)
-            ?.animate()
-            ?.cancel()
+    /** Resistance past an edge: about half the finger travel at first, never beyond [limit]. */
+    private fun rubberBand(overshoot: Float, limit: Float): Float =
+        overshoot * limit * RAIL_RUBBER_BAND / (limit + RAIL_RUBBER_BAND * overshoot)
+
+    /** Docked toggles and drags are the user's preference; the overlay rail never persists. */
+    private fun onUserRailChoice(expanded: Boolean) {
+        if (!railDockedMode) return
+        railUserExpanded = expanded
+        if (railAutoCollapsed) railAutoCollapseOverridden = true
     }
 
-    /**
-     * Walks every rail row — destinations, secondary actions, then the pinned
-     * collapse row, which lives outside [navigationRail] but takes the same
-     * compact/expanded treatment. The label res passed for it is the
-     * collapsed-state one, which is where the tooltip stands in for the label.
-     */
-    private inline fun forEachRailRow(action: (LinearLayout, Int) -> Unit) {
+    private fun collapseRailOverlay() {
+        if (!railDockedMode && navigationRailExpanded) {
+            setNavigationRailExpanded(false, animate = true)
+        }
+    }
+
+    /** Docked rail collapses while Settings (or a page drilled from it) shows its own sub-rail. */
+    private fun updateSettingsRailCollapse(destination: NavDestination) {
+        val inSettings = destination.id == R.id.settingsFragment ||
+            (destination.id !in appBarConfiguration.topLevelDestinations &&
+                navController.previousBackStackEntry?.destination?.id == R.id.settingsFragment)
+        // Leaving Settings ends the override in every mode, so it can't resurface after a rotation.
+        if (!inSettings) railAutoCollapseOverridden = false
+        if (!railDockedMode) return
+        if (inSettings == railAutoCollapsed) return
+        railAutoCollapsed = inSettings
+        val target = !(railAutoCollapsed && !railAutoCollapseOverridden) && railUserExpanded
+        if (target != navigationRailExpanded) setNavigationRailExpanded(target, animate = true)
+    }
+
+    /** Caches the views each slide frame touches and clips every row plate to the visible rail. */
+    private fun bindRailViews() {
+        val rows = ArrayList<View>()
+        val tooltips = ArrayList<Pair<View, String>>()
         railItems.forEach { item ->
-            navigationRail.findViewById<LinearLayout>(item.rowId)?.let {
-                action(it, item.labelRes)
+            navigationRail.findViewById<View>(item.rowId)?.let { row ->
+                rows += row
+                tooltips += row to getString(item.labelRes)
             }
         }
         railActionItems.forEach { item ->
-            navigationRail.findViewById<LinearLayout>(item.rowId)?.let {
-                action(it, item.labelRes)
+            navigationRail.findViewById<View>(item.rowId)?.let { row ->
+                rows += row
+                tooltips += row to getString(item.labelRes)
             }
         }
-        navigationRailCollapseRow?.let { action(it, R.string.rail_expand) }
-    }
-
-    /**
-     * Switch every row between the compact (vertical) and expanded (horizontal)
-     * form. Each call relayouts ~17 rows, so it no-ops when the rows already
-     * hold the requested form — during a slide that keeps the work off the
-     * first and last frames, where a dropped frame is most visible.
-     *
-     * [force] skips the memo for paths that must assert absolute state: the
-     * initial bind, and rotation, where the inflated views are new (landscape
-     * even carries two extra rows) so the memo describes a dead hierarchy.
-     */
-    private fun applyRailItemLayout(expanded: Boolean, force: Boolean = false) {
-        if (!force && navigationRailRowsExpandedForm == expanded) return
-        navigationRailRowsExpandedForm = expanded
-        forEachRailRow { row, labelRes -> applyRailRowLayout(row, labelRes, expanded) }
-        navigationRailBrand?.let { brand ->
-            val inset = resources.getDimensionPixelSize(
-                R.dimen.rail_item_pill_inset_horizontal
-            ) + resources.getDimensionPixelSize(R.dimen.rail_item_pill_content_inset)
-            brand.gravity = if (expanded) {
-                Gravity.START or Gravity.CENTER_VERTICAL
-            } else {
-                Gravity.CENTER
+        navigationRailCollapseRow?.let { row ->
+            rows += row
+            tooltips += row to getString(R.string.rail_expand)
+        }
+        tooltips += statusPill to getString(R.string.dashboard_metric_tunnel)
+        railTooltipRows = tooltips
+        railLabelViews = rows.mapNotNull { it.findViewById<View>(R.id.railItemLabel) }
+        railSectionViews = railSections.mapNotNull { section ->
+            val header = navigationRail.findViewById<View>(section.headerId)
+            val label = header?.findViewById<View>(R.id.railSectionLabel)
+            val rule = header?.findViewById<View>(R.id.railSectionRule)
+            if (label != null && rule != null) label to rule else null
+        }
+        railCollapseIcon = navigationRailCollapseRow?.findViewById(R.id.railItemIcon)
+        (statusPill.background?.mutate() as? LayerDrawable)?.let { plate ->
+            for (index in 0 until plate.numberOfLayers) {
+                if (plate.getId(index) != android.R.id.mask) {
+                    plate.getDrawable(index)?.alpha = REMOTE_ROW_TINT_ALPHA
+                }
             }
-            brand.setPadding(if (expanded) inset else dp(8), 0, dp(8), 0)
+        }
+        railPlateRows = rows + statusPill
+        railPlateRows.forEach { row ->
+            val background = row.background
+            if (background != null && background !is RailPlateDrawable) {
+                // Detach first so the platform does not clear the wrapped drawable's callback.
+                row.background = null
+                row.background = RailPlateDrawable(
+                    background,
+                    { railPlateVisibleWidth },
+                    { isRailRtl() },
+                )
+            }
         }
     }
 
-    private fun applyRailRowLayout(row: LinearLayout, labelRes: Int, expanded: Boolean) {
-        val label = row.findViewById<TextView>(R.id.railItemLabel) ?: return
-        // Must stay the insets rail_item_indicator.xml uses: content sits inside
-        // the selected plate, and with the 24dp icon this also holds the icon
-        // centre on the 40dp line at both rail widths.
-        val horizontalPadding = if (expanded) {
-            resources.getDimensionPixelSize(R.dimen.rail_item_pill_inset_horizontal) +
-                resources.getDimensionPixelSize(R.dimen.rail_item_pill_content_inset)
-        } else {
-            0
-        }
-        val verticalPadding = dp(6)
-
-        row.orientation =
-            if (expanded) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        row.gravity =
-            if (expanded) Gravity.CENTER_VERTICAL else Gravity.CENTER
-        row.minimumHeight = dp(56)
-        row.setPadding(
-            horizontalPadding,
-            verticalPadding,
-            horizontalPadding,
-            verticalPadding
-        )
-
-        val labelParams = label.layoutParams as LinearLayout.LayoutParams
-        labelParams.width =
-            if (expanded) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
-        labelParams.weight = if (expanded) 1f else 0f
-        labelParams.marginStart = if (expanded) dp(12) else 0
-        labelParams.topMargin = if (expanded) 0 else dp(4)
-        label.layoutParams = labelParams
-        label.gravity =
-            if (expanded) Gravity.START or Gravity.CENTER_VERTICAL
-            else Gravity.CENTER_HORIZONTAL
-        // Visibility is owned by setRailLabelsVisible during a slide; only the
-        // settled compact state drops the label out of layout entirely.
-        if (!expanded) {
-            label.animate().cancel()
-            label.alpha = 0f
-            label.visibility = View.GONE
-        }
-
-        // Tooltip only earns its place while the label is hidden. contentDescription
-        // is set once at bind time in setupCustomRail and never changes.
-        TooltipCompat.setTooltipText(row, if (expanded) null else getString(labelRes))
+    private fun revealRailRowWhenLaidOut(row: View) {
+        val smooth = railRevealAnimated && ValueAnimator.areAnimatorsEnabled()
+        railRevealAnimated = true
+        navigationRail.doOnLayout { revealRailRow(row, smooth) }
     }
 
-    /**
-     * Chevron points right when collapsed, left when expanded. Rotating one
-     * drawable rather than swapping two keeps the affordance continuous with
-     * the slide instead of blinking to a different asset mid-motion.
-     */
-    private fun updateRailExpandButton(
-        expanded: Boolean,
-        animate: Boolean,
-        durationMs: Long
-    ) {
-        val row = navigationRailCollapseRow ?: return
-        val icon = row.findViewById<ImageView>(R.id.railItemIcon) ?: return
-        val descriptionRes = if (expanded) R.string.rail_collapse else R.string.rail_expand
-        val description = getString(descriptionRes)
-        row.contentDescription = description
+    /** Scrolls [row] fully clear of the rail's fading edges. */
+    private fun revealRailRow(row: View, smooth: Boolean) {
+        val scroll = navigationRailScroll
+        val viewport = scroll.height - scroll.paddingTop - scroll.paddingBottom
+        if (row.visibility != View.VISIBLE || viewport <= 0) return
+        val margin = scroll.verticalFadingEdgeLength
+        val current = scroll.scrollY
+        val target = when {
+            row.top - margin < current -> row.top - margin
+            row.bottom + margin > current + viewport -> row.bottom + margin - viewport
+            else -> return
+        }.coerceIn(0, (navigationRail.height - viewport).coerceAtLeast(0))
+        if (smooth) scroll.smoothScrollTo(0, target) else scroll.scrollTo(0, target)
+    }
 
-        icon.animate().cancel()
-        // The vector auto-mirrors in RTL, so expansion alone controls rotation.
-        val targetRotation = if (expanded) 180f else 0f
-        if (!animate) {
-            icon.rotation = targetRotation
-            return
-        }
-        icon.animate()
-            .rotation(targetRotation)
-            .setDuration(durationMs)
-            .setInterpolator(RAIL_EASING)
-            .start()
+    private fun updateRailExpandButton(expanded: Boolean) {
+        navigationRailCollapseRow?.contentDescription =
+            getString(if (expanded) R.string.rail_collapse else R.string.rail_expand)
     }
 
     private fun dp(value: Int): Int =
@@ -2339,24 +2635,35 @@ open class MainActivity : AppCompatActivity() {
 
     /**
      * Navigate to a rail destination, popping any sub-pages so the tab
-     * resets to its root. Uses M3 expressive fade-through (the incoming
-     * destination scales up slightly while the outgoing fades) so the
-     * switch reads as motion, not just a cross-fade.
+     * resets to its root, with the peer crossfade. [reselect] re-delivers
+     * [args] to a destination that is already showing.
      */
-    private fun navigateToRailDestination(destinationId: Int) {
+    private fun navigateToRailDestination(
+        destinationId: Int,
+        args: android.os.Bundle? = null,
+        reselect: Boolean = false,
+    ) {
+        // A newer request always supersedes a deferred one.
+        pendingRailDestination = null
+        pendingRailArgs = null
+        pendingRailReselect = false
         // Reselecting an already-visible top-level screen is a no-op. Besides avoiding a
         // pointless transition, this prevents Surface-backed screens such as Projection from
         // being torn down and recreated while a resize transaction is still settling.
-        if (navController.currentDestination?.id == destinationId) return
+        if (!reselect && navController.currentDestination?.id == destinationId) return
         // A late click can race Activity state saving (for example while a configuration
         // transition is settling). Navigation cannot commit after that point; FragmentManager
         // would throw. Stash the target and re-drive it from onResume (once the Activity is
         // resumed and state is no longer saved) so the user's tap isn't silently dropped.
         if (supportFragmentManager.isStateSaved) {
             pendingRailDestination = destinationId
+            pendingRailArgs = args
+            pendingRailReselect = reselect
             return
         }
         pendingRailDestination = null
+        pendingRailArgs = null
+        pendingRailReselect = false
         val options = androidx.navigation.NavOptions.Builder()
             .setLaunchSingleTop(true)
             .setRestoreState(false)
@@ -2367,12 +2674,16 @@ open class MainActivity : AppCompatActivity() {
             .setPopExitAnim(R.anim.m3_fade_through_exit)
             .build()
         try {
-            navController.navigate(destinationId, /* args = */ null, options)
+            navController.navigate(destinationId, args, options)
         } catch (_: IllegalArgumentException) {
             // Destination not in graph — defensive only.
         } catch (_: IllegalStateException) {
             // FragmentManager state may have been saved between the guard and navigate().
-            pendingRailDestination = destinationId
+            if (supportFragmentManager.isStateSaved) {
+                pendingRailDestination = destinationId
+                pendingRailArgs = args
+                pendingRailReselect = reselect
+            }
         }
     }
     
@@ -2383,25 +2694,120 @@ open class MainActivity : AppCompatActivity() {
             val clip = ClipData.newPlainText(getString(R.string.clip_label_url), url)
             clipboard.setPrimaryClip(clip)
             Toast.makeText(this, getString(R.string.toast_url_copied_short), Toast.LENGTH_SHORT).show()
+            dismissRemotePopover()
         }
         btnCopyUrl.setOnClickListener(copyUrl)
-        findViewById<View>(R.id.statusPill)?.setOnClickListener(copyUrl)
+        statusPill.setOnClickListener { toggleRemotePopover() }
+        remotePopoverContent?.findViewById<View>(R.id.shellRemoteDetails)?.setOnClickListener {
+            dismissRemotePopover()
+            collapseRailOverlay()
+            navigateToRailDestination(
+                R.id.dashboardFragment,
+                Bundle().apply { putBoolean(ARG_EXPAND_REMOTE, true) },
+                reselect = true,
+            )
+        }
     }
-    
-    private fun setupLogListener() {
-        // Wire LogManager to LogsViewModel
-        LogManager.setLogListener(object : LogManager.LogListener {
-            override fun onLog(tag: String, message: String, level: LogLevel) {
-                // Convert LogManager.LogLevel to UI LogLevel
-                val uiLevel = when (level) {
-                    LogLevel.DEBUG -> com.overdrive.app.ui.model.LogLevel.DEBUG
-                    LogLevel.INFO -> com.overdrive.app.ui.model.LogLevel.INFO
-                    LogLevel.WARN -> com.overdrive.app.ui.model.LogLevel.WARN
-                    LogLevel.ERROR -> com.overdrive.app.ui.model.LogLevel.ERROR
+
+    private fun toggleRemotePopover() {
+        if (remotePopover?.isShowing == true) dismissRemotePopover() else showRemotePopover()
+    }
+
+    /** Popover above the Remote access row, scaling in from the row's leading corner. */
+    private fun showRemotePopover() {
+        val content = remotePopoverContent ?: return
+        // A popover still fading out keeps the body until its exit transition ends.
+        if (isFinishing || isDestroyed || !statusPill.isAttachedToWindow || content.parent != null) return
+        refreshRemotePopover()
+        val decorWidth = window.decorView.width
+        val edge = resources.getDimensionPixelSize(R.dimen.shell_rail_plate_inset_h)
+        val width = minOf(
+            resources.getDimensionPixelSize(R.dimen.shell_popover_width),
+            (decorWidth - 2 * edge).coerceAtLeast(0),
+        )
+        val animated = ValueAnimator.areAnimatorsEnabled()
+        val popup = remotePopover ?: PopupWindow(
+            content, width, ViewGroup.LayoutParams.WRAP_CONTENT, true,
+        ).apply {
+            setBackgroundDrawable(
+                AppCompatResources.getDrawable(this@MainActivity, R.drawable.shell_popover_bg)
+            )
+            elevation = resources.getDimension(R.dimen.shell_popover_elevation)
+            isOutsideTouchable = true
+            animationStyle = 0
+        }.also { remotePopover = it }
+        popup.width = width
+        popup.exitTransition =
+            if (animated) android.transition.Fade().setDuration(REMOTE_POPOVER_EXIT_MS) else null
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val anchor = IntArray(2).also { statusPill.getLocationInWindow(it) }
+        val rtl = isRailRtl()
+        val x = if (rtl) anchor[0] + statusPill.width - edge - width else anchor[0] + edge
+        val gap = resources.getDimensionPixelSize(R.dimen.shell_popover_gap)
+        val y = anchor[1] - content.measuredHeight - gap
+        popup.showAtLocation(
+            statusPill, Gravity.TOP or Gravity.LEFT,
+            x.coerceIn(0, (decorWidth - width).coerceAtLeast(0)), y.coerceAtLeast(0),
+        )
+        if (!animated) return
+        val surface = content.parent as? View ?: content
+        surface.pivotX = width * (if (rtl) 0.8f else 0.2f)
+        surface.pivotY = content.measuredHeight.toFloat()
+        surface.alpha = 0f
+        surface.scaleX = 0.92f
+        surface.scaleY = 0.92f
+        surface.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(REMOTE_POPOVER_ENTER_MS)
+            .setInterpolator(PathInterpolator(0.2f, 0.9f, 0.25f, 1f))
+            .start()
+    }
+
+    private fun refreshRemotePopover() {
+        val content = remotePopoverContent ?: return
+        val title = getString(R.string.dashboard_metric_tunnel)
+        val provider = remoteProviderLabel
+        content.findViewById<TextView>(R.id.shellRemotePopoverTitle)?.text =
+            if (provider == null) title
+            else getString(R.string.shell_title_with_detail, title, provider)
+        content.findViewById<TextView>(R.id.shellRemotePopoverUrl)?.let { url ->
+            url.text = mainViewModel.currentUrl.value ?: tvCurrentUrl.text
+            // This window is outside the screenshot-privacy overlay, so cover the URL here.
+            url.foreground =
+                if (com.overdrive.app.config.UnifiedConfigManager.isScreenshotPrivacyModeEnabled()) {
+                    AppCompatResources.getDrawable(this, R.drawable.shell_privacy_cover)
+                } else {
+                    null
                 }
-                logsViewModel.addLog(tag, message, uiLevel)
-            }
-        })
+        }
+        remotePopover?.takeIf { it.isShowing && statusPill.isAttachedToWindow }?.let { popup ->
+            content.measure(
+                View.MeasureSpec.makeMeasureSpec(popup.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            val anchor = IntArray(2).also { statusPill.getLocationInWindow(it) }
+            val edge = resources.getDimensionPixelSize(R.dimen.shell_rail_plate_inset_h)
+            val gap = resources.getDimensionPixelSize(R.dimen.shell_popover_gap)
+            val decorWidth = window.decorView.width
+            val x = if (isRailRtl()) anchor[0] + statusPill.width - edge - popup.width else anchor[0] + edge
+            val y = anchor[1] - content.measuredHeight - gap
+            popup.update(
+                x.coerceIn(0, (decorWidth - popup.width).coerceAtLeast(0)), y.coerceAtLeast(0), -1, -1,
+            )
+        }
+    }
+
+    private fun dismissRemotePopover() {
+        remotePopover?.takeIf { it.isShowing }?.let { popup ->
+            // No exit fade while finishing, so the popup window never outlives the activity.
+            if (isFinishing) popup.exitTransition = null
+            popup.dismiss()
+        }
     }
     
     private fun observeViewModels() {
@@ -2470,9 +2876,25 @@ open class MainActivity : AppCompatActivity() {
                 getString(R.string.dashboard_tunnel_stopping)
             TunnelDisplayPolicy.Kind.FAILED ->
                 getString(R.string.dashboard_tunnel_failed)
-            TunnelDisplayPolicy.Kind.ONLINE -> display.url
+            // The rail row shows the host; the popover carries the full URL.
+            TunnelDisplayPolicy.Kind.ONLINE ->
+                display.url?.removePrefix("https://")?.removePrefix("http://")
             TunnelDisplayPolicy.Kind.HIDDEN -> getString(R.string.dashboard_no_tunnel)
         }
+        remoteProviderLabel = when {
+            display.kind == TunnelDisplayPolicy.Kind.STARTING_ZROK ||
+                (display.isOnline && display.url == zrokUrl) ->
+                getString(R.string.tunnel_label_zrok)
+            display.kind == TunnelDisplayPolicy.Kind.STARTING_CLOUDFLARED ||
+                (display.isOnline && display.url == cloudflaredUrl) ->
+                getString(R.string.tunnel_label_cloudflared)
+            display.kind == TunnelDisplayPolicy.Kind.STARTING_TAILSCALE ||
+                (display.isOnline && display.url == tailscaleUrl) ->
+                getString(R.string.tunnel_label_tailscale)
+            else -> null
+        }
+        statusPill.contentDescription =
+            getString(R.string.dashboard_metric_tunnel) + ", " + tvCurrentUrl.text
         val drawableRes = when (display.kind) {
             TunnelDisplayPolicy.Kind.ONLINE -> R.drawable.status_dot_online
             TunnelDisplayPolicy.Kind.STARTING_ZROK,
@@ -2485,7 +2907,13 @@ open class MainActivity : AppCompatActivity() {
         }
         statusIndicator.setBackgroundResource(drawableRes)
         urlStatusDot.setBackgroundResource(drawableRes)
+        remoteHalo?.setBackgroundResource(drawableRes)
         mainViewModel.setCurrentUrl(display.url)
+        if (!display.isVisible) {
+            dismissRemotePopover()
+        } else if (remotePopover?.isShowing == true) {
+            refreshRemotePopover()
+        }
     }
     
     override fun onSupportNavigateUp(): Boolean {
@@ -2504,15 +2932,6 @@ open class MainActivity : AppCompatActivity() {
         super.onBackPressed()
     }
     
-    // ==================== Camera Reconfiguration ====================
-    
-    /**
-     * No-op since the rail shell doesn't have a drawer-side menu item to
-     * retitle — Camera probe status is shown inside the dialog itself.
-     */
-    private fun updateCameraProbeMenuItem() { /* intentionally empty */ }
-
-
     // ==================== Camera Mapping data model ====================
 
     private data class CameraRoleOption(val key: String, val label: String)
@@ -2575,8 +2994,15 @@ open class MainActivity : AppCompatActivity() {
         // Opt-in for the decoupled encoder pipeline
         // (camera.decoupledEncoderLane) — the native-AVM reverse-camera
         // starvation fix. Legacy camera mode only; applied at the next
-        // camera restart. Default false = shipped zero-copy behaviour.
-        val decoupledEncoderLaneEnabled: Boolean
+        // camera restart. Unset = platform default (on for BYD100F, else off).
+        val decoupledEncoderLaneEnabled: Boolean,
+        // Recording engine preference (camera.recordingEngine, default CPU on
+        // DiLink 3) and what the running pipeline uses ("cpu"/"gpu"/"") + why.
+        val recordingEngineCpu: Boolean,
+        val recordingEngineActive: String,
+        val recordingEngineWhy: String,
+        // camera.fastAiFrameCopy (default on): native copy of the AI lane's frames.
+        val fastAiFrameCopy: Boolean
     )
 
     /**
@@ -2615,6 +3041,24 @@ open class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    // The daemon's "label" fields are English; build them from the stable keys instead.
+    private fun cameraRoleLabel(key: String): String? = when (key) {
+        "windshield" -> getString(R.string.camera_role_windshield)
+        "cabin" -> getString(R.string.camera_role_cabin)
+        "panoFront" -> getString(R.string.camera_role_pano_front)
+        "panoRear" -> getString(R.string.camera_role_pano_rear)
+        "panoLeft" -> getString(R.string.camera_role_pano_left)
+        "panoRight" -> getString(R.string.camera_role_pano_right)
+        else -> null
+    }
+
+    private fun cameraCandidateLabel(item: org.json.JSONObject): String? = when (item.optString("kind")) {
+        "direct" -> if (item.has("cameraId")) getString(R.string.camera_candidate_direct, item.optInt("cameraId")) else null
+        "panoramicSlice" -> item.optString("slice").removePrefix("slice").toIntOrNull()
+            ?.let { getString(R.string.camera_candidate_slice, it) }
+        else -> null
+    }
+
     /**
      * Single GET against /api/surveillance/config — server merges the
      * resolved camera summary into the response so the dialog can render
@@ -2646,7 +3090,8 @@ open class MainActivity : AppCompatActivity() {
                 val item = roleArray.optJSONObject(i) ?: continue
                 roles += CameraRoleOption(
                     item.optString("key", ""),
-                    item.optString("label", item.optString("key", "Role"))
+                    cameraRoleLabel(item.optString("key", ""))
+                        ?: item.optString("label", item.optString("key", "Role"))
                 )
             }
 
@@ -2657,7 +3102,8 @@ open class MainActivity : AppCompatActivity() {
                 candidates += CameraPreviewCandidate(
                     id = item.optString("id", "candidate-$i"),
                     kind = item.optString("kind", "panoramicSlice"),
-                    label = item.optString("label", item.optString("id", "Candidate")),
+                    label = cameraCandidateLabel(item)
+                        ?: item.optString("label", item.optString("id", "Candidate")),
                     cameraId = if (item.has("cameraId")) item.optInt("cameraId") else null,
                     slice = if (item.has("slice")) item.optString("slice") else null,
                     view = if (item.has("view")) item.optString("view") else null,
@@ -2687,6 +3133,7 @@ open class MainActivity : AppCompatActivity() {
                 .lowercase(java.util.Locale.US)
                 .let { if (it == "dilink4" || it == "dilink5") it else "default" }
                 .let { if (com.overdrive.app.camera.camera2.Camera2Platform.isMode(config.optString("cameraMode", ""))) "camera2" else it }
+                .let { if (com.overdrive.app.camera.AvmSurfaceTexturePlatform.isMode(config.optString("cameraMode", ""))) com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE else it }
 
             // OEM Dashcam state lives in the same camera.* UCM section but is
             // not (yet) merged into /api/surveillance/config. Read it directly
@@ -2701,8 +3148,9 @@ open class MainActivity : AppCompatActivity() {
                 "oemDashcamManualOverride", false)
             val concurrentAvmProbeEnabled = cameraSection.optBoolean(
                 "concurrentAvmProbeEnabled", false)
-            val decoupledEncoderLaneEnabled = cameraSection.optBoolean(
-                "decoupledEncoderLane", false)
+            val decoupledEncoderLaneEnabled = com.overdrive.app.camera
+                .DecoupledEncoderLanePolicy.resolve(cameraSection)
+            val recordingEngineCpu = com.overdrive.app.surveillance.RecordingEngine.prefersCpu()
 
             CameraMappingState(
                 summary = summary,
@@ -2722,10 +3170,14 @@ open class MainActivity : AppCompatActivity() {
                 oemDashcamCameraId = oemDashcamCameraId,
                 oemDashcamManualOverride = oemDashcamManualOverride,
                 concurrentAvmProbeEnabled = concurrentAvmProbeEnabled,
-                decoupledEncoderLaneEnabled = decoupledEncoderLaneEnabled
+                decoupledEncoderLaneEnabled = decoupledEncoderLaneEnabled,
+                recordingEngineCpu = recordingEngineCpu,
+                recordingEngineActive = config.optString("recordingEngineActive", ""),
+                recordingEngineWhy = config.optString("recordingEngineWhy", ""),
+                fastAiFrameCopy = com.overdrive.app.camera.CameraConfigResolver
+                    .isFastAiFrameCopyEnabled()
             )
         } catch (e: Exception) {
-            logsViewModel.error("Camera", "Failed to load camera mapping state: ${e.message}")
             null
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
@@ -2764,6 +3216,20 @@ open class MainActivity : AppCompatActivity() {
         val saveOemDashcamButton = dialogView.findViewById<View>(R.id.btnSaveOemDashcamId)
         val concurrentProbeSwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swConcurrentAvmProbe)
         val decoupledLaneSwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swDecoupledEncoderLane)
+        val panoRadioIds = intArrayOf(
+            R.id.rbManualCamera0, R.id.rbManualCamera1, R.id.rbManualCamera2,
+            R.id.rbManualCamera3, R.id.rbManualCamera4, R.id.rbManualCamera5
+        )
+        val oemRadioIds = intArrayOf(
+            R.id.rbOemDashcam0, R.id.rbOemDashcam1, R.id.rbOemDashcam2,
+            R.id.rbOemDashcam3, R.id.rbOemDashcam4, R.id.rbOemDashcam5
+        )
+        fun radioIdForManualCameraId(id: Int): Int =
+            panoRadioIds.getOrElse(id) { R.id.rbManualCameraAuto }
+        fun radioIdForOemDashcamId(id: Int): Int =
+            oemRadioIds.getOrElse(id) { R.id.rbOemDashcamAuto }
+        fun selectedPanoId(): Int = panoRadioIds.indexOf(manualCameraGroup.checkedRadioButtonId)
+        fun selectedOemId(): Int = oemRadioIds.indexOf(oemDashcamGroup.checkedRadioButtonId)
         summaryView.text = state.summary
 
         val roleAdapter = android.widget.ArrayAdapter(
@@ -2828,6 +3294,22 @@ open class MainActivity : AppCompatActivity() {
             updateRoleExplainer()
         }
 
+        // Both preview paths call this on a worker thread, never the UI looper.
+        fun fetchPreviewBitmap(path: String): android.graphics.Bitmap? {
+            return try {
+                val conn = com.overdrive.app.util.DaemonHttpClient.open(path, "GET", 2500, 4000)
+                val bytes = if (conn.responseCode == 200) {
+                    conn.inputStream.use { it.readBytes() }
+                } else null
+                conn.disconnect()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         fun refreshPreview(scheduleNext: Boolean) {
             if (dialogClosed || state.candidates.isEmpty()) return
             if (fetchInFlight) {
@@ -2859,35 +3341,7 @@ open class MainActivity : AppCompatActivity() {
             }
             fetchInFlight = true
             Thread {
-                // Network + JPEG decode both happen on this worker thread —
-                // never block the UI thread on Bitmap.decodeByteArray (5-15 ms
-                // per tick at 2 s cadence is enough to cause visible jank on
-                // the BYD head unit).
-                var bitmap: android.graphics.Bitmap? = null
-                try {
-                    // 4 s read budget — daemon does AVMCamera open + ≤800 ms
-                    // frame-wait + teardown for direct kind, ~50 ms volatile
-                    // read + JPEG decode/crop for slice/virtual kinds. Both
-                    // are well inside this window.
-                    val conn = com.overdrive.app.util.DaemonHttpClient.open(
-                        previewPath,
-                        "GET",
-                        2500,
-                        4000
-                    )
-                    val bytes = if (conn.responseCode == 200) {
-                        conn.inputStream.use { it.readBytes() }
-                    } else null
-                    conn.disconnect()
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        bitmap = android.graphics.BitmapFactory
-                            .decodeByteArray(bytes, 0, bytes.size)
-                    }
-                } catch (_: Exception) {
-                    bitmap = null
-                }
-
-                val finalBitmap = bitmap
+                val finalBitmap = fetchPreviewBitmap(previewPath)
                 runOnUiThread {
                     fetchInFlight = false
                     if (dialogClosed || activePreviewCandidateId != candidate.id) {
@@ -3004,6 +3458,30 @@ open class MainActivity : AppCompatActivity() {
             .setNegativeButton(getString(R.string.dialog_close), null)
             .create()
 
+        fun showMappingSaveError(message: String? = null) {
+            Toast.makeText(
+                this, message ?: getString(R.string.toast_failed_to_save_short), Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        fun postMappingAndRestart(
+            payload: String,
+            successMessage: Int = R.string.camera_mapping_saved,
+            beforeRestart: () -> Unit = {},
+            onFailure: (String?) -> Unit
+        ) {
+            postSurveillanceConfig(payload) { success, message ->
+                if (success) {
+                    beforeRestart()
+                    Toast.makeText(this, getString(successMessage), Toast.LENGTH_SHORT).show()
+                    restartCameraDaemonForCameraSettings()
+                    dialog.dismiss()
+                } else {
+                    onFailure(message)
+                }
+            }
+        }
+
         // NOTE: the dismiss listener is registered ONCE at the end of this method (after
         // dialog.show()), so it can also unregister the ACC-dismiss receiver and notify
         // the onboarding coach. It preserves this same teardown (recycle bitmap, stop the
@@ -3051,23 +3529,9 @@ open class MainActivity : AppCompatActivity() {
                 })
             }.toString()
             setActionsEnabled(false)
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    setActionsEnabled(true)
-                }
+            postMappingAndRestart(payload) { message ->
+                showMappingSaveError(message)
+                setActionsEnabled(true)
             }
         }
 
@@ -3080,23 +3544,9 @@ open class MainActivity : AppCompatActivity() {
                 })
             }.toString()
             setActionsEnabled(false)
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_cleared),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    setActionsEnabled(true)
-                }
+            postMappingAndRestart(payload, R.string.camera_mapping_cleared) { message ->
+                showMappingSaveError(message)
+                setActionsEnabled(true)
             }
         }
 
@@ -3106,30 +3556,13 @@ open class MainActivity : AppCompatActivity() {
         // manualCameraId field is read on next pipeline init (typically the
         // next ACC OFF/ON cycle) — operators can also restart the daemon
         // manually from the Daemons screen if they want it to take effect now.
-        val initialManualRadioId = when (state.manualCameraId) {
-            0 -> R.id.rbManualCamera0
-            1 -> R.id.rbManualCamera1
-            2 -> R.id.rbManualCamera2
-            3 -> R.id.rbManualCamera3
-            4 -> R.id.rbManualCamera4
-            5 -> R.id.rbManualCamera5
-            else -> R.id.rbManualCameraAuto
-        }
-        manualCameraGroup.check(initialManualRadioId)
+        manualCameraGroup.check(radioIdForManualCameraId(state.manualCameraId ?: -1))
         currentManualCameraView.text = state.manualCameraId?.let {
-            getString(R.string.camera_mapping_current_format, "Camera $it")
+            getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, it))
         } ?: getString(R.string.camera_current_auto)
 
         saveManualCameraButton.setOnClickListener {
-            val selectedId = when (manualCameraGroup.checkedRadioButtonId) {
-                R.id.rbManualCamera0 -> 0
-                R.id.rbManualCamera1 -> 1
-                R.id.rbManualCamera2 -> 2
-                R.id.rbManualCamera3 -> 3
-                R.id.rbManualCamera4 -> 4
-                R.id.rbManualCamera5 -> 5
-                else -> -1
-            }
+            val selectedId = selectedPanoId()
             val payload = org.json.JSONObject().apply {
                 if (selectedId >= 0) {
                     put("manualCameraId", selectedId)
@@ -3142,7 +3575,7 @@ open class MainActivity : AppCompatActivity() {
                 saveManualCameraButton.isEnabled = legacyMappingEditable
                 if (success) {
                     currentManualCameraView.text = if (selectedId >= 0) {
-                        getString(R.string.camera_mapping_current_format, "Camera $selectedId")
+                        getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, selectedId))
                     } else {
                         getString(R.string.camera_current_auto)
                     }
@@ -3169,15 +3602,18 @@ open class MainActivity : AppCompatActivity() {
             "dilink4" -> R.id.rbCameraModeDilink4
             "dilink5" -> R.id.rbCameraModeDilink5
             "camera2" -> R.id.rbCameraModeCamera2
+            com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE -> R.id.rbCameraModeSurfaceTexture
             else -> R.id.rbCameraModeDefault
         }
         cameraModeGroup.check(initialModeRadioId)
-        currentCameraModeView.text = when (state.cameraMode) {
-            "dilink4" -> getString(R.string.camera_mode_current_dilink4)
-            "dilink5" -> getString(R.string.camera_mode_current_dilink5)
-            "camera2" -> getString(R.string.camera_mode_current_camera2)
-            else -> getString(R.string.camera_mode_current_default)
+        fun cameraModeLabel(mode: String): Int = when (mode) {
+            "dilink4" -> R.string.camera_mode_current_dilink4
+            "dilink5" -> R.string.camera_mode_current_dilink5
+            "camera2" -> R.string.camera_mode_current_camera2
+            com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE -> R.string.camera_mode_current_surfacetexture
+            else -> R.string.camera_mode_current_default
         }
+        currentCameraModeView.text = getString(cameraModeLabel(state.cameraMode))
 
         // DiLink 5 hardware order override. This is deliberately separate
         // from legacy role/slice mapping: the native bridge consumes physical
@@ -3238,23 +3674,9 @@ open class MainActivity : AppCompatActivity() {
                 put("dilink5CameraMapping", selectedMapping)
             }.toString()
             saveDilink5MappingButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    refreshDilink5MappingAction()
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload) { message ->
+                refreshDilink5MappingAction()
+                showMappingSaveError(message)
             }
         }
 
@@ -3306,23 +3728,9 @@ open class MainActivity : AppCompatActivity() {
                 put("camera2SliceOrder", selectedOrder)
             }.toString()
             saveCamera2OrderButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    refreshCamera2OrderAction()
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload) { message ->
+                refreshCamera2OrderAction()
+                showMappingSaveError(message)
             }
         }
 
@@ -3331,6 +3739,7 @@ open class MainActivity : AppCompatActivity() {
                 R.id.rbCameraModeDilink4 -> "dilink4"
                 R.id.rbCameraModeDilink5 -> "dilink5"
                 R.id.rbCameraModeCamera2 -> "camera2"
+                R.id.rbCameraModeSurfaceTexture -> com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE
                 else -> "default"
             }
             // No-op when the user re-applies the already-saved mode — saves a
@@ -3347,32 +3756,11 @@ open class MainActivity : AppCompatActivity() {
                 put("cameraMode", selectedMode)
             }.toString()
             saveCameraModeButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    currentCameraModeView.text = when (selectedMode) {
-                        "dilink4" -> getString(R.string.camera_mode_current_dilink4)
-                        "dilink5" -> getString(R.string.camera_mode_current_dilink5)
-                        "camera2" -> getString(R.string.camera_mode_current_camera2)
-                        else -> getString(R.string.camera_mode_current_default)
-                    }
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    // Mode changes are read at PanoramicCameraGpu construction
-                    // — only a daemon restart picks up the new path. Reuse the
-                    // existing prepare-restart flow used by role-mapping saves.
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    saveCameraModeButton.isEnabled = true
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload, beforeRestart = {
+                currentCameraModeView.text = getString(cameraModeLabel(selectedMode))
+            }) { message ->
+                saveCameraModeButton.isEnabled = true
+                showMappingSaveError(message)
             }
         }
 
@@ -3386,23 +3774,9 @@ open class MainActivity : AppCompatActivity() {
                 put("dilink4RedMask", dilink4RedMaskSwitch.isChecked)
             }.toString()
             saveDilink4TweaksButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    saveDilink4TweaksButton.isEnabled = legacyMappingEditable
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload) { message ->
+                saveDilink4TweaksButton.isEnabled = legacyMappingEditable
+                showMappingSaveError(message)
             }
         }
 
@@ -3414,15 +3788,6 @@ open class MainActivity : AppCompatActivity() {
         // boot re-probes — the previous probe result was keyed against the
         // old (pano,dashcam) pair and could be stale once the user picks a
         // different dashcam id.
-        fun radioIdForOemDashcamId(id: Int): Int = when (id) {
-            0 -> R.id.rbOemDashcam0
-            1 -> R.id.rbOemDashcam1
-            2 -> R.id.rbOemDashcam2
-            3 -> R.id.rbOemDashcam3
-            4 -> R.id.rbOemDashcam4
-            5 -> R.id.rbOemDashcam5
-            else -> R.id.rbOemDashcamAuto
-        }
         val initialOemDashcamRadioId = if (state.oemDashcamManualOverride) {
             radioIdForOemDashcamId(state.oemDashcamCameraId)
         } else {
@@ -3451,10 +3816,6 @@ open class MainActivity : AppCompatActivity() {
                     com.overdrive.app.camera.CameraConfigResolver
                         .saveDecoupledEncoderLane(checked)
                 } catch (e: Exception) {
-                    logsViewModel.error(
-                        "Camera",
-                        "Failed to save decoupledEncoderLane: ${e.message}"
-                    )
                     false
                 }
                 runOnUiThread {
@@ -3484,6 +3845,56 @@ open class MainActivity : AppCompatActivity() {
             }.start()
         }
 
+        // Recording engine: write-through like the lane switch, then restart the
+        // camera service so the camera reader and encoder switch together.
+        val recordingEngineSwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swRecordingEngineCpu)
+        dialogView.findViewById<TextView>(R.id.tvRecordingEngineStatus)?.text =
+            recordingEngineStatusText(state.recordingEngineActive, state.recordingEngineWhy)
+        recordingEngineSwitch?.isChecked = state.recordingEngineCpu
+        fun bindRestartingSwitch(
+            control: android.widget.CompoundButton?,
+            save: (Boolean) -> Boolean
+        ) {
+            val reverting = java.util.concurrent.atomic.AtomicBoolean(false)
+            control?.setOnCheckedChangeListener { switchView, checked ->
+                if (reverting.get()) return@setOnCheckedChangeListener
+                switchView.isEnabled = false
+                Thread {
+                    val ok = try {
+                        save(checked)
+                    } catch (e: Exception) {
+                        false
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (ok) {
+                            restartCameraDaemonForCameraSettings()
+                            dialog.dismiss()
+                        } else {
+                            switchView.isEnabled = true
+                            reverting.set(true)
+                            try {
+                                switchView.isChecked = !checked
+                            } finally {
+                                reverting.set(false)
+                            }
+                            showMappingSaveError()
+                        }
+                    }
+                }.start()
+            }
+        }
+        bindRestartingSwitch(recordingEngineSwitch) { checked ->
+            com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngine(checked)
+        }
+
+        // AI frame copy uses the same write-through and camera restart.
+        val fastAiCopySwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swFastAiFrameCopy)
+        fastAiCopySwitch?.isChecked = state.fastAiFrameCopy
+        bindRestartingSwitch(fastAiCopySwitch) { checked ->
+            com.overdrive.app.camera.CameraConfigResolver.saveFastAiFrameCopy(checked)
+        }
+
         fun refreshOemDashcamSubLabel(
             isManual: Boolean,
             dashcamId: Int,
@@ -3491,7 +3902,7 @@ open class MainActivity : AppCompatActivity() {
         ) {
             currentOemDashcamView.text = when {
                 isManual && dashcamId in 0..5 ->
-                    getString(R.string.camera_mapping_current_format, "Camera $dashcamId")
+                    getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, dashcamId))
                 isManual ->
                     getString(R.string.camera_current_auto)
                 else -> {
@@ -3518,22 +3929,12 @@ open class MainActivity : AppCompatActivity() {
         )
 
         saveOemDashcamButton.setOnClickListener {
-            val selectedId = when (oemDashcamGroup.checkedRadioButtonId) {
-                R.id.rbOemDashcam0 -> 0
-                R.id.rbOemDashcam1 -> 1
-                R.id.rbOemDashcam2 -> 2
-                R.id.rbOemDashcam3 -> 3
-                R.id.rbOemDashcam4 -> 4
-                R.id.rbOemDashcam5 -> 5
-                else -> -1
-            }
+            val selectedId = selectedOemId()
             val manualOverride = selectedId >= 0
             val probeOptIn = concurrentProbeSwitch?.isChecked ?: false
             saveOemDashcamButton.isEnabled = false
-            // Background thread for the UCM write — updateSection rewrites
-            // the whole JSON file and is not safe on the UI looper (per
-            // feedback_no_unified_writes_on_ui_thread.md). Mirrors the
-            // performCameraReconfigure pattern.
+            // Keep the config write off the UI looper: the resolver updates
+            // UnifiedConfigManager, which rewrites the complete JSON file.
             Thread {
                 val ok = try {
                     com.overdrive.app.camera.CameraConfigResolver
@@ -3543,10 +3944,6 @@ open class MainActivity : AppCompatActivity() {
                             probeOptIn
                         )
                 } catch (e: Exception) {
-                    logsViewModel.error(
-                        "Camera",
-                        "Failed to save OEM dashcam id: ${e.message}"
-                    )
                     false
                 }
                 // Invalidate the concurrent-AVM probe so the next daemon
@@ -3554,11 +3951,8 @@ open class MainActivity : AppCompatActivity() {
                 if (ok) {
                     try {
                         com.overdrive.app.camera.ConcurrentAvmProbe.invalidate()
-                    } catch (e: Exception) {
-                        logsViewModel.warn(
-                            "Camera",
-                            "ConcurrentAvmProbe.invalidate failed: ${e.message}"
-                        )
+                    } catch (_: Exception) {
+                        // Best effort; the daemon can re-probe on restart.
                     }
                     // If OEM dashcam is currently running, the new id is in
                     // UCM but the live pipeline captured the OLD id at
@@ -3583,12 +3977,10 @@ open class MainActivity : AppCompatActivity() {
                         daemon.outputStream.use { it.write("{\"restart\":true}".toByteArray()) }
                         daemon.responseCode  // force send
                         daemon.disconnect()
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         // Daemon may not be running, or the endpoint is
                         // unreachable on this build — non-fatal. The user
                         // can toggle off+on as a fallback.
-                        logsViewModel.warn("Camera",
-                            "OEM dashcam restart request failed: ${e.message}")
                     }
                 }
                 runOnUiThread {
@@ -3648,36 +4040,6 @@ open class MainActivity : AppCompatActivity() {
         val pairThumbTargetId = intArrayOf(-1, -1)
         val pairRetryHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-        fun radioIdForManualCameraId(id: Int): Int = when (id) {
-            0 -> R.id.rbManualCamera0
-            1 -> R.id.rbManualCamera1
-            2 -> R.id.rbManualCamera2
-            3 -> R.id.rbManualCamera3
-            4 -> R.id.rbManualCamera4
-            5 -> R.id.rbManualCamera5
-            else -> R.id.rbManualCameraAuto
-        }
-
-        fun selectedPanoId(): Int = when (manualCameraGroup.checkedRadioButtonId) {
-            R.id.rbManualCamera0 -> 0
-            R.id.rbManualCamera1 -> 1
-            R.id.rbManualCamera2 -> 2
-            R.id.rbManualCamera3 -> 3
-            R.id.rbManualCamera4 -> 4
-            R.id.rbManualCamera5 -> 5
-            else -> -1
-        }
-
-        fun selectedOemId(): Int = when (oemDashcamGroup.checkedRadioButtonId) {
-            R.id.rbOemDashcam0 -> 0
-            R.id.rbOemDashcam1 -> 1
-            R.id.rbOemDashcam2 -> 2
-            R.id.rbOemDashcam3 -> 3
-            R.id.rbOemDashcam4 -> 4
-            R.id.rbOemDashcam5 -> 5
-            else -> -1
-        }
-
         // Displayed id = the checked manual id, or what Auto resolves to.
         // Auto-dashcam mirrors the daemon's pano XOR 1 inference so the
         // card previews what a save would actually produce.
@@ -3715,22 +4077,7 @@ open class MainActivity : AppCompatActivity() {
             pairThumbAttempts[slot]++
             pairThumbInFlight[slot] = true
             Thread {
-                var bitmap: android.graphics.Bitmap? = null
-                try {
-                    val conn = com.overdrive.app.util.DaemonHttpClient.open(
-                        path, "GET", 2500, 4000)
-                    val bytes = if (conn.responseCode == 200) {
-                        conn.inputStream.use { it.readBytes() }
-                    } else null
-                    conn.disconnect()
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        bitmap = android.graphics.BitmapFactory
-                            .decodeByteArray(bytes, 0, bytes.size)
-                    }
-                } catch (_: Exception) {
-                    bitmap = null
-                }
-                val finalBitmap = bitmap
+                val finalBitmap = fetchPreviewBitmap(path)
                 runOnUiThread {
                     pairThumbInFlight[slot] = false
                     if (dialogClosed) {
@@ -3918,11 +4265,16 @@ open class MainActivity : AppCompatActivity() {
                         success = true
                     }
                 } else {
-                    message = conn.errorStream?.bufferedReader()?.use { it.readText() }
+                    // Only the daemon's own (localized) reason is shown; null falls back to "Failed to save".
+                    val errorBody = conn.errorStream?.bufferedReader()?.use { it.readText() }
+                    message = try {
+                        org.json.JSONObject(errorBody ?: "").optString("error", "").ifBlank { null }
+                    } catch (_: Exception) { null }
+                    if (message == null) android.util.Log.w("MainActivity", "surveillance config HTTP ${conn.responseCode}: $errorBody")
                 }
             } catch (e: Exception) {
                 success = false
-                message = e.message
+                android.util.Log.w("MainActivity", "surveillance config POST failed: ${e.message}")
             } finally {
                 try { conn?.disconnect() } catch (_: Exception) {}
             }
@@ -3947,6 +4299,26 @@ open class MainActivity : AppCompatActivity() {
      *       opens it (without that, the HAL emits event 1002).</li>
      * </ol>
      */
+    /** "In use: CPU" / "In use: GPU (reason)" for the Camera probe's engine card. */
+    private fun recordingEngineStatusText(active: String, why: String): String {
+        val reason = when (why) {
+            "camera_mode" -> R.string.camera_recording_engine_why_camera_mode
+            "native_missing" -> R.string.camera_recording_engine_why_native_missing
+            "codec_rejected" -> R.string.camera_recording_engine_why_codec_rejected
+            "frames_unreadable" -> R.string.camera_recording_engine_why_frames_unreadable
+            "restart_pending" -> R.string.camera_recording_engine_why_restart_pending
+            "acc_off" -> R.string.camera_recording_engine_why_acc_off
+            else -> 0
+        }
+        return when {
+            active == "cpu" -> getString(R.string.camera_recording_engine_in_use_cpu)
+            active == "gpu" && reason != 0 ->
+                getString(R.string.camera_recording_engine_in_use_gpu_reason, getString(reason))
+            active == "gpu" -> getString(R.string.camera_recording_engine_in_use_gpu)
+            else -> getString(R.string.camera_recording_engine_in_use_unknown)
+        }
+    }
+
     private fun restartCameraDaemonForCameraSettings() {
         // Guard every continuation against an Activity that's destroyed mid-
         // restart. The chain is: Thread → runOnUiThread → AdbDaemonLauncher
@@ -3961,8 +4333,6 @@ open class MainActivity : AppCompatActivity() {
             getString(R.string.toast_camera_settings_saved_restarting),
             Toast.LENGTH_LONG
         ).show()
-        logsViewModel.info("Camera",
-            "Camera settings changed — restarting daemon to apply them immediately")
 
         Thread {
             // Phase 1: graceful flush. The daemon only returns 2xx after any
@@ -3998,8 +4368,6 @@ open class MainActivity : AppCompatActivity() {
                     }
                     conn.disconnect()
                     if (code in 200..299) {
-                        logsViewModel.debug("Camera",
-                            "prepare-restart returned HTTP $code")
                         true
                     } else {
                         // The daemon's own verdict decides whether waiting can
@@ -4012,16 +4380,11 @@ open class MainActivity : AppCompatActivity() {
                         } catch (_: Exception) {
                             true
                         }
-                        logsViewModel.warn("Camera",
-                            "prepare-restart rejected kill with HTTP $code" +
-                                if (detail.isNotBlank()) ": $detail" else "")
                         false
                     }
                 } catch (e: Exception) {
                     // A transport failure can mean the daemon prepared but the
                     // response was lost, so it is not retried blindly.
-                    logsViewModel.warn("Camera",
-                        "prepare-restart failed; daemon kill aborted: ${e.message}")
                     false
                 }
                 if (prepared || !retryable || attempt == 6) break
@@ -4061,21 +4424,19 @@ open class MainActivity : AppCompatActivity() {
                 }
                 // Reuse shared adbLauncher (avoids per-call leak).
                 daemonStartupManager.adbLauncher.killDaemon(object : com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback {
-                    override fun onLog(message: String) {
-                        logsViewModel.debug("Camera", message)
-                    }
+                    override fun onLog(message: String) = Unit
 
                     override fun onLaunched() {
                         runOnUiThread {
                             if (!activityAlive()) return@runOnUiThread
-                            logsViewModel.info("Camera",
-                                "Camera daemon stopped — relaunching with updated camera settings")
                             // 5 s delay: BYD camera HAL needs ~3-5 s to release
                             // the camera after process death; relaunching too
                             // early triggers event 1002 on the new daemon's open.
                             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                                 if (!activityAlive()) return@postDelayed
-                                daemonStartupManager.initializeOnAppLaunch()
+                                // Reinitialization is intentionally idempotent after first
+                                // ADB auth. Restart this camera explicitly after HAL release.
+                                daemonStartupManager.restartCameraAfterSettingsChange()
                                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                                     if (!activityAlive()) return@postDelayed
                                     daemonStartupManager.checkAllDaemonStatuses()
@@ -4105,8 +4466,6 @@ open class MainActivity : AppCompatActivity() {
                         }.start()
                         runOnUiThread {
                             if (!activityAlive()) return@runOnUiThread
-                            logsViewModel.error("Camera",
-                                "Failed to restart daemon after camera settings save: $error")
                             Toast.makeText(
                                 this@MainActivity,
                                 getString(R.string.toast_camera_settings_restart_failed),
@@ -4149,37 +4508,6 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Clear saved camera config and restart the camera daemon.
-     */
-    private fun performCameraReconfigure() {
-        Toast.makeText(this, getString(R.string.toast_clearing_camera_config), Toast.LENGTH_SHORT).show()
-        logsViewModel.info("Camera", "Clearing saved camera probe config for re-probe")
-        
-        Thread {
-            try {
-                // Clear the camera section from unified config
-                val emptyCameraConfig = org.json.JSONObject()
-                emptyCameraConfig.put("probedCameraId", -1)
-                emptyCameraConfig.put("probedSurfaceMode", -1)
-                com.overdrive.app.config.UnifiedConfigManager.updateSection("camera", emptyCameraConfig)
-                
-                runOnUiThread {
-                    logsViewModel.info("Camera", "Camera config cleared — restarting daemon")
-                    // Reuse the guarded settings flow: it checkpoints the open
-                    // trip and aborts on any prepare-restart failure before the
-                    // launcher is allowed to SIGKILL the daemon.
-                    restartCameraDaemonForCameraSettings()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    logsViewModel.error("Camera", "Reconfigure failed: ${e.message}")
-                    Toast.makeText(this, getString(R.string.toast_failed_with_message_x, e.message ?: ""), Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
-    
     // ==================== Battery Health (SOH) Dialog ====================
 
     /**
@@ -4196,6 +4524,7 @@ open class MainActivity : AppCompatActivity() {
             var samples = "--"
             var lastUpdated = "--"
             var hasEstimate = false
+            var sohValue = 0.0
 
             // Vehicle section state. Populated from /api/performance/soh status JSON.
             // Non-SOH estimator metadata can still fall back to the properties file.
@@ -4219,7 +4548,7 @@ open class MainActivity : AppCompatActivity() {
 
                     // Shape B: live formula + calibration anchor (separate, not blended).
                     val cal = props.getProperty("calibration_soh")?.toDoubleOrNull()
-                    samples = if (cal != null && cal > 0) String.format("calib %.1f%%", cal) else "—"
+                    samples = if (cal != null && cal > 0) getString(R.string.soh_dialog_samples_calibration, cal) else "—"
 
                     val nominal = props.getProperty("nominal_capacity_kwh")?.toDoubleOrNull()
                     if (nominal != null && nominal > 0) {
@@ -4251,10 +4580,18 @@ open class MainActivity : AppCompatActivity() {
                     val canonicalSource = json.optString("displaySource", "unavailable")
                     if (canonicalSoh > 0.0 && canonicalSoh <= 100.0 &&
                         canonicalSource != "unavailable") {
+                        sohValue = canonicalSoh
                         sohPercent = String.format("%.1f%%", canonicalSoh)
                         hasEstimate = true
-                        source = canonicalSource
-                        method = if (canonicalSource == "oem") "vehicle-reported" else "estimated"
+                        source = when (canonicalSource) {
+                            "oem" -> getString(R.string.soh_dialog_display_source_oem)
+                            "frame_anchor" -> getString(R.string.soh_dialog_display_source_frame_anchor)
+                            "calibration" -> getString(R.string.soh_dialog_display_source_calibration)
+                            "live" -> getString(R.string.soh_dialog_display_source_live)
+                            else -> canonicalSource
+                        }
+                        method = getString(if (canonicalSource == "oem") R.string.soh_dialog_method_vehicle
+                            else R.string.soh_dialog_method_estimated)
                         lastUpdated = java.text.SimpleDateFormat(
                             "yyyy-MM-dd HH:mm", java.util.Locale.getDefault()
                         ).format(java.util.Date())
@@ -4286,6 +4623,7 @@ open class MainActivity : AppCompatActivity() {
             } catch (_: Throwable) { /* keep non-SOH metadata fallbacks only */ }
 
             val finalSoh = sohPercent
+            val finalSohValue = sohValue
             val finalSource = source
             val finalMethod = method
             val finalNominal = nominalKwh
@@ -4400,7 +4738,7 @@ open class MainActivity : AppCompatActivity() {
                 // SOH percent color based on health
                 val sohView = dialogView.findViewById<TextView>(R.id.tvSohPercent)
                 if (finalHasEstimate) {
-                    val sohVal = finalSoh.replace("%", "").toDoubleOrNull() ?: 0.0
+                    val sohVal = finalSohValue
                     val colorRes = when {
                         sohVal >= 85 -> R.color.brand_primary   // Good
                         sohVal >= 70 -> R.color.status_starting // Moderate
@@ -4457,8 +4795,9 @@ open class MainActivity : AppCompatActivity() {
                 conn.setRequestProperty("Content-Type", "application/json")
                 // Round to 1 decimal so the persisted value matches the UI's
                 // own precision; the API accepts arbitrary doubles but the
-                // user-visible suggestion is one decimal.
-                val payload = "{\"nominalKwh\":${"%.1f".format(observedKwh)}}"
+                // user-visible suggestion is one decimal. Locale.ROOT keeps a
+                // '.' decimal: a comma locale would send invalid JSON (72,5).
+                val payload = "{\"nominalKwh\":${String.format(java.util.Locale.ROOT, "%.1f", observedKwh)}}"
                 conn.outputStream.use { it.write(payload.toByteArray()) }
                 if (conn.responseCode in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -4470,7 +4809,8 @@ open class MainActivity : AppCompatActivity() {
                 }
                 conn.disconnect()
             } catch (e: Throwable) {
-                errMsg = e.message ?: e.javaClass.simpleName
+                android.util.Log.w("MainActivity", "SOH nominal POST failed: ${e.message}")
+                errMsg = getString(R.string.errors_network)
             }
 
             runOnUiThread {
@@ -4479,8 +4819,6 @@ open class MainActivity : AppCompatActivity() {
                     Toast.makeText(this,
                         getString(R.string.toast_soh_observed_value_saved, observedKwh),
                         Toast.LENGTH_LONG).show()
-                    logsViewModel.info("SOH",
-                        "Pack capacity updated to ${"%.1f".format(observedKwh)} kWh from observed peak")
                 } else {
                     Toast.makeText(this,
                         getString(R.string.toast_soh_observed_value_failed, errMsg ?: ""),
@@ -4529,43 +4867,47 @@ open class MainActivity : AppCompatActivity() {
     }
     
     /**
-     * Perform the actual SOH reset by deleting the properties file.
-     * The daemon's SohEstimator will detect the missing file and re-seed.
+     * Ask the daemon to reset the SOH estimate. The daemon owns the estimate file and its
+     * durability, so only its reply decides the toast: it answers HTTP 200 for its own failures
+     * too, and a slow reset is not a failure until the read timeout.
      */
     private fun performSohReset() {
         actionIoExecutor.execute {
-            try {
-                // Use daemon API (daemon owns the file, has write permissions)
+            var connected = false
+            var daemonUnreachable = false
+            val failure: String? = try {
                 val conn = com.overdrive.app.util.DaemonHttpClient.open(
-                    "/api/performance/soh/reset", "POST", 3000, 3000)
-                conn.doOutput = true
-                conn.outputStream.use { it.write("{}".toByteArray()) }
-                val responseCode = conn.responseCode
-                conn.disconnect()
-                
-                if (responseCode == 200) {
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        Toast.makeText(this, getString(R.string.toast_soh_reset_success), Toast.LENGTH_LONG).show()
-                        logsViewModel.info("SOH", "SOH estimation reset by user")
-                    }
-                } else {
-                    // Fallback: try direct file delete (works if app has permissions)
-                    val sohFile = java.io.File(com.overdrive.app.util.ScratchRoot.path("abrp_soh_estimate.properties"))
-                    val deleted = if (sohFile.exists()) sohFile.delete() else true
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (deleted) {
-                            Toast.makeText(this, getString(R.string.toast_soh_reset_success), Toast.LENGTH_LONG).show()
-                        } else {
-                            Toast.makeText(this, getString(R.string.toast_soh_reset_failed_no_daemon), Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    "/api/performance/soh/reset", "POST", 5000, 15000)
+                try {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.connect()
+                    connected = true
+                    conn.outputStream.use { it.write("{}".toByteArray()) }
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.use { it.readText() }
+                    DaemonActionReply.failureReason(code, body)
+                } finally {
+                    conn.disconnect()
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    Toast.makeText(this, getString(R.string.toast_soh_reset_failed_with_message, e.message ?: ""), Toast.LENGTH_SHORT).show()
+                android.util.Log.w("MainActivity", "SOH reset failed: ${e.message}")
+                // Unreachable only if the connection never opened: a slow reset can still be running.
+                daemonUnreachable = !connected && e is java.io.IOException
+                e.message ?: e.javaClass.simpleName
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when {
+                    failure == null -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_success), Toast.LENGTH_LONG).show()
+                    daemonUnreachable -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_failed_daemon_unreachable),
+                        Toast.LENGTH_LONG).show()
+                    else -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_failed_with_message, failure),
+                        Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -4675,40 +5017,50 @@ open class MainActivity : AppCompatActivity() {
                 val data = try { org.json.JSONObject(body) } catch (e: Exception) { null }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (data != null && data.optBoolean("success", false)) {
+                    if (data != null && code in 200..299 && data.optBoolean("success", false)) {
                         val results = data.optJSONObject("results")
                         val lines = StringBuilder()
+                        var anyFailed = false
                         for (cat in categories) {
                             val r = results?.optJSONObject(cat)
                             val label = labels[cat] ?: cat
                             if (r != null && r.optBoolean("success", false)) {
                                 val detail = when {
-                                    r.has("rowsDeleted") -> " (${r.optLong("rowsDeleted")} rows)"
-                                    r.has("filesDeleted") -> " (${r.optLong("filesDeleted")} files)"
+                                    r.has("rowsDeleted") -> r.optLong("rowsDeleted").let {
+                                        " " + resources.getQuantityString(R.plurals.reset_result_rows, it.toInt(), it)
+                                    }
+                                    r.has("filesDeleted") -> r.optLong("filesDeleted").let {
+                                        " " + resources.getQuantityString(R.plurals.reset_result_files, it.toInt(), it)
+                                    }
                                     else -> ""
                                 }
                                 lines.append("• ").append(label).append(detail).append("\n")
                             } else {
-                                val err = r?.optString("error", "failed") ?: "failed"
+                                anyFailed = true
+                                val err = r?.let { DaemonActionReply.errorText(it) }
+                                    ?: getString(R.string.reset_category_failed)
                                 lines.append("• ").append(label).append(" — ").append(err).append("\n")
                             }
                         }
+                        // A failed category must not read as a completed reset.
                         com.google.android.material.dialog.MaterialAlertDialogBuilder(this, R.style.Theme_Overdrive_M3_Dialog)
-                            .setIcon(R.drawable.ic_check_circle)
-                            .setTitle(getString(R.string.dialog_reset_complete_title))
+                            .setIcon(if (anyFailed) R.drawable.ic_warning else R.drawable.ic_check_circle)
+                            .setTitle(getString(if (anyFailed) R.string.dialog_reset_partial_title
+                                else R.string.dialog_reset_complete_title))
                             .setMessage(lines.toString().trim())
                             .setPositiveButton(getString(R.string.dialog_ok), null)
                             .show()
-                        logsViewModel.info("Reset", "Categories: ${categories.joinToString(",")}")
                     } else {
-                        val err = data?.optString("error") ?: "HTTP $code"
+                        val err = DaemonActionReply.failureReason(code, body) ?: "HTTP $code"
                         Toast.makeText(this, getString(R.string.toast_reset_failed_with_error, err), Toast.LENGTH_LONG).show()
                     }
                 }
             } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Data reset failed: ${e.message}")
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    Toast.makeText(this, getString(R.string.toast_reset_failed_with_error, e.message ?: ""), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.toast_reset_failed_with_error,
+                        getString(R.string.error_unknown)), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -4718,15 +5070,16 @@ open class MainActivity : AppCompatActivity() {
 
     /** Track current traffic monitor state to show correct button */
     private var trafficMonitorEnabled: Boolean? = null
-    
+    private var trafficMonitorCheckingDialog: androidx.appcompat.app.AlertDialog? = null
+
     /**
      * Check if BYD Traffic Monitor app is currently enabled or disabled.
      * Updates the drawer menu item title accordingly.
-     * 
+     *
      * Uses ADB shell — if ADB isn't connected yet, shows a "checking" state
      * and retries automatically when the drawer is opened.
      */
-    private fun checkTrafficMonitorStatus() {
+    private fun checkTrafficMonitorStatus(onChecked: ((Boolean?) -> Unit)? = null) {
         // Show loading state while we check
         updateTrafficMonitorMenuItemText(getString(R.string.traffic_monitor_loading))
         
@@ -4737,26 +5090,27 @@ open class MainActivity : AppCompatActivity() {
             TrafficMonitorPolicy.stateProbeCommand(),
             object : AdbDaemonLauncher.LaunchCallback {
                 override fun onLog(message: String) {
-                    val isDisabled = TrafficMonitorPolicy.probeSaysDisabled(message)
+                    val enabled = when (TrafficMonitorPolicy.probeState(message)) {
+                        TrafficMonitorPolicy.STATE_ENABLED -> true
+                        TrafficMonitorPolicy.STATE_DISABLED -> false
+                        else -> null
+                    }
                     runOnUiThread {
-                        trafficMonitorEnabled = !isDisabled
-                        updateTrafficMonitorMenuItem(!isDisabled)
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        trafficMonitorEnabled = enabled
+                        if (enabled != null) updateTrafficMonitorMenuItem(enabled)
+                        else updateTrafficMonitorMenuItemText(getString(R.string.traffic_monitor_tap_to_check))
+                        onChecked?.invoke(enabled)
                     }
                 }
-                override fun onLaunched() {
-                    // Command completed — if onLog wasn't called, default to enabled
-                    if (trafficMonitorEnabled == null) {
-                        runOnUiThread {
-                            trafficMonitorEnabled = true
-                            updateTrafficMonitorMenuItem(true)
-                        }
-                    }
-                }
+                // executeShellCommand always delivers onLog first; the probe output is the only state source.
+                override fun onLaunched() {}
                 override fun onError(error: String) {
                     runOnUiThread {
-                        // Actual ADB connection failure
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         trafficMonitorEnabled = null
                         updateTrafficMonitorMenuItemText(getString(R.string.traffic_monitor_tap_to_check))
+                        onChecked?.invoke(null)
                     }
                 }
             }
@@ -4777,13 +5131,8 @@ open class MainActivity : AppCompatActivity() {
      * Shows an informational dialog explaining what the traffic monitor is,
      * why disabling it is recommended, and lets the user take action.
      */
-    private fun onTrafficMonitorClicked() {
-        val currentlyEnabled = trafficMonitorEnabled
-        
+    private fun onTrafficMonitorClicked(currentlyEnabled: Boolean?) {
         if (currentlyEnabled == null) {
-            // ADB not connected — retry the check and show explanation
-            checkTrafficMonitorStatus()
-            
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this, R.style.Theme_Overdrive_M3_Dialog)
                 .setIcon(R.drawable.ic_warning)
                 .setTitle(getString(R.string.dialog_traffic_cannot_check_title))
@@ -4870,10 +5219,12 @@ open class MainActivity : AppCompatActivity() {
                             else -> null
                         }
                         trafficMonitorEnabled?.let { updateTrafficMonitorMenuItem(it) }
-                        logsViewModel.error("TrafficMonitor",
-                            "pm reported no change (wanted $expected, probe says $verified)")
                         Toast.makeText(this@MainActivity,
-                            getString(R.string.toast_failed_with_message_x, verified),
+                            getString(when (verified) {
+                                TrafficMonitorPolicy.STATE_ENABLED -> R.string.toast_traffic_monitor_still_enabled
+                                TrafficMonitorPolicy.STATE_DISABLED -> R.string.toast_traffic_monitor_still_disabled
+                                else -> R.string.toast_traffic_monitor_state_unknown
+                            }),
                             Toast.LENGTH_LONG).show()
                     }
                     return
@@ -4888,12 +5239,8 @@ open class MainActivity : AppCompatActivity() {
                         trafficMonitorEnabled = enable
                         updateTrafficMonitorMenuItem(enable)
 
-                        val state = if (enable) "enabled" else "disabled"
-                        logsViewModel.info("TrafficMonitor", "BYD Traffic Monitor $state")
                         if (!persisted) {
                             // Live now, but nothing will re-apply it after an OTA.
-                            logsViewModel.warn("TrafficMonitor",
-                                "Could not persist the traffic-monitor preference — it will not survive a firmware update")
                             Toast.makeText(this@MainActivity,
                                 getString(R.string.toast_traffic_monitor_persist_failed),
                                 Toast.LENGTH_LONG).show()
@@ -4914,44 +5261,136 @@ open class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     Toast.makeText(this@MainActivity, getString(R.string.toast_failed_with_message_x, error), Toast.LENGTH_LONG).show()
-                    logsViewModel.error("TrafficMonitor", "Failed to ${if (enable) "enable" else "disable"}: $error")
                 }
             }
         })
     }
     
+    // ==================== Recreate crossfade ====================
+
+    /** Copies the outgoing window so the recreated instance can fade it out over the new theme. */
+    private fun captureThemeSnapshot() {
+        pendingThemeSnapshot?.bitmap?.recycle()
+        pendingThemeSnapshot = null
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        if (com.overdrive.app.config.UnifiedConfigManager.isScreenshotPrivacyModeEnabled()) return
+        // A new window size would misalign the snapshot.
+        val geometry = ActivityInfo.CONFIG_ORIENTATION or ActivityInfo.CONFIG_SCREEN_SIZE or
+            ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or ActivityInfo.CONFIG_SCREEN_LAYOUT
+        if (changingConfigurations and geometry != 0) return
+        val decor = window?.peekDecorView() ?: return
+        if (!decor.isAttachedToWindow || decor.width <= 0 || decor.height <= 0) return
+        val bitmap = try {
+            Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        } catch (_: Throwable) {
+            return
+        }
+        val done = java.util.concurrent.CountDownLatch(1)
+        val copied = java.util.concurrent.atomic.AtomicBoolean(false)
+        // The result is posted to this thread; the main thread blocks on the latch meanwhile.
+        val thread = HandlerThread("ThemeSnapshot").apply { start() }
+        try {
+            PixelCopy.request(window, bitmap, { result ->
+                copied.set(result == PixelCopy.SUCCESS)
+                done.countDown()
+            }, android.os.Handler(thread.looper))
+            done.await(THEME_SNAPSHOT_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
+        } finally {
+            thread.quitSafely()
+        }
+        if (copied.get()) {
+            pendingThemeSnapshot = ThemeSnapshot(bitmap, SystemClock.uptimeMillis(), taskId)
+        } else if (done.count == 0L) {
+            // A copy that timed out may still write into the bitmap; leave that one to the GC.
+            bitmap.recycle()
+        }
+    }
+
+    /** Lays the previous instance's snapshot over the window and fades it out. */
+    private fun showThemeSnapshot() {
+        val snapshot = pendingThemeSnapshot ?: return
+        pendingThemeSnapshot = null
+        val decor = window.decorView as? ViewGroup
+        val fresh = snapshot.taskId == taskId &&
+            SystemClock.uptimeMillis() - snapshot.takenAtMs <= THEME_SNAPSHOT_MAX_AGE_MS
+        if (!fresh || decor == null || !ValueAnimator.areAnimatorsEnabled()) {
+            snapshot.bitmap.recycle()
+            return
+        }
+        val cover = ImageView(this).apply {
+            setImageBitmap(snapshot.bitmap)
+            scaleType = ImageView.ScaleType.FIT_XY
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        themeSnapshotView = cover
+        decor.addView(
+            cover,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        cover.doOnPreDraw {
+            if (cover.width != snapshot.bitmap.width || cover.height != snapshot.bitmap.height) {
+                removeThemeSnapshot()
+            } else {
+                cover.animate()
+                    .alpha(0f)
+                    .setDuration(resources.getInteger(R.integer.od_motion_theme_fade).toLong())
+                    .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                    .withEndAction { removeThemeSnapshot() }
+                    .start()
+            }
+        }
+    }
+
+    private fun removeThemeSnapshot() {
+        val cover = themeSnapshotView ?: return
+        themeSnapshotView = null
+        cover.animate().cancel()
+        (cover.parent as? ViewGroup)?.removeView(cover)
+        val bitmap = (cover.drawable as? BitmapDrawable)?.bitmap
+        cover.setImageDrawable(null)
+        bitmap?.recycle()
+    }
+
+    private class ThemeSnapshot(val bitmap: Bitmap, val takenAtMs: Long, val taskId: Int)
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         // Orientation and screen-size changes recreate this Activity so Android
         // reinflates the correct layout/layout-land hierarchy. Re-assert the
         // rail only for configuration changes the Activity explicitly handles.
         if (::navigationRailScroll.isInitialized) {
-            setNavigationRailExpanded(navigationRailExpanded, animate = false)
+            settleRailNow()
         }
         // Keep the onboarding overlay aligned for handled configuration changes.
         onboardingHost?.onConfigChanged()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(KEY_RAIL_EXPANDED, navigationRailExpanded)
+        outState.putBoolean(KEY_RAIL_EXPANDED, railUserExpanded)
+        outState.putBoolean(KEY_RAIL_AUTO_OVERRIDE, railAutoCollapseOverridden)
         super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
+        trafficMonitorCheckingDialog?.dismiss()
+        trafficMonitorCheckingDialog = null
         vehicleSetupAssistant?.detach()
         vehicleSetupAssistant = null
         screenshotPrivacyController?.stop()
         screenshotPrivacyController = null
-        navigationRailAnimator?.cancel()
-        navigationRailAnimator = null
+        railSpring?.cancel()
+        railSpring = null
         if (::navigationRailScroll.isInitialized) {
-            navigationRailScroll.onRailSwipe = null
-            // The label cross-fade posts a delayed animation; the chevron runs one
-            // too. Cancel both so nothing stays queued against a destroyed view.
-            cancelRailViewAnimations()
+            navigationRailScroll.railDragListener = null
         }
-        // Remove log listener
-        if (!remoteDevSession) LogManager.setLogListener(null)
+        // Without the exit transition the popup window is removed before the activity's.
+        remotePopover?.let { popup ->
+            popup.exitTransition = null
+            popup.dismiss()
+        }
+        remotePopover = null
+        removeThemeSnapshot()
         actionIoExecutor.shutdownNow()
         // Tear down the onboarding overlay + its ACC receiver (mirrors the auth-callback
         // teardown below — any guard cleared only in a callback needs a destroy path).
@@ -4987,21 +5426,11 @@ open class MainActivity : AppCompatActivity() {
             daemonStartupCoordinator.pendingWatchdog = null
             daemonStartupCoordinator.watchdogHandler = null
         }
-        // Stop the Activity-scoped DaemonStartupManager's health-check loop and quit
-        // its dedicated "DaemonHealthCheck" HandlerThread. Without this it leaks one
-        // live OS thread per Activity recreate (theme switch, language change, any
-        // config change outside the manifest's configChanges set), each pinning the
-        // destroyed Activity via the Context it was constructed with.
-        //
-        // Deliberately NOT the full cleanup(): that also calls
-        // adbLauncher.releasePerInstanceResources() and shuts down the zrok
-        // launcher/executor, and this Activity's adbLauncher is shared with other
-        // components (AdbConsoleFragment, AppUpdater, the update-APK rm at ~line 231).
-        // Releasing those here would be a behaviour change beyond fixing the thread
-        // leak I introduced, so this stops only what I added.
+        // Stops the manager's timers and health-check thread; a real exit hands supervision to a
+        // boot-scoped manager. Not cleanup(): this adbLauncher is shared with other components.
         if (::daemonStartupManager.isInitialized) {
-            try { daemonStartupManager.stopHealthCheckThread() } catch (t: Throwable) {
-                android.util.Log.w("MainActivity", "stopHealthCheckThread failed: ${t.message}")
+            try { daemonStartupManager.onHostDestroyed(isChangingConfigurations) } catch (t: Throwable) {
+                android.util.Log.w("MainActivity", "daemon supervision handoff failed: ${t.message}")
             }
         }
         // Note: We intentionally do NOT call cleanupAll() here
@@ -5021,15 +5450,29 @@ open class MainActivity : AppCompatActivity() {
     /** Daemon storage (scratch root) opt-in. Needs no daemon: see ScratchRootDialog. */
     fun invokeDaemonStorageAction() = com.overdrive.app.ui.dialog.ScratchRootDialog.show(this)
     fun invokeTrafficMonitorAction() {
-        // Match drawer-open behavior: refresh status before showing dialog.
+        if (trafficMonitorCheckingDialog?.isShowing == true) return
         try {
             packageManager.getPackageInfo(TrafficMonitorPolicy.PACKAGE, 0)
         } catch (e: PackageManager.NameNotFoundException) {
             android.util.Log.w("TrafficMonitor", "${TrafficMonitorPolicy.PACKAGE} not installed on this firmware — ignoring toggle.")
             return
         }
-        checkTrafficMonitorStatus()
-        onTrafficMonitorClicked()
+        // The dialog offers an action, so it waits for a fresh probe; a cancelled check never reopens it.
+        val checking = com.google.android.material.dialog.MaterialAlertDialogBuilder(this, R.style.Theme_Overdrive_M3_Dialog)
+            .setIcon(R.drawable.ic_traffic_monitor)
+            .setMessage(getString(R.string.traffic_monitor_loading))
+            .setNegativeButton(getString(R.string.action_cancel), null)
+            .create()
+        trafficMonitorCheckingDialog = checking
+        checking.setOnDismissListener {
+            if (trafficMonitorCheckingDialog === checking) trafficMonitorCheckingDialog = null
+        }
+        checking.show()
+        checkTrafficMonitorStatus { enabled ->
+            if (trafficMonitorCheckingDialog !== checking || !checking.isShowing) return@checkTrafficMonitorStatus
+            checking.dismiss()
+            onTrafficMonitorClicked(enabled)
+        }
     }
 
     // ===================== Onboarding bridge =====================
@@ -5091,11 +5534,6 @@ open class MainActivity : AppCompatActivity() {
         return dash?.view
     }
 
-    /** Expert-tour entry: land the user on Diagnostics (advanced camera knobs live there). */
-    fun openExpertTourEntry() {
-        try { navController.navigate(R.id.diagnosticsFragment) } catch (_: Throwable) {}
-    }
-
     /** Setup-guide camera tip: land the user on Diagnostics, where the camera probe lives. */
     fun invokeDiagnosticsScreen() = navigateToRailDestination(R.id.diagnosticsFragment)
 
@@ -5120,13 +5558,6 @@ open class MainActivity : AppCompatActivity() {
     /** True if the given nav destination is currently shown (tour waits on this). */
     fun isCurrentDestination(destId: Int): Boolean =
         try { navController.currentDestination?.id == destId } catch (_: Throwable) { false }
-
-    /**
-     * Root view of the currently-shown native fragment (any type), for the Expert tour
-     * to resolve anchors. Null if the destination isn't laid out yet or is a WebView page
-     * with no inner anchors — callers degrade to a centered card.
-     */
-    fun currentFragmentRoot(): android.view.View? = currentNavFragment()?.view
 
     /** The currently-shown nav destination fragment INSTANCE (not its view). */
     private fun currentNavFragment(): androidx.fragment.app.Fragment? {
@@ -5186,6 +5617,8 @@ open class MainActivity : AppCompatActivity() {
     // deferred rather than silently dropped. Cleared once consumed or when a later navigation
     // supersedes it.
     private var pendingRailDestination: Int? = null
+    private var pendingRailArgs: android.os.Bundle? = null
+    private var pendingRailReselect = false
 
     /**
      * Orientation-agnostic Settings anchor for the Expert tour (portrait card vs landscape
@@ -5205,9 +5638,12 @@ open class MainActivity : AppCompatActivity() {
     private fun ensureOnboardingHost(): com.overdrive.app.onboarding.OnboardingHost =
         onboardingHost ?: com.overdrive.app.onboarding.OnboardingHost(
             this, daemonStartupManager.adbLauncher,
-        ).also { onboardingHost = it }
+        ).also {
+            onboardingHost = it
+            it.onFinished = { launcherOptIn?.recheck() } // lv2-optin: the invitation waits for the guide
+        }
 
-    /** Toolbar "?" — opens the Expert chapter menu (the on-demand help tour). */
+    /** Rail "Guided tour" row: opens the Expert chapter menu (the on-demand help tour). */
     fun startOnboardingReplay() = ensureOnboardingHost().startExpertTour()
 
     /** Hidden Diagnostics long-press — wipe onboarding state and re-run the full novice track. */
@@ -5228,9 +5664,11 @@ open class MainActivity : AppCompatActivity() {
         const val EXTRA_NAVIGATE_TO = "navigate_to"
         const val EXTRA_REMOTE_DEV_SESSION = "remote_dev_session"
         private const val EXTRA_MINIMIZE_ON_START = "minimize_on_start"
+        /** Boolean argument for dashboardFragment: open with the Remote access card expanded. */
+        const val ARG_EXPAND_REMOTE = "od_expand_remote"
+        private const val THEME_SNAPSHOT_MAX_AGE_MS = 2_000L
+        private const val THEME_SNAPSHOT_WAIT_MS = 150L
+        // Handed from the instance being recreated to its replacement, main thread only.
+        private var pendingThemeSnapshot: ThemeSnapshot? = null
     }
 }
-
-/** SECURITY (V60-05): never log the raw device ID — it is the credential-cipher key seed. */
-fun redactDeviceIdForLog(did: String?): String =
-    if (did.isNullOrEmpty() || did.length <= 8) "****" else did.take(4) + "…" + did.takeLast(4) + " (redacted)"

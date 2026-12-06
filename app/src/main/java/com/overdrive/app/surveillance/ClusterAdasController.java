@@ -33,9 +33,19 @@ public final class ClusterAdasController {
     private static final String ACTION = "com.byd.cluster.spi";
     private static final String EXTRA = "wholeFrame";
     private static final long RECEIVER_EXEMPTION_MS = 180_000L;
+    /** {@code surveillance.clusterAdasHideEnabled}; absent = off, so the OEM box stays visible. */
+    public static final String CONFIG_KEY = "clusterAdasHideEnabled";
+    private static final long CONFIG_TTL_MS = 1_000L;
+    private static volatile boolean hideEnabled;
+    private static volatile long hideEnabledReadAt = -CONFIG_TTL_MS;
+    // Custom Layouts' request while its session is live. In memory only, so the user's own
+    // setting is never rewritten and a daemon restart drops the request.
+    private static volatile boolean customLayoutsHide;
     private static final AtomicBoolean started = new AtomicBoolean();
     private static volatile ScheduledExecutorService worker;
     private static ClusterAdasLifecycle lifecycle; // Accessed only on worker.
+    // The worker's last view of whether BYD's ADAS overlay is (being) hidden, for any thread.
+    private static volatile boolean overlayHidden;
 
     private ClusterAdasController() { }
 
@@ -66,10 +76,11 @@ public final class ClusterAdasController {
     private static void poll() {
         try {
             if (lifecycle == null) {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
                 lifecycle = new ClusterAdasLifecycle(new Backend());
             }
             lifecycle.tick(SystemClock.elapsedRealtime());
+            overlayHidden = lifecycle.hiding();
         } catch (Throwable failure) {
             // Optional work cannot terminate the scheduler or affect projection.
             log("Optional cluster overlay poll skipped: " + failure.getClass().getSimpleName());
@@ -78,6 +89,34 @@ public final class ClusterAdasController {
 
     private static void log(String message) {
         try { CameraDaemon.log(message); } catch (Throwable ignored) { }
+    }
+
+    /**
+     * True while BYD's ADAS overlay is hidden or being hidden. The hide frames set the ACC work interface
+     * (0x23500008), the instrument view (0x26F00028) and two ADAS configuration signals; the Seal renderer
+     * reads them for its ADAS window and navigation type only, not for its cruise icon, set speed or
+     * speed-limit sign. A layout still shows its own cruise chip meanwhile.
+     */
+    public static boolean oemOverlayHidden() {
+        return overlayHidden;
+    }
+
+    /** Custom Layouts hides the OEM box while active; false falls back to the user's setting. */
+    public static void setCustomLayoutsHide(boolean hide) {
+        customLayoutsHide = hide;
+    }
+
+    /** User opt-in, re-read at most once a second; any thread. Off blocks hide work, never restore. */
+    static boolean hideEnabled() {
+        if (customLayoutsHide) return true;
+        long now = SystemClock.elapsedRealtime();
+        if (now - hideEnabledReadAt < CONFIG_TTL_MS) return hideEnabled;
+        try {
+            org.json.JSONObject s = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+            hideEnabled = s != null && s.optBoolean(CONFIG_KEY, false);
+        } catch (Throwable keepLastValue) { }
+        hideEnabledReadAt = now;
+        return hideEnabled;
     }
 
     private static final class Backend implements ClusterAdasLifecycle.Backend {
@@ -122,7 +161,8 @@ public final class ClusterAdasController {
             return com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
                     && com.overdrive.app.monitor.AccMonitor.isAccOn()
                     && !ClusterProjectionController.isLegacyRestoreInFlight()
-                    && !ClusterProjectionController.isLegacyProjectionAdmissionBlocked();
+                    && !ClusterProjectionController.isLegacyProjectionAdmissionBlocked()
+                    && hideEnabled();
         }
         @Override public long nowMs() { return SystemClock.elapsedRealtime(); }
         @Override public boolean acquireOwnership() { return marker.acquire(bootId); }
@@ -138,15 +178,8 @@ public final class ClusterAdasController {
             }
             if (propertyStarted.compareAndSet(false, true)) {
                 try {
-                    ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(r -> {
-                        Thread t = new Thread(() -> {
-                            android.os.Process.setThreadPriority(
-                                    android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                            r.run();
-                        }, "cluster-overlay-properties");
-                        t.setDaemon(true);
-                        return t;
-                    });
+                    ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(
+                            com.overdrive.app.daemon.DaemonThreads.factory("cluster-overlay-properties", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
                     reader.scheduleWithFixedDelay(properties::tick, 0L,
                             ClusterAdasPropertySampler.POWER_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 } catch (Throwable unavailable) {
@@ -220,8 +253,8 @@ public final class ClusterAdasController {
             if (context != null && !shellOnly) {
                 try {
                     if (broadcastHandler == null) {
-                        HandlerThread thread = new HandlerThread("cluster-overlay-broadcast",
-                                android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                        HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("cluster-overlay-broadcast",
+                                com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
                         thread.start();
                         broadcastHandler = new Handler(thread.getLooper());
                     }

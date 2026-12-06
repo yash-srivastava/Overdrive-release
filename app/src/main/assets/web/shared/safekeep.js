@@ -121,11 +121,22 @@ window.SK = (function () {
 
     function fmtBytes(n) {
         n = Number(n) || 0;
-        if (n < 1024) return n + ' B';
+        if (n < 1024) return BYD.units.size(n, 'B', 0);
         var u = ['KB', 'MB', 'GB', 'TB'];
         var i = -1;
         do { n = n / 1024; i++; } while (n >= 1024 && i < u.length - 1);
-        return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + u[i];
+        return BYD.units.size(n, u[i], n >= 100 ? 0 : n >= 10 ? 1 : 2);
+    }
+
+    // The daemon sends the reset day as yyyy-MM-dd; show it in the app language ("5 janvier").
+    function fmtDay(iso) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+        if (!m) return iso || '';
+        try {
+            return new Date(+m[1], m[2] - 1, +m[3]).toLocaleDateString(BYD.i18n.getLang(), { day: 'numeric', month: 'long' });
+        } catch (e) {
+            return iso;
+        }
     }
 
     function fmtAgo(ts) {
@@ -250,6 +261,7 @@ window.SK = (function () {
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
+            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             backoff: t('safekeep.r_backoff', 'Retrying shortly'),
             rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
@@ -559,7 +571,7 @@ window.SK = (function () {
             mh = '<div class="sk-sub">' + esc(t('safekeep.mobile_month', 'Mobile data this month')) + '</div>'
                 + '<div class="storage-bar"><div class="storage-fill" style="width:' + pctm + '%"></div></div>'
                 + '<div class="storage-info"><span>' + esc(fmtBytes(used)) + '</span><span>'
-                + esc(cap > 0 ? t('safekeep.of_cap_resets', 'of {cap} · resets {date}', { cap: fmtBytes(cap), date: mob.resetsOn || '' }) : t('safekeep.no_mobile', 'mobile data off')) + '</span></div>';
+                + esc(cap > 0 ? t('safekeep.of_cap_resets', 'of {cap} · resets {date}', { cap: fmtBytes(cap), date: fmtDay(mob.resetsOn) }) : t('safekeep.no_mobile', 'mobile data off')) + '</span></div>';
         }
         $('skMobile').innerHTML = mh;
 
@@ -607,7 +619,7 @@ window.SK = (function () {
 
     function syncNow() {
         api('POST', '/api/safekeep/run', {}).then(function (r) {
-            toast(r.success ? t('safekeep.syncing', 'Checking for uploads now') : (r.message || 'Error'), r.success ? 'success' : 'error');
+            toast(r.success ? t('safekeep.syncing', 'Checking for uploads now') : (r.message || t('common.error', 'Error')), r.success ? 'success' : 'error');
             setTimeout(refreshStatus, 800);
         });
     }
@@ -646,7 +658,7 @@ window.SK = (function () {
                 + '<span class="safe-zone-indicator ' + (ok ? 'is-enabled' : 'is-disabled') + '" aria-hidden="true"></span>'
                 + '<div class="safe-zone-info"><div class="safe-zone-name">' + esc(d.name) + '</div>'
                 + '<div class="safe-zone-meta">' + esc(meta.join(' · ')) + '</div>'
-                + (st.lastError && !ok ? '<div class="sk-queue-err">' + esc(destErrorText(st.lastError)) + '</div>' : '') + '</div>'
+                + (st.lastError && !ok ? '<div class="sk-queue-err">' + esc(destErrorText(st, d)) + '</div>' : '') + '</div>'
                 + '<div class="safe-zone-actions">'
                 + (st.state === 'needs_auth' && (CONSUMER[d.type] || (d.params && d.params.mode === 'nextcloud'))
                     ? '<button class="btn btn-primary" data-sk="reconnect" data-a="' + esc(d.id) + '">' + esc(t('safekeep.reconnect', 'Reconnect')) + '</button>' : '')
@@ -658,10 +670,15 @@ window.SK = (function () {
         list.innerHTML = h;
     }
 
-    function destErrorText(e) {
+    function destErrorText(st, d) {
+        var e = st.lastError;
         if (e === 'google_testing_expired') {
             return t('safekeep.google_testing_expired', 'Google signed the car out because your Google Cloud project is still in Testing. In the console go to Audience → Publish app, then tap Reconnect.');
         }
+        // lastError is the provider's English detail: show the state in the page language.
+        // S3/SFTP sign-in errors are already in the app language and say what to check.
+        if (st.state === 'needs_auth' && !(d && (d.type === 's3' || d.type === 'sftp'))) return t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage');
+        if (st.state === 'quota_full') return t('safekeep.r_quota_full', 'Storage is full');
         return e;
     }
 
@@ -779,6 +796,7 @@ window.SK = (function () {
         var timer = null;
         var closed = false;
         var cancelling = false;
+        var cancelFailed = false;
         var polling = false;
         var origClose = m.close;
         function closeNow() {
@@ -797,17 +815,21 @@ window.SK = (function () {
         }
         m.close = function () {
             if (closed || cancelling) return;
-            if (link && link.state === 'pending') {
+            if (link && link.state === 'pending' && !cancelFailed) {
                 cancelling = true;
                 cancelLink(link.linkId).then(function (r) {
                     cancelling = false;
-                    if (r.success) closeNow();
+                    if (r.success) { closeNow(); return; }
                     // A claimed commit cannot be revoked: retain the modal and its status poll.
-                    else poll(); // Paste mode also needs a status loop after a lost finish response.
+                    // Paste mode also needs a status loop after a lost finish response.
+                    // The next Cancel closes anyway (the car may be unreachable); load() then refreshes.
+                    cancelFailed = true;
+                    poll();
                 });
                 return;
             }
             closeNow();
+            if (cancelFailed) load();
         };
         m.setActions([{ label: t('common.cancel', 'Cancel'), onClick: function (mm) { mm.close(); } }]);
         api('POST', '/api/safekeep/link/start', { type: type, params: params }).then(function (r) {
@@ -893,8 +915,15 @@ window.SK = (function () {
         if (e === 'access_denied') return t('safekeep.err_denied', 'Access was declined.');
         if (e === 'link_commit_started') return t('safekeep.err_cancel_late', 'Sign-in is already being saved. Check its status before removing the storage.');
         if (e === 'link_in_progress') return t('safekeep.err_link_busy', 'Sign-in is already in progress.');
+        if (e === 'link_expired') return t('safekeep.err_link_expired', 'This sign-in has expired. Start again.');
+        if (e === 'code_required') return t('safekeep.err_code_required', 'Paste the code from Dropbox first.');
+        if (e === 'timeout') return t('safekeep.test_failed_timeout', 'The storage did not answer in time.');
         if (e === 'server_url_required') return t('safekeep.err_server', 'Enter your server address (https://…).');
+        if (e === 'internal') return t('safekeep.err_generic', 'Something went wrong');
+        if (/^nextcloud_http_\d+$/.test(e)) return t('safekeep.err_nextcloud_http', 'The server returned HTTP error {code}. Check the server address.', { code: e.substring(15) });
         if (e.indexOf('provider_error:') === 0) return e.substring(15);
+        // Other codes: the server's own text when it has one.
+        if (r && r.message && r.message !== e) return r.message;
         return e || t('safekeep.err_generic', 'Something went wrong');
     }
 
@@ -923,7 +952,26 @@ window.SK = (function () {
             return '<div class="sk-wait"><span class="sk-ok">✓</span><span>' + esc(t('safekeep.test_ok', 'Works — test file written and removed.')) + '</span></div>'
                 + '<div class="sk-result">' + esc(parts.join(' · ')) + '</div>';
         }
-        return '<p class="sk-queue-err">' + esc((r && (r.message || r.error)) || t('safekeep.err_generic', 'Something went wrong')) + '</p>';
+        // Headline from the error code in the page language; the server's text follows as detail.
+        // A 400 is one of SafeKeep's own codes, whose text only repeats the headline.
+        var code = String((r && r.error) || '');
+        var detail = r && r.message && r.httpStatus !== 400 ? destErrorText({ lastError: r.message }) : '';
+        return '<p class="sk-queue-err">' + esc(testFailText(code)) + '</p>'
+            + (detail && detail !== code ? '<div class="sk-muted">' + esc(detail) + '</div>' : '');
+    }
+
+    function testFailText(code) {
+        var m = {
+            network: t('safekeep.test_failed_network', 'Could not reach the storage.'),
+            timeout: t('safekeep.test_failed_timeout', 'The storage did not answer in time.'),
+            auth_expired: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            quota_full: t('safekeep.r_quota_full', 'Storage is full'),
+            rate_limited: t('safekeep.test_failed_rate_limited', 'The storage asked to slow down. Try again in a few minutes.'),
+            permanent: t('safekeep.test_failed_refused', 'The storage refused the test file.'),
+            clock_skew: t('safekeep.test_failed_clock', 'The car clock is wrong, so the storage refused the request.'),
+            destination_unavailable: t('safekeep.r_dest_unavailable', 'Storage settings need attention')
+        };
+        return m[code] || t('safekeep.test_failed', 'The test failed.');
     }
 
     function isTlsError(msg) {
@@ -1017,7 +1065,7 @@ window.SK = (function () {
 
     function saveNewDest(m, payload) {
         api('POST', '/api/safekeep/dest/add', payload).then(function (r) {
-            if (!r.success) { toast(r.message || r.error || 'Error', 'error'); return; }
+            if (!r.success) { toast(r.message || r.error || t('common.error', 'Error'), 'error'); return; }
             m.close();
             load().then(function () { testDest(r.id); });
         });
@@ -1138,7 +1186,7 @@ window.SK = (function () {
             + '<div class="sk-sub">' + esc(t('safekeep.retention', 'Keep in storage')) + '</div>'
             + settingRow(t('safekeep.keep_events', 'Events & saved clips'), '', select('skEdEvents', [['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['180', '180 ' + t('safekeep.days', 'days')], ['365', '1 ' + t('safekeep.year', 'year')], ['0', t('safekeep.forever', 'Forever')]], ret.eventsDays == null ? 90 : ret.eventsDays))
             + settingRow(t('safekeep.keep_loop', 'Dashcam recordings'), '', select('skEdArchive', [['7', '7 ' + t('safekeep.days', 'days')], ['14', '14 ' + t('safekeep.days', 'days')], ['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['0', t('safekeep.forever', 'Forever')]], ret.archiveDays == null ? 14 : ret.archiveDays))
-            + settingRow(t('safekeep.max_quota', 'Make room when storage is'), t('safekeep.max_quota_desc', 'Oldest dashcam footage goes first; events only if their retention allows.'), select('skEdQuota', [['70', '70% full'], ['80', '80% full'], ['85', '85% full'], ['90', '90% full'], ['95', '95% full']], ret.maxQuotaPct || 85))
+            + settingRow(t('safekeep.max_quota', 'Make room when storage is'), t('safekeep.max_quota_desc', 'Oldest dashcam footage goes first; events only if their retention allows.'), select('skEdQuota', ['70', '80', '85', '90', '95'].map(function (n) { return [n, t('safekeep.quota_pct', '{n}% full', { n: n })]; }), ret.maxQuotaPct || 85))
             + '<div class="sk-sub">' + esc(t('safekeep.encryption', 'Encryption')) + '</div>'
             + settingRow(t('safekeep.encrypt_uploads', 'Encrypt uploads (age)'), t('safekeep.encrypt_desc', 'Only your secret key can open them; the car keeps just the public key. Encrypted videos can\'t be previewed in the storage app.'), toggle('skEdEncrypt', encOn))
             + '<div id="skEdEncBox" style="' + (encOn ? '' : 'display:none;') + '">'
@@ -1167,7 +1215,7 @@ window.SK = (function () {
                         var sec = collectCredentials(d);
                         if (sec) patch.secrets = sec;
                         api('POST', '/api/safekeep/dest/update', patch).then(function (r) {
-                            if (!r.success) { toast(r.message || r.error || 'Error', 'error'); return; }
+                            if (!r.success) { toast(r.message || r.error || t('common.error', 'Error'), 'error'); return; }
                             mm.close();
                             toast(t('safekeep.saved', 'Saved'), 'success');
                             load();
@@ -1209,11 +1257,15 @@ window.SK = (function () {
     /** Recovery kit: the secret key is shown once and never stored on the car. */
     function generateKey(onRecipient) {
         api('POST', '/api/safekeep/keys/generate', {}).then(function (r) {
-            if (!r.success) { toast(r.message || 'Error', 'error'); return; }
+            if (!r.success) { toast(r.message || t('common.error', 'Error'), 'error'); return; }
+            // In the car app the kit leaves as a QR scan or a copy: a file would stay on the car.
+            var inCar = typeof window.AndroidBridge !== 'undefined'
+                || document.documentElement.getAttribute('data-android-embed') === '1';
             var body = '<p class="setting-desc">' + esc(t('safekeep.kit_intro', 'This is your secret key. It is shown once and is NOT kept on the car. Without it, encrypted backups can never be opened — save it in a password manager or print it.')) + '</p>'
+                + (r.qr ? '<div class="sk-qr"><img src="' + esc(r.qr) + '" alt="QR"><div class="sk-muted">' + esc(t('safekeep.kit_qr_hint', 'Scan with your phone to save the key')) + '</div></div>' : '')
                 + '<div class="sk-kit" id="skKitId">' + esc(r.identity) + '</div>'
                 + '<div class="byd-action-row" style="margin:10px 0;"><button class="btn btn-secondary" id="skKitCopy">' + esc(t('safekeep.copy', 'Copy')) + '</button>'
-                + '<button class="btn btn-secondary" id="skKitSave">' + esc(t('safekeep.download_kit', 'Download recovery kit')) + '</button></div>'
+                + (inCar ? '' : '<button class="btn btn-secondary" id="skKitSave">' + esc(t('safekeep.download_kit', 'Download recovery kit')) + '</button>') + '</div>'
                 + '<div class="sk-muted">' + esc(t('safekeep.kit_public', 'Public key (stored on the car):')) + '</div><div class="sk-kit">' + esc(r.recipient) + '</div>'
                 + '<label class="sk-row-inline" style="margin-top:12px;"><input type="checkbox" id="skKitAck"> <span class="setting-desc">' + esc(t('safekeep.kit_ack', 'I have saved my secret key')) + '</span></label>';
             var m = openModal({
@@ -1229,16 +1281,12 @@ window.SK = (function () {
                 }]
             });
             $('skKitCopy').onclick = function () { copyText(r.identity); };
-            $('skKitSave').onclick = function () {
-                var text = '# OverDrive SafeKeep recovery kit\n# Keep this private. Decrypt with: age -d -i this-file backup.age\n# public key: ' + r.recipient + '\n' + r.identity + '\n';
-                // In the app a blob link does nothing: the bridge writes the file to Download/OverDrive.
-                if (window.AndroidBridge && typeof window.AndroidBridge.saveTextFile === 'function') {
-                    var path = '';
-                    try { path = window.AndroidBridge.saveTextFile('overdrive-safekeep-key.txt', text) || ''; } catch (e) { path = ''; }
-                    if (path) toast(t('safekeep.kit_saved', 'Saved to {path}', { path: path }), 'success');
-                    else { copyText(r.identity); toast(t('safekeep.kit_save_failed', 'Could not save the file'), 'warning'); }
-                    return;
-                }
+            if ($('skKitSave')) $('skKitSave').onclick = function () {
+                // Translated lines stay single '# ' comments so age still reads the key line.
+                var comment = function (s) { return '# ' + String(s).replace(/[\r\n]+/g, ' ') + '\n'; };
+                var text = comment(t('safekeep.kit_file_title', 'OverDrive SafeKeep recovery kit'))
+                    + comment(t('safekeep.kit_file_hint', 'Keep this private. Decrypt with: {command}', { command: 'age -d -i this-file backup.age' }))
+                    + '# public key: ' + r.recipient + '\n' + r.identity + '\n';
                 try {
                     var blob = new Blob([text], { type: 'text/plain' });
                     var a = document.createElement('a');
@@ -1263,7 +1311,7 @@ window.SK = (function () {
             t('safekeep.remove', 'Remove'), true).then(function (yes) {
             if (!yes) return;
             api('POST', '/api/safekeep/dest/remove', { id: id }).then(function (r) {
-                toast(r.success ? t('safekeep.removed', 'Removed') : (r.message || 'Error'), r.success ? 'success' : 'error');
+                toast(r.success ? t('safekeep.removed', 'Removed') : (r.message || t('common.error', 'Error')), r.success ? 'success' : 'error');
                 load();
             });
         });
@@ -1410,7 +1458,10 @@ window.SK = (function () {
                 ? [['eq', t('safekeep.is', 'is')], ['neq', t('safekeep.is_not', 'is not')]]
                 : [['eq', '='], ['neq', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤']];
             var valHtml;
-            if (def.kind === 'enum') valHtml = select('skCV_' + laneId + '_' + i, def.opts, c.value);
+            if (def.kind === 'enum') valHtml = select('skCV_' + laneId + '_' + i, def.opts.map(function (o) {
+                // Gear letters stay as-is; other enum labels are localized for display only.
+                return c.type === 'gear' ? o : [o[0], t('safekeep.cond_' + c.type + '_' + o[0], o[1])];
+            }), c.value);
             else if (def.kind === 'time') valHtml = '<input type="time" class="text-input" id="skCV_' + laneId + '_' + i + '" value="' + minToTime(c.value) + '">';
             else if (def.kind === 'int') valHtml = '<input type="number" class="text-input" id="skCV_' + laneId + '_' + i + '" min="' + def.min + '" max="' + def.max + '" value="' + esc(c.value == null ? def.min : c.value) + '">';
             else valHtml = '<input class="text-input" id="skCV_' + laneId + '_' + i + '" value="' + esc(c.value || '') + '">';
@@ -1489,7 +1540,7 @@ window.SK = (function () {
         });
         api('POST', '/api/safekeep/config', { routes: routes }).then(function (r) {
             if (!r.success) {
-                toast(r.error === 'bad_conditions' ? t('safekeep.err_conditions', 'One of the conditions is incomplete') : (r.message || r.error || 'Error'), 'error');
+                toast(r.error === 'bad_conditions' ? t('safekeep.err_conditions', 'One of the conditions is incomplete') : (r.message || r.error || t('common.error', 'Error')), 'error');
                 return;
             }
             toast(t('safekeep.saved', 'Saved'), 'success');
@@ -1623,7 +1674,7 @@ window.SK = (function () {
         };
         var notify = { needsAuth: checked('skNotifyAuth'), quota: checked('skNotifyQuota'), mobileCap: checked('skNotifyMobile'), evidenceSaved: checked('skNotifySaved') };
         api('POST', '/api/safekeep/config', { limits: limits, notify: notify, vehicleName: val('skVehicleName').trim() || 'My Car', webhooks: state.webhooks }).then(function (r) {
-            toast(r.success ? t('safekeep.saved', 'Saved') : (r.message || r.error || 'Error'), r.success ? 'success' : 'error');
+            toast(r.success ? t('safekeep.saved', 'Saved') : (r.message || r.error || t('common.error', 'Error')), r.success ? 'success' : 'error');
             if (r.success) load();
         });
     }
@@ -1741,7 +1792,7 @@ window.SK = (function () {
                     if (!yes) return;
                     return api('POST', '/api/safekeep/restore/settings', { dest: dest, ref: f.ref, name: f.name, identity: identity, apply: true }).then(function (a) {
                         setv('skRestoreIdentity', '');
-                        out.innerHTML = esc(a.message || (a.success ? t('safekeep.saved', 'Saved') : 'Error')) + (a.restartRequired ? ' ' + esc(t('safekeep.restart_needed', 'Restart OverDrive to finish.')) : '');
+                        out.innerHTML = esc(a.message || (a.success ? t('safekeep.saved', 'Saved') : t('common.error', 'Error'))) + (a.restartRequired ? ' ' + esc(t('safekeep.restart_needed', 'Restart OverDrive to finish.')) : '');
                     });
                 });
             });
@@ -1751,7 +1802,7 @@ window.SK = (function () {
     function backfillTrips() {
         if (!requireOn()) return;
         api('POST', '/api/safekeep/backfill/trips', { days: parseInt(val('skBackfillDays'), 10) || 0 }).then(function (r) {
-            toast(r.success ? t('safekeep.trips_queued', 'Past trips are being queued') : (r.message || 'Error'), r.success ? 'success' : 'error');
+            toast(r.success ? t('safekeep.trips_queued', 'Past trips are being queued') : (r.message || t('common.error', 'Error')), r.success ? 'success' : 'error');
         });
     }
 

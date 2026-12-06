@@ -26,6 +26,124 @@ at least one selected zone. The handler revalidates the selected geometry and
 settings before a command; changing settings can invalidate an existing
 decision. Keep an independent way to access the vehicle during acceptance.
 
+## Climate preconditioning presets
+
+Automatic proximity actions still require confirmed vehicle power-off. A dashboard
+climate preset can otherwise issue a full local power-on, making proximity unlock
+ineligible even while the car is locked. On supported legacy platforms, when
+monitoring and automatic unlock are enabled outside Learning mode, a locked,
+confirmed-off vehicle prefers timed BYD cloud preconditioning if the cloud route
+is available and its existing safety checks pass. Local-only policies and normal
+in-cabin climate operation are unchanged. If cloud admission fails, the remote
+request is refused (including a rate limit), or the cloud attempt fails before
+OPENAIR could have been dispatched, the normal wake/routing path is restored.
+It may still power the vehicle on and proximity unlock may remain unavailable.
+A possibly dispatched OPENAIR is never followed by a local wake; cancellation
+also stops the fallback. Remote preconditioning must itself leave the vehicle reporting
+off for proximity to work; this varies by firmware. Optional local airflow, fan
+and seat settings may not be available during a remote session. Keep an independent
+means of access and check the live power state and command route during acceptance.
+
+## Calls, media and wireless phone projection while parked
+
+**Keep Bluetooth on while parked** is a shared radio setting, not a
+proximity-only Bluetooth mode. On some head units, hands-free calls, media
+and wireless phone projection can remain connected after switch-off. A call
+may therefore be routed to the parked car instead of the handset. This can
+occur even with Proximity monitoring off because the radio setting is independent.
+
+The current phone collector reads RSSI only for a live connection to the
+approved phone (`BluetoothAccessMonitor`, `BluetoothRssiReader`). Its parked
+recovery path (`BluetoothPhoneReconnectController`) actively requests the car's
+hands-free client (HFP) connection to bonded phones where supported. The car
+and phone may also reconnect profiles independently. Disconnecting HFP can
+remove the link used for proximity, and recovery may reconnect it.
+
+### Keep calls and music on the phone while parked
+
+The Proximity page has an experimental, default-off setting with this name.
+Keep proximity monitoring and **Keep Bluetooth on while parked** enabled,
+select the intended bonded phones, enable the audio option and save the rules.
+Keep Learning mode on during acceptance.
+
+For a connected roster phone while vehicle power is confirmed off,
+`ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without
+tearing down HFP itself, and to disconnect the media audio profile (A2DP).
+The guard requests restoration when power is on or unknown, the option is
+turned off or the collector stops. It also attempts to recover persisted
+restoration records after an app restart. These operations are best effort:
+firmware may reject the profile calls, a phone may still ring in the car, and
+media can reconnect independently. Wireless phone projection is not controlled
+by this option. A successful audio change does not prove that RSSI remains
+available or that a proximity decision is safe.
+
+Check that calls and music stay on the handset, that fresh RSSI continues to
+arrive, and that the normal audio routing returns after power-on or disabling
+the option. Use the handset's audio output selector if a call is routed to the
+parked car. Turning off the shared parked Bluetooth setting is an alternative
+only if parked phone proximity is not required; it also affects other users of
+the shared setting. Supported key fob rules are independent of phone reconnect.
+Do not rely on automatic phone locking or unlocking after changing Bluetooth
+profiles until supervised acceptance with Learning mode and an independent key.
+
+### Use physical key fob proximity without a phone connection
+
+On a supported vehicle, choose **Prepare keyfob-only learning mode** in the
+phone roster. This prepares a draft with every approved phone disabled,
+key fob detection enabled and Learning mode on. It retains the roster and
+calibration, the master and action switches, and the shared Bluetooth
+preference. Select **Save rules** to apply it; if monitoring is off, enable it
+after saving. For departure locking, separately check key fob departure
+locking support and the automatic lock and key fob locking switches.
+Observe the physical key fob in Learning mode before considering commands,
+and keep an independent means of access.
+
+The shortcut does not unpair phones or disconnect calls, media or projection.
+After the phone collector stops, Proximity does not request phone reconnects
+for the disabled roster. Other Bluetooth users or the firmware may still
+connect independently. A phone-only setup cannot use this mode in place of
+a supported physical key fob.
+
+### Can phone proximity work without a connection?
+
+Bluetooth Low Energy (BLE) scan results can contain advertisement RSSI without
+a connection, but the current collector does not scan for advertisements.
+Leaving the radio on alone does not guarantee usable proximity observations.
+A connectionless alternative would need independently validated phone identity,
+background advertising availability, signal freshness and absence handling on
+the target phones and head units. A missing advertisement is not proof that a
+phone has left, and an advertisement's RSSI alone does not authorize a vehicle
+command. Do not substitute scan results for the existing connection evidence.
+
+The Advanced Proximity page's **Connectionless BLE signal (experimental)**
+card can run a single five-second scan or repeat scans while the page is
+visible. Disable and save proximity monitoring, or keep it enabled with key
+fob detection on and every approved phone disabled in the saved roster.
+Key-fob-only rules continue to operate independently of the scan. The phone
+collector must be stopped in either case; an enabled phone roster blocks the
+scan even if parked Bluetooth keep-alive is off. Keep the car's Bluetooth radio
+on, and advertise a custom service UUID on the phone without pairing or
+connecting. Enter that UUID and select **Repeat scans while this page is
+visible**, then **Start monitoring**. Each scan is followed by an eleven-second
+interval to respect the app's scan cooldown. **Stop**, leaving the page,
+turning Advanced mode off or saving settings from the page stops further
+requests. A change to saved rules that enables a phone collector or pauses
+Proximity also prevents further scans or discards the result at completion;
+an already requested scan may finish within its existing five-second window.
+A missing signal, a stopped scan or a failure is not evidence of departure.
+This foreground diagnostic does not reconnect phones, enable the radio,
+change audio profiles, run in the background or drive automatic access. Other
+Bluetooth users and firmware can still connect profiles independently. Phone-based
+automatic lock/unlock without a connection is not supported.
+
+For a diagnostic report, record the head-unit model and firmware, phone model
+and OS, app version, operating mode, whether wireless projection and call/media
+profiles remain connected after switch-off, whether proximity still receives
+fresh RSSI, and whether normal connections return after power-on. Include the
+Proximity status and relevant `Phone observation:` and `Parked phone audio:`
+log entries around those transitions, with device addresses and other personal
+details redacted.
+
 ## What a decision and its result mean
 
 The phone, fob-event and fob-presence evaluators produce different observations.
@@ -225,6 +343,27 @@ an update. Preserve Learning mode while comparing each available rail's raw
 state, observation time and local door-state behavior. Do not bypass guards
 or infer a successful lock from a cloud acknowledgement to compensate for a
 missing rail.
+
+## Experimental connectionless BLE signal check
+
+On the car's local Proximity page, disable and save proximity monitoring or
+save key-fob-only rules as described above, wait for the phone collector to
+stop and keep Bluetooth on. The experimental BLE signal
+check scans for five seconds for a user-supplied 128-bit advertised service UUID.
+A phone needs an advertiser capable of broadcasting that UUID in its BLE
+advertisements; merely turning Bluetooth on is not enough. Use a custom UUID
+and a non-connectable advertiser if available. No pairing, GATT connection,
+profile reconnect or radio enable is requested by the probe. It reports the
+latest matching RSSI and the number of readings, or an unknown/unavailable
+result. Wait ten seconds between scans.
+
+This is an on-demand diagnostic, not an alternative automatic access rule.
+A matching UUID does not authenticate a phone, RSSI is not a distance estimate,
+and missing advertisements do not prove departure. The head unit and phone can
+still reconnect independently. Background advertising, especially on iOS, and
+head-unit BLE/permission support need hardware validation. No scan runs when
+the button is not requested; the probe neither changes the existing settings
+nor sends observations to the lock/unlock evaluator.
 
 ## Source references and validation limits
 

@@ -6,7 +6,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.nio.file.Files;
 
 /**
@@ -30,6 +29,7 @@ import java.nio.file.Files;
  *     "updatedAt": &lt;epoch ms&gt;,   // user entries, set when the geometry is re-saved
  *     "alias":    "Pål",        // captured only; user's own name, survives re-capture
  *     "axes":     { "HORIZONTAL":52, "BACKREST":56, ..., "LEFT_H":31, ... },
+ *     "geometryReadOnly": true, // geometry captured on a vehicle with no verified movement path
  *     "ambient":  { "front":{"colour":2,"brightness":5}, "rear":{...}, "musicMode":false, ... }
  * } ] }</pre>
  *
@@ -209,7 +209,8 @@ public final class PositionStore {
      *                both parts when both are readable — the pick-your-parts choice belongs to
      *                user-created positions, not to a mirror of the car's own slot.
      */
-    public JSONObject upsertCaptured(String profile, int slot, String name, JSONObject axes,
+    public JSONObject upsertCaptured(String profile, int slot, String name,
+                                     BodyworkSeatProbe.PositionSnapshot geometry,
                                      JSONObject ambient, long nowMs) {
         synchronized (LOCK) {
             JSONObject root = loadForWrite();
@@ -254,14 +255,14 @@ public final class PositionStore {
             JSONObject entry = new JSONObject();
             try {
                 entry.put("id", id);
-                entry.put("name", name != null ? name : (prof + " - Posisjon " + slot));
+                entry.put("name", name != null ? name : (prof + " - Position " + slot));
                 if (priorAlias != null) entry.put("alias", priorAlias);
                 entry.put("profile", prof);
                 entry.put("slot", slot);
                 entry.put("source", "captured");
                 entry.put("createdAt", priorCreatedAt > 0 ? priorCreatedAt : nowMs);
                 if (priorCreatedAt > 0) entry.put("updatedAt", nowMs);
-                entry.put("axes", axes != null ? axes : new JSONObject());
+                putGeometry(entry, geometry);
                 if (ambient != null && ambient.length() > 0) entry.put("ambient", ambient);
                 else if (priorAmbient != null && priorAmbient.length() > 0) entry.put("ambient", priorAmbient);
                 // Replace any existing captured entry for this slot — by the new id AND by the
@@ -299,10 +300,11 @@ public final class PositionStore {
      *
      * @return the stored entry, or null if the name is empty/over-long or no part was given.
      */
-    public JSONObject createUser(String name, JSONObject axes, JSONObject ambient, long nowMs) {
+    public JSONObject createUser(String name, BodyworkSeatProbe.PositionSnapshot geometry,
+                                 JSONObject ambient, long nowMs) {
         String clean = (name == null) ? "" : name.trim();
         if (clean.isEmpty() || clean.length() > 60) return null;
-        if (isEmpty(axes) && isEmpty(ambient)) return null;
+        if (geometry == null && isEmpty(ambient)) return null;
         synchronized (LOCK) {
             JSONObject root = loadForWrite();
             if (root == null) return null;
@@ -316,7 +318,7 @@ public final class PositionStore {
                 entry.put("name", clean);
                 entry.put("source", "user");
                 entry.put("createdAt", nowMs);
-                if (!isEmpty(axes)) entry.put("axes", axes);
+                if (geometry != null) putGeometry(entry, geometry);
                 if (!isEmpty(ambient)) entry.put("ambient", ambient);
                 arr.put(entry);
                 if (!save(root)) return null;
@@ -338,7 +340,8 @@ public final class PositionStore {
      *
      * @return the updated entry, or null if absent or captured.
      */
-    public JSONObject updateParts(String id, JSONObject axes, JSONObject ambient, long nowMs) {
+    public JSONObject updateParts(String id, BodyworkSeatProbe.PositionSnapshot geometry,
+                                  JSONObject ambient, long nowMs) {
         if (id == null) return null;
         synchronized (LOCK) {
             JSONObject root = loadForWrite();
@@ -350,9 +353,9 @@ public final class PositionStore {
             if (entry == null || !"user".equals(entry.optString("source"))) return null;
             // Nothing asked for is a no-op, not a rewrite: rewriting the whole file to change
             // nothing burns a .bak cycle and can only lose data if it is interrupted.
-            if (isEmpty(axes) && isEmpty(ambient)) return entry;
+            if (geometry == null && isEmpty(ambient)) return entry;
             try {
-                if (!isEmpty(axes)) { entry.put("axes", axes); entry.put("updatedAt", nowMs); }
+                if (geometry != null) { putGeometry(entry, geometry); entry.put("updatedAt", nowMs); }
                 if (!isEmpty(ambient)) { entry.put("ambient", ambient); entry.put("updatedAt", nowMs); }
                 arr.put(i, entry);
                 if (!save(root)) return null;
@@ -399,6 +402,18 @@ public final class PositionStore {
     /** Which parts an entry carries, for callers deciding what to apply or what to show. */
     public static boolean hasGeometry(JSONObject entry) {
         return entry != null && !isEmpty(entry.optJSONObject("axes"));
+    }
+
+    static void putGeometry(JSONObject entry, BodyworkSeatProbe.PositionSnapshot geometry)
+            throws org.json.JSONException {
+        entry.put("axes", geometry.axes);
+        if (geometry.geometryReadOnly) entry.put(BodyworkSeatProbe.GEOMETRY_READ_ONLY, true);
+        else entry.remove(BodyworkSeatProbe.GEOMETRY_READ_ONLY);
+    }
+
+    /** A capture from a read-only adapter must stay read-only after a platform switch or import. */
+    public static boolean isGeometryReadOnly(JSONObject entry) {
+        return hasGeometry(entry) && entry.optBoolean(BodyworkSeatProbe.GEOMETRY_READ_ONLY, false);
     }
 
     public static boolean hasAmbient(JSONObject entry) {
@@ -494,9 +509,8 @@ public final class PositionStore {
     }
 
     /**
-     * Vehicle models the bodywork axis map in {@link BodyworkSeatProbe#fullAxes()} has actually
-     * been confirmed against. Seal uses the legacy map; Sealion 7 is confirmed only for the
-     * explicitly selected DiLink 5 platform.
+     * Models with confirmed axis maps. Seal uses the legacy map and supports recall. Sealion 7
+     * with DiLink 5 supports read-only geometry, separately gated by {@link BodyworkSeatProbe}.
      *
      * <p>Reading and capturing is safe everywhere and is how this list grows: capture a position,
      * move the seat, capture another, and compare. If the seat axes track the seat and the mirror

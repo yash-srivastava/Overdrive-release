@@ -1,9 +1,4 @@
-/**
- * BYD Champ - Recording Settings Module
- * SOTA: Uses unified config for cross-UID access (app UI + web UI sync)
- * SOTA: Storage limits with auto-cleanup (100MB - 100GB internal/SD card)
- * SOTA: Storage type selection (internal vs SD card)
- */
+/** Recording settings and status; storage controls live on storage.html. */
 
 window.BYD = window.BYD || {};
 
@@ -20,11 +15,10 @@ BYD.recording = {
         // Server-supplied for UI dynamic rendering (filled by loadConfig):
         cameraFpsActual: null,
         cameraFpsClampNote: null,
+        cameraFpsRequested: null,
         recordingQualityOptions: {},
         activeRecordingEstimate: null,
         nativeResolution: null,
-        recordingsLimitMb: 500,
-        recordingsStorageType: 'INTERNAL',
         recordingMode: 'NONE',
         proximityGuard: {
             triggerLevel: 'RED',
@@ -36,6 +30,11 @@ BYD.recording = {
         // Hydrated by loadOemDashcam() and committed via the oem-tab branch
         // in saveSettings() so the picker waits for Apply, not the click.
         oemRecordingMode: 'off',
+        // OEM DVR frame rate: 'follow' (the recording fps) | 'fixed' at oemFps;
+        // oemProximityIdle = opt-in low-rate pre-roll while Proximity Guard waits.
+        oemFpsMode: 'fixed',
+        oemFps: 30,
+        oemProximityIdle: false,
         // Lens-dewarp strength (Fitzgibbon division model). 0..100, 0=off.
         // Shared with surveillance page via UnifiedConfigManager
         // recording.rectifyStrength. Default 0 here so the dirty-diff
@@ -46,36 +45,16 @@ BYD.recording = {
         // governs both ACC-on dashcam and ACC-off surveillance rotation.
         segmentDurationMinutes: 2
     },
-    storageInfo: {
-        sdCardAvailable: false,
-        sdCardPath: null,
-        sdCardFreeSpace: 0,
-        sdCardTotalSpace: 0,
-        usbAvailable: false,
-        usbPath: null,
-        usbFreeSpace: 0,
-        usbTotalSpace: 0,
-        // Dynamic per-volume ceilings; server pulls these from live StatFs.
-        maxLimitMb: 100000,
-        maxLimitMbSdCard: 100000,
-        maxLimitMbUsb: 100000,
-        // Combined-limit advisory (one entry per targeted volume). See
-        // shared/storage-budget.js — rendered, never enforced.
-        storageBudget: []
-    },
-    cdrInfo: null,
     savedConfig: null,
     hasUnsavedChanges: false,
     lastConfigTimestamp: 0,  // Track config file timestamp for sync
     _hydrated: false,
+    // The car's values arrived: quality (/api/settings/quality), unified (rectify, proximity guard) and a mode.
+    // A tab whose sources haven't refuses edits and Apply, which would save the defaults on screen.
+    _qualityLoaded: false,
+    _unifiedLoaded: false,
+    _modeLoaded: false,
     _writeQueue: Promise.resolve(),
-    _cdrReady: false,
-    _cdrWritesPending: 0,
-    _cdrWriteVersion: 0,
-    _cdrTogglePending: false,
-    _cdrCleanupPending: false,
-    _cdrSaveTimer: null,
-    _cdrDirty: {},
     _layoutWritePending: false,
     _layoutWriteVersion: 0,
     _recordingLayout: 'standard',
@@ -120,14 +99,14 @@ BYD.recording = {
     },
 
     async init() {
-        // loadConfig already chains into loadStorageSettings (line 245);
-        // calling it again here was a redundant /api/settings/storage
-        // round-trip on every page load. The remaining six loaders are
-        // idempotent reads that don't touch this.config, so they run in
-        // parallel — first-paint goes from ~8 sequential RTTs to ~2.
+        // Reconnect in place rather than reloading the page.
+        if (!this._reconnectBound && window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            this._reconnectBound = true;
+            BYD.offline.onReconnect(() => this._refreshAfterReconnect());
+        }
         await this.loadConfig();
         await Promise.all([
-            this.loadStorageStats(),
+            this.loadTodayCount(),
             this.loadTelemetryOverlay(),
             this.loadAudioRecording(),
             this.loadGeocoding(),
@@ -144,19 +123,11 @@ BYD.recording = {
         // The hero line is composed from option labels; rebuild it once they are re-translated.
         if (BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(() => this.renderHeroSummary());
 
-        // CDR status can recursively scan a slow or unhealthy SD card. Keep
-        // its controls gated by _cdrReady instead of holding the whole page.
-        if (this.config.recordingsStorageType === 'SD_CARD') {
-            this.updateCdrCleanupVisibility();
-        }
-        
         // Status polling is handled by core.js - no need to duplicate
         
         // Reload config when page becomes visible (user switches back to tab)
         document.addEventListener('visibilitychange', () => {
-            // reloadConfig self-gates on hasUnsavedChanges (and falls back to the
-            // banner-only refresh when dirty), so no second gate here — returning to a
-            // dirty tab should still pick up a peer page's limit change.
+            // reloadConfig protects unsaved edits.
             if (document.visibilityState === 'visible') {
                 this.reloadConfig();
             }
@@ -164,24 +135,17 @@ BYD.recording = {
         
         // SOTA: More frequent config refresh (every 10s) to catch app UI changes quickly
         setInterval(() => {
-            // Configuration and storage cards are not visible in a hidden WebView.
+            // Configuration and status are not visible in a hidden WebView.
             // The visibilitychange handler above refreshes on return.
             if (document.hidden) return;
-            // Unconditional while visible: reloadConfig self-gates on hasUnsavedChanges and, when
-            // dirty, refreshes only the overcommit banner (which writes no control).
-            // Gating here as well would leave a dirty page's banner stale forever.
             this.reloadConfig();
+            if (this.hasUnsavedChanges) this.refreshCodecAvailability();
             // Skip 2 of every 3 ticks while the recordings index is down
             // (10s → 30s effective) so a permanently-down index doesn't get
             // polled 6×/min for as long as the page stays open.
             this._statsSkip = (this._statsSkip || 0) + 1;
             if (!this._indexDown || this._statsSkip % 3 === 0) {
-                this.loadStorageStats();  // Always refresh storage stats
-            }
-
-            // Refresh CDR info if visible
-            if (this.config.recordingsStorageType === 'SD_CARD') {
-                this.loadCdrConfig();
+                this.loadTodayCount();
             }
         }, 10000);
 
@@ -202,1020 +166,260 @@ BYD.recording = {
                 }
             } catch (_) {}
         });
+        // A reconnect while the reads above were on their way: read what didn't arrive (a banner that shows again gets its own).
+        if (this._reconnectDuringInit) {
+            this._reconnectDuringInit = false;
+            if (!(BYD.offline && typeof BYD.offline.isActive === 'function' && BYD.offline.isActive())) this._refreshAfterReconnect();
+        }
     },
-    
-    async reloadConfig() {
-        // Only reload if no unsaved changes
-        if (this.hasUnsavedChanges) {
-            // ...but the overcommit advisory still must track PEER pages: it's a
-            // function of the other categories' limits, so a dirty page would
-            // otherwise keep asserting an overcommit the user already fixed elsewhere
-            // (or stay silent about a new one) for as long as it stays dirty. Safe to
-            // run while dirty because it writes no control — only the banner.
-            this.refreshBudgetOnly();
+
+    /** Reads only what never arrived (loaded settings follow the 10 s poll). While hidden: on the next return,
+     *  once; while init reads: when it's done. A focused address field keeps its typing. */
+    _refreshAfterReconnect() {
+        if (document.hidden) {
+            if (this._reconnectDeferred) return;
+            this._reconnectDeferred = true;
+            const shown = () => {
+                if (document.hidden) return;
+                document.removeEventListener('visibilitychange', shown);
+                this._reconnectDeferred = false;
+                this._refreshAfterReconnect();
+            };
+            document.addEventListener('visibilitychange', shown);
             return;
         }
+        if (!this._hydrated) { this._reconnectDuringInit = true; return; }
+        if (!this._tabLoaded('quality') || !this._tabLoaded('capture')) this.reloadConfig();
+        if (!this._nativeDvrLoaded) this.loadNativeDvr();
+        if (!this._geocodingLoaded
+                && document.activeElement !== document.getElementById('geocodingCustomUrl')) this.loadGeocoding();
+    },
 
+    /** Whether a tab's fields hold the car's values (false: its edits and Apply are refused). */
+    _tabLoaded(tab) {
+        if (tab === 'quality') return this._qualityLoaded && this._unifiedLoaded;
+        if (tab === 'capture') return this._unifiedLoaded && this._modeLoaded;
+        return true;
+    },
+
+    /** At most once per 3 s: a slider drag refuses every input event. */
+    _toastNotLoaded() {
+        const now = Date.now();
+        if (this._notLoadedToastAt != null && Math.abs(now - this._notLoadedToastAt) < 3000) return;
+        this._notLoadedToastAt = now;
+        const key = 'recording.settings_not_loaded';
+        let text = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : null;
+        if (!text || text === key) text = 'Could not read the saved recording settings — reload the page before changing them.';
+        if (BYD.utils && BYD.utils.toast) BYD.utils.toast(text, 'error');
+    },
+    
+    async _loadQualityConfig(reload) {
         try {
             const resp = await fetch('/api/settings/quality');
             const data = await resp.json();
-            if (data.success) {
-                // Check if config actually changed (via timestamp)
-                const newTimestamp = data.lastModified || 0;
-                // Mid-flight guard: this block writes config + re-baselines
-                // savedConfig + updateUI() after the await above. A quality/
-                // fps/clip edit started during that await would otherwise be
-                // clobbered by the server value and its dirty diff erased
-                // (graying out Apply). Bail without advancing lastConfigTimestamp
-                // so the next reload re-attempts once the edit is saved. Mirrors
-                // the guards in the other re-sync blocks and surveillance.js.
-                if (newTimestamp > this.lastConfigTimestamp && !this.hasUnsavedChanges) {
-                    this.config.recordingQuality = data.recordingQuality || 'STANDARD';
-                    this.config.recordingCodec = data.recordingCodec || 'H264';
-                    this.config.cameraFps = data.cameraFps || 15;
-                    this.config.cameraFpsActual = data.cameraFpsActual || null;
-                    this.config.cameraFpsClampNote = data.cameraFpsClampNote || null;
-                    this.config.recordingQualityOptions = data.recordingQualityOptions || {};
-                    this.config.qualityOptionsByFps = data.qualityOptionsByFps || null;
-                    this.config.activeRecordingEstimate = data.activeRecordingEstimate || null;
-                    this.config.nativeResolution = data.nativeResolution || null;
-                    if (typeof data.segmentDurationMinutes === 'number') {
-                        this.config.segmentDurationMinutes = data.segmentDurationMinutes;
-                    }
-                    this.savedConfig = JSON.parse(JSON.stringify(this.config));
-                    this.lastConfigTimestamp = newTimestamp;
-                    this.updateUI();
-                    console.log('Recording config reloaded (timestamp:', newTimestamp, ')');
-                }
+            if (!data.success) return;
+            this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
+            const timestamp = data.lastModified || 0;
+            // A refresh must not overwrite an edit made while the request was in flight.
+            if (reload && (this.hasUnsavedChanges ||
+                    (!(timestamp > this.lastConfigTimestamp) && this._qualityLoaded))) return;
+
+            Object.assign(this.config, {
+                recordingQuality: data.recordingQuality || 'STANDARD',
+                recordingCodec: data.recordingCodec || 'H264',
+                cameraFps: data.cameraFps || 15,
+                cameraFpsActual: data.cameraFpsActual || null,
+                cameraFpsClampNote: data.cameraFpsClampNote || null,
+                cameraFpsRequested: data.cameraFpsRequested || null,
+                recordingQualityOptions: data.recordingQualityOptions || {},
+                qualityOptionsByFps: data.qualityOptionsByFps || null,
+                activeRecordingEstimate: data.activeRecordingEstimate || null,
+                nativeResolution: data.nativeResolution || null
+            });
+            if (typeof data.segmentDurationMinutes === 'number') {
+                this.config.segmentDurationMinutes = data.segmentDurationMinutes;
+            }
+            this.lastConfigTimestamp = reload ? timestamp : (data.lastModified || Date.now());
+            this._qualityLoaded = true;
+            if (reload) {
+                this.savedConfig = JSON.parse(JSON.stringify(this.config));
+                this.updateUI();
+                console.log('Recording config reloaded (timestamp:', timestamp, ')');
             }
         } catch (e) {
-            console.warn('Failed to reload config:', e);
+            if (reload) console.warn('Failed to reload config:', e);
         }
-        
-        // Reload recording mode. Collected first and applied once below (unified wins), so the
-        // live value never sits in config on its own while the unified read is awaited.
-        let reloadedMode = null;
-        try {
-            const modeResp = await fetch('/api/recording/mode');
-            const modeData = await modeResp.json();
-            if (modeData.status === 'ok') {
-                reloadedMode = modeData.mode || 'NONE';
-            }
-        } catch (e) {}
-        
-        // Reload proximity guard config and recording mode from unified config
-        try {
-            const proxResp = await fetch('/api/settings/unified');
-            const proxData = await proxResp.json();
-            if (proxData.success && proxData.config) {
-                // Load recording mode from unified config if available (overrides /api/recording/mode)
-                if (proxData.config.recording && proxData.config.recording.mode) {
-                    reloadedMode = proxData.config.recording.mode;
-                }
-                // Lens-dewarp slider (shared with surveillance page).
-                // The initial loadConfig() reads this; the periodic reload
-                // MUST re-read it too — otherwise a change made on the
-                // surveillance page won't reflect here until a full
-                // navigation / reload of the recording page.
-                //
-                // Guard on !hasUnsavedChanges (same as the clip-duration block
-                // below and surveillance.js's rectify re-sync): this runs after
-                // the /api/settings/unified await, so a mid-flight drag of the
-                // rectify slider would otherwise be clobbered by the stale server
-                // value — leaving config out of sync with the DOM and the dirty
-                // diff, silently discarding the pending edit.
-                if (!this.hasUnsavedChanges &&
-                    proxData.config.recording &&
-                    typeof proxData.config.recording.rectifyStrength === 'number') {
-                    var rsRefresh = proxData.config.recording.rectifyStrength;
-                    if (rsRefresh < 0) rsRefresh = 0;
-                    if (rsRefresh > 100) rsRefresh = 100;
-                    this.config.rectifyStrength = rsRefresh;
-                    if (this.savedConfig) this.savedConfig.rectifyStrength = rsRefresh;
-                }
-                // Shared clip duration (same key feeds both axes). The quality
-                // endpoint above is timestamp-gated and may miss a same-second
-                // change made on the surveillance page, so re-sync by value
-                // here — mirrors surveillance.js's reloadConfig.
-                //
-                // Guard on !hasUnsavedChanges: reloadConfig() may have been
-                // entered while clean (passing the line-134 guard) and then
-                // suspended at an await while the user clicked a Clip Duration
-                // button. Without this re-check, the in-flight resume would
-                // revert the user's pending pick to the stale server value and
-                // gray out Apply. The entry guard only covers entry; this
-                // covers the mid-flight race.
-                if (!this.hasUnsavedChanges &&
-                    proxData.config.recording &&
-                    typeof proxData.config.recording.segmentDurationMinutes === 'number') {
-                    var sdRefresh = proxData.config.recording.segmentDurationMinutes;
-                    if (sdRefresh !== 2 && sdRefresh !== 5 && sdRefresh !== 10) sdRefresh = 2;
-                    if (sdRefresh !== this.config.segmentDurationMinutes) {
-                        this.config.segmentDurationMinutes = sdRefresh;
-                        if (this.savedConfig) this.savedConfig.segmentDurationMinutes = sdRefresh;
-                        document.querySelectorAll('#clipDurationBtns .btn-toggle').forEach(function (btn) {
-                            btn.classList.toggle('active', btn.dataset.value === String(sdRefresh));
-                        });
-                    }
-                }
-                // Hide rectify card on dilink4 — same gate as initial load.
-                try {
-                    var modeRefresh = proxData.config.camera && proxData.config.camera.cameraMode;
-                    var cardRefresh = document.getElementById('rectifyCard');
-                    if (cardRefresh) cardRefresh.style.display = (modeRefresh === 'dilink4') ? 'none' : '';
-                } catch (_) {}
+    },
 
-                // Merge proximity guard with defaults. Skipped while dirty, like the blocks
-                // above, so an edit made during the awaits is not reverted to the server value.
-                if (!this.hasUnsavedChanges && proxData.config.proximityGuard) {
-                    const serverConfig = proxData.config.proximityGuard;
-                    this.config.proximityGuard = {
-                        triggerLevel: serverConfig.triggerLevel || this.config.proximityGuard.triggerLevel || 'RED',
-                        preRecordSeconds: serverConfig.preRecordSeconds || this.config.proximityGuard.preRecordSeconds || 5,
-                        postRecordSeconds: serverConfig.postRecordSeconds || this.config.proximityGuard.postRecordSeconds || 10,
-                        blindSpotTrigger: serverConfig.blindSpotTrigger === true
-                    };
-                    if (this.savedConfig) {
-                        this.savedConfig.proximityGuard = JSON.parse(JSON.stringify(this.config.proximityGuard));
-                    }
+    _applyCameraCards(config, reload) {
+        try {
+            const mode = config.camera && config.camera.cameraMode;
+            const card = document.getElementById('rectifyCard');
+            if (card) card.style.display = (mode === 'dilink4' || mode === 'dilink5') ? 'none' : '';
+            const vehicle = config.vehicle || {};
+            const isTang = String(vehicle.modelId || '').trim().toLowerCase() === 'tang'
+                && vehicle.modelSource !== 'unset';
+            const dl5Card = document.getElementById('dl5FisheyeCard');
+            if (dl5Card) dl5Card.style.display = (mode === 'dilink5' && isTang) ? '' : 'none';
+            if (!reload) {
+                const strength = config.recording && config.recording.dilink5FisheyeStrength;
+                this.showDl5FisheyeStrength(typeof strength === 'number' ? strength : 0);
+            }
+        } catch (_) {}
+    },
+
+    _applyUnifiedRecording(config, reload) {
+        const recording = config.recording;
+        // Unified values are shared with surveillance and may change without a new quality timestamp.
+        if (!reload || !this.hasUnsavedChanges) {
+            if (recording && typeof recording.rectifyStrength === 'number') {
+                const strength = recording.rectifyStrength < 0 ? 0 : Math.min(100, recording.rectifyStrength);
+                this.config.rectifyStrength = strength;
+                if (reload && this.savedConfig) this.savedConfig.rectifyStrength = strength;
+            } else if (!reload) {
+                this.config.rectifyStrength = 0;
+            }
+            if (reload && recording && typeof recording.segmentDurationMinutes === 'number') {
+                let duration = recording.segmentDurationMinutes;
+                if (duration !== 2 && duration !== 5 && duration !== 10) duration = 2;
+                if (duration !== this.config.segmentDurationMinutes) {
+                    this.config.segmentDurationMinutes = duration;
+                    if (this.savedConfig) this.savedConfig.segmentDurationMinutes = duration;
+                    document.querySelectorAll('#clipDurationBtns .btn-toggle').forEach(btn => {
+                        btn.classList.toggle('active', btn.dataset.value === String(duration));
+                    });
+                }
+            }
+        }
+        this._applyCameraCards(config, reload);
+        if ((!reload || !this.hasUnsavedChanges) && config.proximityGuard) {
+            const server = config.proximityGuard;
+            const current = this.config.proximityGuard;
+            this.config.proximityGuard = {
+                triggerLevel: server.triggerLevel || current.triggerLevel || 'RED',
+                preRecordSeconds: server.preRecordSeconds || current.preRecordSeconds || 5,
+                postRecordSeconds: server.postRecordSeconds || current.postRecordSeconds || 10,
+                blindSpotTrigger: server.blindSpotTrigger === true
+            };
+            if (reload && this.savedConfig) {
+                this.savedConfig.proximityGuard = JSON.parse(JSON.stringify(this.config.proximityGuard));
+            }
+        }
+    },
+
+    async _loadRecordingConfig(reload) {
+        await this._loadQualityConfig(reload);
+
+        // Keep the reads serial: unified mode wins. During a refresh defer publication
+        // until both reads finish so an in-flight edit cannot be overwritten.
+        let mode = null;
+        try {
+            const response = await fetch('/api/recording/mode');
+            const data = await response.json();
+            if (data.status === 'ok') {
+                mode = data.mode || 'NONE';
+                if (!reload) {
+                    this.config.recordingMode = mode;
+                    this._modeLoaded = true;
                 }
             }
         } catch (e) {}
-        if (reloadedMode && !this.hasUnsavedChanges) {
-            this.config.recordingMode = reloadedMode;
-            if (this.savedConfig) this.savedConfig.recordingMode = reloadedMode;
+
+        try {
+            const response = await fetch('/api/settings/unified');
+            const data = await response.json();
+            if (data.success && data.config) {
+                if (!reload) this._unifiedLoaded = true;
+                const recording = data.config.recording;
+                if (recording && recording.mode) {
+                    mode = recording.mode;
+                    if (!reload) {
+                        this.config.recordingMode = mode;
+                        this._modeLoaded = true;
+                    }
+                }
+                this._applyUnifiedRecording(data.config, reload);
+                if (reload && !this.hasUnsavedChanges) this._unifiedLoaded = true;
+            }
+        } catch (e) {
+            if (!reload) console.warn('Failed to load unified config:', e);
         }
-        
-        // Also reload storage settings
-        await this.loadStorageSettings();
-        
-        // Reload telemetry overlay state
+        if (reload && mode && !this.hasUnsavedChanges) {
+            this.config.recordingMode = mode;
+            if (this.savedConfig) this.savedConfig.recordingMode = mode;
+            this._modeLoaded = true;
+        }
+    },
+
+    async reloadConfig() {
+        if (this.hasUnsavedChanges) return;
+        await this._loadRecordingConfig(true);
         await this.loadTelemetryOverlay();
         await this.loadAudioRecording();
-        // Re-hydrate the OEM Dashcam card on every reload so:
-        // (a) a camera-mapping dialog change visible on next visibilitychange,
-        // (b) the pipeline status row updates as applyLifecycle settles,
-        // (c) toggling between tabs picks up daemon-side state drift.
-        // Surveillance.js's reloadConfig already does this for its OEM row;
-        // recording.js was missing the symmetric call.
         await this.loadOemDashcam();
         await this.loadRecordingLayout();
 
-        // Update UI with all reloaded settings.
-        //
-        // Re-check hasUnsavedChanges: reloadConfig() is async with several
-        // awaited fetches after the line-134 entry guard. If the user edited
-        // any field (e.g. clicked a Clip Duration button) while this call was
-        // suspended at an await, re-baselining savedConfig here and calling
-        // updateUI() (which hard-disables Apply) would silently discard that
-        // pending edit. Skip the re-baseline when there are unsaved changes so
-        // the user's in-flight edit and the enabled Apply button survive.
+        // Recheck after the awaited reads before resetting the dirty baseline.
         if (this.hasUnsavedChanges) return;
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
     },
 
     async loadConfig() {
-        try {
-            const resp = await fetch('/api/settings/quality');
-            const data = await resp.json();
-            if (data.success) {
-                // New unified tier (ECONOMY/STANDARD/HIGH/PREMIUM/MAX).
-                // STANDARD is the post-migration default; legacy
-                // LOW/REDUCED/NORMAL silently map upstream.
-                this.config.recordingQuality = data.recordingQuality || 'STANDARD';
-                this.config.recordingCodec = data.recordingCodec || 'H264';
-                this.config.cameraFps = data.cameraFps || 15;
-                this.config.cameraFpsActual = data.cameraFpsActual || null;
-                this.config.cameraFpsClampNote = data.cameraFpsClampNote || null;
-                this.config.recordingQualityOptions = data.recordingQualityOptions || {};
-                this.config.qualityOptionsByFps = data.qualityOptionsByFps || null;
-                this.config.activeRecordingEstimate = data.activeRecordingEstimate || null;
-                this.config.nativeResolution = data.nativeResolution || null;
-                if (typeof data.segmentDurationMinutes === 'number') {
-                    this.config.segmentDurationMinutes = data.segmentDurationMinutes;
-                }
-                this.lastConfigTimestamp = data.lastModified || Date.now();
-            }
-        } catch (e) {}
-
-        // Kick the storage read NOW and join it at the end, so the expensive
-        // /api/settings/storage overlaps the two cheap reads below instead of
-        // running after them. It writes only recordingsLimitMb /
-        // recordingsStorageType / storageInfo.*, which nothing below touches.
-        //
-        // NOTE the mode reads below stay SERIAL with respect to each other on
-        // purpose: /api/recording/mode and /api/settings/unified both write
-        // config.recordingMode, and unified is meant to win. Parallelising that
-        // pair would make the winner depend on response order.
-        const storageSettingsPromise = this.loadStorageSettings();
-
-        // Load recording mode
-        try {
-            const modeResp = await fetch('/api/recording/mode');
-            const modeData = await modeResp.json();
-            if (modeData.status === 'ok') {
-                this.config.recordingMode = modeData.mode || 'NONE';
-            }
-        } catch (e) {}
-        
-        // Load proximity guard config and recording mode from unified config
-        try {
-            const proxResp = await fetch('/api/settings/unified');
-            const proxData = await proxResp.json();
-            console.log('Unified config response:', proxData);
-            if (proxData.success && proxData.config) {
-                // Load recording mode from unified config if available
-                if (proxData.config.recording && proxData.config.recording.mode) {
-                    this.config.recordingMode = proxData.config.recording.mode;
-                    console.log('Loaded recording mode from unified:', this.config.recordingMode);
-                }
-                // Lens-dewarp strength (shared by recording + surveillance).
-                // 0 default keeps the prior behaviour (raw HAL output).
-                if (proxData.config.recording &&
-                    typeof proxData.config.recording.rectifyStrength === 'number') {
-                    var rs = proxData.config.recording.rectifyStrength;
-                    if (rs < 0) rs = 0; if (rs > 100) rs = 100;
-                    this.config.rectifyStrength = rs;
-                } else {
-                    this.config.rectifyStrength = 0;
-                }
-                // Hide the slider entirely on dilink4 cars: the legacy-mode
-                // shader branch isn't on their hot path, so the slider would
-                // be a no-op control. Mode is mirrored from `camera.cameraMode`.
-                try {
-                    var mode = proxData.config.camera && proxData.config.camera.cameraMode;
-                    var card = document.getElementById('rectifyCard');
-                    // DiLink 5 never runs the legacy-mode branch either; it gets
-                    // its own Tang-only card below instead.
-                    if (card) card.style.display = (mode === 'dilink4' || mode === 'dilink5') ? 'none' : '';
-                    var veh = proxData.config.vehicle || {};
-                    var modelId = String(veh.modelId || '').trim().toLowerCase();
-                    var isTang = modelId === 'tang' && veh.modelSource !== 'unset';
-                    var dl5Card = document.getElementById('dl5FisheyeCard');
-                    if (dl5Card) dl5Card.style.display = (mode === 'dilink5' && isTang) ? '' : 'none';
-                    var d5 = proxData.config.recording && proxData.config.recording.dilink5FisheyeStrength;
-                    this.showDl5FisheyeStrength(typeof d5 === 'number' ? d5 : 0);
-                } catch (_) {}
-
-                // Merge proximity guard with defaults to handle missing fields
-                if (proxData.config.proximityGuard) {
-                    const serverConfig = proxData.config.proximityGuard;
-                    this.config.proximityGuard = {
-                        triggerLevel: serverConfig.triggerLevel || this.config.proximityGuard.triggerLevel || 'RED',
-                        preRecordSeconds: serverConfig.preRecordSeconds || this.config.proximityGuard.preRecordSeconds || 5,
-                        postRecordSeconds: serverConfig.postRecordSeconds || this.config.proximityGuard.postRecordSeconds || 10,
-                        blindSpotTrigger: serverConfig.blindSpotTrigger === true
-                    };
-                    console.log('Loaded proximity guard config:', this.config.proximityGuard);
-                }
-            }
-        } catch (e) {
-            console.warn('Failed to load unified config:', e);
-        }
-
-        // Join the storage read kicked off above. loadStorageSettings() swallows
-        // its own errors, so this can't reject and reach callers.
-        await storageSettingsPromise;
+        await this._loadRecordingConfig(false);
     },
-    
-    async loadStorageSettings() {
-        try {
-            const resp = await fetch('/api/settings/storage');
-            const data = await resp.json();
-            if (data.success) {
-                // Dirty-guard the user-editable picker fields. loadStorageSettings
-                // is called from reloadConfig() (periodic 10s + visibility), and
-                // without this guard a reload that lands right after Apply (which
-                // clears hasUnsavedChanges) would overwrite the just-saved slider
-                // value with a stale server read and snap the slider back. The
-                // storageInfo/ceiling fields below are display-only and always
-                // refresh. Mirrors the clip-duration mid-flight guard above.
-                if (!this.hasUnsavedChanges) {
-                    this.config.recordingsLimitMb = data.recordingsLimitMb || 500;
-                    this.config.recordingsStorageType = data.recordingsStorageType || 'INTERNAL';
-                }
-                // Active (resolved) type may differ from configured when the
-                // chosen external volume is unavailable/full and recordings
-                // fell back to internal. Used to surface the fallback banner.
-                this.config.recordingsStorageTypeActive =
-                    data.recordingsStorageTypeActive || this.config.recordingsStorageType;
 
-                // SD card info
-                this.storageInfo.sdCardAvailable = data.sdCardAvailable || false;
-                this.storageInfo.sdCardPath = data.sdCardPath || null;
-                this.storageInfo.sdCardFreeSpace = data.sdCardFreeSpace || 0;
-                this.storageInfo.sdCardTotalSpace = data.sdCardTotalSpace || 0;
-
-                // USB info
-                this.storageInfo.usbAvailable = data.usbAvailable || false;
-                this.storageInfo.usbPath = data.usbPath || null;
-                this.storageInfo.usbFreeSpace = data.usbFreeSpace || 0;
-                this.storageInfo.usbTotalSpace = data.usbTotalSpace || 0;
-
-                // Dynamic per-volume ceilings (live StatFs from server) — now the
-                // FULL usable volume per category (no /N division).
-                this.storageInfo.maxLimitMb       = data.maxLimitMb       || 100000;
-                this.storageInfo.maxLimitMbSdCard = data.maxLimitMbSdCard || 100000;
-                this.storageInfo.maxLimitMbUsb    = data.maxLimitMbUsb    || 100000;
-                // Effective enforced limit = configured clamped to the active
-                // volume's capacity. Differs from recordingsLimitMb only during a
-                // fallback to internal; drives the honest banner copy below.
-                this.storageInfo.recordingsEffectiveLimitMb = data.recordingsEffectiveLimitMb || 0;
-                this.storageInfo.recordingsPath = data.recordingsPath || '';
-                this.storageInfo.storageBudget = data.storageBudget || [];
-
-                this.updateStorageLimitUI();
-                this.updateStorageTypeUI();
-            }
-        } catch (e) {
-            console.warn('Failed to load storage settings:', e);
-        }
-    },
-    
-    async loadStorageStats() {
+    // Only the Today counter remains on this page. Storage owns usage and quota UI.
+    async loadTodayCount() {
         try {
             const resp = await fetch('/api/recordings/stats');
             const data = await resp.json();
-            // Recordings index is down — the zeroed counters in this payload
-            // are not authoritative, so show "--" rather than asserting the
-            // library is empty. Also mark the outage so the 10s poller backs
-            // off instead of hammering the daemon 6×/min for the page's whole
-            // lifetime (each 503 takes the index monitor server-side).
+            const today = document.getElementById('recToday');
             if (data.indexUnavailable) {
                 this._indexDown = true;
-                var rdIds = ['storageUsed', 'storageLimit'];
-                for (var ri = 0; ri < rdIds.length; ri++) {
-                    var rel = document.getElementById(rdIds[ri]);
-                    if (rel) rel.textContent = '--';
-                }
-                var rFill = document.getElementById('storageFill');
-                if (rFill) rFill.style.width = '0%';
-                // Today's clip count is written only in the success branch, so
-                // without this it keeps its hardcoded "0 →" default and asserts
-                // that nothing was recorded today.
-                var rToday = document.getElementById('recToday');
-                if (rToday) rToday.textContent = '--';
+                if (today) today.textContent = '--';
                 return;
             }
             this._indexDown = false;
             if (data.success) {
-                const usedEl = document.getElementById('storageUsed');
-                const limitEl = document.getElementById('storageLimit');
-                const fillEl = document.getElementById('storageFill');
-
-                // Prefer the structured byType block; fall back to legacy
-                // flat fields so a stale daemon still renders correctly.
-                // Instant replays are typed 'replay' since index schema v3
-                // but still live in the recordings dirs and count against
-                // recordingsLimitMb (StorageManager reaps cam_* + replay_*
-                // together), so they must stay inside this card's usage
-                // math. Old daemons have no replay fields → 0.
-                const counts = data.byType ? {
-                    normal: data.byType.normal || {},
-                    proximity: data.byType.proximity || {},
-                    replay: data.byType.replay || {}
-                } : {
-                    normal: {
-                        count: data.normalCount,
-                        bytes: data.normalSize,
-                        bytesFormatted: data.normalSizeFormatted,
-                        todayCount: data.normalTodayCount
-                    },
-                    proximity: {
-                        count: data.proximityCount,
-                        bytes: data.proximitySize,
-                        bytesFormatted: data.proximitySizeFormatted,
-                        todayCount: data.proximityTodayCount
-                    },
-                    replay: {
-                        count: data.replayCount || 0,
-                        bytes: data.replaySize || 0,
-                        todayCount: data.replayTodayCount || 0
-                    }
-                };
-
-                // Used = everything the recordings quota actually holds
-                // (cam_*/dvr_* + replay_* + proximity_*), matching the server-side
-                // reaper. Proximity shares the recordings cap, so leaving it out made
-                // the bar read "in cap" while dashcam clips were being deleted.
-                const usedBytes = (counts.normal.bytes || 0) + (counts.replay.bytes || 0)
-                    + (counts.proximity.bytes || 0);
-                if (usedEl) usedEl.textContent = BYD.i18n.t('recording.storage_used', {size: this.formatSize(usedBytes)});
-
-                const limitMb = this.config.recordingsLimitMb || 500;
-                if (limitEl) limitEl.textContent = BYD.i18n.t('recording.storage_limit_mb', {mb: limitMb});
-
-                // Calculate percentage
-                const limitBytes = limitMb * 1024 * 1024;
-                const percent = Math.min(100, Math.round(usedBytes * 100 / limitBytes));
-                if (fillEl) fillEl.style.width = percent + '%';
-
-                // Update Recordings Today count
-                const recTodayEl = document.getElementById('recToday');
-                if (recTodayEl) {
-                    // Include normal + proximity + replay recordings for today
-                    const todayCount = (counts.normal.todayCount || 0)
-                        + (counts.proximity.todayCount || 0)
-                        + (counts.replay.todayCount || 0);
-                    recTodayEl.textContent = todayCount + ' →';
+                if (today) {
+                    // Exclude sentry clips; old daemons expose the same counts as flat fields.
+                    const types = data.byType;
+                    const count = ['normal', 'proximity', 'replay'].reduce((sum, type) => {
+                        const value = types ? (types[type] || {}).todayCount : data[type + 'TodayCount'];
+                        return sum + (value || 0);
+                    }, 0);
+                    today.textContent = count + ' →';
                 }
 
-                // Daemon's recording index is still building — repurpose the
-                // storage-card "used" line to surface progress so the user
-                // doesn't see a stale 0 MB while H2 catches up. Self-refresh
-                // until indexState disappears from the payload.
-                // Single in-flight timer + exponential backoff (2s → 4s →
-                // 8s → 10s cap). Page revisits / segment switches stack
-                // independent polling chains otherwise.
+                // Retain the single warming retry chain so the count catches up with the index.
                 if (this._warmingPollTimer) {
                     clearTimeout(this._warmingPollTimer);
                     this._warmingPollTimer = null;
                 }
                 if (data.indexState && data.indexState.warming) {
-                    const done = data.indexState.done || 0;
-                    const total = data.indexState.total || 0;
-                    const pct = total > 0 ? Math.round(done * 100 / total) : 0;
-                    const tmpl = BYD.i18n.t('recording.storage_indexing', {done: done, total: total, pct: pct});
-                    const text = (tmpl && tmpl !== 'recording.storage_indexing')
-                        ? tmpl
-                        : 'Indexing — ' + done + ' / ' + total + ' (' + pct + '%)';
-                    if (usedEl) usedEl.textContent = text;
-                    var self = this;
-                    var attempt = Math.min(this._warmingPollAttempt || 0, 8);
-                    var delay = Math.min(2000 * Math.pow(2, attempt), 10000);
+                    const attempt = Math.min(this._warmingPollAttempt || 0, 8);
+                    const delay = Math.min(2000 * Math.pow(2, attempt), 10000);
                     this._warmingPollAttempt = (this._warmingPollAttempt || 0) + 1;
-                    this._warmingPollTimer = setTimeout(function () {
-                        self._warmingPollTimer = null;
-                        if (self.loadStorageStats) self.loadStorageStats();
+                    this._warmingPollTimer = setTimeout(() => {
+                        this._warmingPollTimer = null;
+                        this.loadTodayCount();
                     }, delay);
                 } else {
                     this._warmingPollAttempt = 0;
                 }
             }
         } catch (e) {
-            console.warn('Failed to load storage stats:', e);
+            console.warn('Failed to load recording count:', e);
         }
-    },
-    
-    /**
-     * Resolve the slider's effective max based on the selected storage
-     * type. Pulls the live per-volume ceiling from storageInfo so card
-     * swaps update the slider after the next loadStorageSettings.
-     */
-    effectiveMaxLimitMb() {
-        switch (this.config.recordingsStorageType) {
-            case 'SD_CARD': return this.storageInfo.maxLimitMbSdCard;
-            case 'USB':     return this.storageInfo.maxLimitMbUsb;
-            default:        return this.storageInfo.maxLimitMb;
-        }
-    },
-
-    updateStorageLimitUI() {
-        const slider = document.getElementById('recLimitSlider');
-        const value = document.getElementById('recLimitValue');
-
-        const maxLimit = this.effectiveMaxLimitMb();
-
-        if (slider) {
-            slider.max = maxLimit;
-            slider.value = Math.min(this.config.recordingsLimitMb, maxLimit);
-        }
-        if (value) {
-            const mb = this.config.recordingsLimitMb;
-            value.textContent = mb >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (mb / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: mb});
-        }
-
-        const minLabel = document.getElementById('recLimitMin');
-        const maxLabel = document.getElementById('recLimitMax');
-        if (minLabel) minLabel.textContent = BYD.i18n.t('recording.unit_mb', {n: 100});
-        if (maxLabel) maxLabel.textContent = maxLimit >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (maxLimit / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: maxLimit});
-
-        this.updateBudgetBanner();
-    },
-
-    /**
-     * Render the combined-limit advisory. Passes the CURRENT (possibly unsaved)
-     * slider value as pending so the warning appears while dragging, not only
-     * after Apply. Guarded on the shared module being present so a cached page
-     * without the new script tag doesn't throw.
-     */
-    updateBudgetBanner() {
-        if (!BYD.storageBudget) return;
-        BYD.storageBudget.render('recBudgetBanner', this.storageInfo.storageBudget,
-            'recordings', this.config.recordingsLimitMb, this.config.recordingsStorageType);
-    },
-
-    /**
-     * Re-read ONLY the storage budget and re-render the advisory — for the dirty-page
-     * case, where the full reloadConfig is (correctly) suppressed to protect unsaved
-     * edits. Writes no control, so it is safe with edits in flight; the pending slider
-     * value in this.config is what the banner renders against either way.
-     */
-    async refreshBudgetOnly() {
-        if (!BYD.storageBudget || !document.getElementById('recBudgetBanner')) return;
-        try {
-            const resp = await fetch('/api/settings/storage');
-            const data = await resp.json();
-            if (!data || !data.success || !data.storageBudget) return;
-            this.storageInfo.storageBudget = data.storageBudget;
-            this.updateBudgetBanner();
-        } catch (e) { /* advisory only — keep the last render */ }
-    },
-    
-    updateStorageTypeUI() {
-        // Update storage type buttons
-        document.querySelectorAll('#recStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === this.config.recordingsStorageType));
-
-        // Storage fallback banner: configured an external volume but it's
-        // unavailable/full so recordings are actually landing on internal.
-        // The active!=configured divergence is computed server-side
-        // (recordingsStorageTypeActive); only render when the user picked an
-        // external target and it fell back to INTERNAL.
-        var fallbackBanner = document.getElementById('recStorageFallbackBanner');
-        if (fallbackBanner) {
-            var configured = this.config.recordingsStorageType;
-            var active = this.config.recordingsStorageTypeActive || configured;
-            var fellBack = (configured === 'SD_CARD' || configured === 'USB')
-                && active === 'INTERNAL';
-            fallbackBanner.style.display = fellBack ? 'flex' : 'none';
-            // Honest enforcement copy: while on the internal fallback the configured
-            // limit is clamped to what internal can hold. When that clamp is active
-            // (effective < configured), say so, so the user understands why fewer
-            // clips are retained than their (external-sized) limit implies.
-            var textEl = document.getElementById('recStorageFallbackText');
-            if (textEl && fellBack) {
-                var eff = this.storageInfo.recordingsEffectiveLimitMb || 0;
-                var cfg = this.config.recordingsLimitMb || 0;
-                if (eff > 0 && cfg > 0 && eff < cfg) {
-                    textEl.textContent = BYD.i18n.t('recording.storage_fallback_enforcing', {mb: eff});
-                } else {
-                    textEl.textContent = BYD.i18n.t('recording.storage_fallback_internal');
-                }
-            }
-        }
-
-        // SD card button state
-        const sdCardBtn = document.getElementById('btnRecSdCard');
-        if (sdCardBtn) {
-            sdCardBtn.disabled = !this.storageInfo.sdCardAvailable;
-            sdCardBtn.title = this.storageInfo.sdCardAvailable ? '' : BYD.i18n.t('recording.sd_card_unavailable');
-        }
-
-        // USB button state
-        const usbBtn = document.getElementById('btnRecUsb');
-        if (usbBtn) {
-            usbBtn.disabled = !this.storageInfo.usbAvailable;
-            usbBtn.title = this.storageInfo.usbAvailable ? '' : BYD.i18n.t('recording.usb_unavailable');
-        }
-
-        // SD card status block
-        const sdStatusEl = document.getElementById('recSdCardStatus');
-        if (sdStatusEl) {
-            sdStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('recSdStatusDot');
-            const textEl = document.getElementById('recSdStatusText');
-            const spaceEl = document.getElementById('recSdSpaceInfo');
-            if (this.storageInfo.sdCardAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    document.getElementById('recSdFree').textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.sdCardFreeSpace)});
-                    document.getElementById('recSdTotal').textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.sdCardTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        // USB status block
-        const usbStatusEl = document.getElementById('recUsbStatus');
-        if (usbStatusEl) {
-            usbStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('recUsbStatusDot');
-            const textEl = document.getElementById('recUsbStatusText');
-            const spaceEl = document.getElementById('recUsbSpaceInfo');
-            if (this.storageInfo.usbAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    document.getElementById('recUsbFree').textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.usbFreeSpace)});
-                    document.getElementById('recUsbTotal').textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.usbTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        // Storage path display
-        const pathEl = document.getElementById('recStoragePath');
-        if (pathEl && this.storageInfo.recordingsPath) {
-            const shortPath = this.storageInfo.recordingsPath.replace('/storage/emulated/0/', '');
-            pathEl.textContent = BYD.i18n.t('recording.saved_to', {path: shortPath});
-        }
-    },
-    
-    formatSize(bytes) {
-        if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(1) + ' GB';
-        if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
-        if (bytes >= 1000) return (bytes / 1000).toFixed(1) + ' KB';
-        return bytes + ' B';
-    },
-    
-    setStorageType(type) {
-        if (type === 'SD_CARD' && !this.storageInfo.sdCardAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.sd_card_unavailable'), 'error');
-            return;
-        }
-        if (type === 'USB' && !this.storageInfo.usbAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.usb_unavailable'), 'error');
-            return;
-        }
-
-        this.config.recordingsStorageType = type;
-        document.querySelectorAll('#recStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === type));
-
-        // Re-clamp slider value to the new volume's effective max so we don't
-        // ship a 80GB value to the server when the user just switched to a
-        // 32GB USB stick.
-        const newMax = this.effectiveMaxLimitMb();
-        if (this.config.recordingsLimitMb > newMax) {
-            this.config.recordingsLimitMb = newMax;
-        }
-        this.updateStorageLimitUI();
-        this.updateCdrCleanupVisibility();
-        this.markChanged();
-    },
-    
-    // ==================== CDR Cleanup ====================
-    
-    cdrConfig: {
-        enabled: false,
-        reservedSpaceMb: 2000,
-        protectedHours: 24,
-        minFilesKeep: 10
-    },
-    
-    async loadCdrConfig() {
-        // The cleanup card moved to storage.html; skip the slow CDR scan when it is not on this page.
-        if (!document.getElementById('cdrCleanupCard')) return false;
-        if (this._cdrWritesPending > 0) return false;
-        const writeVersion = this._cdrWriteVersion;
-        try {
-            const resp = await fetch('/api/storage/external');
-            const data = await resp.json();
-            if (data.success
-                    && this._cdrWritesPending === 0
-                    && writeVersion === this._cdrWriteVersion) {
-                this._cdrReady = true;
-                this.cdrConfig.enabled = !!data.cleanupEnabled;
-                if (typeof data.reservedSpaceMb === 'number') {
-                    this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-                }
-                if (typeof data.protectedHours === 'number') {
-                    this.cdrConfig.protectedHours = data.protectedHours;
-                }
-                if (typeof data.minFilesKeep === 'number') {
-                    this.cdrConfig.minFilesKeep = data.minFilesKeep;
-                }
-                
-                // Store CDR info
-                this.cdrInfo = {
-                    cdrPath: data.cdrPath,
-                    cdrUsage: data.cdrUsageFormatted,
-                    cdrFileCount: data.cdrFileCount,
-                    cdrProtected: data.cdrProtectedFormatted,
-                    cdrDeletable: data.cdrDeletableFormatted,
-                    totalFreed: data.totalBytesFreedFormatted,
-                    totalDeleted: data.totalFilesDeleted,
-                    monitoringActive: !!data.monitoringActive,
-                    lastCleanupTime: data.lastCleanupTime || 0,
-                    recommendAutoCleanup: !!data.recommendAutoCleanup
-                };
-
-                this.updateCdrUI();
-                return true;
-            }
-        } catch (e) {
-            console.warn('Failed to load CDR config:', e);
-        }
-        return false;
-    },
-    
-    updateCdrCleanupVisibility() {
-        const card = document.getElementById('cdrCleanupCard');
-        if (card) {
-            const wasVisible = card.style.display !== 'none';
-            const showCard = this.config.recordingsStorageType === 'SD_CARD' && this.storageInfo.sdCardAvailable;
-            card.style.display = showCard ? 'block' : 'none';
-            
-            if (showCard) {
-                if (!wasVisible) this._cdrReady = false;
-                this.updateCdrUI();
-                return this.loadCdrConfig();
-            }
-        }
-        return Promise.resolve(false);
-    },
-    
-    updateCdrUI() {
-        // Update toggle
-        const toggle = document.getElementById('cdrCleanupEnabled');
-        if (toggle) {
-            if (!this._cdrTogglePending) toggle.checked = this.cdrConfig.enabled;
-            toggle.disabled = !this._cdrReady
-                || this._cdrTogglePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || !!this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0;
-        }
-        const cleanupButton = document.getElementById('cdrCleanupNow');
-        if (cleanupButton) {
-            cleanupButton.disabled = !this._cdrReady || !this.cdrConfig.enabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || !!this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0;
-        }
-        
-        // Update badge
-        const badge = document.getElementById('cdrCleanupBadge');
-        if (badge) {
-            badge.textContent = this.cdrConfig.enabled ? BYD.i18n.t('status.on') : BYD.i18n.t('status.off');
-            badge.className = 'status-badge ' + (this.cdrConfig.enabled ? 'active' : 'inactive');
-        }
-        
-        // Update sliders
-        const reservedSlider = document.getElementById('cdrReservedSlider');
-        const reservedValue = document.getElementById('cdrReservedValue');
-        if (reservedSlider) {
-            reservedSlider.value = this.cdrConfig.reservedSpaceMb;
-            reservedSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (reservedValue) reservedValue.textContent = this.cdrConfig.reservedSpaceMb >= 1000
-            ? BYD.i18n.t('recording.unit_gb', {n: (this.cdrConfig.reservedSpaceMb / 1000)})
-            : BYD.i18n.t('recording.unit_mb', {n: this.cdrConfig.reservedSpaceMb});
-
-        const protectedSlider = document.getElementById('cdrProtectedSlider');
-        const protectedValue = document.getElementById('cdrProtectedValue');
-        if (protectedSlider) {
-            protectedSlider.value = this.cdrConfig.protectedHours;
-            protectedSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (protectedValue) protectedValue.textContent = BYD.i18n.t('recording.unit_hours', {n: this.cdrConfig.protectedHours});
-        
-        const minKeepSlider = document.getElementById('cdrMinKeepSlider');
-        const minKeepValue = document.getElementById('cdrMinKeepValue');
-        if (minKeepSlider) {
-            minKeepSlider.value = this.cdrConfig.minFilesKeep;
-            minKeepSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (minKeepValue) minKeepValue.textContent = this.cdrConfig.minFilesKeep;
-        
-        // Update info
-        if (this.cdrInfo) {
-            const pathEl = document.getElementById('cdrPath');
-            if (pathEl) pathEl.textContent = this.cdrInfo.cdrPath || BYD.i18n.t('recording.not_found');
-
-            const usageEl = document.getElementById('cdrUsage');
-            if (usageEl) usageEl.textContent = this.cdrInfo.cdrUsage || '--';
-
-            const countEl = document.getElementById('cdrFileCount');
-            if (countEl) countEl.textContent = this.cdrInfo.cdrFileCount || '0';
-
-            const protEl = document.getElementById('cdrProtected');
-            if (protEl) protEl.textContent = this.cdrInfo.cdrProtected || '--';
-
-            const deletableEl = document.getElementById('cdrDeletable');
-            if (deletableEl) deletableEl.textContent = this.cdrInfo.cdrDeletable || '--';
-
-            const monEl = document.getElementById('cdrMonitoring');
-            if (monEl) {
-                if (!this.cdrConfig.enabled) {
-                    monEl.textContent = BYD.i18n.t('common.disabled');
-                    monEl.style.color = '';
-                } else if (this.cdrInfo.monitoringActive) {
-                    monEl.textContent = BYD.i18n.t('common.running');
-                    monEl.style.color = '#22c55e';
-                } else {
-                    monEl.textContent = BYD.i18n.t('common.idle');
-                    monEl.style.color = '#94a3b8';
-                }
-            }
-
-            const lastEl = document.getElementById('cdrLastCleanup');
-            if (lastEl) lastEl.textContent = this._formatRelativeTime(this.cdrInfo.lastCleanupTime);
-
-            const banner = document.getElementById('cdrRecommendBanner');
-            if (banner) banner.style.display = this.cdrInfo.recommendAutoCleanup ? 'block' : 'none';
-
-            const freedEl = document.getElementById('cdrTotalFreed');
-            if (freedEl) freedEl.textContent = this.cdrInfo.totalFreed || '0 B';
-
-            const deletedEl = document.getElementById('cdrTotalDeleted');
-            if (deletedEl) deletedEl.textContent = this.cdrInfo.totalDeleted || '0';
-        }
-    },
-
-    _formatRelativeTime(ts) {
-        if (!ts || ts <= 0) return BYD.i18n.t('recording.never');
-        const diffSec = Math.floor((Date.now() - ts) / 1000);
-        if (diffSec < 0) return BYD.i18n.t('recording.just_now');
-        if (diffSec < 60) return BYD.i18n.t('recording.seconds_ago', {n: diffSec});
-        if (diffSec < 3600) return BYD.i18n.t('recording.minutes_ago', {n: Math.floor(diffSec / 60)});
-        if (diffSec < 86400) return BYD.i18n.t('recording.hours_ago', {n: Math.floor(diffSec / 3600)});
-        return BYD.i18n.t('recording.days_ago', {n: Math.floor(diffSec / 86400)});
-    },
-    
-    async toggleCdrCleanup() {
-        const toggle = document.getElementById('cdrCleanupEnabled');
-        if (!toggle || !this._hydrated || !this._cdrReady
-                || this._cdrTogglePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0) return;
-        const enabled = toggle.checked;
-        const previous = this.cdrConfig.enabled;
-        let saved = false;
-        this._cdrTogglePending = true;
-        this._cdrWriteVersion++;
-        this._cdrWritesPending++;
-        this.updateCdrUI();
-        try {
-            const data = await this._postJson('/api/storage/external/config', { enabled });
-            if (!data) {
-                this.cdrConfig.enabled = previous;
-                if (BYD.utils && BYD.utils.toast) {
-                    BYD.utils.toast(BYD.i18n.t('recording.cdr_toggle_failed'), 'error');
-                }
-                return;
-            }
-            saved = true;
-            this.cdrConfig.enabled = data.cleanupEnabled == null
-                ? enabled : !!data.cleanupEnabled;
-            if (typeof data.reservedSpaceMb === 'number') {
-                this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            }
-            if (typeof data.protectedHours === 'number') {
-                this.cdrConfig.protectedHours = data.protectedHours;
-            }
-            if (typeof data.minFilesKeep === 'number') {
-                this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            }
-            this.updateCdrUI();
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(
-                    this.cdrConfig.enabled
-                        ? BYD.i18n.t('recording.cdr_enabled')
-                        : BYD.i18n.t('recording.cdr_disabled'),
-                    'success'
-                );
-            }
-        } finally {
-            this._cdrWritesPending--;
-            this._cdrTogglePending = false;
-            if (!saved) this._cdrReady = false;
-            this.updateCdrUI();
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrConfig();
-            }
-        }
-    },
-    
-    updateCdrReserved(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.reservedSpaceMb = parseInt(value);
-        this._cdrDirty.reservedSpaceMb = this.cdrConfig.reservedSpaceMb;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrReservedValue');
-        const v = parseInt(value);
-        if (el) el.textContent = v >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (v / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: v});
-        this.saveCdrConfig();
-    },
-
-    updateCdrProtected(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.protectedHours = parseInt(value);
-        this._cdrDirty.protectedHours = this.cdrConfig.protectedHours;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrProtectedValue');
-        if (el) el.textContent = BYD.i18n.t('recording.unit_hours', {n: parseInt(value)});
-        this.saveCdrConfig();
-    },
-    
-    updateCdrMinKeep(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.minFilesKeep = parseInt(value);
-        this._cdrDirty.minFilesKeep = this.cdrConfig.minFilesKeep;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrMinKeepValue');
-        if (el) el.textContent = value;
-        this.saveCdrConfig();
-    },
-    
-    saveCdrConfig() {
-        if (this._cdrSaveTimer) clearTimeout(this._cdrSaveTimer);
-        this._cdrSaveTimer = setTimeout(() => {
-            this._cdrSaveTimer = null;
-            this._flushCdrConfig();
-        }, 200);
-        this.updateCdrUI();
-    },
-
-    async _flushCdrConfig() {
-        if (!this._hydrated || !this._cdrReady) return;
-        const body = this._cdrDirty;
-        this._cdrDirty = {};
-        if (Object.keys(body).length === 0) return;
-        const writeVersion = this._cdrWriteVersion;
-        this._cdrWritesPending++;
-        this.updateCdrUI();
-        let saved = false;
-        try {
-            const data = await this._postJson('/api/storage/external/config', body);
-            if (!data) return;
-            saved = true;
-            if (writeVersion !== this._cdrWriteVersion) return;
-            if (data.cleanupEnabled != null) {
-                this.cdrConfig.enabled = !!data.cleanupEnabled;
-            }
-            this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            this.cdrConfig.protectedHours = data.protectedHours;
-            this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            this.updateCdrUI();
-        } finally {
-            this._cdrWritesPending--;
-            if (!saved) this._cdrReady = false;
-            this.updateCdrUI();
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrConfig();
-            }
-        }
-    },
-    
-    async triggerCdrCleanup() {
-        const button = document.getElementById('cdrCleanupNow');
-        if (!this._hydrated || !this._cdrReady || !this.cdrConfig.enabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0
-                || (button && button.disabled)) return;
-        this._cdrCleanupPending = true;
-        this.updateCdrUI();
-        try {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.cdr_cleaning'), 'info');
-
-            const resp = await fetch('/api/storage/external/cleanup', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({})
-            });
-            const data = await resp.json();
-
-            if (data.success) {
-                const msg = data.filesDeleted > 0
-                    ? BYD.i18n.t('recording.cdr_freed', {size: data.freedFormatted, files: data.filesDeleted})
-                    : BYD.i18n.t('recording.cdr_no_cleanup');
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
-
-                // Refresh CDR info
-                this.loadCdrConfig();
-            } else {
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(data.error || BYD.i18n.t('recording.cdr_cleanup_failed'), 'error');
-            }
-        } catch (e) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.cdr_trigger_failed'), 'error');
-        } finally {
-            this._cdrCleanupPending = false;
-            this.updateCdrUI();
-        }
-    },
-    
-    updateRecLimit(value) {
-        this.config.recordingsLimitMb = parseInt(value);
-        const v = parseInt(value);
-        const limitLabel = document.getElementById('recLimitValue');
-        if (limitLabel) limitLabel.textContent = v >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (v / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: v});
-        // Live advisory while dragging — the point at which the user crosses the
-        // volume's capacity is exactly when they need to know.
-        this.updateBudgetBanner();
-        this.markChanged();
     },
 
     /**
      * Lens-dewarp slider (0..100). Updates the displayed label and marks
      * the quality tab dirty — Apply persists via /api/settings/unified
      * which fires UnifiedConfigManager listeners; the active recorder picks
-     * up the new value within one frame, no segment rotation needed.
+     * up the new value within one frame. The CPU engine starts a new segment
+     * when correction turns on or off (its clips are corrected at playback).
      *
      * Also lightly debounced live-pushes to the daemon so users get
      * immediate visual confirmation without having to hit Apply for every
@@ -1240,6 +444,8 @@ BYD.recording = {
             label.textContent = (v === 0) ? offTxt : (v + '%');
         }
         this.markChanged();
+        // Put back (settings never arrived): nothing goes live either.
+        if (this.config.rectifyStrength !== v) return;
         // Debounced live POST so the recorder applies the new value as the
         // user drags. Avoids hammering the daemon on every input event.
         if (this._rectifyDebounce) clearTimeout(this._rectifyDebounce);
@@ -1292,15 +498,14 @@ BYD.recording = {
      *   quality  — recordingQuality, recordingCodec, cameraFps
      *   oem      — oemRecordingMode
      *   status   — read-only
-     * Storage moved to storage.html: its fields still load here but are not
-     * edited, so they must not mark this page dirty.
+     * Storage is managed separately on storage.html.
      * (recordingBitrate field removed; tier-based recordingQuality replaces it.
      *  streamingQuality moved to the camera controller dropdown in index.html.)
      */
     _recTabFieldMap: {
         capture: ['recordingMode', 'proximityGuard'],
         quality: ['recordingQuality', 'recordingCodec', 'cameraFps', 'rectifyStrength', 'segmentDurationMinutes'],
-        oem:     ['oemRecordingMode']
+        oem:     ['oemRecordingMode', 'oemFpsMode', 'oemFps', 'oemProximityIdle']
     },
 
     _tabDirty: function () {
@@ -1323,6 +528,21 @@ BYD.recording = {
 
     markChanged() {
         var dirtyByTab = this._tabDirty();
+        // An edit on a tab whose settings never arrived is put back: Apply would save the defaults.
+        var refused = false;
+        for (var tab in dirtyByTab) {
+            if (!dirtyByTab[tab] || this._tabLoaded(tab)) continue;
+            this._recTabFieldMap[tab].forEach(function (k) {
+                var v = this.savedConfig[k];
+                this.config[k] = v === undefined ? v : JSON.parse(JSON.stringify(v));
+            }, this);
+            dirtyByTab[tab] = false;
+            refused = true;
+        }
+        if (refused) {
+            this.updateUI();
+            this._toastNotLoaded();
+        }
         this.hasUnsavedChanges = false;
         for (var k in dirtyByTab) {
             if (dirtyByTab[k]) { this.hasUnsavedChanges = true; break; }
@@ -1424,17 +644,12 @@ BYD.recording = {
             }
         }
 
-        this.updateStorageLimitUI();
-        this.updateStorageTypeUI();
         // File size estimate is now rendered by renderActiveEstimate() (called
         // earlier in updateUI). The legacy updateFileSizeEstimate() that
         // computed sizes locally from a hardcoded bitrate map was removed —
         // size + qualityEquivalent now come from the server via the
         // recordingQualityOptions / activeRecordingEstimate API fields.
 
-        // Show CDR cleanup card if SD card is selected
-        this.updateCdrCleanupVisibility();
-        
         // Reset Apply button state after UI update (no unsaved changes after load)
         this.hasUnsavedChanges = false;
         const btn = document.getElementById('btnApply');
@@ -1511,6 +726,59 @@ BYD.recording = {
         this.markChanged();
     },
 
+    // Capability metadata is advisory and stays outside the editable config.
+    async refreshCodecAvailability() {
+        if (document.hidden || !document.getElementById('codecAvailabilityNote') || this._codecRefreshPending) return;
+        this._codecRefreshPending = true;
+        try {
+            const response = await fetch('/api/settings/quality');
+            if (response.ok) {
+                const data = await response.json();
+                if (data.success) this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
+            }
+        } catch (e) { /* best-effort advisory */ }
+        finally { this._codecRefreshPending = false; }
+    },
+
+    renderCodecAvailability(availability, runtime) {
+        const note = document.getElementById('codecAvailabilityNote');
+        if (!note) return;
+        const translate = (key, fallback) => {
+            const value = BYD.i18n && BYD.i18n.t && BYD.i18n.t(key);
+            return value && value !== key ? value : fallback;
+        };
+        const runtimeNote = document.getElementById('codecRuntimeNote');
+        if (runtimeNote) {
+            const codec = runtime && runtime.codec;
+            const message = codec === 'H264' && runtime.hevcFallback
+                ? translate('recording.codec_runtime_fallback', 'Current encoder output: H.264 (session fallback from H.265).')
+                : codec === 'H264' || codec === 'H265'
+                    ? translate('recording.codec_runtime_output', 'Current encoder output:')
+                        + ' ' + (codec === 'H264' ? 'H.264' : 'H.265')
+                    : '';
+            runtimeNote.hidden = !message;
+            if (runtimeNote.textContent !== message) runtimeNote.textContent = message;
+        }
+        const known = value => value === true || value === false;
+        note.hidden = !availability || (!known(availability.H264) && !known(availability.H265));
+        if (note.hidden) {
+            note.textContent = '';
+            return;
+        }
+        const status = value => value === true
+            ? translate('recording.codec_capability_advertised', 'hardware support advertised')
+            : value === false
+                ? translate('recording.codec_capability_missing', 'preferred encoder does not advertise hardware support')
+                : translate('recording.codec_capability_unknown', 'support unknown');
+        const scope = availability.stale === true
+            ? translate('recording.codec_capability_stale',
+                'Last known GPU recording capabilities (refresh pending; not a recording test):')
+            : translate('recording.codec_capability_scope',
+                'Saved driving and parked GPU recording settings (not a recording test):');
+        const message = scope + ' H.264: ' + status(availability.H264) + '; H.265: ' + status(availability.H265);
+        if (note.textContent !== message) note.textContent = message;
+    },
+
     setCodec(codec) {
         this.config.recordingCodec = codec;
         document.querySelectorAll('#codecBtns .btn-toggle').forEach(btn =>
@@ -1562,6 +830,7 @@ BYD.recording = {
             const r = await fetch('/api/settings/quality');
             if (!r.ok) return;
             const data = await r.json();
+            if (data && data.success) this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
             if (data && data.recordingQualityOptions) {
                 this.config.recordingQualityOptions = data.recordingQualityOptions;
                 this.config.qualityOptionsByFps = data.qualityOptionsByFps || null;
@@ -1605,7 +874,11 @@ BYD.recording = {
 
         const native = document.getElementById('nativeResolution');
         if (native && this.config.nativeResolution) {
-            native.textContent = this.config.nativeResolution;
+            // The server sends this fixed English spec; show the translated one when it matches.
+            const specKey = 'surveillance.native_mosaic_spec';
+            const spec = BYD.i18n.t(specKey);
+            native.textContent = (this.config.nativeResolution === '2560\u00d71920 mosaic \u00b7 4 \u00d7 1280\u00d7960 cameras'
+                    && spec && spec !== specKey) ? spec : this.config.nativeResolution;
         }
     },
 
@@ -1616,16 +889,15 @@ BYD.recording = {
         const actual = this.config.cameraFpsActual;
         if (actual == null) { row.style.display = 'none'; return; }
         row.style.display = '';
-        if (this.config.cameraFpsClampNote) {
-            el.textContent = this.config.cameraFpsClampNote;
+        const requested = this.config.cameraFpsRequested;
+        if (requested) {
+            const key = 'recording.fps_clamp_note';
+            const note = BYD.i18n.t(key, { actual: Math.round(actual), requested: requested });
+            el.textContent = (note && note !== key) ? note : (this.config.cameraFpsClampNote || (actual + ' fps'));
         } else {
-            el.textContent = actual + ' fps';
+            const unit = BYD.i18n.t('recording.unit_fps', { n: actual });
+            el.textContent = (unit && unit !== 'recording.unit_fps') ? unit : (actual + ' fps');
         }
-    },
-
-    updateRetention(value) {
-        // Deprecated - retention days no longer used
-        console.log('Retention days setting deprecated');
     },
 
     /**
@@ -1655,6 +927,10 @@ BYD.recording = {
     },
 
     async _saveSettingsNow() {
+        if (!this._tabLoaded(this._activeTabId())) {
+            this._toastNotLoaded();
+            return;
+        }
         const btn = document.getElementById('btnApply');
         const origHtml = btn ? btn.innerHTML : null;
         const savedBefore = this.savedConfig
@@ -1669,7 +945,6 @@ BYD.recording = {
             // could have been edited on the visible tab. Saves on Quality
             // tab no longer overwrite Storage/Proximity-Guard prefs the user
             // may have changed on another device while this tab was open.
-            let storageData = {};
             let qualityRejectedFields = [];
             const prevFps = this.savedConfig ? this.savedConfig.cameraFps : 15;
 
@@ -1767,53 +1042,26 @@ BYD.recording = {
                 if (!proxResp.ok || !proxData || proxData.success !== true) {
                     throw new Error((proxData && proxData.error) || ('proximity guard ' + proxResp.status));
                 }
-            } else if (activeTab === 'storage') {
-                const storageResp = await fetch('/api/settings/storage', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        recordingsLimitMb: this.config.recordingsLimitMb,
-                        recordingsStorageType: this.config.recordingsStorageType
-                    })
-                });
-                storageData = await storageResp.json();
-                // The daemon answers HTTP 200 with {success:false} when a
-                // requested storage-TYPE change is rejected (target volume
-                // unavailable). The server handles the type change FIRST and
-                // returns before touching the limit, so on rejection neither
-                // field was committed — revert both optimistic fields to the
-                // last-applied baseline, re-render, and throw so the catch shows
-                // an error toast instead of a false "applied" + baking the
-                // rejected value into savedConfig.
-                if (!storageResp.ok || !storageData || storageData.success !== true) {
-                    if (this.savedConfig) {
-                        this.config.recordingsStorageType = this.savedConfig.recordingsStorageType;
-                        this.config.recordingsLimitMb = this.savedConfig.recordingsLimitMb;
-                    }
-                    this.updateStorageLimitUI();
-                    this.updateStorageTypeUI();
-                    throw new Error((storageData && storageData.error)
-                        || ('storage ' + storageResp.status));
-                }
-                // Re-sync config to the value the daemon actually committed
-                // (it clamps to the active volume ceiling). This closes the
-                // stale-read window: the savedConfig snapshot below — and any
-                // reload that fires after — now baseline off the true persisted
-                // value instead of the optimistic pre-save number.
-                if (typeof storageData.recordingsLimitMb === 'number') {
-                    this.config.recordingsLimitMb = storageData.recordingsLimitMb;
-                }
-                if (storageData.recordingsStorageType) {
-                    this.config.recordingsStorageType = storageData.recordingsStorageType;
-                }
             } else if (activeTab === 'oem') {
                 const oemMode = this.config.oemRecordingMode || 'off';
+                const oemBody = { recordingMode: oemMode };
+                // Frame-rate fields only when the user changed them, so an untouched
+                // stored value (e.g. 25) is never rewritten.
+                const sc = this.savedConfig;
+                if (this._oemFpsLoaded && sc && (this.config.oemFpsMode !== sc.oemFpsMode
+                        || this.config.oemFps !== sc.oemFps)) {
+                    oemBody.fpsMode = this.config.oemFpsMode;
+                    if (this.config.oemFpsMode !== 'follow') oemBody.fps = this.config.oemFps;
+                }
+                if (this._oemFpsLoaded && sc && this.config.oemProximityIdle !== sc.oemProximityIdle) {
+                    oemBody.proximityIdleThrottle = !!this.config.oemProximityIdle;
+                }
                 let oemErr = null;
                 try {
                     const oemResp = await fetch('/api/oem-dashcam/config', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ recordingMode: oemMode })
+                        body: JSON.stringify(oemBody)
                     });
                     const oemData = await oemResp.json();
                     if (!oemResp.ok || !oemData || oemData.success !== true) {
@@ -1828,7 +1076,12 @@ BYD.recording = {
                 // this, a rejected mode change leaves the picker showing a
                 // value the server refused to accept.
                 // A rejected pick is dropped, so no later load can keep showing it.
-                if (oemErr && this.savedConfig) this.config.oemRecordingMode = this.savedConfig.oemRecordingMode;
+                if (oemErr && this.savedConfig) {
+                    this.config.oemRecordingMode = this.savedConfig.oemRecordingMode;
+                    this.config.oemFpsMode = this.savedConfig.oemFpsMode;
+                    this.config.oemFps = this.savedConfig.oemFps;
+                    this.config.oemProximityIdle = this.savedConfig.oemProximityIdle;
+                }
                 if (!oemErr && oemMode !== 'off') this._pollOemDashcamUntilSettled();
                 else { try { await this.loadOemDashcam(true); } catch (_) {} }
                 if (oemErr) throw oemErr;
@@ -1872,8 +1125,8 @@ BYD.recording = {
                 this.refetchQualityOptions();
             }
 
-            // Refresh storage stats after save (cleanup may have run)
-            setTimeout(() => this.loadStorageStats(), 1000);
+            // Refresh the Today counter after saving.
+            setTimeout(() => this.loadTodayCount(), 1000);
 
             // Toast policy: a single toast at the end of save. Severity is
             // derived from the most-pessimistic outcome — if the server kept
@@ -1886,10 +1139,11 @@ BYD.recording = {
                 const fields = qualityRejectedFields.join(', ');
                 const submittedQualityFieldCount = 4; // recordingQuality, recordingCodec, cameraFps, segmentDurationMinutes
                 if (qualityRejectedFields.length >= submittedQualityFieldCount) {
-                    msg = 'No changes applied — values rejected: ' + fields;
+                    msg = BYD.i18n.t('recording.values_rejected_all', {fields: fields}) || ('No changes applied — values rejected: ' + fields);
                     severity = 'error';
                 } else {
-                    msg = BYD.i18n.t('recording.settings_applied') + ' — but kept old values for: ' + fields;
+                    msg = BYD.i18n.t('recording.kept_old_values', {applied: BYD.i18n.t('recording.settings_applied'), fields: fields})
+                        || (BYD.i18n.t('recording.settings_applied') + ' — but kept old values for: ' + fields);
                     severity = 'warn';
                 }
             } else {
@@ -1899,9 +1153,6 @@ BYD.recording = {
                 }
                 if (activeTab === 'quality' && this.config.cameraFps !== prevFps) {
                     msg += ' - ' + BYD.i18n.t('recording.fps_next_acc_on');
-                }
-                if (storageData.cleanup && storageData.cleanup.recordingsToDelete) {
-                    msg = BYD.i18n.t('recording.settings_applied_deleting', {files: storageData.cleanup.recordingsFilesEstimate, size: storageData.cleanup.recordingsToDelete});
                 }
             }
 
@@ -2157,6 +1408,7 @@ BYD.recording = {
                 inputUrl.value = advCfg.customNominatimBase || '';
                 inputUrl.disabled = !recCfg.enabled;
             }
+            this._geocodingLoaded = true;
             return true;
         } catch (e) {
             console.warn('Failed to load geocoding state:', e);
@@ -2319,6 +1571,7 @@ BYD.recording = {
             const data = await resp.json();
             if (data && data.success) {
                 this._renderNativeDvrCard(data.state || 'enabled');
+                this._nativeDvrLoaded = true;
             }
         } catch (e) {
             console.warn('Failed to load native DVR state:', e);
@@ -2416,6 +1669,12 @@ BYD.recording = {
             [modeRow, modeSelector, telRow, statusRow].forEach(el => {
                 if (el) el.style.display = idUnset ? 'none' : '';
             });
+            if (idUnset) {
+                ['oemFpsRow', 'oemProximityIdleRow'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.style.display = 'none';
+                });
+            }
             // Native DVR card hides when there's no OEM camera id — the
             // factory dashcam disable is meaningless without an OEM
             // pipeline to take its place.
@@ -2463,6 +1722,7 @@ BYD.recording = {
                 const card = r.closest('.mode-option').querySelector('.mode-card');
                 if (card) card.classList.toggle('mode-card-active', r.checked);
             });
+            this._hydrateOemFps(sdata, forceServerMode);
             // Hydrated — drop the dim/busy state.
             const selector = card.querySelector('.mode-selector');
             if (selector) {
@@ -2483,218 +1743,19 @@ BYD.recording = {
                 this.updateTelemetryFieldsVisibility('oemDashcam', !!(telCb && telCb.checked));
             }
 
-            // Surface pipeline + recording state. Status badge + status row
-            // both reflect the same source so the user sees one consistent
-            // truth.
-            const statusEl = document.getElementById('oemPipelineStatus');
-            const statusHint = document.getElementById('oemPipelineStatusHint');
-            const badge = document.getElementById('oemPipelineBadge');
-            const off = mode === 'off';
-            const running = !!(sdata && sdata.pipelineRunning);
-            const recording = !!(sdata && sdata.recording);
-            // Off mode masks the error state — when the user has
-            // explicitly disabled the pipeline, a previous lastStartError
-            // is stale and shouldn't paint the badge red. Errored is
-            // also mutually exclusive with active/inactive below. Two
-            // distinct sources: lastStartError (failed to come up) and
-            // lastWriteError (disk writer aborted mid-clip — SD unmount /
-            // full volume). Either one paints the badge red so the user
-            // doesn't see "Recording" while the muxer is dead.
-            const startErr = !!(sdata && sdata.lastStartError && !running && !recording && !off);
-            const writeErr = !!(sdata && sdata.lastWriteError && !off);
-            const errored = startErr || writeErr;
-            const errorMsg = (sdata && sdata.lastWriteError) || (sdata && sdata.lastStartError) || '';
-            if (badge) {
-                // Compute exactly one of {errored, active, inactive} so
-                // the toggles can never end up with two classes set
-                // (which would let CSS specificity pick the wrong color).
-                const isActive = !off && (running || recording);
-                const isInactive = !errored && !isActive;
-                badge.classList.toggle('errored', errored);
-                badge.classList.toggle('active', isActive);
-                badge.classList.toggle('inactive', isInactive);
-                // Track the localized key on data-i18n so a later
-                // language switch (which re-runs i18n.applyTranslations
-                // over every [data-i18n] node) finds the CURRENT key
-                // instead of the stale "status_idle" sitting in the
-                // markup. Without this, switching languages mid-session
-                // resets the badge to "Idle" regardless of true state.
-                const badgeKey = errored ? 'oem_dashcam.status_error'
-                    : off ? 'oem_dashcam.status_idle'
-                    : recording ? 'oem_dashcam.status_recording'
-                    : running ? 'oem_dashcam.status_armed'
-                    : 'oem_dashcam.status_starting';
-                badge.setAttribute('data-i18n', badgeKey);
-                badge.textContent = BYD.i18n.t(badgeKey);
-                // Reveal post-hydration so the localized text appears
-                // without flashing the English "Idle" inline default.
-                // Use opacity (not visibility) so the badge stays in
-                // the a11y tree even before hydration.
-                badge.style.opacity = '';
-            }
-            if (statusEl) {
-                if (errored) {
-                    // Concatenated string — strip data-i18n so a language
-                    // switch's mass re-translate doesn't overwrite the
-                    // appended dynamic error suffix.
-                    const prefixKey = writeErr
-                        ? 'oem_dashcam.write_error_prefix'
-                        : 'oem_dashcam.start_error_prefix';
-                    statusEl.removeAttribute('data-i18n');
-                    statusEl.textContent = BYD.i18n.t(prefixKey) + errorMsg;
-                    // Toast once per distinct error string. visibilitychange
-                    // + 10s reload would otherwise re-fire the same error
-                    // toast every poll, drowning legitimate notifications.
-                    if (errorMsg !== this._lastShownOemError) {
-                        this._lastShownOemError = errorMsg;
-                        if (BYD.utils && BYD.utils.toast) BYD.utils.toast(statusEl.textContent, 'error');
-                    }
-                } else {
-                    // Any non-error terminal state — clear the dedup
-                    // marker so a future error re-toasts once.
-                    this._lastShownOemError = null;
-                    const statusKey = off ? 'oem_dashcam.status_idle'
-                        : recording ? 'oem_dashcam.status_recording'
-                        : running ? 'oem_dashcam.status_armed'
-                        : 'oem_dashcam.status_starting';
-                    statusEl.setAttribute('data-i18n', statusKey);
-                    statusEl.textContent = BYD.i18n.t(statusKey);
-                }
-            }
-            if (statusHint) {
-                const hintKey = off ? 'oem_dashcam.status_hint_off'
-                    : (mode === 'continuous'
-                        ? 'oem_dashcam.status_hint_continuous_recording'
-                        : 'oem_dashcam.status_hint_smart_recording');
-                statusHint.setAttribute('data-i18n', hintKey);
-                statusHint.textContent = BYD.i18n.t(hintKey);
-            }
-            // Mark that this run completed a real hydration. The catch
-            // path below uses this to decide whether to clobber the
-            // badge to "Idle" — if we've ever hydrated, a transient
-            // /api/settings/quality blip should NOT regress the visible
-            // state, since the real status is more useful than a hard
-            // reset to idle.
-            this._oemEverHydrated = true;
+            BYD.oemDashcamSettings.renderStatus(this, mode, sdata,
+                'oem_dashcam.status_hint_continuous_recording',
+                'oem_dashcam.status_hint_smart_recording');
         } catch (e) {
             console.warn('Failed to load OEM dashcam settings:', e);
-            // Only reset badge if WE are still the most-recent load
-            // AND we've never successfully hydrated. Once we have a
-            // real status painted, leave it alone — a transient fetch
-            // blip shouldn't visually downgrade to "Idle".
-            if (this._oemLoadToken === myToken && !this._oemEverHydrated) {
-                const b = document.getElementById('oemPipelineBadge');
-                if (b) {
-                    b.classList.remove('errored', 'active');
-                    b.classList.add('inactive');
-                    // BYD.i18n is guaranteed loaded by init order — the
-                    // shell hydrates i18n before mounting recording.js.
-                    b.textContent = BYD.i18n.t('oem_dashcam.status_idle');
-                }
-            }
+            BYD.oemDashcamSettings.loadFailed(this, myToken);
         } finally {
-            // The dim-clear is unconditional — even a superseded run (token
-            // bumped by a concurrent reload) must lift the busy state on
-            // its way out. Without this, a network blip during init's call
-            // followed by an immediately-superseding visibilitychange call
-            // could leave aria-busy="true" sticky if the second call also
-            // fails. Costs nothing to clear it twice; costs a permanently
-            // un-clickable picker to clear it never.
-            if (selectorForBusy) {
-                selectorForBusy.removeAttribute('aria-busy');
-                selectorForBusy.removeAttribute('data-hydrating');
-            }
-            // Only the winner reveals the badge.
-            // Older loads that lost the token race must not reveal a badge
-            // whose text the newer load hasn't yet written. Also clear
-            // inline display:'none' from any prior id-unset run so a
-            // successful re-load actually shows the badge.
-            if (this._oemLoadToken === myToken) {
-                const _b = document.getElementById('oemPipelineBadge');
-                if (_b) {
-                    _b.style.opacity = '';
-                    // Only re-reveal the badge when the run completed a
-                    // real hydration AND the cached id-unset gate
-                    // hasn't flipped on us. runIsIdUnset is local-per
-                    // call so a fetch failure mid-run leaves it false;
-                    // this._oemIdUnset survives the catch and prevents
-                    // a finally-block reveal from undoing a prior
-                    // id-unset hide.
-                    if (!runIsIdUnset && this._oemIdUnset !== true) _b.style.display = '';
-                }
-            }
+            BYD.oemDashcamSettings.finishLoad(this, myToken, selectorForBusy, runIsIdUnset);
         }
     },
 
-    /**
-     * Poll /api/oem-dashcam/config until pipelineRunning flips true or
-     * lastStartError is recorded. Refreshes the recording.html OEM card on
-     * every transition. Backs off geometrically and gives up after a hard
-     * ceiling so a wedged daemon doesn't loop forever.
-     *
-     * Cancellable: a second call (e.g. user toggles off then on again)
-     * cancels the in-flight poll via the _oemPollToken epoch.
-     */
     _pollOemDashcamUntilSettled() {
-        const token = (this._oemPollToken || 0) + 1;
-        this._oemPollToken = token;
-        // 0.5s, 1s, 2s, 3s, 4s, 5s, 5s, 5s — total ~25s ceiling. Most
-        // starts settle by 6-9s; the long tail covers slow HALs.
-        const delays = [500, 1000, 2000, 3000, 4000, 5000, 5000, 5000];
-        let prevSerialized = null;
-        const tick = async (i) => {
-            if (this._oemPollToken !== token) return;       // cancelled
-            if (i >= delays.length) {
-                // Hard ceiling reached without pipelineRunning or
-                // lastStartError. Re-hydrate the UI so the badge can't
-                // sit on a stale "Starting…" forever, and surface the
-                // timeout to the user with a toast.
-                try { await this.loadOemDashcam(); } catch (_) {}
-                if (BYD.utils && BYD.utils.toast) {
-                    BYD.utils.toast(BYD.i18n.t('oem_dashcam.start_timeout'), 'warn');
-                }
-                return;
-            }
-            await new Promise(r => setTimeout(r, delays[i]));
-            if (this._oemPollToken !== token) return;
-            try {
-                const r = await fetch('/api/oem-dashcam/config');
-                const d = await r.json();
-                // Post-fetch token check — without this a superseded
-                // poll's terminal tick whose fetch resolves AFTER the
-                // user toggled off would still call loadOemDashcam and
-                // overwrite the new state.
-                if (this._oemPollToken !== token) return;
-                if (!d || !d.success) {
-                    if (d && d.starting === false) {
-                        // Permanent rejection from the daemon — stop
-                        // polling and refresh the card so the user
-                        // sees the terminal state immediately.
-                        await this.loadOemDashcam();
-                        return;
-                    }
-                    return tick(i + 1);
-                }
-                if (d.pipelineRunning || d.lastStartError) {
-                    await this.loadOemDashcam();
-                    return;
-                }
-                // Mid-startup state changes (e.g. encoder→muxer→writer)
-                // each emit a distinct config payload. Refresh the
-                // badge whenever the snapshot changes so the user sees
-                // progress, not a stuck "Starting…" pill.
-                const serialized = JSON.stringify(d);
-                if (serialized !== prevSerialized) {
-                    prevSerialized = serialized;
-                    try { await this.loadOemDashcam(); } catch (_) {}
-                    if (this._oemPollToken !== token) return;
-                }
-                return tick(i + 1);
-            } catch (e) {
-                return tick(i + 1);
-            }
-        };
-        tick(0);
+        BYD.oemDashcamSettings.poll(this);
     },
 
     async toggleOemTelemetryOverlay() {
@@ -2741,6 +1802,85 @@ BYD.recording = {
             const card = r.closest('.mode-option').querySelector('.mode-card');
             if (card) card.classList.toggle('mode-card-active', r.value === mode);
         });
+        this._renderOemFps();
+        this.markChanged();
+    },
+
+    /** Hydrate the OEM frame-rate fields; an unsaved pick survives a reload. */
+    _hydrateOemFps(sdata, forceServerMode) {
+        if (!sdata || (sdata.fpsMode !== 'follow' && sdata.fpsMode !== 'fixed')) {
+            this._renderOemFps();
+            return;
+        }
+        this._oemFollowEncodeFps = typeof sdata.followEncodeFps === 'number' ? sdata.followEncodeFps : null;
+        this._oemFollowEncodeFpsParked = typeof sdata.followEncodeFpsParked === 'number'
+            ? sdata.followEncodeFpsParked : null;
+        const server = {
+            oemFpsMode: sdata.fpsMode,
+            oemFps: typeof sdata.fps === 'number' ? sdata.fps : 30,
+            oemProximityIdle: !!sdata.proximityIdleThrottle
+        };
+        const sc = this.savedConfig;
+        let pending = false;
+        Object.keys(server).forEach(k => {
+            const keep = !forceServerMode && !!sc && this._oemFpsLoaded && this.config[k] !== sc[k];
+            if (sc) sc[k] = server[k];
+            if (keep) pending = true;
+            else this.config[k] = server[k];
+        });
+        this._oemFpsLoaded = true;
+        if (pending) this.markChanged();
+        this._renderOemFps();
+    },
+
+    _renderOemFps() {
+        const row = document.getElementById('oemFpsRow');
+        const proxRow = document.getElementById('oemProximityIdleRow');
+        const show = !!this._oemFpsLoaded && this._oemIdUnset !== true;
+        if (row) row.style.display = show ? '' : 'none';
+        if (proxRow) proxRow.style.display = show && this.config.oemRecordingMode === 'smart' ? '' : 'none';
+        const val = this.config.oemFpsMode === 'follow' ? 'follow' : String(this.config.oemFps);
+        document.querySelectorAll('#oemFpsBtns .btn-toggle').forEach(btn =>
+            btn.classList.toggle('active', btn.dataset.value === val));
+        const note = document.getElementById('oemFpsFollowNote');
+        if (note) {
+            const n = this._oemFollowEncodeFps;
+            const p = this._oemFollowEncodeFpsParked;
+            const following = this.config.oemFpsMode === 'follow' && n > 0;
+            note.style.display = following ? '' : 'none';
+            if (following) {
+                const split = p && p !== n;
+                const key = split ? 'oem_dashcam.fps_follow_note_split' : 'oem_dashcam.fps_follow_note';
+                let t = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, { n: n, p: p }) : null;
+                if (!t || t === key) {
+                    t = 'Follow recording frame rate (currently ' + n + ' fps'
+                        + (split ? ' driving, ' + p + ' fps parked' : '') + ')';
+                }
+                note.textContent = t;
+            }
+        }
+        const cb = document.getElementById('oemProximityIdle');
+        if (cb) cb.checked = !!this.config.oemProximityIdle;
+    },
+
+    setOemFps(v) {
+        if (!this._oemFpsLoaded) return;
+        if (v === 'follow') {
+            this.config.oemFpsMode = 'follow';
+        } else {
+            const f = parseInt(v, 10);
+            if (f !== 15 && f !== 30) return;
+            this.config.oemFpsMode = 'fixed';
+            this.config.oemFps = f;
+        }
+        this._renderOemFps();
+        this.markChanged();
+    },
+
+    setOemProximityIdle(on) {
+        if (!this._oemFpsLoaded) return;
+        this.config.oemProximityIdle = !!on;
+        this._renderOemFps();
         this.markChanged();
     },
 
@@ -2792,6 +1932,9 @@ BYD.recording = {
         if (subSetting) {
             subSetting.style.display = layout === 'dashcam' ? 'flex' : 'none';
         }
+        // The grid + OEM dashcam gives the same view at playback for far less CPU.
+        const hint = document.getElementById('dashcamLayoutHint');
+        if (hint) hint.style.display = layout === 'dashcam' ? '' : 'none';
     },
 
     _applyRecordingLayoutButtons(layout) {
@@ -2920,10 +2063,11 @@ BYD.recording = {
         var recordingLive = (isRecording && !wedged) || deferredActive;
 
         // shouldBeRecording mirrors StatusOverlayService.shouldRecordingBeActive:
-        // CONTINUOUS records whenever ACC is on; DRIVE_MODE records in a driving
-        // gear (D/R/S/M/N, not P). Used only to paint the RED fault state when a
-        // continuous-style mode should be writing but isn't (wedged / stuck).
-        var driving = (gear === 'D' || gear === 'R' || gear === 'S' || gear === 'M' || gear === 'N');
+        // CONTINUOUS records whenever ACC is on; DRIVE_MODE records in D/S/M/N.
+        // R never starts drive recording (#1802), so R without a recording is
+        // waiting for the next gear, not a fault. Used only to paint the RED
+        // fault state when a continuous-style mode should be writing but isn't.
+        var driving = (gear === 'D' || gear === 'S' || gear === 'M' || gear === 'N');
         var shouldBeRecording = accOn && (mode === 'CONTINUOUS'
             || (mode === 'DRIVE_MODE' && driving));
 

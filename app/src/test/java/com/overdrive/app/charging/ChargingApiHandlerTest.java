@@ -400,6 +400,74 @@ public class ChargingApiHandlerTest {
     }
 
     @Test
+    public void historyPeriodPreservesRollingAndExplicitRangeDefaults() {
+        Map<String, String> params = new HashMap<>();
+        ChargingApiHandler.HistoryPeriod period = new ChargingApiHandler.HistoryPeriod(params);
+        assertFalse(period.isRange());
+        assertEquals(30, period.days);
+
+        params.put("days", "0");
+        period = new ChargingApiHandler.HistoryPeriod(params);
+        assertTrue(period.isRange());
+        assertEquals(0L, period.fromMs);
+        assertEquals(Long.MAX_VALUE, period.toMs);
+
+        params.put("days", "7");
+        params.put("to", "200");
+        period = new ChargingApiHandler.HistoryPeriod(params);
+        assertTrue(period.isRange());
+        assertEquals(0L, period.fromMs);
+        assertEquals(200L, period.toMs);
+
+        params.put("from", "100");
+        params.put("to", "invalid");
+        period = new ChargingApiHandler.HistoryPeriod(params);
+        assertTrue(period.isRange());
+        assertEquals(100L, period.fromMs);
+        assertEquals(Long.MAX_VALUE, period.toMs);
+
+        params.put("from", "-1");
+        period = new ChargingApiHandler.HistoryPeriod(params);
+        assertFalse(period.isRange());
+        assertEquals(7, period.days);
+    }
+
+    @Test
+    public void sessionRoutesKeepVerbAndOverflowContracts() {
+        ChargingApiHandler handler = new ChargingApiHandler(new TrackingManager(true));
+        String root = "/api/charging/";
+        String hugeId = "9223372036854775808";
+        assertEquals(404, handler.handleRequest(root + "42/samples", "POST", null, null).optInt("_status"));
+        assertEquals(404, handler.handleRequest(root + "42/delete", "GET", null, null).optInt("_status"));
+        assertEquals(404, handler.handleRequest(root + "42/cost", "GET", null, null).optInt("_status"));
+        assertEquals(404, handler.handleRequest(root + "42/unknown", "GET", null, null).optInt("_status"));
+        assertEquals(404, handler.handleRequest(root + hugeId + "/cost", "GET", null, null).optInt("_status"));
+        assertEquals(500, handler.handleRequest(root + hugeId + "/cost", "POST", null, null).optInt("_status"));
+        assertEquals(500, handler.handleRequest(root + hugeId, "POST", null, null).optInt("_status"));
+        assertEquals(400, handler.handleRequest(root + "42/cost?unused=1", "POST", null, "{}").optInt("_status"));
+    }
+
+    @Test
+    public void finalLiveSelectionPrefersPreviouslyActiveRowOverEarlierOpenRow() throws Exception {
+        JSONObject firstOpen = new JSONObject().put("inProgress", true);
+        JSONObject active = new JSONObject().put("inProgress", true).put("chargingNow", true);
+        JSONObject laterActive = new JSONObject().put("inProgress", true).put("chargingNow", true);
+        JSONArray sessions = new JSONArray().put(JSONObject.NULL).put(firstOpen).put(active).put(laterActive);
+        JSONObject live = new JSONObject().put("charging", true).put("powerKw", 5.0);
+
+        ChargingApiHandler.overwriteSessionLiveState(sessions, live);
+        assertFalse(firstOpen.getBoolean("chargingNow"));
+        assertTrue(active.getBoolean("chargingNow"));
+        assertFalse(laterActive.getBoolean("chargingNow"));
+        assertEquals(5.0, active.getDouble("livePowerKw"), 0);
+
+        active.put("chargingNow", false);
+        ChargingApiHandler.overwriteSessionLiveState(sessions, live);
+        assertTrue(firstOpen.getBoolean("chargingNow"));
+        assertFalse(active.getBoolean("chargingNow"));
+    }
+
+    @Test
     public void bootstrapFinalStoppedPublicationOverridesEarlierLiveSections()
             throws Exception {
         JSONObject staleLive = new JSONObject()

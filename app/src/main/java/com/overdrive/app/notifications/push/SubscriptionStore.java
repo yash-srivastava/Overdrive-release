@@ -11,7 +11,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Persistent push-subscription store. JSON file at the configured path.
@@ -24,7 +23,7 @@ public final class SubscriptionStore {
 
     private final File file;
     private final Map<String, PushSubscription> byId = new LinkedHashMap<>();
-    private final AtomicBoolean loaded = new AtomicBoolean(false);
+    private boolean loaded; // Guarded by this monitor, like the maps.
 
     /**
      * Recently-unsubscribed ids → expiry epoch ms. Stops a subscribe POST from
@@ -52,8 +51,8 @@ public final class SubscriptionStore {
     }
 
     public synchronized void load() {
-        if (loaded.get()) return;
-        loaded.set(true);
+        if (loaded) return;
+        loaded = true;
 
         if (!file.exists() || file.length() == 0) return;
         try (FileInputStream fis = new FileInputStream(file)) {
@@ -98,17 +97,17 @@ public final class SubscriptionStore {
     }
 
     public synchronized List<PushSubscription> all() {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         return Collections.unmodifiableList(new ArrayList<>(byId.values()));
     }
 
     public synchronized PushSubscription get(String id) {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         return byId.get(id);
     }
 
     public synchronized void put(PushSubscription sub) {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         byId.put(sub.id, sub);
         persist();
     }
@@ -119,14 +118,7 @@ public final class SubscriptionStore {
      * browser PushSubscription) can't immediately resurrect the row.
      */
     public synchronized boolean remove(String id) {
-        if (!loaded.get()) load();
-        boolean removed = byId.remove(id) != null;
-        if (removed) {
-            tombstones.put(id, System.currentTimeMillis() + TOMBSTONE_WINDOW_MS);
-            evictExcessTombstones();
-            persist();
-        }
-        return removed;
+        return remove(id, true);
     }
 
     /**
@@ -139,10 +131,18 @@ public final class SubscriptionStore {
      * into a 30-minute "permission granted, no sub" hole.
      */
     public synchronized boolean removeExpired(String id) {
-        if (!loaded.get()) load();
-        boolean removed = byId.remove(id) != null;
-        if (removed) persist();
-        return removed;
+        return remove(id, false);
+    }
+
+    private boolean remove(String id, boolean tombstone) {
+        if (!loaded) load();
+        if (byId.remove(id) == null) return false;
+        if (tombstone) {
+            tombstones.put(id, System.currentTimeMillis() + TOMBSTONE_WINDOW_MS);
+            evictExcessTombstones();
+        }
+        persist();
+        return true;
     }
 
     /**
@@ -151,7 +151,7 @@ public final class SubscriptionStore {
      * Auto-expires after {@link #TOMBSTONE_WINDOW_MS}.
      */
     public synchronized boolean isTombstoned(String id) {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         Long expiry = tombstones.get(id);
         if (expiry == null) return false;
         if (expiry > System.currentTimeMillis()) return true;
@@ -162,7 +162,7 @@ public final class SubscriptionStore {
 
     /** Discard the tombstone — used when the user explicitly re-enables. */
     public synchronized void clearTombstone(String id) {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         if (tombstones.remove(id) != null) persist();
     }
 
@@ -173,7 +173,7 @@ public final class SubscriptionStore {
      * delta, which is acceptable — lastSeenAt is informational only.
      */
     public synchronized void touchLastSeen(String id, long whenMs) {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         PushSubscription s = byId.get(id);
         if (s == null) return;
         s.lastSeenAt = whenMs;
@@ -184,7 +184,7 @@ public final class SubscriptionStore {
     }
 
     public synchronized int size() {
-        if (!loaded.get()) load();
+        if (!loaded) load();
         return byId.size();
     }
 
@@ -285,9 +285,7 @@ public final class SubscriptionStore {
         try {
             java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(endpoint.getBytes("UTF-8"));
-            return android.util.Base64.encodeToString(
-                    java.util.Arrays.copyOf(digest, 12),
-                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+            return B64Url.enc(java.util.Arrays.copyOf(digest, 12));
         } catch (Exception e) {
             return Integer.toHexString(endpoint.hashCode());
         }

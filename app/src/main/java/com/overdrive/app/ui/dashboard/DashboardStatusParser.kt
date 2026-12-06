@@ -22,6 +22,7 @@ data class DashboardVehicleSnapshot(
     val charging: DashboardChargingSnapshot?,
     val activeRecordingCameras: Int?,
     val rangeDetails: DashboardRangeDetails? = null,
+    val personalizedRangeFirst: Boolean = true,
     val gear: String? = null,
     val speedKmh: Double? = null,
     val isAccOn: Boolean? = null,
@@ -60,7 +61,8 @@ data class DashboardChargingSnapshot(
     val plugged: Boolean,
     val full: Boolean,
     val fault: Boolean,
-    val stateName: String?,
+    /** ChargingStatus enum name (READY, SCHEDULED, ...); the English stateName is not shown. */
+    val chargeStatus: String?,
     val powerKw: Double?,
     val powerEstimated: Boolean,
     val timeToFullMinutes: Int?,
@@ -134,7 +136,7 @@ object DashboardStatusParser {
         val recordingCount = root.optJSONArray("recording")?.validItemCount()
 
         val recordingStatus = root.optJSONObject("recordingStatus")
-        val gear = recordingStatus?.optString("gear")?.takeIf { it.isNotBlank() }
+        val gear = (recordingStatus?.opt("gear") as? String)?.takeIf { it.isNotBlank() }
         val isRecording = recordingStatus?.optBoolean("isRecording", false) ?: false
         val isAccOn = root.optBoolean("acc", false)
         val isGpuSurveillance = root.optBoolean("gpuSurveillance", false)
@@ -155,6 +157,7 @@ object DashboardStatusParser {
                 charging = charging,
                 activeRecordingCameras = recordingCount,
                 rangeDetails = rangeDetails,
+                personalizedRangeFirst = root.optBoolean("personalizedRangeFirst", true),
                 gear = gear,
                 speedKmh = speedKmh,
                 isAccOn = isAccOn,
@@ -251,9 +254,9 @@ object DashboardStatusParser {
             )?.takeIf { it > 0.0 && !nominalPlaceholder }
         val eta = optPositiveInt("timeToFullMin")
         val session = finiteDouble("sessionKwh")?.takeIf { it > 0.0 }
-        val sessionSource = optString("sessionEnergySource", "")
-            .trim()
-            .takeIf { session != null && it.isNotEmpty() && !it.equals("none", true) }
+        val sessionSource = (opt("sessionEnergySource") as? String)
+            ?.trim()
+            ?.takeIf { session != null && it.isNotEmpty() && !it.equals("none", true) }
         val sessionIncomplete = session != null
             && optBoolean("sessionEnergyIncomplete", false)
         val sessionEstimated = session != null && (
@@ -262,16 +265,16 @@ object DashboardStatusParser {
                 || sessionSource == null
                 || !sessionSource.equals("metered_counter", true)
             )
-        val state = optString("stateName", "")
-            .trim()
-            .takeIf { it.isNotEmpty() && !it.equals("Unavailable", true) }
+        val status = (opt("status") as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("UNKNOWN", true) }
 
         return DashboardChargingSnapshot(
             charging = charging,
             plugged = plugged,
             full = full,
             fault = fault,
-            stateName = state,
+            chargeStatus = status,
             powerKw = power,
             powerEstimated = power != null && powerIsEstimated,
             timeToFullMinutes = eta,

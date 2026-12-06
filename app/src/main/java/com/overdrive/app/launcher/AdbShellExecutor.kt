@@ -2,9 +2,12 @@ package com.overdrive.app.launcher
 
 import android.content.Context
 import com.overdrive.app.logging.LogManager
+import com.overdrive.app.launcher.adb.AdbIdentityProvider
+import com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate
+import com.overdrive.app.launcher.adb.AdbRecoveryManager
+import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore
 import dadb.AdbKeyPair
 import dadb.Dadb
-import java.io.File
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -55,13 +58,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * transfer can neither be killed by the shared lane's socket timeout nor
  * block/tear the control connection every other subsystem depends on.
  */
-class AdbShellExecutor(private val context: Context) {
+class AdbShellExecutor @JvmOverloads constructor(
+    private val context: Context,
+    private val automaticRecoveryRequestsAllowed: Boolean = true,
+) {
 
     companion object {
         private const val TAG = "AdbShellExecutor"
         private const val ADB_PORT = 5555
-        private const val ADB_KEY_FILE = "adbkey"
-        private const val ADB_PUB_KEY_FILE = "adbkey.pub"
 
         /** TCP connect bound passed to Dadb.create. */
         private const val CONNECT_TIMEOUT_MS = 2_000
@@ -119,14 +123,6 @@ class AdbShellExecutor(private val context: Context) {
          */
         private val probeInFlight = AtomicBoolean(false)
 
-        /** Process-wide rate limit for [requestDiLink5AdbReenable]. */
-        private const val DI5_ADB_REENABLE_INTERVAL_MS = 60_000L
-        private val lastDi5AdbReenableMs = java.util.concurrent.atomic.AtomicLong(0L)
-        // A connection after the last re-apply means ADB was switched off again (com.byd.ota does
-        // it once, ~18 s after boot), so the next re-apply may come sooner.
-        private const val DI5_ADB_REENABLE_AFTER_CONNECT_MS = 10_000L
-        private val di5ConnectedSinceReenable = AtomicBoolean(false)
-
         // DiLink 5 user builds boot with adb_enabled=0 (BYD AdbService.systemReady).
         private const val DI5_PORT_WATCH_POLL_MS = 2_000L
         private const val DI5_PORT_WATCH_FAST_MS = 15L * 60_000L
@@ -161,10 +157,6 @@ class AdbShellExecutor(private val context: Context) {
         private var sharedConn: SharedConn? = null
         private val sharedDadbLock = Object()
         private val connectionGeneration = java.util.concurrent.atomic.AtomicLong(0)
-
-        @Volatile
-        private var cachedKeyPair: AdbKeyPair? = null
-        private val keyPairLock = Object()
 
         // Auth state tracking
         private val isAuthPending = AtomicBoolean(false)
@@ -206,6 +198,8 @@ class AdbShellExecutor(private val context: Context) {
 
         private val reconnectListeners =
             java.util.concurrent.CopyOnWriteArrayList<ConnectionReestablishedListener>()
+        private val stateListeners =
+            java.util.concurrent.CopyOnWriteArrayList<ConnectionStateListener>()
 
         fun addConnectionReestablishedListener(listener: ConnectionReestablishedListener) {
             reconnectListeners.addIfAbsent(listener)
@@ -213,6 +207,25 @@ class AdbShellExecutor(private val context: Context) {
 
         fun removeConnectionReestablishedListener(listener: ConnectionReestablishedListener) {
             reconnectListeners.remove(listener)
+        }
+
+        fun addConnectionStateListener(listener: ConnectionStateListener) {
+            stateListeners.addIfAbsent(listener)
+        }
+
+        fun removeConnectionStateListener(listener: ConnectionStateListener) {
+            stateListeners.remove(listener)
+        }
+
+        private fun notifyConnectionState(state: ConnectionState, generation: Long = 0L) {
+            reconnectNotifier.execute {
+                for (listener in stateListeners) {
+                    try {
+                        listener.onConnectionStateChanged(state, generation)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
 
         // Process-wide tiebreaker for executeScript path/delimiter nonces.
@@ -236,6 +249,14 @@ class AdbShellExecutor(private val context: Context) {
 
         /** True while a shared connection is installed. */
         fun isConnected(): Boolean = sharedConn != null
+
+        internal fun automaticReenableAllowed(isDiLink5: Boolean, optedIn: Boolean): Boolean =
+            isDiLink5 && optedIn
+
+        internal fun shouldRequestAutomaticRecovery(
+            requestsAllowed: Boolean,
+            recoveryEnabled: Boolean,
+        ): Boolean = requestsAllowed && recoveryEnabled
     }
 
     interface AdbAuthCallback {
@@ -263,12 +284,40 @@ class AdbShellExecutor(private val context: Context) {
         fun onConnectionReestablished(generation: Long)
     }
 
+    enum class ConnectionState { CONNECTING, AUTH_PENDING, CONNECTED, DISCONNECTED, TRUST_LOST }
+
+    fun interface ConnectionStateListener {
+        fun onConnectionStateChanged(state: ConnectionState, generation: Long)
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
     private val logger = LogManager.getInstance()
+
+    /**
+     * Stable code of a [ShellCallback] failure, for text in the app language. The English
+     * text reported beside it is unchanged: launchers log it and match on it.
+     */
+    enum class ErrorCode {
+        /** The command exited non-zero: "Exit code N: <output>". */
+        COMMAND_FAILED,
+        /** The script file could not be written: "script-write failed: <output>". */
+        SCRIPT_WRITE_FAILED,
+        /** ADB is off: port 5555 is closed. */
+        ADB_PORT_CLOSED,
+        /** ADB waits for the user to accept this app's key. */
+        ADB_AUTH_PENDING,
+        /** The command did not start or finish before its deadline. */
+        DEADLINE_EXCEEDED,
+        /** Any other connection or transport failure: "Execution failed: <message>". */
+        EXECUTION_FAILED,
+    }
 
     interface ShellCallback {
         fun onSuccess(output: String)
         fun onError(error: String)
+
+        /** [onError] with a stable [code]; [error] is the same English text. */
+        fun onError(code: ErrorCode, error: String) = onError(error)
     }
 
     data class ShellResult(
@@ -340,11 +389,11 @@ class AdbShellExecutor(private val context: Context) {
                 if (result.exitCode == 0) {
                     callback.onSuccess(result.allOutput)
                 } else {
-                    callback.onError("Exit code ${result.exitCode}: ${result.allOutput}")
+                    callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${result.exitCode}: ${result.allOutput}")
                 }
             } catch (e: Exception) {
                 logger.error(TAG, "adb#$seq FAILED after ${System.currentTimeMillis() - t0}ms: $commandForLog", e)
-                callback.onError("Execution failed: ${e.message}")
+                callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
             }
         }
     }
@@ -420,7 +469,7 @@ class AdbShellExecutor(private val context: Context) {
                 if (writeResult.exitCode != 0) {
                     // Best-effort cleanup of any partial write
                     tryCleanupScript(scriptPath)
-                    callback.onError("script-write failed: ${writeResult.allOutput}")
+                    callback.onError(ErrorCode.SCRIPT_WRITE_FAILED, "script-write failed: ${writeResult.allOutput}")
                     return@submit
                 }
 
@@ -445,11 +494,11 @@ class AdbShellExecutor(private val context: Context) {
                 if (runResult.exitCode == 0) {
                     callback.onSuccess(runResult.allOutput)
                 } else {
-                    callback.onError("Exit code ${runResult.exitCode}: ${runResult.allOutput}")
+                    callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${runResult.exitCode}: ${runResult.allOutput}")
                 }
             } catch (e: Exception) {
                 logger.error(TAG, "Script execution failed", e)
-                callback.onError("Execution failed: ${e.message}")
+                callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
                 // Best-effort cleanup if a connection is still obtainable.
                 tryCleanupScript(scriptPath)
             }
@@ -503,7 +552,8 @@ class AdbShellExecutor(private val context: Context) {
             if (settled.compareAndSet(false, true)) {
                 logger.warn(TAG, "adb#$seq BULK DEADLINE ${deadlineMs}ms expired before the " +
                     "command could start (queued/connecting) — reporting without executing")
-                callback.onError("Execution failed: deadline ${deadlineMs}ms exceeded before start")
+                callback.onError(ErrorCode.DEADLINE_EXCEEDED,
+                    "Execution failed: deadline ${deadlineMs}ms exceeded before start")
             }
         }, deadlineMs, TimeUnit.MILLISECONDS)
         submit(seq, "<bulk:${command.take(120)}>") {
@@ -536,7 +586,8 @@ class AdbShellExecutor(private val context: Context) {
                 remaining = remainingMs()
                 if (remaining <= 0) {
                     if (settled.compareAndSet(false, true)) {
-                        callback.onError("Execution failed: deadline ${deadlineMs}ms exceeded before start")
+                        callback.onError(ErrorCode.DEADLINE_EXCEEDED,
+                            "Execution failed: deadline ${deadlineMs}ms exceeded before start")
                     }
                     return@submit
                 }
@@ -547,7 +598,7 @@ class AdbShellExecutor(private val context: Context) {
                         logger.warn(TAG, "adb#$seq BULK DEADLINE ${deadlineMs}ms (from submission) " +
                             "exceeded — closing dedicated connection to unblock")
                         conn.closeQuietly()
-                        callback.onError("Execution failed: deadline ${deadlineMs}ms exceeded " +
+                        callback.onError(ErrorCode.DEADLINE_EXCEEDED, "Execution failed: deadline ${deadlineMs}ms exceeded " +
                             "(dedicated connection closed to unblock)")
                     }
                 }, remaining, TimeUnit.MILLISECONDS)
@@ -564,7 +615,7 @@ class AdbShellExecutor(private val context: Context) {
                         if (result.exitCode == 0) {
                             callback.onSuccess(result.allOutput)
                         } else {
-                            callback.onError("Exit code ${result.exitCode}: ${result.allOutput}")
+                            callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${result.exitCode}: ${result.allOutput}")
                         }
                     }
                     // else: the command watchdog won while the result was
@@ -574,7 +625,7 @@ class AdbShellExecutor(private val context: Context) {
                     cmdWatchdog.cancel(false)
                     if (settled.compareAndSet(false, true)) {
                         logger.error(TAG, "adb#$seq FAILED-BULK after ${System.currentTimeMillis() - t0}ms: ${e.message}", e)
-                        callback.onError("Execution failed: ${e.message}")
+                        callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
                     } else if (timedOut.get()) {
                         // Expected: our own deadline close unblocked the read.
                         logger.debug(TAG, "adb#$seq bulk command unblocked by deadline close: ${e.message}")
@@ -585,7 +636,7 @@ class AdbShellExecutor(private val context: Context) {
                 setupWatchdog.cancel(false)
                 if (settled.compareAndSet(false, true)) {
                     logger.error(TAG, "adb#$seq FAILED-BULK after ${System.currentTimeMillis() - t0}ms: ${e.message}", e)
-                    callback.onError("Execution failed: ${e.message}")
+                    callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
                 }
             } finally {
                 bulk?.closeQuietly()
@@ -658,22 +709,6 @@ class AdbShellExecutor(private val context: Context) {
         return BulkConnection(real)
     }
 
-    fun checkProcessRunning(processName: String): Int? {
-        return try {
-            val conn = acquireConnection()
-            val result = shellGuarded(conn, "pgrep -f '$processName'", DEFAULT_DEADLINE_MS, cmdSeq.incrementAndGet())
-
-            if (result.exitCode == 0 && result.allOutput.trim().isNotEmpty()) {
-                result.allOutput.trim().lines().firstOrNull()?.toIntOrNull()
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            logger.error(TAG, "Failed to check process: $processName", e)
-            null
-        }
-    }
-
     fun killProcess(processName: String): Boolean {
         return try {
             val conn = acquireConnection()
@@ -718,18 +753,26 @@ class AdbShellExecutor(private val context: Context) {
 
             // Check if ADB port is even listening before trying to connect
             if (!isAdbPortOpen()) {
-                requestDiLink5AdbReenable()
-                watchDiLink5AdbPort()
+                if (shouldRequestAutomaticRecovery(
+                        automaticRecoveryRequestsAllowed,
+                        isDiLink5AutomaticRestoreEnabled(),
+                    )
+                ) {
+                    requestDiLink5AdbReenable()
+                    watchDiLink5AdbPort()
+                }
                 logger.warn(TAG, "ADB port $ADB_PORT not open - ADB not enabled?")
                 throw Exception("ADB port not open")
             }
 
             val adbKeyPair = getOrCreateAdbKeyPair()
             logger.info(TAG, "Attempting ADB connection...")
+            notifyConnectionState(ConnectionState.CONNECTING)
 
             // Start polling BEFORE we try to connect (on separate executor)
             if (!isAuthPending.get() && pollingStarted.compareAndSet(false, true)) {
                 isAuthPending.set(true)
+                notifyConnectionState(ConnectionState.AUTH_PENDING)
                 authCallback?.onAuthPending()
                 startAuthPollingInternal(adbKeyPair)
             }
@@ -758,8 +801,13 @@ class AdbShellExecutor(private val context: Context) {
         isAuthPending.set(false)
         wasAuthGranted.set(true)
         pollingStarted.set(false)
+        try {
+            val provider = AdbIdentityProvider.forFilesDirectory(context.filesDir)
+            provider.markAuthenticated(provider.load().identity)
+        } catch (_: Exception) {
+        }
         logger.info(TAG, "ADB connection established successfully (gen=$gen)")
-        if (di5PortClosedSeen) di5ConnectedSinceReenable.set(true)
+        notifyConnectionState(ConnectionState.CONNECTED, gen)
         authCallback?.onAuthGranted()
         // DiLink 5's first connection after a closed port is the one the listeners wait for.
         if (gen > 1 || di5PortClosedSeen) {
@@ -802,6 +850,7 @@ class AdbShellExecutor(private val context: Context) {
             // loop, and correlate with adbd tombstones / external ADB clients.
             logger.warn(TAG, "Invalidating shared ADB connection gen=${conn.generation} " +
                 "(age=${ageMs}ms): $reason")
+            notifyConnectionState(ConnectionState.DISCONNECTED, conn.generation)
             try { conn.dadb.close() } catch (ignored: Exception) {}
         }
     }
@@ -875,48 +924,34 @@ class AdbShellExecutor(private val context: Context) {
         }
     }
 
+    private fun isDiLink5AutomaticRestoreEnabled(): Boolean {
+        val isDiLink5 = try {
+            com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+        } catch (_: Exception) {
+            false
+        }
+        val optedIn = try {
+            DiLink5AdbRecoveryStateStore().load().automaticRestore
+        } catch (_: Exception) {
+            false
+        }
+        return automaticReenableAllowed(isDiLink5, optedIn)
+    }
+
     /**
-     * DiLink 5 firmware can switch ADB off while parked, and AccSentryDaemon's recovery needs ADB to
-     * start in the first place. Re-apply the same settings through the app's WRITE_SECURE_SETTINGS
-     * grant; never blocks — the next attempt (health tick) connects. DiLink 5 only, once a minute
-     * (10 s once a connection was made since the last re-apply).
+     * A closed DiLink 5 listener is recovered only through the process-wide coordinator. The
+     * coordinator owns network validation, cooldown, setting ownership, readback, and rollback;
+     * this connection path never mutates ADB settings directly.
      */
     private fun requestDiLink5AdbReenable() {
-        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        val last = lastDi5AdbReenableMs.get()
-        val interval = if (di5ConnectedSinceReenable.get()) DI5_ADB_REENABLE_AFTER_CONNECT_MS
-            else DI5_ADB_REENABLE_INTERVAL_MS
-        if (last != 0L && now - last < interval) return
-        if (!lastDi5AdbReenableMs.compareAndSet(last, now)) return
-        di5ConnectedSinceReenable.set(false)
-        if (context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)
-            != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            logger.warn(TAG, "DI5: ADB port closed and WRITE_SECURE_SETTINGS is not granted - cannot re-enable ADB")
-            return
-        }
+        if (!isDiLink5AutomaticRestoreEnabled() ||
+            !DiLink5AdbAutomaticRecoveryGate.allowed()
+        ) return
         try {
-            val resolver = context.contentResolver
-            val changed = mutableListOf<String>()
-            if (android.provider.Settings.Global.getInt(resolver, "adb_enabled", 0) != 1) {
-                android.provider.Settings.Global.putInt(resolver, "adb_enabled", 1)
-                changed += "adb_enabled"
-            }
-            if (android.provider.Settings.Global.getInt(resolver, "adb_wifi_enabled", 0) != 1) {
-                android.provider.Settings.Global.putInt(resolver, "adb_wifi_enabled", 1)
-                changed += "adb_wifi_enabled"
-            }
-            if (android.provider.Settings.Global.getLong(resolver, "adb_allowed_connection_time", -1L) != 0L) {
-                android.provider.Settings.Global.putLong(resolver, "adb_allowed_connection_time", 0L)
-                changed += "adb_allowed_connection_time"
-            }
-            if (changed.isNotEmpty()) lastDi5AdbSettingsAppliedMs.set(now)
-            logger.warn(TAG, "DI5: ADB port $ADB_PORT closed - re-applied ADB settings: " +
-                (if (changed.isEmpty()) "none needed (already set)" else changed.joinToString()) +
-                " (${secondsSinceBoot()}s after boot)")
+            AdbRecoveryManager.get(context.applicationContext ?: context)
+                .triggerAutomatic()
         } catch (e: Exception) {
-            logger.warn(TAG, "DI5: ADB re-enable failed: ${e.message}")
+            logger.warn(TAG, "DI5: coordinated ADB recovery could not start: ${e.message}")
         }
     }
 
@@ -925,7 +960,7 @@ class AdbShellExecutor(private val context: Context) {
      * some caller's next command. Runs until a connection exists; slows down after 15 min.
      */
     private fun watchDiLink5AdbPort() {
-        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return
+        if (!isDiLink5AutomaticRestoreEnabled()) return
         di5PortClosedSeen = true
         if (!di5PortWatchRunning.compareAndSet(false, true)) return
         val watcher = AdbShellExecutor(context.applicationContext ?: context)
@@ -944,8 +979,8 @@ class AdbShellExecutor(private val context: Context) {
 
     /**
      * The escalation hooks called from this loop are O(1) and never block: the escalator runs any
-     * OEM fallback on its own "Di5AdbRecoveryEscalation" thread, off [sharedDadbLock]. Settings
-     * re-enable ([requestDiLink5AdbReenable]) still runs first and unchanged on every closed hit.
+     * OEM fallback on its own "Di5AdbRecoveryEscalation" thread, off [sharedDadbLock]. Every
+     * setting write, watcher iteration, and escalation remains behind the explicit automatic opt-in.
      */
     private fun runDiLink5PortWatch() {
         val fastUntil = android.os.SystemClock.elapsedRealtime() + DI5_PORT_WATCH_FAST_MS
@@ -956,6 +991,7 @@ class AdbShellExecutor(private val context: Context) {
         try {
             while (true) {
                 Thread.sleep(nextSleepMs)
+                if (!isDiLink5AutomaticRestoreEnabled()) return
                 val fast = android.os.SystemClock.elapsedRealtime() < fastUntil
                 nextSleepMs = if (fast) DI5_PORT_WATCH_POLL_MS else DI5_PORT_WATCH_SLOW_POLL_MS
                 if (!fast && !slowLogged) {
@@ -1258,6 +1294,47 @@ class AdbShellExecutor(private val context: Context) {
     }
 
     /**
+     * Proves that the classic listener is authenticated with the shared key and
+     * installs that exact connection through the normal generation/listener path.
+     */
+    fun installFreshAuthenticatedConnection(
+        timeoutMs: Int = 5_000,
+        publishIfCurrent: ((() -> Unit) -> Boolean) = { publish -> publish(); true },
+    ): Boolean {
+        synchronized(sharedDadbLock) {
+            var candidate: Dadb? = null
+            return try {
+                val key = getOrCreateAdbKeyPair()
+                candidate = Dadb.create(
+                    "127.0.0.1",
+                    ADB_PORT,
+                    key,
+                    CONNECT_TIMEOUT_MS.coerceAtMost(timeoutMs),
+                    timeoutMs,
+                )
+                val ready = requireNotNull(candidate)
+                ready.supportsFeature("shell_v2")
+                var previous: SharedConn? = null
+                val published = publishIfCurrent {
+                    previous = sharedConn
+                    installConnectionLocked(ready)
+                    candidate = null
+                }
+                if (!published) {
+                    try { candidate?.close() } catch (_: Exception) {}
+                    candidate = null
+                    return false
+                }
+                previous?.let { try { it.dadb.close() } catch (_: Exception) {} }
+                true
+            } catch (_: Exception) {
+                try { candidate?.close() } catch (_: Exception) {}
+                false
+            }
+        }
+    }
+
+    /**
      * Shut down the per-instance executor. Call when the owning launcher
      * is being torn down — without this, every dropped AdbShellExecutor
      * leaves its single-thread executor parked for the life of the JVM
@@ -1272,34 +1349,10 @@ class AdbShellExecutor(private val context: Context) {
     }
 
     private fun getOrCreateAdbKeyPair(): AdbKeyPair {
-        cachedKeyPair?.let { return it }
-
-        synchronized(keyPairLock) {
-            cachedKeyPair?.let { return it }
-
-            val keyDir = context.filesDir
-            val privateKeyFile = File(keyDir, ADB_KEY_FILE)
-            val publicKeyFile = File(keyDir, ADB_PUB_KEY_FILE)
-
-            val keyPair = if (privateKeyFile.exists() && publicKeyFile.exists()) {
-                try {
-                    AdbKeyPair.read(privateKeyFile, publicKeyFile)
-                } catch (e: Exception) {
-                    logger.warn(TAG, "Failed to read existing keys: ${e.message}")
-                    generateAndSaveKeyPair(privateKeyFile, publicKeyFile)
-                }
-            } else {
-                logger.info(TAG, "Generating new ADB key pair")
-                generateAndSaveKeyPair(privateKeyFile, publicKeyFile)
-            }
-
-            cachedKeyPair = keyPair
-            return keyPair
+        val result = AdbIdentityProvider.forFilesDirectory(context.filesDir).load()
+        if (result.trustLost) {
+            notifyConnectionState(ConnectionState.TRUST_LOST)
         }
-    }
-
-    private fun generateAndSaveKeyPair(privateKeyFile: File, publicKeyFile: File): AdbKeyPair {
-        AdbKeyPair.generate(privateKeyFile, publicKeyFile)
-        return AdbKeyPair.read(privateKeyFile, publicKeyFile)
+        return result.identity.dadbKeyPair
     }
 }

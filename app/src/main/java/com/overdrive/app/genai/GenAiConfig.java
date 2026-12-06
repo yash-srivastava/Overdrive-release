@@ -49,6 +49,8 @@ public final class GenAiConfig {
     public final String baseUrl;
     public final String model;
     public final String realtimeModel;
+    /** Optional realtime model for one setup retry when the main one is busy or out of quota; "" = none. */
+    public final String realtimeFallbackModel;
     public final String apiKey;
     public final int maxOutputTokens;
     public final String insightSchedule;
@@ -86,11 +88,24 @@ public final class GenAiConfig {
                 int insightDay, String insightMode,
                 boolean insightDashboard, boolean insightNotifications,
                 boolean routineLearningEnabled) {
+        this(enabled, provider, baseUrl, model, realtimeModel, apiKey,
+                maxOutputTokens, insightSchedule, insightHour, insightMinute,
+                insightDay, insightMode, insightDashboard,
+                insightNotifications, routineLearningEnabled, "");
+    }
+
+    GenAiConfig(boolean enabled, String provider, String baseUrl, String model,
+                String realtimeModel, String apiKey, int maxOutputTokens,
+                String insightSchedule, int insightHour, int insightMinute,
+                int insightDay, String insightMode,
+                boolean insightDashboard, boolean insightNotifications,
+                boolean routineLearningEnabled, String realtimeFallbackModel) {
         this.enabled = enabled;
         this.provider = normalizeProvider(provider);
         this.baseUrl = normalizeBaseUrlOrDefault(baseUrl, this.provider);
         this.model = cleanModel(model);
         this.realtimeModel = cleanModel(realtimeModel);
+        this.realtimeFallbackModel = cleanModel(realtimeFallbackModel);
         this.apiKey = apiKey == null ? "" : apiKey;
         this.maxOutputTokens = clampTokens(maxOutputTokens);
         this.insightSchedule = normalizeInsightSchedule(insightSchedule);
@@ -136,7 +151,8 @@ public final class GenAiConfig {
                 section.optString("insightMode", DEFAULT_INSIGHT_MODE),
                 section.optBoolean("insightDashboard", false),
                 section.optBoolean("insightNotifications", false),
-                section.optBoolean("routineLearningEnabled", false)
+                section.optBoolean("routineLearningEnabled", false),
+                section.optString("realtimeFallbackModel", "")
         );
     }
 
@@ -166,7 +182,8 @@ public final class GenAiConfig {
                     ? normalizeProvider(input.optString("provider", oldProvider))
                     : oldProvider;
             if (!isKnownProvider(provider)) {
-                return SaveResult.error("Unsupported provider.");
+                return SaveResult.error(GenAiText.get(
+                        "genai.config_unsupported_provider", "Unsupported provider."));
             }
 
             String baseUrl;
@@ -186,6 +203,9 @@ public final class GenAiConfig {
             String realtimeModel = input.has("realtimeModel")
                     ? cleanModel(input.optString("realtimeModel", ""))
                     : cleanModel(existing.optString("realtimeModel", ""));
+            String realtimeFallbackModel = input.has("realtimeFallbackModel")
+                    ? cleanModel(input.optString("realtimeFallbackModel", ""))
+                    : cleanModel(existing.optString("realtimeFallbackModel", ""));
             int maxOutputTokens = input.has("maxOutputTokens")
                     ? clampTokens(input.optInt(
                             "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS))
@@ -244,15 +264,16 @@ public final class GenAiConfig {
             } else if (input.has("apiKey")) {
                 String plain = input.optString("apiKey", "").trim();
                 if (plain.length() > MAX_API_KEY_CHARS) {
-                    return SaveResult.error("API key is too long.");
+                    return SaveResult.error(GenAiText.get(
+                            "genai.config_api_key_too_long", "API key is too long."));
                 }
                 if (!plain.isEmpty()) {
                     String encrypted = CredentialCipher.encrypt(plain);
                     if (!CredentialCipher.isEncrypted(encrypted)
                             || !plain.equals(CredentialCipher.decrypt(encrypted))) {
                         logger.warn("Credential encryption failed; GenAI config was not saved");
-                        return SaveResult.error(
-                                "Could not protect the API key on this device.");
+                        return SaveResult.error(GenAiText.get("genai.config_api_key_unprotected",
+                                "Could not protect the API key on this device."));
                     }
                     storedKey = encrypted;
                 }
@@ -264,7 +285,7 @@ public final class GenAiConfig {
                     plainKey, maxOutputTokens, insightSchedule,
                     insightHour, insightMinute, insightDay, insightMode,
                     insightDashboard, insightNotifications,
-                    routineLearningEnabled);
+                    routineLearningEnabled, realtimeFallbackModel);
             String validationError = candidate.validationError();
             if (validationError != null) return SaveResult.error(validationError);
 
@@ -274,6 +295,9 @@ public final class GenAiConfig {
             section.put("baseUrl", candidate.baseUrl);
             section.put("model", candidate.model);
             section.put("realtimeModel", candidate.realtimeModel);
+            if (!candidate.realtimeFallbackModel.isEmpty()) {
+                section.put("realtimeFallbackModel", candidate.realtimeFallbackModel);
+            }
             section.put("apiKey", storedKey);
             section.put("maxOutputTokens", candidate.maxOutputTokens);
             section.put("insightSchedule", candidate.insightSchedule);
@@ -291,14 +315,18 @@ public final class GenAiConfig {
                     candidate.routineLearningEnabled);
 
             if (!UnifiedConfigManager.updateSection(SECTION, section)) {
-                return SaveResult.error("Could not save GenAI settings.");
+                return SaveResult.error(GenAiText.get(
+                        "genai.config_save_failed", "Could not save GenAI settings."));
             }
             return SaveResult.success(candidate);
+        } catch (InvalidSetting e) {
+            return SaveResult.error(e.localized);
         } catch (IllegalArgumentException e) {
             return SaveResult.error(e.getMessage());
         } catch (Exception e) {
             logger.warn("GenAI config save failed: " + e.getMessage());
-            return SaveResult.error("Could not save GenAI settings.");
+            return SaveResult.error(GenAiText.get(
+                    "genai.config_save_failed", "Could not save GenAI settings."));
         }
     }
 
@@ -327,6 +355,7 @@ public final class GenAiConfig {
             json.put("baseUrl", baseUrl);
             json.put("model", model);
             json.put("realtimeModel", realtimeModel);
+            json.put("realtimeFallbackModel", realtimeFallbackModel);
             json.put("maxOutputTokens", maxOutputTokens);
             json.put("apiKeyConfigured", !apiKey.isEmpty());
             json.put("configured", isConfigured());
@@ -348,27 +377,34 @@ public final class GenAiConfig {
         return json;
     }
 
+    /** The save error shown in the settings, in the app language, or null. */
     private String validationError() {
         if (!isKnownInsightSchedule(insightSchedule)) {
-            return "Unsupported insight schedule.";
+            return GenAiText.get("genai.config_unsupported_schedule", "Unsupported insight schedule.");
         }
         if (insightHour < 0 || insightHour > 23) {
-            return "Insight hour must be between 0 and 23.";
+            return GenAiText.get("genai.config_hour_range", "Insight hour must be between 0 and 23.");
         }
         if (insightMinute < 0 || insightMinute > 59) {
-            return "Insight minute must be between 0 and 59.";
+            return GenAiText.get("genai.config_minute_range", "Insight minute must be between 0 and 59.");
         }
         if (insightDay < 1 || insightDay > 7) {
-            return "Insight day must be between 1 and 7.";
+            return GenAiText.get("genai.config_day_range", "Insight day must be between 1 and 7.");
         }
         if (!GenAiContext.isInsightMode(insightMode)) {
-            return "Unsupported insight type.";
+            return GenAiText.get("genai.config_unsupported_insight_type", "Unsupported insight type.");
         }
         if (!enabled) return null;
-        if (!isKnownProvider(provider)) return "Unsupported provider.";
-        if (model.isEmpty()) return "Choose a text model before enabling GenAI.";
+        if (!isKnownProvider(provider)) {
+            return GenAiText.get("genai.config_unsupported_provider", "Unsupported provider.");
+        }
+        if (model.isEmpty()) {
+            return GenAiText.get("genai.config_model_required",
+                    "Choose a text model before enabling GenAI.");
+        }
         if (providerRequiresApiKey(provider) && apiKey.isEmpty()) {
-            return "Add the provider API key before enabling GenAI.";
+            return GenAiText.get("genai.config_api_key_required",
+                    "Add the provider API key before enabling GenAI.");
         }
         return null;
     }
@@ -452,36 +488,36 @@ public final class GenAiConfig {
         if (value.isEmpty()) value = defaultBaseUrl(provider);
         if (value.isEmpty()) return "";
         if (value.length() > MAX_BASE_URL_CHARS) {
-            throw new IllegalArgumentException("Provider URL is too long.");
+            throw new InvalidSetting("config_url_too_long", "Provider URL is too long.");
         }
         try {
             URI uri = new URI(value);
             String scheme = uri.getScheme();
             if (!"https".equalsIgnoreCase(scheme)
                     && !"http".equalsIgnoreCase(scheme)) {
-                throw new IllegalArgumentException(
+                throw new InvalidSetting("config_url_scheme",
                         "Provider URL must use HTTP or HTTPS.");
             }
             if (uri.getHost() == null || uri.getHost().trim().isEmpty()) {
-                throw new IllegalArgumentException(
+                throw new InvalidSetting("config_url_host",
                         "Provider URL must include a host.");
             }
             if (uri.getUserInfo() != null) {
-                throw new IllegalArgumentException(
+                throw new InvalidSetting("config_url_credentials",
                         "Provider URL must not contain credentials.");
             }
             if (uri.getQuery() != null || uri.getFragment() != null) {
-                throw new IllegalArgumentException(
+                throw new InvalidSetting("config_url_query",
                         "Provider URL must not contain a query or fragment.");
             }
             if ("http".equalsIgnoreCase(scheme)) {
                 if (!PROVIDER_OPENAI_COMPATIBLE.equals(
                         normalizeProvider(provider))) {
-                    throw new IllegalArgumentException(
+                    throw new InvalidSetting("config_url_https_required",
                             "OpenAI, Anthropic, and Gemini require HTTPS.");
                 }
                 if (!isPrivateHttpHost(uri.getHost())) {
-                    throw new IllegalArgumentException(
+                    throw new InvalidSetting("config_url_private_http",
                             "HTTP compatible endpoints must use localhost or a private IP address.");
                 }
             }
@@ -492,7 +528,7 @@ public final class GenAiConfig {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("Provider URL is invalid.");
+            throw new InvalidSetting("config_url_invalid", "Provider URL is invalid.");
         }
     }
 
@@ -544,11 +580,11 @@ public final class GenAiConfig {
     static String cleanModel(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.length() > MAX_MODEL_CHARS) {
-            throw new IllegalArgumentException("Model name is too long.");
+            throw new InvalidSetting("config_model_too_long", "Model name is too long.");
         }
         for (int i = 0; i < value.length(); i++) {
             if (Character.isISOControl(value.charAt(i))) {
-                throw new IllegalArgumentException(
+                throw new InvalidSetting("config_model_invalid_chars",
                         "Model name contains invalid characters.");
             }
         }
@@ -590,8 +626,19 @@ public final class GenAiConfig {
         static SaveResult error(String error) {
             return new SaveResult(false,
                     error == null || error.trim().isEmpty()
-                            ? "Invalid GenAI configuration." : error,
+                            ? GenAiText.get("genai.config_invalid", "Invalid GenAI configuration.")
+                            : error,
                     null);
+        }
+    }
+
+    /** A rejected setting: English {@code getMessage()} for logs, the app language for the save reply. */
+    static final class InvalidSetting extends IllegalArgumentException {
+        final String localized;
+
+        InvalidSetting(String key, String english) {
+            super(english);
+            localized = GenAiText.get("genai." + key, english);
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.overdrive.app.launcher;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -12,8 +13,9 @@ import org.junit.Test;
 
 /**
  * Source-level contract for the DiLink 5 ADB recovery fallback: lock discipline,
- * non-goals (no transport/property/camera changes), and the preserved existing
- * limits in the two files it wires into.
+ * non-goals (no TLS transport or camera changes; Stage B writes only the BYD
+ * classic-ADB property table, and the automatic path only its volatile part), and
+ * the preserved existing limits in the two files it wires into.
  */
 public class DiLink5AdbRecoveryContractTest {
 
@@ -31,17 +33,35 @@ public class DiLink5AdbRecoveryContractTest {
         assertFalse(source.contains("Dadb.create"));
         assertFalse(source.contains("adb_wifi_enabled"));
         assertFalse(source.contains("persist."));
+        // The automatic path never writes a property that survives a reboot.
+        assertTrue(source.contains("DiLink5ClassicAdbProperties.Scope.VOLATILE"));
+        assertFalse(source.contains("Scope.PERSISTENT"));
     }
 
     @Test
-    public void oemClientTouchesOnlyTheScopedProperty() throws Exception {
+    public void oemClientWritesOnlyTheClassicAdbProperties() throws Exception {
         String source = read(
                 "app/src/main/java/com/overdrive/app/launcher/DiLink5OemAdbEnableClient.java");
-        assertTrue(source.contains("ADB_TCP_PORT_PROPERTY = \"service.adb.tcp.port\""));
         assertTrue(source.contains("OTA_VAL_ADB_ENABLED = 77"));
+        // IPropertySettingsService getSystemPersist / setSystemPersist, bound with the
+        // action the settings service filters on.
+        assertTrue(source.contains("TS_TRANSACTION_GET_PROPERTY = 1;"));
+        assertTrue(source.contains("TS_TRANSACTION_SET_PROPERTY = 10;"));
+        assertTrue(source.contains("TS_SETTINGS_SERVICE, TS_ADAPTER_DESCRIPTOR,"));
         assertFalse(source.contains("adb_wifi_enabled"));
+        // Property names live only in the table below.
         assertFalse(source.contains("persist."));
         assertFalse(source.contains("CameraDaemonClient"));
+
+        String table = read(
+                "app/src/main/java/com/overdrive/app/launcher/DiLink5ClassicAdbProperties.java");
+        assertTrue(table.contains("WIRELESS_SWITCH = \"persist.sys.adb.wiress.enable\""));
+        assertTrue(table.contains("PERSIST_TCP_PORT = \"persist.adb.tcp.port\""));
+        assertTrue(table.contains("SERVICE_TCP_PORT = \"service.adb.tcp.port\""));
+        assertTrue(table.contains("TRIGGER = \"sys.connect.adb.wiress\""));
+        assertEquals(2, table.split("\"persist\\.", -1).length - 1);
+        assertFalse(table.contains("adb_wifi_enabled"));
+        assertFalse(table.contains("import android."));
     }
 
     @Test
@@ -70,8 +90,6 @@ public class DiLink5AdbRecoveryContractTest {
                 !between(watchRegion, "acquireConnection()", "onConnectionObserved")
                         .contains("synchronized"));
 
-        assertTrue(source.contains("DI5_ADB_REENABLE_INTERVAL_MS = 60_000L"));
-        assertTrue(source.contains("DI5_ADB_REENABLE_AFTER_CONNECT_MS = 10_000L"));
         assertTrue(source.contains("DI5_PORT_WATCH_POLL_MS = 2_000L"));
         assertTrue(source.contains("DI5_PORT_WATCH_FAST_MS = 15L * 60_000L"));
         assertTrue(source.contains("DI5_PORT_WATCH_SLOW_POLL_MS = 30_000L"));
@@ -79,19 +97,19 @@ public class DiLink5AdbRecoveryContractTest {
     }
 
     @Test
-    public void daemonKeepsItsLimitsAndGainsOnlyTheLeaseHandshake() throws Exception {
+    public void daemonObservesClosedPortButLeavesMutationToCoordinator() throws Exception {
         String source = read(
                 "app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
         assertTrue(source.contains("DILINK5_ADB_RECOVERY_RETRY_MS = 15 * 60_000L"));
         assertTrue(source.contains("DILINK5_ADB_CHECK_EVERY_TICKS = 6"));
-        assertTrue(source.contains("settings put global adb_enabled 1"));
-        assertTrue(source.contains("settings put global adb_wifi_enabled 1"));
-        assertTrue(source.contains("settings put global adb_allowed_connection_time 0"));
 
         String recoveryRegion = between(source,
                 "private static void recoverDilink5AdbIfNeeded",
                 "private static boolean isLoopbackPortOpen");
-        assertTrue(recoveryRegion.contains("AdbRecoveryLease"));
+        assertTrue(recoveryRegion.contains("waiting for coordinated app-process recovery"));
+        assertFalse(recoveryRegion.contains("settings put global adb_enabled"));
+        assertFalse(recoveryRegion.contains("settings put global adb_wifi_enabled"));
+        assertFalse(recoveryRegion.contains("settings put global adb_allowed_connection_time"));
     }
 
     @Test

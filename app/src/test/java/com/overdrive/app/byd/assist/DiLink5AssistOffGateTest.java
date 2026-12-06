@@ -12,7 +12,7 @@ import org.junit.Test;
 public class DiLink5AssistOffGateTest {
 
     private static final DiLink5AssistOffProfile ALL_ON =
-            new DiLink5AssistOffProfile(true, true, true, true);
+            new DiLink5AssistOffProfile(true, true, true, true, true);
 
     @Test
     public void offDiLink5NothingIsAllowed() {
@@ -71,11 +71,12 @@ public class DiLink5AssistOffGateTest {
 
     @Test
     public void optInOffBlocksThatControlOnly() {
-        DiLink5AssistOffProfile cpdOnly = new DiLink5AssistOffProfile(true, false, false, false);
+        DiLink5AssistOffProfile cpdOnly = new DiLink5AssistOffProfile(true, false, false, false, false);
         assertTrue(DiLink5AssistOffGate.allows(true, "sealion7", "user", cpdOnly, Control.CPD));
         assertFalse(DiLink5AssistOffGate.allows(true, "sealion7", "user", cpdOnly, Control.LDA));
         assertFalse(DiLink5AssistOffGate.allows(true, "sealion7", "user", cpdOnly, Control.ELKA));
         assertFalse(DiLink5AssistOffGate.allows(true, "sealion7", "user", cpdOnly, Control.DMS));
+        assertFalse(DiLink5AssistOffGate.allows(true, "sealion7", "user", cpdOnly, Control.SLW));
         for (Control c : Control.values()) {
             assertFalse(c.name(), DiLink5AssistOffGate.allows(
                     true, "sealion7", "user", DiLink5AssistOffProfile.disabled(), c));

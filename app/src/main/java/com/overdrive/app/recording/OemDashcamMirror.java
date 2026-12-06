@@ -43,6 +43,49 @@ public final class OemDashcamMirror {
         com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
     }
 
+    // True while a parked Proximity Guard recording is mirrored (rec=smart). Recording
+    // mode is the drive-time axis; this is its one deliberate parked consumer, so the
+    // resolver admits a parked smart mirror only while this is set (#1786).
+    private static volatile boolean proximityMirrorActive = false;
+
+    /** Proximity Guard started a pano recording: mirror to OEM iff smart, even parked. */
+    public static void onProximityRecordingStarted() {
+        proximityMirrorActive = true;
+        onPanoRecordingStarted();
+    }
+
+    /** Proximity Guard stopped its pano recording. */
+    public static void onProximityRecordingStopped() {
+        proximityMirrorActive = false;
+        onPanoRecordingStopped();
+    }
+
+    public static boolean isProximityMirrorActive() {
+        return proximityMirrorActive;
+    }
+
+    // Pano Proximity low-power monitor rate while it waits; 0 = not waiting.
+    private static volatile int proximityMonitorFps = 0;
+
+    /** Proximity controller state edge: its low-power monitor rate, or 0 when it
+     *  leaves MONITORING (event, stop). Cheap and non-blocking; the OEM pipeline
+     *  only re-strides when its opt-in throttle is on. */
+    public static void onProximityMonitorFps(int monitorFps) {
+        int v = Math.max(0, monitorFps);
+        if (proximityMonitorFps == v) return;
+        proximityMonitorFps = v;
+        try {
+            com.overdrive.app.camera.OemDashcamPipeline oem =
+                com.overdrive.app.daemon.CameraDaemon.getOemDashcamPipeline();
+            if (oem != null) oem.onProximityMonitorChanged();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static int getProximityMonitorFps() {
+        return proximityMonitorFps;
+    }
+
     /** Resolved recordingMode: "off" | "continuous" | "smart". */
     private static String getRecordingMode() {
         try {

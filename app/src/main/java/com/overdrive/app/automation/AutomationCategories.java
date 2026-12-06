@@ -60,16 +60,16 @@ public final class AutomationCategories {
     static {
         // ── Vehicle composite (remote-ish) ──
         put(VEHICLE, "lock", "unlock", "flash", "findCar", "find_car", "powerOn", "powerOff",
-                "unlockSource");
+                "unlockSource", "proximityPresence");
         // ── Climate ──
         put(CLIMATE, "setAc", "setAcTemp", "stepAcTemp", "setAcFan", "stepAcFan", "ac", "temperature", "outsideTemp",
                 "seat", "seatClimate", "seat_heat_driver", "seat_heat_passenger",
                 "seat_vent_driver", "seat_vent_passenger",
-                "acAuto", "acSync", "acAutoOff", "fanOnly", "steeringHeat", "recirculation",
-                "frontDefrost", "rearDefrost", "maxCool", "airPurify", "acFanLevel");
+                "acAuto", "acSync", "acAutoOff", "fanOnly", "steeringHeat", "recirculation", "airflow",
+                "ventMode", "ventDirection", "frontDefrost", "rearDefrost", "maxCool", "airPurify", "acFanLevel");
         // ── Windows / body / openings ──
         put(WINDOWS_BODY, "windows", "windowsAll", "windowsPreset", "windowState",
-                "windowOpenPercent", "sunroof", "sunshade", "tailgate", "mirror_fold",
+                "windowOpenPercent", "sunroof", "sunshade", "sunshadeState", "tailgate", "mirror_fold",
                 "mirror_auto_follow_up", "child_lock", "doorState", "wireless_charging", "rainCloseWindows",
                 "wireless_charging_state", "wireless_charging_left", "wireless_charging_right",
                 // Seat/mirror GEOMETRY — physically moving the body, unlike the seat
@@ -85,7 +85,7 @@ public final class AutomationCategories {
                 "lights", "autoLights", "turnSignal",
                 "welcomeLight", "readingLight", "ambientMusic", "headlightLevel");
         // ── ADAS / safety ──
-        put(ADAS_SAFETY, "adas_slw", "slw", "esp_control", "esp_state", "itac",
+        put(ADAS_SAFETY, "dmsOff", "adas_slw", "slw", "esp_control", "esp_state", "itac",
                 "lane_assist", "cpd", "adas_cpd", "tyrePressureWarn",
                 "tyreLeakWarn", "seatbelt", "occupant", "radarNearest", "blindSpot",
                 "rearCrossTraffic", "doorOpenWarning",
@@ -102,7 +102,7 @@ public final class AutomationCategories {
                 "charge_cap_enabled", "charge_cap_percent", "battery_hold", "target_soc",
                 "acChargeCurrentLimit");
         // ── Media / audio ──
-        put(MEDIA, "mediaVolume", "channelVolume", "volumeStep", "mediaControl",
+        put(MEDIA, "mediaVolume", "channelVolume", "engineSound", "volumeStep", "mediaControl",
                 "playAudio", "playVideo", "stopAudio", "speak");
         // ── Displays ──
         put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness",

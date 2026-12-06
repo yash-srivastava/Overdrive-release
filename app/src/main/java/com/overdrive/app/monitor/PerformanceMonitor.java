@@ -1,9 +1,9 @@
 package com.overdrive.app.monitor;
 
-import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Debug;
 import android.os.Process;
+import android.os.SystemClock;
 
 import com.overdrive.app.logging.DaemonLogger;
 
@@ -12,8 +12,10 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
-import java.io.RandomAccessFile;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedList;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +39,7 @@ public class PerformanceMonitor {
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
     
     // Singleton
-    private static PerformanceMonitor instance;
+    private static volatile PerformanceMonitor instance;
     private static final Object lock = new Object();
     
     // Configuration
@@ -53,9 +55,7 @@ public class PerformanceMonitor {
     private static final long CLIENT_TIMEOUT_MS = 10_000;  // 10 seconds heartbeat timeout
     private static final long CLEANUP_INTERVAL_MS = 5_000;  // Check for stale clients every 5s
     
-    // Context
-    private Context context;
-    private ActivityManager activityManager;
+    // Process identity
     private int pid;
     private int uid;
     
@@ -65,9 +65,14 @@ public class PerformanceMonitor {
     
     // CPU tracking
     private long lastCpuTime = 0;
-    private long lastAppCpuTime = 0;
-    private long lastCpuTimeForApp = 0;  // Tracks CPU time baseline for app CPU calculation
+    private long lastAppCpuTime = -1;
+    private long lastCpuTimeForApp = 0;
+    private long lastIdleTimeForApp = 0;
     private long lastIdleTime = 0;
+    private final CpuFrequencySampler cpuFrequencySampler = new CpuFrequencySampler();
+    // Reused output of parseAggregateCpuTimes(): {total jiffies, idle jiffies}.
+    // Only touched inside collectMetrics(), under samplingLock.
+    private final long[] cpuTimesScratch = new long[2];
 
     // GPU busy tracking — kgsl exposes "busy total" cumulative ticks on most
     // MSM kernels (filename varies: gpu_busy / gpubusy / gpu_busy_time). Usage
@@ -80,18 +85,15 @@ public class PerformanceMonitor {
     // Lets the freq-ratio fallback tag its estimate honestly (issue #173).
     // Sampler-thread-confined (collectMetrics runs on a single scheduler task).
     private boolean lastGpuMaxFreqWasReal = false;
-    // Cache immutable hardware-ceiling sources and the unavailable result.
-    // devfreq max_freq nodes are policy caps and can change at runtime, so
-    // those values are deliberately re-read instead of being cached.
-    // 0 = unresolved; -1 = resolved-absent (use the conservative default).
-    private double cachedGpuMaxFreqMhz = 0;
+    // Live policy limits take precedence over a cached hardware frequency table.
+    private final GpuMaxFrequencySampler gpuMaxFrequencySampler = new GpuMaxFrequencySampler();
     // Cache the resolved busy-counter path, including a confirmed missing path.
     // The kernel's sysfs topology is stable for the daemon's lifetime.
     private java.io.File resolvedGpuBusyFile = null;
     private boolean gpuBusyPathAbsent = false;
     private boolean gpuBusyResolutionLogged = false;
     // Resolve the GPU devfreq directory once instead of enumerating sysfs on
-    // every dashboard sample. null = unresolved, sentinel = no matching GPU.
+    // every dashboard sample. null = unresolved (or the last listing failed).
     private java.io.File[] gpuDevfreqDevices = null;
 
     // Cache the resolved CPU/GPU thermal-zone /temp paths. The original code
@@ -105,16 +107,24 @@ public class PerformanceMonitor {
     private java.io.File resolvedCpuTempFile = null;
     private java.io.File resolvedGpuTempFile = null;
     // CPU and GPU temperature discovery share the same thermal-zone topology.
-    // Read each zone type once instead of independently opening every /type
-    // file during both first-use scans. Null means the shared index is unresolved.
-    private String[] cachedThermalZoneTypes = null;
-    private boolean[] loadedThermalZoneTypes = null;
-    
+    // Enumerate the actual thermal-zone directory once. BYD firmware exposes
+    // 48 zones (including GPU/CPU low-frequency and step zones), so fixed
+    // 30/40-entry scans silently omitted part of the device topology.
+    private int[] thermalZoneIndices = null;
+    private final Map<Integer, String> cachedThermalZoneTypes = new HashMap<>();
+
     // Scheduler
     private ScheduledExecutorService scheduler;
     private volatile boolean isRunning = false;
+    // shutdownNow() interrupts the old scheduler but does not wait for an
+    // in-flight procfs/sysfs sample to finish. Epoch checks stop that old
+    // task from publishing after disconnect (or racing a new session).
+    private volatile long monitoringEpoch = 0;
+    private long sampledEpoch = -1;
+    private final Object samplingLock = new Object();
     
     // SOTA: Client connection tracking for on-demand polling
+    // Last heartbeat in elapsed realtime milliseconds, not epoch time.
     private final java.util.concurrent.ConcurrentHashMap<String, Long> activeClients = new java.util.concurrent.ConcurrentHashMap<>();
     private ScheduledExecutorService clientCleanupScheduler;
     
@@ -134,35 +144,34 @@ public class PerformanceMonitor {
     // ==================== LIFECYCLE ====================
     
     public void init(Context context) {
-        this.context = context;
-        if (context != null) {
-            this.activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        }
         this.pid = Process.myPid();
         this.uid = Process.myUid();
         logger.info("PerformanceMonitor initialized (PID: " + pid + ", UID: " + uid + ")");
     }
     
-    public void start() {
+    public synchronized void start() {
         if (isRunning) return;
+        // A new session starts with an empty chart; counters reset on its first sample.
+        synchronized (history) {
+            history.clear();
+        }
+        latestSnapshot.set(null);
         isRunning = true;
-        
+        final long epoch = ++monitoringEpoch;
+
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "PerfMonitor");
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
+            return com.overdrive.app.daemon.DaemonThreads.thread("PerfMonitor", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY, false, r);
         });
         
-        // A sysfs/proc sweep can exceed the sample interval on slower BYD head units.
-        // Fixed-rate scheduling immediately runs missed samples back-to-back,
-        // keeping the sampler busy instead of giving the UI/camera time to run.
-        // Fixed-delay guarantees a full idle interval after each sweep.
-        scheduler.scheduleWithFixedDelay(this::collectMetrics, 0, SAMPLE_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        // Fixed delay: a sweep slower than the interval must not run the next one back-to-back.
+        scheduler.scheduleWithFixedDelay(() -> collectMetrics(epoch),
+                0, SAMPLE_INTERVAL_MS, TimeUnit.MILLISECONDS);
         logger.info("Performance monitoring started");
     }
     
-    public void stop() {
+    public synchronized void stop() {
         isRunning = false;
+        ++monitoringEpoch;
         if (scheduler != null) {
             scheduler.shutdownNow();
             scheduler = null;
@@ -176,13 +185,13 @@ public class PerformanceMonitor {
      * Register a client connection. Starts monitoring if this is the first client.
      * @param clientId Unique identifier for the client (e.g., session ID or IP:port)
      */
-    public void clientConnected(String clientId) {
+    public synchronized void clientConnected(String clientId) {
         if (clientId == null || clientId.isEmpty()) {
             clientId = "anonymous-" + System.currentTimeMillis();
         }
         
         boolean wasEmpty = activeClients.isEmpty();
-        activeClients.put(clientId, System.currentTimeMillis());
+        activeClients.put(clientId, SystemClock.elapsedRealtime());
         
         logger.debug("Client connected: " + clientId + " (total: " + activeClients.size() + ")");
         
@@ -198,9 +207,9 @@ public class PerformanceMonitor {
      * Update client heartbeat timestamp.
      * @param clientId Client identifier
      */
-    public void clientHeartbeat(String clientId) {
+    public synchronized void clientHeartbeat(String clientId) {
         if (clientId != null && activeClients.containsKey(clientId)) {
-            activeClients.put(clientId, System.currentTimeMillis());
+            activeClients.put(clientId, SystemClock.elapsedRealtime());
         } else if (clientId != null) {
             // New client via heartbeat - register it
             clientConnected(clientId);
@@ -211,7 +220,7 @@ public class PerformanceMonitor {
      * Unregister a client connection. Stops monitoring if this was the last client.
      * @param clientId Client identifier
      */
-    public void clientDisconnected(String clientId) {
+    public synchronized void clientDisconnected(String clientId) {
         if (clientId == null) return;
         
         Long removed = activeClients.remove(clientId);
@@ -230,13 +239,11 @@ public class PerformanceMonitor {
     /**
      * Start the client cleanup scheduler to remove stale clients.
      */
-    private void startClientCleanup() {
+    private synchronized void startClientCleanup() {
         if (clientCleanupScheduler != null) return;
         
         clientCleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "PerfClientCleanup");
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
+            return com.overdrive.app.daemon.DaemonThreads.thread("PerfClientCleanup", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY, false, r);
         });
         
         clientCleanupScheduler.scheduleAtFixedRate(this::cleanupStaleClients, 
@@ -246,7 +253,7 @@ public class PerformanceMonitor {
     /**
      * Stop the client cleanup scheduler.
      */
-    private void stopClientCleanup() {
+    private synchronized void stopClientCleanup() {
         if (clientCleanupScheduler != null) {
             clientCleanupScheduler.shutdownNow();
             clientCleanupScheduler = null;
@@ -257,7 +264,7 @@ public class PerformanceMonitor {
      * Remove clients that haven't sent a heartbeat within the timeout period.
      */
     private void cleanupStaleClients() {
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         java.util.List<String> staleClients = new java.util.ArrayList<>();
         
         for (java.util.Map.Entry<String, Long> entry : activeClients.entrySet()) {
@@ -267,8 +274,16 @@ public class PerformanceMonitor {
         }
         
         for (String clientId : staleClients) {
-            logger.debug("Removing stale client: " + clientId);
-            clientDisconnected(clientId);
+            // A heartbeat may have refreshed this client after the scan.
+            // Compare-and-remove under the same lock as connect/disconnect so
+            // an old cleanup pass cannot evict a live dashboard session.
+            synchronized (this) {
+                Long lastSeen = activeClients.get(clientId);
+                if (lastSeen != null && now - lastSeen > CLIENT_TIMEOUT_MS) {
+                    logger.debug("Removing stale client: " + clientId);
+                    clientDisconnected(clientId);
+                }
+            }
         }
     }
     
@@ -288,63 +303,81 @@ public class PerformanceMonitor {
     
     // ==================== METRICS COLLECTION ====================
     
-    private void collectMetrics() {
-        try {
-            PerformanceSnapshot snapshot = new PerformanceSnapshot();
-            snapshot.timestamp = System.currentTimeMillis();
-            
-            // CPU metrics
-            collectCpuMetrics(snapshot);
-            
-            // Memory metrics
-            collectMemoryMetrics(snapshot);
-            
-            // GPU metrics (estimated from thermal/frequency)
-            collectGpuMetrics(snapshot);
-            
-            // App-specific metrics
-            collectAppMetrics(snapshot);
-            
-            // Store in history
-            synchronized (history) {
-                history.addLast(snapshot);
-                while (history.size() > HISTORY_SIZE) {
-                    history.removeFirst();
-                }
+    private void collectMetrics(long epoch) {
+        // An interrupted sampler can finish sysfs reads after shutdownNow().
+        // Serialize old/new instances and discard their work after disconnect.
+        synchronized (samplingLock) {
+            if (!isRunning || monitoringEpoch != epoch) return;
+            if (sampledEpoch != epoch) {
+                // Jiffy deltas are only meaningful within a continuous sampling
+                // session. Reconnects must not average across parked idle time.
+                lastCpuTime = 0;
+                lastIdleTime = 0;
+                lastAppCpuTime = -1;
+                lastCpuTimeForApp = 0;
+                lastIdleTimeForApp = 0;
+                lastGpuBusy = -1;
+                lastGpuTotal = -1;
+                sampledEpoch = epoch;
             }
-            latestSnapshot.set(snapshot);
+            try {
+                PerformanceSnapshot snapshot = new PerformanceSnapshot();
+                snapshot.timestamp = System.currentTimeMillis();
             
-        } catch (Exception e) {
-            logger.error("Failed to collect metrics", e);
+                // CPU metrics
+                collectCpuMetrics(snapshot);
+            
+                // Memory metrics
+                collectMemoryMetrics(snapshot);
+            
+                // GPU metrics (estimated from thermal/frequency)
+                collectGpuMetrics(snapshot);
+            
+                // App-specific metrics
+                collectAppMetrics(snapshot);
+            
+                // stop()/start() hold this monitor, so guard the final epoch
+                // check AND publication with the same lock. Otherwise stop()
+                // could race between the check and latestSnapshot.set().
+                synchronized (this) {
+                    if (!isRunning || monitoringEpoch != epoch) return;
+                    synchronized (history) {
+                        history.addLast(snapshot);
+                        while (history.size() > HISTORY_SIZE) {
+                            history.removeFirst();
+                        }
+                    }
+                    latestSnapshot.set(snapshot);
+                }
+            } catch (Exception e) {
+                logger.error("Failed to collect metrics", e);
+            }
         }
     }
     
     private void collectCpuMetrics(PerformanceSnapshot snapshot) {
         try {
-            // Read /proc/stat for system CPU
-            RandomAccessFile reader = new RandomAccessFile("/proc/stat", "r");
-            String line = reader.readLine();
-            reader.close();
-            
-            if (line != null && line.startsWith("cpu ")) {
-                String[] parts = line.split("\\s+");
-                long user = Long.parseLong(parts[1]);
-                long nice = Long.parseLong(parts[2]);
-                long system = Long.parseLong(parts[3]);
-                long idle = Long.parseLong(parts[4]);
-                long iowait = Long.parseLong(parts[5]);
-                long irq = Long.parseLong(parts[6]);
-                long softirq = Long.parseLong(parts[7]);
-                
-                long totalCpu = user + nice + system + idle + iowait + irq + softirq;
-                long totalIdle = idle + iowait;
+            // Read /proc/stat for system CPU. Only the aggregate first line is
+            // needed; a buffered reader fetches it in one read() instead of
+            // RandomAccessFile.readLine()'s one read() per byte.
+            String line;
+            try (BufferedReader reader = new BufferedReader(new FileReader("/proc/stat"))) {
+                line = reader.readLine();
+            }
+
+            // A malformed aggregate line skips this tick's system and app CPU
+            // deltas (their baselines must advance together); freq/temp still run.
+            boolean systemSampled = parseAggregateCpuTimes(line, cpuTimesScratch);
+            if (systemSampled) {
+                long totalCpu = cpuTimesScratch[0];
+                long totalIdle = cpuTimesScratch[1];
                 
                 if (lastCpuTime > 0) {
                     long cpuDelta = totalCpu - lastCpuTime;
                     long idleDelta = totalIdle - lastIdleTime;
                     
                     if (cpuDelta > 0) {
-                        snapshot.cpuUsagePercent = 100.0 * (cpuDelta - idleDelta) / cpuDelta;
+                        snapshot.cpuUsagePercent = cpuUsageForDelta(cpuDelta, idleDelta);
                     }
                 }
                 
@@ -353,11 +386,12 @@ public class PerformanceMonitor {
             }
             
             // Read /proc/[pid]/stat for app CPU
-            RandomAccessFile appReader = new RandomAccessFile("/proc/" + pid + "/stat", "r");
-            String appLine = appReader.readLine();
-            appReader.close();
-            
-            if (appLine != null) {
+            String appLine;
+            try (BufferedReader appReader = new BufferedReader(new FileReader("/proc/" + pid + "/stat"))) {
+                appLine = appReader.readLine();
+            }
+
+            if (systemSampled && appLine != null) {
                 // /proc/<pid>/stat field 2 (comm) is parenthesized and may
                 // itself contain spaces or ')'. Splitting the whole line both
                 // allocates an array of every field and misindexes CPU times
@@ -368,56 +402,89 @@ public class PerformanceMonitor {
                 if (utime >= 0 && stime >= 0) {
                     long appCpuTime = utime + stime;
                     
-                    if (lastAppCpuTime > 0 && lastCpuTime > 0) {
-                        long appDelta = appCpuTime - lastAppCpuTime;
-                        long cpuDelta = lastCpuTime - lastCpuTimeForApp;
-
-                        if (cpuDelta > 0) {
-                            // TOP-STYLE app CPU %: 100% = one fully-busy core,
-                            // ceiling = numCores × 100 (e.g. 800% on 8 cores).
-                            // This matches what `top`/Android profilers report
-                            // in their per-process %CPU column, so the dashboard
-                            // and a live `top` agree.
-                            //
-                            // cpuDelta is the AGGREGATE /proc/stat jiffy delta
-                            // (summed across all cores), so appDelta/cpuDelta is
-                            // the WHOLE-DEVICE fraction (0..1). Multiplying by
-                            // numCores rescales it to per-core units.
-                            //
-                            // THE ORIGINAL BUG was NOT this multiply — it was the
-                            // clamp below comparing this per-core number against
-                            // cpuUsagePercent (a whole-device 0..100 value).
-                            // 37%-per-core clamped against an 80%-whole-device
-                            // system reading collapsed to ≈system%. The fix is to
-                            // clamp in MATCHING units: app-per-core must be ≤
-                            // system-per-core (= cpuUsagePercent × numCores), the
-                            // honest sanity bound. It only corrects sampling skew
-                            // between the two separate /proc reads.
-                            int numCores = Runtime.getRuntime().availableProcessors();
-                            snapshot.appCpuUsagePercent = 100.0 * appDelta / cpuDelta * numCores;
-                            double systemPerCore = snapshot.cpuUsagePercent * numCores;
-                            snapshot.appCpuUsagePercent = Math.min(systemPerCore,
-                                Math.max(0.0, snapshot.appCpuUsagePercent));
-                        }
+                    if (lastAppCpuTime >= 0 && lastCpuTimeForApp > 0) {
+                        // All three deltas must cover the same interval, even if a
+                        // previous process-stat read failed while system CPU succeeded.
+                        snapshot.appCpuUsagePercent = appCpuUsageForDeltas(
+                                appCpuTime - lastAppCpuTime,
+                                lastCpuTime - lastCpuTimeForApp,
+                                lastIdleTime - lastIdleTimeForApp,
+                                Runtime.getRuntime().availableProcessors());
                     }
                     lastAppCpuTime = appCpuTime;
                     lastCpuTimeForApp = lastCpuTime;
+                    lastIdleTimeForApp = lastIdleTime;
                 }
             }
-            
-            // CPU frequency (current + static hardware max, for throttle detection)
-            snapshot.cpuFreqMhz = readCpuFrequency();
-            snapshot.cpuMaxFreqMhz = readCpuMaxFrequency();
-
-            // CPU temperature
-            snapshot.cpuTempCelsius = readCpuTemperature();
             
         } catch (Exception e) {
             logger.debug("CPU metrics error: " + e.getMessage());
         }
+
+        // Sysfs telemetry remains useful if either procfs CPU-stat read failed.
+        try {
+            snapshot.cpuFreqMhz = readCpuFrequency();
+            snapshot.cpuMaxFreqMhz = readCpuMaxFrequency();
+            snapshot.cpuTempCelsius = readCpuTemperature();
+        } catch (Exception e) {
+            logger.debug("CPU sysfs metrics error: " + e.getMessage());
+        }
     }
 
     
+    /** TOP-style process CPU percentage, bounded by system busy time over the same interval. */
+    static double appCpuUsageForDeltas(long appDelta, long totalDelta, long idleDelta, int cores) {
+        if (totalDelta <= 0 || appDelta <= 0) return 0.0;
+        double processPercent = 100.0 * appDelta / totalDelta * cores;
+        return Math.min(processPercent, cpuUsageForDelta(totalDelta, idleDelta) * cores);
+    }
+
+    /** Keep the reported load in range even when kernel idle/iowait counters regress. */
+    static double cpuUsageForDelta(long totalDelta, long idleDelta) {
+        if (totalDelta <= 0) return 0.0;
+        return Math.max(0.0, Math.min(100.0,
+                100.0 * (totalDelta - (double) idleDelta) / totalDelta));
+    }
+
+    /**
+     * Aggregate "cpu " line of /proc/stat: out = {user+nice+system+idle+iowait+irq+softirq, idle+iowait}
+     * (steal and later columns excluded). Returns false, out untouched, for any other or malformed line.
+     */
+    static boolean parseAggregateCpuTimes(String line, long[] out) {
+        if (line == null || out == null || out.length < 2 || !line.startsWith("cpu ")) {
+            return false;
+        }
+        final int length = line.length();
+        int cursor = 3;
+        long total = 0;
+        long idle = 0;
+        for (int field = 1; field <= 7; field++) {
+            while (cursor < length && Character.isWhitespace(line.charAt(cursor))) {
+                cursor++;
+            }
+            int start = cursor;
+            long value = 0;
+            while (cursor < length && !Character.isWhitespace(line.charAt(cursor))) {
+                char c = line.charAt(cursor);
+                if (c < '0' || c > '9' || cursor - start >= 18) {
+                    return false;
+                }
+                value = value * 10 + (c - '0');
+                cursor++;
+            }
+            if (cursor == start) {
+                return false;
+            }
+            total += value;
+            if (field == 4 || field == 5) {
+                idle += value;
+            }
+        }
+        out[0] = total;
+        out[1] = idle;
+        return true;
+    }
+
     /**
      * Read one numeric field from /proc/<pid>/stat without splitting the line.
      * Linux field 2 (comm) is enclosed in parentheses but can contain spaces
@@ -461,8 +528,8 @@ public class PerformanceMonitor {
             // Only MemTotal and MemAvailable contribute to the dashboard's
             // memory metrics. Avoid regex splitting and parsing unrelated
             // /proc/meminfo values on every sample.
-            long memTotal = 0;
-            long memAvailable = 0;
+            long memTotal = -1;
+            long memAvailable = -1;
             try (BufferedReader reader = new BufferedReader(new FileReader("/proc/meminfo"))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -471,29 +538,48 @@ public class PerformanceMonitor {
                     } else if (line.startsWith("MemAvailable:")) {
                         memAvailable = parseMemInfoValueKb(line);
                     }
+                    if (memTotal > 0 && memAvailable >= 0) break;
                 }
             }
-            
-            snapshot.memTotalMb = memTotal / 1024.0;
-            snapshot.memUsedMb = (memTotal - memAvailable) / 1024.0;
-            snapshot.memUsagePercent = 100.0 * (memTotal - memAvailable) / memTotal;
-            
-            // App memory via Debug API
-            Debug.MemoryInfo memInfo = new Debug.MemoryInfo();
-            Debug.getMemoryInfo(memInfo);
-            
-            snapshot.appMemoryMb = memInfo.getTotalPss() / 1024.0;  // PSS in KB -> MB
-            snapshot.appNativeHeapMb = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0);
-            snapshot.appJavaHeapMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024.0 * 1024.0);
+
+            // Some vendor /proc mounts deny or truncate meminfo. A missing
+            // MemTotal previously divided by zero (NaN/Infinity in chart JSON),
+            // while a missing MemAvailable looked like 100% RAM pressure.
+            if (memTotal > 0) {
+                snapshot.memTotalMb = memTotal / 1024.0;
+                if (memAvailable >= 0) {
+                    long usedKb = memTotal - Math.min(memAvailable, memTotal);
+                    snapshot.memUsedMb = usedKb / 1024.0;
+                    snapshot.memUsagePercent = 100.0 * usedKb / memTotal;
+                }
+            }
             
         } catch (Exception e) {
             logger.debug("Memory metrics error: " + e.getMessage());
         }
+
+        // App memory does not depend on the system meminfo file being readable.
+        try {
+            Debug.MemoryInfo memInfo = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(memInfo);
+            snapshot.appMemoryMb = memInfo.getTotalPss() / 1024.0;  // PSS in KB -> MB
+        } catch (Exception e) {
+            logger.debug("App PSS metrics error: " + e.getMessage());
+        }
+        try {
+            snapshot.appNativeHeapMb = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0);
+        } catch (Exception e) {
+            logger.debug("Native heap metrics error: " + e.getMessage());
+        }
+        Runtime runtime = Runtime.getRuntime();
+        snapshot.appJavaHeapMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024.0 * 1024.0);
     }
     
     /** Parse the numeric kB value after a /proc/meminfo field label. */
-    private static long parseMemInfoValueKb(String line) {
-        int index = line.indexOf(':') + 1;
+    static long parseMemInfoValueKb(String line) {
+        int colon = line.indexOf(':');
+        if (colon < 0) return -1;
+        int index = colon + 1;
         while (index < line.length() && Character.isWhitespace(line.charAt(index))) {
             index++;
         }
@@ -501,11 +587,11 @@ public class PerformanceMonitor {
         while (index < line.length() && line.charAt(index) >= '0' && line.charAt(index) <= '9') {
             index++;
         }
-        if (valueStart == index) return 0;
+        if (valueStart == index || !"kB".equals(line.substring(index).trim())) return -1;
         try {
             return Long.parseLong(line.substring(valueStart, index));
         } catch (NumberFormatException ignored) {
-            return 0;
+            return -1;
         }
     }
 
@@ -517,43 +603,13 @@ public class PerformanceMonitor {
             java.io.File[] devices = gpuDevfreqDevices;
             if (devices == null) {
                 java.io.File[] discovered = new java.io.File("/sys/class/devfreq/").listFiles();
-                if (discovered == null) discovered = new java.io.File[0];
                 // Cache the directory listing; frequency and load are still
-                // read live so thermal/governor changes remain visible.
-                gpuDevfreqDevices = discovered;
-                devices = discovered;
+                // read live so thermal/governor changes remain visible. A null
+                // listing (transient I/O or SELinux denial) is retried next sample.
+                if (discovered != null) gpuDevfreqDevices = discovered;
+                devices = discovered != null ? discovered : new java.io.File[0];
             }
-            if (devices.length > 0) {
-                    for (java.io.File device : devices) {
-                        String name = device.getName().toLowerCase();
-                        if (name.contains("kgsl") ||   // Adreno (Qualcomm)
-                            name.contains("mali") ||   // Mali (ARM)
-                            name.contains("gpu")  ||   // Generic
-                            name.contains("g3d")) {    // PowerVR/Other
-
-                            long freq = readLongFromFile(new java.io.File(device, "cur_freq"));
-                            if (freq > 0) {
-                                snapshot.gpuFreqMhz = normalizeFrequency(freq);
-                            }
-
-                            long load = readLongFromFile(new java.io.File(device, "load"));
-                            if (load >= 0 && load <= 100) {
-                                snapshot.gpuUsagePercent = load;
-                                snapshot.gpuUsageSource = "devfreq_load";
-                                break;
-                            }
-
-                            long busyPercent = readLongFromFile(new java.io.File(device, "gpu_busy_percentage"));
-                            if (busyPercent >= 0 && busyPercent <= 100) {
-                                snapshot.gpuUsagePercent = busyPercent;
-                                snapshot.gpuUsageSource = "devfreq_load";
-                                break;
-                            }
-
-                            if (snapshot.gpuFreqMhz > 0) break;
-                        }
-                    }
-            }
+            collectDevfreqMetrics(devices, snapshot);
 
             // Legacy kgsl freq path if devfreq didn't yield one.
             if (snapshot.gpuFreqMhz == 0) {
@@ -644,68 +700,38 @@ public class PerformanceMonitor {
         }
     }
     
+    /** Prefer a measured load over a frequency-only devfreq candidate. */
+    static void collectDevfreqMetrics(java.io.File[] devices, PerformanceSnapshot snapshot) {
+        for (java.io.File device : devices) {
+            String name = device.getName().toLowerCase(java.util.Locale.ROOT);
+            if (!name.contains("kgsl") && !name.contains("mali")
+                    && !name.contains("gpu") && !name.contains("g3d")) continue;
+            long freq = readLongFromFile(new java.io.File(device, "cur_freq"));
+            long load = readLongFromFile(new java.io.File(device, "load"));
+            if (load < 0 || load > 100) {
+                load = readLongFromFile(new java.io.File(device, "gpu_busy_percentage"));
+            }
+            if (load >= 0 && load <= 100) {
+                // A measured load wins. Keep its frequency when available.
+                if (freq > 0) snapshot.gpuFreqMhz = normalizeFrequency(freq);
+                snapshot.gpuUsagePercent = load;
+                snapshot.gpuUsageSource = "devfreq_load";
+                return;
+            }
+            if (freq > 0 && snapshot.gpuFreqMhz == 0) {
+                snapshot.gpuFreqMhz = normalizeFrequency(freq);
+            }
+        }
+    }
+
     /**
      * Read GPU max frequency for load estimation. Returns 650 MHz as a
      * conservative Adreno default if no sysfs path resolves.
      */
     private double readGpuMaxFrequency() {
-        if (cachedGpuMaxFreqMhz != 0) {
-            lastGpuMaxFreqWasReal = cachedGpuMaxFreqMhz > 0;
-            return cachedGpuMaxFreqMhz > 0 ? cachedGpuMaxFreqMhz : 650.0;
-        }
-
-        lastGpuMaxFreqWasReal = false;
-        String[] paths = {
-            "/sys/class/kgsl/kgsl-3d0/max_gpuclk",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",
-            "/sys/class/devfreq/kgsl-3d0/max_freq",
-            "/sys/devices/platform/mali.0/max_clock",
-            "/sys/class/misc/mali0/device/max_clock",
-            "/sys/class/kgsl/kgsl-3d0/gpu_available_frequencies",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies"
-        };
-        for (String path : paths) {
-            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
-                String line = br.readLine();
-                if (line == null || line.trim().isEmpty()) continue;
-                if (path.contains("available_frequencies")) {
-                    long maxRaw = 0;
-                    for (String f : line.trim().split("\\s+")) {
-                        try {
-                            long v = Long.parseLong(f.trim());
-                            if (v > maxRaw) maxRaw = v;
-                        } catch (NumberFormatException ignored) {}
-                    }
-                    if (maxRaw > 0) {
-                        lastGpuMaxFreqWasReal = true;
-                        double maxMhz = normalizeFrequency(maxRaw);
-                        cachedGpuMaxFreqMhz = maxMhz;
-                        return maxMhz;
-                    }
-                } else {
-                    try {
-                        long v = Long.parseLong(line.trim());
-                        if (v > 0) {
-                            lastGpuMaxFreqWasReal = true;
-                            double maxMhz = normalizeFrequency(v);
-                            // devfreq max_freq is a runtime policy cap, not a
-                            // hardware ceiling. Keep it live; the KGSL/Mali
-                            // hardware-max and available_frequencies nodes are
-                            // immutable for the daemon's lifetime.
-                            boolean immutableMaximum = path.endsWith("max_gpuclk")
-                                    || path.endsWith("max_clock");
-                            if (immutableMaximum) cachedGpuMaxFreqMhz = maxMhz;
-                            return maxMhz;
-                        }
-                    } catch (NumberFormatException ignored) {}
-                }
-            } catch (Exception ignored) {}
-        }
-        // Conservative estimate for Adreno GPUs — matches the original behavior
-        // before the multi-sample rewrite. lastGpuMaxFreqWasReal stays false so
-        // the caller can tag this as a hardcoded (not measured) ratio.
-        cachedGpuMaxFreqMhz = -1;
-        return 650.0;
+        long raw = gpuMaxFrequencySampler.readMaxRaw();
+        lastGpuMaxFreqWasReal = raw > 0;
+        return lastGpuMaxFreqWasReal ? normalizeFrequency(raw) : 650.0;
     }
 
     /**
@@ -756,7 +782,7 @@ public class PerformanceMonitor {
     /**
      * Normalize frequency to MHz - handles Hz, KHz, MHz inputs
      */
-    private double normalizeFrequency(long val) {
+    private static double normalizeFrequency(long val) {
         if (val > 1_000_000) return val / 1_000_000.0;  // Hz -> MHz
         if (val > 1_000) return val / 1_000.0;          // KHz -> MHz
         return val;                                      // Already MHz
@@ -766,7 +792,7 @@ public class PerformanceMonitor {
      * Read the leading non-negative integer from a sysfs value, ignoring
      * optional suffixes such as "%" or "@frequency".
      */
-    private long readLongFromFile(java.io.File file) {
+    private static long readLongFromFile(java.io.File file) {
         if (!file.exists() || !file.canRead()) return -1;
         try (BufferedReader br = new BufferedReader(new FileReader(file))) {
             String line = br.readLine();
@@ -793,7 +819,6 @@ public class PerformanceMonitor {
             snapshot.threadCount = Thread.activeCount();
             
             // GC stats
-            Runtime runtime = Runtime.getRuntime();
             snapshot.gcCount = 0;  // Would need to track via GC callbacks
             
             // File descriptors
@@ -810,64 +835,15 @@ public class PerformanceMonitor {
     
     // ==================== HELPER METHODS ====================
     
+    // Report the fastest live clock and the highest static ceiling across
+    // cpufreq policies. cpu0-only sampling is wrong on the Dolphin's 4+4 SoC:
+    // the silver cluster tops out at 1804 MHz, the gold cluster at 2016 MHz.
     private int readCpuFrequency() {
-        String[] paths = {
-            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
-            "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq"
-        };
-        
-        for (String path : paths) {
-            try {
-                BufferedReader reader = new BufferedReader(new FileReader(path));
-                String line = reader.readLine();
-                reader.close();
-                if (line != null) {
-                    return Integer.parseInt(line.trim()) / 1000;  // KHz to MHz
-                }
-            } catch (Exception ignored) {}
-        }
-        return 0;
+        return cpuFrequencySampler.currentPeakMhz();
     }
 
-    // Cached CPU max-freq (KHz→MHz). The ceiling is static per boot, so resolve
-    // it once. 0 = not yet resolved; -1 = resolved-absent (don't retry).
-    private int cachedCpuMaxFreqMhz = 0;
-
-    /**
-     * Reads the CPU's maximum scaling frequency. Paired with {@link
-     * #readCpuFrequency()} this makes thermal throttling self-evident on the
-     * Performance page WITHOUT adb: when cpuFreqMhz sits well below
-     * cpuMaxFreqMhz under load (and CPU temp is high), the SoC is throttling —
-     * which on this shared SDM665 drags the whole head-unit UI, not just
-     * OverDrive. cpuinfo_max_freq is the hardware ceiling; scaling_max_freq is
-     * the governor's current cap (can itself be lowered by thermal HAL) — we
-     * prefer cpuinfo_max_freq so a thermally-capped governor still compares
-     * against the true hardware max.
-     */
     private int readCpuMaxFrequency() {
-        if (cachedCpuMaxFreqMhz != 0) {
-            return cachedCpuMaxFreqMhz > 0 ? cachedCpuMaxFreqMhz : 0;
-        }
-        String[] paths = {
-            "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq",
-            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"
-        };
-        for (String path : paths) {
-            try {
-                BufferedReader reader = new BufferedReader(new FileReader(path));
-                String line = reader.readLine();
-                reader.close();
-                if (line != null) {
-                    int mhz = Integer.parseInt(line.trim()) / 1000;  // KHz to MHz
-                    if (mhz > 0) {
-                        cachedCpuMaxFreqMhz = mhz;
-                        return mhz;
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
-        cachedCpuMaxFreqMhz = -1;  // resolved-absent; stop retrying
-        return 0;
+        return cpuFrequencySampler.hardwarePeakMhz();
     }
 
     private double readCpuTemperature() {
@@ -886,7 +862,7 @@ public class PerformanceMonitor {
             "cpu-0-0", "cpu-0-1", "cpu-1-0", "cpu-1-1", "tsens_tz_sensor"
         };
 
-        for (int i = 0; i < 30; i++) {
+        for (int i : getThermalZoneIndices(30)) {
             String type = getThermalZoneType(i);
             if (type == null) continue;
             String typeLower = type.toLowerCase().trim();
@@ -927,25 +903,75 @@ public class PerformanceMonitor {
     }
 
     /**
-     * Read each thermal-zone type at most once across CPU and GPU discovery.
-     * Resolve entries lazily so a match near the start of the zone list does
-     * not force reads of every later zone. Missing entries are cached too.
+     * Return the numeric thermal-zone IDs actually present on this kernel.
+     * Do not assume IDs are contiguous or impose a fixed upper bound: the BYD
+     * Dolphin firmware exports 48 zones, while other Qualcomm builds differ.
+     * The directory topology is stable for the daemon lifetime, so enumerate
+     * once and reuse the sorted result for CPU/GPU discovery and diagnostics.
      */
-    private String getThermalZoneType(int index) {
-        if (cachedThermalZoneTypes == null) {
-            cachedThermalZoneTypes = new String[30];
-            loadedThermalZoneTypes = new boolean[30];
+    private synchronized int[] getThermalZoneIndices(int legacyScanLimit) {
+        if (thermalZoneIndices == null) {
+            int[] discovered = discoverThermalZoneIndices(
+                    new java.io.File("/sys/class/thermal"));
+            if (discovered.length > 0) thermalZoneIndices = discovered;
         }
-        if (loadedThermalZoneTypes[index]) return cachedThermalZoneTypes[index];
+        if (thermalZoneIndices != null) return thermalZoneIndices;
+        // Listing denied or empty: probe the fixed id range, uncached.
+        int[] legacy = new int[legacyScanLimit];
+        for (int i = 0; i < legacyScanLimit; i++) legacy[i] = i;
+        return legacy;
+    }
 
+    static int[] discoverThermalZoneIndices(java.io.File zonesDirectory) {
+        java.io.File[] entries = zonesDirectory.listFiles();
+        if (entries == null || entries.length == 0) return new int[0];
+
+        int[] indices = new int[entries.length];
+        int count = 0;
+        for (java.io.File entry : entries) {
+            String name = entry.getName();
+            if (!entry.isDirectory() || !name.startsWith("thermal_zone")) continue;
+            String suffix = name.substring("thermal_zone".length());
+            if (suffix.isEmpty()) continue;
+            boolean digitsOnly = true;
+            for (int i = 0; i < suffix.length(); i++) {
+                if (suffix.charAt(i) < '0' || suffix.charAt(i) > '9') {
+                    digitsOnly = false;
+                    break;
+                }
+            }
+            if (!digitsOnly) continue;
+            try {
+                int index = Integer.parseInt(suffix);
+                indices[count] = index;
+                count++; // Only count successfully parsed, valid zone IDs.
+            } catch (NumberFormatException ignored) {
+                // Skip numeric suffixes outside the signed-int range.
+            }
+        }
+        indices = Arrays.copyOf(indices, count);
+        Arrays.sort(indices);
+        return indices;
+    }
+
+    /**
+     * Read each zone type at most once across CPU and GPU discovery.
+     * Missing/unreadable entries are cached too, avoiding repeated sysfs I/O.
+     */
+    private synchronized String getThermalZoneType(int index) {
+        if (cachedThermalZoneTypes.containsKey(index)) {
+            return cachedThermalZoneTypes.get(index);
+        }
+
+        String type = null;
         try (BufferedReader reader = new BufferedReader(new FileReader(
                 "/sys/class/thermal/thermal_zone" + index + "/type"))) {
-            cachedThermalZoneTypes[index] = reader.readLine();
+            type = reader.readLine();
         } catch (Exception ignored) {
             // A missing/unreadable zone is cached as null.
         }
-        loadedThermalZoneTypes[index] = true;
-        return cachedThermalZoneTypes[index];
+        cachedThermalZoneTypes.put(index, type);
+        return type;
     }
 
     /**
@@ -955,7 +981,7 @@ public class PerformanceMonitor {
      * resolving which zone is the right one). Once a zone is cached, reads are a
      * single open+parse with no directory scan.
      */
-    private Double readTempFile(java.io.File f, boolean sanityCheck) {
+    private static Double readTempFile(java.io.File f, boolean sanityCheck) {
         try (BufferedReader reader = new BufferedReader(new FileReader(f))) {
             String line = reader.readLine();
             if (line == null || line.trim().isEmpty()) return null;
@@ -968,6 +994,34 @@ public class PerformanceMonitor {
         }
     }
     
+    static JSONArray discoverThermalZones(java.io.File zonesDirectory, int[] indices) {
+        JSONArray zones = new JSONArray();
+        for (int index : indices) {
+            java.io.File directory = new java.io.File(zonesDirectory, "thermal_zone" + index);
+            try (BufferedReader reader = new BufferedReader(new FileReader(
+                    new java.io.File(directory, "type")))) {
+                String type = reader.readLine();
+                if (type == null || type.trim().isEmpty()) continue;
+
+                JSONObject zone = new JSONObject();
+                zone.put("zone", index);
+                zone.put("type", type.trim());
+                Double temp = readTempFile(new java.io.File(directory, "temp"), false);
+                // An identified zone is still useful for diagnostics without a reading.
+                // JSON null distinguishes unavailable readings from an actual zero.
+                if (temp == null || !Double.isFinite(temp)) {
+                    zone.put("temp", JSONObject.NULL);
+                } else {
+                    zone.put("temp", temp);
+                }
+                zones.put(zone);
+            } catch (Exception ignored) {
+                // No readable type: skip this unidentified zone.
+            }
+        }
+        return zones;
+    }
+
     /**
      * Diagnostic method to discover available thermal zones and GPU paths.
      * Call this to identify what's available on the device.
@@ -976,32 +1030,10 @@ public class PerformanceMonitor {
         JSONObject discovery = new JSONObject();
         
         try {
-            // Discover thermal zones
-            JSONArray thermalZones = new JSONArray();
-            for (int i = 0; i < 40; i++) {
-                try {
-                    String typePath = "/sys/class/thermal/thermal_zone" + i + "/type";
-                    BufferedReader typeReader = new BufferedReader(new FileReader(typePath));
-                    String type = typeReader.readLine();
-                    typeReader.close();
-                    
-                    String tempPath = "/sys/class/thermal/thermal_zone" + i + "/temp";
-                    BufferedReader tempReader = new BufferedReader(new FileReader(tempPath));
-                    String tempLine = tempReader.readLine();
-                    tempReader.close();
-                    
-                    if (type != null && tempLine != null) {
-                        JSONObject zone = new JSONObject();
-                        zone.put("zone", i);
-                        zone.put("type", type.trim());
-                        double temp = Double.parseDouble(tempLine.trim());
-                        zone.put("temp", temp > 1000 ? temp / 1000.0 : temp);
-                        thermalZones.put(zone);
-                    }
-                } catch (Exception ignored) {}
-            }
-            discovery.put("thermalZones", thermalZones);
-            
+            // Keep identified zones even when their live temperature is unavailable.
+            discovery.put("thermalZones", discoverThermalZones(
+                    new java.io.File("/sys/class/thermal"), getThermalZoneIndices(40)));
+
             // Check GPU paths
             JSONArray gpuPaths = new JSONArray();
             String[] allGpuPaths = {
@@ -1076,7 +1108,7 @@ public class PerformanceMonitor {
             "gpuss-1", "gpuss-max", "gpu-step"
         };
 
-        for (int i = 0; i < 30; i++) {
+        for (int i : getThermalZoneIndices(30)) {
             String type = getThermalZoneType(i);
             if (type == null) continue;
             String typeLower = type.toLowerCase().trim();

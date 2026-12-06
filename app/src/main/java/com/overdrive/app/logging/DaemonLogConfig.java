@@ -98,8 +98,6 @@ public final class DaemonLogConfig {
     /** AdaptiveBitrate - bitrate controller */
     public static final boolean ADAPTIVE_BITRATE = false;
     
-    /** H264CircularBuffer - legacy pre-record slot pool (replaced by byte ring). */
-    public static final boolean H264_CIRCULAR_BUFFER = false;
     /** H264ByteRing - SOTA pre-record byte-ring buffer */
     public static final boolean H264_BYTE_RING = false;
     
@@ -113,9 +111,6 @@ public final class DaemonLogConfig {
     
     /** EventTimeline - event timeline collector */
     public static final boolean EVENT_TIMELINE = false;
-    
-    /** ModeTransition - mode transition manager */
-    public static final boolean MODE_TRANSITION = false;
     
     /** SafeLocationManager - geofence/safe zone logic (logs via CameraDaemon.log) */
     public static final boolean SAFE_LOCATION = false;
@@ -153,14 +148,8 @@ public final class DaemonLogConfig {
     /** VehicleDataMonitor - BYD vehicle CAN bus data */
     public static final boolean VEHICLE_DATA_MONITOR = false;
     
-    /** VehicleDataBridge - vehicle data bridge for HTTP API */
-    public static final boolean VEHICLE_DATA_BRIDGE = false;
-    
     /** PerformanceMonitor - CPU/memory/thermal monitoring */
     public static final boolean PERFORMANCE_MONITOR = false;
-    
-    /** PerformanceBridge - performance monitoring bridge for HTTP API */
-    public static final boolean PERFORMANCE_BRIDGE = false;
     
     /** SocHistoryDatabase - SOC history H2 database */
     public static final boolean SOC_HISTORY_DATABASE = false;
@@ -249,19 +238,20 @@ public final class DaemonLogConfig {
         || TELEGRAM_BOT_DAEMON || BYD_EVENT_DAEMON || BYD_TELEMETRY || GLOBAL_PROXY_DAEMON
         || GPU_PIPELINE || PANORAMIC_CAMERA || EGL_CORE || GL_UTIL
         || GPU_MOSAIC_RECORDER || GPU_DOWNSCALER || GPU_STREAM_SCALER
-        || HW_ENCODER || ADAPTIVE_BITRATE || H264_CIRCULAR_BUFFER
+        || HW_ENCODER || ADAPTIVE_BITRATE
         || GPU_PIPELINE_FACTORY || SURVEILLANCE_ENGINE || EVENT_TIMELINE
-        || MODE_TRANSITION || SAFE_LOCATION || SURVEILLANCE_CONFIG
+        || SAFE_LOCATION || SURVEILLANCE_CONFIG
         || RECORDING_MODE_MANAGER || PROXIMITY_GUARD_CONTROLLER
         || PROXIMITY_RADAR_MONITOR || PROXIMITY_RECORDING_HANDLER
         || PROXIMITY_GUARD_CONFIG || GEAR_MONITOR || VEHICLE_DATA_MONITOR
-        || VEHICLE_DATA_BRIDGE || PERFORMANCE_MONITOR || PERFORMANCE_BRIDGE
+        || PERFORMANCE_MONITOR
         || SOC_HISTORY_DATABASE || WS_STREAM_SERVER || ABRP_TELEMETRY
         || ABRP_CONFIG || SOH_ESTIMATOR || TELEMETRY_DATA_COLLECTOR
         || OVERLAY_RENDERER || TRIP_ANALYTICS || STORAGE_MANAGER
         || MQTT_CONNECTION_MANAGER || MQTT_PUBLISHER || MQTT_CONNECTION_STORE
         || EXTERNAL_STORAGE_CLEANER || HTTP_SERVER || SURVEILLANCE_IPC
-        || ABRP_API_HANDLER || PERFORMANCE_API_HANDLER || AUTOMATIONS;
+        || ABRP_API_HANDLER || PERFORMANCE_API_HANDLER || AUTOMATIONS
+        || H264_BYTE_RING || PROXIMITY_BLIND_SPOT_MONITOR || ROADSENSE;
     
     static {
         if (!ENABLE_ALL) {
@@ -289,12 +279,10 @@ public final class DaemonLogConfig {
             if (GPU_STREAM_SCALER)          ENABLED_TAGS.add("GpuStreamScaler");
             if (HW_ENCODER)                 ENABLED_TAGS.add("HWEncoderGpu");
             if (ADAPTIVE_BITRATE)           ENABLED_TAGS.add("AdaptiveBitrate");
-            if (H264_CIRCULAR_BUFFER)       ENABLED_TAGS.add("H264CircularBuffer");
             if (H264_BYTE_RING)             ENABLED_TAGS.add("H264ByteRing");
             if (GPU_PIPELINE_FACTORY)       ENABLED_TAGS.add("GpuPipelineFactory");
             if (SURVEILLANCE_ENGINE)        ENABLED_TAGS.add("SurveillanceEngineGpu");
             if (EVENT_TIMELINE)             ENABLED_TAGS.add("EventTimeline");
-            if (MODE_TRANSITION)            ENABLED_TAGS.add("ModeTransition");
             if (SAFE_LOCATION)              ENABLED_TAGS.add("SafeLocation");
             if (RECORDING_MODE_MANAGER)     ENABLED_TAGS.add("RecordingModeManager");
             if (PROXIMITY_GUARD_CONTROLLER) ENABLED_TAGS.add("ProximityGuardController");
@@ -304,9 +292,7 @@ public final class DaemonLogConfig {
             if (PROXIMITY_GUARD_CONFIG)     ENABLED_TAGS.add("ProximityGuardConfig");
             if (GEAR_MONITOR)               ENABLED_TAGS.add("GearMonitor");
             if (VEHICLE_DATA_MONITOR)       ENABLED_TAGS.add("VehicleDataMonitor");
-            if (VEHICLE_DATA_BRIDGE)        ENABLED_TAGS.add("VehicleDataBridge");
             if (PERFORMANCE_MONITOR)        ENABLED_TAGS.add("PerformanceMonitor");
-            if (PERFORMANCE_BRIDGE)         ENABLED_TAGS.add("PerformanceBridge");
             if (SOC_HISTORY_DATABASE)       ENABLED_TAGS.add("SocHistoryDatabase");
             if (ROADSENSE) {
                 ENABLED_TAGS.add("RoadSense");              // controller plog

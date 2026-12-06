@@ -1,7 +1,10 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.storage.StorageManager;
+import com.overdrive.app.util.RecordingSizeFormatter;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -41,8 +44,7 @@ import java.util.regex.Pattern;
  * Same pattern as {@link com.overdrive.app.trips.TripDatabase}: daemon UID
  * 2000 owns the file, app UID reads via the {@code /api/recordings} HTTP
  * surface (not direct JDBC). Cross-UID reads go through HTTP only —
- * {@code FILE_LOCK=SOCKET} is for cross-process coordination within the
- * daemon JVM, not cross-UID JDBC.
+ * {@code FILE_LOCK=FS} guards against a second process, not cross-UID JDBC.
  *
  * <p><b>Backward compat:</b>
  * <ul>
@@ -87,15 +89,16 @@ public final class RecordingsIndex {
     // lock file would otherwise block the next CameraDaemon boot with
     // "Locked by another process".
     //
-    // FILE_LOCK=SOCKET: process-level lock via a localhost socket, NOT
-    // suitable for cross-UID coordination. App UID never opens this DB
-    // directly; it reads via /api/recordings.
+    // FILE_LOCK=FS: kernel lock on the .mv.db against a second process, NOT
+    // cross-UID coordination. App UID never opens this DB directly; it reads
+    // via /api/recordings.
     // AUTO_COMPACT_FILL_RATE=50: idle-CPU tuning shared by all seven H2 stores
     // (see SocHistoryDatabase.JDBC_URL for the full rationale).
     // WRITE_DELAY=5000: H2 housekeeps every WRITE_DELAY/10 ms; rows lost to a kill are
-    // rebuilt from the files by the boot warmup and the reconcile.
+    // rebuilt from the files by the boot warmup and the reconcile. User-owned
+    // watched acknowledgements explicitly sync before returning success.
     private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
-            ";FILE_LOCK=SOCKET;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+            ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
             ";AUTO_COMPACT_FILL_RATE=50;WRITE_DELAY=5000";
 
     // Filename patterns mirror RecordingsApiHandler exactly. Kept in sync
@@ -111,6 +114,9 @@ public final class RecordingsIndex {
             Pattern.compile("proximity_(\\d{8})_(\\d{6})(?:_\\d+)?\\.mp4");
     private static final Pattern DVR_PATTERN =
             Pattern.compile("dvr_(\\d{8})_(\\d{6})(?:_\\d+)?\\.mp4");
+    // OEM dashcam clips that parked Surveillance opened (OemDashcamPipeline names them dvr_p_).
+    private static final Pattern DVR_PARKED_PATTERN =
+            Pattern.compile("dvr_p_(\\d{8})_(\\d{6})(?:_\\d+)?\\.mp4");
 
     // Filename-stamp format. Locale.US for the same reason as everywhere
     // else: the writer formats with Locale.US, and parsing under e.g. Thai
@@ -130,6 +136,8 @@ public final class RecordingsIndex {
     //            Migration is a data UPDATE, not a column change — see
     //            createSchema().
     private static final int SCHEMA_VERSION = RecordingsIndexSchema.VERSION;
+    static final int DETERRENT_FLAG_CLOUD = 1;
+    static final int DETERRENT_FLAG_SCREEN = 2;
 
     // Singleton — one index per daemon process.
     private static volatile RecordingsIndex INSTANCE;
@@ -340,14 +348,16 @@ public final class RecordingsIndex {
                 connection = DriverManager.getConnection(JDBC_URL, "sa", "");
                 logger.info("H2 recordings connection established");
                 try (Statement stmt = connection.createStatement()) {
-                    // 8 MiB cache — same as TripDatabase. Tuned for the
+                    // 4 MiB cache — same as TripDatabase. Tuned for the
                     // ~1000-row typical workload; queries are mostly
                     // index seeks + small fact-table reads, the cache
-                    // mainly absorbs index pages.
-                    stmt.execute("SET CACHE_SIZE 8192");
+                    // mainly absorbs index pages. H2 also caches every
+                    // page it writes, so the cache fills to this cap.
+                    stmt.execute("SET CACHE_SIZE 4096");
                 }
                 storeOpened = true;
                 createSchema();
+                restoreCarriedWatched();
                 initialized = true;
                 everInitialized = true;
                 logger.info("RecordingsIndex initialized (schema v" + SCHEMA_VERSION + ")");
@@ -391,6 +401,8 @@ public final class RecordingsIndex {
                     logger.error("Index DB " + (corruptErr ? "corrupted" : "schema migration failed")
                             + " (attempt " + attempt + "/" + maxRetries
                             + "), wiping store to rebuild from filesystem: " + msg, e);
+                    // The watched badges are user state, not derived from disk: best effort before any wipe.
+                    if (storeOpened && (carriedWatchedIds == null || carriedWatchedIds.isEmpty())) carryWatched();
                     // A partially-opened connection can hold an OS handle on the
                     // file — close it before deleting so the unlink actually frees
                     // the inode and the reopen sees a clean directory.
@@ -521,7 +533,7 @@ public final class RecordingsIndex {
             }
             connection = DriverManager.getConnection(JDBC_URL, "sa", "");
             try (Statement stmt = connection.createStatement()) {
-                stmt.execute("SET CACHE_SIZE 8192");
+                stmt.execute("SET CACHE_SIZE 4096");
             }
             // Re-assert the schema: if the store was wiped (corrupt-recovery
             // on a previous open, or an external delete of the .mv.db) the
@@ -584,7 +596,8 @@ public final class RecordingsIndex {
             return result;
         } catch (Exception e) {
             if (isClosedStoreError(e)) {
-                logger.warn(op + ": store was closed mid-statement — reconnecting");
+                logger.warn(op + ": store was closed mid-statement — reconnecting"
+                        + com.overdrive.app.storage.H2StoreFaults.detail(e));
                 if (reopen("closed store during " + op)) {
                     try {
                         T result = body.run();
@@ -617,6 +630,73 @@ public final class RecordingsIndex {
     /** SQL body for {@link #withRetry}. */
     private interface SqlBody<T> {
         T run() throws Exception;
+    }
+
+    /** Timeline SQL against the shared connection; runs under this monitor and may run twice. */
+    public interface TimelineSqlBody<T> {
+        T run(Connection connection) throws Exception;
+    }
+
+    private long timelineFailLogAtMs;
+    private List<long[]> carriedWatchedNums;
+    private List<String> carriedWatchedIds;
+
+    private void carryWatched() {
+        List<String> ids = new ArrayList<>();
+        List<long[]> nums = new ArrayList<>();
+        try (Statement st = connection.createStatement();
+             ResultSet rs = st.executeQuery("SELECT recording_id, size_bytes, mp4_mtime, watched_at"
+                     + " FROM recordings_watched")) {
+            while (rs.next() && ids.size() < 200_000) {
+                ids.add(rs.getString(1));
+                nums.add(new long[]{rs.getLong(2), rs.getLong(3), rs.getLong(4)});
+            }
+        } catch (Throwable ignored) {
+            // A torn store may not give them back; the rebuild still runs.
+        }
+        carriedWatchedIds = ids;
+        carriedWatchedNums = nums;
+    }
+
+    private void restoreCarriedWatched() {
+        List<String> ids = carriedWatchedIds;
+        List<long[]> nums = carriedWatchedNums;
+        carriedWatchedIds = null;
+        carriedWatchedNums = null;
+        if (ids == null || ids.isEmpty()) return;
+        try (PreparedStatement ps = connection.prepareStatement("MERGE INTO recordings_watched"
+                + " (recording_id, size_bytes, mp4_mtime, watched_at) KEY(recording_id) VALUES (?, ?, ?, ?)")) {
+            for (int i = 0; i < ids.size(); i++) {
+                ps.setString(1, ids.get(i));
+                ps.setLong(2, nums.get(i)[0]);
+                ps.setLong(3, nums.get(i)[1]);
+                ps.setLong(4, nums.get(i)[2]);
+                ps.addBatch();
+                if (i % 500 == 499) ps.executeBatch();
+            }
+            ps.executeBatch();
+            logger.info("Watched state carried across the index rebuild: " + ids.size());
+        } catch (Throwable t) {
+            logger.warn("Watched state not restored after rebuild: " + t.getMessage());
+        }
+    }
+
+    /**
+     * Timeline SQL on the shared connection; {@code fail} when unavailable or the body failed.
+     * Never reopens or latches the store: a timeline-table fault must not take the index down.
+     */
+    public synchronized <T> T timelineSql(String op, T fail, TimelineSqlBody<T> body) {
+        if (!ensureOpen()) return fail;
+        try {
+            return body.run(connection);
+        } catch (Exception e) {
+            long now = System.currentTimeMillis();
+            if (now - timelineFailLogAtMs > 60_000L) {
+                timelineFailLogAtMs = now;
+                logger.warn(op + " failed: " + e.getMessage());
+            }
+            return fail;
+        }
     }
 
     /**
@@ -746,7 +826,7 @@ public final class RecordingsIndex {
         for (String sfx : suffixes) {
             try {
                 File f = new File(DB_PATH + sfx);
-                if (f.exists() && f.delete()) {
+                if (RemovableStorageFs.exists(f) && RemovableStorageFs.delete(f)) {
                     logger.warn("Wiped corrupt index artifact: " + f.getName());
                 }
             } catch (Exception e) {
@@ -758,14 +838,14 @@ public final class RecordingsIndex {
     private void cleanupStaleLocks() {
         try {
             File lock = new File(DB_PATH + ".lock.db");
-            if (lock.exists()) {
-                long age = System.currentTimeMillis() - lock.lastModified();
-                if (age > 5 * 60 * 1000L && lock.delete()) {
+            if (RemovableStorageFs.exists(lock)) {
+                long age = System.currentTimeMillis() - RemovableStorageFs.lastModified(lock);
+                if (age > 5 * 60 * 1000L && RemovableStorageFs.delete(lock)) {
                     logger.info("Deleted stale lock file (age " + (age / 1000) + "s)");
                 }
             }
             File trace = new File(DB_PATH + ".trace.db");
-            if (trace.exists()) trace.delete();
+            if (RemovableStorageFs.exists(trace)) RemovableStorageFs.delete(trace);
         } catch (Exception e) {
             logger.debug("Lock cleanup failed: " + e.getMessage());
         }
@@ -773,13 +853,42 @@ public final class RecordingsIndex {
 
     private void createSchema() throws Exception {
         RecordingsIndexSchema.ensure(connection);
+        try {
+            com.overdrive.app.server.timeline.TimelineSchema.ensure(connection);
+        } catch (Throwable t) {
+            // A store that died under the timeline DDL is the index's own failure (at start-up init() wipes it).
+            if (t instanceof Exception && isClosedStoreError((Exception) t)) {
+                if (!everInitialized) carryWatched();
+                throw (Exception) t;
+            }
+            logger.warn("Timeline schema unavailable: " + t.getMessage());
+        }
         sortIndexAvailable = RecordingsIndexSchema.sortIndexExists(connection);
+        pairsTableAvailable = com.overdrive.app.server.timeline.TimelineSchema
+                .pairsTableExists(connection);
         invalidateQueryMemos();
     }
 
     // The USE INDEX hint is SQL error 42112 when the index is absent, which withRetry
     // would serve as an empty library — so it is only emitted once the index is seen.
     private volatile boolean sortIndexAvailable = false;
+
+    // A missing table is a closed-store error (isClosedStoreError), so a grouped query must
+    // never name recording_pairs before it is seen: the index would reopen and could latch down.
+    private volatile boolean pairsTableAvailable = false;
+
+    /** True when Events grouping can run on this store (recording_pairs exists). */
+    public boolean eventGroupsAvailable() {
+        return pairsTableAvailable;
+    }
+
+    /** The filter as run: Events grouping falls back to Videos without recording_pairs. */
+    private Filter effective(Filter f) {
+        if (f == null || !f.groupEvents || pairsTableAvailable) return f;
+        Filter videos = copyFilter(f);
+        videos.groupEvents = false;
+        return videos;
+    }
 
     /**
      * Force the sort index unless the filter is a date or parking session: those have
@@ -839,24 +948,10 @@ public final class RecordingsIndex {
      * @return true if the row was inserted/updated, false on parse failure or
      *         when the file was removed while we were parsing.
      */
-    /**
-     * SECURITY (run-2 fix): only filenames from the known recording grammar are
-     * indexable, so arbitrary on-disk names never reach the web UI (XSS vector).
-     */
-    static boolean isIndexableName(String name) {
-        return name != null && SAFE_MP4_NAME.matcher(name).matches();
-    }
-
-    private static final java.util.regex.Pattern SAFE_MP4_NAME =
-            java.util.regex.Pattern.compile("[A-Za-z0-9_\\-]+\\.mp4");
-
     public boolean upsert(File mp4) {
-        if (mp4 == null || !mp4.isFile() || !mp4.canRead()) return false;
+        if (mp4 == null || !RemovableStorageFs.isFile(mp4) || !RemovableStorageFs.canRead(mp4)) return false;
         if (!mp4.getName().endsWith(".mp4")) return false;
-        // SECURITY (run-2 fix): only index filenames from the known recording
-        // grammar. Arbitrary on-disk names must never reach the web UI, where a
-        // crafted name would be an HTML/JS injection vector (events.js XSS).
-        if (!isIndexableName(mp4.getName())) return false;
+        if (StorageManager.hasPublishedSurveillanceMarker(mp4)) return false;
 
         // Sample BEFORE parsing so any remove() landing during the parse is
         // detected by upsertRow and the stale MERGE is refused.
@@ -905,9 +1000,10 @@ public final class RecordingsIndex {
                 + " person_count, vehicle_count, bike_count, animal_count, hero_thumb,"
                 + " actor_classes, place_short, place_medium, place_display, place_country,"
                 + " place_source, start_lat, start_lng, ymd, storage,"
-                + " parking_session_id, event_cameras, peak_confidence) KEY(recording_id) VALUES ("
+                + " parking_session_id, event_cameras, peak_confidence, deterrent_flags,"
+                + " cloud_deterrent_actions) KEY(recording_id) VALUES ("
                 + "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setString(1, r.recordingId);
                 ps.setString(2, r.filename);
@@ -944,8 +1040,11 @@ public final class RecordingsIndex {
                 setNullableString(ps, 33, r.parkingSessionId);
                 setNullableString(ps, 34, r.eventCameras);
                 setNullableDouble(ps, 35, r.peakConfidence);
+                setNullableInt(ps, 36, r.deterrentFlags);
+                setNullableString(ps, 37, r.cloudDeterrentActions);
                 ps.executeUpdate();
                 invalidateQueryMemos();   // row counts/bytes changed
+                try { com.overdrive.app.server.timeline.TimelineEnricher.kick(r.recordingId); } catch (Throwable ignored) { }
                 return Boolean.TRUE;
             }
         });
@@ -1049,16 +1148,92 @@ public final class RecordingsIndex {
     public synchronized boolean removeById(String recordingId) {
         if (recordingId == null || recordingId.isEmpty()) return false;
         noteRemoval(recordingId);
+        // A row whose delete failed on a damaged index after the one repair: each attempt
+        // spins 2 s in H2 under this monitor, so don't retry it this process.
+        if (undeletableIds.contains(recordingId)) return false;
         final String id = recordingId;
         return withRetry("removeById(" + recordingId + ")", Boolean.FALSE, () -> {
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "DELETE FROM recordings WHERE recording_id = ?")) {
-                ps.setString(1, id);
-                boolean deleted = ps.executeUpdate() > 0;
-                if (deleted) invalidateQueryMemos();
-                return deleted;
+            try { com.overdrive.app.server.timeline.TimelineLedger.onRowRemoving(connection, id); } catch (Throwable ignored) { }
+            try {
+                return deleteRow(id);
+            } catch (Exception e) {
+                int code = lostIndexEntryCode(e);
+                if (code == 0) throw e;
+                return repairAndDelete(id, code, e);
             }
         });
+    }
+
+    private boolean deleteRow(String id) throws Exception {
+        try (PreparedStatement ps = connection.prepareStatement(
+                "DELETE FROM recordings WHERE recording_id = ?")) {
+            ps.setString(1, id);
+            boolean deleted = ps.executeUpdate() > 0;
+            if (deleted) invalidateQueryMemos();
+            return deleted;
+        }
+    }
+
+    private final Set<String> undeletableIds = new HashSet<>();
+    private boolean secondaryIndexRebuildTried;
+
+    /**
+     * 90112 / 90143 anywhere in the cause chain: an index of recordings lost this row's
+     * entry. H2 retries those until the lock timeout and then reports 50200, so the code
+     * that names the damage is only in the cause.
+     */
+    private static int lostIndexEntryCode(Throwable failure) {
+        Throwable t = failure;
+        for (int depth = 0; t != null && depth < 16; depth++, t = t.getCause()) {
+            int code = t instanceof java.sql.SQLException ? ((java.sql.SQLException) t).getErrorCode()
+                    : t instanceof org.h2.message.DbException ? ((org.h2.message.DbException) t).getErrorCode()
+                    : 0;
+            if (code == org.h2.api.ErrorCode.ROW_NOT_FOUND_WHEN_DELETING_1
+                    || code == org.h2.api.ErrorCode.ROW_NOT_FOUND_IN_PRIMARY_INDEX) {
+                return code;
+            }
+            if (t.getCause() == t) break;
+        }
+        return 0;
+    }
+
+    /**
+     * Rebuilds the secondary indexes once per process, then retries the delete once. A
+     * damaged primary index (90143) is not rebuilt here: only the open-time corrupt-store
+     * wipe in {@link #init()} recovers that, so the row is skipped and reported.
+     */
+    private boolean repairAndDelete(String id, int code, Exception failure) throws Exception {
+        if (code == org.h2.api.ErrorCode.ROW_NOT_FOUND_IN_PRIMARY_INDEX || secondaryIndexRebuildTried) {
+            undeletableIds.add(id);
+            logger.error("removeById(" + id + "): recordings "
+                    + (code == org.h2.api.ErrorCode.ROW_NOT_FOUND_IN_PRIMARY_INDEX
+                            ? "primary index is damaged" : "index still damaged after rebuild")
+                    + " (" + code + "); row left in place, skipped until restart", failure);
+            return false;
+        }
+        secondaryIndexRebuildTried = true;
+        logger.error("removeById(" + id + "): a recordings index lost this row (" + code
+                + "); rebuilding the secondary indexes once", failure);
+        long started = System.currentTimeMillis();
+        try {
+            RecordingsIndexSchema.rebuildSecondaryIndexes(connection);
+        } finally {
+            // A half-done rebuild must not leave a USE INDEX hint pointing at a dropped index.
+            sortIndexAvailable = RecordingsIndexSchema.sortIndexExists(connection);
+            invalidateQueryMemos();
+        }
+        logger.warn("removeById(" + id + "): recordings secondary indexes rebuilt in "
+                + (System.currentTimeMillis() - started) + " ms");
+        try {
+            return deleteRow(id);
+        } catch (Exception retryFailure) {
+            int retryCode = lostIndexEntryCode(retryFailure);
+            if (retryCode == 0) throw retryFailure;
+            undeletableIds.add(id);
+            logger.error("removeById(" + id + "): delete still fails after the index rebuild ("
+                    + retryCode + "); row left in place, skipped until restart", retryFailure);
+            return false;
+        }
     }
 
     /**
@@ -1506,7 +1681,8 @@ public final class RecordingsIndex {
             // SD-card .mp4).
             File[] files = sm.listMp4Files(dir);
             for (File f : files) {
-                if (!f.isFile() || f.length() <= 0 || !f.canRead()) continue;
+                if (!RemovableStorageFs.isFile(f) || RemovableStorageFs.length(f) <= 0 || !RemovableStorageFs.canRead(f)) continue;
+                if (StorageManager.hasPublishedSurveillanceMarker(f)) continue;
                 out.add(new DirEntry(f, forceType));
             }
         }
@@ -1693,11 +1869,17 @@ public final class RecordingsIndex {
             RootScan scan = new RootScan(
                     RecordingIdentity.rootIdFor(root), rank, listing.available, listing.complete);
             for (File file : listing.files) {
+                // Omitting its ID also drops pre-existing internal rows in
+                // reconcile phase 2, not just new additions in phase 3.
+                if (StorageManager.hasPublishedSurveillanceMarker(file)) continue;
                 RecordingIdentity identity = RecordingIdentity.fromFile(file);
                 scan.observedIds.add(identity.recordingId);
-                if (!file.isFile()) continue;
-                RecordingFileFingerprint fingerprint = RecordingFileFingerprint.from(file);
-                if (fingerprint.sizeBytes > 0) {
+                // A complete directory snapshot already knows which sidecars are absent.
+                // Present sidecars still use the exact stat; shell fallback stats every sidecar.
+                File sidecar = listing.resolveSidecar(RecordingFileFingerprint.sidecarFor(file));
+                RecordingFileFingerprint fingerprint =
+                        RecordingFileFingerprint.fromScan(file, identity, sidecar);
+                if (fingerprint != null) {
                     scan.files.put(fingerprint.recordingId, fingerprint);
                 }
             }
@@ -1749,7 +1931,8 @@ public final class RecordingsIndex {
             // shell ls when listFiles() returns null on SD-card mounts.
             File[] files = sm.listMp4Files(dir);
             for (File f : files) {
-                if (f.isFile() && f.length() > 0) {
+                if (RemovableStorageFs.isFile(f) && RemovableStorageFs.length(f) > 0
+                        && !StorageManager.hasPublishedSurveillanceMarker(f)) {
                     out.add(RecordingIdentity.fromFile(f).recordingId);
                 }
             }
@@ -1829,15 +2012,19 @@ public final class RecordingsIndex {
         public Set<String> cameras;
         /** Minimum peak confidence of a non-static actor (0..1). null = no narrowing. */
         public Double minConfidence;
+        /** Events mode: hide dashcam clips whose owning 360 clip is listed, and attach them to it. */
+        public boolean groupEvents;
     }
 
     /**
-     * Page through the index with the given filter, sorted by ts_ms DESC.
+     * Page through the index with the given filter, newest first.
      * Returns JSON rows in the same shape as the legacy
      * RecordingsApiHandler.parseRecordingUncached output so existing
      * clients don't break.
      */
     public synchronized List<JSONObject> queryRecordings(Filter f, int limit, int offset) {
+        f = effective(f);
+        final boolean grouped = f != null && f.groupEvents;
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(f, where, args);
@@ -1850,7 +2037,7 @@ public final class RecordingsIndex {
                 + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched"
                 + fromRecordings(f)
                 + (where.length() > 0 ? " WHERE " + where : "")
-                + " ORDER BY ts_ms DESC, root_rank ASC"
+                + " ORDER BY ts_ms DESC, root_rank ASC, recording_id ASC"
                 + " LIMIT ? OFFSET ?";
 
         // The result list is built INSIDE the body so a reconnect-retry
@@ -1867,8 +2054,309 @@ public final class RecordingsIndex {
                     while (rs.next()) out.add(rowToJson(rs));
                 }
             }
+            // Same monitor hold, so the partners match the page.
+            if (grouped) attachEvents(out);
             return out;
         });
+    }
+
+    /**
+     * Events mode: adds partners (owned, available dashcam clips), spans and the event size to
+     * every row, or to none. Never throws: a 42102-42104 in withRetry would reopen the store.
+     */
+    private void attachEvents(List<JSONObject> rows) {
+        if (rows.isEmpty()) return;
+        try {
+            List<String> ids = new ArrayList<>();
+            for (JSONObject row : rows) ids.add(row.getString("id"));
+            String in = inList(ids.size());
+            Map<String, List<JSONObject>> owned = new HashMap<>();
+            // tl_* is read only through the ev_ aliases: dev stores still carry tl_* on recordings.
+            try (PreparedStatement ps = connection.prepareStatement("SELECT recordings.*,"
+                    + " EXISTS (SELECT 1 FROM recordings_watched w"
+                    + " WHERE w.recording_id = recordings.recording_id"
+                    + " AND w.size_bytes = recordings.size_bytes"
+                    + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched,"
+                    + " p.leader_id AS ev_leader, ft.tl_start_ms AS ev_start, ft.tl_end_ms AS ev_end"
+                    + " FROM recording_pairs p"
+                    + " JOIN recordings ON recordings.recording_id = p.follower_id"
+                    + " LEFT JOIN recording_timeline ft ON ft.recording_id = p.follower_id"
+                    + " AND ft.tl_failed = FALSE"
+                    + " WHERE p.leader_id IN " + in + " AND recordings.is_available = TRUE"
+                    + " ORDER BY p.leader_id, recordings.filename, recordings.root_rank,"
+                    + " recordings.recording_id")) {
+                for (int i = 0; i < ids.size(); i++) ps.setString(i + 1, ids.get(i));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        JSONObject partner = rowToJson(rs);
+                        putSpan(partner, rs, "ev_start", "ev_end");
+                        owned.computeIfAbsent(rs.getString("ev_leader"), k -> new ArrayList<>())
+                                .add(partner);
+                    }
+                }
+            }
+            Map<String, JSONObject> spans = new HashMap<>();
+            try (PreparedStatement ps = connection.prepareStatement("SELECT recording_id,"
+                    + " tl_start_ms, tl_end_ms FROM recording_timeline"
+                    + " WHERE recording_id IN " + in + " AND tl_failed = FALSE")) {
+                for (int i = 0; i < ids.size(); i++) ps.setString(i + 1, ids.get(i));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        JSONObject span = new JSONObject();
+                        putSpan(span, rs, "tl_start_ms", "tl_end_ms");
+                        spans.put(rs.getString("recording_id"), span);
+                    }
+                }
+            }
+            List<JSONObject> fields = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                fields.add(eventFields(rows.get(i), spans.get(ids.get(i)), owned.get(ids.get(i))));
+            }
+            // Applied once every row is built, so a failure leaves all rows untouched.
+            for (int i = 0; i < rows.size(); i++) {
+                for (java.util.Iterator<String> keys = fields.get(i).keys(); keys.hasNext(); ) {
+                    String key = keys.next();
+                    rows.get(i).put(key, fields.get(i).get(key));
+                }
+            }
+        } catch (Throwable t) {
+            long now = System.currentTimeMillis();
+            if (now - timelineFailLogAtMs > 60_000L) {
+                timelineFailLogAtMs = now;
+                logger.warn("Events partners unavailable: " + t.getMessage());
+            }
+        }
+    }
+
+    // One row's Events keys. A mirrored partner (same file name) shows once: the copy on the
+    // row's storage, else the lowest root_rank; the other copies go in copyIds.
+    private static JSONObject eventFields(JSONObject row, JSONObject span, List<JSONObject> owned)
+            throws Exception {
+        JSONObject out = span != null ? span : new JSONObject();
+        Map<String, List<JSONObject>> copies = new LinkedHashMap<>();
+        if (owned != null) {
+            for (JSONObject partner : owned) {
+                copies.computeIfAbsent(partner.getString("filename"), k -> new ArrayList<>())
+                        .add(partner);
+            }
+        }
+        String storage = row.optString("storage", "");
+        long size = row.optLong("size");
+        List<JSONObject> partners = new ArrayList<>();
+        for (List<JSONObject> group : copies.values()) {
+            JSONObject shown = group.get(0);
+            for (JSONObject copy : group) {
+                if (storage.equals(copy.optString("storage", null))) {
+                    shown = copy;
+                    break;
+                }
+            }
+            JSONArray copyIds = new JSONArray();
+            for (JSONObject copy : group) if (copy != shown) copyIds.put(copy.getString("id"));
+            if (copyIds.length() > 0) shown.put("copyIds", copyIds);
+            partners.add(shown);
+            size += shown.optLong("size");
+        }
+        partners.sort(java.util.Comparator
+                .comparingLong((JSONObject p) -> p.optLong("start", Long.MAX_VALUE))
+                .thenComparingLong(p -> p.optLong("timestamp")));
+        long eventStart = out.optLong("start");
+        long eventEnd = out.optLong("end");
+        for (JSONObject partner : partners) {
+            if (partner.has("start") && out.has("start")) {
+                partner.put("offsetMs", partner.getLong("start") - out.getLong("start"));
+                eventStart = Math.min(eventStart, partner.getLong("start"));
+            }
+            if (partner.has("end")) eventEnd = Math.max(eventEnd, partner.getLong("end"));
+        }
+        if (out.has("start") && out.has("end")) {   // both or neither: clients need the pair
+            out.put("eventStart", eventStart).put("eventEnd", eventEnd);
+        }
+        out.put("eventSize", size);
+        out.put("eventSizeFormatted", RecordingSizeFormatter.format(size, Locale.US));
+        out.put("partners", new JSONArray(partners));
+        return out;
+    }
+
+    // Own span keys; each is omitted when unknown (not enriched yet, or failed).
+    private static void putSpan(JSONObject target, ResultSet rs, String startColumn,
+                                String endColumn) throws Exception {
+        long start = rs.getLong(startColumn);
+        if (!rs.wasNull()) target.put("start", start);
+        long end = rs.getLong(endColumn);
+        if (!rs.wasNull()) target.put("end", end);
+    }
+
+    /** Stable status from the adjacent query; never confuse database errors with an end. */
+    public static final class AdjacentResult {
+        public enum Status { FOUND, END, MISSING_ANCHOR, ERROR }
+        public final Status status;
+        public final JSONObject recording;
+        private AdjacentResult(Status status, JSONObject recording) {
+            this.status = status;
+            this.recording = recording;
+        }
+        private static AdjacentResult of(Status status) {
+            return new AdjacentResult(status, null);
+        }
+    }
+
+    /**
+     * Find the next clip under the exact filtered list ordering. step -1 seeks
+     * newer, +1 older. The anchor is deliberately looked up unfiltered, so a
+     * metadata edit does not break navigation. The timestamp bound is explicit
+     * for H2's index range scan: OR branches alone force a table-wide scan.
+     */
+    public synchronized AdjacentResult queryAdjacentRecording(Filter f, String recordingId,
+                                                               int step) {
+        return queryPlaylistRecording(f, recordingId, step, false, false,
+                java.util.Collections.emptySet());
+    }
+
+    /** Seek a playlist candidate without changing the list's filters or page numbering. */
+    public synchronized AdjacentResult queryPlaylistRecording(Filter f, String recordingId,
+            int step, boolean resume, boolean unwatchedOnly, Set<String> skippedPrefixes) {
+        if ((!resume && (recordingId == null || !recordingId.matches("[0-9a-f]{32}")))
+                || (resume && recordingId != null) || (step != -1 && step != 1)) {
+            return AdjacentResult.of(AdjacentResult.Status.MISSING_ANCHOR);
+        }
+        f = effective(f);
+        final boolean grouped = f != null && f.groupEvents;
+        StringBuilder where = new StringBuilder();
+        List<Object> args = new ArrayList<>();
+        buildWhere(f, where, args);
+        appendPlaylistWhere(where, args, resume || unwatchedOnly, skippedPrefixes);
+        final boolean newer = step < 0;
+        if (!resume) {
+            appendAnd(where, newer
+                    ? "ts_ms >= ? AND (ts_ms > ? OR (ts_ms = ? AND root_rank < ?)"
+                            + " OR (ts_ms = ? AND root_rank = ? AND recording_id < ?))"
+                    : "ts_ms <= ? AND (ts_ms < ? OR (ts_ms = ? AND root_rank > ?)"
+                            + " OR (ts_ms = ? AND root_rank = ? AND recording_id > ?))");
+        }
+        String from = (resume ? useSortIndex(f) : sortIndexAvailable)
+                ? " FROM recordings USE INDEX ("
+                        + (newer ? RecordingsIndexSchema.NEWER_INDEX
+                                 : RecordingsIndexSchema.SORT_INDEX) + ")"
+                : " FROM recordings";
+        String sql = "SELECT recordings.*, EXISTS (SELECT 1 FROM recordings_watched w"
+                + " WHERE w.recording_id = recordings.recording_id"
+                + " AND w.size_bytes = recordings.size_bytes"
+                + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched"
+                + from + " WHERE " + where
+                + (newer ? " ORDER BY ts_ms ASC, root_rank DESC, recording_id DESC"
+                         : " ORDER BY ts_ms DESC, root_rank ASC, recording_id ASC")
+                + " LIMIT 1";
+
+        return withRetry("queryAdjacentRecording",
+                AdjacentResult.of(AdjacentResult.Status.ERROR), () -> {
+            long timestamp = 0;
+            int rank = 0;
+            if (!resume) {
+                try (PreparedStatement anchor = connection.prepareStatement(
+                        "SELECT ts_ms, root_rank FROM recordings"
+                                + " WHERE recording_id = ? AND is_available = TRUE")) {
+                    anchor.setString(1, recordingId);
+                    try (ResultSet rs = anchor.executeQuery()) {
+                        if (!rs.next()) {
+                            return AdjacentResult.of(AdjacentResult.Status.MISSING_ANCHOR);
+                        }
+                        timestamp = rs.getLong(1);
+                        rank = rs.getInt(2);
+                    }
+                }
+            }
+            JSONObject found;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int p = 1;
+                for (Object arg : args) bind(ps, p++, arg);
+                if (!resume) {
+                    // A single indexed timestamp range plus lexicographic ties.
+                    ps.setLong(p++, timestamp);
+                    ps.setLong(p++, timestamp);
+                    ps.setLong(p++, timestamp);
+                    ps.setInt(p++, rank);
+                    ps.setLong(p++, timestamp);
+                    ps.setInt(p++, rank);
+                    ps.setString(p, recordingId);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return AdjacentResult.of(AdjacentResult.Status.END);
+                    found = rowToJson(rs);
+                }
+            }
+            if (grouped) attachEvents(java.util.Collections.singletonList(found));
+            return new AdjacentResult(AdjacentResult.Status.FOUND, found);
+        });
+    }
+
+    // Prefixes are literal (underscore is not a LIKE wildcard). Watched state
+    // must match the same file fingerprint used by the list and watched POST.
+    private static void appendPlaylistWhere(StringBuilder where, List<Object> args,
+            boolean unwatchedOnly, Set<String> skippedPrefixes) {
+        for (String prefix : skippedPrefixes) {
+            // Powered-on DVR clips share the dvr_ prefix with parked DVR clips.
+            appendAnd(where, "dvr_".equals(prefix)
+                    ? "(SUBSTRING(filename, 1, ?) <> ? OR SUBSTRING(filename, 1, 5) = 'dvr_p')"
+                    : "SUBSTRING(filename, 1, ?) <> ?");
+            args.add(prefix.length());
+            args.add(prefix);
+        }
+        if (unwatchedOnly) {
+            appendAnd(where, "NOT EXISTS (SELECT 1 FROM recordings_watched w"
+                    + " WHERE w.recording_id = recordings.recording_id"
+                    + " AND w.size_bytes = recordings.size_bytes"
+                    + " AND w.mp4_mtime = recordings.mp4_mtime)");
+        }
+    }
+
+    /**
+     * Zero-based rank of the destination under the same filtered list order.
+     * Only needed on page crossings; ordinary in-page steps remain local.
+     * -1 means the destination fell out of the filtered list before this read.
+     */
+    public synchronized int positionOfRecording(Filter f, JSONObject recording) {
+        f = effective(f);
+        if (recording == null) return -1;
+        String id = recording.optString("id", "");
+        if (!id.matches("[0-9a-f]{32}")) return -1;
+        StringBuilder where = new StringBuilder();
+        List<Object> args = new ArrayList<>();
+        buildWhere(f, where, args);
+        // The destination is already known to match. Count all entries before
+        // it; the bound prevents a table-wide search on historical footage.
+        appendAnd(where, "ts_ms >= ? AND (ts_ms > ? OR (ts_ms = ? AND root_rank < ?)"
+                + " OR (ts_ms = ? AND root_rank = ? AND recording_id < ?))");
+        String sql = "SELECT COUNT(*)" + fromRecordings(f) + " WHERE " + where;
+        Integer count = withRetry("positionOfRecording", null, () -> {
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                int p = 1;
+                for (Object arg : args) bind(ps, p++, arg);
+                long timestamp;
+                int rank;
+                try (PreparedStatement anchor = connection.prepareStatement(
+                        "SELECT ts_ms, root_rank FROM recordings"
+                                + " WHERE recording_id = ? AND is_available = TRUE")) {
+                    anchor.setString(1, id);
+                    try (ResultSet row = anchor.executeQuery()) {
+                        if (!row.next()) return null;
+                        timestamp = row.getLong(1);
+                        rank = row.getInt(2);
+                    }
+                }
+                ps.setLong(p++, timestamp);
+                ps.setLong(p++, timestamp);
+                ps.setLong(p++, timestamp);
+                ps.setInt(p++, rank);
+                ps.setLong(p++, timestamp);
+                ps.setInt(p++, rank);
+                ps.setString(p, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getInt(1) : null;
+                }
+            }
+        });
+        return count == null ? -1 : count;
     }
 
     /**
@@ -1900,12 +2388,19 @@ public final class RecordingsIndex {
                 save.setLong(3, mp4Mtime);
                 save.setLong(4, System.currentTimeMillis());
                 save.executeUpdate();
-                return Boolean.TRUE;
             }
+            // Unlike the derived index, watch history cannot be rebuilt from
+            // the MP4s. Do not acknowledge it while H2 may still have the
+            // commit buffered (e.g. the daemon is killed during sleep).
+            try (Statement sync = connection.createStatement()) {
+                sync.execute("CHECKPOINT SYNC");
+            }
+            return Boolean.TRUE;
         });
     }
 
     public synchronized int queryCount(Filter f) {
+        f = effective(f);
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(f, where, args);
@@ -1933,6 +2428,7 @@ public final class RecordingsIndex {
     public synchronized List<PlaceBucket> queryPlaces(Filter f, int limit) {
         Filter copy = copyFilter(f);
         copy.place = null;
+        copy.groupEvents = false;   // places keep counting files
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(copy, where, args);
@@ -2222,6 +2718,18 @@ public final class RecordingsIndex {
             clause.append(")");
             appendAnd(where, clause.toString());
         }
+        if (f.groupEvents) {
+            // Hidden only when its owner is available and matches the same filters. The owner's
+            // clauses are unqualified, so they bind to l (the inner scope): the outer row must stay
+            // the unaliased recordings. groupEvents=false on the copy ends the recursion.
+            Filter owner = copyFilter(f);
+            owner.groupEvents = false;
+            StringBuilder ownerWhere = new StringBuilder();
+            buildWhere(owner, ownerWhere, args);
+            appendAnd(where, "NOT EXISTS (SELECT 1 FROM recording_pairs p JOIN recordings l"
+                    + " ON l.recording_id = p.leader_id"
+                    + " WHERE p.follower_id = recordings.recording_id AND " + ownerWhere + ")");
+        }
     }
 
     private static void appendAnd(StringBuilder sb, String clause) {
@@ -2285,6 +2793,7 @@ public final class RecordingsIndex {
         c.parkingSessionId = f.parkingSessionId;
         c.cameras = f.cameras == null ? null : new HashSet<>(f.cameras);
         c.minConfidence = f.minConfidence;
+        c.groupEvents = f.groupEvents;
         return c;
     }
 
@@ -2298,6 +2807,7 @@ public final class RecordingsIndex {
      * we don't own).
      */
     private static Row parse(File mp4) {
+        if (StorageManager.hasPublishedSurveillanceMarker(mp4)) return null;
         String name = mp4.getName();
         Row r = new Row();
         RecordingIdentity identity = RecordingIdentity.fromFile(mp4);
@@ -2308,8 +2818,8 @@ public final class RecordingsIndex {
         r.rootRank = 100;
         r.filename = name;
         r.absPath = mp4.getAbsolutePath();
-        r.sizeBytes = mp4.length();
-        r.mp4Mtime = mp4.lastModified();
+        r.sizeBytes = RemovableStorageFs.length(mp4);
+        r.mp4Mtime = RemovableStorageFs.lastModified(mp4);
         // Physical volume the clip lives on, classified from its path. Stored
         // as an indexed column so the recordings library can filter by volume
         // (INTERNAL / SD_CARD / USB). Best-effort — a classifier/singleton
@@ -2330,6 +2840,7 @@ public final class RecordingsIndex {
         Matcher event = EVENT_PATTERN.matcher(name);
         Matcher prox = PROXIMITY_PATTERN.matcher(name);
         Matcher dvr = DVR_PATTERN.matcher(name);
+        Matcher dvrParked = DVR_PARKED_PATTERN.matcher(name);
         try {
             if (event.matches()) {
                 r.type = "sentry";
@@ -2350,14 +2861,18 @@ public final class RecordingsIndex {
             } else if (dvr.matches()) {
                 r.type = "oemDashcam";
                 r.tsMs = FMT_FILENAME.get().parse(dvr.group(1) + "_" + dvr.group(2)).getTime();
+            } else if (dvrParked.matches()) {
+                r.type = "sentry";
+                r.tsMs = FMT_FILENAME.get().parse(
+                        dvrParked.group(1) + "_" + dvrParked.group(2)).getTime();
             } else {
                 // Unknown filename grammar — fall back to mtime, tag as
                 // "normal" so it surfaces somewhere instead of vanishing.
                 r.type = "normal";
-                r.tsMs = mp4.lastModified();
+                r.tsMs = RemovableStorageFs.lastModified(mp4);
             }
         } catch (Exception e) {
-            r.tsMs = mp4.lastModified();
+            r.tsMs = RemovableStorageFs.lastModified(mp4);
             if (r.type == null) r.type = "normal";
         }
 
@@ -2373,13 +2888,13 @@ public final class RecordingsIndex {
         // RecordingsApiHandler.parseRecordingUncached, kept close to
         // identical so existing callers don't notice the swap.
         File sidecar = RecordingFileFingerprint.sidecarFor(mp4);
-        if (sidecar.exists() && sidecar.canRead()) {
-            r.sidecarMtime = sidecar.lastModified();
+        if (RemovableStorageFs.exists(sidecar) && RemovableStorageFs.canRead(sidecar)) {
+            r.sidecarMtime = RemovableStorageFs.lastModified(sidecar);
             try {
-                int cap = (int) Math.min(sidecar.length(), 65536L);
+                int cap = (int) Math.min(RemovableStorageFs.length(sidecar), 65536L);
                 StringBuilder sb = new StringBuilder(cap);
                 try (java.io.BufferedReader br = new java.io.BufferedReader(
-                        new java.io.FileReader(sidecar))) {
+                        new java.io.InputStreamReader(RemovableStorageFs.openInput(sidecar), java.nio.charset.StandardCharsets.UTF_8))) {
                     char[] buf = new char[4096];
                     int n;
                     while ((n = br.read(buf)) > 0) {
@@ -2479,6 +2994,31 @@ public final class RecordingsIndex {
                     if (peakConf >= 0.0) r.peakConfidence = peakConf;
                 }
 
+                JSONArray deterrentMarks = side.optJSONArray("deterrents");
+                if (deterrentMarks != null) {
+                    int flags = 0;
+                    JSONObject cloudActions = new JSONObject();
+                    for (int k = 0; k < deterrentMarks.length(); k++) {
+                        JSONObject mark = deterrentMarks.optJSONObject(k);
+                        String kind = mark != null ? mark.optString("type", "") : "";
+                        if (com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD.equals(kind)) {
+                            flags |= DETERRENT_FLAG_CLOUD;
+                            // Store only known action identifiers; legacy marks
+                            // without an action (and future unknown actions) still
+                            // contribute to the generic cloud count.
+                            String action = mark.optString("action", "");
+                            if (!"flash_lights".equals(action) && !"find_car".equals(action)) {
+                                action = "other";
+                            }
+                            cloudActions.put(action, cloudActions.optInt(action, 0) + 1);
+                        } else if (com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_SCREEN.equals(kind)) {
+                            flags |= DETERRENT_FLAG_SCREEN;
+                        }
+                    }
+                    if (flags != 0) r.deterrentFlags = flags;
+                    if (cloudActions.length() > 0) r.cloudDeterrentActions = cloudActions.toString();
+                }
+
                 JSONObject geo = side.optJSONObject("geo");
                 if (geo != null) {
                     JSONObject startObj = geo.optJSONObject("start");
@@ -2567,13 +3107,14 @@ public final class RecordingsIndex {
         rec.put("size", size);
         rec.put("mp4Mtime", rs.getLong("mp4_mtime"));
         rec.put("watched", rs.getBoolean("watched"));
-        rec.put("sizeFormatted", formatSize(size));
+        rec.put("sizeFormatted", RecordingSizeFormatter.format(size, Locale.US));
 
         Date d = new Date(ts);
         rec.put("date", FMT_DATE_ISO.get().format(d));
         rec.put("time", FMT_TIME_ISO.get().format(d));
         rec.put("dateFormatted", FMT_DATE_DISPLAY.get().format(d));
-        rec.put("timeFormatted", FMT_TIME_DISPLAY.get().format(d));
+        rec.put("timeFormatted", (HeadUnitClock.is24h() ? FMT_TIME_DISPLAY_24 : FMT_TIME_DISPLAY)
+                .get().format(d));
 
         String recordingId = rs.getString("recording_id");
         rec.put("videoUrl", "/video/id/" + recordingId);
@@ -2650,6 +3191,14 @@ public final class RecordingsIndex {
         }
         double pconf = rs.getDouble("peak_confidence");
         if (!rs.wasNull()) rec.put("peakConfidence", Math.round(pconf * 100) / 100.0);
+        int deterrentFlags = rs.getInt("deterrent_flags");
+        if (!rs.wasNull() && deterrentFlags != 0) rec.put("deterrentFlags", deterrentFlags);
+        String cloudActions = rs.getString("cloud_deterrent_actions");
+        if (cloudActions != null) {
+            // One unparseable cell must not empty the whole page.
+            try { rec.put("cloudDeterrentActions", new JSONObject(cloudActions)); }
+            catch (org.json.JSONException ignored) { }
+        }
 
         // bucketLabel — used by the native fragment for sticky time-of-day
         // headers without needing the full list. Format: "Today", "Yesterday",
@@ -2687,13 +3236,6 @@ public final class RecordingsIndex {
         return c.getTimeInMillis();
     }
 
-    private static String formatSize(long bytes) {
-        if (bytes >= 1_000_000_000L) return String.format(Locale.US, "%.1f GB", bytes / 1_000_000_000.0);
-        if (bytes >= 1_000_000L) return String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0);
-        if (bytes >= 1_000L) return String.format(Locale.US, "%.1f KB", bytes / 1_000.0);
-        return bytes + " B";
-    }
-
     private static final ThreadLocal<SimpleDateFormat> FMT_DATE_ISO =
             ThreadLocal.withInitial(() -> new SimpleDateFormat("yyyy-MM-dd", Locale.US));
     private static final ThreadLocal<SimpleDateFormat> FMT_TIME_ISO =
@@ -2702,6 +3244,8 @@ public final class RecordingsIndex {
             ThreadLocal.withInitial(() -> new SimpleDateFormat("MMM d, yyyy", Locale.US));
     private static final ThreadLocal<SimpleDateFormat> FMT_TIME_DISPLAY =
             ThreadLocal.withInitial(() -> new SimpleDateFormat("h:mm a", Locale.US));
+    private static final ThreadLocal<SimpleDateFormat> FMT_TIME_DISPLAY_24 =
+            ThreadLocal.withInitial(() -> new SimpleDateFormat("HH:mm", Locale.US));
 
     private static void setNullableString(PreparedStatement ps, int idx, String v) throws Exception {
         if (v == null) ps.setNull(idx, java.sql.Types.VARCHAR);
@@ -2711,6 +3255,11 @@ public final class RecordingsIndex {
     private static void setNullableDouble(PreparedStatement ps, int idx, Double v) throws Exception {
         if (v == null) ps.setNull(idx, java.sql.Types.DOUBLE);
         else ps.setDouble(idx, v);
+    }
+
+    private static void setNullableInt(PreparedStatement ps, int idx, Integer v) throws Exception {
+        if (v == null) ps.setNull(idx, java.sql.Types.INTEGER);
+        else ps.setInt(idx, v);
     }
 
     // =================================================================
@@ -2754,6 +3303,8 @@ public final class RecordingsIndex {
         String parkingSessionId;
         String eventCameras;      // CSV of quadrant names for non-static actors
         Double peakConfidence;    // max peakConfidence over non-static actors
+        Integer deterrentFlags;   // DETERRENT_FLAG_* bits; null when none fired
+        String cloudDeterrentActions; // JSON counts for flash_lights, find_car, other
     }
 
     private static final class DirEntry {

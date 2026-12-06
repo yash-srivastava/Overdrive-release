@@ -179,6 +179,12 @@ public final class KeymapApiHandler {
     private static boolean watchdogTickSettled = false;
     // Watchdog-thread-only: the DiLink 5 "restart disabled" notice is logged once per not-bound episode.
     private static boolean diLink5RestartSkipLogged = false;
+    // Watchdog-thread-only (#1773): force-restarts since the service was last seen bound. On some
+    // head units (Seal D50F in default mode) a fresh process never binds either, so every drive
+    // force-stopped the app for nothing. A restart that produced no bind isn't repeated until a bind
+    // is seen again; where restarts do re-bind, each bind resets this and recovery is unchanged.
+    private static int restartsWithoutBind = 0;
+    private static boolean unproductiveRestartLogged = false;
     // Watchdog-thread-only: the DiLink 5 bind diagnostics are captured once per daemon run.
     private static boolean diLink5A11yDiagnosed = false;
 
@@ -325,6 +331,11 @@ public final class KeymapApiHandler {
      * cheap re-assert; enabled+not-bound (sustained) → force-restart; enabled+bound
      * → healthy.
      */
+    /** #1773: a force-restart is worth trying only if none has failed since the last bind. */
+    static boolean restartMayHelp(int restartsWithoutBind) {
+        return restartsWithoutBind < 1;
+    }
+
     private static int watchdogTick(int notBound) {
         // Read the keymap section WITHOUT forceReload(). getKeymap()->loadConfig()
         // already re-parses on a real on-disk change (isCacheFresh's mtime check
@@ -366,6 +377,8 @@ public final class KeymapApiHandler {
         if (isAccessibilityServiceBound()) {
             watchdogTickSettled = true; // healthy — bound and dispatching; back off
             diLink5RestartSkipLogged = false;
+            restartsWithoutBind = 0;
+            unproductiveRestartLogged = false;
             return 0;
         }
 
@@ -403,10 +416,20 @@ public final class KeymapApiHandler {
             return notBound; // keep counting; fire once the cooldown clears
         }
 
+        if (!restartMayHelp(restartsWithoutBind)) {
+            if (!unproductiveRestartLogged) {
+                unproductiveRestartLogged = true;
+                logger.warn("Keymap a11y watchdog: the last force-restart didn't get the service bound; "
+                        + "not restarting the app again until a bind is seen (key mapping stays unavailable)");
+            }
+            watchdogTickSettled = true; // nothing to do until the state changes; back off
+            return notBound;
+        }
         logger.warn("Keymap a11y watchdog: CONFIRMED sustained bind wedge — force-restarting "
                 + "the app process so AMS re-binds the accessibility service into a fresh process");
         forceRestartAppForA11y();
         lastForceRestartMs = now;
+        restartsWithoutBind++;
         return 0; // give the fresh process a full poll interval to come up + bind
     }
 
@@ -521,6 +544,7 @@ public final class KeymapApiHandler {
                 HttpResponse.sendJson(out, resp.toString());
                 return;
             }
+            if (!StepUpGate.requireBundle("keyInject", Messages.get("stepup.send_key_to_screen"), out)) return;
             // Fire-and-forget shell, exactly like the UI-nav keyevents in
             // VehicleControlApiHandler.handleSystem. The int is range-checked above.
             Runtime.getRuntime().exec(new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("input keyevent " + keycode)});
@@ -703,6 +727,7 @@ public final class KeymapApiHandler {
         // above (and again at fire time) because a malformed action would still
         // consume its physical key while doing nothing.
         section.put("bindings", bindings);
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_key_mapping"), out)) return;
 
         boolean ok = com.overdrive.app.config.UnifiedConfigManager.setKeymap(section);
         boolean restartRequired = false;
@@ -750,11 +775,9 @@ public final class KeymapApiHandler {
         if (advancedRefused) {
             // Wording matters: the caller may well BE on the car with a stale cookie (e.g.
             // just after a token regenerate), so don't claim they are remote.
-            response.put("warning", "Advanced keymap actions need a signed-in local "
-                    + "session, so that setting was not changed. Sign in again on the car, "
-                    + "or reload this page; it cannot be enabled over a tunnel.");
+            response.put("warning", Messages.get("errors.keymap_advanced_needs_local_session"));
         }
-        if (!ok) response.put("error", "Failed to persist keymap config");
+        if (!ok) response.put("error", Messages.get("errors.keymap_persist_failed"));
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -976,9 +999,8 @@ public final class KeymapApiHandler {
      *   2. {@code dumpsys activity services <component>} showing an active
      *      ServiceRecord (not {@code app=null}). AMS hosts every bound
      *      AccessibilityService as a real bound service, so a live ServiceRecord
-     *      for our component means the app-process bind has completed — the same
-     *      probe {@code ServiceLauncher.isLocationSidecarRunning} and
-     *      {@code SentryDaemon} already use for their services, run in-daemon here.
+     *      for our component means the app-process bind has completed; this
+     *      probe runs in the daemon.
      *
      * <p>Fail-safe: returns {@code false} on any read glitch or timeout (so the
      * client keeps the nudge / "enabling…" state rather than falsely hiding it),
@@ -1022,9 +1044,7 @@ public final class KeymapApiHandler {
             return false;
         }
         // Daemon path (UID 2000): an active ServiceRecord for the component proves
-        // AMS has bound it. Mirrors ServiceLauncher.isLocationSidecarRunning's
-        // "non-empty && !app=null" test. 2s ceiling so a slow dumpsys can never
-        // park the request thread; drained so the child can't wedge on a full pipe.
+        // AMS has bound it. The probe uses a 2s wait and drains the child output.
         try {
             Process p = new ProcessBuilder("sh", "-c",
                     com.overdrive.app.util.ScratchRoot.remap("dumpsys activity services " + A11Y_COMPONENT + " 2>/dev/null"))
@@ -1039,7 +1059,7 @@ public final class KeymapApiHandler {
             String dump = sb.toString();
             // A bound service shows a ServiceRecord referencing our component and a
             // non-null hosting app. "app=null" means the record exists but nothing
-            // is bound (not live) — reject it, matching the sidecar probe.
+            // is bound (not live) — reject it.
             boolean bound = dump.contains("ServiceRecord")
                     && dump.contains("KeepAliveAccessibilityService")
                     && !dump.contains("app=null");
@@ -1154,6 +1174,7 @@ public final class KeymapApiHandler {
             // Anything else is a single action. The advanced-shell
             // 403 is signalled by a runStep result with httpStatus=403 so the
             // gate behaves the same whether shell is a lone binding or a step.
+            if (!stepUpForAction(req, "a key mapping", out)) return;
             JSONObject r = runBoundAction(req);
             int status = r.optInt("httpStatus", 200);
             r.remove("httpStatus");
@@ -1191,6 +1212,154 @@ public final class KeymapApiHandler {
             return r;
         }
         return "sequence".equals(req.optString("kind", "")) ? runSequence(req) : runStep(req);
+    }
+
+    private static final String STEP_UP_RUN = "run";
+    /** Nesting ceiling for the step-up scan; deeper payloads fail closed. */
+    private static final int STEP_UP_MAX_DEPTH = 8;
+    /** Api prefixes that can reach a gated action or change what keys and buttons run. */
+    private static final String[] STEP_UP_API_PREFIXES = {
+        "/api/vehicle", "/api/keymap", "/api/quick-controls", "/api/automations",
+        "/api/action-groups", "/api/dev-view", "/api/debug", "/api/launcher",
+    };
+
+    /**
+     * Step-up for a key or quick-control fire, asked on the request thread (automation and
+     * group runs hop to workers that carry no caller). False = the 428/403 reply was written.
+     */
+    static boolean stepUpForAction(JSONObject action, String name, OutputStream out) throws Exception {
+        if (!StepUpGate.anyGated() || StepUpGate.callerExempt()) return true;
+        String gate = stepUpNeed(action, STEP_UP_MAX_DEPTH);
+        if (gate == null) return true;
+        return STEP_UP_RUN.equals(gate)
+                ? StepUpGate.requireBundle(STEP_UP_RUN, Messages.get("stepup.run_named", name), out)
+                : StepUpGate.require(gate, out);
+    }
+
+    /** The gated action a lone vehicle step runs, STEP_UP_RUN when the payload may reach one, else null. */
+    private static String stepUpNeed(JSONObject action, int depthLeft) {
+        if (action == null) return null;
+        if (depthLeft <= 0) return STEP_UP_RUN;
+        switch (action.optString("kind", "")) {
+            case "vehicle": {
+                String name = action.optString("action", "");
+                if ("unlock".equals(name)) {
+                    return StepUpGate.isGated(StepUpGate.UNLOCK) ? StepUpGate.UNLOCK : null;
+                }
+                return "lock".equals(name) || "flash".equals(name) || "find_car".equals(name)
+                        ? null : STEP_UP_RUN;
+            }
+            case "catalog":
+                return catalogMayReachGated(action) ? STEP_UP_RUN : null;
+            case "api": {
+                String path = action.optString("path", "").trim().toLowerCase(java.util.Locale.ROOT);
+                if (path.contains("${")) return STEP_UP_RUN;
+                if (path.startsWith("/api/vehicle/")) {
+                    return vehicleApiStepUp(path, action.optString("body", ""));
+                }
+                for (String prefix : STEP_UP_API_PREFIXES) {
+                    if (path.startsWith(prefix)) return STEP_UP_RUN;
+                }
+                return null;
+            }
+            case "sequence": {
+                org.json.JSONArray steps = action.optJSONArray("steps");
+                for (int i = 0; steps != null && i < steps.length(); i++) {
+                    if (stepUpNeed(steps.optJSONObject(i), depthLeft - 1) != null) return STEP_UP_RUN;
+                }
+                return null;
+            }
+            case "radio":
+            case "manualClip":
+            case "openApp":
+            case "voice_assistant":
+                return null;
+            default: // shell, automation, actionGroup and unknown kinds
+                return STEP_UP_RUN;
+        }
+    }
+
+    /** Elevated vehicle actuation and preconditioning routes require the matching step-up gate. */
+    private static String vehicleApiStepUp(String path, String body) {
+        int q = path.indexOf('?');
+        String route = (q >= 0 ? path.substring(0, q) : path).substring("/api/vehicle/".length());
+        while (route.endsWith("/")) route = route.substring(0, route.length() - 1);
+        String sub = vehicleApiBodyAction(body);
+        String gate;
+        switch (route) {
+            case "unlock": gate = StepUpGate.UNLOCK; break;
+            case "power-on": gate = StepUpGate.POWER_ON; break;
+            case "power-off": gate = StepUpGate.POWER_OFF; break;
+            case "trunk": gate = sub == null || "open".equals(sub) ? StepUpGate.TRUNK_OPEN : null; break;
+            case "climate": gate = sub == null || "power_on".equals(sub) || "set_temp".equals(sub)
+                    ? StepUpGate.POWER_ON : null; break;
+            case "climate-preset": gate = StepUpGate.POWER_ON; break;
+            case "climate-schedule": gate = "delete".equals(sub) ? null : StepUpGate.POWER_ON; break;
+            case "cluster-cast":
+            case "cluster-touch": return STEP_UP_RUN;
+            default: return null;
+        }
+        return gate != null && StepUpGate.isGated(gate) ? gate : null;
+    }
+
+    /** The body's "action" field, or null when it can't be read (treated as the risky case). */
+    private static String vehicleApiBodyAction(String body) {
+        if (body == null || body.trim().isEmpty()) return "";
+        if (body.contains("${")) return null;
+        try {
+            return new JSONObject(body).optString("action", "").trim().toLowerCase(java.util.Locale.ROOT);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static final String[] CATALOG_PAYLOAD_PROBES = {
+        "ON", "OFF", "OPEN", "CLOSE", "STOP", "TOGGLE", "PRESS", "LOCK", "UNLOCK",
+    };
+
+    /**
+     * True when the control could resolve to a gated command for ANY state or payload: toggles
+     * resolve against live data at run time, which can differ from the state seen now.
+     */
+    private static boolean catalogMayReachGated(JSONObject req) {
+        String key = req.optString("key", null);
+        VehicleControlCatalog.ControlEntity entity =
+                key == null || key.isBlank() ? null : VehicleControlCatalog.get(key);
+        if (entity == null) return false;
+        String sub = req.has("sub") && !req.isNull("sub") ? req.optString("sub", null) : null;
+        BydDataCollector collector = BydDataCollector.getInstance();
+        com.overdrive.app.byd.BydVehicleData live = collector.isInitialized() ? collector.getData() : null;
+        java.util.List<String> payloads = new java.util.ArrayList<>();
+        payloads.add(req.optString("payload", ""));
+        java.util.Collections.addAll(payloads, CATALOG_PAYLOAD_PROBES);
+        for (String payload : payloads) {
+            for (int pass = 0; pass < 2; pass++) {
+                String gated;
+                try {
+                    gated = catalogStepUpAction(entity, sub, payload, pass == 0 ? live : null);
+                } catch (Throwable t) {
+                    gated = null;
+                }
+                if (gated != null && StepUpGate.isGated(gated)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** The step-up action one catalog resolution maps to (same resolution as runCatalog), or null. */
+    private static String catalogStepUpAction(VehicleControlCatalog.ControlEntity entity, String sub,
+                                              String payload, com.overdrive.app.byd.BydVehicleData data) {
+        VehicleControlCatalog.ControlAction resolved = entity.toAction(sub, payload, data);
+        VehicleCommandRouter.VehicleCommand cmd = resolved == null ? null : resolved.command;
+        if (cmd == null) return null;
+        if (cmd instanceof VehicleCommandRouter.UnlockCommand) return StepUpGate.UNLOCK;
+        if (cmd instanceof VehicleCommandRouter.TrunkOpenCommand
+                || cmd instanceof VehicleCommandRouter.TrunkOpenSdkCommand) return StepUpGate.TRUNK_OPEN;
+        if (cmd instanceof VehicleCommandRouter.VehiclePowerOffCommand) return StepUpGate.POWER_OFF;
+        if (cmd instanceof VehicleCommandRouter.VehiclePowerOnCommand
+                || cmd instanceof VehicleCommandRouter.ClimateOnCommand
+                || cmd.wakeVehicleIfOff()) return StepUpGate.POWER_ON;
+        return null;
     }
 
     /**
@@ -1241,7 +1410,7 @@ public final class KeymapApiHandler {
     private static JSONObject runVoiceAssistant() throws org.json.JSONException {
         JSONObject response = new JSONObject();
         response.put("success", false);
-        response.put("error", "Talk to OverDrive runs only from a direct key binding");
+        response.put("error", Messages.get("errors.keymap_voice_assistant_direct_only"));
         return response;
     }
 
@@ -1337,7 +1506,7 @@ public final class KeymapApiHandler {
         org.json.JSONArray steps = req.optJSONArray("steps");
         if (steps == null || steps.length() == 0) {
             response.put("success", false);
-            response.put("error", "Sequence has no steps");
+            response.put("error", Messages.get("errors.keymap_sequence_no_steps"));
             return response;
         }
         org.json.JSONArray results = new org.json.JSONArray();
@@ -1367,7 +1536,7 @@ public final class KeymapApiHandler {
         boolean anyRan = ran > 0;
         logger.info("Keymap sequence: " + steps.length() + " step(s), ran=" + ran + ", allOk=" + allOk);
         response.put("success", allOk && anyRan);
-        if (!anyRan) response.put("error", "Sequence had no runnable steps");
+        if (!anyRan) response.put("error", Messages.get("errors.keymap_sequence_none_ran"));
         response.put("steps", results);
         return response;
     }
@@ -1393,7 +1562,7 @@ public final class KeymapApiHandler {
         VehicleControlCatalog.ControlEntity entity = VehicleControlCatalog.get(key);
         if (entity == null) {
             response.put("success", false);
-            response.put("error", "Unknown control entity: " + key);
+            response.put("error", Messages.get("errors.keymap_unknown_control_with_key", key));
             return response;
         }
 
@@ -1402,8 +1571,11 @@ public final class KeymapApiHandler {
 
         VehicleControlCatalog.ControlAction action = entity.toAction(sub, payload, snap);
         if (action == null || action.command == null) {
+            logger.info("No action for " + key + (sub != null ? "/" + sub : "") + " payload='" + payload + "'");
             response.put("success", false);
-            response.put("error", "No action for " + key + (sub != null ? "/" + sub : "") + " payload='" + payload + "'");
+            // A light "toggle" fails closed while its on/off state is unknown (see toAction).
+            response.put("error", Messages.get("toggle".equalsIgnoreCase(payload.trim())
+                    ? "errors.keymap_toggle_state_unknown" : "vehicle_control.not_supported"));
             return response;
         }
 
@@ -1449,7 +1621,7 @@ public final class KeymapApiHandler {
             case "find_car": cmd = new VehicleCommandRouter.FindCarCommand(); break;
             default:
                 response.put("success", false);
-                response.put("error", "Unknown vehicle action: " + action);
+                response.put("error", Messages.get("errors.keymap_unknown_vehicle_action_with_action", action));
                 return response;
         }
 
@@ -1495,7 +1667,7 @@ public final class KeymapApiHandler {
         // automationApiRequest returns the full HTTP response (status line + headers
         // + body), or null when the path is outside the automation allowlist, the
         // route is unhandled, or the handler threw. A non-null "HTTP/1.1 2xx" is success.
-        String httpResponse = server.automationApiRequest(method, path, body);
+        String httpResponse = server.automationApiRequest(method, path, localizePresetPhrase(path, body));
         // ...but the status line ALONE is not enough: HttpResponse.sendJsonError replies
         // 200 with {"success":false}, so a rejected request (a bad value, a feature that
         // declined) looked identical to a working one and was logged as SUCCESS. Treat an
@@ -1507,10 +1679,57 @@ public final class KeymapApiHandler {
 
         response.put("success", ok);
         if (!ok) {
-            response.put("error", httpResponse == null
-                    ? "API request denied or not handled" : "API request returned an error");
+            // Show the handler's own reason when its reply has one.
+            String reason = httpResponse == null ? null : replyReason(httpResponse);
+            response.put("error", reason != null ? reason : Messages.get(httpResponse == null
+                    ? "errors.keymap_api_request_denied" : "errors.keymap_api_request_failed"));
         }
         return response;
+    }
+
+    // The Speak / Show toast presets in key-mapping.js store their English phrase;
+    // the car says or shows it in the app language when the binding fires.
+    static final String[][] PRESET_PHRASES = {
+            {"Hello", "messages.keymap_phrase_hello"},
+            {"Please fasten your seatbelt", "messages.keymap_phrase_seatbelt"},
+            {"Arriving soon", "messages.keymap_phrase_arriving"},
+    };
+
+    /** {@code body} with a Speak / Show toast preset phrase put in the app language. */
+    static String localizePresetPhrase(String path, String body) {
+        String field = "/api/vehicle/speak".equals(path) ? "text"
+                : "/api/vehicle/message".equals(path) ? "message" : null;
+        if (field == null || body == null || body.isEmpty()) return body;
+        try {
+            JSONObject json = new JSONObject(body);
+            String text = json.optString(field, "");
+            for (String[] preset : PRESET_PHRASES) {
+                if (preset[0].equals(text)) return json.put(field, Messages.get(preset[1])).toString();
+            }
+        } catch (Exception ignored) {
+            // Not JSON: send it unchanged and let the handler answer.
+        }
+        return body;
+    }
+
+    /**
+     * The "message" (else "error") text of a JSON object reply, or null when it has none:
+     * the same order the web pages use, since some handlers put a code in "error".
+     */
+    static String replyReason(String httpResponse) {
+        try {
+            int sep = httpResponse.indexOf("\r\n\r\n");
+            if (sep < 0) return null;
+            String body = httpResponse.substring(sep + 4).trim();
+            if (!body.startsWith("{")) return null;
+            JSONObject json = new JSONObject(body);
+            String message = json.optString("message", "").trim();
+            if (!message.isEmpty()) return message;
+            String error = json.optString("error", "").trim();
+            return error.isEmpty() ? null : error;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
@@ -1528,9 +1747,14 @@ public final class KeymapApiHandler {
             response.put("error", "Missing automation id");
             return response;
         }
+        if (com.overdrive.app.automation.Automations.isServiceModeDisabled()) {
+            response.put("success", false);
+            response.put("error", Messages.get("errors.automation_run_paused_service_mode"));
+            return response;
+        }
         if (!com.overdrive.app.automation.Automations.automationExists(id)) {
             response.put("success", false);
-            response.put("error", "Unknown automation: " + id);
+            response.put("error", Messages.get("errors.keymap_unknown_automation_with_id", id));
             return response;
         }
         if (com.overdrive.app.automation.Automations.isManualOnly(id)) {
@@ -1567,9 +1791,14 @@ public final class KeymapApiHandler {
             response.put("error", "Missing action group id");
             return response;
         }
+        if (com.overdrive.app.automation.Automations.isServiceModeDisabled()) {
+            response.put("success", false);
+            response.put("error", Messages.get("errors.action_group_run_paused_service_mode"));
+            return response;
+        }
         if (!com.overdrive.app.automation.ActionGroups.exists(id)) {
             response.put("success", false);
-            response.put("error", "Unknown action group: " + id);
+            response.put("error", Messages.get("errors.keymap_unknown_action_group_with_id", id));
             return response;
         }
         // IN-FLIGHT GUARD. A physical button gets mashed, and each press would otherwise spawn
@@ -1581,7 +1810,7 @@ public final class KeymapApiHandler {
         if (!GROUPS_IN_FLIGHT.add(id)) {
             logger.info("Keymap action group " + id + " already running — ignoring repeat press");
             response.put("success", true);
-            response.put("message", "Already running");
+            response.put("message", Messages.get("errors.keymap_already_running"));
             return response;
         }
         Thread t = new Thread(() -> {
@@ -1604,7 +1833,7 @@ public final class KeymapApiHandler {
             GROUPS_IN_FLIGHT.remove(id);
             logger.error("Keymap action group " + id + ": could not start worker", e);
             response.put("success", false);
-            response.put("error", "Could not start action group");
+            response.put("error", Messages.get("errors.keymap_action_group_start_failed"));
             return response;
         }
         logger.info("Keymap action group dispatched: " + id);
@@ -1640,7 +1869,7 @@ public final class KeymapApiHandler {
         boolean ok = com.overdrive.app.byd.RadioControl.set(radio, enable);
         logger.info("Keymap radio '" + radio + "' " + (enable ? "on" : "off") + " -> " + (ok ? "SUCCESS" : "FAILED"));
         response.put("success", ok);
-        if (!ok) response.put("error", "Radio toggle failed");
+        if (!ok) response.put("error", Messages.get("errors.keymap_radio_toggle_failed"));
         return response;
     }
 
@@ -1661,7 +1890,7 @@ public final class KeymapApiHandler {
         boolean ok = com.overdrive.app.launcher.AppLauncher.launch(pkg, split);
         logger.info("Keymap openApp '" + pkg + "'" + (split ? " [split]" : "") + " -> " + (ok ? "SUCCESS" : "FAILED"));
         response.put("success", ok);
-        if (!ok) response.put("error", "Could not launch " + pkg);
+        if (!ok) response.put("error", Messages.get("errors.keymap_launch_failed_with_package", pkg));
         return response;
     }
 
@@ -1716,7 +1945,7 @@ public final class KeymapApiHandler {
             // Signal a 403 to the single-fire caller; runSequence strips this and
             // just treats the step as failed. Never executes when the gate is off.
             response.put("success", false);
-            response.put("error", "Advanced keymap actions are disabled.");
+            response.put("error", Messages.get("errors.keymap_advanced_disabled"));
             response.put("httpStatus", 403);
             return response;
         }

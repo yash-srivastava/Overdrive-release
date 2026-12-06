@@ -759,7 +759,6 @@
          greeting) — pairs with the OVERDRIVE overline above and the live
          status row of chips below. Locale catalogs auto-translate. -->
     <string name="dashboard_hero_headline">På ur</string>
-    <string name="dashboard_modern_vehicle_status">Køretøjsstatus</string>
     <string name="dashboard_subtitle_all_systems">Alle systemer online</string>
     <string name="dashboard_subtitle_some_offline">%1$d af %2$d tjenester online</string>
     <string name="dashboard_subtitle_no_tunnel">Fjernadgang offline</string>
@@ -856,7 +855,6 @@
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Sikkerhed</string>
     <string name="settings_security_subtitle">Lås OverDrive-appen, så passagerer og valets ikke kan åbne den uden din PIN-kode.</string>
-    <string name="settings_security_stance_title">Kun UI lås</string>
     <string name="settings_security_stance_body">Overdrev, optagelse, afskrækkelse, advarsler og baggrundstjenester bliver ved med at køre, mens app\'en er låst. PIN-gates OverDrive-interfacet, intet andet.</string>
     <string name="settings_security_overline_lock">App lås</string>
     <string name="settings_security_overline_recovery">Hvis du har glemt din PIN-kode</string>

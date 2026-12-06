@@ -84,7 +84,8 @@
     <string name="nav_hud_unit_mi">mi</string>
     <string name="nav_hud_unit_kmh">km/h</string>
     <string name="nav_hud_unit_mph">mph</string>
-    <string name="nav_hud_attribution" translatable="false">© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</string>
+    <!-- Map credit: keep the © signs and the project names; only the plain words may be translated. -->
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</string>
     <string name="nav_hud_cd_mute">Mute voice guidance</string>
     <string name="nav_hud_cd_unmute">Unmute voice guidance</string>
     <string name="nav_hud_cd_overview">Show the whole route</string>

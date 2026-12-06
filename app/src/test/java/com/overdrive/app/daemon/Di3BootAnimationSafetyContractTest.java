@@ -191,7 +191,7 @@ public class Di3BootAnimationSafetyContractTest {
                         + "            boolean on,\n"
                         + "            ShellOwnership ownership,\n"
                         + "            boolean allowDeviceSleep)",
-                "\n    /**\n     * Enforces strict power management state.");
+                "\n    // ==================== SYSTEM PERSISTENCE SERVICE ====================");
         assertOrdered(
                 fallback,
                 "if (!allowDeviceSleep)",
@@ -209,7 +209,7 @@ public class Di3BootAnimationSafetyContractTest {
         String userActivity = method(
                 source,
                 "private static boolean injectFakeUserActivity",
-                "\n    private static void immediateWakeUpMcu()");
+                "\n    private static boolean applyMonitorState(");
         assertOrdered(
                 userActivity,
                 "panelReconciler.isDesired(",
@@ -311,11 +311,12 @@ public class Di3BootAnimationSafetyContractTest {
                 "final long cameraStartEpoch",
                 "CameraDaemon.isCameraStartEpochCurrent(",
                 "Skipping stale camera warmup",
-                "avcWarmup.warmupAndWait(",
+                "final java.util.function.BooleanSupplier stillRequired =",
                 "() -> !shuttingDown",
                 "CameraDaemon.isCameraStartEpochCurrent(",
                 "&& accIsOn",
-                "&& currentMode == mode");
+                "&& currentMode == mode",
+                "avcWarmup.warmupAndWait(stillRequired)");
 
         String cameraCommand = method(
                 daemon,

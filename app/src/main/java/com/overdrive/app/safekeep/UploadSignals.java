@@ -199,6 +199,14 @@ public final class UploadSignals {
         } catch (Throwable ignored) {
         }
         int powerLevel = -1;
+        boolean gmRunning = false;
+        int gmGear = BydVehicleData.UNAVAILABLE;
+        try {
+            GearMonitor gm = GearMonitor.getInstance();
+            gmRunning = gm.isRunning();
+            if (gmRunning) gmGear = gm.getCurrentGear();
+        } catch (Throwable ignored) {
+        }
         try {
             BydVehicleData d = BydDataCollector.getInstance().getData();
             if (d != null) {
@@ -210,6 +218,7 @@ public final class UploadSignals {
             }
         } catch (Throwable ignored) {
         }
+        s.gear = resolveGear(gmRunning, gmGear, s.gear);
         s.power = s.accOn ? "on"
                 : (powerLevel == com.overdrive.app.byd.bodywork.BodyworkConstants.POWER_LEVEL_ACC ? "acc" : "off");
         s.parked = !s.accOn || s.gear == GearMonitor.GEAR_P;
@@ -383,6 +392,14 @@ public final class UploadSignals {
             default:
                 return null;
         }
+    }
+
+    /** Live GearMonitor gear while its poll runs (as the launcher summary does), else the collector snapshot. */
+    static int resolveGear(boolean monitorRunning, int monitorGear, int snapshotGear) {
+        if (monitorRunning && monitorGear >= GearMonitor.GEAR_P && monitorGear <= GearMonitor.GEAR_S) {
+            return monitorGear;
+        }
+        return snapshotGear;
     }
 
     private static String gearName(int g) {

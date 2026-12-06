@@ -30,7 +30,7 @@ public class ScreenDeterrentSettingsContractTest {
         assertTrue(web.contains("self.config[configKey] = self.savedConfig"));
         assertTrue(web.contains("_deterrentPreviewRequestId"));
         assertTrue(web.contains("previewVideo.muted = true"));
-        assertTrue(html.contains("surveillance.js?v=survtoggle16"));
+        assertTrue(html.contains("surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1"));
     }
 
     private static String readRepositoryFile(String relativePath) throws Exception {

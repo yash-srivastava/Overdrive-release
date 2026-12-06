@@ -19,12 +19,16 @@ final class RecordingsIndexSchema {
     // confidence filters). Added via ALTER TABLE ADD COLUMN IF NOT EXISTS in
     // ensure(); the v4 identity migration is untouched.
     // v6: SORT_INDEX, created by createIndexes() IF NOT EXISTS (no data migration).
-    // v7: independent watched-recordings table; survives recording row upserts.
-    static final int VERSION = 7;
+    // v7: nullable deterrent_flags (1 cloud, 2 screen) from the sidecar deterrents[] marks.
+    // v8: independent watched-recordings table; survives recording row upserts.
+    // v9: per-action cloud deterrent counts, derived from sidecar firing marks.
+    // v10: full deterministic list sort index and forward-only newer seek index.
+    static final int VERSION = 10;
 
     // H2 only index-sorts when the index STARTS with the ORDER BY column, so this
     // cannot be folded into idx_rec_available_ts.
-    static final String SORT_INDEX = "idx_rec_ts_rank";
+    static final String SORT_INDEX = "idx_rec_ts_rank_id";
+    static final String NEWER_INDEX = "idx_rec_ts_rank_id_asc";
 
     private static final String[] LEGACY_COLUMNS = {
         "filename", "abs_path", "type", "camera_id", "ts_ms", "size_bytes",
@@ -83,6 +87,19 @@ final class RecordingsIndexSchema {
             if (!columnExists(connection, "RECORDINGS", "PEAK_CONFIDENCE")) {
                 statement.execute("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS"
                         + " peak_confidence DOUBLE");
+            }
+            if (!columnExists(connection, "RECORDINGS", "DETERRENT_FLAGS")) {
+                statement.execute("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS"
+                        + " deterrent_flags INT");
+            }
+            if (!columnExists(connection, "RECORDINGS", "CLOUD_DETERRENT_ACTIONS")) {
+                statement.execute("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS"
+                        + " cloud_deterrent_actions VARCHAR(256)");
+                // Reconcile normally skips unchanged sidecars. Make existing cloud
+                // clips eligible for a one-time refresh so old indexes can show
+                // their recorded action and frequency without a full rescan.
+                statement.execute("UPDATE recordings SET sidecar_mtime = 0"
+                        + " WHERE deterrent_flags IN (1, 3)");
             }
         }
     }
@@ -200,6 +217,8 @@ final class RecordingsIndexSchema {
             "  parking_session_id VARCHAR(64)," +
             "  event_cameras   VARCHAR(32)," +
             "  peak_confidence DOUBLE," +
+            "  deterrent_flags INT," +
+            "  cloud_deterrent_actions VARCHAR(256)," +
             "  UNIQUE(volume_id, relative_path)" +
             ")"
         );
@@ -221,8 +240,30 @@ final class RecordingsIndexSchema {
         statement.execute("CREATE INDEX IF NOT EXISTS idx_rec_storage ON recordings(storage)");
         statement.execute("CREATE INDEX IF NOT EXISTS idx_rec_parking"
                 + " ON recordings(parking_session_id)");
+        // The old two-column index cannot satisfy the stable id tie-break.
+        // Replace it only after the new index exists, so an interrupted
+        // upgrade never leaves the list without a usable sort index.
         statement.execute("CREATE INDEX IF NOT EXISTS " + SORT_INDEX
-                + " ON recordings(ts_ms DESC, root_rank)");
+                + " ON recordings(ts_ms DESC, root_rank ASC, recording_id ASC)");
+        // H2 cannot traverse a descending index backwards for the newer seek.
+        statement.execute("CREATE INDEX IF NOT EXISTS " + NEWER_INDEX
+                + " ON recordings(ts_ms ASC, root_rank DESC, recording_id DESC)");
+        statement.execute("DROP INDEX IF EXISTS idx_rec_ts_rank");
+    }
+
+    /** Every index {@link #createIndexes} creates. PK and UNIQUE constraint indexes are not here. */
+    private static final String[] SECONDARY_INDEXES = {
+        "idx_rec_available_ts", "idx_rec_filename_rank", "idx_rec_root_id", "idx_rec_type_ts",
+        "idx_rec_ymd", "idx_rec_place", "idx_rec_country", "idx_rec_severity", "idx_rec_storage",
+        "idx_rec_parking", SORT_INDEX, NEWER_INDEX,
+    };
+
+    /** Rebuilds the secondary indexes of recordings from its rows (an index that lost a row's entry). */
+    static void rebuildSecondaryIndexes(Connection connection) throws Exception {
+        try (Statement statement = connection.createStatement()) {
+            for (String index : SECONDARY_INDEXES) statement.execute("DROP INDEX IF EXISTS " + index);
+            createIndexes(statement);
+        }
     }
 
     /** True when {@link #SORT_INDEX} exists; gate for the USE INDEX hint. */

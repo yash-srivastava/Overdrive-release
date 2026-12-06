@@ -47,7 +47,7 @@ public class RemoteAccessSnappyLocksAssetTest {
                 + "including first connection or reconnection. No prior Away signal is required.</p>"));
         assertEquals(0, count(html, "<div class=\"ra-unlock-trigger\">"));
         assertEquals(1, count(html, "id=\"raUnlockTrigger\""));
-        assertEquals(1, count(html, "remote-access.js?v=28"));
+        assertEquals(1, count(html, "remote-access.js?v=44"));
         String script = readRepositoryFile(SCRIPT);
         // Advanced-only and only with Automatic unlock on; Advanced on restores the custom choice, off resets.
         assertTrue(script.contains("el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||\n"
@@ -130,7 +130,7 @@ public class RemoteAccessSnappyLocksAssetTest {
         assertTrue(script.contains("if ([1, 2, 3].indexOf(config.keyFobLockSamples) < 0)\n"
                 + "            throw new Error(tr('error_keyfob_samples', 'Choose 1, 2 or 3 keyfob absence results.'));"));
         assertTrue(script.contains("el('raKeyFobLockSamples').disabled = !state.ready || state.saving || !el('raAdvancedMode').checked || !fobLock;"));
-        assertTrue(script.contains("' ' + (el('raAdvancedMode').checked ? el('raKeyFobLockSeconds').value || '5' : '5') +"));
+        assertTrue(script.contains("{ n: el('raAdvancedMode').checked ? el('raKeyFobLockSeconds').value || '5' : '5' }"));
         assertTrue(script.contains("tr('keyfob_lock_absence_priority_desc', '"
                 + remoteAccess.getString("keyfob_lock_absence_priority_desc") + "')"));
         // The armed-absence progress counts completed searches against the required count.

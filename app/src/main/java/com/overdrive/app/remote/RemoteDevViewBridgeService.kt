@@ -7,7 +7,6 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
-import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -62,8 +61,13 @@ class RemoteDevViewBridgeService : Service() {
         ensureListening()
         // A service can be recreated while the Application stays alive.
         // Restore saved monitoring here as well as at process startup.
-        com.overdrive.app.remoteaccess.KeyFobAccessMonitor.resumeIfEnabled(application)
-        com.overdrive.app.remoteaccess.BluetoothAccessMonitor.resumeIfEnabled(application)
+        if (com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")) {
+            com.overdrive.app.remoteaccess.KeyFobAccessMonitor.stop()
+            com.overdrive.app.remoteaccess.BluetoothAccessMonitor.stop()
+        } else {
+            com.overdrive.app.remoteaccess.KeyFobAccessMonitor.resumeIfEnabled(application)
+            com.overdrive.app.remoteaccess.BluetoothAccessMonitor.resumeIfEnabled(application)
+        }
         return START_NOT_STICKY
     }
 
@@ -186,6 +190,16 @@ class RemoteDevViewBridgeService : Service() {
                             com.overdrive.app.monitor.BluetoothRadioState.readCurrent(),
                         )
                     }
+                    "remoteAccessBleProbe" -> {
+                        val result = com.overdrive.app.remoteaccess.BleAdvertisementProbe.measure(
+                            request.optString("serviceUuid"),
+                        )
+                        val keys = result.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            response.put(key, result.get(key))
+                        }
+                    }
                     "remoteAccess" -> {
                         val result = if (request.optString("operation") == "bluetoothKeepAlive") {
                             JSONObject().put("success", true).put(
@@ -216,7 +230,7 @@ class RemoteDevViewBridgeService : Service() {
                         response.put("captureBackend", launch.backend)
                         response.put("compatibilityMode", launch.compatibilityMode)
                         response.put("displayId", launch.displayId)
-                        if (launch.detail != null) response.put("detail", launch.detail)
+                        putDetail(response, launch.detail)
                     }
                     "status" -> {
                         putInputResult(response, RemoteDevViewController.status())
@@ -250,7 +264,7 @@ class RemoteDevViewBridgeService : Service() {
                         response.put("mimeType", capture.mimeType)
                         response.put("captureBackend", capture.backend)
                         response.put("frameSequence", capture.sequence)
-                        if (capture.detail != null) response.put("detail", capture.detail)
+                        putDetail(response, capture.detail)
                         payload = capture.jpeg
                     }
                     "touch" -> putInputResult(
@@ -302,7 +316,18 @@ class RemoteDevViewBridgeService : Service() {
         target.put("success", result.success)
         target.put("handled", result.handled)
         target.put("activity", result.activityName ?: JSONObject.NULL)
-        if (result.detail != null) target.put("detail", result.detail)
+        putDetail(target, result.detail)
+    }
+
+    /** English detail for logs, plus a stable reason the web page shows in its own language. */
+    private fun putDetail(target: JSONObject, detail: String?) {
+        if (detail == null) return
+        target.put("detail", detail)
+        when (detail) {
+            RemoteDevViewController.ACCESS_LOCKED_DETAIL -> target.put("reason", "locked")
+            RemoteDevViewController.PHYSICAL_COMPATIBILITY_DETAIL -> target.put("reason", "compat_display")
+            RemoteDevViewController.NO_ACTIVITY_DETAIL -> target.put("reason", "no_activity")
+        }
     }
 
     private fun readLineLimited(client: Socket, maxBytes: Int): String {

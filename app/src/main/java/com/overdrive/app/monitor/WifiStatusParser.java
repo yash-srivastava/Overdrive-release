@@ -28,12 +28,14 @@ public final class WifiStatusParser {
     private static final String NOT_CONNECTED_PREFIX = "Wifi is not connected";
     private static final String DISABLED_PREFIX = "Wifi is disabled";
     private static final String WIFI_INFO_PREFIX = "WifiInfo:";
+    private static final String SSID_PREFIX = WIFI_INFO_PREFIX + " SSID: ";
+    private static final String BSSID_FIELD = ", BSSID:";
 
     /** Result of one parse. Unknown pieces are {@code null}. */
     public static final class Parsed {
         /** Network name without surrounding quotes, or null when unknown, hidden or absent. */
         public final String ssid;
-        /** {@code Metered hint} from the WifiInfo line, or null when that line is absent. */
+        /** {@code Metered hint} from the WifiInfo fields, or null when unavailable. */
         public final Boolean meteredHint;
         /** True only when the output states a connection. */
         public final boolean connected;
@@ -57,8 +59,14 @@ public final class WifiStatusParser {
         String ssid = null;
         Boolean metered = null;
         boolean connected = false;
-        for (String raw : output.split("\\r?\\n")) {
-            String line = raw.trim();
+        int lineStart = 0;
+        while (lineStart < output.length()) {
+            int lineEnd = output.indexOf('\n', lineStart);
+            if (lineEnd < 0) {
+                lineEnd = output.length();
+            }
+            String line = output.substring(lineStart, lineEnd).trim();
+            lineStart = lineEnd + 1;
             if (line.isEmpty()) {
                 continue;
             }
@@ -67,16 +75,30 @@ public final class WifiStatusParser {
             }
             if (line.startsWith(CONNECTED_PREFIX)) {
                 connected = true;
-                ssid = normalizeSsid(line.substring(CONNECTED_PREFIX.length()));
+                String rawSsid = line.substring(CONNECTED_PREFIX.length());
+                // A timed-out shell may end in the middle of a quoted SSID.
+                if (!isIncompleteQuotedSsid(rawSsid)) {
+                    ssid = normalizeSsid(rawSsid);
+                }
                 continue;
             }
             if (line.startsWith(WIFI_INFO_PREFIX)) {
                 // The framework prints this line only in the connected branch.
                 connected = true;
-                if (ssid == null) {
-                    ssid = normalizeSsid(field(line, "SSID: ", ", BSSID:"));
+                // The SSID is free text and can itself contain field-like strings.
+                // In the framework format, BSSID follows the SSID and precedes the hint.
+                int bssidStart = line.lastIndexOf(BSSID_FIELD);
+                if (!line.startsWith(SSID_PREFIX) || bssidStart < SSID_PREFIX.length()) {
+                    continue;
                 }
-                String hint = field(line, "Metered hint: ", ",");
+                String rawSsid = line.substring(SSID_PREFIX.length(), bssidStart).trim();
+                if (isIncompleteQuotedSsid(rawSsid)) {
+                    continue; // Incomplete quoted SSID, not a trustworthy field boundary.
+                }
+                if (ssid == null) {
+                    ssid = normalizeSsid(rawSsid);
+                }
+                String hint = field(line.substring(bssidStart), ", Metered hint: ", ",");
                 if ("true".equalsIgnoreCase(hint)) {
                     metered = Boolean.TRUE;
                 } else if ("false".equalsIgnoreCase(hint)) {
@@ -88,6 +110,10 @@ public final class WifiStatusParser {
             return UNKNOWN;
         }
         return new Parsed(ssid, metered, true);
+    }
+
+    private static boolean isIncompleteQuotedSsid(String raw) {
+        return raw.startsWith("\"") && (raw.length() < 2 || !raw.endsWith("\""));
     }
 
     /**

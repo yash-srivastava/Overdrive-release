@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">클러스터 텍스트 입력</string>
+    <string name="cluster_text_service_label">OverDrive 클러스터 텍스트 입력</string>
+    <string name="cluster_text_service_description">헤드 유닛에서 DiLink 5 클러스터 캐스트 앱의 활성 텍스트 필드로 텍스트를 입력할 수 있도록 합니다. 비밀번호 필드는 제외됩니다. 클러스터 텍스트 필드에 포커스가 맞춰질 때 키보드 대화상자가 자동으로 열리도록 하려면 자동 프롬프트를 활성화하세요.</string>
+    <string name="cluster_text_hint">클러스터 앱에 입력할 텍스트</string>
+    <string name="cluster_text_auto_prompt">클러스터 텍스트 필드 선택 시 자동 열기</string>
+    <string name="cluster_text_send">텍스트 전송</string>
+    <string name="cluster_text_send_submit">텍스트 전송 및 엔터</string>
+    <string name="cluster_text_retry">활성 필드 확인</string>
+    <string name="cluster_text_enable_service">접근성 설정</string>
+    <string name="cluster_text_enable_hint">접근성 설정에서 “OverDrive 클러스터 텍스트 입력”을 활성화한 후, 캐스트 앱의 텍스트 필드를 선택하고 다시 확인하세요.</string>
+    <string name="cluster_text_checking">클러스터 텍스트 필드 확인 중…</string>
+    <string name="cluster_text_target">%1$s의 텍스트 필드</string>
+    <string name="cluster_text_requires_android11">클러스터 텍스트 입력은 Android 11 이상의 DiLink 5 및 클러스터 접근성 창에 대한 접근 권한이 필요합니다. 이 펌웨어에서는 어떤 디스플레이가 텍스트 필드를 소유하는지 확인할 수 없습니다.</string>
+    <string name="cluster_text_requires_cast">텍스트를 입력하기 전에 DiLink 5 앱 전송(캐스트)을 시작하세요.</string>
+    <string name="cluster_text_no_field">클러스터에서 접근 가능한 활성 텍스트 필드를 찾을 수 없습니다. 캐스트 앱에서 필드를 선택하고 다시 확인하세요. 비밀번호 필드는 제외됩니다.</string>
+    <string name="cluster_text_field_changed">캐스트 세션 또는 활성 필드가 변경되었습니다. 전송하기 전에 필드를 다시 확인하세요.</string>
+    <string name="cluster_text_unavailable">클러스터 텍스트 필드를 확인할 수 없습니다. 캐스트 및 접근성 연결을 확인한 후 다시 시도하세요.</string>
+    <string name="cluster_text_rejected">앱에서 텍스트를 확인하지 않았습니다. 다시 시도하기 전에 클러스터 필드를 확인하세요.</string>
+    <string name="cluster_text_submit_rejected">텍스트는 전송되었지만 앱에서 Enter 입력을 수락하지 않았습니다. 클러스터 앱에서 직접 제출하세요.</string>
+</resources>

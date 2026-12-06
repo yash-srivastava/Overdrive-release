@@ -43,6 +43,8 @@ BYD.communityAutomations = {
     mineOnly: false,   // true = show only automations THIS install published
     _searchTimer: null,
     _loading: false,
+    _listRequestId: 0,
+    _detailRequestId: 0,
     // {localAutomationId: communityRowId} from the daemon — which local automation owns
     // which published row. Populated by _loadPublishedIds; {} until then.
     _publishedIds: {},
@@ -66,6 +68,7 @@ BYD.communityAutomations = {
         document.addEventListener('ot-tabs:active-changed', function (ev) {
             var id = (ev && ev.detail) ? ev.detail.id : null;
             if (id === 'community') self.loadPage(self.currentPage || 1);
+            else if (id) self._detailRequestId++; // Discard pending previews when leaving the tab.
         });
         // Augment each existing automation card (rendered by automations.js) with a
         // Publish button. Two mechanisms, both idempotent via the data-community-augmented
@@ -258,6 +261,7 @@ BYD.communityAutomations = {
     // search box out from under an active cursor — so those paths don't set it.
     loadPage: function (page, scrollTop) {
         var self = this;
+        var requestId = ++this._listRequestId;
         this.currentPage = page < 1 ? 1 : page;
         this._loading = true;
         this._scrollAfterRender = !!scrollTop;
@@ -278,6 +282,8 @@ BYD.communityAutomations = {
         fetch('/api/community/list?' + qs, { cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
+                // A newer browse request owns the list, pagination and loading state.
+                if (requestId !== self._listRequestId) return;
                 self._loading = false;
                 if (!data || data.error || !Array.isArray(data.items)) {
                     self._renderState('error', data && data.error);
@@ -289,6 +295,7 @@ BYD.communityAutomations = {
                 self.renderList(data.items);
             })
             .catch(function () {
+                if (requestId !== self._listRequestId) return;
                 self._loading = false;
                 self._renderState('error');
             });
@@ -455,16 +462,21 @@ BYD.communityAutomations = {
 
     openDetail: function (id) {
         var self = this;
+        var requestId = ++this._detailRequestId;
         fetch('/api/community/automation/' + encodeURIComponent(id), { cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
+                // A newer selection or tab change owns the detail UI now.
+                if (requestId !== self._detailRequestId) return;
                 if (!data || data.error || !data.automation) {
                     self._toast(self._t('community.load_failed'), 'error');
                     return;
                 }
                 self._showDetailModal(data.automation);
             })
-            .catch(function () { self._toast(self._t('community.load_failed'), 'error'); });
+            .catch(function () {
+                if (requestId === self._detailRequestId) self._toast(self._t('community.load_failed'), 'error');
+            });
     },
 
     _showDetailModal: function (a) {
@@ -1157,7 +1169,8 @@ BYD.communityAutomations = {
         if (diff < hr) return this._t('community.time_minutes').replace('{n}', Math.floor(diff / min));
         if (diff < day) return this._t('community.time_hours').replace('{n}', Math.floor(diff / hr));
         if (diff < 30 * day) return this._t('community.time_days').replace('{n}', Math.floor(diff / day));
-        try { return new Date(ms).toLocaleDateString(); } catch (e) { return ''; }
+        var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+        try { return new Date(ms).toLocaleDateString(lang); } catch (e) { return ''; }
     },
 
     _t: function (key) {

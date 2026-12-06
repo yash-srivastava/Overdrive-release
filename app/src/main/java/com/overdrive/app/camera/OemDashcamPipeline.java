@@ -1,12 +1,13 @@
 package com.overdrive.app.camera;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import android.graphics.SurfaceTexture;
 import android.media.MediaFormat;
 import android.opengl.EGLSurface;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.Process;
 import android.os.SystemClock;
 import android.view.Surface;
 
@@ -15,7 +16,6 @@ import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.surveillance.HardwareEventRecorderGpu;
 import com.overdrive.app.telemetry.OverlayBitmapRenderer;
 import com.overdrive.app.telemetry.TelemetryDataCollector;
-import com.overdrive.app.telemetry.TelemetrySnapshot;
 import android.opengl.GLUtils;
 
 import org.json.JSONObject;
@@ -115,12 +115,6 @@ public class OemDashcamPipeline {
     // failing eglCore.makeCurrent or AVMCamera HAL.
     private static final int MAX_CONSECUTIVE_RENDER_ERRORS = 30;
 
-    // Pre-record window — small (1 s) by default. The pano pipeline's 5 s
-    // pre-record is justified by surveillance event triggers; OEM dashcam is
-    // purely continuous-record + manual-trigger, so a short pre-roll is
-    // sufficient to capture the moment the user taps "save now".
-    private static final int PRE_RECORD_SECONDS_DEFAULT = 1;
-
     private final String outputDir;
 
     private int width = DEFAULT_WIDTH;
@@ -207,11 +201,9 @@ public class OemDashcamPipeline {
     private int overlayUTextureLoc = -1;
     private java.nio.FloatBuffer overlayVertexBuffer;
     private java.nio.FloatBuffer overlayTexCoordBuffer;
-    // Renderer that produces the 1280×80 ARGB bitmap each frame. Allocated
-    // lazily on the GL thread once the context is current — Bitmap creation
-    // is thread-agnostic, but holding it on the GL thread keeps lifetimes
-    // simple (created in init, released in stop).
-    private OverlayBitmapRenderer overlayRenderer;
+    // Built by overlayLifecycle off the GL thread, only once burn-in is enabled;
+    // the GL thread reads it once per frame.
+    private volatile OverlayBitmapRenderer overlayRenderer;
     private int overlayFrameCounter = 0;
     private boolean overlayTextureInitialized = false;
     private boolean overlayTextureReady = false;
@@ -257,6 +249,7 @@ public class OemDashcamPipeline {
     private final AtomicBoolean recording = new AtomicBoolean(false);
     private volatile long cameraAttachedAtMs = 0L;   // elapsedRealtime; 0 = not attached
     private volatile boolean cameraFrameSeen = false;
+    private volatile long lastCameraFrameElapsedMs = 0L;
     // True when the in-flight clip was opened by the surveillance EVENT path
     // (tryStartIfIdle), as opposed to the continuous / resolver path
     // (startRecording). The trigger-lifecycle resolver must NOT finalize a
@@ -288,32 +281,27 @@ public class OemDashcamPipeline {
         new java.util.concurrent.locks.ReentrantLock();
     private final Object frameSync = new Object();
     private volatile boolean imagePending = false;
+    // Custom Layouts back-off: frames the SurfaceTexture replaced before the render loop
+    // latched them (written on irHandler only), and the GL-thread start of the current frame.
+    private volatile long coalescedFrames = 0L;
+    private long frameWorkStartNs = 0L;
     // Heartbeat updated at the top of every renderLoop iteration; read by the
     // watchdog Thread to detect a wedged GL thread.
     private volatile long lastRenderHeartbeat = 0L;
-    // Monotonic PTS state. The BYD AVMCamera HAL doesn't honor the
-    // SurfaceTexture timestamp contract — `getTimestamp()` either returns
-    // the same nanosecond value frame-after-frame or advances by sub-µs
-    // increments. Pano (PanoramicCameraGpu) detects this and falls back to
-    // System.nanoTime(); OEM does the same here. Without it, the encoder's
-    // input PTSs are non-monotonic, MediaMuxer rejects every frame after
-    // the first keyframe, and we end up with a 168 KB single-frame .mp4.
-    // Detection: 10 frames of <1 ms advance → latch to System.nanoTime().
-    private long firstHalPtsNs = 0L;
-    private int halPtsStuckCount = 0;
-    private boolean useSystemNanoForPts = false;
+    // Frame PTS. The BYD AVMCamera HAL stamps frames in milliseconds since boot on
+    // D50F (#1786), not the nanoseconds SurfaceTexture promises, and on other units
+    // repeats or micro-advances the stamp. CaptureClock matches the stamp unit
+    // (ms/us/ns) against pickup time and falls back to pickup time
+    // (System.nanoTime(), the same clock) when a stamp doesn't fit, so every frame
+    // stays in one clock domain and the pre-record ring never sees an epoch jump.
+    // GL thread only.
+    private final CaptureClock captureClock = new CaptureClock();
+    private int captureClockLoggedState = -1;
     private long lastPtsNs = 0L;
-    private static final int HAL_PTS_STUCK_THRESHOLD = 10;
-    private static final long HAL_PTS_MIN_ADVANCE_NS = 1_000_000L;  // 1ms
-    // Active clock domain for the current PTS run. Used to detect
-    // HW→NANO transitions and re-anchor without triggering the
-    // monotonic +1ns clamp (which would otherwise pin PTS forever
-    // across the clock-epoch jump). Mirrors PanoramicCameraGpu's
-    // ptsDomain field (PanoramicCameraGpu:~1417).
-    private static final int PTS_DOMAIN_NONE = 0;
-    private static final int PTS_DOMAIN_HW = 1;
-    private static final int PTS_DOMAIN_NANO = 2;
-    private int ptsDomain = PTS_DOMAIN_NONE;
+    // Follow mode: admits frames by capture time at the encode rate (#1786). A
+    // loop-iteration stride halved the already-coalesced frames when the GL loop
+    // fell behind (7.7 fps instead of 15 with the 360 recorder running). GL thread only.
+    private final RecorderFramePacer followPacer = new RecorderFramePacer();
     private Thread watchdogThread;
     // Tracks the most recent OemDvr-EncoderStop thread when its bounded
     // join times out. Static so that a subsequent restart-cfg storm
@@ -381,6 +369,53 @@ public class OemDashcamPipeline {
     private volatile com.overdrive.app.telemetry.TelemetryFields overlayFields =
         com.overdrive.app.telemetry.TelemetryFields.legacyDefault();
 
+    // Serializes overlay config, recording, writer-abort, start/stop and collector
+    // changes; each polling start is released on the collector that took it.
+    private final OemOverlayLifecycle<TelemetryDataCollector, OverlayBitmapRenderer>
+            overlayLifecycle = new OemOverlayLifecycle<>(
+        new OemOverlayLifecycle.Operations<TelemetryDataCollector, OverlayBitmapRenderer>() {
+            @Override public OverlayBitmapRenderer createRenderer() {
+                try {
+                    OverlayBitmapRenderer renderer = new OverlayBitmapRenderer();
+                    overlayRenderer = renderer;
+                    return renderer;
+                } catch (Throwable t) {
+                    logger.warn("OverlayBitmapRenderer init failed: " + t.getMessage());
+                    return null;
+                }
+            }
+            @Override public void updateFields(OverlayBitmapRenderer renderer) {
+                renderer.setActiveFields(overlayFields);
+            }
+            @Override public void updateDemand(TelemetryDataCollector collector) {
+                collector.setOverlayFieldDemand("oem",
+                    overlayFields.has(com.overdrive.app.telemetry.TelemetryFields.Field.TURN_SIGNALS),
+                    overlayFields.hasAny(
+                        com.overdrive.app.telemetry.TelemetryFields.Field.SEATBELT_DRIVER,
+                        com.overdrive.app.telemetry.TelemetryFields.Field.SEATBELT_PASSENGER));
+            }
+            @Override public void acquirePolling(TelemetryDataCollector collector) {
+                collector.setOverlayRecordingActive(true);
+                collector.startPolling();
+            }
+            @Override public void releasePolling(TelemetryDataCollector collector) {
+                collector.clearOverlayFieldDemand("oem");
+                collector.setOverlayRecordingActive(false);
+                collector.stopPolling();
+            }
+            @Override public void startRaster(OverlayBitmapRenderer renderer,
+                    TelemetryDataCollector collector) {
+                renderer.startWorker(collector);
+            }
+            @Override public void stopRaster(OverlayBitmapRenderer renderer) {
+                renderer.stopWorker();
+            }
+            @Override public void releaseRenderer(OverlayBitmapRenderer renderer) {
+                overlayRenderer = null;
+                renderer.release();
+            }
+        });
+
     public OemDashcamPipeline(String outputDir) {
         this.outputDir = outputDir;
     }
@@ -410,6 +445,16 @@ public class OemDashcamPipeline {
      */
     public void setStreamScalerForOemPublish(com.overdrive.app.streaming.GpuStreamScaler scaler) {
         this.streamScalerForOemPublish = scaler;
+    }
+
+    /** A start refusal the settings page explains; {@link #code} is stored as UCM lastStartErrorCode. */
+    public static final class StartRefusedException extends IllegalStateException {
+        public final String code;
+
+        StartRefusedException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
     }
 
     /**
@@ -458,18 +503,21 @@ public class OemDashcamPipeline {
             // tier carries across, but capped against the bitrate budget so
             // pano + OEM combined stays under the encoder ceiling. The cap is
             // resolved by QualitySettingsApiHandler at write time; we just read.
-            applyRecordingConfigFromUcm();
+            applyRecordingConfigFromUcm(true);
 
             // Refuse to open if HAL-declared dims look panoramic. This protects
             // against a bad oemDashcamCameraId pointing at the AVM strip.
             if (!validateHalDimsOrReject()) {
                 running.set(false);
-                throw new IllegalStateException(
+                throw new StartRefusedException("id_panoramic",
                     "OEM dashcam id " + oemDashcamCameraId + " reports panoramic-strip dims; refusing");
             }
 
             startThreads();
             try {
+                // Burn-in assets are built here, off the GL thread, only if enabled.
+                overlayLifecycle.beginSession();
+                reconcileTelemetryHold();
                 initEglAndEncoder();
                 requireStartCurrent(
                     cameraStartEpoch, lifecycleOwnerCurrent, "post-EGL setup");
@@ -477,13 +525,19 @@ public class OemDashcamPipeline {
                     cameraStartEpoch, lifecycleOwnerCurrent);
                 requireStartCurrent(
                     cameraStartEpoch, lifecycleOwnerCurrent, "post-camera open");
+                cameraFrameSeen = false;
+                lastCameraFrameElapsedMs = 0L;
                 installFrameCallback();
                 cameraAttachedAtMs = SystemClock.elapsedRealtime();
                 requireStartCurrent(
                     cameraStartEpoch, lifecycleOwnerCurrent, "pre-render loop");
                 startRenderLoop();
                 logger.info("OemDashcamPipeline started: " + width + "x" + height + " @ "
-                    + fps + " fps, " + (bitrate / 1_000_000) + " Mbps, id=" + oemDashcamCameraId
+                    + fps + " fps" + (clipDrawStride > 1
+                        ? " (encode " + encodeFps() + " fps, stride " + clipDrawStride + ", follow "
+                            + activeFollowFps + ")" : "")
+                    + (sessionProximityIdleThrottle ? " [proximity-idle throttle]" : "")
+                    + ", " + (bitrate / 1_000_000) + " Mbps, id=" + oemDashcamCameraId
                     + ", codec=" + (isHevc() ? "H.265" : "H.264"));
             } catch (Throwable t) {
                 running.set(false);
@@ -678,6 +732,7 @@ public class OemDashcamPipeline {
      * resolver-driven recording passes false.
      */
     private boolean startRecordingInternal(long postRecordMs, boolean eventOwned) {
+        com.overdrive.app.surveillance.CameraLoadProbe.recordingStarting("recording");
         if (!running.get()) return false;
         if (!DRAW_PASSTHROUGH_IS_REAL) {
             logger.warn("startRecording refused: passthrough shader not yet plumbed (Phase-9)");
@@ -702,16 +757,17 @@ public class OemDashcamPipeline {
             // clip body then records at full frame rate from frame 1 (parity with
             // today). No-op when stride was already 1. triggerEventRecording (below)
             // issues its own splice IDR, so strided pre-roll frames stay valid.
-            recorderDrawStride = 1;
+            // clipDrawStride is 1 unless the session follows the recording fps.
+            recorderDrawStride = clipDrawStride;
         }
-        String path = generateOutputPath();
+        String path = generateOutputPath(eventOwned);
         long clampedPost = Math.max(0L, postRecordMs);
         HardwareEventRecorderGpu.VideoUploadPolicy uploadPolicy = uploadPolicyFor(eventOwned);
         boolean ok = encoder != null
                 && encoder.triggerEventRecording(path, clampedPost, uploadPolicy);
         if (!ok && encoder != null && reportWriteFaultFor(path)) {
             // The card refuses writes: the path now resolves to internal — retry this clip once.
-            String internalPath = generateOutputPath();
+            String internalPath = generateOutputPath(eventOwned);
             if (!internalPath.equals(path)) {
                 logger.warn("OEM clip refused by a card that refuses writes — retrying on " + internalPath);
                 ok = encoder.triggerEventRecording(internalPath, clampedPost, uploadPolicy);
@@ -791,7 +847,7 @@ public class OemDashcamPipeline {
         if (enc != null) enc.stopEventRecording(true, Math.max(0L, postRecordMs));
         reapplyIdleStrideAfterStop();
         reconcileTelemetryHold();
-        if (path == null || !new File(path).isFile()) return null;
+        if (path == null || !RemovableStorageFs.isFile(new File(path))) return null;
         return new FinalizedClip(path, enc != null ? enc.getLastFinalizedDurationSec() : 0);
     }
 
@@ -874,22 +930,6 @@ public class OemDashcamPipeline {
     }
 
     /**
-     * Segment rotation phase offset (ms) for continuous mode. Read from UCM
-     * at start time and applied by the continuous-segment scheduler so the
-     * OEM pipeline's MediaMuxer.stop() bursts (~50–200 ms) don't collide
-     * with the pano pipeline's segment-stop bursts. Default 30 s into the
-     * pano cycle.
-     */
-    public int getSegmentRotateOffsetMs() {
-        try {
-            return UnifiedConfigManager.getOemDashcam()
-                .optInt("segmentRotateOffsetMs", 30_000);
-        } catch (Throwable t) {
-            return 30_000;
-        }
-    }
-
-    /**
      * Re-arm the parked-idle encode stride after a clip finalizes. Event/
      * continuous starts snap the stride to 1 for a full-rate clip; once the clip
      * ends we must return to the throttled idle stride if we are still on the
@@ -907,19 +947,59 @@ public class OemDashcamPipeline {
             // inside the same lock) is observed here as recording==true, so we skip
             // the write and never clobber a freshly-opened full-rate clip's stride.
             boolean surveillanceAxis = !com.overdrive.app.monitor.AccMonitor.isAccOn();
-            int target;
-            if (surveillanceAxis && UnifiedConfigManager.isOemIdleThrottleWhenParked()) {
-                int idleFps = UnifiedConfigManager.getOemIdleFps();
-                target = (idleFps > 0) ? Math.max(1, Math.round((float) fps / idleFps)) : 1;
-            } else {
-                target = 1;
-            }
+            int throttle = idleThrottleStride(surveillanceAxis);
+            int axisFollow = surveillanceAxis ? sessionFollowParkedFps : sessionFollowDriveFps;
             synchronized (recordingStateLock) {
                 if (recording.get()) return;  // a new clip already opened — leave its stride
-                recorderDrawStride = target;
+                // Between clips the follow target tracks the current axis.
+                activeFollowFps = axisFollow;
+                clipDrawStride = followDrawStride(fps, axisFollow);
+                recorderDrawStride = Math.max(clipDrawStride, throttle);
+            }
+            HardwareEventRecorderGpu enc = encoder;
+            if (enc != null && axisFollow > 0) enc.setTargetFps(encodeFps());
+        } catch (Throwable t) {
+            recorderDrawStride = clipDrawStride;  // fail safe: full session rate
+        }
+    }
+
+    /**
+     * Not-recording throttle stride, 0 = none. Parked: the existing idle throttle.
+     * Driving: the opt-in Proximity-monitor throttle while the pano's low-power
+     * monitor waits. Callers take max(clip stride, this).
+     */
+    private int idleThrottleStride(boolean surveillanceAxis) {
+        if (surveillanceAxis) {
+            if (UnifiedConfigManager.isOemIdleThrottleWhenParked()) {
+                int idleFps = UnifiedConfigManager.getOemIdleFps();
+                return (idleFps > 0) ? Math.round((float) fps / idleFps) : 0;
+            }
+            return 0;
+        }
+        int monitorFps = com.overdrive.app.recording.OemDashcamMirror.getProximityMonitorFps();
+        if (sessionProximityIdleThrottle && monitorFps > 0) {
+            return Math.round((float) fps / monitorFps);
+        }
+        return 0;
+    }
+
+    /**
+     * Pano Proximity monitor entered/left its low-power wait. Leaving snaps the
+     * warm encode back to the clip rate at once, before the mirrored clip opens;
+     * entering re-strides only when no clip is in flight. Cheap: no config read.
+     */
+    public void onProximityMonitorChanged() {
+        if (!running.get() || !sessionProximityIdleThrottle) return;
+        try {
+            boolean surveillanceAxis = !com.overdrive.app.monitor.AccMonitor.isAccOn();
+            if (surveillanceAxis) return;  // parked stride is owned by the idle throttle
+            int throttle = idleThrottleStride(false);
+            synchronized (recordingStateLock) {
+                if (recording.get()) return;
+                recorderDrawStride = Math.max(clipDrawStride, throttle);
             }
         } catch (Throwable t) {
-            recorderDrawStride = 1;  // fail safe: full rate
+            recorderDrawStride = clipDrawStride;
         }
     }
 
@@ -977,14 +1057,6 @@ public class OemDashcamPipeline {
         // Reconcile the polling refcount in case overlay was already set.
         reconcileTelemetryHold();
     }
-
-    /**
-     * Tracks whether THIS pipeline currently holds a polling refcount on
-     * the shared TelemetryDataCollector. Mirrors GpuSurveillancePipeline's
-     * overlayPollingHeld discipline so two consumers (pano + OEM) never
-     * underflow each other's start/stop pairs.
-     */
-    private boolean overlayPollingHeld = false;
 
     public void setOverlayEnabled(boolean enabled) {
         overlayEnabled = enabled;
@@ -1044,69 +1116,17 @@ public class OemDashcamPipeline {
         }
     }
 
-    private void reconcileTelemetryHold() {
-        // Stop the overlay raster worker whenever the collector is gone (it has
-        // nothing to read) — do this BEFORE the early return so a cleared
-        // collector reliably tears the worker down.
-        OverlayBitmapRenderer r = overlayRenderer;
-        // Keep the renderer's field selection current whenever it exists.
-        if (r != null) r.setActiveFields(overlayFields);
-        if (telemetryCollector == null) {
-            if (r != null) r.stopWorker();
-            // Drop any beam demand this flow published — the overlay can't draw
-            // without a collector, and a stale entry would keep the light poll
-            // alive for a flow that has stopped.
-            com.overdrive.app.byd.BydDataCollector.setOverlayBeamDemand("oem", false);
-            return;
-        }
-        // Hold polling only when overlay is enabled AND we're actively
-        // recording (no need to poll CAN/GPS just because the user opted
-        // in — the overlay only paints into clips that are actually being
-        // written to disk).
-        boolean shouldHold = overlayEnabled && running.get() && recording.get();
-        // Report which overlay-only signals this flow draws so the collector can
-        // skip the reflective turn-signal / seatbelt reads when unused. Issued on
-        // EVERY reconcile while holding (not just the start edge) so a LIVE field
-        // change mid-recording — setOverlayFields() -> reconcileTelemetryHold()
-        // with shouldHold already true — re-reports demand. Without this, newly
-        // enabling turn/seatbelt mid-clip would draw a field whose HAL read is
-        // still skipped (stale/dead). setOverlayFieldDemand is idempotent.
-        if (shouldHold) {
-            telemetryCollector.setOverlayFieldDemand(
-                "oem",
-                overlayFields.has(com.overdrive.app.telemetry.TelemetryFields.Field.TURN_SIGNALS),
-                overlayFields.hasAny(
-                    com.overdrive.app.telemetry.TelemetryFields.Field.SEATBELT_DRIVER,
-                    com.overdrive.app.telemetry.TelemetryFields.Field.SEATBELT_PASSENGER));
-        }
-        // Beams live on BydDataCollector's 5 s poll (not the telemetry collector)
-        // and that poll is otherwise automation-gated, so declare demand here or
-        // the beam glyphs stay frozen at their boot state. Outside the shouldHold
-        // branch so the demand is also CLEARED when this flow stops drawing.
-        com.overdrive.app.byd.BydDataCollector.setOverlayBeamDemand(
-            "oem",
+    private synchronized void reconcileTelemetryHold() {
+        TelemetryDataCollector collector = telemetryCollector;
+        boolean shouldHold = overlayLifecycle.reconcile(collector,
+            overlayEnabled, running.get(), recording.get());
+        // Beams live on BydDataCollector's separate 5 s poll. Publish the
+        // actual held state, not just an enabled flag (a failed renderer or
+        // absent collector cannot render the beam glyphs).
+        com.overdrive.app.byd.BydDataCollector.setOverlayBeamDemand("oem",
             shouldHold && overlayFields.hasAny(
                 com.overdrive.app.telemetry.TelemetryFields.Field.LOW_BEAM,
                 com.overdrive.app.telemetry.TelemetryFields.Field.HIGH_BEAM));
-        if (shouldHold && !overlayPollingHeld) {
-            telemetryCollector.setOverlayRecordingActive(true);
-            telemetryCollector.startPolling();
-            overlayPollingHeld = true;
-        } else if (!shouldHold && overlayPollingHeld) {
-            telemetryCollector.clearOverlayFieldDemand("oem");
-            telemetryCollector.setOverlayRecordingActive(false);
-            telemetryCollector.stopPolling();
-            overlayPollingHeld = false;
-        }
-        // Run the off-GL-thread overlay raster worker on the same condition the
-        // GL composite uses (overlayEnabled && recording). startWorker/stopWorker
-        // are idempotent. overlayRenderer is created lazily on the GL thread
-        // (line ~1175); if not up yet, the next reconcile (or the GL-init path)
-        // starts it.
-        if (r != null) {
-            if (shouldHold) r.startWorker(telemetryCollector);
-            else r.stopWorker();
-        }
     }
 
     /**
@@ -1142,7 +1162,15 @@ public class OemDashcamPipeline {
      * pre-split installs where the user had configured the legacy single
      * key. Subsequent writes go to the OEM-specific slot.
      */
-    private void applyRecordingConfigFromUcm() {
+    private void applyRecordingConfigFromUcm(boolean sessionStart) {
+        if (sessionStart) {
+            // Fail-safe defaults = today's path if any read below throws.
+            sessionFollowDriveFps = 0;
+            sessionFollowParkedFps = 0;
+            activeFollowFps = 0;
+            sessionProximityIdleThrottle = false;
+            clipDrawStride = 1;
+        }
         try {
             // R8-A #15: read UCM once into locals, pass into helpers.
             // Pre-fix did 5 disk reads per start (oem + rec twice each +
@@ -1190,20 +1218,28 @@ public class OemDashcamPipeline {
             }
             fps = Math.max(15, Math.min(60, requestedFps));
 
-            // Parked-idle encode throttle: on the SURVEILLANCE (parked) axis, when
-            // the OEM throttle is enabled and we are NOT recording, sub-sample the
-            // encoder draw to ~idleFps via the draw-stride. The camera HAL rate
-            // (fps, >=15) is untouched — only the encode rate drops — so an event
-            // can snap to a clean full-rate clip (startRecordingInternal resets
-            // stride to 1). On the drive axis, or with the throttle off, force
-            // stride 1 (today's behaviour). Never override an in-flight clip.
-            if (surveillanceAxis
-                    && UnifiedConfigManager.isOemIdleThrottleWhenParked()
-                    && !recording.get()) {
-                int idleFps = UnifiedConfigManager.getOemIdleFps();
-                recorderDrawStride = (idleFps > 0) ? Math.max(1, Math.round((float) fps / idleFps)) : 1;
-            } else if (!recording.get()) {
-                recorderDrawStride = 1;
+            // "follow" encodes at the current axis's recording fps (driving:
+            // camera.targetFps, parked: camera.surveillanceTargetFps) by striding
+            // the encode over the camera rate, so frames stay evenly spaced. The
+            // camera rate is raised to oemDashcam.fps only when the axis rate
+            // can't reach the follow rate. Targets lock per session; a clip in
+            // flight keeps the rate it opened with. Fixed mode: untouched.
+            if (sessionStart && UnifiedConfigManager.isOemFpsFollow()) {
+                sessionFollowDriveFps = UnifiedConfigManager.getOemFollowFps();
+                sessionFollowParkedFps = UnifiedConfigManager.getOemFollowParkedFps();
+            }
+            if (sessionStart) {
+                sessionProximityIdleThrottle = UnifiedConfigManager.isOemProximityIdleThrottle();
+            }
+            int axisFollow = surveillanceAxis ? sessionFollowParkedFps : sessionFollowDriveFps;
+            if (axisFollow > 0) fps = followHalFps(fps, recAxisFps, axisFollow);
+
+            int throttle = idleThrottleStride(surveillanceAxis);
+            synchronized (recordingStateLock) {
+                if (!recording.get()) activeFollowFps = axisFollow;
+                clipDrawStride = followDrawStride(fps, activeFollowFps);
+                recorderDrawStride = recording.get()
+                    ? clipDrawStride : Math.max(clipDrawStride, throttle);
             }
 
             // Recording-axis tier chain (also the surveillance-axis fallback).
@@ -1242,8 +1278,9 @@ public class OemDashcamPipeline {
     public void reapplyAxisProfileFromUcm() {
         if (!running.get()) return;
         int oldFps = fps;
+        int oldEncodeFps = encodeFps();
         int oldBitrate = bitrate;
-        applyRecordingConfigFromUcm();  // re-resolves fps/bitrate for the live axis
+        applyRecordingConfigFromUcm(false);  // re-resolves fps/bitrate for the live axis
         try {
             if (bitrate != oldBitrate) {
                 HardwareEventRecorderGpu enc = encoder;
@@ -1263,8 +1300,12 @@ public class OemDashcamPipeline {
                 // camera.setTargetFps with encoder.setTargetFps).
                 HardwareEventRecorderGpu enc = encoder;
                 if (enc != null) {
-                    enc.setTargetFps(fps);
+                    enc.setTargetFps(encodeFps());
                 }
+            }
+            if (fps == oldFps && encodeFps() != oldEncodeFps) {
+                HardwareEventRecorderGpu enc = encoder;
+                if (enc != null) enc.setTargetFps(encodeFps());
             }
             if (fps != oldFps || bitrate != oldBitrate) {
                 logger.info("OEM axis profile re-applied live: fps " + oldFps + "→" + fps
@@ -1436,12 +1477,12 @@ public class OemDashcamPipeline {
         // head-unit UI on the shared SDM665. The wait-bound encoder drainer /
         // disk writer keep FOREGROUND (they burn no CPU; priority only trims
         // their wakeup latency).
-        glThread = new HandlerThread("OemDvr-GL", Process.THREAD_PRIORITY_DEFAULT);
+        glThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OemDvr-GL", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA_SIDE);
         glThread.start();
         glHandler = new Handler(glThread.getLooper());
         // Dedicated thread for SurfaceTexture frame-available callbacks.
         // MUST be separate from glThread — see field comment above.
-        irThread = new HandlerThread("OemDvr-IR", Process.THREAD_PRIORITY_DEFAULT);
+        irThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OemDvr-IR", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA_SIDE);
         irThread.start();
         irHandler = new Handler(irThread.getLooper());
     }
@@ -1477,7 +1518,8 @@ public class OemDashcamPipeline {
         // makeCurrent target end up in the same EGL context.
         runOnGlThreadAndWait(() -> {
             try {
-                encoder = new HardwareEventRecorderGpu(width, height, fps, bitrate, codecMimeType);
+                // Encoder rate = delivered rate so GOP seconds and rate control match.
+                encoder = new HardwareEventRecorderGpu(width, height, encodeFps(), bitrate, codecMimeType);
                 // Skip KEY_OPERATING_RATE so we don't over-subscribe the
                 // single Venus H.264 block when pano is also encoding.
                 // Pano keeps its pin (it's the primary recorder); OEM
@@ -1634,18 +1676,6 @@ public class OemDashcamPipeline {
                     overlayTextureInitialized = false;
                     overlayTextureReady = false;
                     overlayFrameCounter = 0;
-
-                    try {
-                        overlayRenderer = new OverlayBitmapRenderer();
-                        // Renderer is created lazily here on the GL thread, possibly
-                        // AFTER reconcileTelemetryHold already wanted the worker up —
-                        // reconcile now that the renderer exists so the off-thread
-                        // raster starts if overlay is active.
-                        reconcileTelemetryHold();
-                    } catch (Throwable t) {
-                        logger.warn("OverlayBitmapRenderer init failed: " + t.getMessage());
-                        overlayRenderer = null;
-                    }
                 }
             } catch (Exception e) {
                 throw new RuntimeException(e);
@@ -1837,7 +1867,9 @@ public class OemDashcamPipeline {
         // dispatch is the only reason this thread exists.
         cameraSurfaceTexture.setOnFrameAvailableListener(st -> {
             cameraFrameSeen = true;
+            lastCameraFrameElapsedMs = SystemClock.elapsedRealtime();
             synchronized (frameSync) {
+                if (imagePending) coalescedFrames++;
                 imagePending = true;
                 frameSync.notify();
             }
@@ -1847,6 +1879,13 @@ public class OemDashcamPipeline {
     /** True once the camera has delivered at least one frame since start(). */
     public boolean hasDeliveredFrame() {
         return cameraFrameSeen;
+    }
+
+    /** True only while a frame has arrived recently enough to represent a live feed. */
+    public boolean hasRecentFrame(long maxAgeMs) {
+        long last = lastCameraFrameElapsedMs;
+        return running.get() && cameraFrameSeen && last > 0L
+            && SystemClock.elapsedRealtime() - last <= Math.max(1L, maxAgeMs);
     }
 
     /** Ms since the camera attached with no frame yet; -1 if streamed, stopped or not attached. */
@@ -1864,12 +1903,63 @@ public class OemDashcamPipeline {
     // frames swapped into its input surface, so drawing every Nth iteration
     // yields ~halFps/N encode fps WITHOUT touching the (HAL-rejectable) camera
     // setCameraFps or the (immutable) KEY_FRAME_RATE. Default 1 = every frame
-    // (byte-identical to today). Set >1 only while parked-idle keep-warm; snapped
-    // back to 1 on an event so the clip body records full-rate. Written from the
+    // (byte-identical to today). Above the clip stride only while idle keep-warm;
+    // snapped back to the clip stride on an event so the clip body records at the
+    // session rate (clip stride is 1 unless "follow"). Written from the
     // control thread, read on the GL thread — volatile is sufficient.
     private volatile int recorderDrawStride = 1;
-    // GL-thread-confined stride counter (never touched off the render loop).
+    // Session clip stride: round(HAL fps / follow fps) in "follow" mode, else 1.
+    private volatile int clipDrawStride = 1;
+    // Follow targets per axis, locked at start(); 0 = fixed fps (stride 1, today's path).
+    private volatile int sessionFollowDriveFps = 0;
+    private volatile int sessionFollowParkedFps = 0;
+    // Follow target of the current/next clip (changes only between clips).
+    private volatile int activeFollowFps = 0;
+    // Opt-in Proximity-monitor throttle, locked at start().
+    private volatile boolean sessionProximityIdleThrottle = false;
+
+    /** Stride that brings halFps down to followFps; 1 when not following or followFps >= halFps. */
+    public static int followDrawStride(int halFps, int followFps) {
+        if (followFps <= 0 || followFps >= halFps) return 1;
+        return Math.max(1, Math.round((float) halFps / followFps));
+    }
+
+    /** Encoded rate for a camera rate and follow target. */
+    public static int followEncodeFps(int halFps, int followFps) {
+        return Math.max(1, Math.round((float) halFps / followDrawStride(halFps, followFps)));
+    }
+
+    /**
+     * Camera rate for follow: the axis rate when it already yields the follow rate,
+     * else the stored OEM rate (both clamped 15..60) if that does, else the axis rate.
+     */
+    public static int followHalFps(int axisFps, int storedFps, int followFps) {
+        int axis = Math.max(15, Math.min(60, axisFps));
+        if (followFps <= 0 || followEncodeFps(axis, followFps) == followFps) return axis;
+        int alt = Math.max(15, Math.min(60, storedFps));
+        if (alt > axis && followEncodeFps(alt, followFps) == followFps) return alt;
+        return axis;
+    }
+
+    /** Rate the encoder actually receives at the clip stride. */
+    private int encodeFps() {
+        int stride = clipDrawStride;
+        return stride <= 1 ? fps : Math.max(1, Math.round((float) fps / stride));
+    }
+    // GL-thread-confined stride counter for the parked-idle throttle.
     private int renderStridePhase = 0;
+
+    /**
+     * GL thread: whether this frame feeds the encoder. Above the clip stride
+     * (parked-idle throttle) a counter keeps every Nth frame. At the follow clip
+     * stride frames are admitted by capture time, so coalesced frames under GL load
+     * are not halved again. Otherwise every frame.
+     */
+    private boolean admitRecorderFrame(int stride, int clipStride, long ptsNs) {
+        if (stride > clipStride) return (renderStridePhase++ % stride) == 0;
+        if (clipStride > 1) return followPacer.admit(ptsNs, encodeFps());
+        return true;
+    }
     // GL-thread-confined: last time we forced an IDR while parked-idle. At the
     // strided-down encode rate the frame-count GOP stretches past the pre-record
     // window, so we pulse a sync-frame here (inline in the render loop — glHandler
@@ -1887,6 +1977,14 @@ public class OemDashcamPipeline {
         while (running.get()) {
             try {
                 lastRenderHeartbeat = SystemClock.elapsedRealtime();
+                if (frameWorkStartNs != 0L) {
+                    // Previous frame's GL work (latch, draw, swap): Custom Layouts models yield to the DVR.
+                    if (com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.active) {
+                        com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.noteDvrFrame(
+                            System.nanoTime() - frameWorkStartNs, coalescedFrames);
+                    }
+                    frameWorkStartNs = 0L;
+                }
                 synchronized (frameSync) {
                     long start = SystemClock.elapsedRealtime();
                     while (!imagePending && running.get()) {
@@ -1920,6 +2018,7 @@ public class OemDashcamPipeline {
                     imagePending = false;
                 }
                 if (!running.get()) return;
+                frameWorkStartNs = System.nanoTime();
 
                 eglCore.makeCurrent(encoderEglSurface);
                 // Capture cameraSurfaceTexture into a local so a concurrent
@@ -1964,72 +2063,21 @@ public class OemDashcamPipeline {
                     }
                 }
 
-                // Resolve a strictly-monotonic PTS. If we already detected
-                // the HAL is stuck, use System.nanoTime() unconditionally;
-                // otherwise watch for advance < 1ms over 10 frames and
-                // latch on detection. Final clamp guarantees > lastPtsNs
-                // even if both sources misbehave (clock skew, sleep, etc.).
-                // PTS resolution. Mirrors PanoramicCameraGpu.nextFrameTimestampNs
-                // (PanoramicCameraGpu:1722). Pre-fix: the stuck-detection loop
-                // kept feeding `halTs` to swapBuffersWithTimestamp for the
-                // first 9 stuck frames then suddenly latched to System.nanoTime,
-                // which produced a giant PTS jump across the clock-domain
-                // boundary. The encoder muxer recorded that jump as real
-                // playback time → 2-min clips reported as 30-40 min in
-                // players. Two corrections:
-                //   1. Substitute System.nanoTime IMMEDIATELY on every
-                //      stuck frame (not at the latch boundary), so we
-                //      never queue a sub-ms-spaced HAL value.
-                //   2. Track the active clock domain and re-anchor cleanly
-                //      on transition — the +1ns monotonic clamp would
-                //      otherwise pin PTS at the old-epoch value forever
-                //      because System.nanoTime values are larger than HAL
-                //      μs values by ~1000×.
-                long ptsNs;
-                int candidateDomain;
-                if (useSystemNanoForPts) {
-                    ptsNs = System.nanoTime();
-                    candidateDomain = PTS_DOMAIN_NANO;
-                } else {
-                    long advance = halTs - firstHalPtsNs;
-                    boolean firstSeed = (firstHalPtsNs == 0L && halTs > 0L);
-                    boolean realAdvance = advance >= HAL_PTS_MIN_ADVANCE_NS;
-                    if (firstSeed || realAdvance) {
-                        firstHalPtsNs = halTs;
-                        halPtsStuckCount = 0;
-                        ptsNs = halTs;
-                        candidateDomain = PTS_DOMAIN_HW;
-                    } else {
-                        halPtsStuckCount++;
-                        if (halPtsStuckCount >= HAL_PTS_STUCK_THRESHOLD) {
-                            logger.warn("HAL timestamp stuck near " + firstHalPtsNs
-                                + "ns (advance=" + advance + "ns < "
-                                + HAL_PTS_MIN_ADVANCE_NS + "ns/frame) for "
-                                + halPtsStuckCount
-                                + " frames — latching to System.nanoTime() for the rest of the session");
-                            useSystemNanoForPts = true;
-                        }
-                        ptsNs = System.nanoTime();
-                        candidateDomain = PTS_DOMAIN_NANO;
-                    }
+                // Capture-time PTS on the System.nanoTime() clock (pickup time when
+                // the HAL stamp doesn't fit), then a strict monotonic clamp.
+                long ptsNs = captureClock.frameTimeNs(halTs, System.nanoTime());
+                int clockState = captureClock.state();
+                if (clockState != captureClockLoggedState
+                        && clockState != CaptureClock.UNDECIDED) {
+                    captureClockLoggedState = clockState;
+                    logger.info(clockState == CaptureClock.ON
+                        ? "OEM PTS source: HAL capture stamps (unit " + captureClock.unitNs()
+                            + " ns, first raw " + halTs + ")"
+                        : "OEM PTS source: pickup time (HAL stamps don't fit, last raw "
+                            + halTs + ")");
                 }
-                if (candidateDomain != ptsDomain) {
-                    // Cross-domain transition — re-anchor without applying
-                    // the same-domain monotonic clamp. Pano's same fix:
-                    // PanoramicCameraGpu:1765-1779.
-                    if (ptsDomain != PTS_DOMAIN_NONE) {
-                        logger.info("OEM PTS domain transition: "
-                            + (ptsDomain == PTS_DOMAIN_HW ? "HW" : "NANO")
-                            + " → "
-                            + (candidateDomain == PTS_DOMAIN_HW ? "HW" : "NANO")
-                            + " (re-anchoring at " + ptsNs + "ns)");
-                    }
-                    ptsDomain = candidateDomain;
-                    lastPtsNs = ptsNs;
-                } else {
-                    if (ptsNs <= lastPtsNs) ptsNs = lastPtsNs + 1_000L;
-                    lastPtsNs = ptsNs;
-                }
+                if (ptsNs <= lastPtsNs) ptsNs = lastPtsNs + 1_000L;
+                lastPtsNs = ptsNs;
 
                 // Parked-idle throttle: only draw+swap (i.e. feed the encoder)
                 // every Nth iteration. updateTexImage + PTS resolution above ran
@@ -2038,7 +2086,7 @@ public class OemDashcamPipeline {
                 // PTS — playback speed is unchanged, only the encode rate drops.
                 // stride==1 (default / event / not-idle) → byte-identical to today.
                 final int stride = recorderDrawStride;
-                if (stride <= 1 || (renderStridePhase++ % stride) == 0) {
+                if (admitRecorderFrame(stride, clipDrawStride, ptsNs)) {
                     drawPassthrough();
 
                     eglCore.swapBuffersWithTimestamp(encoderEglSurface, ptsNs);
@@ -2048,8 +2096,9 @@ public class OemDashcamPipeline {
                     // event, force an IDR every ~preRecordSeconds/2 so the
                     // pre-record ring always holds a keyframe despite the stretched
                     // low-rate GOP. Guarded on stride>1 so it never runs at full
-                    // rate; only adds IDRs.
-                    if (stride > 1 && !recordingEventOwned.get()) {
+                    // rate; only adds IDRs. Strides at the clip rate keep the
+                    // encoder's own GOP (KEY_FRAME_RATE = that rate).
+                    if (stride > clipDrawStride && !recordingEventOwned.get()) {
                         long nowMs = android.os.SystemClock.uptimeMillis();
                         long periodMs = Math.max(1000L, resolveOemPreRecordSeconds() * 1000L / 2L);
                         if (oemLastIdleKeyframeMs == 0
@@ -2067,6 +2116,7 @@ public class OemDashcamPipeline {
                 consecutiveErrors = 0;
             } catch (Throwable t) {
                 consecutiveErrors++;
+                frameWorkStartNs = 0L;  // the back-off below is not DVR frame work
                 logger.warn("renderLoop iter error (" + consecutiveErrors
                     + "/" + MAX_CONSECUTIVE_RENDER_ERRORS + "): " + t.getMessage());
                 if (consecutiveErrors >= MAX_CONSECUTIVE_RENDER_ERRORS) {
@@ -2132,10 +2182,11 @@ public class OemDashcamPipeline {
         // while a clip is actively being written, the user opted in,
         // and we have a renderer + collector to source the bitmap from.
         // Cheap when off: a single boolean check on the volatile flag.
+        final OverlayBitmapRenderer renderer = overlayRenderer;
         if (overlayEnabled
                 && recording.get()
                 && overlayProgramId != 0
-                && overlayRenderer != null
+                && renderer != null
                 && telemetryCollector != null) {
             overlayFrameCounter++;
             try {
@@ -2148,7 +2199,7 @@ public class OemDashcamPipeline {
                 // Upload the new bitmap only when the double buffer
                 // actually swapped — texSubImage2D on an unchanged
                 // bitmap is wasted bandwidth (matches the pano impl).
-                android.graphics.Bitmap overlayBitmap = overlayRenderer.swapAndGetFront();
+                android.graphics.Bitmap overlayBitmap = renderer.swapAndGetFront();
                 if (overlayBitmap != null && !overlayBitmap.isRecycled()) {
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextureId);
                     if (!overlayTextureInitialized) {
@@ -2205,7 +2256,8 @@ public class OemDashcamPipeline {
         }
     }
 
-    private String generateOutputPath() {
+    /** Surveillance-owned clips are named {@code dvr_p_<stamp>}: same folder and prefix rules, listed as Surveillance. */
+    private String generateOutputPath(boolean surveillanceOwned) {
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         // FIX (false-GREEN / dvr_ stranded on dead volume): re-resolve the LIVE
         // recordings dir at each segment open instead of using the dir latched
@@ -2236,7 +2288,7 @@ public class OemDashcamPipeline {
             logger.warn("generateOutputPath: live recordings dir unavailable, "
                 + "using construction-time outputDir: " + t.getMessage());
         }
-        File f = new File(dir, "dvr_" + stamp + ".mp4");
+        File f = new File(dir, (surveillanceOwned ? "dvr_p_" : "dvr_") + stamp + ".mp4");
         return f.getAbsolutePath();
     }
 
@@ -2560,12 +2612,9 @@ public class OemDashcamPipeline {
         overlayTextureInitialized = false;
         overlayTextureReady = false;
         overlayFrameCounter = 0;
-        if (overlayRenderer != null) {
-            // Stop+join the raster worker BEFORE recycling its bitmaps so it
-            // can't draw into a recycled bitmap (use-after-free).
-            try { overlayRenderer.stopWorker(); } catch (Throwable ignored) {}
-            try { overlayRenderer.release(); } catch (Throwable ignored) {}
-            overlayRenderer = null;
+        // Stops and joins the raster worker before its bitmaps are recycled.
+        try { overlayLifecycle.finishSession(); } catch (Throwable t) {
+            logger.warn("stop: overlay release failed: " + t.getMessage());
         }
         eglCore = null;
 

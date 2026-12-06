@@ -116,12 +116,38 @@
             android:defaultValue="/remote-access" />
     </fragment>
 
+    <!-- Notifications (web canonical) -->
+    <fragment
+        android:id="@+id/notificationsFragment"
+        android:name="com.overdrive.app.ui.fragment.WebViewFragment"
+        android:label="@string/nav_page_notifications"
+        tools:layout="@layout/fragment_webview">
+        <argument
+            android:name="page_path"
+            app:argType="string"
+            android:defaultValue="/notifications" />
+    </fragment>
+
     <!-- Projection (native only — cast + live mirror of the driver cluster) -->
     <fragment
         android:id="@+id/projectionFragment"
         android:name="com.overdrive.app.ui.fragment.ProjectionFragment"
         android:label="@string/rail_projection"
         tools:layout="@layout/fragment_projection" />
+
+    <!-- Custom Layouts: settings for the full instrument-cluster renderer (native only). -->
+    <fragment
+        android:id="@+id/customLayoutsFragment"
+        android:name="com.overdrive.app.customlayouts.ui.CustomLayoutsFragment"
+        android:label="@string/rail_custom_layouts"
+        tools:layout="@layout/fragment_custom_layouts" />
+
+    <!-- A head unit may restore an older back stack after upgrading from the in-car editor. -->
+    <fragment
+        android:id="@+id/dashboardBuilderFragment"
+        android:name="com.overdrive.app.customlayouts.ui.CustomLayoutsFragment"
+        android:label="@string/rail_custom_layouts"
+        tools:layout="@layout/fragment_custom_layouts" />
 
     <!-- Trips (web canonical) -->
     <fragment
@@ -259,6 +285,12 @@
         android:name="com.overdrive.app.ui.fragment.RoadSenseFragment"
         android:label="@string/rail_roadsense" />
 
+    <!-- Service Mode: shared authenticated WebUI page embedded in native Settings. -->
+    <fragment
+        android:id="@+id/serviceModeFragment"
+        android:name="com.overdrive.app.ui.fragment.ServiceModeFragment"
+        android:label="@string/settings_section_service_mode" />
+
     <!-- Widgets: the glass widgets overlay settings (web /widgets page). -->
     <fragment
         android:id="@+id/widgetsFragment"
@@ -319,7 +351,7 @@
     <fragment
         android:id="@+id/daemonsFragment"
         android:name="com.overdrive.app.ui.fragment.DaemonsFragment"
-        android:label="@string/settings_section_daemons"
+        android:label="@string/daemons_hero_title"
         tools:layout="@layout/fragment_daemons" />
 
     <!-- About — reachable from the portrait Settings hub's About row.
@@ -330,6 +362,12 @@
         android:name="com.overdrive.app.ui.fragment.settings.SettingsAboutFragment"
         android:label="@string/settings_section_about"
         tools:layout="@layout/fragment_settings_about" />
+
+    <fragment
+        android:id="@+id/settingsAdbFragment"
+        android:name="com.overdrive.app.ui.fragment.settings.SettingsAdbFragment"
+        android:label="@string/settings_section_adb"
+        tools:layout="@layout/fragment_settings_adb" />
 
     <!-- Security — PIN lock controls. Reachable from the portrait Settings
          hub's Security card and from the landscape sub-rail Security row. -->
@@ -353,6 +391,13 @@
             app:argType="string"
             android:defaultValue="" />
     </fragment>
+
+    <!-- BYD's own dashcam clips on the microSD card (read-only, entered from Recordings) -->
+    <fragment
+        android:id="@+id/factoryDvrFragment"
+        android:name="com.overdrive.app.ui.fragment.FactoryDvrFragment"
+        android:label="@string/factory_dvr_title"
+        tools:layout="@layout/fragment_factory_dvr" />
 
     <action
         android:id="@+id/action_global_videoPlayer"

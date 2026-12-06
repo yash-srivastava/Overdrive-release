@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home grid cards (com.overdrive.glasskit.card): the launcher's widgets in the grid's look. -->
+<resources>
+    <!-- Card names (the header label and the editor's tray) -->
+    <string name="glass_card_battery">Battery</string>
+    <string name="glass_card_charging">Charging</string>
+    <string name="glass_card_dc_charging">DC charging</string>
+    <string name="glass_card_ac_charging">AC charging</string>
+    <string name="glass_card_plugged_in">Plugged in</string>
+    <string name="glass_card_last_trip">Last trip</string>
+    <string name="glass_card_this_trip">This trip</string>
+    <string name="glass_card_drive_live">Live drive</string>
+    <string name="glass_card_dynamics">Dynamics</string>
+    <string name="glass_card_roadsense">RoadSense</string>
+    <string name="glass_card_power">Power</string>
+    <string name="glass_card_controls">Vehicle controls</string>
+    <string name="glass_card_shortcuts">Shortcuts</string>
+    <string name="glass_card_seats">Seat positions</string>
+    <string name="glass_card_climate">Climate</string>
+    <string name="glass_card_music">Music</string>
+    <string name="glass_card_phone">Phone</string>
+    <string name="glass_card_where_to">Where to</string>
+    <string name="glass_card_departure">Departure</string>
+    <string name="glass_card_sentry">Sentry</string>
+    <string name="glass_card_speed">Speed</string>
+    <string name="glass_card_session">This session</string>
+    <string name="glass_card_wait">While you wait</string>
+    <string name="glass_card_target">Charge target</string>
+    <string name="glass_card_lock">Lock</string>
+    <string name="glass_card_boot">Boot</string>
+    <string name="glass_card_windows">Windows</string>
+    <string name="glass_card_find_car">Find car</string>
+    <string name="glass_card_app">App</string>
+
+    <!-- Battery -->
+    <string name="glass_card_12v_ok">12 V healthy</string>
+    <string name="glass_card_12v_low">12 V low</string>
+    <string name="glass_card_12v">12 V</string>
+    <string name="glass_card_at_driving">%1$d %2$s at your driving</string>
+    <string name="glass_card_fuel">Fuel %1$d%%</string>
+    <!-- lv2-fixmisc: a plug-in hybrid's battery card: the range beside the charge is the electric one -->
+    <string name="glass_card_ev">EV</string>
+    <string name="glass_card_fuel_tank">Fuel</string>
+    <string name="glass_card_fuel_described">fuel %1$s</string>
+    <string name="glass_card_charging_now">Charging now</string>
+    <string name="glass_card_cells">Cells %1$s V</string>
+    <string name="glass_card_pack">Pack %1$d°</string>
+    <string name="glass_card_soh">SoH %1$d%%</string>
+
+    <!-- Charging -->
+    <string name="glass_card_now">Now</string>
+    <string name="glass_card_min_to">min to %1$d%%</string>
+    <string name="glass_card_min_to_full">min to full</string>
+    <string name="glass_card_not_charging">Not charging</string>
+    <string name="glass_card_unplugged">Not plugged in</string>
+    <string name="glass_card_km_so_far">%1$s %2$s so far</string>
+    <string name="glass_card_peak_power">Peak power</string>
+    <string name="glass_card_added">Added</string>
+    <string name="glass_card_cost">Cost so far</string>
+    <string name="glass_card_range_added">Range added</string>
+    <string name="glass_card_started">Started %1$s</string>
+    <string name="glass_card_climate_on">Climate on</string>
+    <string name="glass_card_battery_warm">Battery warm</string>
+    <string name="glass_card_battery_warm_t">Battery warm %1$d°</string>
+    <string name="glass_card_sentry_armed">Sentry armed</string>
+    <string name="glass_card_reached_by">Reached by %1$s</string>
+    <!-- lv2-fixmisc: the Tyres card -->
+    <string name="glass_card_tyres">Tyres</string>
+    <!-- The Tyres strip's corner tags before each pressure: front left, front right, rear left, rear right -->
+    <string name="glass_card_tyre_fl">FL</string>
+    <string name="glass_card_tyre_fr">FR</string>
+    <string name="glass_card_tyre_rl">RL</string>
+    <string name="glass_card_tyre_rr">RR</string>
+    <!-- lv2-fixmisc: the Charge target card when the car doesn't report its charge limit -->
+    <string name="glass_card_target_unknown">Not reported by the car</string>
+    <string name="glass_card_keep_cabin">Then keep cabin at %1$d°</string>
+    <string name="glass_card_until_back">until you\'re back</string>
+
+    <!-- Climate -->
+    <string name="glass_card_on_auto">On · Auto</string>
+    <string name="glass_card_on">On</string>
+    <string name="glass_card_off">Off</string>
+    <string name="glass_card_cabin">Cabin %1$s°</string>
+    <string name="glass_card_outside">Outside %1$d°</string>
+    <string name="glass_card_climate_word">Climate</string>
+
+    <!-- Departure -->
+    <string name="glass_card_scheduled">Scheduled</string>
+    <string name="glass_card_not_scheduled">Not scheduled</string>
+    <string name="glass_card_today">today</string>
+    <string name="glass_card_tomorrow">tomorrow</string>
+    <string name="glass_card_yesterday">yesterday</string>
+    <string name="glass_card_cabin_short">Cabin %1$d°</string>
+    <string name="glass_card_battery_warm_short">Battery warm</string>
+    <string name="glass_card_charged_to">Charged to %1$d%%</string>
+    <string name="glass_card_charged">Charged</string>
+
+    <!-- Music -->
+    <string name="glass_card_bluetooth">Bluetooth</string>
+    <string name="glass_card_bt">BT</string>
+    <string name="glass_card_nothing_playing">Nothing playing</string>
+    <string name="glass_card_open_music">Tap to open your music</string>
+
+    <!-- Trip -->
+    <string name="glass_card_live">Live</string>
+    <string name="glass_card_day_at">%1$s %2$s</string>
+    <string name="glass_card_minutes">%1$d min</string>
+    <string name="glass_card_regen_kwh">Regen %1$s kWh</string>
+    <string name="glass_card_top_speed">Top %1$d %2$s</string>
+
+    <!-- Drive -->
+    <string name="glass_card_acc">ACC %1$d</string>
+    <string name="glass_card_regen">Regen</string>
+    <string name="glass_card_drive">Drive</string>
+    <string name="glass_card_trace_hint">The trace starts when you drive</string>
+    <string name="glass_card_peak">Peak</string>
+
+    <!-- Sentry -->
+    <string name="glass_card_armed">Armed</string>
+    <string name="glass_card_sentry_off">Off</string>
+    <string name="glass_card_armed_word">Armed</string>
+    <string name="glass_card_off_word">Off</string>
+    <string name="glass_card_ev_person">Person</string>
+    <string name="glass_card_ev_vehicle">Vehicle</string>
+    <string name="glass_card_ev_bike">Bike</string>
+    <string name="glass_card_ev_animal">Animal</string>
+    <string name="glass_card_ev_motion">Motion</string>
+    <string name="glass_card_event_near">%1$s near %2$s</string>
+    <string name="glass_card_event_seen">%1$s detected</string>
+    <string name="glass_card_no_events">No events today</string>
+    <string name="glass_card_one_event">1 event today</string>
+    <string name="glass_card_events_today">%1$d events today</string>
+    <string name="glass_card_clip_saved">%1$s · clip saved</string>
+
+    <!-- Car controls -->
+    <string name="glass_card_locked">Locked</string>
+    <string name="glass_card_unlocked">Unlocked</string>
+    <string name="glass_card_tap_lock">Tap to lock</string>
+    <string name="glass_card_tap_unlock">Tap to unlock</string>
+    <string name="glass_card_unlock">Unlock</string>
+    <string name="glass_card_open">Open</string>
+    <string name="glass_card_closed">Closed</string>
+    <string name="glass_card_vented">Vented</string>
+    <!-- The Windows key's state words, apart from the boot's above so a language can agree them with "Windows" -->
+    <string name="glass_card_windows_closed_word">Closed</string>
+    <string name="glass_card_windows_vented_word">Vented</string>
+    <string name="glass_card_windows_open_word">Open</string>
+    <string name="glass_card_close">Close</string>
+    <string name="glass_card_open_action">Open</string>
+    <string name="glass_card_vent">Vent</string>
+    <string name="glass_card_flash">Flash</string>
+    <string name="glass_card_find">Find</string>
+    <string name="glass_card_find_hint">Flash and horn</string>
+    <string name="glass_card_unknown">Unknown</string>
+    <!-- The Flash key's state line: it flashes the lights only (Find car adds the horn) -->
+    <string name="glass_card_lights">Lights</string>
+    <!-- The Find car key's state line beside the Flash key's "Lights": it flashes them and sounds the horn -->
+    <string name="glass_card_with_horn">With horn</string>
+    <!-- A key's state line while its command is on its way to the car -->
+    <string name="glass_card_locking">Locking…</string>
+    <string name="glass_card_unlocking">Unlocking…</string>
+    <string name="glass_card_opening">Opening…</string>
+    <string name="glass_card_closing">Closing…</string>
+    <string name="glass_card_venting">Venting…</string>
+    <string name="glass_card_turning_on">Turning on…</string>
+    <string name="glass_card_turning_off">Turning off…</string>
+    <string name="glass_card_arming">Arming…</string>
+    <string name="glass_card_sending">Sending…</string>
+    <!-- A key's state line for a few seconds after its command did not happen -->
+    <string name="glass_card_not_confirmed">Not confirmed</string>
+    <string name="glass_card_not_on_car">Not on this car</string>
+    <!-- The car's own controls (locks, boot, windows, lights) work only in P: a short form on a key, a full one on the card -->
+    <string name="glass_card_parked_only">Parked only</string>
+    <string name="glass_card_when_parked">Available when parked</string>
+    <!-- The Vehicle controls card's state line joins these with " · ", e.g. "Locked · windows closed · boot shut".
+         Keep them lowercase: only the line's first word is capitalised. -->
+    <string name="glass_card_door_fl_open">front left door open</string>
+    <string name="glass_card_door_fr_open">front right door open</string>
+    <string name="glass_card_door_rl_open">rear left door open</string>
+    <string name="glass_card_door_rr_open">rear right door open</string>
+    <string name="glass_card_doors_open">doors open</string>
+    <string name="glass_card_bonnet_open">bonnet open</string>
+    <string name="glass_card_boot_open">boot open</string>
+    <string name="glass_card_boot_shut">boot shut</string>
+    <string name="glass_card_windows_closed">windows closed</string>
+    <string name="glass_card_windows_vented">windows vented</string>
+    <string name="glass_card_windows_open">windows open</string>
+    <string name="glass_card_port_open">charge port open</string>
+    <!-- The short form when the line doesn't fit: doors, boot and windows all closed -->
+    <string name="glass_card_all_shut">all shut</string>
+
+    <!-- RoadSense -->
+    <string name="glass_card_road_watch">Watching the road</string>
+    <string name="glass_card_road_in_app">Hazards show in OverDrive</string>
+    <string name="glass_card_road_clear">Clear road ahead</string>
+    <string name="glass_card_road_more">%1$d more ahead</string>
+
+    <!-- Phone -->
+    <string name="glass_card_not_connected">Not connected</string>
+    <string name="glass_card_allow_calls">Tap to show your calls</string>
+    <string name="glass_card_no_calls">No recent calls</string>
+    <string name="glass_card_call">Call</string>
+
+    <!-- Where to -->
+    <string name="glass_card_search">Search</string>
+    <string name="glass_card_navigating">Navigating</string>
+    <string name="glass_card_minutes_short">%1$d min</string>
+    <string name="glass_card_arrive">Arrive %1$s</string>
+    <string name="glass_card_go">Navigate</string>
+
+    <!-- Shortcuts and seats -->
+    <string name="glass_card_add_shortcut">Add</string>
+    <string name="glass_card_shortcut_gone">Removed</string>
+    <string name="glass_card_seat_blocked">Seats can\'t move now</string>
+    <string name="glass_card_no_seats">No saved positions</string>
+
+    <!-- Widget Builder -->
+    <string name="glass_card_my_widget">My widget</string>
+    <string name="glass_card_widget_missing">This widget isn\'t available</string>
+</resources>

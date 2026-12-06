@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.BuildConfig
 import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.logging.LogManager
@@ -24,6 +25,9 @@ class WireGuardLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "WireGuardLauncher"
 
@@ -138,7 +142,7 @@ class WireGuardLauncher(
         hasConfig { configured ->
             if (!configured) {
                 logManager.warn(TAG, "No WireGuard configuration")
-                callback.onError("No WireGuard configuration")
+                callback.onError(strings.getString(R.string.daemon_config_no_wireguard))
                 return@hasConfig
             }
             // Check the deployed payload before the running fast path: an app
@@ -185,9 +189,8 @@ class WireGuardLauncher(
         attempt: Int = 0
     ) {
         if (attempt >= 3) {
-            val error = "Could not stop the stale WireGuard process for update"
-            logManager.error(TAG, error)
-            callback.onError(error)
+            logManager.error(TAG, "Could not stop the stale WireGuard process for update")
+            callback.onError(strings.getString(R.string.daemon_err_stale_stop_failed, "WireGuard"))
             return
         }
         callback.onLog("Updating WireGuard for this app version...")
@@ -213,7 +216,7 @@ class WireGuardLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to stop stale WireGuard process: $error")
-                    callback.onError("Failed to update WireGuard: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_update_failed, "WireGuard", error))
                 }
             }
         )
@@ -243,7 +246,7 @@ class WireGuardLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to install WireGuard: $error")
-                    callback.onError("Failed to install WireGuard: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_install_failed, "WireGuard", error))
                 }
             }
         )
@@ -268,7 +271,7 @@ class WireGuardLauncher(
 
                         override fun onError(error: String) {
                             logManager.error(TAG, "Failed to start WireGuard: $error")
-                            callback.onError("Failed to start WireGuard: $error")
+                            callback.onError(strings.getString(R.string.daemon_err_start_failed, "WireGuard", error))
                         }
                     }
                 )
@@ -307,7 +310,7 @@ class WireGuardLauncher(
                     override fun onSuccess(output: String) = relaunch()
                     override fun onError(error: String) {
                         logManager.error(TAG, "Failed to stop WireGuard for restart: $error")
-                        callback.onError("Failed to restart WireGuard: $error")
+                        callback.onError(strings.getString(R.string.daemon_err_restart_failed, "WireGuard", error))
                     }
                 }
             )
@@ -327,7 +330,7 @@ class WireGuardLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to write proxy flag: $error")
-                    callback.onError("Failed to start WireGuard: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_start_failed, "WireGuard", error))
                 }
             }
         )
@@ -339,9 +342,11 @@ class WireGuardLauncher(
             when {
                 state == "connected" -> callback.onStarted(describeEndpoint(status!!))
                 state == "error" -> {
-                    val error = status!!.optString("error", "").ifEmpty { "WireGuard error" }
+                    val error = status!!.optString("error", "")
                     logManager.error(TAG, "WireGuard reported error: $error")
-                    callback.onError(error)
+                    callback.onError(error.ifEmpty {
+                        strings.getString(R.string.daemon_err_reported_error, "WireGuard")
+                    })
                 }
                 attempt + 1 >= STATUS_POLL_ATTEMPTS -> {
                     // Still handshaking (or no status yet): the process is up,
@@ -361,7 +366,9 @@ class WireGuardLauncher(
         readStatus { status ->
             val state = status?.optString("state", "").orEmpty()
             if (state == "error") {
-                callback.onError(status!!.optString("error", "").ifEmpty { "WireGuard error" })
+                callback.onError(status!!.optString("error", "").ifEmpty {
+                    strings.getString(R.string.daemon_err_reported_error, "WireGuard")
+                })
             } else {
                 callback.onLog("WireGuard already running")
                 callback.onStarted(status?.let { describeEndpoint(it) })

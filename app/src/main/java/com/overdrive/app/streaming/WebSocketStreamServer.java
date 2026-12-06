@@ -2,7 +2,12 @@ package com.overdrive.app.streaming;
 
 import org.java_websocket.server.WebSocketServer;
 import org.java_websocket.WebSocket;
+import org.java_websocket.WebSocketImpl;
+import org.java_websocket.drafts.Draft;
+import org.java_websocket.exceptions.InvalidDataException;
+import org.java_websocket.framing.CloseFrame;
 import org.java_websocket.handshake.ClientHandshake;
+import org.java_websocket.handshake.ServerHandshakeBuilder;
 
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -36,9 +41,6 @@ public class WebSocketStreamServer extends WebSocketServer
 
     private volatile byte[] cachedSpsPps = null;
     
-    /** Returns cached SPS/PPS for late-joining clients. */
-    public byte[] getCachedSpsPps() { return cachedSpsPps; }
-    
     private final Set<WebSocket> clients = Collections.newSetFromMap(new ConcurrentHashMap<>());
     // Share one daemon scheduler instead of creating a Timer thread for every
     // early keyframe request. Retries are coalesced per connected client below.
@@ -50,9 +52,17 @@ public class WebSocketStreamServer extends WebSocketServer
             });
     private final Set<WebSocket> pendingKeyframeRetries =
             Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // Serialize application-level sends (drainer, onOpen, keyframe retry).
+    // The library's socket writer remains independent.
+    private final Object directSendLock = new Object();
+    private final Set<WebSocket> waitingForIdr =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
     private Timer idleTimer;
     private volatile long lastClientDisconnectElapsedMs = 0;
     private volatile boolean idleShutdownTriggered = false;
+    // Stop is terminal for this server instance. Late onClose/onError callbacks
+    // from WebSocketServer.stop() must not spawn a fresh idle Timer thread.
+    private volatile boolean shutdownRequested = false;
     private Runnable idleShutdownCallback;
     private long frameCount = 0;
     private long lastLogTime = 0;
@@ -70,21 +80,57 @@ public class WebSocketStreamServer extends WebSocketServer
     private byte[] reusableFrameBuffer = null;
 
     public WebSocketStreamServer() {
-        super(new InetSocketAddress(PORT));
+        // Loopback only: nothing in the tree connects here (the pages use the authenticated /ws on 8080).
+        super(new InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), PORT));
         setReuseAddr(true);
         setConnectionLostTimeout(30);
         logger.info("WebSocketStreamServer created on port " + PORT);
     }
 
-    public WebSocketStreamServer(int port) {
-        super(new InetSocketAddress(port));
-        setReuseAddr(true);
-        setConnectionLostTimeout(30);
-        logger.info("WebSocketStreamServer created on port " + port);
-    }
-
     public void setIdleShutdownCallback(Runnable callback) {
         this.idleShutdownCallback = callback;
+    }
+
+    private volatile long lastRefusalLogMs = 0L;
+
+    /**
+     * Camera video only for a valid session, as on 8080: the session cookie, an Authorization bearer, or ?token= (the
+     * pages use the authenticated /ws on 8080; this port is kept for older clients). Not by address: a tailnet peer can
+     * arrive as loopback.
+     */
+    @Override
+    public ServerHandshakeBuilder onWebsocketHandshakeReceivedAsServer(WebSocket conn, Draft draft,
+            ClientHandshake request) throws InvalidDataException {
+        String auth = request.hasFieldValue("Authorization") ? request.getFieldValue("Authorization") : null;
+        if (auth == null || auth.isEmpty()) auth = bearerFromQuery(request.getResourceDescriptor());
+        String cookie = request.hasFieldValue("Cookie") ? request.getFieldValue("Cookie") : null;
+        if (!com.overdrive.app.server.AuthMiddleware.hasValidJwt(cookie, auth)) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - lastRefusalLogMs > 60_000L) {
+                lastRefusalLogMs = now;
+                logger.warn("WS client refused (no valid session): " + conn.getRemoteSocketAddress());
+            }
+            throw new InvalidDataException(CloseFrame.POLICY_VALIDATION, "Unauthorized");
+        }
+        return super.onWebsocketHandshakeReceivedAsServer(conn, draft, request);
+    }
+
+    // "Bearer <token>" from a ?token= in the request path, or null.
+    private static String bearerFromQuery(String resource) {
+        if (resource == null) return null;
+        int q = resource.indexOf('?');
+        if (q < 0) return null;
+        for (String param : resource.substring(q + 1).split("&")) {
+            int eq = param.indexOf('=');
+            if (eq > 0 && "token".equals(param.substring(0, eq))) {
+                try {
+                    return "Bearer " + java.net.URLDecoder.decode(param.substring(eq + 1), "UTF-8");
+                } catch (Exception e) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
     
     /**
@@ -123,14 +169,24 @@ public class WebSocketStreamServer extends WebSocketServer
 
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
-        clients.add(conn);
+        // Serialize admission against shutdown's terminal transition; otherwise
+        // an onOpen racing with stop() can re-add a socket after clients.clear().
+        synchronized (this) {
+            if (shutdownRequested) {
+                try { conn.close(); } catch (Exception ignored) { }
+                return;
+            }
+            clients.add(conn);
+            cancelIdleTimer();
+            idleShutdownTriggered = false;
+        }
         logger.info("WS Client connected: " + conn.getRemoteSocketAddress() + " (total: " + clients.size() + ")");
-        cancelIdleTimer();
-        idleShutdownTriggered = false;
-        if (cachedSpsPps != null) {
+        byte[] headers = cachedSpsPps;
+        if (headers != null) {
             try {
-                conn.send(cachedSpsPps);
-                logger.info("Sent cached SPS/PPS (" + cachedSpsPps.length + " bytes)");
+                if (sendBounded(conn, ByteBuffer.wrap(headers), false)) {
+                    logger.info("Sent cached SPS/PPS (" + headers.length + " bytes)");
+                }
             } catch (Exception e) {
                 logger.error("Failed to send SPS/PPS", e);
             }
@@ -141,8 +197,9 @@ public class WebSocketStreamServer extends WebSocketServer
     public void onClose(WebSocket conn, int code, String reason, boolean remote) {
         clients.remove(conn);
         pendingKeyframeRetries.remove(conn);
+        waitingForIdr.remove(conn);
         logger.info("WS Client disconnected (remaining: " + clients.size() + ")");
-        if (clients.isEmpty()) {
+        if (clients.isEmpty() && !shutdownRequested) {
             lastClientDisconnectElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
             startIdleTimer();
@@ -150,13 +207,19 @@ public class WebSocketStreamServer extends WebSocketServer
     }
 
     /** Optional hook to ask the owning encoder for a fresh IDR when a client
-     *  requests a keyframe. Set by the pipeline to encoder::requestSyncFrame. */
-    private Runnable keyframeRequestHook;
+     *  requests a keyframe. Set by the pipeline to the rate-limited stream encoder request. */
+    private volatile Runnable keyframeRequestHook;
     public void setKeyframeRequestHook(Runnable hook) { this.keyframeRequestHook = hook; }
 
     @Override
     public void onMessage(WebSocket conn, String message) {
+        if (shutdownRequested || !clients.contains(conn) || !conn.isOpen()) return;
         if ("keyframe".equals(message)) {
+            if (waitingForIdr.contains(conn)) {
+                // Ask for an IDR without replaying config or opening the recovery gate.
+                requestKeyframeIfConnected(conn);
+                return;
+            }
             // A live-view stream client (port 8887, fed by streamEncoder) requests a
             // clean decode restart — typically because its decoder just (re)gained a
             // Surface AFTER the connection's one-shot onOpen SPS/PPS replay was already
@@ -172,7 +235,13 @@ public class WebSocketStreamServer extends WebSocketServer
             logger.info("Client requested keyframe — re-sending SPS/PPS + sync frame");
             byte[] sps = cachedSpsPps;
             if (sps != null && sps.length > 0) {
-                try { conn.send(sps); } catch (Exception e) {
+                try {
+                    if (!sendBounded(conn, ByteBuffer.wrap(sps), false)) {
+                        // The replay itself may have crossed the admission limit.
+                        requestKeyframeIfConnected(conn);
+                        return;
+                    }
+                } catch (Exception e) {
                     logger.warn("keyframe: SPS/PPS resend failed: " + e.getMessage());
                 }
             } else {
@@ -192,17 +261,18 @@ public class WebSocketStreamServer extends WebSocketServer
                 // transparently. This adds NO teardown path and is bounded — it only
                 // touches a single deferred send per keyframe request (the requestSync
                 // hook below still fires immediately to bias the next frame to an IDR),
-                // so keep-warm intent is untouched. Use a one-shot daemon Timer so we
-                // never block the WS reader thread; conn.isOpen() guards a client that
+                // so keep-warm intent is untouched. The shared retry scheduler (one
+                // pending retry per client) never blocks the WS reader thread; conn.isOpen() guards a client that
                 // disconnected during the deferral window.
                 final WebSocket deferredConn = conn;
                 // Repeated requests from one client share a single pending retry.
                 if (pendingKeyframeRetries.add(deferredConn)) {
                     KEYFRAME_RETRY_EXECUTOR.schedule(() -> {
                         try {
+                            if (shutdownRequested) return;
                             byte[] late = cachedSpsPps;
                             if (late != null && late.length > 0 && deferredConn.isOpen()) {
-                                try { deferredConn.send(late); } catch (Exception e) {
+                                try { sendBounded(deferredConn, ByteBuffer.wrap(late), false); } catch (Exception e) {
                                     logger.warn("keyframe: deferred SPS/PPS resend failed: " + e.getMessage());
                                 }
                             } else if (late == null) {
@@ -215,11 +285,16 @@ public class WebSocketStreamServer extends WebSocketServer
                     }, KEYFRAME_RESEND_DEFER_MS, TimeUnit.MILLISECONDS);
                 }
             }
-            Runnable hook = keyframeRequestHook;
-            if (hook != null) {
-                try { hook.run(); } catch (Throwable t) {
-                    logger.warn("keyframe: sync-frame hook failed: " + t.getMessage());
-                }
+            requestKeyframeIfConnected(conn);
+        }
+    }
+
+    private void requestKeyframeIfConnected(WebSocket conn) {
+        if (shutdownRequested || !clients.contains(conn) || !conn.isOpen()) return;
+        Runnable hook = keyframeRequestHook;
+        if (hook != null) {
+            try { hook.run(); } catch (Throwable t) {
+                logger.warn("keyframe: sync-frame hook failed: " + t.getMessage());
             }
         }
     }
@@ -232,8 +307,9 @@ public class WebSocketStreamServer extends WebSocketServer
         if (conn != null) {
             clients.remove(conn);
             pendingKeyframeRetries.remove(conn);
+            waitingForIdr.remove(conn);
             logger.error("WS Error: " + ex.getMessage());
-            if (clients.isEmpty()) {
+            if (clients.isEmpty() && !shutdownRequested) {
                 lastClientDisconnectElapsedMs =
                         android.os.SystemClock.elapsedRealtime();
                 startIdleTimer();
@@ -244,7 +320,8 @@ public class WebSocketStreamServer extends WebSocketServer
     }
 
     @Override
-    public void onStart() {
+    public synchronized void onStart() {
+        if (shutdownRequested) return;
         logger.info("WebSocket Stream Server started on port " + PORT);
         lastClientDisconnectElapsedMs =
                 android.os.SystemClock.elapsedRealtime();
@@ -253,14 +330,26 @@ public class WebSocketStreamServer extends WebSocketServer
 
     private synchronized void startIdleTimer() {
         cancelIdleTimer();
+        // Both the direct WebSocket port and HTTP /ws share this encoder. The
+        // former can have zero clients while the latter remains connected.
+        if (!StreamIdleTimeoutPolicy.shouldArm(shutdownRequested,
+                clients.size(), externalClientCount, idleShutdownTriggered)) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastClientDisconnectElapsedMs == 0L) lastClientDisconnectElapsedMs = now;
+        long delayMs = StreamIdleTimeoutPolicy.remainingMs(
+                now, lastClientDisconnectElapsedMs, IDLE_TIMEOUT_MS);
         idleTimer = new Timer("WS-IdleTimer", true);
+        // One-shot, not a five-second repeating poll. If the wall clock moves
+        // and Timer fires before the monotonic deadline, re-arm the remainder.
         idleTimer.schedule(new TimerTask() {
             @Override
             public void run() {
                 checkIdleTimeout();
             }
-        }, IDLE_TIMEOUT_MS, 5000);
-        logger.info("Idle timer started - shutdown after " + (IDLE_TIMEOUT_MS / 1000) + "s");
+        }, Math.max(1L, delayMs));
+        logger.info("Idle timer armed for " + delayMs + "ms");
     }
 
     private synchronized void cancelIdleTimer() {
@@ -270,75 +359,109 @@ public class WebSocketStreamServer extends WebSocketServer
         }
     }
 
-    private synchronized void checkIdleTimeout() {
-        if (!clients.isEmpty() || externalClientCount > 0) {
-            cancelIdleTimer();
-            return;
-        }
-        long idleTime = android.os.SystemClock.elapsedRealtime()
-                - lastClientDisconnectElapsedMs;
-        if (idleTime >= IDLE_TIMEOUT_MS && !idleShutdownTriggered) {
+    private void checkIdleTimeout() {
+        final Runnable callback;
+        synchronized (this) {
+            if (!StreamIdleTimeoutPolicy.shouldArm(shutdownRequested,
+                    clients.size(), externalClientCount, idleShutdownTriggered)) {
+                cancelIdleTimer();
+                return;
+            }
+            long idleTime = android.os.SystemClock.elapsedRealtime()
+                    - lastClientDisconnectElapsedMs;
+            if (idleTime < IDLE_TIMEOUT_MS) {
+                // Timer uses wall time; make the decision using monotonic time.
+                startIdleTimer();
+                return;
+            }
             idleShutdownTriggered = true;
             logger.info("Idle timeout (" + (idleTime / 1000) + "s) - triggering shutdown");
             cancelIdleTimer();
-            if (idleShutdownCallback != null) {
-                try {
-                    idleShutdownCallback.run();
-                } catch (Exception e) {
-                    logger.error("Idle shutdown callback error", e);
+            callback = idleShutdownCallback;
+        }
+        // Do not call the stream owner (or WebSocketServer.stop()) while holding
+        // the idle-monitor lock. stop() can wait for onOpen/onClose callbacks,
+        // which need that lock to cancel timers or complete admission.
+        if (callback != null) {
+            try {
+                callback.run();
+            } catch (Exception e) {
+                logger.error("Idle shutdown callback error", e);
+            }
+        } else {
+            // FIX BS-RC-001: no idle-shutdown callback was registered. Without a
+            // callback the bound port would stay held forever after the last
+            // client disconnects — so self-release here so the port frees within
+            // IDLE_TIMEOUT_MS of the last disconnect. The live-view wsStreamServer
+            // always has a callback and takes the branch above.
+            //
+            // FIX BS-DEFECT-D: this server is the LIVE-VIEW H.264 stream lane
+            // (port 8887, fed by streamEncoder). It is NOT the blind-spot lane.
+            // The blind-spot feature now uses the NATIVE SurfaceControl path
+            // (GpuSurveillancePipeline.enableBlindSpot → BsNativeLayer): the GPU
+            // composites the stitched 7/8 view straight onto an on-screen layer,
+            // with NO encoder, NO WebSocket server, and NO app-side decoder. There
+            // is therefore no BS WS server bound on 8889 and no WsH264Client to
+            // reconnect-storm it — the prior doc that attributed this idle branch
+            // to a BlindSpotOverlayService.tick()-driven BS lane is obsolete and
+            // has been corrected to prevent the false "8889 should be listening"
+            // expectation that masked the un-armed native lane.
+            //
+            // Use logger.warn so the self-release is visible on-device (I/D log
+            // levels are filtered out on the head unit); a port that could not
+            // free itself is a recoverability signal, not routine info.
+            // Close the admission race before self-stop: a viewer may have
+            // connected between the timeout decision and this callback.
+            synchronized (this) {
+                if (shutdownRequested || !clients.isEmpty() || externalClientCount > 0) {
+                    return;
                 }
-            } else {
-                // FIX BS-RC-001: no idle-shutdown callback was registered. Without a
-                // callback the bound port would stay held forever after the last
-                // client disconnects — so self-release here so the port frees within
-                // IDLE_TIMEOUT_MS of the last disconnect. The live-view wsStreamServer
-                // always has a callback and takes the branch above.
-                //
-                // FIX BS-DEFECT-D: this server is the LIVE-VIEW H.264 stream lane
-                // (port 8887, fed by streamEncoder). It is NOT the blind-spot lane.
-                // The blind-spot feature now uses the NATIVE SurfaceControl path
-                // (GpuSurveillancePipeline.enableBlindSpot → BsNativeLayer): the GPU
-                // composites the stitched 7/8 view straight onto an on-screen layer,
-                // with NO encoder, NO WebSocket server, and NO app-side decoder. There
-                // is therefore no BS WS server bound on 8889 and no WsH264Client to
-                // reconnect-storm it — the prior doc that attributed this idle branch
-                // to a BlindSpotOverlayService.tick()-driven BS lane is obsolete and
-                // has been corrected to prevent the false "8889 should be listening"
-                // expectation that masked the un-armed native lane.
-                //
-                // Use logger.warn so the self-release is visible on-device (I/D log
-                // levels are filtered out on the head unit); a port that could not
-                // free itself is a recoverability signal, not routine info.
-                logger.warn("Idle timeout with no shutdown callback - self-releasing port " + PORT);
-                try {
-                    shutdown();
-                } catch (Exception e) {
-                    logger.error("Idle self-shutdown error", e);
-                }
+                shutdownRequested = true;
+            }
+            logger.warn("Idle timeout with no shutdown callback - self-releasing port " + PORT);
+            try {
+                shutdown();
+            } catch (Exception e) {
+                logger.error("Idle self-shutdown error", e);
             }
         }
     }
 
     @Override
     public void onSpsPps(ByteBuffer sps, ByteBuffer pps) {
-        int spsSize = sps.remaining();
-        int ppsSize = pps.remaining();
-        cachedSpsPps = new byte[spsSize + ppsSize];
-        sps.get(cachedSpsPps, 0, spsSize);
-        pps.get(cachedSpsPps, spsSize, ppsSize);
+        if (shutdownRequested) return;
+        // The callback may be shared with other consumers of the codec format.
+        // Do not consume their ByteBuffer positions while caching headers.
+        ByteBuffer spsView = sps.duplicate();
+        ByteBuffer ppsView = pps.duplicate();
+        int spsSize = spsView.remaining();
+        int ppsSize = ppsView.remaining();
+        byte[] headers = new byte[spsSize + ppsSize];
+        spsView.get(headers, 0, spsSize);
+        ppsView.get(headers, spsSize, ppsSize);
+        // Serialize the final publish with shutdown, which clears the cache.
+        synchronized (this) {
+            if (shutdownRequested) return;
+            cachedSpsPps = headers;
+        }
         logger.info("Cached SPS/PPS: " + spsSize + " + " + ppsSize + " bytes");
-        sendToAll(cachedSpsPps);
+        sendToAll(headers);
     }
 
     @Override
     public void onH264Packet(ByteBuffer data, MediaCodec.BufferInfo info) {
-        if (clients.isEmpty()) return;
+        if (shutdownRequested || clients.isEmpty()) return;
 
         // Lazy-init the reusable buffer on the first packet that actually
         // reaches a connected client. With surveillance on but no streaming
         // viewer the encoder still drains, but onH264Packet exits at the
         // empty-clients check above and we never spend the 256 KB.
         int frameSize = info.size;
+        if (!CodecBufferWindow.isValid(data, info.offset, frameSize)) {
+            logger.warn("Dropping invalid H.264 buffer window: offset=" + info.offset
+                    + " size=" + frameSize + " limit=" + data.limit());
+            return;
+        }
         // Hard cap before any allocation: a corrupt encoder output larger
         // than MAX_REUSABLE_FRAME_BYTES is dropped. Putting this BEFORE the
         // lazy-init branch closes a window where buf=null + frameSize>MAX
@@ -364,11 +487,20 @@ public class WebSocketStreamServer extends WebSocketServer
             logger.warn("Resized frame buffer to " + buf.length + " bytes");
         }
 
-        data.position(info.offset);
-        data.get(buf, 0, frameSize);
+        // The encoder drainer currently restores this buffer after dispatch,
+        // but a stream callback must not change the position seen by another
+        // callback or by future callers. No per-frame duplicate allocation.
+        int originalPosition = data.position();
+        try {
+            data.position(info.offset);
+            data.get(buf, 0, frameSize);
+        } finally {
+            data.position(originalPosition);
+        }
 
         // Send to all clients (they copy internally)
-        sendToAll(buf, frameSize);
+        boolean isKey = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+        sendToAll(buf, frameSize, isKey);
         
         frameCount++;
         long now = System.currentTimeMillis();
@@ -379,10 +511,10 @@ public class WebSocketStreamServer extends WebSocketServer
     }
 
     private void sendToAll(byte[] data) {
-        sendToAll(data, data.length);
+        sendToAll(data, data.length, false);
     }
     
-    private void sendToAll(byte[] data, int length) {
+    private void sendToAll(byte[] data, int length, boolean isKey) {
         // Single ByteBuffer.wrap reused across clients. java-WebSocket reads
         // via position()/remaining() and copies internally before queueing,
         // so resetting position before each conn.send is safe and gets us
@@ -393,26 +525,80 @@ public class WebSocketStreamServer extends WebSocketServer
             try {
                 if (conn.isOpen()) {
                     wrapped.position(0);
-                    conn.send(wrapped);
+                    sendBounded(conn, wrapped, isKey);
                 }
-                else clients.remove(conn);
+                else {
+                    clients.remove(conn);
+                    waitingForIdr.remove(conn);
+                }
             } catch (Exception e) {
                 clients.remove(conn);
+                waitingForIdr.remove(conn);
             }
         }
     }
 
-    public int getClientCount() { return clients.size(); }
-    public boolean hasClients() { return !clients.isEmpty(); }
+    /**
+     * A congested viewer drains its already queued packets, then resumes on
+     * the next fitting keyframe. Never enqueue dependent frames across a gap.
+     * All application sends, including the two recovery messages, share the
+     * same lock; never clear the library queue or interrupt its socket writer.
+     */
+    private boolean sendBounded(WebSocket conn, ByteBuffer payload, boolean isKey) {
+        synchronized (directSendLock) {
+            if (shutdownRequested || !clients.contains(conn) || !conn.isOpen()) return false;
+            if (conn instanceof WebSocketImpl) {
+                WebSocketImpl socket = (WebSocketImpl) conn;
+                boolean waiting = waitingForIdr.contains(conn);
+                byte[] headers = waiting && isKey ? cachedSpsPps : null;
+                DirectStreamBacklogPolicy.Decision decision = DirectStreamBacklogPolicy.decide(
+                        socket.outQueue, payload.remaining(), isKey,
+                        headers == null ? 0 : headers.length, waiting);
+                if (decision == DirectStreamBacklogPolicy.Decision.WAIT_FOR_IDR) {
+                    if (waitingForIdr.add(conn)) {
+                        // Close/error/shutdown callbacks may race admission.
+                        if (shutdownRequested || !clients.contains(conn) || !conn.isOpen()) {
+                            waitingForIdr.remove(conn);
+                        } else {
+                            logger.warn("WS: legacy viewer waiting for IDR: "
+                                    + conn.getRemoteSocketAddress() + " (queued="
+                                    + socket.outQueue.size() + ")");
+                        }
+                    }
+                    return false;
+                }
+                if (decision == DirectStreamBacklogPolicy.Decision.RESUME) {
+                    // Both messages were checked together. Clear the gate only
+                    // after both sends succeed; no other application send can
+                    // interleave. Control frames may still be queued by the library.
+                    conn.send(ByteBuffer.wrap(headers));
+                    conn.send(payload);
+                    waitingForIdr.remove(conn);
+                    logger.warn("WS: legacy viewer resumed at IDR: "
+                            + conn.getRemoteSocketAddress() + " (queued="
+                            + socket.outQueue.size() + ")");
+                    return true;
+                }
+            }
+            conn.send(payload);
+            return true;
+        }
+    }
 
     public void shutdown() {
-        try {
+        // Set the terminal latch BEFORE conn.close()/stop() invoke onClose or
+        // onError. Those asynchronous callbacks must not recreate idle timers.
+        synchronized (this) {
+            shutdownRequested = true;
             cancelIdleTimer();
+        }
+        try {
             for (WebSocket conn : clients) {
                 try { conn.close(); } catch (Exception ignored) {}
             }
             clients.clear();
             pendingKeyframeRetries.clear();
+            waitingForIdr.clear();
             cachedSpsPps = null;
             reusableFrameBuffer = null;
             frameCount = 0;

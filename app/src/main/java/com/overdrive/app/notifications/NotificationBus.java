@@ -5,8 +5,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * In-process pub/sub for {@link NotificationEvent}s. Mirrors the shape of
- * {@code TelegramEventBus} so the patterns line up.
+ * In-process pub/sub for {@link NotificationEvent}s.
  *
  * <p>v1 is in-process only (publishers and sinks both live in CameraDaemon).
  * If a future emit source lives in another process, an
@@ -46,11 +45,7 @@ public final class NotificationBus {
     // exactly one path, never both (no dup) and never neither (no loss). Set
     // once on the init thread, read on every publish() (any emitter thread).
     private volatile boolean sealed = false;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "NotificationBus");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("NotificationBus", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     private NotificationBus() {}
 
@@ -137,7 +132,7 @@ public final class NotificationBus {
                 }
             });
         } catch (Throwable t) {
-            // RejectedExecutionException at shutdown — same defensive style as TelegramEventBus
+            // RejectedExecutionException at shutdown
             System.err.println("NotificationBus: publish failed: " + t.getMessage());
         }
     }

@@ -34,6 +34,12 @@
 # the override would compile against the renamed type, stop overriding the platform method, and the
 # HAL would dispatch to the platform's no-op base — callback silently never fires, in release only.
 -keep class android.hardware.IBYDAutoEvent { *; }
+# Bundled AIDL stubs for the BYD camera service. BydCameraCoordinator reflects
+# Class.forName("android.hardware.IBYDCameraService$Stub").asInterface; without a
+# keep rule R8 renames both, and release builds log "Reflection proxy setup failed:
+# b.b.asInterface" (#1786). The binder descriptors must also stay intact.
+-keep class android.hardware.IBYDCameraService** { *; }
+-keep class android.hardware.IBYDCameraUser** { *; }
 # Belt-and-suspenders: never rename a method that OVERRIDES a kept BYD HAL
 # listener method (e.g. onExternalChargingPowerChanged). Overrides normally keep
 # their name because the superclass is kept, but make it explicit for the
@@ -170,6 +176,7 @@
     java.lang.Object settingDevice;
     java.lang.Object lightDevice;
     java.lang.Object bodyworkDevice;
+    java.lang.Object adasDevice;
 }
 
 # Keep class names for daemon subpackages (for Class.forName if used internally)
@@ -212,6 +219,15 @@
     native <methods>;
 }
 -keep class com.overdrive.app.camera.camera2.Camera2AvmBackend {
+    native <methods>;
+}
+-keep class com.overdrive.app.surveillance.CpuMosaicCompositor {
+    native <methods>;
+}
+-keep class com.overdrive.app.surveillance.RgbaReadback {
+    native <methods>;
+}
+-keep class com.overdrive.app.ai.NormalizedRgbInput {
     native <methods>;
 }
 -keep class com.overdrive.app.audio.VoiceFrontend {
@@ -307,7 +323,6 @@
 # ==================== App Packages (allow obfuscation) ====================
 # Keep class names for debugging but obfuscate methods/fields
 -keepnames class com.overdrive.app.auth.** { }
--keepnames class com.overdrive.app.bridge.** { }
 -keepnames class com.overdrive.app.byd.** { }
 -keepnames class com.overdrive.app.client.** { }
 -keepnames class com.overdrive.app.config.** { }

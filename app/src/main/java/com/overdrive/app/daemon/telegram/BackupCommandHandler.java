@@ -1,9 +1,10 @@
 package com.overdrive.app.daemon.telegram;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileWriter;
 
 /**
  * Handles /backup — the TELEGRAM surface of the settings backup feature.
@@ -52,6 +53,9 @@ public class BackupCommandHandler implements TelegramCommandHandler {
         try {
             req.put("command", "EXPORT_CONFIG");
             req.put("includeTrips", includeTrips);
+            // (the owner's own chat: the bundle keeps the login code, as before)
+            String jwt = com.overdrive.app.auth.AuthManager.generateJwt();
+            if (jwt != null) req.put("jwt", jwt);
         } catch (Exception ignored) {}
 
         JSONObject resp = ctx.sendIpcCommand(CAMERA_IPC_PORT, req, EXPORT_TIMEOUT_MS);
@@ -82,19 +86,19 @@ public class BackupCommandHandler implements TelegramCommandHandler {
             // create the file empty, chmod it, THEN write. Setting permissions
             // after writing leaves a window where the DID + credentials are
             // world-readable on the shared /data/local/tmp.
-            try { tmp.delete(); } catch (Exception ignored) {}
-            if (!tmp.createNewFile()) {
+            try { RemovableStorageFs.delete(tmp); } catch (Exception ignored) {}
+            if (!RemovableStorageFs.createNewFile(tmp)) {
                 // Pre-existing (e.g. a prior crashed run) — still tighten it.
             }
-            tmp.setReadable(false, false);
-            tmp.setWritable(false, false);
-            tmp.setReadable(true, true);
-            tmp.setWritable(true, true);
-            try (FileWriter w = new FileWriter(tmp)) {
+            RemovableStorageFs.setReadable(tmp, false, false);
+            RemovableStorageFs.setWritable(tmp, false, false);
+            RemovableStorageFs.setReadable(tmp, true, true);
+            RemovableStorageFs.setWritable(tmp, true, true);
+            try (java.io.Writer w = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(tmp), java.nio.charset.StandardCharsets.UTF_8)) {
                 w.write(bundle.toString(2));
             }
         } catch (Exception e) {
-            try { tmp.delete(); } catch (Exception ignored) {}
+            try { RemovableStorageFs.delete(tmp); } catch (Exception ignored) {}
             ctx.sendMessage(chatId, ctx.tr("backup.write_failed",
                     ctx.technicalDetail(e.getMessage())));
             return;
@@ -123,7 +127,7 @@ public class BackupCommandHandler implements TelegramCommandHandler {
         try {
             sent = ctx.sendDocument(chatId, tmp.getAbsolutePath(), caption);
         } finally {
-            try { tmp.delete(); } catch (Exception ignored) {}
+            try { RemovableStorageFs.delete(tmp); } catch (Exception ignored) {}
         }
 
         if (!sent) {

@@ -759,7 +759,6 @@
          greeting) — pairs with the OVERDRIVE overline above and the live
          status row of chips below. Locale catalogs auto-translate. -->
     <string name="dashboard_hero_headline">Kellossa</string>
-    <string name="dashboard_modern_vehicle_status">Ajoneuvon tila</string>
     <string name="dashboard_subtitle_all_systems">Kaikki järjestelmät verkossa</string>
     <string name="dashboard_subtitle_some_offline">%1$d / %2$d palvelua verkossa</string>
     <string name="dashboard_subtitle_no_tunnel">Etäkäyttö offline-tilassa</string>
@@ -856,7 +855,6 @@
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Turvallisuus</string>
     <string name="settings_security_subtitle">Lukitse OverDrive-sovellus, joten matkustajat ja kuvakkeet eivät voi avata sitä ilman PIN-koodiasi.</string>
-    <string name="settings_security_stance_title">Vain käyttöliittymän lukitus</string>
     <string name="settings_security_stance_body">Valvonta, tallennus, pesu, hälytykset ja taustapalvelut toimivat sovelluksen ollessa lukittu. PIN vie OverDrive-käyttöliittymän, ei mitään muuta.</string>
     <string name="settings_security_overline_lock">Sovelluksen lukitus</string>
     <string name="settings_security_overline_recovery">Jos unohdat PIN-koodisi</string>

@@ -4,22 +4,10 @@
 
   Composition (top→bottom, left→right):
     HERO ROW            : "System diagnostics" + descriptor (left) ║ status pill "All clear" (right)
-    BODY ROW (weight=1) :
-      LEFT COLUMN  (~400dp / weight 0.46):
-        - HEALTH section (label-medium "Health")
-        - 2×2 health-tile grid (Network, Storage, Camera, Battery)
-        - TOOLS section (label-medium "Tools")
-        - 2×2 tool grid (ADB, Traffic, Camera probe, Battery health) — outlined cards
-      RIGHT COLUMN (~480dp / weight 0.54):
-        - "Live event log" container card hosting LogsPanelFragment
-
-  Math (1920px / 540dp content area – allowing for nav rail/drawer space):
-    Body row content height ≈ 540dp − ~80dp hero − padding ⇒ ~420dp for the
-    grids and the logs panel. Logs card uses match_parent against the body
-    row so it always fills the right column.
+    SCROLLING BODY (weight=1): Health tiles and diagnostic tool cards.
 
   IDs preserved (DiagnosticsFragment.kt findViewById targets):
-    cardAdb, cardTraffic, cardCameraProbe, cardBattery, logsPanelContainer
+    cardAdb, cardTraffic, cardCameraProbe, cardBattery
 
   Health-tile IDs (DiagnosticsFragment.kt findViewById targets):
     Network : tvNetworkValue / viewNetworkTunnelDot / tvNetworkTunnelState
@@ -107,7 +95,7 @@
                 <!-- Network tile -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:layout_marginEnd="@dimen/card_gap_horizontal_half"
                     android:minHeight="@dimen/grid_tile_min_height"
@@ -148,11 +136,12 @@
                         <!-- Top line: SSID / Mobile / Ethernet / Offline. Bound at runtime. -->
                         <TextView
                             android:id="@+id/tvNetworkValue"
+                    android:fontFeatureSettings="tnum"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:ellipsize="end"
-                            android:maxLines="1"
+                            android:maxLines="2"
                             android:text="@string/diagnostics_metric_online"
                             android:textAppearance="@style/TextAppearance.Overdrive.HeadlineSmall"
                             android:textColor="?attr/colorOnSurface"
@@ -189,7 +178,7 @@
                 <!-- Storage tile -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:layout_marginStart="@dimen/card_gap_horizontal_half"
                     android:minHeight="@dimen/grid_tile_min_height"
@@ -230,11 +219,12 @@
                         <!-- Top line: "X clips · Y used". Bound at runtime. -->
                         <TextView
                             android:id="@+id/tvStorageUsed"
+                    android:fontFeatureSettings="tnum"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:ellipsize="end"
-                            android:maxLines="1"
+                            android:maxLines="2"
                             android:text="@string/diagnostics_metric_pending"
                             android:textAppearance="@style/TextAppearance.Overdrive.HeadlineSmall"
                             android:textColor="?attr/colorOnSurface"
@@ -243,6 +233,7 @@
                         <!-- Bottom line: "Z free". Bound at runtime. -->
                         <TextView
                             android:id="@+id/tvStorageFree"
+                    android:fontFeatureSettings="tnum"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
@@ -267,7 +258,7 @@
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardCameraHealth"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:layout_marginEnd="@dimen/card_gap_horizontal_half"
                     android:minHeight="@dimen/grid_tile_min_height"
@@ -335,7 +326,7 @@
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardBatteryHealth"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:layout_marginStart="@dimen/card_gap_horizontal_half"
                     android:minHeight="@dimen/grid_tile_min_height"
@@ -401,6 +392,7 @@
 
                         <TextView
                             android:id="@+id/tvBatteryValue"
+                    android:fontFeatureSettings="tnum"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
@@ -459,7 +451,7 @@
                             android:src="@drawable/ic_traffic_monitor"
                             app:tint="?attr/colorOnSurfaceVariant" />
 
-                        <TextView
+                        <com.overdrive.app.ui.widget.WordFitTextView
                             android:id="@+id/tvTrafficLabel"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
@@ -499,7 +491,7 @@
                             android:src="@drawable/ic_camera_probe"
                             app:tint="?attr/colorOnSurfaceVariant" />
 
-                        <TextView
+                        <com.overdrive.app.ui.widget.WordFitTextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="12dp"
@@ -547,7 +539,7 @@
                             android:src="@drawable/ic_console"
                             app:tint="?attr/colorOnSurfaceVariant" />
 
-                        <TextView
+                        <com.overdrive.app.ui.widget.WordFitTextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="12dp"
@@ -586,7 +578,7 @@
                             android:src="@drawable/ic_battery_health"
                             app:tint="?attr/colorOnSurfaceVariant" />
 
-                        <TextView
+                        <com.overdrive.app.ui.widget.WordFitTextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="12dp"
@@ -598,65 +590,57 @@
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
-            <!-- Module faults: same card as the portrait layout. DiagnosticsFragment
-                 binds cardModuleFaults unconditionally, so every layout needs it. -->
-            <LinearLayout
+            <!-- Module faults (same WebView page as the WebUI). -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardModuleFaults"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/card_gap_vertical"
-                android:orientation="horizontal"
-                android:baselineAligned="false">
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                app:cardCornerRadius="@dimen/card_radius_standard"
+                app:cardElevation="0dp">
 
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardModuleFaults"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
-                    app:cardCornerRadius="@dimen/card_radius_standard"
-                    app:cardElevation="0dp">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="@dimen/card_padding_standard">
+
+                    <ImageView
+                        android:layout_width="@dimen/card_icon_standard"
+                        android:layout_height="@dimen/card_icon_standard"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_diagnostics"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <LinearLayout
-                        android:layout_width="match_parent"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:padding="@dimen/card_padding_standard">
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
 
-                        <ImageView
-                            android:layout_width="@dimen/card_icon_standard"
-                            android:layout_height="@dimen/card_icon_standard"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_diagnostics"
-                            app:tint="?attr/colorOnSurfaceVariant" />
-
-                        <LinearLayout
-                            android:layout_width="0dp"
+                        <TextView
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:text="@string/diagnostics_section_module_faults"
+                            android:textAppearance="@style/TextAppearance.Material3.TitleSmall"
+                            android:textColor="?attr/colorOnSurface" />
 
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/diagnostics_section_module_faults"
-                                android:textAppearance="@style/TextAppearance.Material3.TitleSmall"
-                                android:textColor="?attr/colorOnSurface" />
-
-                            <TextView
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="3dp"
-                                android:text="@string/diagnostics_module_faults_summary"
-                                android:textAppearance="@style/TextAppearance.Material3.BodySmall"
-                                android:textColor="?attr/colorOnSurfaceVariant" />
-                        </LinearLayout>
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="@string/diagnostics_module_faults_summary"
+                            android:textAppearance="@style/TextAppearance.Material3.BodySmall"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
                     </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-            </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
 
             <!-- TOOLS row 3: Settings shortcut. -->
             <com.google.android.material.card.MaterialCardView
@@ -685,7 +669,7 @@
                         android:src="@drawable/ic_settings"
                         app:tint="?attr/colorOnSurfaceVariant" />
 
-                    <TextView
+                    <com.overdrive.app.ui.widget.WordFitTextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="12dp"
@@ -725,7 +709,7 @@
                         android:src="@drawable/ic_recording_storage"
                         app:tint="?attr/colorOnSurfaceVariant" />
 
-                    <TextView
+                    <com.overdrive.app.ui.widget.WordFitTextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="12dp"

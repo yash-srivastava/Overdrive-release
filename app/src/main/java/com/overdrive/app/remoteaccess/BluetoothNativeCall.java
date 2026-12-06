@@ -80,6 +80,18 @@ final class BluetoothNativeCall {
     }
 
     static Class<?> frameworkReceiverType() {
+        // Some firmwares (BYD100F, D50F #1860) ship both the plain and the Bluetooth module's
+        // relocated class, and only one of them matches the binder methods. The binder
+        // signatures are the authority on every car; the names below are only a fallback.
+        ClassLoader loader = BluetoothNativeCall.class.getClassLoader();
+        for (String binder : new String[]{"android.bluetooth.IBluetoothGatt", "android.bluetooth.IBluetooth"}) {
+            try {
+                Class<?> type = receiverTypeIn(Class.forName(binder, false, loader).getMethods());
+                if (type != null) return type;
+            } catch (ClassNotFoundException | LinkageError absent) {
+                // Fall back to the known names below.
+            }
+        }
         for (String name : new String[]{
                 "com.android.modules.utils.SynchronousResultReceiver",
                 "com.android.bluetooth.x.com.android.modules.utils.SynchronousResultReceiver",
@@ -90,6 +102,14 @@ final class BluetoothNativeCall {
                 // Android 12 uses direct return values; vendor modules may relocate the class.
             }
         }
+        return null;
+    }
+
+    /** The result-receiver parameter type these binder methods take, or null if none does. */
+    static Class<?> receiverTypeIn(Method[] methods) {
+        for (Method method : methods)
+            for (Class<?> type : method.getParameterTypes())
+                if (type.getName().endsWith(".SynchronousResultReceiver")) return type;
         return null;
     }
 

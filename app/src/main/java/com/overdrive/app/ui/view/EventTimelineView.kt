@@ -14,7 +14,7 @@ import com.overdrive.app.R
  * Each event span is drawn as a colored rectangle proportional to the video duration.
  * A playhead indicator shows current position.
  *
- * Colors: motion=gray, person=red, car=blue, bike=green
+ * Colors: motion=gray, person=red, car=blue, bike=green, animal=purple
  */
 class EventTimelineView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
@@ -38,6 +38,8 @@ class EventTimelineView @JvmOverloads constructor(
     private val paintPerson = Paint().apply { color = 0xCCFF4444.toInt(); isAntiAlias = true }
     private val paintCar = Paint().apply { color = 0xCC4488FF.toInt(); isAntiAlias = true }
     private val paintBike = Paint().apply { color = 0xCC44CC44.toInt(); isAntiAlias = true }
+    private val paintAnimal = Paint().apply { color = 0xCCA855F7.toInt(); isAntiAlias = true }
+    private val animalMarker = android.graphics.Path()
     private val paintPlayhead = Paint().apply { color = 0xFFFFFFFF.toInt(); isAntiAlias = true }
 
     fun setEvents(events: List<TimelineEvent>, durationMs: Long) {
@@ -122,6 +124,14 @@ class EventTimelineView @JvmOverloads constructor(
         return super.performAccessibilityAction(action, arguments)
     }
 
+    /** True when a tap at [x] (view coordinates) would snap to an event rather than seek. */
+    fun hasEventNear(x: Float): Boolean {
+        if (width <= 0 || durationMs <= 0 || events.isEmpty()) return false
+        val requestedMs = ((x / width).coerceIn(0f, 1f) * durationMs).toLong()
+        val thresholdMs = (durationMs * 32L / width).coerceAtLeast(500L)
+        return events.any { kotlin.math.abs(it.startMs - requestedMs) <= thresholdMs }
+    }
+
     private fun selectNearest(requestedMs: Long) {
         val nearest = events.minByOrNull { kotlin.math.abs(it.startMs - requestedMs) }
         val thresholdMs = if (width > 0) (durationMs * 32L / width).coerceAtLeast(500L) else 500L
@@ -136,7 +146,14 @@ class EventTimelineView @JvmOverloads constructor(
         playheadMs = event.startMs.coerceIn(0L, durationMs)
         onSeekRequested?.invoke(playheadMs)
         onEventSelected?.invoke(event)
-        announceForAccessibility("${event.type}, ${formatTime(playheadMs)}")
+        val kind = context.getString(when (event.type) {
+            "person" -> R.string.timeline_kind_person
+            "car", "vehicle" -> R.string.timeline_kind_vehicle
+            "bike" -> R.string.timeline_kind_bike
+            "animal" -> R.string.timeline_kind_animal
+            else -> R.string.timeline_kind_motion
+        })
+        announceForAccessibility("$kind, ${formatTime(playheadMs)}")
         invalidate()
     }
 
@@ -162,6 +179,7 @@ class EventTimelineView @JvmOverloads constructor(
                 "person" -> paintPerson
                 "car" -> paintCar
                 "bike" -> paintBike
+                "animal" -> paintAnimal
                 else -> paintMotion
             }
             canvas.drawRect(left, barTop, right, barBottom, paint)
@@ -173,6 +191,15 @@ class EventTimelineView @JvmOverloads constructor(
                 "bike" -> {
                     canvas.drawCircle(left + 2f, centerY, 2f, paintPlayhead)
                     canvas.drawCircle(left + 7f, centerY, 2f, paintPlayhead)
+                }
+                "animal" -> {
+                    animalMarker.reset()
+                    animalMarker.moveTo(left + 4f, centerY - 4f)
+                    animalMarker.lineTo(left + 8f, centerY)
+                    animalMarker.lineTo(left + 4f, centerY + 4f)
+                    animalMarker.lineTo(left, centerY)
+                    animalMarker.close()
+                    canvas.drawPath(animalMarker, paintPlayhead)
                 }
                 else -> canvas.drawRect(left, barTop, left + 2f, barBottom, paintPlayhead)
             }

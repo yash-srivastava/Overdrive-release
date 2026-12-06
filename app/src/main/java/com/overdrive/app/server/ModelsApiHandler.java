@@ -18,8 +18,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,7 +58,8 @@ public class ModelsApiHandler {
             "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/manifest.json";
 
     // Two concurrent downloads is plenty — the BYD AVN's storage and LTE both serialize anyway.
-    private static final ExecutorService downloadExec = Executors.newFixedThreadPool(2);
+    private static final ExecutorService downloadExec = Executors.newFixedThreadPool(2,
+            com.overdrive.app.daemon.DaemonThreads.factory("ModelDownload", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // Per-model download state. Concurrent because handler threads read while downloader writes.
     private static final ConcurrentHashMap<String, DownloadState> downloads = new ConcurrentHashMap<>();
@@ -89,7 +88,8 @@ public class ModelsApiHandler {
         volatile String state = "idle";        // idle | downloading | done | error
         volatile long bytesDownloaded = 0;
         volatile long totalBytes = 0;
-        volatile String error = null;
+        volatile String error = null;          // English, for logs
+        volatile String errorCode = null;      // storage | http | corrupt | network | failed (web maps it)
 
         JSONObject toJson() throws Exception {
             JSONObject j = new JSONObject();
@@ -99,6 +99,7 @@ public class ModelsApiHandler {
             int pct = totalBytes > 0 ? (int) ((bytesDownloaded * 100) / totalBytes) : 0;
             j.put("percent", pct);
             if (error != null) j.put("error", error);
+            if (errorCode != null) j.put("errorCode", errorCode);
             return j;
         }
     }
@@ -301,6 +302,8 @@ public class ModelsApiHandler {
                 selectedModelId != null ? selectedModelId : JSONObject.NULL);
         response.put("modelSource", modelSource);
         response.put("color", vehicle.optString("color", "#E8E8EC"));
+        // The interior colour of the car pictures (OverDrive Launcher, dashboard); "" is the model's own.
+        response.put("interior", vehicle.optString("interior", ""));
         // driveSide controls which front-axis door each BYD HAL area code
         // labels as "Front-left" vs "Front-right" in notifications. The
         // notifications page reads this field to paint the LHD/RHD picker.
@@ -439,8 +442,8 @@ public class ModelsApiHandler {
             if (!Double.isFinite(requestedNominalKwh)
                     || requestedNominalKwh < floor
                     || requestedNominalKwh > 120.0) {
-                HttpResponse.sendJsonError(
-                    out, "nominalKwh must be between " + (int) floor + " and 120");
+                HttpResponse.sendJsonError(out,
+                    Messages.get("errors.models_nominal_kwh_range_with_floor", String.valueOf((int) floor)));
                 return;
             }
             patch.put("nominalKwh", requestedNominalKwh);
@@ -454,6 +457,16 @@ public class ModelsApiHandler {
                 return;
             }
             patch.put("color", color);
+        }
+        if (incoming.has("interior")) {
+            // "#RRGGBB", or "" / "default" for the model's own interior
+            String interior = incoming.isNull("interior") ? "" : incoming.optString("interior", "");
+            if (interior.equalsIgnoreCase("default")) interior = "";
+            if (!interior.isEmpty() && !interior.matches("^#[0-9A-Fa-f]{6}$")) {
+                HttpResponse.sendJsonError(out, Messages.get("errors.models_invalid_color"));
+                return;
+            }
+            patch.put("interior", interior);
         }
         if (incoming.has("driveSide")) {
             String side = incoming.optString("driveSide", "").toLowerCase(java.util.Locale.ROOT);
@@ -817,6 +830,7 @@ public class ModelsApiHandler {
                                    String expectedSha, DownloadState ds) {
         File modelsDir = new File(MODELS_DIR);
         if (!modelsDir.exists() && !modelsDir.mkdirs()) {
+            ds.errorCode = "storage";
             ds.state = "error";
             ds.error = "Cannot create " + MODELS_DIR;
             logger.warn(TAG + ": mkdir failed for " + MODELS_DIR);
@@ -831,6 +845,7 @@ public class ModelsApiHandler {
             // Follow GitHub's redirect (releases hand off to objects.githubusercontent.com).
             conn = openWithRedirects(url, 5);
             if (conn.getResponseCode() / 100 != 2) {
+                ds.errorCode = "http";
                 ds.state = "error";
                 ds.error = "HTTP " + conn.getResponseCode();
                 return;
@@ -855,6 +870,7 @@ public class ModelsApiHandler {
             // Verify size + hash before promoting the tmp file. Either failure is treated
             // as a corrupted download — the partial file is dropped and the user can retry.
             if (expectedSize > 0 && tmp.length() != expectedSize) {
+                ds.errorCode = "corrupt";
                 ds.state = "error";
                 ds.error = "Size mismatch (got " + tmp.length() + ", expected " + expectedSize + ")";
                 tmp.delete();
@@ -863,6 +879,7 @@ public class ModelsApiHandler {
             if (expectedSha != null && !expectedSha.isEmpty()) {
                 String actualSha = bytesToHex(md.digest());
                 if (!actualSha.equalsIgnoreCase(expectedSha)) {
+                    ds.errorCode = "corrupt";
                     ds.state = "error";
                     ds.error = "SHA-256 mismatch";
                     logger.warn(TAG + ": hash mismatch for " + id + ": got=" + actualSha + " want=" + expectedSha);
@@ -873,6 +890,7 @@ public class ModelsApiHandler {
 
             if (dest.exists()) dest.delete();
             if (!tmp.renameTo(dest)) {
+                ds.errorCode = "storage";
                 ds.state = "error";
                 ds.error = "Rename failed";
                 tmp.delete();
@@ -882,7 +900,9 @@ public class ModelsApiHandler {
             cachedModelValidations.clear();
             ds.state = "done";
             logger.info(TAG + ": downloaded " + id + " -> " + dest.getAbsolutePath() + " (" + dest.length() + " bytes)");
+            notifyDownloaded(id); // lv2-drive: tell the rails "models" extension
         } catch (Exception e) {
+            ds.errorCode = downloadErrorCode(e);
             ds.state = "error";
             ds.error = e.getClass().getSimpleName() + ": " + e.getMessage();
             logger.warn(TAG + ": download failed for " + id + ": " + e.getMessage());
@@ -890,6 +910,14 @@ public class ModelsApiHandler {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** "network" when the connection itself failed, else "failed". */
+    static String downloadErrorCode(Exception e) {
+        return (e instanceof java.net.SocketException
+                || e instanceof java.net.SocketTimeoutException
+                || e instanceof java.net.UnknownHostException
+                || e instanceof javax.net.ssl.SSLException) ? "network" : "failed";
     }
 
     private static HttpURLConnection openWithRedirects(String urlStr, int maxRedirects) throws Exception {
@@ -1011,5 +1039,71 @@ public class ModelsApiHandler {
             sb.append(String.format("%02x", b));
         }
         return sb.toString();
+    }
+
+    // ── lv2-drive: hooks for the rails "models" extension (com.overdrive.app.rails.models) ──────────────────────
+
+    /** Hears a model download that finished and passed its size and SHA-256 checks. Called on a download thread. */
+    public interface DownloadListener {
+        void onModelDownloaded(String id);
+    }
+
+    private static volatile DownloadListener downloadListener;
+
+    public static void setDownloadListener(DownloadListener listener) {
+        downloadListener = listener;
+    }
+
+    private static void notifyDownloaded(String id) {
+        DownloadListener l = downloadListener;
+        if (l == null) return;
+        try {
+            l.onModelDownloaded(id);
+        } catch (Throwable t) {
+            logger.warn(TAG + ": download listener failed: " + t.getMessage());
+        }
+    }
+
+    /** The manifest file {@link #readManifest()} uses, or null when neither copy parses. */
+    public static File effectiveManifestFile() {
+        File bundledFile = new File(MANIFEST_BUNDLED_PATH);
+        File cachedFile = new File(MANIFEST_REMOTE_CACHE);
+        JSONObject bundled = readManifestFile(bundledFile);
+        JSONObject cached = readManifestFile(cachedFile);
+        if (bundled == null) return cached != null ? cachedFile : null;
+        if (cached == null) return bundledFile;
+        return cached.optInt("version", 0) > bundled.optInt("version", 0) ? cachedFile : bundledFile;
+    }
+
+    /** The downloaded GLB of model {@code id} when it matches the manifest; null for bundled, unknown or missing models. */
+    public static File downloadedModelFile(String id) {
+        JSONObject manifest = readManifest();
+        JSONObject entry = manifest != null && id != null ? findModel(manifest, id) : null;
+        if (entry == null || entry.optBoolean("bundled", false)) return null;
+        return validatedCachedModelFile(entry);
+    }
+
+    /**
+     * Starts downloading model {@code id}, as POST /api/models/download does. Returns "ready" (already on the
+     * device), "started", "inFlight", "unknown" (no such model) or "unavailable" (no manifest).
+     */
+    public static String startDownload(String id) {
+        JSONObject manifest = readManifest();
+        if (manifest == null) return "unavailable";
+        JSONObject entry = id != null ? findModel(manifest, id) : null;
+        if (entry == null) return "unknown";
+        if (entry.optBoolean("bundled", false) || validatedCachedModelFile(entry) != null) return "ready";
+        DownloadState fresh = new DownloadState();
+        fresh.state = "downloading";
+        fresh.totalBytes = entry.optLong("sizeBytes", 0);
+        synchronized (downloads) {
+            DownloadState existing = downloads.get(id);
+            if (existing != null && "downloading".equals(existing.state)) return "inFlight";
+            downloads.put(id, fresh);
+        }
+        String fileName = entry.optString("file");
+        downloadExec.execute(() -> doDownload(id, manifest.optString("baseUrl", "") + fileName, fileName,
+                entry.optLong("sizeBytes", 0), entry.optString("sha256", ""), fresh));
+        return "started";
     }
 }

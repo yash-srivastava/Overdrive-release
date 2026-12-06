@@ -1,5 +1,7 @@
 package com.overdrive.app.telegram.config;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.byd.cloud.crypto.CredentialCipher;
 import com.overdrive.app.config.UnifiedConfigManager;
 
@@ -78,6 +80,7 @@ public final class UnifiedTelegramConfig {
     // turning off criticalAlerts, which also killed charging faults, proximity
     // and battery-health alerts.
     public static final String K_TYRE_ALERTS      = "tyreAlerts";
+    public static final String K_LOGIN_ALERTS     = "loginAlerts";
     // Parking Intelligence "Parked" / "Back at car" messages (INFO tier, with
     // the four-camera still). Own toggle so they never ride criticalAlerts.
     public static final String K_PARKING_MESSAGES = "parkingMessages";
@@ -263,6 +266,11 @@ public final class UnifiedTelegramConfig {
      */
     public static boolean isTyreAlerts() {
         return load().optBoolean(K_TYRE_ALERTS, true);
+    }
+
+    /** New web sign-ins on Telegram. Default ON, as they rode Critical alerts before; failed attempts still do. */
+    public static boolean isLoginAlerts() {
+        return load().optBoolean(K_LOGIN_ALERTS, true);
     }
 
     /**
@@ -499,8 +507,8 @@ public final class UnifiedTelegramConfig {
         }
 
         File legacy = new File(LEGACY_PROPS_PATH);
-        if (!legacy.exists()) {
-            // Nothing to import. Don't fire a stampMigrated() write just to
+        if (!RemovableStorageFs.exists(legacy)) {
+            // Nothing to import. Don't write a migration marker just to
             // record that fact — when the app UID can't write to
             // /data/local/tmp, that write fails anyway, and the in-process
             // latch below covers the common case (no legacy file, never
@@ -511,7 +519,7 @@ public final class UnifiedTelegramConfig {
         }
 
         Properties props = new Properties();
-        try (FileInputStream fis = new FileInputStream(legacy)) {
+        try (FileInputStream fis = RemovableStorageFs.openInput(legacy)) {
             props.load(fis);
         } catch (Exception e) {
             // Can't read this session — set the per-process latch so we
@@ -556,7 +564,7 @@ public final class UnifiedTelegramConfig {
             // file mtime as a best-effort backstop so the UI doesn't show
             // "paired Jan 1 1970".
             if (delta.has(K_OWNER_CHAT_ID) && !section.has(K_OWNER_PAIRED_AT)) {
-                delta.put(K_OWNER_PAIRED_AT, legacy.lastModified());
+                delta.put(K_OWNER_PAIRED_AT, RemovableStorageFs.lastModified(legacy));
             }
 
             // PIN — only import if not yet expired, otherwise it's noise.
@@ -586,7 +594,7 @@ public final class UnifiedTelegramConfig {
         // Best-effort delete; if we can't (permission), the marker still
         // suppresses re-import. The next privileged-UID startup will clean
         // up via the cleanup branch below.
-        try { legacy.delete(); } catch (Exception ignored) {}
+        try { RemovableStorageFs.delete(legacy); } catch (Exception ignored) {}
     }
 
     /**
@@ -636,12 +644,6 @@ public final class UnifiedTelegramConfig {
 
         UnifiedConfigManager.updateSection(SECTION, delta);
         tierMigrationCheckedThisProcess = true;
-    }
-
-    private static void stampMigrated() {
-        JSONObject delta = new JSONObject();
-        try { delta.put(K_MIGRATED, true); } catch (Exception ignored) {}
-        UnifiedConfigManager.updateSection(SECTION, delta);
     }
 
     private static void putIfPresent(Properties src, JSONObject dst,

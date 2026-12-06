@@ -181,7 +181,7 @@ public class TariffManagerUsageReplayContractTest {
         assertTrue(replay.contains("return;"));
 
         String cleanup = source.substring(
-                source.indexOf("public synchronized boolean completePendingReprice("),
+                source.indexOf("synchronized boolean completePendingReprice(RepriceIntent intent)"),
                 start);
         assertOrdered(
                 cleanup,
@@ -278,6 +278,100 @@ public class TariffManagerUsageReplayContractTest {
         assertFalse(method.contains("profiles ="));
         assertFalse(method.contains("pendingRepriceKeys ="));
         assertFalse(method.contains("lastLoadFailure ="));
+    }
+
+    @Test
+    public void legacySingleObjectTariffIsReadableAsOneProfile()
+            throws Exception {
+        JSONObject lone = new JSONObject()
+                .put("id", "home")
+                .put("label", "Home")
+                .put("lat", 32.08)
+                .put("lng", 34.78)
+                .put("radiusM", 50)
+                .put("acRate", 1.0)
+                .put("enabled", true);
+        JSONObject section = new JSONObject().put("tariffs", lone);
+        JSONArray normalized = TariffManager.tariffsArrayFromSection(section);
+        assertEquals(1, normalized.length());
+        assertEquals("home", normalized.getJSONObject(0).getString("id"));
+
+        JSONObject root = new JSONObject().put("chargingAnalytics", section);
+        JSONObject status = TariffManager.getInstance().toStatusJson(root, 0, 0);
+        assertEquals(1, status.getJSONArray("tariffs").length());
+    }
+
+    @Test
+    public void statusProfileLimitCountsObjectsAndRejectsExcludedDefault()
+            throws Exception {
+        JSONArray tariffs = new JSONArray().put("invalid").put(JSONObject.NULL);
+        for (int i = 0; i <= TariffManager.MAX_PROFILES; i++) {
+            tariffs.put(new JSONObject().put("id", "tariff-" + i)
+                    .put("label", "Tariff " + i).put("createdAt", i));
+        }
+        JSONObject section = new JSONObject().put("tariffs", tariffs)
+                .put("defaultTariffId", "tariff-" + TariffManager.MAX_PROFILES);
+        JSONObject root = new JSONObject().put("chargingAnalytics", section);
+        TariffManager manager = TariffManager.getInstance();
+
+        JSONObject status = manager.toStatusJson(root, 0, 0);
+        assertEquals(TariffManager.MAX_PROFILES, status.getJSONArray("tariffs").length());
+        assertEquals("", status.getString("defaultTariffId"));
+        assertEquals(TariffManager.MAX_PROFILES + 3, tariffs.length());
+
+        // The last admitted profile is still a valid default despite the skipped entries.
+        String admitted = "tariff-" + (TariffManager.MAX_PROFILES - 1);
+        section.put("defaultTariffId", admitted);
+        assertEquals(admitted, manager.toStatusJson(root, 0, 0)
+                .getString("defaultTariffId"));
+    }
+
+    @Test
+    public void statusDisplayOrderUsesAllThreeKeysAndStableTies() throws Exception {
+        JSONArray tariffs = new JSONArray()
+                .put(displayProfile("older", 10, 3, 1))
+                .put(displayProfile("tie-first", 10, 3, 2))
+                .put(displayProfile("recent", 20, 0, 0))
+                .put(displayProfile("tie-second", 10, 3, 2))
+                .put(displayProfile("frequent", 10, 4, 0));
+        JSONObject root = new JSONObject().put("chargingAnalytics",
+                new JSONObject().put("tariffs", tariffs));
+
+        JSONArray ordered = TariffManager.getInstance().toStatusJson(root, 0, 0)
+                .getJSONArray("tariffs");
+        String[] expected = {"recent", "frequent", "tie-first", "tie-second", "older"};
+        assertEquals(expected.length, ordered.length());
+        for (int i = 0; i < expected.length; i++) {
+            assertEquals(expected[i], ordered.getJSONObject(i).getString("id"));
+        }
+        assertEquals("older", tariffs.getJSONObject(0).getString("id"));
+    }
+
+    @Test
+    public void statusDisplaySortingDoesNotChangeGeofenceTieWinner() throws Exception {
+        JSONArray tariffs = new JSONArray()
+                .put(displayProfile("first", 10, 1, 1))
+                .put(displayProfile("second", 20, 1, 2));
+        JSONObject root = new JSONObject().put("chargingAnalytics",
+                new JSONObject().put("tariffs", tariffs));
+
+        JSONObject status = TariffManager.getInstance().toStatusJson(root, 12, 77);
+        assertEquals("second", status.getJSONArray("tariffs").getJSONObject(0).getString("id"));
+        assertEquals("first", status.getString("matchedTariffId"));
+    }
+
+    private static JSONObject displayProfile(String id, long lastUsed, int count, long created)
+            throws Exception {
+        return new JSONObject().put("id", id).put("label", id)
+                .put("lastUsedAt", lastUsed).put("useCount", count).put("createdAt", created)
+                .put("lat", 12).put("lng", 77).put("radiusM", 50).put("acRate", 1.0);
+    }
+
+    @Test
+    public void missingTariffSectionHasNoProfilesOrDefault() throws Exception {
+        JSONObject status = TariffManager.getInstance().toStatusJson(new JSONObject(), 0, 0);
+        assertEquals(0, status.getJSONArray("tariffs").length());
+        assertEquals("", status.getString("defaultTariffId"));
     }
 
     @Test

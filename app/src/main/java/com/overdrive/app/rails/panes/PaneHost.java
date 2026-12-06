@@ -1,0 +1,662 @@
+package com.overdrive.app.rails.panes;
+
+import android.content.Context;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.RemoteException;
+import android.os.SystemClock;
+import android.util.SparseArray;
+
+import androidx.annotation.Nullable;
+
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.rails.host.RailsExtensions;
+import com.overdrive.rails.panes.IPaneCallback;
+import com.overdrive.rails.panes.IRailsPanes;
+import com.overdrive.rails.panes.PaneApp;
+import com.overdrive.rails.panes.PaneSpec;
+import com.overdrive.rails.panes.PaneState;
+import com.overdrive.rails.panes.PaneSurface;
+import com.overdrive.rails.panes.PanesContract;
+import com.overdrive.rails.panes.TouchBatch;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Core's app panes for the launcher (rails extension "panes", {@link PanesContract}): one public virtual display per
+ * pane, the apps on them, their output layers, touch and key injection, a watchdog over their tasks, and FidelityGate.
+ *
+ * <p>Threads: one "PaneHost" thread owns every pane and display; binder threads only check the caller and post to it,
+ * except touches, which inject on the binder thread (one way, in order) for the lowest latency. With no pane open,
+ * nothing runs.
+ *
+ * <p>Lifecycle: started by the daemon after the rails, stopped at shutdown. If the launcher dies, its panes linger
+ * with their apps for {@link #LINGER_MS}, on fresh output layers, so a restarted launcher reclaims them by key; then
+ * they are released and their apps go to the head unit's background.
+ */
+public final class PaneHost {
+    static final String TAG = "Panes";
+    static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
+
+    private static final long LINGER_MS = 60_000L;
+    private static final long WATCH_MS = 1_000L;
+    private static final long WATCH_FAST_MS = 200L;
+    private static final long WATCH_FAST_FOR_MS = 6_000L;
+    private static final long THERMAL_MS = 5_000L;
+    private static final long DIAGNOSTICS_MS = 60_000L;
+    private static final long CALL_TIMEOUT_MS = 3_000L;
+    private static final String LAUNCHER = "com.overdrive.launcher";
+
+    private static PaneHost instance;
+
+    /** Starts the panes with the daemon. Returns at once and never throws. */
+    public static synchronized void start() {
+        if (instance != null) return;
+        if (Build.VERSION.SDK_INT < 29) {
+            logger.info("Panes need Android 10; not started");
+            return;
+        }
+        try {
+            PaneHost h = new PaneHost();
+            h.begin();
+            instance = h;
+        } catch (Throwable t) {
+            logger.warn("Panes unavailable: " + t);
+        }
+    }
+
+    /** Stops the panes (daemon shutdown): every app goes to the head unit, behind the launcher. Bounded. */
+    public static synchronized void stop(String why) {
+        PaneHost h = instance;
+        instance = null;
+        if (h != null) h.end(why);
+    }
+
+    private final HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("PaneHost",
+            com.overdrive.app.daemon.DaemonThreads.Work.ON_SCREEN);
+    private Handler handler;
+    private volatile boolean ended;
+
+    // Host thread.
+    private final SparseArray<Pane> panes = new SparseArray<>();
+    private int nextId = 1;
+    @Nullable private Context shell;
+    @Nullable private IPaneCallback callback;
+    private int clientUid = -1;
+    @Nullable private IBinder.DeathRecipient death;
+    private long clientGoneAt;
+    private int launcherTask = -1;
+    private int launcherFidelity = PanesContract.FIDELITY_FULL;
+    private int coreFidelity = PanesContract.FIDELITY_FULL;
+    private long thermalAt;
+    private float socTempC = Float.NaN;
+    private boolean watching;
+    private long fastUntil;
+    private int lastIme;
+
+    /** panezoom: Android's task-moved notices, while panes exist (host thread). */
+    @Nullable private PaneTaskMoves moves;
+
+    /** Binder threads look panes up here for touches and keys. */
+    private final ConcurrentHashMap<Integer, Pane> live = new ConcurrentHashMap<>();
+    private final AtomicInteger touchRejects = new AtomicInteger();
+
+    private PaneHost() {}
+
+    private void begin() {
+        thread.start();
+        handler = new Handler(thread.getLooper()) {
+            @Override
+            public void dispatchMessage(android.os.Message msg) {
+                // One failing task (a platform call that throws) must not end this thread, and every pane with it.
+                try {
+                    super.dispatchMessage(msg);
+                } catch (Throwable t) {
+                    logger.warn("Panes: host task failed: " + t);
+                }
+            }
+        };
+        RailsExtensions.register(PanesContract.EXTENSION, binder);
+        // lv2-optin: the diagnostics line runs only while there are panes (none without a launcher).
+        logger.info("Panes up (injection " + (PaneInput.available() ? "in process" : "unavailable") + ")");
+    }
+
+    private void end(String why) {
+        ended = true;
+        RailsExtensions.unregister(PanesContract.EXTENSION, binder);
+        CountDownLatch done = new CountDownLatch(1);
+        handler.post(() -> {
+            try {
+                for (int i = panes.size() - 1; i >= 0; i--) {
+                    Pane p = panes.valueAt(i);
+                    try {
+                        p.release(PanesContract.RELEASE_KEEP_APP, LAUNCHER, launcherTask);
+                    } catch (Throwable t) {
+                        // The next pane still goes behind the launcher.
+                        logger.warn("Pane " + p.key + ": release failed: " + t);
+                    }
+                }
+                panes.clear();
+                live.clear();
+                watchMoves();
+                dropClient();
+            } finally {
+                done.countDown();
+            }
+        });
+        await(done, 2_500L);
+        thread.quitSafely();
+        logger.info("Panes stopped (" + why + ")");
+    }
+
+    // ── Binder (any thread) ──────────────────────────────────────────────────────────────────────────────────────
+
+    private final IRailsPanes.Stub binder = new IRailsPanes.Stub() {
+        @Override
+        public int attach(IPaneCallback cb, int clientVersion) {
+            if (!RailsExtensions.callerAllowed("panes.attach")) return PanesContract.ERR_REFUSED;
+            if (cb == null) return PanesContract.ERR_INVALID;
+            if (clientVersion < 1) return PanesContract.ERR_INCOMPATIBLE;
+            int uid = Binder.getCallingUid();
+            return call(() -> attachClient(cb, uid), PanesContract.ERR_UNAVAILABLE);
+        }
+
+        @Override
+        public int open(PaneSpec spec) {
+            if (!RailsExtensions.callerAllowed("panes.open")) return PanesContract.ERR_REFUSED;
+            if (spec == null || !spec.valid()) return PanesContract.ERR_INVALID;
+            int uid = Binder.getCallingUid();
+            return call(() -> openPane(spec, uid), PanesContract.ERR_UNAVAILABLE);
+        }
+
+        @Override
+        public void release(int paneId, int mode) {
+            if (!RailsExtensions.callerAllowed("panes.release")) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p == null) return;
+                remove(p);
+                p.release(mode == PanesContract.RELEASE_CLOSE_APP ? mode : PanesContract.RELEASE_KEEP_APP, LAUNCHER,
+                        launcherTask);
+                // The pane's display had the focus if its app was touched last: back to the home in front.
+                refocusHeadUnit();
+            });
+        }
+
+        @Override
+        public void launch(int paneId, PaneApp app) {
+            if (!RailsExtensions.callerAllowed("panes.launch")) return;
+            // odmap: core's own activities only by their names (OverDrive Map, OverDrive's entry), never a class
+            if (app == null || !app.valid() || !PaneMap.allowed(app.packageName, app.className)) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.launch(app);
+            });
+        }
+
+        @Override
+        public void resize(int paneId, int width, int height, int densityDpi) {
+            if (!RailsExtensions.callerAllowed("panes.resize")) return;
+            if (!PanesContract.validSize(width, height, densityDpi)) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.resize(width, height, densityDpi);
+            });
+        }
+
+        @Override
+        public void setShown(int paneId, boolean shown) {
+            if (!RailsExtensions.callerAllowed("panes.setShown")) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p == null) return;
+                p.setShown(shown);
+                watchSoon();
+            });
+        }
+
+        @Override
+        public void touch(int paneId, TouchBatch batch) {
+            if (!RailsExtensions.callerAllowed("panes.touch")) return;
+            Pane p = live.get(paneId);
+            if (p == null || p.ownerUid != Binder.getCallingUid() || batch == null) {
+                touchRejects.incrementAndGet();
+                return;
+            }
+            p.touch(batch);
+        }
+
+        @Override
+        public void key(int paneId, int keyCode) {
+            if (!RailsExtensions.callerAllowed("panes.key")) return;
+            Pane p = live.get(paneId);
+            if (p == null || p.ownerUid != Binder.getCallingUid()) return;
+            p.key(keyCode);
+        }
+
+        @Override
+        public void promote(int paneId) {
+            if (!RailsExtensions.callerAllowed("panes.promote")) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.promote();
+            });
+        }
+
+        @Override
+        public void demote(int paneId, int taskId) {
+            if (!RailsExtensions.callerAllowed("panes.demote")) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.demote(taskId, LAUNCHER);
+            });
+        }
+
+        @Override
+        public void focusHome(int task) {
+            if (!RailsExtensions.callerAllowed("panes.focusHome")) return;
+            post(() -> {
+                if (task > 0) launcherTask = task;
+                PaneTasks.focusTask(task > 0 ? task : launcherTask);
+                watchSoon();
+            });
+        }
+
+        @Override
+        public void setFidelity(int level) {
+            if (!RailsExtensions.callerAllowed("panes.setFidelity")) return;
+            post(() -> launcherFidelity = Math.max(PanesContract.FIDELITY_FULL,
+                    Math.min(PanesContract.FIDELITY_MINIMAL, level)));
+        }
+
+        @Override
+        public void setBackdrop(int paneId, int argb) {
+            if (!RailsExtensions.callerAllowed("panes.setBackdrop")) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.setBackdrop(argb);
+            });
+        }
+
+        @Override
+        public PaneState state(int paneId) {
+            if (!RailsExtensions.callerAllowed("panes.state")) return null;
+            Pane p = live.get(paneId);
+            return p == null || p.ownerUid != Binder.getCallingUid() ? null : p.state().copy();
+        }
+    };
+
+    private void post(Runnable r) {
+        if (!ended) handler.post(r);
+    }
+
+    private interface Call {
+        int run();
+    }
+
+    /** Runs on the host thread and waits for the result (bounded). */
+    private int call(Call c, int fallback) {
+        if (ended) return fallback;
+        if (Thread.currentThread() == thread) return c.run();
+        int[] out = {fallback};
+        CountDownLatch done = new CountDownLatch(1);
+        handler.post(() -> {
+            try {
+                out[0] = c.run();
+            } catch (Throwable t) {
+                logger.warn("Panes call failed: " + t);
+            } finally {
+                done.countDown();
+            }
+        });
+        return await(done, CALL_TIMEOUT_MS) ? out[0] : fallback;
+    }
+
+    // ── Host thread ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    private int attachClient(IPaneCallback cb, int uid) {
+        IBinder b = cb.asBinder();
+        IPaneCallback old = callback;
+        if (old != null && old.asBinder() == b) return PanesContract.OK;
+        dropClient();
+        IBinder.DeathRecipient d = () -> post(() -> clientDied(b));
+        try {
+            b.linkToDeath(d, 0);
+        } catch (RemoteException gone) {
+            return PanesContract.ERR_UNAVAILABLE;
+        }
+        callback = cb;
+        death = d;
+        clientUid = uid;
+        clientGoneAt = 0L;
+        logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept)");
+        return PanesContract.OK;
+    }
+
+    private void dropClient() {
+        IPaneCallback cb = callback;
+        if (cb != null && death != null) {
+            try {
+                cb.asBinder().unlinkToDeath(death, 0);
+            } catch (Throwable ignored) {
+                // Already dead.
+            }
+        }
+        callback = null;
+        death = null;
+    }
+
+    private void clientDied(IBinder b) {
+        IPaneCallback cb = callback;
+        if (cb == null || cb.asBinder() != b) return;
+        dropClient();
+        clientGoneAt = SystemClock.uptimeMillis();
+        // Its SurfaceViews are gone, and with them maybe the output layers parented under them: fresh ones.
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).renewOutput();
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setShown(false);
+        logger.info("Launcher gone; " + panes.size() + " pane(s) linger " + LINGER_MS / 1000 + " s for its return");
+        handler.postDelayed(lingerCheck, LINGER_MS + 100L);
+        watchSoon();
+    }
+
+    private final Runnable lingerCheck = () -> {
+        if (callback != null || clientGoneAt == 0L) return;
+        if (SystemClock.uptimeMillis() - clientGoneAt < LINGER_MS) return;
+        for (int i = panes.size() - 1; i >= 0; i--) {
+            Pane p = panes.valueAt(i);
+            remove(p);
+            p.release(PanesContract.RELEASE_KEEP_APP, LAUNCHER, -1);
+        }
+        logger.info("Launcher did not return; panes released");
+    };
+
+    private int openPane(PaneSpec spec, int uid) {
+        if (callback == null || clientUid != uid) return PanesContract.ERR_NOT_ATTACHED;
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (p.key.equals(spec.key) && p.ownerUid == uid && p.alive()) {
+                // Reclaimed (a launcher restart, or the same pane asked for again): same display, same app.
+                if (p.width != spec.width || p.height != spec.height || p.density != spec.densityDpi) {
+                    p.resize(spec.width, spec.height, spec.densityDpi);
+                }
+                p.setBackdrop(spec.backdropArgb);
+                sendSurface(p, p.surface());
+                PaneSurface n = p.nextSurface();
+                if (n != null) sendSurface(p, n);
+                sendState(p, p.state().copy());
+                logger.info("Pane " + p.key + " reclaimed: " + p.describe());
+                return p.id;
+            }
+        }
+        if (panes.size() >= PanesContract.MAX_PANES) return PanesContract.ERR_LIMIT;
+        Context ctx = shell();
+        if (ctx == null) return PanesContract.ERR_UNAVAILABLE;
+        Pane p = new Pane(nextId++, spec, uid, handler, ctx, this);
+        panes.put(p.id, p);
+        if (!p.create(spec)) {
+            panes.remove(p.id);
+            p.destroy();
+            return PanesContract.ERR_UNAVAILABLE;
+        }
+        live.put(p.id, p);
+        watchMoves();
+        sendSurface(p, p.surface());
+        p.publish();
+        watchSoon();
+        if (!diagnosing) {
+            diagnosing = true;
+            handler.postDelayed(diagnostics, DIAGNOSTICS_MS);
+        }
+        return p.id;
+    }
+
+    @Nullable
+    private Context shell() {
+        Context c = shell;
+        if (c != null) return c;
+        try {
+            Context base = com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            if (base == null) return null;
+            c = com.overdrive.app.launcher.layout.ClusterLayoutSurfaceHost.shellDisplayContext(base);
+            shell = c;
+            return c;
+        } catch (Throwable t) {
+            logger.warn("Panes: no shell context: " + t);
+            return null;
+        }
+    }
+
+    @Nullable
+    private Pane owned(int paneId, int uid) {
+        Pane p = panes.get(paneId);
+        return p != null && p.ownerUid == uid ? p : null;
+    }
+
+    private void remove(Pane p) {
+        panes.remove(p.id);
+        live.remove(p.id);
+        watchMoves();
+    }
+
+    /** panezoom: listens for tasks moving to the head unit while there are panes, and only then. Host thread. */
+    private void watchMoves() {
+        if (panes.size() > 0 && !ended) {
+            if (moves == null) {
+                PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit);
+                if (m.start()) {
+                    moves = m;
+                } else {
+                    logger.info("Panes: no task-move notices on this Android; the watchdog catches apps leaving");
+                }
+            }
+        } else if (moves != null) {
+            moves.stop();
+            moves = null;
+        }
+    }
+
+    private void onTaskOnHeadUnit(int taskId) {
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).taskOnHeadUnit(taskId);
+    }
+
+    /**
+     * Gives input focus back to the head unit after an app started or moved into a pane: Android focuses the display
+     * an activity starts on, and HOME or Back would then go to the pane. The launcher gets it while it is the head
+     * unit's front task; otherwise the head unit's front app keeps it. Never pulls anything in front.
+     */
+    void refocusHeadUnit() {
+        PaneTasks.Root front = PaneTasks.rawFront(PaneTasks.roots(), android.view.Display.DEFAULT_DISPLAY);
+        if (front == null) return;
+        if (front.top != null && LAUNCHER.equals(front.top.getPackageName())) {
+            // The task in front is the launcher's own (the one it last named may be from before a restart).
+            PaneTasks.focusTask(launcherTask > 0 && front.holds(launcherTask) ? launcherTask : front.topTask());
+            return;
+        }
+        if (isPaneDisplay(PaneTasks.focusedDisplay())) PaneTasks.focusTask(front.topTask());
+    }
+
+    /**
+     * panenav: moves root {@code r} off a pane's display to the head unit's background (host thread). Android 10 puts
+     * it behind the head unit's front task; where that call is missing (Android 12+) it goes to the head unit, and the
+     * task that was in front there (the launcher, or an app full screen) comes back on top of it, as a release does.
+     * False when neither move worked.
+     */
+    boolean toBackground(PaneTasks.Root r) {
+        if (PaneTasks.moveRootToBack(r.id)) return true;
+        PaneTasks.Root front = PaneTasks.rawFront(PaneTasks.roots(), android.view.Display.DEFAULT_DISPLAY);
+        if (!PaneTasks.moveRoot(r.id, android.view.Display.DEFAULT_DISPLAY)) return false;
+        if (front != null && front.id != r.id) {
+            boolean launcher = front.top != null && LAUNCHER.equals(front.top.getPackageName());
+            PaneTasks.toFront(launcher && launcherTask > 0 && front.holds(launcherTask) ? launcherTask : front.topTask());
+        }
+        return true;
+    }
+
+    boolean isPaneDisplay(int displayId) {
+        if (displayId <= 0) return false;
+        for (int i = 0; i < panes.size(); i++) if (panes.valueAt(i).displayId == displayId) return true;
+        return false;
+    }
+
+    // ── To the launcher (host thread, one way) ───────────────────────────────────────────────────────────────────
+
+    void sendSurface(Pane p, PaneSurface s) {
+        IPaneCallback cb = callback;
+        if (cb == null) return;
+        try {
+            cb.onSurface(s);
+        } catch (RemoteException | RuntimeException gone) {
+            post(() -> clientDied(cb.asBinder()));
+        }
+    }
+
+    void sendState(Pane p, PaneState s) {
+        IPaneCallback cb = callback;
+        if (cb == null) return;
+        try {
+            cb.onState(s);
+        } catch (RemoteException | RuntimeException gone) {
+            post(() -> clientDied(cb.asBinder()));
+        }
+    }
+
+    void sendFrame(Pane p, int generation) {
+        IPaneCallback cb = callback;
+        if (cb == null || !p.alive()) return;
+        try {
+            cb.onFrame(p.id, generation);
+        } catch (RemoteException | RuntimeException gone) {
+            post(() -> clientDied(cb.asBinder()));
+        }
+    }
+
+    // ── Watchdog, IME, fidelity, parking ─────────────────────────────────────────────────────────────────────────
+
+    /** Looks fast for a while: something was just started, moved or shown. */
+    void watchSoon() {
+        fastUntil = SystemClock.uptimeMillis() + WATCH_FAST_FOR_MS;
+        if (!watching) {
+            watching = true;
+            handler.post(watch);
+        } else {
+            handler.removeCallbacks(watch);
+            handler.postDelayed(watch, 50L);
+        }
+    }
+
+    private final Runnable watch = new Runnable() {
+        @Override
+        public void run() {
+            if (ended || panes.size() == 0) {
+                watching = false;
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            List<PaneTasks.Root> roots = PaneTasks.roots();
+            int focused = PaneTasks.focusedDisplay();
+            boolean paneFocused = isPaneDisplay(focused);
+            int ime = paneFocused ? Math.max(0, PaneTasks.imeHeight()) : 0;
+            for (int i = 0; i < panes.size(); i++) panes.valueAt(i).watch(roots, focused, ime, now);
+            fidelity(now);
+            park(now);
+            // While a pane has the IME (or something just changed), look often.
+            long next = now < fastUntil || ime > 0 || lastIme > 0 ? WATCH_FAST_MS : WATCH_MS;
+            lastIme = ime;
+            handler.postDelayed(this, next);
+        }
+    };
+
+    private void fidelity(long now) {
+        if (now - thermalAt >= THERMAL_MS) {
+            thermalAt = now;
+            try {
+                socTempC = com.overdrive.app.safekeep.util.Thermal.readCelsius();
+            } catch (Throwable unavailable) {
+                socTempC = Float.NaN;
+            }
+        }
+        boolean recording = false;
+        try {
+            com.overdrive.app.surveillance.GpuSurveillancePipeline g =
+                    com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+            recording = g != null && g.isEncoderWriting();
+        } catch (Throwable unavailable) {
+            recording = false;
+        }
+        boolean hot = socTempC >= 80f;
+        boolean warm = socTempC >= 70f;
+        coreFidelity = recording && hot ? PanesContract.FIDELITY_MINIMAL
+                : recording || warm ? PanesContract.FIDELITY_REDUCED : PanesContract.FIDELITY_FULL;
+    }
+
+    /** Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while. */
+    private void park(long now) {
+        int level = Math.max(coreFidelity, launcherFidelity);
+        long after = level == PanesContract.FIDELITY_MINIMAL ? 1_000L
+                : level == PanesContract.FIDELITY_REDUCED ? 5_000L : 120_000L;
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (!p.shown && !p.parked() && now - p.hiddenSince >= after) p.park();
+        }
+    }
+
+    /** lv2-optin: the diagnostics line is scheduled (only while panes exist). Host thread. */
+    private boolean diagnosing;
+
+    private final Runnable diagnostics = new Runnable() {
+        @Override
+        public void run() {
+            if (ended || panes.size() == 0) {
+                diagnosing = false;
+                return;
+            }
+            if (panes.size() > 0) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < panes.size(); i++) {
+                    Pane p = panes.valueAt(i);
+                    long n;
+                    long sum;
+                    long max;
+                    synchronized (p.inputLock) {
+                        n = p.input.events;
+                        sum = p.input.delaySumMs;
+                        max = p.input.delayMaxMs;
+                        p.input.events = 0;
+                        p.input.delaySumMs = 0;
+                        p.input.delayMaxMs = 0;
+                    }
+                    sb.append("\n  ").append(p.describe()).append(String.format(Locale.ROOT,
+                            "; touches %d (send-to-inject avg %.1f ms, max %d ms)", n, n == 0 ? 0.0 : sum / (double) n,
+                            max));
+                }
+                logger.info("Panes: fidelity core " + coreFidelity + " launcher " + launcherFidelity + ", soc "
+                        + socTempC + " C, rejected touches " + touchRejects.getAndSet(0) + sb);
+            }
+            handler.postDelayed(this, DIAGNOSTICS_MS);
+        }
+    };
+
+    private static boolean await(CountDownLatch l, long ms) {
+        try {
+            return l.await(ms, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+}

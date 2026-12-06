@@ -1,8 +1,12 @@
 package com.overdrive.app.trips;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.monitor.BatterySocData;
 import com.overdrive.app.monitor.GearMonitor;
 import com.overdrive.app.monitor.GpsMonitor;
+import com.overdrive.app.monitor.VehicleDataMonitor;
 import com.overdrive.app.storage.StorageManager;
 import com.overdrive.app.telemetry.TelemetryDataCollector;
 import com.overdrive.app.telemetry.TelemetrySnapshot;
@@ -10,7 +14,6 @@ import com.overdrive.app.telemetry.TelemetrySnapshot;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -339,7 +342,7 @@ public class TripTelemetryRecorder {
         double dist = 0;
         for (TelemetrySample s : history) {
             sampleCountTotal++;
-            boolean haveGps = s.lat != 0 || s.lon != 0;
+            boolean haveGps = TelemetrySample.hasGpsFix(s.lat, s.lon);
             if (haveGps) {
                 sampleCountWithGps++;
                 if (havePrev) {
@@ -481,7 +484,7 @@ public class TripTelemetryRecorder {
         }
 
         String path = outputFile != null ? outputFile.getAbsolutePath() : null;
-        long fileBytes = (outputFile != null && outputFile.exists()) ? outputFile.length() : -1;
+        long fileBytes = (outputFile != null && RemovableStorageFs.exists(outputFile)) ? RemovableStorageFs.length(outputFile) : -1;
         long gpsPct = sampleCountTotal == 0
                 ? 0
                 : Math.round(100.0 * sampleCountWithGps / sampleCountTotal);
@@ -509,6 +512,19 @@ public class TripTelemetryRecorder {
     public List<TelemetrySample> getSamplesForScoring() {
         synchronized (allSamplesLock) {
             return new ArrayList<>(allSamples);
+        }
+    }
+
+    /**
+     * Hands the ended trip's 5Hz samples to its scoring and keeps none: they used to stay
+     * referenced until the next trip started, ~18,000 objects per hour of driving held
+     * through the whole parked night. A restart or resumed trip reseeds from its journal.
+     */
+    public List<TelemetrySample> takeSamplesForScoring() {
+        synchronized (allSamplesLock) {
+            ArrayList<TelemetrySample> taken = allSamples;
+            allSamples = new ArrayList<>();
+            return taken;
         }
     }
 
@@ -869,6 +885,33 @@ public class TripTelemetryRecorder {
 
     // ==================== PRIVATE: Sampling ====================
 
+    // Sampler thread only. SoC moves far slower than 5 Hz and the file keeps 1 Hz, so it is read
+    // once a second rather than taking a full vehicle snapshot on every tick.
+    private long lastSocReadAtMs = 0L;
+    private double lastSocPercent = Double.NaN;
+
+    /**
+     * The battery SoC for this tick, from the same reading the trip's start and end SoC use;
+     * NaN when there is none. Recorded per row so the timeline plots what the battery really did
+     * (a PHEV holding charge in HEV mode stays flat) instead of a line from start to end.
+     */
+    private double currentSocPercent(long now) {
+        if (now - lastSocReadAtMs >= 1_000L || now < lastSocReadAtMs) {
+            lastSocPercent = readSocPercent();
+            lastSocReadAtMs = now;
+        }
+        return lastSocPercent;
+    }
+
+    private static double readSocPercent() {
+        try {
+            BatterySocData soc = VehicleDataMonitor.getInstance().getBatterySoc();
+            return soc != null ? soc.socPercent : Double.NaN;
+        } catch (Throwable t) {
+            return Double.NaN;
+        }
+    }
+
     /**
      * Called at 5Hz. Reads from existing singleton monitors and buffers a sample.
      */
@@ -980,7 +1023,7 @@ public class TripTelemetryRecorder {
                     diLink5 && (lat != 0 || lon != 0) && !isLiveFix(fix, now, GPS_ACCURACY_GATE_M),
                     diLink5 && !dynamicsStale && speedKmh == 0, peakSpeedKmh,
                     diLink5 && (lat != 0 || lon != 0) ? wholeMetres(fix.accuracy) : 0f, landedM,
-                    fix.fixTimeUtc);
+                    fix.fixTimeUtc, currentSocPercent(now));
 
             // ── Distance fusion (CAN-speed primary, accuracy-gated GPS fallback) ──
             // dt since the previous sample, clamped so a scheduler stall or a
@@ -1000,7 +1043,7 @@ public class TripTelemetryRecorder {
             if (dtCapped) dtMs = MAX_INTEGRATION_DT_MS;
 
             sampleCountTotal++;
-            boolean haveGps = lat != 0 && lon != 0;
+            boolean haveGps = TelemetrySample.hasGpsFix(lat, lon);
             if (haveGps) sampleCountWithGps++;
 
             // Does the CAN/wheel speed channel look USABLE, not merely fresh?
@@ -1359,7 +1402,7 @@ public class TripTelemetryRecorder {
 
         // Append gzipped bytes to the (possibly relocated) output file.
         try (OutputStream fos = new BufferedOutputStream(
-                new FileOutputStream(target, true))) {
+                RemovableStorageFs.openOutput(target, true))) {
             // Avoid duplicating the compressed chunk in a second byte array.
             baos.writeTo(fos);
         }
@@ -1417,13 +1460,17 @@ public class TripTelemetryRecorder {
 
         File oldPath = outputFile;
         boolean migrated = false;
-        if (oldPath.exists() && oldPath.length() > 0
-                && parent != null && parent.exists()) {
+        if (RemovableStorageFs.exists(oldPath) && RemovableStorageFs.length(oldPath) > 0
+                && parent != null && RemovableStorageFs.exists(parent)) {
             try {
-                java.nio.file.Files.copy(
-                        oldPath.toPath(),
-                        newPath.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                if (RemovableStorageFs.isRouted(oldPath) || RemovableStorageFs.isRouted(newPath)) {
+                    RemovableStorageFs.copy(oldPath, newPath);
+                } else {
+                    java.nio.file.Files.copy(
+                            oldPath.toPath(),
+                            newPath.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
                 migrated = true;
                 logger.info("Trip telemetry migrated: " + oldPath.getAbsolutePath()
                         + " -> " + newPath.getAbsolutePath());
@@ -1436,7 +1483,7 @@ public class TripTelemetryRecorder {
             // Log so operators can correlate "trip ended on a different
             // path than it started" with a known volume event.
             logger.info("Trip telemetry rebinding without copy ("
-                    + (oldPath.exists() ? "empty file" : "old parent gone")
+                    + (RemovableStorageFs.exists(oldPath) ? "empty file" : "old parent gone")
                     + "): " + (parent == null ? "<no parent>" : parent.getAbsolutePath())
                     + " -> " + liveDir.getAbsolutePath());
         }
@@ -1467,8 +1514,8 @@ public class TripTelemetryRecorder {
         //     protected file, so newPath is unprotected. Deleting the source
         //     here would trade one corruption window for another. Leave both
         //     files until the next flush retries the marker update.
-        if (migrated && markerUpdated && oldPath.exists()) {
-            if (!oldPath.delete()) {
+        if (migrated && markerUpdated && RemovableStorageFs.exists(oldPath)) {
+            if (!RemovableStorageFs.delete(oldPath)) {
                 logger.warn("Failed to remove migrated source: " + oldPath.getAbsolutePath());
             }
         }

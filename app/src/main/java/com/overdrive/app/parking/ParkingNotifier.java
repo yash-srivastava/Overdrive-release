@@ -1,5 +1,7 @@
 package com.overdrive.app.parking;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.notifications.NotificationEvent;
 import com.overdrive.app.server.Messages;
 
@@ -53,7 +55,7 @@ public final class ParkingNotifier {
         String body = startedBody(s, levelLabel);
         JSONObject data = baseData(s, "started");
         try {
-            if (composite != null && composite.isFile()) {
+            if (composite != null && RemovableStorageFs.isFile(composite)) {
                 attachImage(data, s, composite);
             }
             JSONArray buttons = new JSONArray();
@@ -67,8 +69,7 @@ public final class ParkingNotifier {
     }
 
     /**
-     * "Back at car", then the duration, the event line, and energy each on
-     * their own line.
+     * "Back at car · away 3 h 07 m · N events · M vehicles came or went".
      * {@code events < 0} = the recordings index was unavailable: the count is
      * omitted rather than reported as zero. A start stamped by an unset clock
      * has no meaningful duration, so "Away …" is dropped too.
@@ -85,25 +86,27 @@ public final class ParkingNotifier {
             // down): "0 events · Nothing critical" would read as "watched and saw
             // nothing". Say what actually happened instead.
             body = s.clockTrusted()
-                    ? msg("parking.notify.ended_body_unwatched", "Away {0}\nSentry not armed ({1})",
+                    ? msg("parking.notify.ended_body_unwatched", "Away {0} · Sentry not armed ({1})",
                             formatDuration(s.durationMs(env.nowMs())), sentryLabel(s.sentryState))
                     : msg("parking.notify.sentry_off", "Sentry not armed ({0})", sentryLabel(s.sentryState));
         } else if (events >= 0 && s.clockTrusted()) {
             String away = formatDuration(s.durationMs(env.nowMs()));
-            body = msg("parking.notify.ended_body",
-                    "Away {0}\n{1} events · {2} vehicles came or went", away, events, neighboursMoved);
+            body = ownKey("parking.notify.ended_body_counts")
+                    ? msg("parking.notify.ended_body_counts", "Away {0} · {1} · {2}",
+                            away, eventsPart(events), vehiclesPart(neighboursMoved))
+                    : msg("parking.notify.ended_body",
+                            "Away {0} · {1} events · {2} vehicles came or went", away, events, neighboursMoved);
         } else {
-            body = msg("parking.notify.ended_body_short",
-                    "{0} vehicles came or went", neighboursMoved);
+            body = vehiclesPart(neighboursMoved);
             if (events >= 0) {
-                body = msg("parking.notify.ended_events", "{0} events", events) + " · " + body;
+                body = eventsPart(events) + " · " + body;
             }
         }
         if (watched && !anyCritical && events >= 0) {
             body = body + " · " + msg("parking.notify.nothing_critical", "Nothing critical");
         }
         String energy = energySegment(s);
-        if (energy != null) body = body + "\n" + energy;
+        if (energy != null) body = body + " · " + energy;
         JSONObject data = baseData(s, "ended");
         try {
             if (events >= 0) data.put("events", events);
@@ -123,6 +126,29 @@ public final class ParkingNotifier {
         publish(CATEGORY_ENDED, title, body, s, data);
     }
 
+    /** "1 event" / "5 events": the singular only for exactly one, as the motion push counts do. */
+    private static String eventsPart(int n) {
+        return n == 1 && ownKey("parking.notify.ended_events_one")
+                ? msg("parking.notify.ended_events_one", "{0} event", n)
+                : msg("parking.notify.ended_events", "{0} events", n);
+    }
+
+    /** "1 vehicle came or went" / "3 vehicles came or went". */
+    private static String vehiclesPart(int n) {
+        return n == 1 && ownKey("parking.notify.ended_body_short_one")
+                ? msg("parking.notify.ended_body_short_one", "{0} vehicle came or went", n)
+                : msg("parking.notify.ended_body_short", "{0} vehicles came or went", n);
+    }
+
+    /** Newer keys only where the locale has them, so older catalogs keep their own wording. */
+    private static boolean ownKey(String key) {
+        try {
+            return Messages.hasOwnTranslation(key);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     /**
      * "1.24 kWh used (−1.5% SoC)" / "+8.60 kWh charged (+10.5% SoC)" — the BMS
      * kWh leads when the pack reports it (trips' direct measurement); a
@@ -132,33 +158,45 @@ public final class ParkingNotifier {
      */
     String energySegment(ParkingSession s) {
         if (s == null || !s.hasEnergyBookends() || !s.hasMeasurableEnergyChange()) return null;
+        Locale loc = energyLocale();
         double kwh = s.energyDeltaKwh();
         double soc = s.socDeltaPercent();
         boolean charged = s.chargedWhileParked;
         // The SoC suffix only when the gauge itself moved: the BMS kWh can show a
         // real draw while the whole-percent SoC sits flat, and "(−0% SoC)" is noise.
         String socPart = Double.isNaN(soc) || Math.abs(soc) < ParkingSession.MIN_SOC_DELTA_PERCENT ? ""
-                : " (" + (soc > 0 ? "+" : "−") + fmtSoc(Math.abs(soc)) + "% SoC)";
+                : " " + msg("parking.notify.energy_soc_delta", "({0}% SoC)",
+                        (soc > 0 ? "+" : "−") + fmtSoc(loc, Math.abs(soc)));
         if (Double.isNaN(kwh)) {
             // SoC moved but no kWh from either channel (pack capacity unknown).
             return charged
-                    ? msg("parking.notify.energy_charged_soc", "+{0}% SoC (charged)", fmtSoc(Math.abs(soc)))
-                    : msg("parking.notify.energy_used_soc", "−{0}% SoC", fmtSoc(Math.abs(soc)));
+                    ? msg("parking.notify.energy_charged_soc", "+{0}% SoC (charged)", fmtSoc(loc, Math.abs(soc)))
+                    : msg("parking.notify.energy_used_soc", "−{0}% SoC", fmtSoc(loc, Math.abs(soc)));
         }
         // "≈" leads for the SoC-derived estimate and the sign follows it:
         // "≈+0.66 kWh charged", "+9.85 kWh charged", "1.24 kWh used".
         String kwhTxt = (ParkingSession.ENERGY_SRC_SOC.equals(s.energySource()) ? "≈" : "")
                 + (charged ? "+" : "")
-                + String.format(Locale.US, "%.2f", Math.abs(kwh));
+                + String.format(loc, "%.2f", Math.abs(kwh));
         return charged
                 ? msg("parking.notify.energy_charged", "{0} kWh charged{1}", kwhTxt, socPart)
                 : msg("parking.notify.energy_used", "{0} kWh used{1}", kwhTxt, socPart);
     }
 
     /** SoC with one decimal, two when the source carries them ("1.5", "0.75"). */
-    private static String fmtSoc(double v) {
-        String two = String.format(Locale.US, "%.2f", v);
+    private static String fmtSoc(Locale loc, double v) {
+        String two = String.format(loc, "%.2f", v);
         return two.endsWith("0") ? two.substring(0, two.length() - 1) : two;
+    }
+
+    /** The app language's decimal mark when its catalog words the energy line; English otherwise. */
+    private static Locale energyLocale() {
+        if (!ownKey("parking.notify.energy_used")) return Locale.US;
+        try {
+            return Locale.forLanguageTag(com.overdrive.app.server.LocaleManager.get());
+        } catch (Throwable t) {
+            return Locale.US;
+        }
     }
 
     // ==================== BUILDING BLOCKS ====================
@@ -179,7 +217,11 @@ public final class ParkingNotifier {
             b.append(msg("parking.notify.no_place", "Location unavailable"));
         }
         if (levelLabel != null && !levelLabel.isEmpty()) {
-            b.append(" · ").append(levelLabel);
+            JSONObject signage = null;
+            try {
+                if (s.signageJson != null) signage = new JSONObject(s.signageJson);
+            } catch (Exception ignored) {}
+            b.append(" · ").append(signageLabel(signage, levelLabel));
         }
         b.append(" · ").append(gpsLabel(s.gpsQuality));
         if (s.hasFix() && s.accuracyM >= COARSE_FIX_M) {
@@ -194,6 +236,42 @@ public final class ParkingNotifier {
                     "Sentry not armed ({0})", sentryLabel(s.sentryState)));
         }
         return b.toString();
+    }
+
+    /**
+     * The signage label in the owner's language ("Level 2 · Zone C · Bay 142"), built from the
+     * read's level / zone / bay. Stored values stay English ("Level 2", "Roof", "B2"); the codes the
+     * grammar makes for ground and basement ("G", "B2") get the catalog words, other level codes show
+     * as read. {@code fallback} when nothing was read.
+     */
+    public static String signageLabel(JSONObject signage, String fallback) {
+        if (signage == null) return fallback;
+        StringBuilder b = new StringBuilder();
+        String level = signage.optString("level", "");
+        if (!level.isEmpty()) {
+            if (level.matches("Level \\d+")) {
+                b.append(msg("parking.notify.signage_level", "Level {0}", level.substring(6)));
+            } else if ("Roof".equals(level)) {
+                b.append(msg("parking.notify.signage_roof", "Roof"));
+            } else if ("G".equals(level)) {
+                b.append(msg("parking.notify.signage_ground", "G"));
+            } else if (level.matches("B\\d+")) {
+                b.append(msg("parking.notify.signage_basement", "B{0}", level.substring(1)));
+            } else {
+                b.append(level);
+            }
+        }
+        String zone = signage.optString("zone", "");
+        if (!zone.isEmpty()) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(msg("parking.notify.signage_zone", "Zone {0}", zone));
+        }
+        String bay = signage.optString("bay", "");
+        if (!bay.isEmpty()) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(msg("parking.notify.signage_bay", "Bay {0}", bay));
+        }
+        return b.length() > 0 ? b.toString() : fallback;
     }
 
     String gpsLabel(String quality) {

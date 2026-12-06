@@ -1,4 +1,6 @@
 package com.overdrive.app.surveillance;
+
+import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.storage.StorageManager;
 import com.overdrive.app.telemetry.TelemetryDataCollector;
@@ -15,7 +17,7 @@ import java.io.File;
  * - GpuMosaicRecorder: GPU composition → Encoder
  * - GpuDownscaler: GPU thumbnail → CPU
  * - SurveillanceEngineGpu: Motion detection & AI
- * - AdaptiveBitrateController: Quality optimization
+ * - AdaptiveBitrateController: Explicit runtime bitrate changes
  * 
  * Achieves <10% CPU usage through GPU zero-copy architecture.
  */
@@ -72,8 +74,7 @@ public class GpuSurveillancePipeline {
     // PanoramicCameraGpu's PASS 1C render-loop fan-out, rendering the libod view
     // 7/8 stitch STRAIGHT onto a daemon-owned SurfaceControl layer on screen.
     // NO encoder, NO WebSocket, NO MediaCodec decoder — GPU → screen, all in the
-    // daemon (UID 2000). Validated on this firmware by BsSurfaceControlSpike
-    // (non-fullscreen + GL-fed + setGeometry-positioned SC layer composites).
+    // daemon (UID 2000).
     // Buffer is BS_WIDTH×BS_HEIGHT; on-screen rect comes from config (setGeometry),
     // since SurfaceControl layers have no InputChannel (not finger-draggable).
     private com.overdrive.app.streaming.GpuStreamScaler bsScaler;
@@ -481,6 +482,21 @@ public class GpuSurveillancePipeline {
         return config;
     }
 
+    /** Width passed to the panoramic recording encoder. */
+    public int getEncoderWidth() {
+        return encoderWidth;
+    }
+
+    /** Current panoramic recording encoder, including the CPU-input recording lane. */
+    public HardwareEventRecorderGpu getRecordingEncoder() {
+        return encoder;
+    }
+
+    /** Height passed to the panoramic recording encoder. */
+    public int getEncoderHeight() {
+        return encoderHeight;
+    }
+
     /**
      * Returns the underlying hardware encoder, or null if the pipeline has
      * not been initialized yet. Used by callers that need the active output
@@ -767,62 +783,30 @@ public class GpuSurveillancePipeline {
     }
 
     /**
-     * Sets the recording mode (Normal/Sentry).
+     * Reasserts the surveillance profile when the running pipeline is reused for sentry mode.
+     *
+     * SENTRY shares the camera and recorder with ACC-ON modes. A reused pipeline may
+     * inherit the reduced camera rate from Proximity Guard, so restore the configured
+     * surveillance profile and recorder lane before arming.
      */
-    public void setRecordingMode(GpuPipelineConfig.RecordingMode mode) {
-        config.setRecordingMode(mode);
-
-        // SENTRY shares the SAME camera + recorder as the ACC-ON modes. When the
-        // pipeline is REUSED across ACC-off (not freshly start()ed — the common
-        // case when Proximity Guard kept it warm), the camera HAL may have been
-        // left at a LOWERED rate by Proximity's monitor profile (~4 fps). A fresh
-        // start() would read the configured fps, but a reuse does not — so sentry
-        // would inherit ~4 fps and record motion/event clips at 4 fps. Re-assert
-        // the configured recording fps + the full recorder lane here so surveillance
-        // always captures at the user's real rate regardless of what the prior
-        // ACC-ON mode left the shared camera at. setCameraTargetFps is the live
-        // runtime knob (no reopen); idempotent if already at this rate. (Recorder
-        // lane is also re-enabled in case a BS-only-warm state had it off — the
-        // same by-construction guarantee startRecording() makes.)
-        if (mode == GpuPipelineConfig.RecordingMode.SENTRY) {
-            // SENTRY shares the SAME camera + recorder as the ACC-ON modes and is
-            // REUSED across ACC-off (not freshly start()ed — the common case when
-            // Proximity Guard kept it warm at ~4 fps). Re-assert the surveillance
-            // fps + bitrate + full recorder lane so sentry always captures at the
-            // user's real surveillance tier regardless of what the prior ACC-ON
-            // mode left the shared camera/encoder at. All live knobs (no reopen /
-            // no reinit); idempotent if already at this rate. Funnel the fps +
-            // bitrate through applySurveillanceProfileLocked so this shares ONE
-            // reconfigLock domain with enableSurveillance()'s arm assert and the
-            // settings-API re-apply — they can never race on the setters.
-            synchronized (reconfigLock) {
-                PanoramicCameraGpu cam = camera;
-                if (cam != null) {
-                    try {
-                        cam.setRecorderLaneEnabled(true);
-                    } catch (Throwable t) {
-                        logger.warn("setRecordingMode(SENTRY): recorder-lane re-enable failed: " + t.getMessage());
-                    }
-                }
-                if (running && !stopping) {
-                    applySurveillanceProfileLocked("SENTRY");
+    public void enableSentryMode() {
+        synchronized (reconfigLock) {
+            PanoramicCameraGpu cam = camera;
+            if (cam != null) {
+                try {
+                    cam.setRecorderLaneEnabled(true);
+                } catch (Throwable t) {
+                    logger.warn("enableSentryMode: recorder-lane re-enable failed: " + t.getMessage());
                 }
             }
-        } else if (encoder != null) {
-            // Non-SENTRY (NORMAL etc.): re-assert the user's ACC-ON recording
-            // bitrate (NOT the RecordingMode enum's legacy per-mode default),
-            // honoring an active customBitrate throttle via getEffectiveBitrate.
-            int userBitrate = getConfiguredRecordingBitrate();
-            if (bitrateController != null) {
-                bitrateController.setImmediateBitrate(userBitrate);
+            if (running && !stopping) {
+                applySurveillanceProfileLocked("SENTRY");
             }
-            logger.info(String.format("Recording mode: %s (using bitrate=%d Mbps, mode default was %d Mbps)",
-                    mode, userBitrate / 1_000_000, mode.bitrate / 1_000_000));
         }
     }
-    
+
     /**
-     * Sets the streaming quality (HQ/LQ).
+     * Sets the streaming quality.
      */
     public void setStreamingQuality(GpuPipelineConfig.StreamingQuality quality) {
         config.setStreamingQuality(quality);
@@ -854,6 +838,71 @@ public class GpuSurveillancePipeline {
     public void applyBitrateChange(int bitrate) {
         synchronized (reconfigLock) {
             applyBitrateChangeLocked(bitrate);
+        }
+    }
+
+    /** Applies the active mode's tier bitrate live; no custom override, so the surveillance tier stays its own. */
+    public void applyTierBitrate() {
+        synchronized (reconfigLock) {
+            applyBitrateChangeLocked(0);
+        }
+    }
+
+    private void stopRecordingForEncoderReinit(boolean wasRecording, String message)
+            throws InterruptedException {
+        if (wasRecording && recorder != null && recorder.isRecording()) {
+            if (message != null) logger.info(message);
+            recorder.stopRecording();
+            Thread.sleep(500); // Wait for the encoder to finish writing.
+        }
+    }
+
+    // A failed reinit may leave the recorder bound to a released encoder.
+    // Stop the pipeline so RMM can rebuild it on the next activation.
+    private void stopAfterEncoderReinitFailure(String operation, String stopFailureMessage) {
+        logger.warn("Forcing pipeline stop after " + operation + " failure — "
+                + "RMM will rebuild on next activation");
+        try {
+            stop();
+        } catch (Throwable t) {
+            logger.warn(stopFailureMessage + t.getMessage());
+        }
+    }
+
+    /**
+     * Resume only a previously active or deferred recording after encoder reinit.
+     * Keep session identity: pending prefix/dir, then active prefix/dir, then the default.
+     * Read the live fields after reinit, as a deferred start may have arrived meanwhile.
+     */
+    private void resumeAfterEncoderReinit(boolean wasRecording, boolean wasSurveillance,
+            boolean wasNormalRecording, String normalLog, String deferredLog, String surveillanceLog) {
+        if (!wasRecording) return;
+        if (wasSurveillance) {
+            if (surveillanceLog != null) logger.info(surveillanceLog);
+            enableSurveillance();
+            return;
+        }
+        if (!wasNormalRecording && !recordingMode && pendingRecordingPrefix == null) return;
+
+        String message = wasNormalRecording ? normalLog : deferredLog;
+        java.io.File restartDir;
+        String restartPrefix;
+        if (pendingRecordingPrefix != null) {
+            restartDir = pendingRecordingDir;
+            restartPrefix = pendingRecordingPrefix;
+        } else if (activeRecordingPrefix != null) {
+            restartDir = activeRecordingDir;
+            restartPrefix = activeRecordingPrefix;
+        } else {
+            restartDir = null;
+            restartPrefix = null;
+        }
+        if (restartPrefix != null) {
+            if (message != null) logger.info(message + " (prefix=" + restartPrefix + ")");
+            startRecording(restartDir, restartPrefix);
+        } else {
+            if (message != null) logger.info(message + " (no captured prefix — default 'cam')");
+            startRecording();
         }
     }
 
@@ -926,11 +975,7 @@ public class GpuSurveillancePipeline {
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
 
         try {
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for bitrate change (fallback)");
-                recorder.stopRecording();
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for bitrate change (fallback)");
 
             reinitializeEncoder();
 
@@ -938,58 +983,10 @@ public class GpuSurveillancePipeline {
                 bitrateController.setImmediateBitrate(applied);
             }
 
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    logger.info("Restarting surveillance mode with new bitrate");
-                    enableSurveillance();
-                } else if (wasNormalRecording) {
-                    // FIX (audit R6): preserve session prefix/dir across the
-                    // bitrate-fallback reinit. Mirror onPostReacquire's pendingPrefix
-                    // -> activePrefix -> "cam" preference so session-identity is
-                    // not silently regressed to default ("cam_*.mp4") on reinit.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Restarting normal recording with new bitrate (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Restarting normal recording with new bitrate (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                } else if (recordingMode || pendingRecordingPrefix != null) {
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Restarting deferred recording with new bitrate (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Restarting deferred recording with new bitrate (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    "Restarting normal recording with new bitrate",
+                    "Restarting deferred recording with new bitrate",
+                    "Restarting surveillance mode with new bitrate");
 
             logger.info("Bitrate change applied via fallback reinit: " + (applied / 1_000_000) + " Mbps");
 
@@ -1002,14 +999,8 @@ public class GpuSurveillancePipeline {
             // available listener on a released encoder that never fires —
             // wedging recording for the rest of the ACC=ON window. Force a
             // full pipeline.stop() so RMM's next tick rebuilds from scratch.
-            logger.warn("Forcing pipeline stop after bitrate-reinit failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after bitrate change error: "
-                    + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("bitrate-reinit",
+                    "Failed to stop pipeline after bitrate change error: ");
         }
     }
 
@@ -1080,79 +1071,22 @@ public class GpuSurveillancePipeline {
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
 
         try {
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for FPS change");
-                recorder.stopRecording();
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for FPS change");
 
             // reinitializeEncoder reads loadTargetFps() internally — picks up our persist.
             reinitializeEncoder();
 
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    enableSurveillance();
-                } else if (wasNormalRecording) {
-                    // FIX (audit R6): preserve session prefix/dir across reinit.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("FPS reinit: resuming normal recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("FPS reinit: resuming normal recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                } else if (recordingMode || pendingRecordingPrefix != null) {
-                    // Deferred-recording window — see applyBitrateChangeLocked
-                    // for the full reasoning.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("FPS reinit: resuming deferred recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("FPS reinit: resuming deferred recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    "FPS reinit: resuming normal recording",
+                    "FPS reinit: resuming deferred recording", null);
             logger.info("FPS change applied successfully: " + clamped + " fps");
         } catch (Exception e) {
             logger.error("Failed to apply FPS change: " + e.getMessage(), e);
             // FIX (audit R4, Findings 1+2): see applyBitrateChangeLocked catch
             // for full reasoning. Force pipeline.stop() instead of calling
             // startRecording() against a stale-encoder recorder.
-            logger.warn("Forcing pipeline stop after FPS-reinit failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after FPS change error: "
-                    + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("FPS-reinit",
+                    "Failed to stop pipeline after FPS change error: ");
         }
     }
 
@@ -1201,68 +1135,15 @@ public class GpuSurveillancePipeline {
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
         
         try {
-            // Stop current recording first if active
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for codec change");
-                recorder.stopRecording();
-                // Wait for encoder to finish writing
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for codec change");
             
             // Reinitialize encoder with new codec
             reinitializeEncoder();
             
-            // Restart recording if it was active
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    logger.info("Restarting surveillance mode with new codec");
-                    enableSurveillance();
-                } else if (wasNormalRecording) {
-                    // FIX (audit R6): preserve session prefix/dir across reinit.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Codec reinit: resuming normal recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Codec reinit: resuming normal recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                } else if (recordingMode || pendingRecordingPrefix != null) {
-                    // Deferred-recording window — see applyBitrateChangeLocked.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Codec reinit: resuming deferred recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Codec reinit: resuming deferred recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    "Codec reinit: resuming normal recording",
+                    "Codec reinit: resuming deferred recording",
+                    "Restarting surveillance mode with new codec");
 
             logger.info("Codec change applied successfully: " + codec.displayName);
 
@@ -1274,14 +1155,8 @@ public class GpuSurveillancePipeline {
             // recovery path registered a format-available listener on the
             // released encoder which never fires, wedging recording for the
             // rest of the ACC=ON window.
-            logger.warn("Forcing pipeline stop after codec-reinit failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after codec change error: "
-                    + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("codec-reinit",
+                    "Failed to stop pipeline after codec change error: ");
         }
     }
 
@@ -1352,7 +1227,7 @@ public class GpuSurveillancePipeline {
                 } catch (Exception e) {
                     logger.warn("Batched apply: failed to persist targetFps: " + e.getMessage());
                 }
-                if (camera != null) camera.setTargetFps(clampedFps);
+                if (camera != null && !isSurveillanceMode()) camera.setTargetFps(clampedFps);
             }
 
             // FIX (audit R7): gate against concurrent stop() teardown. Config
@@ -1368,6 +1243,13 @@ public class GpuSurveillancePipeline {
             if (encoder == null) {
                 logger.info("Batched apply: encoder not yet initialized — settings persisted, will apply on init");
                 return;
+            }
+
+            if (!codecChanged && isSurveillanceMode()) {
+                // Parked: drive settings apply at the next drive; the surveillance profile stays live.
+                applySurveillanceProfileLocked("drive settings saved");
+                newBitrate = -1;
+                clampedFps = -1;
             }
 
             // Inline-update path: bitrate change without codec change. Encoder
@@ -1420,10 +1302,7 @@ public class GpuSurveillancePipeline {
             boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
 
             try {
-                if (wasRecording && recorder != null && recorder.isRecording()) {
-                    recorder.stopRecording();
-                    Thread.sleep(500);
-                }
+                stopRecordingForEncoderReinit(wasRecording, null);
 
                 reinitializeEncoder();
 
@@ -1431,55 +1310,9 @@ public class GpuSurveillancePipeline {
                     bitrateController.setImmediateBitrate(newBitrate);
                 }
 
-                if (wasRecording) {
-                    if (wasSurveillance) {
-                        enableSurveillance();
-                    } else if (wasNormalRecording) {
-                        // FIX (audit R6): preserve session prefix/dir across reinit.
-                        java.io.File restartDir;
-                        String restartPrefix;
-                        if (pendingRecordingPrefix != null) {
-                            restartDir = pendingRecordingDir;
-                            restartPrefix = pendingRecordingPrefix;
-                        } else if (activeRecordingPrefix != null) {
-                            restartDir = activeRecordingDir;
-                            restartPrefix = activeRecordingPrefix;
-                        } else {
-                            restartDir = null;
-                            restartPrefix = null;
-                        }
-                        if (restartPrefix != null) {
-                            logger.info("Batched apply: resuming normal recording (prefix="
-                                + restartPrefix + ")");
-                            startRecording(restartDir, restartPrefix);
-                        } else {
-                            logger.info("Batched apply: resuming normal recording (no captured prefix — default 'cam')");
-                            startRecording();
-                        }
-                    } else if (recordingMode || pendingRecordingPrefix != null) {
-                        // Deferred-recording window — see applyBitrateChangeLocked.
-                        java.io.File restartDir;
-                        String restartPrefix;
-                        if (pendingRecordingPrefix != null) {
-                            restartDir = pendingRecordingDir;
-                            restartPrefix = pendingRecordingPrefix;
-                        } else if (activeRecordingPrefix != null) {
-                            restartDir = activeRecordingDir;
-                            restartPrefix = activeRecordingPrefix;
-                        } else {
-                            restartDir = null;
-                            restartPrefix = null;
-                        }
-                        if (restartPrefix != null) {
-                            logger.info("Batched apply: resuming deferred recording (prefix="
-                                + restartPrefix + ")");
-                            startRecording(restartDir, restartPrefix);
-                        } else {
-                            logger.info("Batched apply: resuming deferred recording (no captured prefix — default 'cam')");
-                            startRecording();
-                        }
-                    }
-                }
+                resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                        "Batched apply: resuming normal recording",
+                        "Batched apply: resuming deferred recording", null);
                 logger.info("Batched apply: codec reinit complete");
             } catch (Exception e) {
                 logger.error("Batched apply failed: " + e.getMessage(), e);
@@ -1487,13 +1320,8 @@ public class GpuSurveillancePipeline {
                 // catch for full reasoning. Force pipeline.stop() so the
                 // recorder isn't left bound to a released encoder with a
                 // dead format-available listener.
-                logger.warn("Forcing pipeline stop after batched-reinit failure — "
-                    + "RMM will rebuild on next activation");
-                try {
-                    stop();
-                } catch (Throwable t) {
-                    logger.warn("Batched apply: stop failed: " + t.getMessage());
-                }
+                stopAfterEncoderReinitFailure("batched-reinit",
+                        "Batched apply: stop failed: ");
             }
         }
     }
@@ -1662,6 +1490,189 @@ public class GpuSurveillancePipeline {
             noFlip, noFlip, noFlip, noFlip);
     }
 
+    // Recording engine in use ("cpu"/"gpu") and why it isn't the CPU (RecordingEngine.WHY_*).
+    private volatile String recordingEngineActive = "";
+    private volatile String recordingEngineWhy;
+    private final java.util.concurrent.atomic.AtomicBoolean recordingEngineSwitchQueued =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    public String getRecordingEngineActive() {
+        return recordingEngineActive;
+    }
+
+    public String getRecordingEngineWhy() {
+        return recordingEngineWhy;
+    }
+
+    /**
+     * Null when the CPU engine can build this pipeline's recording; otherwise
+     * the RecordingEngine.WHY_* reason it stays on the GPU. The CPU engine
+     * renders every legacy layout (grid, dashcam, lens correction, overlay),
+     * so only the camera path, the build or a runtime failure keep the GPU.
+     */
+    private String cpuRecordingBlocker() {
+        String blocker = cpuEngineBlocker();
+        if (blocker != null) return blocker;
+        // CPU only while the car is on; sentry's AI needs the CPU when it is off.
+        return Boolean.TRUE.equals(com.overdrive.app.daemon.CameraDaemon.admittedAccOffHint())
+            ? RecordingEngine.WHY_ACC_OFF : null;
+    }
+
+    /** Same as cpuRecordingBlocker() without the ACC state: can the CPU engine run here at all? */
+    private String cpuEngineBlocker() {
+        if (!RecordingEngine.prefersCpu()) return RecordingEngine.WHY_GPU_SELECTED;
+        String blocked = RecordingEngine.sessionBlock();
+        if (blocked != null) return blocked;
+        String path = PanoramicCameraGpu.cpuRecordingFrameBlocker();
+        if (path != null) return path;
+        if (!CpuMosaicCompositor.isAvailable()) return RecordingEngine.WHY_NATIVE_MISSING;
+        GpuMosaicRecorder rec = recorder;
+        String recorderReason = rec != null ? rec.cpuIncompatibleReason() : null;
+        if (recorderReason != null) return recorderReason;
+        return null;
+    }
+
+    private void noteRecordingEngine(String blocker) {
+        HardwareEventRecorderGpu enc = encoder;
+        boolean cpu = enc != null && enc.isCpuInput();
+        if (blocker == null && !cpu) {
+            blocker = RecordingEngine.WHY_CODEC_REJECTED;
+            RecordingEngine.blockForSession(blocker);
+        }
+        recordingEngineActive = cpu ? RecordingEngine.CPU : RecordingEngine.GPU;
+        recordingEngineWhy = cpu ? null : blocker;
+        logger.info("Recording engine: " + (cpu ? "CPU" : "GPU (" + blocker + ")"));
+    }
+
+    /** GL thread: the CPU engine hit something it can't handle; move to the GPU. */
+    private void onCpuEngineFailure(String why) {
+        RecordingEngine.blockForSession(why);
+        recordingEngineWhy = why;
+        PanoramicCameraGpu cam = camera;
+        final boolean laneLost = cam != null && !cam.isDecoupledEncoderLane()
+            && PanoramicCameraGpu.decoupledLaneConfigured();
+        Thread t = new Thread(() -> {
+            // Remembered for this build so a restart doesn't retry and fail again.
+            try {
+                com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngineBlock(why);
+            } catch (Throwable e) {
+                logger.warn("Could not store the CPU engine failure: " + e.getMessage());
+            }
+            if (laneLost) {
+                // Only a fresh camera brings the decoupled lane back for the GPU engine.
+                com.overdrive.app.daemon.CameraDaemon.requestProcessRestartPreservingTrip(
+                    "CPU recording engine fallback (" + why + ") with the decoupled lane on");
+            } else {
+                requestRecordingEngineCheck("CPU engine " + why);
+            }
+        }, "RecEngineFallback");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean recordingEngineCheckPending =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean accEdgeCheckPending =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * ACC changed: re-pick the engine a few seconds later, once the daemon's own
+     * ACC handling (recording stop/start, camera reopen) has settled. The check
+     * reads the latest ACC state when it runs. Never blocks the caller.
+     */
+    public void onAccEdgeForRecordingEngine() {
+        if (!RecordingEngine.isCpuEngineEnabled()) return;
+        if (!accEdgeCheckPending.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(4_000L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            accEdgeCheckPending.set(false);
+            try {
+                scheduleRecordingEngineCheck("ACC change");
+            } catch (Throwable e) {
+                logger.warn("Recording engine ACC check failed: " + e.getMessage());
+            }
+        }, "RecEngineAcc");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Runs the engine check on a short thread: callers may hold the config lock or be the GL thread. */
+    private void requestRecordingEngineCheck(String trigger) {
+        if (encoder == null || !running) return;
+        if (!recordingEngineCheckPending.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            recordingEngineCheckPending.set(false);
+            try {
+                scheduleRecordingEngineCheck(trigger);
+            } catch (Throwable e) {
+                logger.warn("Recording engine check failed: " + e.getMessage());
+            }
+        }, "RecEngineCheck");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Re-checks the engine after a setting change and switches off-thread when it differs. */
+    private void scheduleRecordingEngineCheck(String trigger) {
+        HardwareEventRecorderGpu enc = encoder;
+        if (enc == null || !running || stopping) return;
+        boolean wantCpu = cpuRecordingBlocker() == null;
+        if (wantCpu == enc.isCpuInput()) return;
+        PanoramicCameraGpu cam = camera;
+        if (wantCpu && (cam == null || !cam.isCpuFrameReader())) {
+            logger.info("Recording engine: CPU applies at the next camera start (" + trigger + ")");
+            return;
+        }
+        if (!recordingEngineSwitchQueued.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            boolean switched = false;
+            try {
+                synchronized (reconfigLock) {
+                    switched = applyRecordingEngineChangeLocked(trigger);
+                }
+            } catch (Throwable e) {
+                logger.warn("Recording engine switch failed: " + e.getMessage());
+            } finally {
+                recordingEngineSwitchQueued.set(false);
+            }
+            // A setting may have flipped again while this switch ran.
+            if (switched) scheduleRecordingEngineCheck(trigger);
+        }, "RecEngineSwitch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Same stop / reinit / resume cycle as a codec change. Caller holds reconfigLock. */
+    private boolean applyRecordingEngineChangeLocked(String trigger) {
+        if (!running || stopping || encoder == null) return false;
+        boolean wantCpu = cpuRecordingBlocker() == null;
+        if (wantCpu == encoder.isCpuInput()) return false;
+        PanoramicCameraGpu cam = camera;
+        if (wantCpu && (cam == null || !cam.isCpuFrameReader())) return false;
+        logger.info("Recording engine switch to " + (wantCpu ? "CPU" : "GPU") + " (" + trigger + ")");
+
+        boolean wasSurveillance = currentMode == Mode.SURVEILLANCE;
+        boolean wasNormalRecording = currentMode == Mode.NORMAL_RECORDING;
+        boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
+        try {
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for recording engine switch");
+            reinitializeEncoder();
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    null, null, null);
+            return true;
+        } catch (Exception e) {
+            logger.error("Recording engine switch failed: " + e.getMessage(), e);
+            // Same recovery as a failed codec reinit: let RMM rebuild the pipeline.
+            stopAfterEncoderReinitFailure("engine-switch",
+                    "Failed to stop pipeline after engine switch error: ");
+            return false;
+        }
+    }
+
     /**
      * Reinitializes the encoder with current config settings.
      * This is a synchronous operation that waits for completion.
@@ -1763,6 +1774,8 @@ public class GpuSurveillancePipeline {
             encoder = new HardwareEventRecorderGpu(encoderWidth, encoderHeight, fps, bitrate, codecMimeType);
             encoder.setManualClipRetentionDuration(
                 com.overdrive.app.recording.ManualClipService.getConfiguredRetentionSeconds());
+            // The parked tier is applied inline later; size the pre-roll arena for it now.
+            encoder.setPreRecordBudgetBitrate(Math.max(bitrate, getEffectiveSurveillanceBitrate()));
         } catch (Throwable t) {
             logger.warn("New encoder allocation failed — clearing recorder's stale "
                 + "encoder ref so caller can stop() cleanly: " + t.getMessage());
@@ -1852,7 +1865,13 @@ public class GpuSurveillancePipeline {
             logger.warn("Failed to wire encoder writing probe: " + e.getMessage());
         }
 
+        String engineBlocker = cpuRecordingBlocker();
+        if (engineBlocker == null && (camera == null || !camera.isCpuFrameReader())) {
+            engineBlocker = RecordingEngine.WHY_RESTART_PENDING;
+        }
+        encoder.setCpuInput(engineBlocker == null);
         encoder.init();
+        noteRecordingEngine(engineBlocker);
 
         // Re-seed the clip segment length after a codec/quality reinit so the
         // fresh encoder keeps the user's chosen rotation interval.
@@ -1886,6 +1905,7 @@ public class GpuSurveillancePipeline {
                         camera.isDecoupledEncoderLane());
                 }
                 recorder.setSegmentRotatedListener(this::noteSegmentRotated);
+                recorder.setCpuEngineFailureListener(this::onCpuEngineFailure);
                 applyRecorderDilink4Layout();
             }
             Exception laneErr = camera.reinitRecorderOnEncoderLane(recorder, encoder, 3000);
@@ -1931,6 +1951,7 @@ public class GpuSurveillancePipeline {
                         // wedge-ticker grace-windowing keeps working post-
                         // encoder-reinit.
                         recorder.setSegmentRotatedListener(this::noteSegmentRotated);
+                        recorder.setCpuEngineFailureListener(this::onCpuEngineFailure);
                         // FIX: a FRESH recorder starts with cameraLayout=0 and
                         // an all-zero producer-corner map, because the DiLink 4
                         // layout push lives only in the init path above. Without
@@ -1970,21 +1991,8 @@ public class GpuSurveillancePipeline {
             }
         }
         
-        // Update bitrate controller. Release the OLD one before replacing it:
-        // AdaptiveBitrateController holds a hard reference to the encoder it was
-        // constructed against, and its ramp animator calls encoder.setBitrate()
-        // from a callback. Dropping the reference without release() leaves a
-        // running animator driving the encoder we just tore down above — a
-        // use-after-release on the stale MediaCodec, not merely a leaked object.
-        // release() only cancels the animator (no encoder interaction), so it is
-        // safe to call unconditionally here. Mirrors the correct teardown at
-        // stop() and the start()-rollback path.
+        // The controller caches bitrate for a particular encoder; discard the old cache.
         if (bitrateController != null) {
-            try {
-                bitrateController.release();
-            } catch (Throwable t) {
-                logger.warn("Stale bitrateController release failed: " + t.getMessage());
-            }
             bitrateController = new AdaptiveBitrateController(encoder, bitrate);
         }
 
@@ -2066,8 +2074,8 @@ public class GpuSurveillancePipeline {
         logger.info("Initializing GPU surveillance pipeline...");
         
         // Ensure output directory exists
-        if (!eventOutputDir.exists()) {
-            eventOutputDir.mkdirs();
+        if (!RemovableStorageFs.exists(eventOutputDir)) {
+            RemovableStorageFs.mkdirs(eventOutputDir);
         }
         
         // SOTA: Release any stuck encoder resources before creating new one
@@ -2109,6 +2117,8 @@ public class GpuSurveillancePipeline {
         encoder = new HardwareEventRecorderGpu(encoderWidth, encoderHeight, fps, bitrate, codecMimeType);
         encoder.setManualClipRetentionDuration(
             com.overdrive.app.recording.ManualClipService.getConfiguredRetentionSeconds());
+        // The parked tier is applied inline later; size the pre-roll arena for it now.
+        encoder.setPreRecordBudgetBitrate(Math.max(bitrate, getEffectiveSurveillanceBitrate()));
 
         // Pre-load saved pre-record duration BEFORE encoder.init() so the
         // byte ring is sized correctly on first allocation. Mode-aware:
@@ -2173,7 +2183,15 @@ public class GpuSurveillancePipeline {
             logger.warn("Failed to wire encoder writing probe: " + e.getMessage());
         }
 
+        // Recording engine: CPU only when the camera path, size and layout allow it.
+        String engineBlocker = cpuRecordingBlocker();
+        encoder.setCpuInput(engineBlocker == null);
+        // Nothing reaches this encoder before start() (the recorder binds it
+        // there), so its drainer waits for start() instead of polling an idle
+        // codec, e.g. after a daemon restart with ACC OFF that resolves to NONE.
+        encoder.setDeferDrainerStart(true);
         encoder.init();
+        noteRecordingEngine(engineBlocker);
 
         // Seed the clip segment length from the shared recording config so the
         // ACC-on dashcam axis rotates at the user's chosen interval (2/5/10
@@ -2201,6 +2219,9 @@ public class GpuSurveillancePipeline {
         // selectors are resolved from platform/config, while EGL/HAL resources
         // are allocated only by start(). Keep this local until every dependent
         // component is ready, then publish it at step 5 below.
+        // Read at camera construction: CPU-readable frames and no decoupled lane
+        // whenever the CPU engine can run (car on), even while sentry uses the GPU.
+        RecordingEngine.setCpuEngineEnabled(cpuEngineBlocker() == null);
         PanoramicCameraGpu nextCamera = new PanoramicCameraGpu(
             cameraWidth, cameraHeight, quadrantStripOffsetX, quadrantCornerOffsetsXY);
         boolean isTexture2D = nextCamera.isTexture2D();
@@ -2208,6 +2229,7 @@ public class GpuSurveillancePipeline {
         logger.info("Resolved camera texture contract before consumer construction: "
             + (isTexture2D ? "GL_TEXTURE_2D" : "EXTERNAL_OES")
             + ", decoupledEncoderLane=" + decoupledEncoderLane);
+        nextCamera.setCpuRecordingFrames(RecordingEngine.isCpuEngineEnabled());
         // FIX (audit R6): cache for reinitializeEncoder()'s recorder=null branch.
         this.lastQuadrantStripOffsetX = quadrantStripOffsetX;
 
@@ -2224,6 +2246,7 @@ public class GpuSurveillancePipeline {
         // segment close so RecordingModeManager's wedge ticker can grace-
         // window the between-segments isRecording()=false flicker.
         recorder.setSegmentRotatedListener(this::noteSegmentRotated);
+        recorder.setCpuEngineFailureListener(this::onCpuEngineFailure);
 
         // Wire up telemetry collector to new recorder if available
         if (telemetryCollector != null) {
@@ -2274,7 +2297,7 @@ public class GpuSurveillancePipeline {
             sentry = null;
         }
         sentry = new SurveillanceEngineGpu();
-        sentry.init(eventOutputDir, downscaler, assetManager, context);  // Pass Context for Java TFLite
+        sentry.init(eventOutputDir, assetManager, context);  // Pass Context for Java TFLite
         sentry.setRecorder(recorder);  // Share recorder with normal recording
         // Drive the (opt-in, default-off) surveillance telemetry overlay for the
         // exact span of each sentry event clip.
@@ -2443,18 +2466,7 @@ public class GpuSurveillancePipeline {
             }
         }
 
-        // 6. Create adaptive bitrate controller. Defensive release of any
-        // pre-existing instance for the same reason as the reinit path above:
-        // a surviving animator would keep driving a prior encoder. Normally
-        // null here (stop() clears it), but a start() that follows a partial
-        // teardown can reach this with a stale controller still set.
-        if (bitrateController != null) {
-            try {
-                bitrateController.release();
-            } catch (Throwable t) {
-                logger.warn("Stale bitrateController release failed (init): " + t.getMessage());
-            }
-        }
+        // 6. Create a fresh bitrate controller for this encoder.
         bitrateController = new AdaptiveBitrateController(encoder, 6_000_000);
 
         // Register a single config-change listener that pushes rectifyStrength
@@ -2705,6 +2717,10 @@ public class GpuSurveillancePipeline {
             if (!initialized) {
                 init();
             }
+            HardwareEventRecorderGpu startEncoder = encoder;
+            if (startEncoder != null) {
+                startEncoder.startDeferredDrainer();
+            }
             requireCurrentCameraStartEpoch(startEpoch, "pipeline initialization");
             
             logger.info( "Starting GPU pipeline (autoRecord=" + autoStartRecording + ")...");
@@ -2830,6 +2846,15 @@ public class GpuSurveillancePipeline {
                                     + "falling back to default (prefix=cam)");
                             }
                             try {
+                                // Legacy reopen: open the clip on new frames, not the pre-record
+                                // ring's last one, and start it as soon as they are encoded.
+                                PanoramicCameraGpu resumedCamera = camera;
+                                HardwareEventRecorderGpu resumedEncoder = encoder;
+                                if (resumedCamera != null && resumedCamera.isLegacyAvmPath()
+                                        && resumedEncoder != null) {
+                                    resumedEncoder.requireFreshFrameForNextStart(2,
+                                        freshFrameKickoff());
+                                }
                                 startRecording(resumeDir, resumePrefix);
                                 logger.info("Post-reacquire: normal recording resumed via pipeline.startRecording");
                             } catch (Throwable t) {
@@ -2857,6 +2882,9 @@ public class GpuSurveillancePipeline {
                                 com.overdrive.app.daemon.CameraDaemon.getRecordingModeManager();
                             if (rmm != null) {
                                 rmm.forceWarmupRestart("hal-zero-frame-escalation");
+                            } else if (cam != null && cam.isLegacyAvmPath()) {
+                                logger.warn("HAL recovery: RecordingModeManager unavailable — "
+                                    + "leaving the stall watchdog to retry");
                             } else {
                                 logger.error("HAL recovery: RecordingModeManager unavailable — "
                                     + "requesting trip-safe daemon rebuild");
@@ -3126,20 +3154,8 @@ public class GpuSurveillancePipeline {
                 recorder = null;
                 encoder = null;
             }
-            // FIX (audit R7): release the AdaptiveBitrateController that init()
-            // allocated at line 1489. Without this, every start()-failure cycle
-            // leaks the prior controller's handler thread, and the next init()
-            // overwrites the field reference. Self-healing today via repeated
-            // start failures, so logged as warn — explicit cleanup is cheap.
-            try {
-                if (bitrateController != null) {
-                    logger.warn("start() rollback: releasing bitrateController");
-                    try { bitrateController.release(); } catch (Throwable t) {
-                        logger.warn("start() rollback: bitrateController.release failed: " + t.getMessage());
-                    }
-                    bitrateController = null;
-                }
-            } catch (Throwable ignored) {}
+            // Drop the cache associated with the released or abandoned encoder.
+            bitrateController = null;
             initialized = false;
             // FIX (audit R4, Finding 4): clear pending/active recording state
             // so an orphan request doesn't survive into the next start() with
@@ -3531,10 +3547,7 @@ public class GpuSurveillancePipeline {
             rectifyConfigListener = null;
         }
 
-        if (bitrateController != null) {
-            bitrateController.release();
-            bitrateController = null;
-        }
+        bitrateController = null;
 
         if (recorder != null) {
             recorder.release();
@@ -3590,6 +3603,7 @@ public class GpuSurveillancePipeline {
      * @param prefix Filename prefix (e.g., "cam", "proximity", "event")
      */
     public void startRecording(java.io.File outputDir, String prefix) {
+        CameraLoadProbe.recordingStarting("recording");
         synchronized (this) {
             if (!running || stopping || confirmedStopInProgress) {
                 logger.warn("startRecording refused — pipeline is not available "
@@ -3769,8 +3783,11 @@ public class GpuSurveillancePipeline {
                     // records nothing because the old code (a) logged a false
                     // "Normal recording started" and (b) never retried.
                     // Defer + retry until storage settles.
-                    logger.warn("Recording did not start — camera warming up or "
-                        + "storage not write-ready; deferring and scheduling retry");
+                    logger.warn(enc.isAwaitingFreshFrame()
+                        ? "Recording did not start — camera reopened, waiting for its "
+                            + "first frame; scheduling retry"
+                        : "Recording did not start — storage not write-ready "
+                            + "(USB still mounting?); deferring and scheduling retry");
                     pendingRecordingDir = outputDir;
                     pendingRecordingPrefix = prefix;
                     recordingMode = true;
@@ -3823,6 +3840,17 @@ public class GpuSurveillancePipeline {
      * Called when the encoder format becomes available (probe complete, first frame encoded).
      * Starts any pending recording that was deferred because the encoder wasn't ready.
      */
+    /** Drainer callback for a legacy reopen: start the pending clip off the drain thread. */
+    private Runnable freshFrameKickoff() {
+        return () -> new Thread(() -> {
+            try {
+                checkPendingRecording();
+            } catch (Exception e) {
+                logger.warn("Fresh-frame recording start failed: " + e.getMessage());
+            }
+        }, "FreshFrameKickoff").start();
+    }
+
     void checkPendingRecording() {
         if (pendingRecordingPrefix == null) return;
         if (recorder == null || recorder.getEncoder() == null) return;
@@ -4349,20 +4377,22 @@ public class GpuSurveillancePipeline {
             // No probe outstanding — this call owns the slot.
             Thread t = new Thread(() -> {
                 try {
-                    if (!target.exists()) {
-                        target.mkdirs();
+                    if (!RemovableStorageFs.exists(target)) {
+                        RemovableStorageFs.mkdirs(target);
                     }
-                    if (!target.isDirectory()) return;
+                    if (!RemovableStorageFs.isDirectory(target)) return;
+                    // MediaStore-routed volumes (DiLink 100) do not allow names starting with a dot.
                     java.io.File probeFile = new java.io.File(target,
-                        ".wrprobe_" + android.os.Process.myPid());
-                    java.io.FileOutputStream fos = new java.io.FileOutputStream(probeFile);
+                        (RemovableStorageFs.isRouted(target) ? "wrprobe_" : ".wrprobe_")
+                            + android.os.Process.myPid());
+                    java.io.FileOutputStream fos = RemovableStorageFs.openOutput(probeFile);
                     try {
                         fos.write(0);
                         fos.flush();
                     } finally {
                         try { fos.close(); } catch (Exception ignored) {}
                     }
-                    probeFile.delete();
+                    RemovableStorageFs.delete(probeFile);
                     ok[0] = true;
                 } catch (Throwable ignored) {
                     // ok stays false — volume not write-ready
@@ -4642,6 +4672,8 @@ public class GpuSurveillancePipeline {
             sentry.enable();
             currentMode = Mode.SURVEILLANCE;
             logger.info("Surveillance mode enabled (sentry.active=" + sentry.isActive() + ")");
+            HardwareEventRecorderGpu fenceEncoder = encoder;
+            if (fenceEncoder != null) fenceEncoder.clearPreRecordFence();
             // Assert the ACC-off surveillance fps/bitrate NOW that the mode is
             // SURVEILLANCE. setRecordingMode(SENTRY) only fires on the direct
             // ACC-off (door-lock) path; the schedule-window-open and
@@ -4730,7 +4762,6 @@ public class GpuSurveillancePipeline {
      */
     public void onAccOn() {
         logger.info("ACC ON detected - stopping surveillance and finalizing recordings");
-        final boolean wasSurveillance = currentMode == Mode.SURVEILLANCE;
 
         try {
             // First, stop any active recording immediately (synchronous)
@@ -4764,6 +4795,13 @@ public class GpuSurveillancePipeline {
                 }
             }
 
+            // The first drive clip starts at power-on, not with parked pre-roll.
+            HardwareEventRecorderGpu fenceEncoder = encoder;
+            if (fenceEncoder != null) {
+                try { fenceEncoder.fencePreRecordAtAccOn(); }
+                catch (Throwable t) { logger.warn("onAccOn: pre-record fence failed: " + t.getMessage()); }
+            }
+
             // Also stop normal recording if active
             if (currentMode == Mode.NORMAL_RECORDING) {
                 stopRecording();
@@ -4788,16 +4826,6 @@ public class GpuSurveillancePipeline {
             try { cancelStorageReadyRetry(); }
             catch (Throwable t) { logger.warn("onAccOn: cancelStorageReadyRetry failed: " + t.getMessage()); }
 
-            // Reset config-side recording mode back to NORMAL so the next
-            // startRecording() doesn't apply SENTRY-tier bitrate left over
-            // from a prior surveillance session. Done before camera reopen
-            // so the transition lands in a fully consistent state.
-            try {
-                config.setRecordingMode(GpuPipelineConfig.RecordingMode.NORMAL);
-            } catch (Throwable t) {
-                logger.warn("onAccOn: config.setRecordingMode(NORMAL) failed: " + t.getMessage());
-            }
-
             // OEM-PARITY: dilink4 never closes the AVMCamera handle merely
             // because ACC turns on. oem's PanoCameraRecord stays alive across
             // this edge; preserving the existing handle avoids needlessly
@@ -4813,15 +4841,22 @@ public class GpuSurveillancePipeline {
                     || com.overdrive.app.camera.dilink5.DiLink5Platform.isEnabled();
             } catch (Throwable ignored) {}
             if (camera != null && running && !persistentCamera) {
-                if (wasSurveillance && camera.hasLiveNativeSharedCamera()) {
-                    // The native BYD app already owns primary and our secondary
-                    // feed is fresh. Reopening would discard a working stream
-                    // and repeat the handoff/warmup unnecessarily.
-                    logger.info("ACC ON: preserving live secondary AVM camera");
-                } else {
-                    camera.reopenCamera();
-                    logger.info("ACC ON transition complete - all recordings finalized, camera reopened");
+                camera.reopenCamera();
+                // The reopened camera stays dark through its warm-up: open the drive clip on
+                // its first frame instead of an empty muxer.
+                HardwareEventRecorderGpu reopenedEncoder = encoder;
+                PanoramicCameraGpu reopenedCamera = camera;
+                if (reopenedEncoder != null) {
+                    try {
+                        if (reopenedCamera != null && reopenedCamera.isLegacyAvmPath()) {
+                            reopenedEncoder.requireFreshFrameForNextStart(2, freshFrameKickoff());
+                        } else {
+                            reopenedEncoder.requireFreshFrameForNextStart();
+                        }
+                    }
+                    catch (Throwable t) { logger.warn("onAccOn: fresh-frame barrier failed: " + t.getMessage()); }
                 }
+                logger.info("ACC ON transition complete - all recordings finalized, camera reopened");
             } else if (persistentCamera) {
                 logger.info("ACC ON transition complete - DiLink camera stays alive (no reopen)");
                 // A parked DI4 HAL may have paused its producer or died. Re-arm
@@ -4832,12 +4867,6 @@ public class GpuSurveillancePipeline {
                 }
             } else {
                 logger.info("ACC ON transition complete - all recordings finalized");
-            }
-
-            if (wasSurveillance && running && encoder != null) {
-                // Arm after the OEM handoff decision. The first cam_* file
-                // must use a newly encoded post-ACC frame, never parked pre-roll.
-                encoder.requireFreshFrameForNextDriveClip();
             }
         } catch (Throwable t) {
             // Any failure mid-transition leaves the pipeline in a half-mutated
@@ -4864,6 +4893,7 @@ public class GpuSurveillancePipeline {
      */
     public void enableStreaming(int streamWidth, int streamHeight, int streamFps,
                                int streamBitrate) throws Exception {
+        CameraLoadProbe.recordingStarting("live_view");
         resumeIdleCameraSource("live view");
         streamLifecycleLock.lock();
         try {
@@ -4994,6 +5024,8 @@ public class GpuSurveillancePipeline {
 
     private void enableStreamingInternal(int streamWidth, int streamHeight, int streamFps,
                                          int streamBitrate) throws Exception {
+        requestedStreamFps = streamFps;
+        requestedStreamBitrate = streamBitrate;
         // R8-A #18: defensively reset externalStreamSourceActive on every
         // enable. The disable path resets it at line ~1999 — but a disable
         // that threw before reaching that line could leave the flag stuck
@@ -5233,6 +5265,7 @@ public class GpuSurveillancePipeline {
         // WebSocket has zero buffering delay vs HTTP Chunked (64KB+ buffer)
         logger.info("Starting WebSocket stream server...");
         wsStreamServer = new com.overdrive.app.streaming.WebSocketStreamServer();
+        wsStreamServer.setKeyframeRequestHook(encoderLocal::requestSyncFrameRateLimited);
 
         // Gate PASS 1B on live client presence: with no viewer on either the
         // port-8887 or the /ws relay path, skip the stream raster + encode
@@ -6224,7 +6257,9 @@ public class GpuSurveillancePipeline {
         // cluster→head-unit camview show would otherwise be suppressed by the
         // stale bsTarget, feeding the overlay a null that clears the fresh edge
         // rect), bsTarget otherwise. Callers need no cluster gate of their own.
-        if (camViewClaim ? isCamViewClusterTarget() : "cluster".equals(bsTarget)) {
+        // Custom Layouts' cluster slot owning the card counts as a cluster target too.
+        if ((camViewClaim ? isCamViewClusterTarget() : "cluster".equals(bsTarget))
+                || (!camViewClaim && clSlotOwnsCard() && !camViewOwnsLane())) {
             return null;
         }
         int[] g = camViewClaim ? camViewGeomRect : bsGeomRect;
@@ -6934,6 +6969,9 @@ public class GpuSurveillancePipeline {
         // Publish to the render loop's PASS 1C (no encoder on the native path —
         // PASS 1C skips drainEncoder when the encoder is null).
         camera.setBsStreamingComponents(bsScaler, null);
+        // Custom Layouts may place this lane's card in its cluster slot; inert until it starts.
+        com.overdrive.app.customlayouts.daemon.bs.CustomLayoutsBlindSpot.attachLane(
+                this, bsLayer, bsScaler, this::requestBlindSpotTick);
         return true;
         } catch (Throwable t) {
             // BS-LIFECYCLE-1: release the partially-built lane in the correct
@@ -7644,7 +7682,14 @@ public class GpuSurveillancePipeline {
     }
 
     /** True when the blind-spot display target is the driver cluster. */
-    private boolean isClusterTarget() { return "cluster".equals(bsTarget); }
+    private boolean isClusterTarget() {
+        return "cluster".equals(bsTarget) && !clSlotOwnsCard();
+    }
+
+    /** Custom Layouts owns the cluster and puts the card in its slot; BS then never opens or closes the projection. */
+    private static boolean clSlotOwnsCard() {
+        return com.overdrive.app.customlayouts.daemon.bs.CustomLayoutsBlindSpot.ownsPlacement();
+    }
 
     /** The panel size of the active target (head-unit vs cluster). The cluster
      *  metrics are only valid while an OEM projection is open; otherwise
@@ -7785,7 +7830,9 @@ public class GpuSurveillancePipeline {
     }
 
     /** Current BS display target string for API/status ("head_unit"|"cluster"). */
-    public String getBsTargetString() { return bsTarget; }
+    public String getBsTargetString() {
+        return (clSlotOwnsCard() && !camViewOwnsLane()) ? "cluster" : bsTarget;
+    }
 
     /** Invoked by ClusterProjectionController when the cluster projection CLOSES
      *  (linger / max-cap / disarm / any forceClose). Hide the BS layer + drop the
@@ -8061,8 +8108,10 @@ public class GpuSurveillancePipeline {
             bsTarget = newTarget;
             com.overdrive.app.surveillance.BsNativeLayer layer = bsLayer;
             if (wasCluster && !isClusterTarget()) {
-                // Leaving the cluster — restore gauges and move the card home.
-                try { com.overdrive.app.surveillance.ClusterProjectionController.getInstance().forceClose("retarget-headunit"); } catch (Throwable ignored) {}
+                // Leaving the cluster — restore gauges and move the card home. Custom Layouts keeps its own projection.
+                if (!com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster()) {
+                    try { com.overdrive.app.surveillance.ClusterProjectionController.getInstance().forceClose("retarget-headunit"); } catch (Throwable ignored) {}
+                }
                 if (layer != null) layer.setLayerStack(0);
             }
             resolveBsGeometry();
@@ -8106,6 +8155,13 @@ public class GpuSurveillancePipeline {
         }
     }
 
+    /** One turn tick now, on the turn thread; Custom Layouts calls it when its activity sees the indicator first. */
+    private void requestBlindSpotTick() {
+        java.util.concurrent.ScheduledExecutorService ex = bsTurnExec;
+        if (ex == null) return;
+        try { ex.execute(this::bsTurnTick); } catch (Throwable ignored) {}
+    }
+
     /** Start the daemon-side turn-trigger loop (idempotent). Reads turn lamps +
      *  debugPreview every BS_TURN_POLL_MS and drives the SurfaceControl layer:
      *  debugPreview → always show (calibration); else left/right indicator →
@@ -8118,11 +8174,7 @@ public class GpuSurveillancePipeline {
         // `true` into the new loop and silently suppress the first turn signal's card.
         // Cheap volatile write; the tick isn't scheduled yet, so nothing can observe a tear.
         bsUserDismissed = false;
-        bsTurnExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "BsTurnTrigger");
-            t.setDaemon(true);
-            return t;
-        });
+        bsTurnExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("BsTurnTrigger", com.overdrive.app.daemon.DaemonThreads.Work.FEED));
         bsTurnExec.scheduleWithFixedDelay(this::bsTurnTick, 0, BS_TURN_POLL_MS,
             java.util.concurrent.TimeUnit.MILLISECONDS);
         logger.info("BS: turn-trigger loop started");
@@ -8348,6 +8400,19 @@ public class GpuSurveillancePipeline {
             if (!blindSpotEnabled) {
                 if (camViewActive) { camViewTick(); }
                 return;
+            }
+            com.overdrive.app.surveillance.BsNativeLayer placedLayer = bsLayer;
+            if (!clSlotOwnsCard() && isBlindSpotCardShowing() && placedLayer != null
+                    && placedLayer.isShown() && placedLayer.isSlotApplied()) {
+                if (isClusterTarget()) {
+                    // Hide the old slot so the normal cluster path resolves the saved panel/stack
+                    // on projThread. The code below re-drives an active turn on this same tick.
+                    setBlindSpotVisible(false);
+                } else {
+                    // Head-unit stack and saved geometry are restored together, including during
+                    // the turn lamp's blink-off phase. Keep the warm camera and visibility gate.
+                    setBlindSpotVisible(true);
+                }
             }
             // Config + turn-signal read hoisted ABOVE the program re-assert below: the
             // camview yield needs both to decide whether blind-spot wants the lane at
@@ -8617,7 +8682,7 @@ public class GpuSurveillancePipeline {
                 // the cluster branch would blank a live safety card for a projThread hop.
                 // Every other PROG_NONE route already clears bsLayerVisible first.
                 if (bsLayerVisible && laneProgram == PROG_CAMVIEW) {
-                    if (!isClusterTarget()) {
+                    if (!isClusterTarget() && !clSlotOwnsCard()) {
                         // Re-asserts layerStack 0 + the restored rect in one transaction.
                         // Idempotent, and the fps-ramp edge is already latched true.
                         setBlindSpotVisible(true);
@@ -8637,7 +8702,7 @@ public class GpuSurveillancePipeline {
             // against the live panel and re-apply. Cheap check (one displaySize).
             // For the cluster target this is skipped (panel is constant), and the
             // cluster metrics aren't valid until the projection is open anyway.
-            if (!cluster) {
+            if (!cluster && !clSlotOwnsCard()) {
                 try {
                     android.content.Context ctx = savedContext;
                     if (ctx == null) ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
@@ -8875,7 +8940,8 @@ public class GpuSurveillancePipeline {
             // SAFETY: if a cluster projection is open AND no other program keeps it,
             // restore the gauges FIRST, before any teardown. Gated on isClusterTarget()
             // so a head-unit-only user never even constructs the controller.
-            if (isClusterTarget() && !camviewKeepsLane) {
+            if (isClusterTarget() && !camviewKeepsLane
+                    && !com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster()) {
                 try { com.overdrive.app.surveillance.ClusterProjectionController.getInstance().forceClose("bs-disabled"); } catch (Throwable ignored) {}
             }
             blindSpotEnabled = false;
@@ -9794,7 +9860,19 @@ public class GpuSurveillancePipeline {
     public HardwareEventRecorderGpu getStreamEncoder() {
         return streamEncoder;
     }
-    
+
+    // Stream profile as requested (before platform clamps), so a quality pick can be compared.
+    private volatile int requestedStreamFps = 0;
+    private volatile int requestedStreamBitrate = 0;
+
+    public int getRequestedStreamFps() {
+        return requestedStreamFps;
+    }
+
+    public int getRequestedStreamBitrate() {
+        return requestedStreamBitrate;
+    }
+
     /**
      * Gets the WebSocket stream server.
      */
@@ -9871,7 +9949,7 @@ public class GpuSurveillancePipeline {
     /**
      * Sets the stream view mode (which camera to show).
      * 
-    * @param mode 0=Mosaic (2x2 grid), 1=Front, 2=Right, 3=Rear, 4=Left
+    * @param mode 0=Mosaic (2x2 grid), 1=Front, 2=Right, 3=Rear, 4=Left, 9=AVM + DVR
      */
     public void setStreamViewMode(int mode) {
         com.overdrive.app.streaming.GpuStreamScaler scaler = streamScaler;
@@ -10338,6 +10416,24 @@ public class GpuSurveillancePipeline {
         return current != null &&
                 current.isDiLink5SourcePausedForSystemAvm();
     }
+
+    /** BYD100F (#1001): a car-view hold (event 1008 / factory camera view) may be keeping our camera off. */
+    public boolean isCarViewHoldActive() {
+        PanoramicCameraGpu current = camera;
+        return current != null && current.isCarViewHoldActive();
+    }
+
+    /** True while the camera is being closed and reopened after an error or frame stall. */
+    public boolean isCameraRestartInProgress() {
+        PanoramicCameraGpu current = camera;
+        return current != null && current.isCameraRestartInProgress();
+    }
+
+    /** The running camera restart's episode number, or 0 when none is in progress. */
+    public long cameraRestartEpisode() {
+        PanoramicCameraGpu current = camera;
+        return current != null ? current.cameraRestartEpisode() : 0L;
+    }
     
     /**
      * Gets the surveillance engine.
@@ -10382,21 +10478,17 @@ public class GpuSurveillancePipeline {
     }
 
     /**
-     * Gets the adaptive bitrate controller.
-     * 
-     * @return AdaptiveBitrateController instance
-     */
-    public AdaptiveBitrateController getBitrateController() {
-        return bitrateController;
-    }
-    
-    /**
      * Checks if surveillance mode is active.
      * 
      * @return true if in surveillance mode
      */
     public boolean isSurveillanceMode() {
         return currentMode == Mode.SURVEILLANCE;
+    }
+
+    /** Composition of the active profile: 1 = dashcam (forward view over the 360 strip), 0 = 360 grid. */
+    public int getActiveRecordingLayout() {
+        return currentMode == Mode.SURVEILLANCE ? surveillanceLayoutConfig : recordingLayoutConfig;
     }
 
     /**
@@ -10654,6 +10746,60 @@ public class GpuSurveillancePipeline {
         }
     }
 
+    /** Bind the running OEM camera as a secondary GPU texture without changing
+     * the WebSocket encoder source. Used by combined AVM + DVR view mode 9. */
+    public boolean bindOemSourceForComposite(
+            com.overdrive.app.camera.OemDashcamPipeline oemPipeline) {
+        streamLifecycleLock.lock();
+        try {
+            // No frame-age gate: the scaler keeps uOemActive=0 (black band) until
+            // this source publishes its first transform.
+            if (!streamingEnabled || streamScaler == null || oemPipeline == null
+                    || !oemPipeline.isRouteReady()) {
+                return false;
+            }
+            int texture = oemPipeline.getCameraTextureId();
+            android.graphics.SurfaceTexture surface = oemPipeline.getCameraSurfaceTexture();
+            if (texture == 0 || surface == null) return false;
+            boolean sourceWasBound = streamScaler.isOemSourceBound();
+            streamScaler.bindOemSource(texture, surface);
+            if (!sourceWasBound) oemSourceFenceGeneration++;
+            oemPipeline.setStreamScalerForOemPublish(streamScaler);
+            // The source's next transform publish makes the sampler active on
+            // the GL thread.
+            return streamScaler.isOemSourceBound();
+        } catch (Throwable t) {
+            logger.warn("bindOemSourceForComposite failed: " + t.getMessage());
+            return false;
+        } finally {
+            streamLifecycleLock.unlock();
+        }
+    }
+
+    /** Rebind and activate the combined view while holding the same lifecycle
+     * lock that protects streamScaler teardown. A reconnect and an HTTP view
+     * selection can overlap, so never promote a stale view-9 request after the
+     * user has moved on to another camera. */
+    public boolean activateCombinedViewIfDesired(
+            com.overdrive.app.camera.OemDashcamPipeline oemPipeline) {
+        streamLifecycleLock.lock();
+        try {
+            if (com.overdrive.app.server.StreamingApiHandler.getLastDesiredViewMode() != 9) {
+                return false;
+            }
+            if (!bindOemSourceForComposite(oemPipeline)) return false;
+            // Binding can race a newer selection, even when the scaler itself
+            // survives. Re-check while the lifecycle lock is still held.
+            if (com.overdrive.app.server.StreamingApiHandler.getLastDesiredViewMode() != 9) {
+                return false;
+            }
+            setStreamViewMode(9);
+            return true;
+        } finally {
+            streamLifecycleLock.unlock();
+        }
+    }
+
     /**
      * Restore the AVM mosaic as the streamScaler's source. Called by the
      * existing /api/stream/view/{0..4} path after the scaler view-mode is
@@ -10676,7 +10822,7 @@ public class GpuSurveillancePipeline {
             // that nulls streamScaler post-capture can't NPE us.
             final com.overdrive.app.streaming.GpuStreamScaler scaler = streamScaler;
             if (!streamingEnabled || scaler == null) return false;
-            if (!externalStreamSourceActive) return false;
+            if (!externalStreamSourceActive && !scaler.isOemSourceBound()) return false;
             externalStreamSourceActive = false;
             try {
                 scaler.unbindOemSource();
@@ -10780,7 +10926,9 @@ public class GpuSurveillancePipeline {
             // GpuMosaicRecorder.setRecordingLayout early-returns when unchanged.
             recorder.setRecordingLayout(layout);
         }
-        applyWindshieldToCamera(useWindshield);
+        // Only the Dashcam layout (1) composes the windshield frame; the 2x2 grid
+        // would open the camera and drop every frame. A layout change re-applies this.
+        applyWindshieldToCamera(useWindshield && layout == 1);
     }
 
     /**

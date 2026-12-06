@@ -118,7 +118,7 @@ public class GenAiAssetContractTest {
         assertTrue(html.contains("margin: 0 !important;"));
         assertTrue(html.contains(
                 "class=\"card ai-insight-card\""));
-        assertTrue(html.contains("core.js?v=24"));
+        assertTrue(html.contains("core.js?v=32"));
         assertTrue(html.contains("placeholder=\"Ask OverDrive…\""));
         assertTrue(html.contains(
                 "min-height: 180px; max-height: 720px"));
@@ -249,6 +249,22 @@ public class GenAiAssetContractTest {
                 "NavigationRailCatalog.customizableOptions.forEach"));
         assertTrue(activity.contains(
                 "RailItem(NavigationRailCatalog.ASSISTANT"));
+    }
+
+    @Test
+    public void historyCardDetailsLinksReachTheirPages() throws Exception {
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+        String server = readProjectFile(
+                "src/main/java/com/overdrive/app/server/HttpServer.java");
+
+        // "Open details" sends ?id=, so these page routes must ignore the query.
+        assertTrue(javascript.contains("url = '/trips?id=' + encodeURIComponent(id);"));
+        assertTrue(javascript.contains("url = '/charging?id=' + encodeURIComponent(id);"));
+        assertTrue(server.contains(
+                "pathOnly.equals(\"/trips.html\") || pathOnly.equals(\"/trips\")"));
+        assertTrue(server.contains(
+                "pathOnly.equals(\"/charging.html\") || pathOnly.equals(\"/charging\")"));
     }
 
     private static String readProjectFile(String relativePath) throws Exception {

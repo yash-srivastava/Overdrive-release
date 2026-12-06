@@ -9,8 +9,8 @@
     <link rel="apple-touch-icon" href="../shared/app-icon-dark.webp">
     <title data-i18n="app.notifications_title">Notifications - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=11"></script>
-    <script src="../shared/app-shell.js?v=19"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       WebView detection MUST run before app-tabs.js builds the tab bar so
       we can filter OT_TABS to the Telegram-only flow on the head unit.
@@ -28,19 +28,18 @@
         })();
     </script>
     <!--
-      Bottom-tab manifest for Notifications. Three task-based tabs:
+      Bottom-tab manifest for Notifications. Task-based tabs:
+        Log      — persisted notification history
         Push     — per-device push permission + per-category toggles
         Telegram — Two-stage Telegram alerts + tier filter (was on Surveillance)
         Devices  — registered push subscriptions
-      Inside the head-unit WebView the Telegram block is the only piece
-      that makes sense — Web Push needs a tunnel origin the head unit
-      doesn't have, and the Devices list manages browsers, not the
-      built-in shell. Filter OT_TABS down to Telegram so the bottom-tab
-      bar collapses to a single chip (or app-tabs.js may hide the bar
-      entirely when only one tab remains).
+        Vehicle  — LHD/RHD layout + tyre pressure limits
+      Inside the head-unit WebView, Push and Devices are hidden (no tunnel
+      / wrong UA). Keep Telegram, Log, and Vehicle in OT_TABS so in-car
+      users can still reach Telegram delivery and vehicle setup.
       The Telegram block reuses the legacy IDs (v2TelegramSendStartPing,
       v2TelegramTierGroup, v2TelegramNotices/Alerts/Critical) so the
-      SurvSettings bindings in shared/surveillance.js?v=survtoggle16 keep firing.
+      SurvSettings bindings in shared/surveillance.js keep firing.
     -->
     <script>
         var __OT_LOG_TAB = { id: 'log', label: 'Log', i18n: 'notif.tab_log', svg: '<line x1="8" y1="7" x2="18" y2="7"/><line x1="8" y1="12" x2="18" y2="12"/><line x1="8" y1="17" x2="14" y2="17"/><circle cx="4.5" cy="7" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17" r="1"/>' };
@@ -48,18 +47,31 @@
             __OT_LOG_TAB,
             { id: 'push',     label: 'Push',     i18n: 'notif.tab_push',     svg: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>' },
             { id: 'telegram', label: 'Telegram', i18n: 'notif.tab_telegram', svg: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>' },
-            { id: 'devices',  label: 'Devices',  i18n: 'notif.tab_devices',  svg: '<rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>', readOnly: true }
+            { id: 'devices',  label: 'Devices',  i18n: 'notif.tab_devices',  svg: '<rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>', readOnly: true },
+            { id: 'vehicle',  label: 'Vehicle setup', i18n: 'notif.tab_vehicle', svg: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>' }
         ];
-        // The Log tab reads persisted history (no tunnel needed) so it is useful
-        // in the head-unit WebView too — keep it alongside Telegram there. Push
-        // and Devices still make no sense in-car and are filtered out.
+        // Log + Vehicle need no tunnel; Telegram is in-car. Push / Devices drop out.
         window.OT_TABS = (typeof window.AndroidBridge !== 'undefined')
-            ? __OT_ALL_TABS.filter(function (t) { return t.id === 'telegram' || t.id === 'log'; })
+            ? __OT_ALL_TABS.filter(function (t) { return t.id === 'telegram' || t.id === 'log' || t.id === 'vehicle'; })
             : __OT_ALL_TABS;
+        // Deep links use section ids (#tyreLimitsSection). Remap to #vehicle before
+        // app-tabs.js reads the hash, but remember the scroll target.
+        (function () {
+            var h = (location.hash || '').replace(/^#/, '');
+            if (h === 'driveSideSection' || h === 'tyreLimitsSection') {
+                window.__OT_NOTIF_SCROLL_TARGET = h;
+                var base = location.pathname + (location.search || '');
+                if (window.history && history.replaceState) {
+                    history.replaceState(null, '', base + '#vehicle');
+                } else {
+                    location.hash = 'vehicle';
+                }
+            }
+        })();
     </script>
-    <script src="../shared/app-tabs.js?v=3"></script>
-    <link rel="stylesheet" href="../shared/styles.css?v=38">
-    <link rel="stylesheet" href="../shared/revamp.css?v=2">
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <link rel="manifest" href="/manifest.json">
     <style>
         /* ============================================================
@@ -414,13 +426,6 @@
         .notif-range-sep { color: var(--on-surface-variant); font-size: var(--fs-label); }
         .notif-num-unit { min-width: 26px; color: var(--on-surface-variant); font-size: var(--fs-caption); text-align: left; }
         [dir="rtl"] .notif-num-unit { text-align: right; }
-        /* Live PSI echo under each axle label, so a user thinking in PSI can
-           sanity-check a kPa entry without leaving the page. */
-        .notif-row-conv {
-            margin-top: 3px;
-            color: var(--on-surface-variant);
-            font-family: var(--family-mono, monospace); font-size: var(--fs-caption);
-        }
         .notif-card-actions {
             display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
             padding: 8px 20px 14px;
@@ -984,7 +989,7 @@
 <body class="r-settings">
     <div class="app-layout">
         <!-- Sidebar -->
-        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=19) -->
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
         <div id="app-shell-mount"></div>
         <!-- Main Content -->
         <main class="main-content">
@@ -1091,6 +1096,12 @@
                                 <div style="font-size:13px;margin-top:6px;" data-i18n="notiflog.empty_hint">Alerts you receive appear here so you can review them any time.</div>
                             </div>
 
+                            <!-- Load failure is distinct from a confirmed empty log. -->
+                            <div class="nl-empty" id="nlLoadError" style="display:none;">
+                                <div role="alert" data-i18n="notiflog.load_failed">Could not load notifications</div>
+                                <button type="button" class="btn btn-primary" style="margin-top:14px;" onclick="NOTIFLOG.load()" data-i18n="common.retry">Retry</button>
+                            </div>
+
                             <!-- Pagination -->
                             <div class="nl-pagination" id="nlPagination">
                                 <button class="pagination-btn prev" id="nlPrevBtn" onclick="NOTIFLOG.prevPage()" disabled>
@@ -1106,15 +1117,11 @@
                         </div>
                     </div>
 
-                    <!-- ===== Vehicle layout (LHD / RHD) =====
-                         Cross-cuts every tab: door notifications fire from the
-                         camera daemon regardless of delivery channel, so the
-                         driver-side picker lives outside the tab grid. Saves
-                         to /api/models/selected (vehicle config section).
-                         The daemon force-reloads its config on every door
-                         edge so a flip here applies to the very next event
-                         without restart. -->
-                    <div class="notif-section" id="driveSideSection">
+                    <!-- ===== Vehicle layout (LHD / RHD) — Vehicle tab =====
+                         Saves to /api/models/selected (vehicle config section).
+                         The daemon force-reloads its config on every door edge so
+                         a flip here applies to the very next event without restart. -->
+                    <div class="notif-section" id="driveSideSection" data-tab="vehicle">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1155,16 +1162,11 @@
                         </div>
                     </div>
 
-                    <!-- ===== Tyre pressure limits =====
-                         Also cross-cuts every tab (same reasoning as the
-                         vehicle-layout picker above): these limits drive BOTH
-                         delivery channels plus the Vehicle Control corner
-                         colouring, so they don't belong to the push or the
-                         Telegram tab. Saves to /api/tyres/limits, which
-                         persists the `tyres` section of the unified config.
-                         Values are kPa — the unit the BYD TPMS reports — so
-                         the comparison path never rounds. -->
-                    <div class="notif-section" id="tyreLimitsSection">
+                    <!-- ===== Tyre pressure limits — Vehicle tab =====
+                         Limits drive push/Telegram alerts and Vehicle Control
+                         corner colours. Saves to /api/tyres/limits (`tyres`
+                         section). Values are kPa — the unit BYD TPMS reports. -->
+                    <div class="notif-section" id="tyreLimitsSection" data-tab="vehicle">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1173,17 +1175,18 @@
                             </div>
                         </div>
                         <div class="notif-card" id="tyreLimitsCard">
-                            <!-- Display-unit picker. Presentation only: the
-                                 limit inputs below stay kPa (the canonical,
-                                 compared unit) — this drives how readings are
-                                 shown in Vehicle Control, the dashboard glance,
-                                 the conversion echoes here, and notification
-                                 text. Saves immediately on tap (no Save press
-                                 needed), same as the min-severity segments. -->
+                            <!-- Display-unit picker. Presentation only: limits
+                                 are stored and compared in kPa (the canonical
+                                 unit), but the inputs below are shown and typed
+                                 in this unit and converted on Save. It also drives
+                                 how readings are shown in Vehicle Control, the
+                                 dashboard glance and notification text. Saves
+                                 immediately on tap (no Save press needed), same
+                                 as the min-severity segments. -->
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="notif.tyre_unit">Display unit</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="notif.tyre_unit_note">How pressure readings are shown across the dashboard and in alerts. Limits below are always set in kPa.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="notif.tyre_unit_limits_note">How pressure readings are shown across the dashboard, in alerts and in the limits below.</div>
                                 </div>
                                 <div class="notif-seg notif-seg-compact" id="tyreUnitSeg" role="radiogroup" aria-label="Pressure display unit" data-i18n-attr="aria-label:notif.tyre_unit_aria">
                                     <button type="button" class="notif-seg-btn" data-unit="kpa" role="radio" aria-checked="false">kPa</button>
@@ -1195,42 +1198,39 @@
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="notif.tyre_front">Front axle</div>
                                     <div class="notif-row-note setting-desc" data-i18n="notif.tyre_axle_note">Normal range — minimum and maximum.</div>
-                                    <div class="notif-row-conv" id="tyreFrontConv">&nbsp;</div>
                                 </div>
                                 <div class="notif-range">
-                                    <input class="notif-num" id="tyreFrontLow" type="number" inputmode="numeric"
-                                           min="80" max="600" step="1" aria-label="Front minimum pressure in kPa" data-i18n-attr="aria-label:notif.tyre_front_low_aria">
+                                    <input class="notif-num" id="tyreFrontLow" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Front minimum pressure" data-i18n-attr="aria-label:notif.tyre_front_low_limit_aria">
                                     <span class="notif-range-sep">–</span>
-                                    <input class="notif-num" id="tyreFrontHigh" type="number" inputmode="numeric"
-                                           min="80" max="600" step="1" aria-label="Front maximum pressure in kPa" data-i18n-attr="aria-label:notif.tyre_front_high_aria">
-                                    <span class="notif-num-unit">kPa</span>
+                                    <input class="notif-num" id="tyreFrontHigh" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Front maximum pressure" data-i18n-attr="aria-label:notif.tyre_front_high_limit_aria">
+                                    <span class="notif-num-unit tyre-limit-unit">kPa</span>
                                 </div>
                             </div>
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="notif.tyre_rear">Rear axle</div>
                                     <div class="notif-row-note setting-desc" data-i18n="notif.tyre_axle_note">Normal range — minimum and maximum.</div>
-                                    <div class="notif-row-conv" id="tyreRearConv">&nbsp;</div>
                                 </div>
                                 <div class="notif-range">
-                                    <input class="notif-num" id="tyreRearLow" type="number" inputmode="numeric"
-                                           min="80" max="600" step="1" aria-label="Rear minimum pressure in kPa" data-i18n-attr="aria-label:notif.tyre_rear_low_aria">
+                                    <input class="notif-num" id="tyreRearLow" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Rear minimum pressure" data-i18n-attr="aria-label:notif.tyre_rear_low_limit_aria">
                                     <span class="notif-range-sep">–</span>
-                                    <input class="notif-num" id="tyreRearHigh" type="number" inputmode="numeric"
-                                           min="80" max="600" step="1" aria-label="Rear maximum pressure in kPa" data-i18n-attr="aria-label:notif.tyre_rear_high_aria">
-                                    <span class="notif-num-unit">kPa</span>
+                                    <input class="notif-num" id="tyreRearHigh" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Rear maximum pressure" data-i18n-attr="aria-label:notif.tyre_rear_high_limit_aria">
+                                    <span class="notif-num-unit tyre-limit-unit">kPa</span>
                                 </div>
                             </div>
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="notif.tyre_critical">Critical (deflated)</div>
                                     <div class="notif-row-note setting-desc" data-i18n="notif.tyre_critical_note">At or below this, the alert is escalated to critical. Applies to all four tyres and cannot exceed either axle minimum.</div>
-                                    <div class="notif-row-conv" id="tyreCriticalConv">&nbsp;</div>
                                 </div>
                                 <div class="notif-range">
-                                    <input class="notif-num" id="tyreCriticalLow" type="number" inputmode="numeric"
-                                           min="80" max="600" step="1" aria-label="Critical low pressure in kPa" data-i18n-attr="aria-label:notif.tyre_critical_low_aria">
-                                    <span class="notif-num-unit">kPa</span>
+                                    <input class="notif-num" id="tyreCriticalLow" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Critical low pressure" data-i18n-attr="aria-label:notif.tyre_critical_low_limit_aria">
+                                    <span class="notif-num-unit tyre-limit-unit">kPa</span>
                                 </div>
                             </div>
                             <div class="notif-card-actions">
@@ -1457,6 +1457,16 @@
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.login_alerts">New sign-ins</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.login_alerts_desc">Send a Telegram message when a browser signs in to the web app. Wrong access codes are still reported under Critical alerts.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefLoginAlerts" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
                             <!-- Parking Intelligence "Parked" / "Back at car"
                                  messages. INFO-tier on purpose (a summary, not
                                  an alert), so they get their own toggle rather
@@ -1542,16 +1552,18 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js"></script>
+    <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=24"></script>
-    <script src="../shared/update-flow.js?v=3"></script>
+    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
     <!-- surveillance.js owns the SurvSettings module that backs the Telegram
          tier toggles. We load it here so the v2TelegramSendStartPing /
          v2TelegramTierGroup controls hooked into surveillance.js wiring
          keep firing without a per-page bridge. -->
-    <script src="../shared/surveillance.js?v=survtoggle16"></script>
-    <script src="../shared/notif-log.js?v=3"></script>
+    <script src="../shared/oem-dashcam-settings.js?v=3"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1"></script>
+    <script src="../shared/range-calendar.js?v=3"></script>
+    <script src="../shared/notif-log.js?v=5"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -1607,7 +1619,7 @@
         }
 
         // ===== Telegram delivery preferences module =====
-        // Lives here (not in shared/surveillance.js?v=survtoggle16) because the four toggles
+        // Lives here (not in shared/surveillance.js) because the four toggles
         // are notification-page-local — they don't bind to surveillance config
         // and don't need the heavier SurvSettings init flow. Load + save go
         // through /api/telegram/preferences (same endpoint telegram.html
@@ -1633,7 +1645,7 @@
             // visual state always matches what we just sent / what we're
             // reverting to.
             function _repaint(state) {
-                var ids = ['tgPrefCriticalAlerts','tgPrefConnectivity','tgPrefMotionText','tgPrefVideoUploads','tgPrefTyreAlerts','tgPrefParkingMessages'];
+                var ids = ['tgPrefCriticalAlerts','tgPrefConnectivity','tgPrefMotionText','tgPrefVideoUploads','tgPrefTyreAlerts','tgPrefLoginAlerts','tgPrefParkingMessages'];
                 ids.forEach(function (id) {
                     if (!(id in state)) return;
                     var el = $(id); if (!el) return;
@@ -1665,6 +1677,7 @@
                             // older daemon that omits the field doesn't paint
                             // the toggle off and imply alerts are disabled.
                             tgPrefTyreAlerts:     s.tyreAlerts !== false,
+                            tgPrefLoginAlerts:    s.loginAlerts !== false,
                             tgPrefParkingMessages: s.parkingMessages !== false
                         });
                     })
@@ -1680,6 +1693,7 @@
                     tgPrefMotionText:     $('tgPrefMotionText')     && $('tgPrefMotionText').checked,
                     tgPrefVideoUploads:   $('tgPrefVideoUploads')   && $('tgPrefVideoUploads').checked,
                     tgPrefTyreAlerts:     $('tgPrefTyreAlerts')     && $('tgPrefTyreAlerts').checked,
+                    tgPrefLoginAlerts:    $('tgPrefLoginAlerts')    && $('tgPrefLoginAlerts').checked,
                     tgPrefParkingMessages: $('tgPrefParkingMessages') && $('tgPrefParkingMessages').checked
                 };
                 var body = {
@@ -1688,6 +1702,7 @@
                     motionText:          pending.tgPrefMotionText,
                     videoUploads:        pending.tgPrefVideoUploads,
                     tyreAlerts:          pending.tgPrefTyreAlerts,
+                    loginAlerts:         pending.tgPrefLoginAlerts,
                     parkingMessages:     pending.tgPrefParkingMessages
                 };
                 fetch('/api/telegram/preferences', {
@@ -1924,8 +1939,10 @@
 
         // ===== Tyre pressure limits =====
         // Five kPa integers (per-axle min/max + a shared critical floor) over
-        // /api/tyres/limits. Explicit Save rather than save-on-change: these
-        // are four interdependent numbers, and persisting a half-typed value
+        // /api/tyres/limits. The inputs are shown and typed in the display unit
+        // and converted to whole kPa on read; kPa stays the only unit on the wire.
+        // Explicit Save rather than save-on-change: these are four
+        // interdependent numbers, and persisting a half-typed value
         // would briefly arm a nonsense threshold on the notification path.
         // The server clamps and enforces the invariants too — this module
         // validates locally only to give immediate feedback.
@@ -1967,39 +1984,55 @@
             var displayUnit = (window.BYD && BYD.units && BYD.units.pressureMode)
                 ? BYD.units.pressureMode : 'psi';
 
-            // Format a kPa value in the conversion-echo unit. The echo's job
-            // is a cross-check against the kPa inputs, so when the display
-            // unit IS kPa it echoes PSI (the historical behaviour) rather
-            // than repeating the same number.
-            function echoUnit() { return displayUnit === 'kpa' ? 'psi' : displayUnit; }
-            function conv(kPa) {
-                if (echoUnit() === 'bar') return (kPa / 100).toFixed(2);
-                return (kPa * 0.1450377).toFixed(1);
+            var KPA_TO_PSI = 0.1450377;
+            function unitLabel(unit) {
+                return unit === 'kpa' ? 'kPa' : (unit === 'bar' ? 'bar' : 'PSI');
             }
-            function convLabel() { return echoUnit() === 'bar' ? 'bar' : 'PSI'; }
+            // kPa -> input text in `unit`. Decimals match BYD.units.pressureVal:
+            // kPa integer, PSI one decimal, bar two. Both round-trip every
+            // whole kPa exactly (0.1 PSI ~ 0.69 kPa, 0.01 bar = 1 kPa), so
+            // switching units or saving untouched fields never moves a limit.
+            function fmt(kPa, unit) {
+                if (unit === 'kpa') return String(Math.round(kPa));
+                if (unit === 'bar') return (kPa / 100).toFixed(2);
+                return (kPa * KPA_TO_PSI).toFixed(1);
+            }
+            // Input text in `unit` -> whole kPa, or null when blank/malformed.
+            // kPa must be an integer, as before; PSI/bar accept a decimal
+            // point or comma.
+            function parseKpa(raw, unit) {
+                raw = (raw || '').trim();
+                if (unit === 'kpa') return /^-?\d+$/.test(raw) ? parseInt(raw, 10) : null;
+                if (!/^-?\d+(?:[.,]\d+)?$/.test(raw)) return null;
+                var n = parseFloat(raw.replace(',', '.'));
+                return Math.round(unit === 'bar' ? n * 100 : n / KPA_TO_PSI);
+            }
+            function inputStep(unit) {
+                return unit === 'kpa' ? '1' : (unit === 'bar' ? '0.01' : '0.1');
+            }
 
+            // Input attributes and unit labels for the current display unit.
+            function paintInputUnit() {
+                var lo = fmt(MIN, displayUnit), hi = fmt(MAX, displayUnit);
+                for (var key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var el = $(FIELDS[key]);
+                    if (!el) continue;
+                    el.setAttribute('step', inputStep(displayUnit));
+                    el.setAttribute('min', lo);
+                    el.setAttribute('max', hi);
+                }
+                var labels = document.querySelectorAll('#tyreLimitsCard .tyre-limit-unit');
+                for (var i = 0; i < labels.length; i++) labels[i].textContent = unitLabel(displayUnit);
+            }
+
+            // vals are kPa; null entries (blank or half-typed) leave the field as it is.
             function paint(vals) {
                 for (var key in FIELDS) {
                     if (!FIELDS.hasOwnProperty(key)) continue;
                     var el = $(FIELDS[key]);
-                    if (el && typeof vals[key] === 'number') el.value = vals[key];
+                    if (el && typeof vals[key] === 'number') el.value = fmt(vals[key], displayUnit);
                 }
-                paintConversions();
-            }
-
-            // Echo the entered kPa in the display unit so a user working
-            // from a PSI/bar placard can verify the numbers without
-            // converting by hand. Reads the live inputs (not the saved
-            // state) so it tracks typing.
-            function paintConversions() {
-                var v = readInputs();
-                var f = $('tyreFrontConv'), r = $('tyreRearConv'), c = $('tyreCriticalConv');
-                if (f) f.textContent = (v.frontLow !== null && v.frontHigh !== null)
-                    ? conv(v.frontLow) + ' – ' + conv(v.frontHigh) + ' ' + convLabel() : ' ';
-                if (r) r.textContent = (v.rearLow !== null && v.rearHigh !== null)
-                    ? conv(v.rearLow) + ' – ' + conv(v.rearHigh) + ' ' + convLabel() : ' ';
-                if (c) c.textContent = (v.criticalLow !== null)
-                    ? conv(v.criticalLow) + ' ' + convLabel() : ' ';
             }
 
             function paintUnitSeg() {
@@ -2014,10 +2047,14 @@
 
             function applyUnit(unit, persist) {
                 var previous = displayUnit;
+                // Read the inputs in the unit they were typed in, then repaint
+                // them in the new one (blank or half-typed fields are kept).
+                var current = readInputs();
                 displayUnit = unit;
                 if (window.BYD && BYD.units) BYD.units.pressureMode = unit;
                 paintUnitSeg();
-                paintConversions();
+                paintInputUnit();
+                paint(current);
                 if (!persist) return;
                 // Revert the optimistic repaint if the POST fails — otherwise
                 // this page renders a unit the server never accepted and the
@@ -2045,16 +2082,14 @@
                 }).catch(revert);
             }
 
-            // null for a blank / non-integer field so validate() can tell
-            // "empty" from a real 0.
+            // Whole kPa per field, converted from the display unit; null for a
+            // blank / malformed field so validate() can tell "empty" from a real 0.
             function readInputs() {
                 var out = {};
                 for (var key in FIELDS) {
                     if (!FIELDS.hasOwnProperty(key)) continue;
                     var el = $(FIELDS[key]);
-                    var raw = el ? el.value.trim() : '';
-                    var n = /^-?\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
-                    out[key] = isNaN(n) ? null : n;
+                    out[key] = parseKpa(el ? el.value : '', displayUnit);
                 }
                 return out;
             }
@@ -2078,9 +2113,10 @@
                         // retuning MIN/MAX can't leave every locale quoting stale
                         // numbers (the server's equivalent message is already
                         // placeholder-driven).
-                        err = tr('notif.tyre_err_range',
-                                 'Enter a whole number between {min} and {max} kPa.',
-                                 { min: MIN, max: MAX });
+                        err = tr('notif.tyre_err_range_unit',
+                                 'Enter a value between {min} and {max} {unit}.',
+                                 { min: fmt(MIN, displayUnit), max: fmt(MAX, displayUnit),
+                                   unit: unitLabel(displayUnit) });
                     }
                 }
                 if (err) return err;
@@ -2229,7 +2265,6 @@
                     if (!FIELDS.hasOwnProperty(key)) continue;
                     var el = $(FIELDS[key]);
                     if (!el) continue;
-                    el.addEventListener('input', paintConversions);
                     el.addEventListener('input', reflectValidity);
                 }
                 // Unit segments: delegated click, tap = apply + persist.
@@ -2244,6 +2279,7 @@
                     });
                 }
                 paintUnitSeg();
+                paintInputUnit();
             });
 
             return { load: load, save: save, reset: reset };
@@ -2423,6 +2459,14 @@
                   defaultEnabled: true, severity: 'auto',
                   defaultClickUrl: '/vehicle-control.html',
                   note: 'Slow or fast leak detected by TPMS sensor' },
+                { id: 'vehicle.security.login.success', label: 'New sign-in', group: 'Security',
+                  defaultEnabled: true, severity: 'warn',
+                  defaultClickUrl: '/sessions.html',
+                  note: 'A browser signed in to the web app with the access code (shows the browser and address)' },
+                { id: 'vehicle.security.login.failed', label: 'Failed sign-in', group: 'Security',
+                  defaultEnabled: true, severity: 'auto',
+                  defaultClickUrl: '/notifications.html',
+                  note: 'Wrong access code or too many attempts. At most one alert a minute; 10 or more attempts send a critical alert' },
                 { id: 'vehicle.security.door.opened', label: 'Door opened', group: 'Security',
                   defaultEnabled: false, severity: 'warn',
                   defaultClickUrl: '/vehicle-control.html',
@@ -2513,6 +2557,8 @@
                 'surveillance.recording.finalized': 'Fires after a recording is written to disk and is ready to view. Off by default.',
                 'vehicle.health.tyre.pressure': 'Fires when the TPMS reports underpressure or overpressure on any wheel.',
                 'vehicle.health.tyre.leak': 'Fires when the TPMS detects a slow or fast leak. Fast leaks are pushed as critical.',
+                'vehicle.security.login.success': 'Fires when a browser signs in to the web app with the access code.',
+                'vehicle.security.login.failed': 'Fires when a sign-in uses the wrong access code or is paused for too many attempts. At most one alert a minute, plus a critical one for 10 or more attempts.',
                 'vehicle.security.door.opened': 'Fires when a door, hood, or trunk is opened while the car is parked (ACC OFF).',
                 'vehicle.security.door.closed': 'Fires when a door, hood, or trunk is closed while the car is parked (ACC OFF).'
             };
@@ -2806,7 +2852,7 @@
                 var row = document.createElement('div');
                 row.className = 'device-row';
                 var lastSeen = s.lastSeenAt
-                    ? new Date(s.lastSeenAt).toLocaleString()
+                    ? new Date(s.lastSeenAt).toLocaleString(BYD.i18n.getLang())
                     : BYD.i18n.t('notif.device_never');
                 var isThis = localId && s.id === localId;
                 // "(this device)" tag is rendered as a small subdued chip so
@@ -2814,15 +2860,17 @@
                 // signal removeDevice() uses to do a FULL local+server
                 // unsubscribe instead of the previous server-only path.
                 var thisDeviceTag = isThis
-                    ? ' <span class="device-row-self" data-i18n="notif.device_this_device">(this device)</span>'
+                    ? ' <span class="device-row-self">' + escapeHtml(BYD.i18n.t('notif.device_this_device')) + '</span>'
                     : '';
+                // pwa-init.js stores 'Browser' for desktop browsers; translate it here so stored rows follow.
+                var label = s.label === 'Browser' ? BYD.i18n.t('notif.device_browser') : s.label;
                 var btnLabel = isThis
                     ? BYD.i18n.t('notif.device_remove_this')
                     : BYD.i18n.t('notif.device_remove');
                 row.innerHTML =
                     '<div class="device-row-top">' +
                         '<div>' +
-                            '<div class="device-row-label">' + escapeHtml(s.label || BYD.i18n.t('notif.unnamed_device')) + thisDeviceTag + '</div>' +
+                            '<div class="device-row-label">' + escapeHtml(label || BYD.i18n.t('notif.unnamed_device')) + thisDeviceTag + '</div>' +
                             '<div class="device-row-meta">' + escapeHtml(BYD.i18n.t('notif.device_last_seen', {time: lastSeen})) + '</div>' +
                         '</div>' +
                         '<button class="notif-btn danger" data-id="' + escapeAttr(s.id) + '"' +
@@ -2903,8 +2951,19 @@
                     // see why and try a different browser. For other reasons
                     // (permission-denied, no-vapid-key, backend-unreachable,
                     // register-failed) the static toast text is enough.
+                    var offline = isNetworkError({ message: result.error || '' });
+                    var reasonKey = {
+                        'permission-denied': 'notif.perm_denied',
+                        'permission-default': 'notif.perm_default',
+                        'no-vapid-key': 'notif.backend_not_ready',
+                        'backend-unreachable': offline ? 'notif.tunnel_unreachable' : 'notif.backend_not_ready',
+                        'register-failed': offline ? 'notif.tunnel_unreachable' : 'notif.register_failed'
+                    }[result.reason];
                     if (result.reason === 'subscribe-failed' && result.error) {
                         showStatus('error', BYD.i18n.t('notif.subscribe_browser_error', {error: result.error}));
+                    } else if (reasonKey) {
+                        showStatus('error', BYD.i18n.t(reasonKey));
+                        if (result.reason.indexOf('permission-') === 0) await refreshPermissionUI();
                     } else {
                         var reasonText = result.error ? (result.reason + ' (' + result.error + ')') : result.reason;
                         showStatus('error', BYD.i18n.t('notif.enable_could_not', {reason: reasonText}));
@@ -2922,6 +2981,11 @@
                 renderMinSeverity();
                 showStatus('ok', BYD.i18n.t('notif.enable_success'));
             } catch (e) {
+                // pwa-init's 30 s watchdog rejects with this code; show the retry hint instead.
+                if (e && e.message === 'subscribe-timeout') {
+                    showStatus('error', BYD.i18n.t('notif.register_failed'));
+                    return;
+                }
                 showStatus('error', BYD.i18n.t('notif.enable_failed', {error: (e && e.message ? e.message : e)}));
             }
         });
@@ -2990,43 +3054,52 @@
         function escapeAttr(s) { return escapeHtml(s); }
 
         // ===== Notification Log tab wiring =====
-        // The Log tab reads persisted history via NOTIFLOG (notif-log.js). Two
-        // hooks: (1) lazy-load the log the first time the tab becomes active so
-        // the page's first paint stays cheap; (2) hide the always-visible
-        // Vehicle-layout picker and Tyre-limits card while the Log tab is
-        // active (both are untagged so app-tabs keeps them on every tab
-        // otherwise). Also refresh the log's relative timestamps whenever the
-        // user returns to it.
+        // Lazy-load NOTIFLOG the first time the Log tab becomes active; refresh
+        // relative timestamps when returning to it.
         function nlSyncChrome(activeId) {
-            var hideOnLog = ['driveSideSection', 'tyreLimitsSection'];
-            for (var i = 0; i < hideOnLog.length; i++) {
-                var el = document.getElementById(hideOnLog[i]);
-                if (el) el.style.display = (activeId === 'log') ? 'none' : '';
-            }
             if (activeId === 'log' && window.NOTIFLOG) {
                 if (!NOTIFLOG.loaded) NOTIFLOG.ensureLoaded();
                 else NOTIFLOG.load();
             }
         }
+        function nlIsVehicleSectionHash(h) {
+            return h === 'driveSideSection' || h === 'tyreLimitsSection';
+        }
+        function nlScrollToNotifSection() {
+            var id = window.__OT_NOTIF_SCROLL_TARGET;
+            if (!id) return;
+            var el = document.getElementById(id);
+            if (el && typeof el.scrollIntoView === 'function') {
+                try { el.scrollIntoView({ block: 'start', behavior: 'auto' }); }
+                catch (e) { el.scrollIntoView(true); }
+            }
+        }
+        function nlActivateVehicleTabAndScroll() {
+            var btn = document.querySelector('.bottom-tab[data-tab-target="vehicle"]');
+            if (btn) btn.click();
+            setTimeout(nlScrollToNotifSection, 0);
+        }
+        window.addEventListener('hashchange', function () {
+            var h = (location.hash || '').replace(/^#/, '');
+            if (!nlIsVehicleSectionHash(h)) return;
+            window.__OT_NOTIF_SCROLL_TARGET = h;
+            nlActivateVehicleTabAndScroll();
+        });
         document.addEventListener('ot-tabs:active-changed', function (ev) {
             var id = (ev && ev.detail) ? ev.detail.id : null;
             if (id) nlSyncChrome(id);
         });
 
-        // Resolve the active tab on load and sync chrome SYNCHRONOUSLY (no
-        // awaits) so the untagged Vehicle-layout picker can never paint on — or
-        // get stuck on — the Log tab if the async bootstrap below stalls or
-        // throws. Mirrors app-tabs' EXACT resolution: #hash wins, then the
-        // saved tab (key "ot-active-tab-<basename>"), then the first manifest
-        // tab. app-tabs fires no event on its initial mount, so we resolve it
-        // ourselves. Runs again on DOMContentLoaded in case the DOM/app-tabs
-        // bar isn't ready yet when this inline script executes.
+        // Resolve the active tab on load and sync Log chrome SYNCHRONOUSLY. Mirrors
+        // app-tabs: #hash (section ids already remapped to #vehicle in <head>),
+        // saved tab, then first manifest tab. app-tabs fires no event on mount.
         function nlResolveInitialTab() {
             try {
                 var tabs = window.OT_TABS || [];
                 function tabExists(id) { for (var i = 0; i < tabs.length; i++) { if (tabs[i].id === id) return true; } return false; }
                 var basename = (location.pathname || '').split('/').pop() || 'index';
                 var hash = (location.hash || '').replace(/^#/, '');
+                if (nlIsVehicleSectionHash(hash)) hash = 'vehicle';
                 var saved = null;
                 try { saved = localStorage.getItem('ot-active-tab-' + basename); } catch (e) {}
                 var activeNow = (hash && tabExists(hash)) ? hash
@@ -3037,7 +3110,12 @@
         }
         nlResolveInitialTab();
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', nlResolveInitialTab);
+            document.addEventListener('DOMContentLoaded', function () {
+                nlResolveInitialTab();
+                if (window.__OT_NOTIF_SCROLL_TARGET) setTimeout(nlScrollToNotifSection, 50);
+            });
+        } else if (window.__OT_NOTIF_SCROLL_TARGET) {
+            setTimeout(nlScrollToNotifSection, 50);
         }
 
         (async function () {

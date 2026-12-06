@@ -9,7 +9,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 
@@ -20,6 +19,8 @@ public final class DiLink5Platform {
     private static final String MODE_DILINK4 = "dilink4";
     // Camera-only mode: every non-camera decision behaves exactly like "default".
     private static final String MODE_CAMERA2 = "camera2";
+    private static final String MODE_SURFACE_TEXTURE =
+            com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE;
     private static final String ACTIVE_MODE_PATH =
             com.overdrive.app.util.ScratchRoot.path("overdrive_active_vehicle_mode");
     private static final String PENDING_MODE_PATH =
@@ -36,6 +37,32 @@ public final class DiLink5Platform {
 
     public static boolean isSelected() {
         return MODE_DILINK5.equals(processMode);
+    }
+
+    /** Durable user selection, independent of whether the camera daemon has committed it yet. */
+    public static boolean isConfiguredDiLink5() {
+        return MODE_DILINK5.equals(readDurableConfiguredMode());
+    }
+
+    /** Initial-enable fallback only when no committed runtime mode exists yet. */
+    public static boolean isConfiguredDiLink5WithoutCommittedMode() {
+        return currentActiveModeSnapshot() == null && isConfiguredDiLink5();
+    }
+
+    /** Explicit staged switch to DiLink 5, before the replacement daemon commits it. */
+    public static boolean isPendingDiLink5Selection() {
+        return isPendingDiLink5Selection(readPendingMode(), readDurableConfiguredMode());
+    }
+
+    static boolean isPendingDiLink5Selection(String pendingMode, String configuredMode) {
+        return MODE_DILINK5.equals(normalizeMode(pendingMode))
+                && MODE_DILINK5.equals(normalizeMode(configuredMode));
+    }
+
+    /** Generation of the exact staged DiLink 5 switch, or null when it is no longer current. */
+    public static String currentPendingDiLink5Generation() {
+        if (!isPendingDiLink5Selection()) return null;
+        return readModeGeneration(PENDING_MODE_PATH);
     }
 
     /** The mode currently fenced into this process. */
@@ -246,7 +273,7 @@ public final class DiLink5Platform {
 
         public boolean supportsLegacyVehicleApi() {
             return MODE_DEFAULT.equals(mode) || MODE_DILINK4.equals(mode)
-                    || MODE_CAMERA2.equals(mode);
+                    || MODE_CAMERA2.equals(mode) || MODE_SURFACE_TEXTURE.equals(mode);
         }
 
         public boolean matches(ActiveModeSnapshot other) {
@@ -265,6 +292,69 @@ public final class DiLink5Platform {
         } catch (Exception unavailable) {
             return null;
         }
+    }
+
+    /** Read-only scope for manual OEM tools; it never selects a vehicle backend. */
+    public static final class ManualAdbModeSnapshot {
+        public final ActiveModeSnapshot active;
+        public final ActiveModeSnapshot pending;
+        public final String configuredMode;
+
+        private ManualAdbModeSnapshot(
+                ActiveModeSnapshot active, ActiveModeSnapshot pending, String configuredMode) {
+            this.active = active;
+            this.pending = pending;
+            this.configuredMode = configuredMode;
+        }
+
+        public boolean matches(ManualAdbModeSnapshot other) {
+            return other != null && configuredMode.equals(other.configuredMode)
+                    && sameMarker(active, other.active) && sameMarker(pending, other.pending);
+        }
+
+        private static boolean sameMarker(ActiveModeSnapshot first, ActiveModeSnapshot second) {
+            return first == null ? second == null : first.matches(second);
+        }
+    }
+
+    /**
+     * Missing markers permit initial manual setup; present but invalid markers do not.
+     * Keep the config-to-platform lock order used by mode staging. Re-read both marker
+     * files to reject a cross-process transition observed while reading configuration.
+     */
+    public static ManualAdbModeSnapshot currentManualAdbModeSnapshot() {
+        try {
+            return UnifiedConfigManager.runUnderConfigLock(() -> {
+                synchronized (DiLink5Platform.class) {
+                    try {
+                        byte[] active = readMarkerBytes(ACTIVE_MODE_PATH);
+                        byte[] pending = readMarkerBytes(PENDING_MODE_PATH);
+                        String configured = readDurableConfiguredMode();
+                        if (!java.util.Arrays.equals(active, readMarkerBytes(ACTIVE_MODE_PATH))
+                                || !java.util.Arrays.equals(
+                                        pending, readMarkerBytes(PENDING_MODE_PATH))) {
+                            return null;
+                        }
+                        return parseManualAdbModeSnapshot(active, pending, configured);
+                    } catch (Exception unavailable) {
+                        return null;
+                    }
+                }
+            });
+        } catch (Throwable unavailable) {
+            return null;
+        }
+    }
+
+    static ManualAdbModeSnapshot parseManualAdbModeSnapshot(
+            byte[] activeBytes, byte[] pendingBytes, String configuredMode) {
+        String configured = normalizeMode(configuredMode);
+        if (configured == null) return null;
+        ActiveModeSnapshot active = parseActiveModeMarker(activeBytes);
+        ActiveModeSnapshot pending = parseActiveModeMarker(pendingBytes);
+        if ((activeBytes != null && active == null)
+                || (pendingBytes != null && pending == null)) return null;
+        return new ManualAdbModeSnapshot(active, pending, configured);
     }
 
     static ActiveModeSnapshot parseActiveModeMarker(byte[] bytes) {
@@ -341,9 +431,9 @@ public final class DiLink5Platform {
                 || file.length() > MODE_MARKER_MAX_BYTES) {
             return null;
         }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new FileInputStream(file), StandardCharsets.UTF_8))) {
-            return normalizeMode(reader.readLine());
+        try {
+            String[] lines = readMarkerLines(file, 1);
+            return normalizeMode(lines[0]);
         } catch (Exception ignored) {
             return null;
         }
@@ -356,10 +446,10 @@ public final class DiLink5Platform {
                 || file.length() > MODE_MARKER_MAX_BYTES) {
             return null;
         }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new FileInputStream(file), StandardCharsets.UTF_8))) {
-            if (normalizeMode(reader.readLine()) == null) return null;
-            String generation = reader.readLine();
+        try {
+            String[] lines = readMarkerLines(file, 2);
+            if (normalizeMode(lines[0]) == null) return null;
+            String generation = lines[1];
             if (generation == null) return null;
             generation = generation.trim();
             if (generation.isEmpty() || generation.length() > 128) return null;
@@ -368,6 +458,37 @@ public final class DiLink5Platform {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    /**
+     * The first [count] lines of a small marker file, split as BufferedReader.readLine splits them
+     * ("\n", "\r" or "\r\n"); a missing line is null. A reader over the file allocated 24 KB of
+     * buffers per call, and the key-fob relay asks for the generation on every request.
+     */
+    static String[] readMarkerLines(File file, int count) throws java.io.IOException {
+        byte[] bytes;
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[(int) MODE_MARKER_MAX_BYTES + 1];
+            int len = 0;
+            int n;
+            while (len < buf.length && (n = in.read(buf, len, buf.length - len)) > 0) len += n;
+            bytes = java.util.Arrays.copyOf(buf, len);
+        }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        String[] lines = new String[count];
+        int pos = 0;
+        int len = text.length();
+        for (int i = 0; i < count && pos < len; i++) {
+            int end = pos;
+            while (end < len && text.charAt(end) != '\n' && text.charAt(end) != '\r') end++;
+            lines[i] = text.substring(pos, end);
+            if (end < len) {
+                char terminator = text.charAt(end++);
+                if (terminator == '\r' && end < len && text.charAt(end) == '\n') end++;
+            }
+            pos = end;
+        }
+        return lines;
     }
 
     public static final class ModeMarkerSnapshot {
@@ -465,7 +586,8 @@ public final class DiLink5Platform {
     private static String normalizeMode(String mode) {
         if (mode == null) return null;
         String normalized = mode.trim().toLowerCase(java.util.Locale.US);
-        if (MODE_CAMERA2.equals(normalized)) return normalized;
+        if (MODE_CAMERA2.equals(normalized)
+                || MODE_SURFACE_TEXTURE.equals(normalized)) return normalized;
         if (MODE_DEFAULT.equals(normalized)
                 || MODE_DILINK4.equals(normalized)
                 || MODE_DILINK5.equals(normalized)) {

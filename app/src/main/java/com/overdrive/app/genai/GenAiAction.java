@@ -150,7 +150,7 @@ public final class GenAiAction {
             throws ValidationException {
         JSONObject wrapper = GenAiAutomation.extractObject(raw);
         if (wrapper == null) {
-            throw new ValidationException(
+            throw new ValidationException("action_invalid_proposal",
                     "The provider did not return a valid action proposal.");
         }
         String reply = clamp(
@@ -160,7 +160,8 @@ public final class GenAiAction {
         if (NONE.equals(type)) {
             return new Proposal(
                     reply.isEmpty()
-                            ? "What detail should I use for that action?"
+                            ? GenAiText.get("genai.action_need_detail",
+                                    "What detail should I use for that action?")
                             : reply,
                     true, null);
         }
@@ -178,7 +179,8 @@ public final class GenAiAction {
     public static JSONObject validateClientAction(JSONObject action)
             throws ValidationException {
         if (action == null) {
-            throw new ValidationException("The proposed action is missing.");
+            throw new ValidationException("action_missing",
+                    "The proposed action is missing.");
         }
         JSONObject fields = new JSONObject();
         try {
@@ -191,7 +193,7 @@ public final class GenAiAction {
             fields.put("automationName",
                     action.optString("automationName", ""));
         } catch (Exception e) {
-            throw new ValidationException(
+            throw new ValidationException("action_unreadable",
                     "The proposed action could not be read.");
         }
         return validateActionFields(fields);
@@ -200,7 +202,7 @@ public final class GenAiAction {
     private static JSONObject validateActionFields(JSONObject fields)
             throws ValidationException {
         if (fields == null) {
-            throw new ValidationException("The action is missing.");
+            throw new ValidationException("action_empty", "The action is missing.");
         }
         String type = fields.optString("actionType", "").trim();
         try {
@@ -213,12 +215,14 @@ public final class GenAiAction {
                         || temperature < BydDataCollector.AC_SETPOINT_MIN_C
                         || temperature > BydDataCollector.AC_SETPOINT_MAX_C
                         || zone < 0 || zone > 2) {
-                    throw new ValidationException(
+                    throw new ValidationException("action_invalid_climate",
                             "Choose a valid climate zone and a temperature from "
                                     + BydDataCollector.AC_SETPOINT_MIN_C
                                     + " to "
                                     + BydDataCollector.AC_SETPOINT_MAX_C
-                                    + " °C.");
+                                    + " °C.",
+                            String.valueOf(BydDataCollector.AC_SETPOINT_MIN_C),
+                            String.valueOf(BydDataCollector.AC_SETPOINT_MAX_C));
                 }
                 return new JSONObject()
                         .put("type", CLIMATE)
@@ -230,7 +234,7 @@ public final class GenAiAction {
                         "operation", "").trim().toLowerCase();
                 if (!"open".equals(operation)
                         && !"close".equals(operation)) {
-                    throw new ValidationException(
+                    throw new ValidationException("action_invalid_sunshade",
                             "Choose whether to open or close the sunshade.");
                 }
                 return new JSONObject()
@@ -245,14 +249,14 @@ public final class GenAiAction {
                             "automationName", ""));
                 }
                 if (id.isEmpty() || !Automations.exists(id)) {
-                    throw new ValidationException(
+                    throw new ValidationException("action_invalid_automation",
                             "Choose one automation that is currently saved.");
                 }
                 JSONObject saved = Automations.toJson()
                         .optJSONObject(id);
                 if (Automation.MODE_DISABLED.equals(
                         automationMode(saved))) {
-                    throw new ValidationException(
+                    throw new ValidationException("action_automation_disabled",
                             "That automation is fully disabled. Enable or switch "
                                     + "it to manual mode before running it.");
                 }
@@ -264,10 +268,10 @@ public final class GenAiAction {
         } catch (ValidationException e) {
             throw e;
         } catch (Exception e) {
-            throw new ValidationException(
+            throw new ValidationException("action_unvalidated",
                     "The proposed action could not be validated.");
         }
-        throw new ValidationException(
+        throw new ValidationException("action_unsupported",
                 "Only climate temperature, sunshade, and saved automation "
                         + "actions are supported.");
     }
@@ -332,16 +336,21 @@ public final class GenAiAction {
             String temperature = value == Math.rint(value)
                     ? String.valueOf((int) value)
                     : String.valueOf(value);
-            return "Ready to set the cabin temperature to "
-                    + temperature + " °C. Confirm below to run it.";
+            return GenAiText.get("genai.action_ready_climate",
+                    "Ready to set the cabin temperature to "
+                            + temperature + " °C. Confirm below to run it.", value);
         }
         if (SUNSHADE.equals(type)) {
-            return "Ready to " + action.optString("operation")
-                    + " the sunshade. Confirm below to run it.";
+            String operation = action.optString("operation");
+            return GenAiText.get("close".equals(operation)
+                            ? "genai.action_ready_sunshade_close"
+                            : "genai.action_ready_sunshade_open",
+                    "Ready to " + operation
+                            + " the sunshade. Confirm below to run it.");
         }
-        return "Ready to run “"
-                + action.optString("automationName", "this automation")
-                + "”. Confirm below to continue.";
+        String name = action.optString("automationName", "this automation");
+        return GenAiText.get("genai.action_ready_automation",
+                "Ready to run “" + name + "”. Confirm below to continue.", name);
     }
 
     private static String automationName(String id) {
@@ -401,8 +410,23 @@ public final class GenAiAction {
     }
 
     public static final class ValidationException extends Exception {
+        private final String key;
+        private final Object[] args;
+
+        /** Kept for callers without a catalog key: userMessage() then shows the message as it is. */
         ValidationException(String message) {
+            this(null, message);
+        }
+
+        ValidationException(String key, String message, Object... args) {
             super(message);
+            this.key = key;
+            this.args = args;
+        }
+
+        /** The message in the app language; getMessage() stays English for logs and the model. */
+        public String userMessage() {
+            return key == null ? getMessage() : GenAiText.get("genai." + key, getMessage(), args);
         }
     }
 }

@@ -1,0 +1,267 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Settings › Appearance › Home launcher (official builds, which carry the OverDrive launcher), right above
+  Repair BYD bar. One card:
+    STATUS  : installed version, the version this app carries, the home screen now, and a note (installing,
+              retrying, refused, newer installed) with an Install/Update now action
+    ON/OFF  : the launcher's switch
+    HOME    : Make default home and Restore BYD home, with the last outcome
+  LauncherSettingsCard fills it from core's bundle extension (BundleClient); hidden while the build carries none.
+-->
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/cardLauncher"
+    style="@style/Widget.Overdrive.Revamp.Card"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="14dp"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:text="@string/settings_launcher_title"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:text="@string/settings_launcher_desc"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+        <!-- Core (the background service) can't be reached: the actions wait for it. -->
+        <TextView
+            android:id="@+id/tvLauncherCore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:text="@string/settings_launcher_core_missing"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta"
+            android:textColor="?attr/colorTertiary"
+            android:visibility="gone" />
+
+        <!-- ── Status ── -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_12"
+            android:baselineAligned="true"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/settings_launcher_installed_label"
+                android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+            <TextView
+                android:id="@+id/tvLauncherInstalled"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/od_space_12"
+                android:text="@string/settings_launcher_unknown"
+                android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:baselineAligned="true"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/settings_launcher_bundled_label"
+                android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+            <TextView
+                android:id="@+id/tvLauncherBundled"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/od_space_12"
+                android:text="@string/settings_launcher_unknown"
+                android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:baselineAligned="true"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/settings_launcher_home_label"
+                android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+            <TextView
+                android:id="@+id/tvLauncherHome"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/od_space_12"
+                android:text="@string/settings_launcher_unknown"
+                android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+        </LinearLayout>
+
+        <!-- Installing, retrying, refused, newer installed. -->
+        <TextView
+            android:id="@+id/tvLauncherNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta"
+            android:textColor="?attr/colorTertiary"
+            android:visibility="gone" />
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/progressLauncher"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:indeterminate="true"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLauncherCheck"
+            style="@style/Widget.Overdrive.M3.Button.Tonal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:text="@string/settings_launcher_install_now"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="@dimen/od_space_12"
+            android:background="?attr/colorOutlineVariant" />
+
+        <!-- ── On / off ── -->
+        <LinearLayout
+            android:id="@+id/rowLauncherEnabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:minHeight="@dimen/set_row_link_min_height"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_launcher_toggle_title"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+
+                <TextView
+                    android:id="@+id/tvLauncherToggleDesc"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="@string/settings_launcher_toggle_desc_off"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+            </LinearLayout>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swLauncherEnabled"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/settings_launcher_toggle_title" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="?attr/colorOutlineVariant" />
+
+        <!-- ── Home screen ── -->
+        <TextView
+            android:id="@+id/tvLauncherHomeDesc"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_12"
+            android:text="@string/settings_launcher_home_desc"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLauncherMakeDefault"
+                style="@style/Widget.Overdrive.M3.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_launcher_make_default" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLauncherRestore"
+                style="@style/Widget.Overdrive.M3.Button.Outlined"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/od_space_12"
+                android:text="@string/settings_launcher_restore" />
+        </LinearLayout>
+
+        <!-- The last action's outcome. -->
+        <TextView
+            android:id="@+id/tvLauncherResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLauncherHomeSettings"
+            style="@style/Widget.Overdrive.M3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_launcher_open_home_settings"
+            android:visibility="gone" />
+
+        <!-- lv2-fixcore: HOME taken by another app, or the launcher keeps stopping. -->
+        <TextView
+            android:id="@+id/tvLauncherHomeAlert"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta"
+            android:textColor="?attr/colorTertiary"
+            android:visibility="gone" />
+
+        <!-- lv2-fixcore: the recovery screen (restart, reset, restore). -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLauncherRecovery"
+            style="@style/Widget.Overdrive.M3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_launcher_recovery"
+            android:visibility="gone" />
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

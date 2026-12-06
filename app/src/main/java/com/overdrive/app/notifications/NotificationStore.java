@@ -39,12 +39,12 @@ public final class NotificationStore {
 
     // Dedicated H2 file — NOT shared with overdrive_soc_h2. DB_CLOSE_ON_EXIT=FALSE:
     // shutdown is driven explicitly from CameraDaemon.shutdown() (mirrors
-    // SocHistoryDatabase). FILE_LOCK=SOCKET is the cross-process safety net.
+    // SocHistoryDatabase). FILE_LOCK=FS is the cross-process safety net.
     private static final String DB_PATH = com.overdrive.app.util.ScratchRoot.path("overdrive_notif_h2");
     // AUTO_COMPACT_FILL_RATE=50: idle-CPU tuning shared by all seven H2 stores
     // (see SocHistoryDatabase.JDBC_URL for the full rationale).
     private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
-            ";FILE_LOCK=SOCKET;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+            ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
             ";AUTO_COMPACT_FILL_RATE=50";
 
     private static final String TABLE = "notifications";
@@ -89,6 +89,12 @@ public final class NotificationStore {
     // across restarts (same defense SocHistoryDatabase documents).
     private volatile boolean isRunning = false;
     private ScheduledExecutorService scheduler;
+    // Dead-store reopen state, guarded by `lock`.
+    private static final long HEAL_COOLDOWN_NANOS = 10_000_000_000L;
+    private boolean healAttempted;
+    private long lastHealAttemptNanos;
+    private boolean inHealRetry;
+    private boolean deadDuringRetry;
 
     private NotificationStore() {
         try {
@@ -123,9 +129,10 @@ public final class NotificationStore {
             int retryDelayMs = 500;
             for (int attempt = 1; attempt <= maxRetries; attempt++) {
                 try {
-                    connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                    connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                            DriverManager.getConnection(JDBC_URL, "sa", ""));
                     try (Statement stmt = connection.createStatement()) {
-                        stmt.execute("SET CACHE_SIZE 4096");
+                        stmt.execute("SET CACHE_SIZE 2048");
                     }
                     createTable();
                     isInitialized = true;
@@ -167,11 +174,7 @@ public final class NotificationStore {
         ScheduledExecutorService sched;
         synchronized (lock) {
             if (scheduler != null || !isRunning) return;
-            sched = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "NotifStorePrune");
-                t.setDaemon(true);
-                return t;
-            });
+            sched = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("NotifStorePrune", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
             scheduler = sched;
         }
         try {
@@ -236,15 +239,75 @@ public final class NotificationStore {
      */
     private void reconnect() {
         if (!isRunning) return;
+        // After a heal attempt the heal owns reopening; this path has no throttle of its own,
+        // and an interrupted thread's open would kill the store it opens.
+        if (inHealCooldown() || Thread.currentThread().isInterrupted()) return;
         try {
             if (connection == null || connection.isClosed()) {
-                connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                        DriverManager.getConnection(JDBC_URL, "sa", ""));
                 isInitialized = true;
                 logger.debug("NotificationStore connection re-established");
             }
         } catch (Exception e) {
             logger.error("NotificationStore reconnect failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Reopen a store H2 killed under a still-open connection (isClosed() stays false, so
+     * reconnect() can't see it). Caller holds {@link #lock} and runs its one retry through
+     * retryAfterHeal().
+     */
+    private boolean healDeadStore(Exception failure) {
+        if (inHealRetry) {
+            // The retry failed too: keep the cooldown, never heal recursively.
+            if (com.overdrive.app.storage.H2StoreFaults.isStoreDead(failure)) deadDuringRetry = true;
+            return false;
+        }
+        if (!isRunning || !com.overdrive.app.storage.H2StoreFaults.isStoreDead(failure)) return false;
+        // An interrupted thread would kill the reopened store on its next file read; a later
+        // caller heals instead, and this thread keeps its interrupt.
+        if (Thread.currentThread().isInterrupted()) return false;
+        if (inHealCooldown()) return false;
+        logger.warn("NotificationStore died under a live connection, reopening: "
+                + com.overdrive.app.storage.H2StoreFaults.describe(failure));
+        if (connection != null) {
+            try { connection.close(); } catch (Exception ignored) { /* a dead store throws here */ }
+        }
+        try {
+            connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                    DriverManager.getConnection(JDBC_URL, "sa", ""));
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("SET CACHE_SIZE 2048");
+            }
+            createTable();
+            isInitialized = true;
+            return true;
+        } catch (Exception e) {
+            logger.error("NotificationStore reopen failed: " + e.getMessage(), e);
+            return false;
+        } finally {
+            // Stamped after the attempt; retryAfterHeal clears it again if the retry finds the store healthy.
+            healAttempted = true;
+            lastHealAttemptNanos = System.nanoTime();
+        }
+    }
+
+    /** Runs the caller's single retry; a retry that never meets a dead store lifts the cooldown. */
+    private <T> T retryAfterHeal(java.util.function.Supplier<T> retry) {
+        inHealRetry = true;
+        deadDuringRetry = false;
+        try {
+            return retry.get();
+        } finally {
+            inHealRetry = false;
+            if (!deadDuringRetry) healAttempted = false;
+        }
+    }
+
+    private boolean inHealCooldown() {
+        return healAttempted && System.nanoTime() - lastHealAttemptNanos < HEAL_COOLDOWN_NANOS;
     }
 
     public void stop() {
@@ -310,6 +373,7 @@ public final class NotificationStore {
                 ps.setString(8, event.data != null ? event.data.toString() : null);
                 ps.executeUpdate();
             } catch (Exception e) {
+                if (healDeadStore(e)) { retryAfterHeal(() -> { insert(event, resolvedUrl); return null; }); return; }
                 logger.error("NotificationStore.insert failed: " + e.getMessage(), e);
                 reconnect();   // self-heal a stale connection for the next write
             }
@@ -358,11 +422,7 @@ public final class NotificationStore {
                 // they observe the same table snapshot.
                 try (PreparedStatement ps = connection.prepareStatement(
                         "SELECT COUNT(*) FROM " + TABLE + where)) {
-                    int i = 1;
-                    ps.setLong(i++, fromMs);
-                    ps.setLong(i++, toMs);
-                    if (hasPrefix) ps.setString(i++, likeArg);
-                    if (hasSev) ps.setString(i++, sevArg);
+                    bindLogFilters(ps, fromMs, toMs, likeArg, sevArg);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) total = rs.getLong(1);
                     }
@@ -370,11 +430,7 @@ public final class NotificationStore {
                 try (PreparedStatement ps = connection.prepareStatement(
                         "SELECT " + COLS + " FROM " + TABLE + where
                                 + " ORDER BY ts DESC LIMIT ? OFFSET ?;")) {
-                    int i = 1;
-                    ps.setLong(i++, fromMs);
-                    ps.setLong(i++, toMs);
-                    if (hasPrefix) ps.setString(i++, likeArg);
-                    if (hasSev) ps.setString(i++, sevArg);
+                    int i = bindLogFilters(ps, fromMs, toMs, likeArg, sevArg);
                     ps.setInt(i++, limit);
                     ps.setInt(i++, offset);
                     try (ResultSet rs = ps.executeQuery()) {
@@ -382,12 +438,27 @@ public final class NotificationStore {
                     }
                 }
             } catch (Exception e) {
+                if (healDeadStore(e)) {
+                    final int pageLimit = limit, pageOffset = offset;
+                    return retryAfterHeal(() -> listWithCount(fromMs, toMs, categoryPrefix, severity, pageLimit, pageOffset));
+                }
                 logger.error("NotificationStore.listWithCount failed: " + e.getMessage(), e);
                 reconnect();
                 return new Page(new JSONArray(), 0);
             }
         }
         return new Page(out, total);
+    }
+
+    /** Bind the shared WHERE parameters and return the first unused parameter index. */
+    private static int bindLogFilters(PreparedStatement ps, long fromMs, long toMs,
+                                      String likeArg, String sevArg) throws java.sql.SQLException {
+        ps.setLong(1, fromMs);
+        ps.setLong(2, toMs);
+        int i = 3;
+        if (likeArg != null) ps.setString(i++, likeArg);
+        if (sevArg != null) ps.setString(i++, sevArg);
+        return i;
     }
 
     private JSONObject rowToJson(ResultSet rs) throws Exception {
@@ -425,6 +496,7 @@ public final class NotificationStore {
                 ps.executeUpdate();
                 return true;
             } catch (Exception e) {
+                if (healDeadStore(e)) return retryAfterHeal(() -> deleteById(id));
                 logger.error("NotificationStore.deleteById failed: " + e.getMessage(), e);
                 reconnect();
                 return false;
@@ -455,6 +527,11 @@ public final class NotificationStore {
                     }
                 }
             } catch (Exception e) {
+                // Chunks committed before the failure stay counted; the retry removes the rest.
+                if (healDeadStore(e)) {
+                    final int done = removed;
+                    return retryAfterHeal(() -> done + deleteBulk(ids));
+                }
                 logger.error("NotificationStore.deleteBulk failed: " + e.getMessage(), e);
                 reconnect();
             }
@@ -474,6 +551,7 @@ public final class NotificationStore {
                 logger.info("NotificationStore.clear removed " + n + " rows");
                 return n;
             } catch (Exception e) {
+                if (healDeadStore(e)) return retryAfterHeal(() -> clear(fromMs, toMs));
                 logger.error("NotificationStore.clear failed: " + e.getMessage(), e);
                 reconnect();
                 return 0;
@@ -532,6 +610,7 @@ public final class NotificationStore {
                     }
                 }
             } catch (Exception e) {
+                if (healDeadStore(e)) { retryAfterHeal(() -> { cleanupOldData(); return null; }); return; }
                 logger.error("NotificationStore.cleanupOldData failed: " + e.getMessage(), e);
                 reconnect();
             }

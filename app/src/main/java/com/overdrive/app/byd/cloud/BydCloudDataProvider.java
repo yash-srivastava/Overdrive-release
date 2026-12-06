@@ -1023,11 +1023,7 @@ public final class BydCloudDataProvider {
         if (vin == null || vin.isEmpty()) return;
 
         logger.info("Starting REST realtime poller (every 5 min)");
-        realtimePoller = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "CloudRealtimePoll");
-            t.setDaemon(true);
-            return t;
-        });
+        realtimePoller = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("CloudRealtimePoll", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
         // Initial fetch immediately, then every 5 minutes
         final String pollVin = vin;
@@ -1198,18 +1194,6 @@ public final class BydCloudDataProvider {
 
     public void setMqttConnected(boolean connected) {
         this.mqttConnected = connected;
-    }
-
-    public boolean isMqttConnected() {
-        return mqttConnected;
-    }
-
-    public long getTotalMessagesReceived() {
-        return totalMessagesReceived;
-    }
-
-    public long getLastMessageReceivedAt() {
-        return lastMessageReceivedAt;
     }
 
     /**

@@ -9,6 +9,8 @@ import android.media.MediaFormat;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.util.Log;
 
 import java.io.DataOutputStream;
@@ -17,6 +19,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -37,14 +41,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <h3>Pipeline</h3>
  * <pre>
- *   AudioRecord (48kHz, or Di+ compatible 8kHz while listening)
+ *   AudioRecord (48kHz, or navigation-routing compatible 8kHz while listening)
  *      ├→ MediaCodec AAC-LC encoder (recording demand only)
  *      └→ PCM listener frames (listener demand only)
  *      → DataOutputStream length-prefixed frames to AacIngestServer
  * </pre>
  * Recording mode uses two threads:
  *   - capture thread: reads PCM, queues to encoder input
- *   - drain thread: pulls AAC frames, ships over TCP
+ *   - drain thread ("AudioDrain"): the async encoder's callback thread; ships
+ *     each AAC frame over TCP
  * Listener-only mode uses just the capture thread and does not create an AAC
  * encoder.
  *
@@ -73,7 +78,7 @@ public class AppAudioCaptureController {
     private static AppAudioCaptureController owner;
     private static boolean recordingDemand;
     private static boolean listenerDemand;
-    private static boolean listenerDiPlusCompatibility;
+    private static boolean listenerNavRoutingCompatibility;
     private static com.overdrive.app.voice.audio.PcmSink wakeSink;
     // Microphone input wanted for the shared AudioRecord (voice assistant setting, experimental).
     // Changing it restarts a wake-only capture at once; while recording or the remote listener
@@ -125,11 +130,17 @@ public class AppAudioCaptureController {
     private static final int MSG_PCM = 3;
     private static final int MSG_LISTENER_ONLY = 4;
 
-    // Drain-loop bail-out: after running=false, allow this many
-    // consecutive INFO_TRY_AGAIN_LATER timeouts before exiting so we
-    // don't hang forever waiting for an EOS that the encoder may
-    // never emit (e.g. it's already in error state).
-    private static final int MAX_POST_STOP_TIMEOUTS = 5;
+    // After stop(), cleanup waits for the encoder to hand back the EOS marker,
+    // like the old drain loop: give up after EOS_IDLE_MS without a new frame
+    // (it may never emit one, e.g. in an error state), EOS_MAX_MS at most.
+    private static final long EOS_IDLE_MS = 100L;
+    private static final long EOS_MAX_MS = 300L;
+    // Codec stop/release is posted to the callback thread; past this, cleanup
+    // does it itself (that thread is stuck, e.g. in a blocked socket write).
+    private static final long CODEC_TEARDOWN_WAIT_MS = 300L;
+    // Free encoder input indices, handed over by onInputBufferAvailable; the
+    // capture thread waits up to this long for one, then drops the chunk.
+    private static final long INPUT_WAIT_MS = 20L;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean started = new AtomicBoolean(false);
@@ -156,6 +167,21 @@ public class AppAudioCaptureController {
     private AcousticEchoCanceler echoCanceler;
     private NoiseSuppressor noiseSuppressor;
     private MediaCodec aacEncoder;
+    // Async encoder: its callbacks run on this thread ("AudioDrain"), so the
+    // drain no longer polls dequeueOutputBuffer and the capture thread no
+    // longer polls dequeueInputBuffer. Measured on DiLink 3 (OMX.google.aac
+    // encoder, 48 kHz mono, 40 ms chunks): about a fifth less CPU for the
+    // app-side chain than the polling loops.
+    private HandlerThread encoderThread;
+    private final ArrayBlockingQueue<Integer> freeInputs = new ArrayBlockingQueue<>(64);
+    private volatile CountDownLatch eosSeen;
+    // Set when sending a frame failed: like the old drain loop's break, later
+    // frames are only handed back to the encoder until cleanup() tears it down.
+    private volatile boolean drainFailed;
+    // Callback thread: when the last encoded frame was handled (stop-time progress).
+    private volatile long lastFrameNanos;
+    // Set once aacEncoder.start() returned: before that there is nothing to drain.
+    private volatile boolean encoderStarted;
     private Socket socket;
     private DataOutputStream out;
     private byte[] normalizedPcmBuffer;
@@ -163,8 +189,14 @@ public class AppAudioCaptureController {
     // typically <1500 bytes (4-8 ms × 64 kbps mono ≈ 32-64 bytes for data,
     // plus ADTS header). Allocating a fresh byte[info.size] per packet at
     // ~50 Hz (20 ms AAC frames) churned ~3 KB/s through GC. Grows on the
-    // rare oversized frame, never shrinks.
+    // rare oversized frame, never shrinks. Holds the whole wire frame (header +
+    // AAC) so onEncodedFrame sends it in one write.
     private byte[] drainScratch;
+    // Same for listener PCM frames (capture thread, under the same monitor).
+    private byte[] listenerScratch;
+    // Wire header sizes: [4 totalLength][4 msgType] then [8 ptsUs] for AAC data.
+    private static final int DATA_HEADER_BYTES = 16;
+    private static final int PCM_HEADER_BYTES = 8;
 
     // ---- Sample-accurate audio PTS (drain thread only) ----------------------
     // AAC-LC emits a FIXED 1024 samples per frame; at SAMPLE_RATE that is a
@@ -310,6 +342,11 @@ public class AppAudioCaptureController {
         return failed != -1 && failed == requestedAudioSource;
     }
 
+    /** The calling thread onto the fastest CPU cluster or back (the front-end library); the mask or -1. */
+    public static int pinCallingThreadToFastCores(boolean on) {
+        return VoiceFrontend.pinCallingThreadToFastCores(on);
+    }
+
     /** Echo-canceller probe of the newest capture: null until a VOICE_COMMUNICATION capture asked. */
     public static Boolean echoCancelerAvailable() {
         return aecAvailable;
@@ -340,7 +377,7 @@ public class AppAudioCaptureController {
             boolean wanted, boolean diPlusCompatibility) {
         synchronized (OWNER_LOCK) {
             listenerDemand = wanted;
-            listenerDiPlusCompatibility =
+            listenerNavRoutingCompatibility =
                     wanted && diPlusCompatibility;
             return reconcileOwnerLocked();
         }
@@ -384,6 +421,36 @@ public class AppAudioCaptureController {
     public static int[] carArrayChannelsDb() {
         CarArrayCapture array = arrayCapture;
         return array == null ? null : array.channelsDb();
+    }
+
+    /** Echo canceller health of the car's input; null unless the active source is the running car array. Lock-free. */
+    public static EchoHealth echoHealth() {
+        CarArrayCapture array = arrayCapture;
+        return array == null || !array.isRunning() ? null : CarArrayCapture.echoHealth();
+    }
+
+    /**
+     * Samples delivered to the wake sink by the car array since it started: the clock of
+     * {@link CarArrayCapture#echoLikeness}. -1 unless the active source is the running car array.
+     */
+    public static long sampleClock() {
+        CarArrayCapture array = arrayCapture;
+        return array == null || !array.isRunning() ? -1 : array.sampleClock();
+    }
+
+    /**
+     * {@link CarArrayCapture#echoLikeness} over wake-sink samples [startSample, endSample) of the
+     * {@link #sampleClock} clock; NaN unless the active source is the running car array.
+     */
+    public static float echoLikeness(long startSample, long endSample) {
+        CarArrayCapture array = arrayCapture;
+        return array == null || !array.isRunning() ? Float.NaN : CarArrayCapture.echoLikeness(startSample, endSample);
+    }
+
+    /** Overruns plus short reads of the car's input since it started, or -1 when it isn't running. */
+    public static int carArrayOverruns() {
+        CarArrayCapture array = arrayCapture;
+        return array == null || !array.isRunning() ? -1 : array.overruns();
     }
 
     /**
@@ -431,8 +498,9 @@ public class AppAudioCaptureController {
 
         AppAudioCaptureController current = owner;
         boolean needsIngest = recordingDemand || listenerDemand;
+        // A recording keeps its 48 kHz capture; the compatibility listener rate applies only without one.
         int desiredCaptureRate =
-                listenerDemand && listenerDiPlusCompatibility
+                listenerDemand && listenerNavRoutingCompatibility && !recordingDemand
                         ? LISTENER_CAPTURE_RATE
                         : (needsIngest ? SAMPLE_RATE : WAKE_CAPTURE_RATE);
         // The requested input, or plain MIC once the head unit refused it (failedAudioSource):
@@ -553,8 +621,9 @@ public class AppAudioCaptureController {
                 // the single drain thread after this point.
                 audioPtsBaseUs = -1L;
                 emittedSamples = 0L;
-                executor = Executors.newFixedThreadPool(
-                        recordForMuxing ? 2 : 1, r -> {
+                // Capture only: the encoder's output is drained by its own
+                // callbacks on encoderThread ("AudioDrain"), see initEncoder.
+                executor = Executors.newFixedThreadPool(1, r -> {
                     Thread t = new Thread(r);
                     t.setPriority(Thread.NORM_PRIORITY + 1);
                     return t;
@@ -563,12 +632,6 @@ public class AppAudioCaptureController {
                     Thread.currentThread().setName("AudioCapture");
                     captureLoop();
                 });
-                if (recordForMuxing) {
-                    executor.submit(() -> {
-                        Thread.currentThread().setName("AudioDrain");
-                        drainLoop();
-                    });
-                }
             }
 
             openAudioSource = audioSource;
@@ -775,8 +838,47 @@ public class AppAudioCaptureController {
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, PCM_CHUNK_BYTES);
 
         aacEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+        // Same priority as the old drain thread (Java NORM_PRIORITY + 1).
+        encoderThread = new HandlerThread("AudioDrain",
+                android.os.Process.THREAD_PRIORITY_FOREGROUND);
+        encoderThread.start();
+        freeInputs.clear();
+        drainFailed = false;
+        encoderStarted = false;
+        eosSeen = new CountDownLatch(1);
+        // Async mode must be chosen before configure().
+        aacEncoder.setCallback(new MediaCodec.Callback() {
+            @Override
+            public void onInputBufferAvailable(MediaCodec codec, int index) {
+                freeInputs.offer(index);
+            }
+
+            @Override
+            public void onOutputBufferAvailable(MediaCodec codec, int index,
+                    MediaCodec.BufferInfo info) {
+                onEncodedFrame(codec, index, info);
+            }
+
+            @Override
+            public void onOutputFormatChanged(MediaCodec codec, MediaFormat format) {
+                // The encoder may emit its CSD as the first output event. We
+                // hand-built our own CSD-0 in CONFIG so we explicitly DO NOT
+                // forward this one to the daemon: doing so would corrupt the AAC
+                // track. Logged so a ROM negotiating another rate is visible.
+                Log.i(TAG, "AAC encoder output format: " + format);
+            }
+
+            @Override
+            public void onError(MediaCodec codec, MediaCodec.CodecException e) {
+                Log.w(TAG, "AAC encoder error: " + e.getMessage());
+                running.set(false);
+                CountDownLatch eos = eosSeen;
+                if (eos != null) eos.countDown();
+            }
+        }, new Handler(encoderThread.getLooper()));
         aacEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         aacEncoder.start();
+        encoderStarted = true;
     }
 
     // ==================== CAPTURE LOOP ====================
@@ -846,15 +948,16 @@ public class AppAudioCaptureController {
 
             if (!recordForMuxing) continue;
 
-            // PTS handling: the input PTS is irrelevant here — the drain loop
+            // PTS handling: the input PTS is irrelevant here — the drain
             // assigns each output frame a PTS from a sample-count clock (see
-            // the field doc on audioPtsBaseUs / the drainLoop stamp). We pass 0
+            // the field doc on audioPtsBaseUs / the onEncodedFrame stamp). We pass 0
             // to queueInputBuffer because (a) some BYD AOSP AAC encoders rewrite
             // input PTSs anyway, and (b) the output PTS is derived from the
             // emitted-frame count, not from this value.
 
             try {
-                int inputIndex = aacEncoder.dequeueInputBuffer(20_000);
+                Integer free = freeInputs.poll(INPUT_WAIT_MS, TimeUnit.MILLISECONDS);
+                int inputIndex = free != null ? free : -1;
                 if (inputIndex >= 0) {
                     ByteBuffer inBuf = aacEncoder.getInputBuffer(inputIndex);
                     if (inBuf != null) {
@@ -864,17 +967,20 @@ public class AppAudioCaptureController {
                                 inputIndex, 0, consumerLength, 0L, 0);
                     }
                 }
-                // dequeueInputBuffer returning negative just means the
-                // encoder is busy — drop this PCM chunk rather than
-                // block indefinitely. With 20 ms chunks at 64 kbps the
-                // encoder catches up within milliseconds.
+                // No free input within INPUT_WAIT_MS just means the encoder
+                // is busy — drop this PCM chunk rather than block
+                // indefinitely. The encoder catches up within milliseconds.
+            } catch (InterruptedException ie) {
+                // cleanup()'s shutdownNow: running is already false.
+                Thread.currentThread().interrupt();
+                break;
             } catch (IllegalStateException ise) {
                 Log.w(TAG, "Encoder queue failed: " + ise.getMessage());
                 running.set(false);
                 break;
             }
         }
-        // EOS is signalled from cleanup() (after capture-thread join),
+        // EOS is signalled from cleanup() (after AudioRecord.stop()),
         // not here — queueing EOS while the encoder may already be
         // in mid-shutdown races with stop()/release() and throws
         // IllegalStateException intermittently.
@@ -920,158 +1026,202 @@ public class AppAudioCaptureController {
         synchronized (this) {
             DataOutputStream o = out;
             if (o == null) throw new IOException("ingest socket unavailable");
-            o.writeInt(4 + length);
-            o.writeInt(MSG_PCM);
-            o.write(pcm, 0, length);
+            // One write per frame, like the AAC frames in onEncodedFrame.
+            int frameBytes = PCM_HEADER_BYTES + length;
+            if (listenerScratch == null || frameBytes > listenerScratch.length) {
+                listenerScratch = new byte[frameBytes];
+            }
+            putIntBE(listenerScratch, 0, 4 + length);
+            putIntBE(listenerScratch, 4, MSG_PCM);
+            System.arraycopy(pcm, 0, listenerScratch, PCM_HEADER_BYTES, length);
+            o.write(listenerScratch, 0, frameBytes);
         }
     }
 
-    // ==================== DRAIN LOOP ====================
+    /** Big-endian int, the byte order DataOutputStream.writeInt puts on the wire. */
+    static void putIntBE(byte[] b, int off, int v) {
+        b[off] = (byte) (v >>> 24);
+        b[off + 1] = (byte) (v >>> 16);
+        b[off + 2] = (byte) (v >>> 8);
+        b[off + 3] = (byte) v;
+    }
 
-    private void drainLoop() {
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        int postStopTimeouts = 0;
-        while (true) {
-            try {
-                int outputIndex = aacEncoder.dequeueOutputBuffer(info, 20_000);
-                if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                    if (!running.get()) {
-                        // Bounded wait for the EOS marker after stop().
-                        // If the encoder won't emit one (error state),
-                        // we exit instead of hanging the join.
-                        if (++postStopTimeouts >= MAX_POST_STOP_TIMEOUTS) {
-                            Log.w(TAG, "Drain: no EOS after stop, exiting");
-                            break;
-                        }
-                    }
-                    continue;
-                } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    // The encoder may emit its CSD as the first output
-                    // event. We hand-built our own CSD-0 in CONFIG so we
-                    // explicitly DO NOT forward this one to the daemon —
-                    // doing so would corrupt the AAC track. Just log and
-                    // skip so a future BYD ROM negotiating a different
-                    // sample rate (e.g. 44.1 kHz) is visible in logs.
-                    Log.i(TAG, "AAC encoder output format: " + aacEncoder.getOutputFormat());
-                    continue;
-                } else if (outputIndex < 0) {
-                    continue;
+    /** Big-endian long, as DataOutputStream.writeLong. */
+    static void putLongBE(byte[] b, int off, long v) {
+        putIntBE(b, off, (int) (v >>> 32));
+        putIntBE(b, off + 4, (int) v);
+    }
+
+    // ==================== ENCODED FRAMES ====================
+
+    /** Encoder callback thread ("AudioDrain"): one encoded AAC frame to the daemon. */
+    private void onEncodedFrame(MediaCodec codec, int index, MediaCodec.BufferInfo info) {
+        lastFrameNanos = System.nanoTime();
+        boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+        try {
+            ByteBuffer outBuf = drainFailed ? null : codec.getOutputBuffer(index);
+            if (outBuf == null || info.size <= 0
+                    || (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                // Empty or CODEC_CONFIG: we hand-built our own CSD-0 in CONFIG,
+                // so the encoder's must not reach the daemon. EOS may ride on
+                // either (handled below).
+                codec.releaseOutputBuffer(index, false);
+                return;
+            }
+
+            outBuf.position(info.offset);
+            outBuf.limit(info.offset + info.size);
+
+            // Sample-accurate PTS. AAC-LC = AAC_SAMPLES_PER_FRAME (1024)
+            // samples/frame = a constant 21.333 ms at SAMPLE_RATE, so we
+            // advance a sample counter rather than read wall-clock here.
+            // This makes frame spacing perfectly even and strictly
+            // monotonic, which is what fixes the choppy-audio + dropped-
+            // frame symptoms (see the field doc on audioPtsBaseUs). The
+            // base is captured once from System.nanoTime()/1000 so audio
+            // shares the video clock domain; thereafter PTS is pure
+            // arithmetic. We DELIBERATELY ignore info.presentationTimeUs —
+            // some BYD AOSP AAC encoders rewrite it to start at 0.
+            long nowUs = System.nanoTime() / 1000L;
+            if (audioPtsBaseUs < 0) {
+                audioPtsBaseUs = nowUs;
+                emittedSamples = 0L;
+            }
+            long ptsUs = audioPtsBaseUs
+                + (emittedSamples * 1_000_000L) / SAMPLE_RATE;
+            // Drift guard: if captureLoop dropped PCM chunks under encoder
+            // backpressure, fewer frames were emitted than real time
+            // elapsed, so the cadence clock lags wall-clock. When the lag
+            // exceeds the threshold, jump the base FORWARD to real time so
+            // the audio gap matches the real dropped-audio gap (bounded
+            // drift) — forward-only keeps PTS monotonic.
+            long realElapsedUs = nowUs - audioPtsBaseUs;
+            long cadenceElapsedUs = (emittedSamples * 1_000_000L) / SAMPLE_RATE;
+            if (realElapsedUs - cadenceElapsedUs > AUDIO_PTS_RESYNC_THRESHOLD_US) {
+                audioPtsBaseUs = nowUs - cadenceElapsedUs;
+                ptsUs = audioPtsBaseUs + cadenceElapsedUs;
+            }
+            emittedSamples += AAC_SAMPLES_PER_FRAME;
+
+            // Frame format: [4 totalLength][4 msgType][8 ptsUs][N AAC bytes]
+            // totalLength counts msgType + ptsUs + AAC = 4 + 8 + N = 12 + N
+            int totalLength = 4 + 8 + info.size;
+            synchronized (this) {
+                DataOutputStream o = out;
+                if (o == null) {
+                    codec.releaseOutputBuffer(index, false);
+                    return;
                 }
-
-                // Got a real output buffer — reset the post-stop timeout
-                // counter so spurious INFO_TRY_AGAIN_LATERs interleaved
-                // with real packets don't trip the bail-out early.
-                postStopTimeouts = 0;
-
-                ByteBuffer outBuf = aacEncoder.getOutputBuffer(outputIndex);
-                if (outBuf == null || info.size <= 0) {
-                    aacEncoder.releaseOutputBuffer(outputIndex, false);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        break;
-                    }
-                    continue;
+                // One write per frame. DataOutputStream does not buffer and the
+                // socket has TCP_NODELAY, so every write() is its own loopback
+                // segment and wakes the daemon: header and payload go together.
+                // FIX H3: the scratch is reused; AAC frames are <1500 bytes.
+                int frameBytes = DATA_HEADER_BYTES + info.size;
+                if (drainScratch == null || frameBytes > drainScratch.length) {
+                    drainScratch = new byte[Math.max(frameBytes, 2048)];
                 }
-                if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                    // Same skip rationale as INFO_OUTPUT_FORMAT_CHANGED.
-                    aacEncoder.releaseOutputBuffer(outputIndex, false);
-                    // EOS may legally arrive in the same packet as CODEC_CONFIG
-                    // per the MediaCodec spec (rare in practice). The bare
-                    // `continue` below would skip the EOS break further down
-                    // the loop body, leaving the drain hung until the
-                    // post-stop timeout fires (MAX_POST_STOP_TIMEOUTS × 20 ms).
-                    // Honour the EOS bit here too.
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        break;
-                    }
-                    continue;
-                }
+                putIntBE(drainScratch, 0, totalLength);
+                putIntBE(drainScratch, 4, MSG_DATA);
+                putLongBE(drainScratch, 8, ptsUs);
+                outBuf.get(drainScratch, DATA_HEADER_BYTES, info.size);
+                o.write(drainScratch, 0, frameBytes);
+            }
 
-                outBuf.position(info.offset);
-                outBuf.limit(info.offset + info.size);
-
-                // Sample-accurate PTS. AAC-LC = AAC_SAMPLES_PER_FRAME (1024)
-                // samples/frame = a constant 21.333 ms at SAMPLE_RATE, so we
-                // advance a sample counter rather than read wall-clock here.
-                // This makes frame spacing perfectly even and strictly
-                // monotonic, which is what fixes the choppy-audio + dropped-
-                // frame symptoms (see the field doc on audioPtsBaseUs). The
-                // base is captured once from System.nanoTime()/1000 so audio
-                // shares the video clock domain; thereafter PTS is pure
-                // arithmetic. We DELIBERATELY ignore info.presentationTimeUs —
-                // some BYD AOSP AAC encoders rewrite it to start at 0.
-                long nowUs = System.nanoTime() / 1000L;
-                if (audioPtsBaseUs < 0) {
-                    audioPtsBaseUs = nowUs;
-                    emittedSamples = 0L;
-                }
-                long ptsUs = audioPtsBaseUs
-                    + (emittedSamples * 1_000_000L) / SAMPLE_RATE;
-                // Drift guard: if captureLoop dropped PCM chunks under encoder
-                // backpressure, fewer frames were emitted than real time
-                // elapsed, so the cadence clock lags wall-clock. When the lag
-                // exceeds the threshold, jump the base FORWARD to real time so
-                // the audio gap matches the real dropped-audio gap (bounded
-                // drift) — forward-only keeps PTS monotonic.
-                long realElapsedUs = nowUs - audioPtsBaseUs;
-                long cadenceElapsedUs = (emittedSamples * 1_000_000L) / SAMPLE_RATE;
-                if (realElapsedUs - cadenceElapsedUs > AUDIO_PTS_RESYNC_THRESHOLD_US) {
-                    audioPtsBaseUs = nowUs - cadenceElapsedUs;
-                    ptsUs = audioPtsBaseUs + cadenceElapsedUs;
-                }
-                emittedSamples += AAC_SAMPLES_PER_FRAME;
-
-                // Frame format: [4 totalLength][4 msgType][8 ptsUs][N AAC bytes]
-                // totalLength counts msgType + ptsUs + AAC = 4 + 8 + N = 12 + N
-                int totalLength = 4 + 8 + info.size;
-                synchronized (this) {
-                    DataOutputStream o = out;
-                    if (o == null) break;
-                    o.writeInt(totalLength);
-                    o.writeInt(MSG_DATA);
-                    o.writeLong(ptsUs);
-                    // FIX H3: reuse drainScratch instead of `new byte[info.size]`.
-                    // AAC frames are <1500 bytes; the scratch starts at 8 KB
-                    // and only grows on the rare oversize frame.
-                    if (drainScratch == null || info.size > drainScratch.length) {
-                        drainScratch = new byte[info.size];
-                    }
-                    outBuf.get(drainScratch, 0, info.size);
-                    o.write(drainScratch, 0, info.size);
-                    // FIX M1: drop per-frame flush(). The socket already has
-                    // TCP_NODELAY set in initIngestSocket(), so the kernel
-                    // emits the segment immediately on every write() — the
-                    // explicit flush() was halving syscall throughput by
-                    // forcing an extra round through DataOutputStream's
-                    // (already empty) buffer drain at AAC frame rate
-                    // (~50 Hz). Recovery from a half-shipped frame is
-                    // identical with or without the flush; the receiver's
-                    // length-prefixed framer handles partial sends.
-                }
-
-                aacEncoder.releaseOutputBuffer(outputIndex, false);
-
-                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                    break;
-                }
-            } catch (java.net.SocketException se) {
-                Log.i(TAG, "Drain socket closed: " + se.getMessage());
-                running.set(false);
-                break;
-            } catch (Throwable t) {
-                Log.w(TAG, "Drain error: " + t.getMessage());
-                running.set(false);
-                break;
+            codec.releaseOutputBuffer(index, false);
+        } catch (java.net.SocketException se) {
+            Log.i(TAG, "Drain socket closed: " + se.getMessage());
+            drainFailed = true;
+            running.set(false);
+            releaseQuietly(codec, index);
+        } catch (Throwable t) {
+            // Includes IllegalStateException once cleanup() stopped the codec.
+            if (running.get()) Log.w(TAG, "Drain error: " + t.getMessage());
+            drainFailed = true;
+            running.set(false);
+            releaseQuietly(codec, index);
+        } finally {
+            // A long socket write is progress too, not idle time.
+            lastFrameNanos = System.nanoTime();
+            if (eos) {
+                CountDownLatch latch = eosSeen;
+                if (latch != null) latch.countDown();
             }
         }
+    }
+
+    private static void releaseQuietly(MediaCodec codec, int index) {
+        try { codec.releaseOutputBuffer(index, false); } catch (Throwable ignored) {}
+    }
+
+    /** stop() + release(), at most once whichever thread gets there first. */
+    private static void stopAndRelease(MediaCodec codec, AtomicBoolean released) {
+        if (!released.compareAndSet(false, true)) return;
+        try { codec.stop(); } catch (Throwable ignored) {}
+        try { codec.release(); } catch (Throwable ignored) {}
+    }
+
+    /**
+     * After stop(): waits for the EOS frame, or for the encoder to go quiet when
+     * no EOS could be queued, like the old drain loop: up to EOS_IDLE_MS without
+     * a new frame, and EOS_MAX_MS in total. True when the EOS frame came back.
+     */
+    private boolean awaitDrainTail(CountDownLatch eos) {
+        long start = System.nanoTime();
+        long deadline = start + EOS_MAX_MS * 1_000_000L;
+        while (true) {
+            long now = System.nanoTime();
+            long idleEnd = Math.max(start, lastFrameNanos) + EOS_IDLE_MS * 1_000_000L;
+            long until = Math.min(deadline, idleEnd);
+            if (until <= now) return false;
+            if (awaitFully(eos, Math.min(until - now, 20_000_000L))) return true;
+        }
+    }
+
+    /**
+     * latch.await that an interrupt cannot cut short: these waits guard the codec
+     * teardown, and an interrupted stop() (a service shutdownNow) must not release
+     * the codec under a running callback. The interrupt flag is restored after.
+     */
+    private static boolean awaitFully(CountDownLatch latch, long timeoutNanos) {
+        boolean interrupted = false;
+        long deadline = System.nanoTime() + timeoutNanos;
+        try {
+            while (true) {
+                long left = deadline - System.nanoTime();
+                if (left <= 0) return latch.getCount() == 0;
+                try {
+                    return latch.await(left, TimeUnit.NANOSECONDS);
+                } catch (InterruptedException ie) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Stalled daemon socket: makes a blocked write (AudioDrain's frame or the
+     * capture thread's listener PCM) fail now instead of at step 7, so the joins
+     * and the codec teardown below do not wait on it.
+     */
+    private void shutdownIngestOutput() {
+        Socket s = socket;
+        if (s == null) return;
+        try { s.shutdownOutput(); } catch (Throwable ignored) {}
     }
 
     // ==================== CLEANUP ====================
 
     private void cleanup() {
+        // An interrupted caller (a service's shutdownNow in the middle of
+        // stop()) must not cut the EOS and the joins short: the old sync code
+        // ignored interrupts there (dequeueInputBuffer). Restored at the end.
+        boolean wasInterrupted = Thread.interrupted();
         // Order matters here. Adreno + BYD AOSP audio HAL deadlocks
         // if AudioRecord is released while the capture thread is
-        // mid-read; encoder stop() with pending input racing the
-        // drain loop emits IllegalStateException.
+        // mid-read; encoder stop() under a running callback is
+        // the codec race step 6 avoids by stopping it on the callback thread.
         //
         // PREVIOUS ORDERING was wrong: it sent EOS, then awaitTermination,
         // then AudioRecord.stop(). But AudioRecord.read() is NOT
@@ -1087,11 +1237,12 @@ public class AppAudioCaptureController {
         //      return -3 (ERROR_INVALID_OPERATION) IMMEDIATELY. The
         //      capture thread's loop then sees running=false and exits
         //      cleanly; the executor await below now actually completes.
-        //   3. signal EOS to encoder so drain sees end-of-stream
-        //   4. shutdownNow + awaitTermination(500ms) — drain sees EOS,
-        //      capture has already exited (step 2 unblocked its read).
+        //   2b. shutdownNow the capture executor (one 500 ms window for
+        //       the drain tail and its join, as before)
+        //   3. signal EOS; the callbacks ship the tail until EOS or idle
+        //   4. join the capture thread within what is left of the window
         //   5. AudioRecord.release()
-        //   6. encoder.stop() + release()
+        //   6. encoder.stop() + release(), on the callback thread
         //   7. close socket
 
         // 2. AudioRecord.stop() FIRST so any blocked read() returns
@@ -1108,6 +1259,18 @@ public class AppAudioCaptureController {
             try { audioRecord.stop(); } catch (Throwable ignored) {}
         }
 
+        // 2b. Tell the capture thread to exit now (it sees running=false, and
+        //     read() already returned from step 2), so its join below shares
+        //     one 500 ms window with the drain tail, as the old executor did
+        //     for both threads.
+        ExecutorService ex;
+        synchronized (lifecycleLock) {
+            ex = executor;
+            executor = null;
+        }
+        if (ex != null) ex.shutdownNow();
+        final long joinDeadline = System.nanoTime() + 500_000_000L;
+
         // 3. EOS to encoder. Must use queueInputBuffer with
         //    BUFFER_FLAG_END_OF_STREAM — signalEndOfInputStream() is
         //    surface-input only and throws IllegalStateException for
@@ -1119,37 +1282,44 @@ public class AppAudioCaptureController {
         //    the EOS below; that's fine — the encoder accepts both
         //    and the EOS arrives at the head of the queue eventually.
         MediaCodec enc = aacEncoder;
-        if (enc != null) {
+        if (enc != null && encoderStarted) {
+            boolean eosQueued = false;
             for (int i = 0; i < 5; i++) {
                 try {
-                    int ix = enc.dequeueInputBuffer(10_000);
-                    if (ix >= 0) {
+                    Integer ix = freeInputs.poll(10, TimeUnit.MILLISECONDS);
+                    if (ix != null) {
                         enc.queueInputBuffer(ix, 0, 0, 0,
                             MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        eosQueued = true;
                         break;
                     }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
                 } catch (Throwable t) {
                     // Encoder may already be stopped/released by a
                     // failure path in start() — give up silently.
                     break;
                 }
-                try { Thread.sleep(10); } catch (InterruptedException ignored) {}
+            }
+            // The callbacks drain what is left; wait for the EOS marker (or,
+            // when none could be queued, for the frames still in flight) so
+            // the last frames reach the daemon before teardown.
+            CountDownLatch eos = eosSeen;
+            if (eos == null || !awaitDrainTail(eos)) {
+                if (eosQueued) Log.w(TAG, "Drain: no EOS after stop, tearing down");
+                // Possibly a stalled daemon socket: unblock any write now.
+                shutdownIngestOutput();
             }
         }
 
-        // 4. Stop the executor; this interrupts both loops. The
-        //    drain loop sees EOS; the capture loop sees running=false
-        //    (and read() already returned -3 from step 2's stop()).
-        //    await gives them up to 500 ms total.
-        ExecutorService ex;
-        synchronized (lifecycleLock) {
-            ex = executor;
-            executor = null;
-        }
+        // 4. Join the capture thread (stopped at step 2b) within what is
+        //    left of the shared 500 ms window. The drain already saw EOS
+        //    above, or gave up.
         if (ex != null) {
-            ex.shutdownNow();
             try {
-                ex.awaitTermination(500, TimeUnit.MILLISECONDS);
+                ex.awaitTermination(Math.max(0L, joinDeadline - System.nanoTime()),
+                        TimeUnit.NANOSECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -1165,12 +1335,46 @@ public class AppAudioCaptureController {
             audioRecord = null;
         }
 
-        // 6. Encoder teardown.
-        if (aacEncoder != null) {
-            try { aacEncoder.stop(); } catch (Throwable ignored) {}
-            try { aacEncoder.release(); } catch (Throwable ignored) {}
-            aacEncoder = null;
+        // 6. Encoder teardown, on the callback thread so it can never overlap
+        //    a callback still using the codec (the old code joined the drain
+        //    thread before stop()). If that thread is stuck, for example in a
+        //    blocked socket write, fall back to doing it here.
+        MediaCodec codec = aacEncoder;
+        aacEncoder = null;
+        HandlerThread cb = encoderThread;
+        encoderThread = null;
+        boolean done = codec == null;
+        if (codec != null) {
+            final AtomicBoolean released = new AtomicBoolean(false);
+            android.os.Looper looper = cb != null ? cb.getLooper() : null;
+            if (looper != null) {
+                final CountDownLatch teardown = new CountDownLatch(1);
+                boolean posted = new Handler(looper).post(() -> {
+                    stopAndRelease(codec, released);
+                    teardown.countDown();
+                });
+                if (posted) {
+                    done = awaitFully(teardown, CODEC_TEARDOWN_WAIT_MS * 1_000_000L);
+                    if (!done) {
+                        // Still behind a write: fail it, then give it a moment.
+                        shutdownIngestOutput();
+                        done = awaitFully(teardown, 100_000_000L);
+                    }
+                }
+            }
+            if (!done) stopAndRelease(codec, released);
         }
+        if (cb != null) {
+            cb.quitSafely();
+            if (done) {
+                try {
+                    cb.join(200);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        freeInputs.clear();
 
         // 7. Socket teardown.
         OutputStream o = out;
@@ -1184,5 +1388,6 @@ public class AppAudioCaptureController {
         if (s != null) {
             try { s.close(); } catch (Throwable ignored) {}
         }
+        if (wasInterrupted) Thread.currentThread().interrupt();
     }
 }

@@ -29,6 +29,8 @@ public class BydCameraCoordinator {
 
     // Event callback state (AVMCamera.IEventCallback — separate from IBYDCameraUser)
     private boolean eventCallbackSet = false;
+    private volatile Object surfaceTextureEventOwner;
+    private Object surfaceTextureEventProxy;
     // DI4 only: append the HAL's arg1/arg2 so field logs can tell event causes apart.
     private volatile boolean logEventArgs = false;
 
@@ -50,20 +52,18 @@ public class BydCameraCoordinator {
         boolean onYieldCamera();
         void onReacquireCamera();
         void onCameraError(int eventType);
+        /** AVMCamera event 1008: the car's own camera view took the stream (BYD100F, #1001). */
+        default void onCarViewTookStream() {
+        }
     }
 
     private CameraYieldCallback yieldCallback;
-    private volatile int activeCameraId = 1;
 
     public BydCameraCoordinator() {
     }
 
     public void setYieldCallback(CameraYieldCallback callback) {
         this.yieldCallback = callback;
-    }
-
-    public void setActiveCameraId(int cameraId) {
-        this.activeCameraId = cameraId;
     }
 
     public void setLogEventArgs(boolean logEventArgs) {
@@ -122,7 +122,12 @@ public class BydCameraCoordinator {
 
             // Also set up reflection proxy as fallback for polling
             try {
-                Class<?> stubClass = Class.forName("android.hardware.IBYDCameraService$Stub");
+                // #1786: not Class.forName("...$Stub"). R8 rewrites a constant-name forName of this kept
+                // class into a direct reference plus a read of a synthetic init field it adds to our
+                // copy; on the car the framework's same-named class is loaded instead, has no such field,
+                // and the NoSuchFieldError killed the drive-mode warmup thread. A class literal resolves
+                // to whichever class the car loads and needs no init field.
+                Class<?> stubClass = IBYDCameraService.Stub.class;
                 Method asInterface = stubClass.getDeclaredMethod("asInterface",
                     Class.forName("android.os.IBinder"));
                 asInterface.setAccessible(true);
@@ -137,17 +142,18 @@ public class BydCameraCoordinator {
                         logger.warn("getCurrentCameraUser not found on service");
                     }
                 }
-            } catch (Exception e) {
-                logger.warn("Reflection proxy setup failed: " + e.getMessage());
+            } catch (Throwable e) {
+                logger.warn("Reflection proxy setup failed: " + e);
             }
 
             // Do not register IBYDCameraUser. In particular, the DI4 pano
             // recorder must not enter the ordinary-DVR release protocol.
 
-        } catch (ClassNotFoundException e) {
+        } catch (ClassNotFoundException | NoClassDefFoundError e) {
             logger.info("IBYDCameraService not found — camera arbitration unavailable");
-        } catch (Exception e) {
-            logger.warn("IBYDCameraService setup failed: " + e.getMessage());
+        } catch (Throwable e) {
+            // A linkage error from the platform's class must not take the camera warmup down (#1786).
+            logger.warn("IBYDCameraService setup failed: " + e);
         }
     }
 
@@ -161,33 +167,7 @@ public class BydCameraCoordinator {
         return yielded;
     }
 
-    /** Event-driven camera-user registration is intentionally disabled. */
-    public boolean isRegisteredAsUser() {
-        return false;
-    }
-
     // ==================== Polling Fallback ====================
-
-    /**
-     * Queries the current camera user's package name.
-     * Returns the package name of the app currently holding the camera,
-     * or null if no other app has it (or if we are the holder).
-     *
-     * Used at camera open time to decide PRIMARY vs SECONDARY mode.
-     */
-    public String queryCurrentCameraUser() {
-        if (getCurrentCameraUserMethod != null && reflectionServiceProxy != null) {
-            try {
-                Object currentUser = getCurrentCameraUserMethod.invoke(reflectionServiceProxy);
-                if (currentUser != null) {
-                    Method getPkg = currentUser.getClass().getMethod("getPackageName");
-                    String pkg = (String) getPkg.invoke(currentUser);
-                    if (pkg != null && !"com.overdrive.app".equals(pkg)) return pkg;
-                }
-            } catch (Exception e) { /* ignore */ }
-        }
-        return null;
-    }
 
     /**
      * Checks if another app currently holds the camera via
@@ -288,6 +268,10 @@ public class BydCameraCoordinator {
         if (cameraObj == null) return;
         if (cameraObj instanceof com.overdrive.app.camera.dilink5.DiLink5QCarCamBackend) return;
         if (cameraObj instanceof com.overdrive.app.camera.camera2.Camera2AvmBackend) return;
+        if (AvmSurfaceTexturePlatform.isSelected()) {
+            setupSurfaceTextureEventCallback(cameraObj);
+            return;
+        }
         if (eventCallbackSet) return;  // already wired; resetEventCallbackState clears
 
         try {
@@ -342,6 +326,69 @@ public class BydCameraCoordinator {
         }
     }
 
+    /** The opt-in factory may return NormalCamera or an inherited camera API. */
+    void setupSurfaceTextureEventCallback(Object camera) {
+        if (surfaceTextureEventOwner == camera && eventCallbackSet) return;
+        resetEventCallbackState();
+        try {
+            Method setter = null;
+            for (Method[] methods : new Method[][]{
+                    camera.getClass().getMethods(), camera.getClass().getDeclaredMethods()}) {
+                for (Method candidate : methods) {
+                    if ("setEventCallback".equals(candidate.getName())
+                            && candidate.getParameterTypes().length == 1
+                            && candidate.getParameterTypes()[0].isInterface()) {
+                        setter = candidate;
+                        break;
+                    }
+                }
+                if (setter != null) break;
+            }
+            if (setter == null) {
+                logger.info("SurfaceTexture vendor camera has no event callback API");
+                return;
+            }
+            Class<?> callbackClass = setter.getParameterTypes()[0];
+            Object proxy = Proxy.newProxyInstance(
+                callbackClass.getClassLoader(), new Class<?>[]{callbackClass},
+                (callback, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        switch (method.getName()) {
+                            case "hashCode": return System.identityHashCode(callback);
+                            case "equals": return args != null && args.length == 1
+                                && callback == args[0];
+                            case "toString": return "SurfaceTexture camera event callback";
+                        }
+                    }
+                    if (surfaceTextureEventOwner != camera) return null;
+                    if (method.getName().startsWith("on")
+                            && args != null && args.length >= 2
+                            && args[1] instanceof Integer) {
+                        handleCameraEvent((Integer) args[1], "");
+                    }
+                    return null;
+                });
+            surfaceTextureEventProxy = proxy;
+            surfaceTextureEventOwner = camera;
+            setter.setAccessible(true);
+            Object accepted = setter.invoke(camera, proxy);
+            if (setter.getReturnType() != void.class && !Boolean.TRUE.equals(accepted)) {
+                throw new IllegalStateException("setEventCallback returned " + accepted);
+            }
+            if (surfaceTextureEventOwner == camera) {
+                eventCallbackSet = true;
+                logger.info("SurfaceTexture vendor camera event callback registered");
+            }
+        } catch (Exception | LinkageError failure) {
+            retireSurfaceTextureEventCallback(camera);
+            logger.warn("SurfaceTexture event callback unavailable: " + failure.getMessage());
+        }
+    }
+
+    void retireSurfaceTextureEventCallback(Object camera) {
+        if (surfaceTextureEventOwner == camera) resetEventCallbackState();
+    }
+
     private void handleCameraEvent(int eventType, String argSuffix) {
         if (eventType == 1003) {
             // EVT_TYPE_FIRST_FRAME — HAL confirmed first frame delivered
@@ -361,31 +408,37 @@ public class BydCameraCoordinator {
             // EVT_TYPE_ERR — generic camera error
             logger.warn("Camera HAL error event: " + eventType + argSuffix);
         } else if (eventType != 0 && eventType != 1001) {
-            logger.info("Camera event: " + eventType + argSuffix);
+            logInfoEvent(eventType, argSuffix);
+            if (eventType == CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM && yieldCallback != null) {
+                yieldCallback.onCarViewTookStream();
+            }
         }
     }
 
+    /**
+     * #1911: on BYD100F in SurfaceTexture mode the HAL repeats events 3 and 5 about 10 times a
+     * second, which filled most of a 1.5 MB log upload. The first event of each type, the first
+     * after 30 s of silence (a burst marks the moment a stream stops) and any change of its
+     * arguments still log; plain repeats become one count line per minute. Event 1008 (the car's
+     * view took the stream) always logs.
+     */
+    private final com.overdrive.app.logging.LogFloodGate infoEventGate =
+            new com.overdrive.app.logging.LogFloodGate(60_000L, 30_000L, 32);
+
+    private void logInfoEvent(int eventType, String argSuffix) {
+        if (eventType == CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM) {
+            logger.info("Camera event: " + eventType + argSuffix);
+            return;
+        }
+        com.overdrive.app.logging.LogFloodGate.Verdict verdict = infoEventGate.offer(
+                String.valueOf(eventType), argSuffix, System.nanoTime() / 1_000_000L);
+        if (verdict.summary != null) {
+            logger.info("Camera events repeated: " + verdict.summary);
+        }
+        if (verdict.log) logger.info("Camera event: " + eventType + argSuffix);
+    }
+
     // ==================== Proper Camera Cleanup ====================
-
-    /**
-     * Notify IBYDCameraService before opening camera.
-     *
-     * <p>Intentionally a no-op. Panoramic recording opens AVMCamera
-     * directly and does not join IBYDCameraUser arbitration.
-     */
-    public void notifyPreOpenCamera() {
-        // Open directly without announcing an ownership transition.
-    }
-
-    /**
-     * Notify IBYDCameraService after closing camera.
-     *
-     * <p>Intentionally a no-op for the same direct-open model as
-     * {@link #notifyPreOpenCamera()}.
-     */
-    public void notifyPosCloseCamera() {
-        // No camera-user registration exists to notify.
-    }
 
     /**
      * Close an AVMCamera and report whether the vendor close call completed.
@@ -449,7 +502,11 @@ public class BydCameraCoordinator {
     public boolean isYielded() { return isCameraYielded(); }
     public boolean isRegistered() { return serviceAvailable; }
     public boolean isEventCallbackActive() { return eventCallbackSet; }
-    public void resetEventCallbackState() { eventCallbackSet = false; }
+    public void resetEventCallbackState() {
+        surfaceTextureEventOwner = null;
+        surfaceTextureEventProxy = null;
+        eventCallbackSet = false;
+    }
 
     /**
      * audit avc-yield (round 3, finding 9): clear sticky yielded /
@@ -473,92 +530,5 @@ public class BydCameraCoordinator {
                 + wasYielded + " nativeAppActive=" + wasActive
                 + " (error-recovery path)");
         }
-    }
-
-    // ==================== AIDL Discovery ====================
-
-    /**
-     * Discovers the full IBYDCameraService and IBYDCameraUser AIDL interfaces
-     * by enumerating methods via reflection. Logs everything for debugging.
-     */
-    public void discoverCameraServiceApi() {
-        logger.info("=== IBYDCameraService API Discovery ===");
-
-        // Enumerate service methods
-        Object serviceProxy = typedServiceProxy != null ? typedServiceProxy : reflectionServiceProxy;
-        if (serviceProxy != null) {
-            logger.info("--- Service proxy methods ---");
-            try {
-                for (Method m : serviceProxy.getClass().getDeclaredMethods()) {
-                    StringBuilder sb = new StringBuilder();
-                    sb.append("  ").append(m.getReturnType().getSimpleName()).append(" ");
-                    sb.append(m.getName()).append("(");
-                    Class<?>[] params = m.getParameterTypes();
-                    for (int i = 0; i < params.length; i++) {
-                        if (i > 0) sb.append(", ");
-                        sb.append(params[i].getName());
-                    }
-                    sb.append(")");
-                    logger.info(sb.toString());
-                }
-            } catch (Exception e) {
-                logger.warn("Failed to enumerate service methods: " + e.getMessage());
-            }
-        }
-
-        // Check for IBYDCameraUser
-        String[] candidates = {
-            "android.hardware.IBYDCameraUser",
-            "android.hardware.IBYDCameraUser$Stub",
-        };
-        for (String name : candidates) {
-            try {
-                Class<?> cls = Class.forName(name);
-                logger.info("FOUND: " + name);
-                for (Method m : cls.getDeclaredMethods()) {
-                    StringBuilder sb = new StringBuilder();
-                    sb.append("  ").append(m.getReturnType().getSimpleName()).append(" ");
-                    sb.append(m.getName()).append("(");
-                    Class<?>[] params = m.getParameterTypes();
-                    for (int i = 0; i < params.length; i++) {
-                        if (i > 0) sb.append(", ");
-                        sb.append(params[i].getName());
-                    }
-                    sb.append(")");
-                    logger.info(sb.toString());
-                }
-            } catch (ClassNotFoundException e) {
-                logger.info("NOT FOUND: " + name);
-            } catch (Exception e) {
-                logger.warn("Error probing " + name + ": " + e.getMessage());
-            }
-        }
-
-        // Log transaction codes from Stub classes
-        String[] stubs = {
-            "android.hardware.IBYDCameraService$Stub",
-            "android.hardware.IBYDCameraUser$Stub",
-        };
-        for (String name : stubs) {
-            try {
-                Class<?> cls = Class.forName(name);
-                logger.info("--- " + name + " fields ---");
-                for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
-                    f.setAccessible(true);
-                    try {
-                        Object val = f.get(null);
-                        logger.info("  " + f.getName() + " = " + val);
-                    } catch (Exception e) {
-                        logger.info("  " + f.getName() + " (type=" + f.getType().getSimpleName() + ")");
-                    }
-                }
-            } catch (ClassNotFoundException e) {
-                // Already logged above
-            } catch (Exception e) {
-                logger.warn("Stub field scan failed for " + name + ": " + e.getMessage());
-            }
-        }
-
-        logger.info("=== Discovery complete (camera-user registration disabled) ===");
     }
 }

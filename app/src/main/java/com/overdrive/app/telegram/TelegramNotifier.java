@@ -5,11 +5,6 @@ import android.util.Log;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.server.LocaleManager;
 import com.overdrive.app.telegram.config.UnifiedTelegramConfig;
-import com.overdrive.app.telegram.event.CriticalEvent;
-import com.overdrive.app.telegram.event.MotionEvent;
-import com.overdrive.app.telegram.event.TelegramEventBus;
-import com.overdrive.app.telegram.event.TunnelEvent;
-import com.overdrive.app.telegram.event.VideoEvent;
 
 import org.json.JSONObject;
 
@@ -23,14 +18,12 @@ import java.util.concurrent.Executors;
 /**
  * Static helper for emitting Telegram events from anywhere in the app.
  * 
- * Sends notifications via IPC to TelegramBotDaemon (port 19877).
- * Also publishes to TelegramEventBus for in-app listeners.
+ * Sends notifications via IPC to TelegramBotDaemon.
  * 
  * Usage:
  *   TelegramNotifier.notifyVideoRecorded("/path/to/video.mp4", "person", 30);
  *   TelegramNotifier.notifyTunnelUrl("https://xxx.trycloudflare.com", true);
  *   TelegramNotifier.notifyMotion("person", 0.95f);
- *   TelegramNotifier.notifyCritical(CriticalEvent.CriticalType.LOW_BATTERY, "12%");
  */
 public class TelegramNotifier {
     
@@ -41,11 +34,7 @@ public class TelegramNotifier {
     
     // Background executor for the text/photo IPC calls (notifyMotion,
     // notifyMotionFinalized, notifyTunnelUrl). Single-thread, FIFO.
-    private static final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TelegramNotifierIPC");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService executor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("TelegramNotifierIPC", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // Dedicated lane for VIDEO uploads. A surveillance clip is the slowest send
     // in the system (multi-MB multipart + up to a 60s 429 sleep daemon-side),
@@ -53,22 +42,14 @@ public class TelegramNotifier {
     // slow clip never sits in front of the NEXT event's motion text / hero
     // photo — the head-of-line block that made notifications late & stale when
     // video sending is on. Single-thread so clips stay FIFO among themselves.
-    private static final ExecutorService videoExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TelegramNotifierVideo");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService videoExecutor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("TelegramNotifierVideo", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // Dedicated lane for time-critical alerts (CRITICAL category: proximity,
     // low-battery, manual). A burst of motion notifications on the main
     // `executor` (each blocking up to the connect+read timeout when the daemon
     // is slow) must not delay a collision/critical alert behind it — head-of-
     // line isolation. Single-thread so CRITICAL alerts stay mutually ordered.
-    private static final ExecutorService criticalExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TelegramNotifierCrit");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService criticalExecutor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("TelegramNotifierCrit", com.overdrive.app.daemon.DaemonThreads.Work.CONTROL));
 
     /**
      * Notification category — chosen at the emit site so the gate can run
@@ -125,11 +106,6 @@ public class TelegramNotifier {
     /** Video notification with optional confirmed deterrent execution details. */
     public static void notifyVideoRecorded(String filePath, String aiDetection, int durationSeconds,
                                            String extraCaption) {
-        // Publish to in-app event bus (independent of Telegram delivery)
-        TelegramEventBus.getInstance().publish(
-                new VideoEvent(filePath, aiDetection, durationSeconds)
-        );
-
         // Send via IPC to daemon on the dedicated VIDEO lane so a slow clip
         // upload can't delay the next event's motion text / hero photo.
         videoExecutor.execute(() -> {
@@ -167,11 +143,6 @@ public class TelegramNotifier {
      */
     public static void notifyTunnelUrl(String url, boolean isNew) {
         Log.i(TAG, "notifyTunnelUrl called: url=" + url + ", isNew=" + isNew);
-
-        // Publish to in-app event bus
-        TelegramEventBus.getInstance().publish(
-                new TunnelEvent(url, isNew)
-        );
 
         // Send via IPC to daemon
         executor.execute(() -> {
@@ -231,11 +202,6 @@ public class TelegramNotifier {
                                     String severity,
                                     int personCount, int vehicleCount, int bikeCount, int animalCount,
                                     String closestProximity, String camera) {
-        // Publish to in-app event bus (legacy MotionEvent shape preserved)
-        TelegramEventBus.getInstance().publish(
-                new MotionEvent(aiDetection, confidence)
-        );
-
         // Capture the detection time NOW (call moment), not inside the lambda
         // which runs later once the executor drains — so a delayed send still
         // reports when the event actually happened.
@@ -407,40 +373,6 @@ public class TelegramNotifier {
     }
     
     /**
-     * Notify critical system event.
-     * 
-     * @param type Critical event type
-     * @param details Additional details
-     */
-    public static void notifyCritical(CriticalEvent.CriticalType type, String details) {
-        // Publish to in-app event bus
-        TelegramEventBus.getInstance().publish(
-                new CriticalEvent(type, details)
-        );
-
-        // Send via IPC to daemon — on the dedicated critical lane so a motion/
-        // video burst can't delay it.
-        criticalExecutor.execute(() -> {
-            try {
-                if (!isEnabled(Category.CRITICAL)) {
-                    Log.d(TAG, "notifyCritical skipped — critical alerts disabled");
-                    return;
-                }
-                JSONObject cmd = new JSONObject();
-                cmd.put("cmd", "notifyCritical");
-                cmd.put("type", type.name());
-                cmd.put("details", details);
-                // Critical alerts are worth delivering late: spool if the
-                // daemon is down (ACC ON). Replay re-applies the criticalAlerts
-                // + owner gate on the daemon side.
-                sendIpc(cmd, /*spoolOnDaemonDown=*/true);
-            } catch (Exception e) {
-                Log.e(TAG, "notifyCritical IPC error", e);
-            }
-        });
-    }
-    
-    /**
      * Send a custom text message via the daemon. Defaults to the
      * {@code CRITICAL} category so a user who turns off "critical alerts"
      * silences these too. Use {@link #sendMessage(String, String)} to
@@ -534,13 +466,13 @@ public class TelegramNotifier {
                     return;
                 }
                 String language = LocaleManager.get();
-                String pattern = language.startsWith("pt")
-                        ? "dd/MM/yyyy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss";
+                String pattern = proximityAlertTimePattern(language);
                 java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat(
                         pattern, java.util.Locale.forLanguageTag(language));
                 String timeStr = sdf.format(new java.util.Date(timestamp));
 
-                String distance = triggerLevel.equals("RED") ? "0-0.5m" : "0-0.8m";
+                String distance = TelegramMessages.get("RED".equals(triggerLevel)
+                        ? "proximity.distance_red" : "proximity.distance_yellow");
                 String triggerKey = "RED".equals(triggerLevel)
                         ? "proximity.trigger.red" : "proximity.trigger.yellow";
 
@@ -561,6 +493,18 @@ public class TelegramNotifier {
                 Log.e(TAG, "sendProximityAlert IPC error", e);
             }
         });
+    }
+
+    /** Proximity alert time: en and pt as before; other languages in their own day / month order. */
+    public static String proximityAlertTimePattern(String language) {
+        if (language.startsWith("pt")) return "dd/MM/yyyy HH:mm:ss";
+        if (language.startsWith("en")) return "yyyy-MM-dd HH:mm:ss";
+        try {
+            String pattern = android.text.format.DateFormat.getBestDateTimePattern(
+                    java.util.Locale.forLanguageTag(language), "ddMMyyyyHHmmss");
+            if (pattern != null && !pattern.isEmpty()) return pattern;
+        } catch (Throwable ignored) {}
+        return "dd/MM/yyyy HH:mm:ss";
     }
     
     /** Default send: no spooling (response-bearing / non-spoolable callers). */

@@ -66,6 +66,16 @@ public class TariffManager {
     private static final String REPRICE_ALL = "*";
     private static final String LEGACY_REPRICE_TOKEN = "legacy";
 
+    private static final Comparator<TariffProfile> DISPLAY_ORDER = (a, b) -> {
+        if (a.getLastUsedAt() != b.getLastUsedAt()) {
+            return Long.compare(b.getLastUsedAt(), a.getLastUsedAt());
+        }
+        if (a.getUseCount() != b.getUseCount()) {
+            return Integer.compare(b.getUseCount(), a.getUseCount());
+        }
+        return Long.compare(b.getCreatedAt(), a.getCreatedAt());
+    };
+
     /** Cap the list so a runaway UI can't bloat the config file. */
     public static final int MAX_PROFILES = 40;
 
@@ -171,9 +181,29 @@ public class TariffManager {
             this.root = root;
             JSONObject existing = root.optJSONObject(SECTION);
             this.section = existing != null ? existing : new JSONObject();
-            JSONArray existingTariffs = section.optJSONArray(KEY_TARIFFS);
-            this.tariffs = existingTariffs != null ? existingTariffs : new JSONArray();
+            this.tariffs = tariffsArrayFromSection(section);
         }
+    }
+
+    /**
+     * Normalize {@code chargingAnalytics.tariffs} for read/mutate paths.
+     *
+     * <p>Canonical storage is a JSON array. Early builds and hand-edited configs
+     * sometimes stored a single profile as a JSON object instead. Treating that
+     * as "no tariffs" and starting a fresh array on add wiped the existing profile
+     * when a second location was saved — only the newest row survived.
+     */
+    static JSONArray tariffsArrayFromSection(JSONObject section) {
+        if (section == null) return new JSONArray();
+        JSONArray arr = section.optJSONArray(KEY_TARIFFS);
+        if (arr != null) return arr;
+        JSONObject lone = section.optJSONObject(KEY_TARIFFS);
+        if (lone != null) {
+            JSONArray out = new JSONArray();
+            out.put(lone);
+            return out;
+        }
+        return new JSONArray();
     }
 
     private static final class PublishedImage {
@@ -248,10 +278,6 @@ public class TariffManager {
      * Apply one operation-specific tariff patch to a fresh durable root while holding the same
      * cross-process lock for read, mutation and save. The process-local list is never a write base.
      */
-    private synchronized MutationCommit commitMutation(LockedTariffMutation mutation) {
-        return commitMutation(null, mutation);
-    }
-
     private synchronized MutationCommit commitMutation(
             String repriceKey,
             LockedTariffMutation mutation) {
@@ -269,9 +295,7 @@ public class TariffManager {
 
                     document.section.put(KEY_TARIFFS, document.tariffs);
                     normalizeDefaultId(document);
-                    if (repriceKey != null) {
-                        queuePendingReprice(document.section, repriceKey);
-                    }
+                    queuePendingReprice(document.section, repriceKey);
                     document.root.put(SECTION, document.section);
                     if (!UnifiedConfigManager.saveConfig(document.root)) {
                         return MutationCommit.rejected(
@@ -306,33 +330,39 @@ public class TariffManager {
     }
 
     private static PublishedImage imageFromSection(JSONObject section) {
-        List<TariffProfile> parsed = new ArrayList<>();
         List<String> pending = pendingRepricesFromSection(section);
-        String requestedDefault = "";
-        if (section != null) {
-            requestedDefault = section.optString(KEY_DEFAULT_ID, "");
-            JSONArray tariffs = section.optJSONArray(KEY_TARIFFS);
-            if (tariffs != null) {
-                for (int i = 0; i < tariffs.length()
-                        && parsed.size() < MAX_PROFILES; i++) {
-                    JSONObject profile = tariffs.optJSONObject(i);
-                    if (profile != null) parsed.add(new TariffProfile(profile));
-                }
-            }
-        }
-        String publishedDefault = "";
-        for (TariffProfile profile : parsed) {
-            if (requestedDefault.equals(profile.getId())) {
-                publishedDefault = requestedDefault;
-                break;
-            }
-        }
+        String requestedDefault = section != null ? section.optString(KEY_DEFAULT_ID, "") : "";
+        List<TariffProfile> parsed = parseProfiles(section);
+        String publishedDefault = resolvePublishedDefault(parsed, requestedDefault);
         return new PublishedImage(
                 Collections.unmodifiableList(parsed),
                 publishedDefault,
                 Collections.unmodifiableList(pending),
                 Collections.unmodifiableMap(
                         pendingRepriceTokensFromSection(section)));
+    }
+
+    private static List<TariffProfile> parseProfiles(JSONObject section) {
+        List<TariffProfile> parsed = new ArrayList<>();
+        if (section != null) {
+            JSONArray tariffs = tariffsArrayFromSection(section);
+            for (int i = 0; i < tariffs.length()
+                    && parsed.size() < MAX_PROFILES; i++) {
+                JSONObject profile = tariffs.optJSONObject(i);
+                if (profile != null) parsed.add(new TariffProfile(profile));
+            }
+        }
+        return parsed;
+    }
+
+    private static String resolvePublishedDefault(List<TariffProfile> parsed,
+            String requestedDefault) {
+        for (TariffProfile profile : parsed) {
+            if (requestedDefault.equals(profile.getId())) {
+                return requestedDefault;
+            }
+        }
+        return "";
     }
 
     private void publishImage(PublishedImage image) {
@@ -616,6 +646,10 @@ public class TariffManager {
         // PINNED this profile as the catch-all. A tariff is never auto-promoted to
         // default (see add()), so the global rate stays the fallback until they ask
         // otherwise.
+        return resolvePinnedDefault(isDc);
+    }
+
+    private TariffProfile resolvePinnedDefault(int isDc) {
         TariffProfile def = findById(defaultTariffId);
         if (def != null && def.isEnabled() && def.rateFor(isDc) > 0) return def;
         return null;
@@ -625,22 +659,10 @@ public class TariffManager {
      * Monetary-snapshot variant of {@link #resolve}; a config read failure is an error, not "no tariff".
      */
     public synchronized TariffProfile resolveStrict(double lat, double lng, int isDc) {
-        try {
-            // Monetary snapshots re-verify the durable source even when a cache is already
-            // published. A transient read failure must defer the close, not freeze stale pricing.
-            loadStrict();
-        } catch (Exception e) {
-            loaded = false;
-            lastLoadFailure = e.getMessage() != null
-                    ? e.getMessage() : e.getClass().getSimpleName();
-            throw new IllegalStateException(
-                    "tariff config unavailable: " + lastLoadFailure, e);
-        }
+        requireFreshPricingConfig();
         TariffProfile inCircle = resolveInCircleLoaded(lat, lng, isDc);
         if (inCircle != null) return inCircle;
-        TariffProfile def = findById(defaultTariffId);
-        if (def != null && def.isEnabled() && def.rateFor(isDc) > 0) return def;
-        return null;
+        return resolvePinnedDefault(isDc);
     }
 
     /**
@@ -662,7 +684,15 @@ public class TariffManager {
     }
 
     public synchronized TariffProfile resolveInCircleStrict(double lat, double lng, int isDc) {
+        requireFreshPricingConfig();
+        return resolveInCircleLoaded(lat, lng, isDc);
+    }
+
+    /** Caller holds the manager monitor; do not replay database work here. */
+    private void requireFreshPricingConfig() {
         try {
+            // Monetary snapshots re-verify the durable source even when a cache is already
+            // published. A transient read failure must defer the close, not freeze stale pricing.
             loadStrict();
         } catch (Exception e) {
             loaded = false;
@@ -671,7 +701,6 @@ public class TariffManager {
             throw new IllegalStateException(
                     "tariff config unavailable: " + lastLoadFailure, e);
         }
-        return resolveInCircleLoaded(lat, lng, isDc);
     }
 
     private TariffProfile resolveInCircleLoaded(double lat, double lng, int isDc) {
@@ -737,11 +766,6 @@ public class TariffManager {
         String token = pendingRepriceTokens.get(key);
         return token == null || token.isEmpty()
                 ? null : new RepriceIntent(key, token);
-    }
-
-    public synchronized boolean completePendingReprice(String tariffId) {
-        RepriceIntent intent = pendingRepriceIntent(tariffId);
-        return intent == null || completePendingReprice(intent);
     }
 
     synchronized boolean completePendingReprice(RepriceIntent intent) {
@@ -883,39 +907,38 @@ public class TariffManager {
                     JSONObject root =
                             UnifiedConfigManager.readDurableConfigStrict();
                     JSONObject section = root.optJSONObject(SECTION);
-                    JSONArray tariffs = section != null
-                            ? section.optJSONArray(KEY_TARIFFS) : null;
+                    JSONArray tariffs = tariffsArrayFromSection(section);
                     JSONObject target = null;
-                    if (tariffs != null) {
-                        for (int i = 0; i < tariffs.length(); i++) {
-                            JSONObject candidate = tariffs.optJSONObject(i);
-                            if (candidate != null
-                                    && id.equals(candidate.optString("id", ""))) {
-                                target = candidate;
-                                break;
-                            }
+                    for (int i = 0; i < tariffs.length(); i++) {
+                        JSONObject candidate = tariffs.optJSONObject(i);
+                        if (candidate != null
+                                && id.equals(candidate.optString("id", ""))) {
+                            target = candidate;
+                            break;
                         }
                     }
 
                     // A historical row may reference a profile the user later deleted.
                     // The fresh durable snapshot is already the committed result.
                     if (target == null) {
-                        return usageSnapshot(section, false);
+                        return usageSnapshot(section);
                     }
                     if (target.optInt("useCount", 0) == normalizedCount
                             && target.optLong("lastUsedAt", 0L) == normalizedLastUsed) {
-                        return usageSnapshot(section, false);
+                        return usageSnapshot(section);
                     }
 
-                    // Patch the current durable profile in place so unknown fields, peer
-                    // tariff edits, and the current defaultTariffId all survive unchanged.
+                    // Patch the profile and publish a canonical tariffs array. Legacy
+                    // configs stored one profile as an object; writing the normalized
+                    // array migrates them without dropping sibling rows.
                     target.put("useCount", normalizedCount);
                     target.put("lastUsedAt", normalizedLastUsed);
+                    section.put(KEY_TARIFFS, tariffs);
                     if (!UnifiedConfigManager.saveConfig(root)) {
                         return UsageReconcileResult.failure(
                                 "config persistence rejected usage replay");
                     }
-                    return usageSnapshot(section, true);
+                    return usageSnapshot(section);
                 } catch (Exception e) {
                     return UsageReconcileResult.failure(
                             e.getMessage() != null
@@ -946,126 +969,42 @@ public class TariffManager {
 
     /** Build an immutable manager image detached from the root passed to saveConfig(). */
     private static UsageReconcileResult usageSnapshot(
-            JSONObject section, boolean persisted) {
-        List<TariffProfile> parsed = new ArrayList<>();
-        String requestedDefault = "";
-        if (section != null) {
-            requestedDefault = section.optString(KEY_DEFAULT_ID, "");
-            JSONArray tariffs = section.optJSONArray(KEY_TARIFFS);
-            if (tariffs != null) {
-                for (int i = 0; i < tariffs.length()
-                        && parsed.size() < MAX_PROFILES; i++) {
-                    JSONObject profile = tariffs.optJSONObject(i);
-                    if (profile != null) parsed.add(new TariffProfile(profile));
-                }
-            }
-        }
-        String publishedDefault = "";
-        for (TariffProfile profile : parsed) {
-            if (requestedDefault.equals(profile.getId())) {
-                publishedDefault = requestedDefault;
-                break;
-            }
-        }
+            JSONObject section) {
+        String requestedDefault = section != null ? section.optString(KEY_DEFAULT_ID, "") : "";
+        List<TariffProfile> parsed = parseProfiles(section);
+        String publishedDefault = resolvePublishedDefault(parsed, requestedDefault);
         return UsageReconcileResult.success(
-                Collections.unmodifiableList(parsed), publishedDefault, persisted);
+                Collections.unmodifiableList(parsed), publishedDefault);
     }
 
     private static final class UsageReconcileResult {
         final boolean success;
         final List<TariffProfile> profiles;
         final String defaultTariffId;
-        final boolean persisted;
         final String failure;
 
         private UsageReconcileResult(
                 boolean success,
                 List<TariffProfile> profiles,
                 String defaultTariffId,
-                boolean persisted,
                 String failure) {
             this.success = success;
             this.profiles = profiles;
             this.defaultTariffId = defaultTariffId;
-            this.persisted = persisted;
             this.failure = failure;
         }
 
         static UsageReconcileResult success(
                 List<TariffProfile> profiles,
-                String defaultTariffId,
-                boolean persisted) {
+                String defaultTariffId) {
             return new UsageReconcileResult(
-                    true, profiles, defaultTariffId, persisted, "");
+                    true, profiles, defaultTariffId, "");
         }
 
         static UsageReconcileResult failure(String failure) {
             return new UsageReconcileResult(
-                    false, Collections.emptyList(), "", false, failure);
+                    false, Collections.emptyList(), "", failure);
         }
-    }
-
-    /**
-     * Note that a tariff priced a session.
-     *
-     * <p>Current close paths replay authoritative aggregate counts through
-     * {@link #reconcileUsage}. This compatibility entry point still performs an
-     * increment, but patches only the current durable profile under the config
-     * lock; it never serializes the process-local tariff array.
-     */
-    public synchronized void markUsed(String id, long whenMs) {
-        if (id == null || id.isEmpty()) return;
-        commitMutation(document -> {
-            int idx = findProfileIndex(document.tariffs, id);
-            if (idx < 0) return StagedMutation.rejected("tariff not found");
-            JSONObject durable = document.tariffs.getJSONObject(idx);
-            TariffProfile profile = new TariffProfile(durable);
-            profile.markUsed(whenMs);
-            document.tariffs.put(
-                    idx, mergeCanonicalProfile(durable, profile));
-            return StagedMutation.accepted(profile);
-        });
-    }
-
-    /**
-     * Compatibility no-op. Usage metadata is now persisted either immediately by
-     * {@link #markUsed} or idempotently from database aggregates by
-     * {@link #reconcileUsage}; there is no process-local full-array buffer to flush.
-     */
-    public synchronized void flushPendingUsage() {
-        // Intentionally empty.
-    }
-
-    /**
-     * Profiles ordered for display: most-recently-used first, then most-used,
-     * then newest. Keeps the tariff the driver actually uses at the top of the
-     * list instead of whatever order they happened to create things in.
-     */
-    public List<TariffProfile> getProfilesForDisplay() {
-        List<TariffProfile> list = getProfiles();
-        Collections.sort(list, new Comparator<TariffProfile>() {
-            @Override
-            public int compare(TariffProfile a, TariffProfile b) {
-                if (a.getLastUsedAt() != b.getLastUsedAt()) {
-                    return Long.compare(b.getLastUsedAt(), a.getLastUsedAt());
-                }
-                if (a.getUseCount() != b.getUseCount()) {
-                    return Integer.compare(b.getUseCount(), a.getUseCount());
-                }
-                return Long.compare(b.getCreatedAt(), a.getCreatedAt());
-            }
-        });
-        return list;
-    }
-
-    /**
-     * API payload: the ordered profile list plus the default id and, when a
-     * location is known, which profile currently matches — that's what lets the
-     * UI show "auto-applies here" against the live position.
-     */
-    public synchronized JSONObject toStatusJson(double lat, double lng)
-            throws Exception {
-        return toStatusJson(loadVerifiedConfig(), lat, lng);
     }
 
     /**
@@ -1083,18 +1022,7 @@ public class TariffManager {
         JSONObject out = new JSONObject();
         JSONArray arr = new JSONArray();
         List<TariffProfile> ordered = new ArrayList<>(image.profiles);
-        Collections.sort(ordered, new Comparator<TariffProfile>() {
-            @Override
-            public int compare(TariffProfile a, TariffProfile b) {
-                if (a.getLastUsedAt() != b.getLastUsedAt()) {
-                    return Long.compare(b.getLastUsedAt(), a.getLastUsedAt());
-                }
-                if (a.getUseCount() != b.getUseCount()) {
-                    return Integer.compare(b.getUseCount(), a.getUseCount());
-                }
-                return Long.compare(b.getCreatedAt(), a.getCreatedAt());
-            }
-        });
+        Collections.sort(ordered, DISPLAY_ORDER);
         for (TariffProfile p : ordered) arr.put(p.toJson());
         out.put("tariffs", arr);
         out.put("defaultTariffId", image.defaultTariffId);

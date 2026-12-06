@@ -303,7 +303,9 @@ public final class ChargingEventNotifier {
         }
         if (isFinite(socPercent)) {
             if (body.length() > 0) body.append(" • ");
-            body.append((int) Math.round(socPercent)).append("%");
+            // The catalog places the percent sign ("56%", French "56 %"); digits stay as before.
+            body.append(Messages.get("notifications.charging_soc_percent",
+                    String.valueOf((int) Math.round(socPercent))));
         }
 
         JSONObject data = new JSONObject();
@@ -330,7 +332,8 @@ public final class ChargingEventNotifier {
         String reason = stateLabel(stateCode);
         StringBuilder body = new StringBuilder(reason);
         if (isFinite(socPercent)) {
-            body.append(" • ").append((int) Math.round(socPercent)).append("%");
+            body.append(" • ").append(Messages.get("notifications.charging_soc_percent",
+                    String.valueOf((int) Math.round(socPercent))));
         }
 
         JSONObject data = new JSONObject();
@@ -437,6 +440,14 @@ public final class ChargingEventNotifier {
     }
 
     private static String formatKw(double kw) {
-        return String.format(java.util.Locale.US, "%.1f", Math.abs(kw));
+        // Decimal mark follows the push language once its title is translated.
+        java.util.Locale loc = java.util.Locale.US;
+        try {
+            if (Messages.hasOwnTranslation("notifications.charging_started")) {
+                loc = java.util.Locale.forLanguageTag(
+                        com.overdrive.app.server.LocaleManager.get());
+            }
+        } catch (Throwable ignored) { /* no catalog: keep "7.4" */ }
+        return String.format(loc, "%.1f", Math.abs(kw));
     }
 }

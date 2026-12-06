@@ -1,12 +1,13 @@
 package com.overdrive.app.geo;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.surveillance.SrtWriter;
 
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -56,12 +57,8 @@ public final class LocationSidecarWriter {
     private final ExecutorService executor;
 
     private LocationSidecarWriter() {
-        this.executor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "LocationSidecar");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        this.executor = Executors.newSingleThreadExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("LocationSidecar", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE));
     }
 
     public static LocationSidecarWriter getInstance() {
@@ -117,7 +114,11 @@ public final class LocationSidecarWriter {
             // per-camera zoom regions. Only stamped when non-default so
             // standard clips keep their exact pre-feature on-disk shape.
             String layout = readRecordingLayout();
-            boolean dashcam = "dashcam".equals(layout);
+            org.json.JSONObject lens = com.overdrive.app.surveillance.LensTag.forFile(mp4File);
+            org.json.JSONObject grid = com.overdrive.app.surveillance.LensTag.gridForFile(mp4File);
+            // Lens/grid-tagged clips are a 2x2 grid; else what the recorder composed, else the setting.
+            boolean dashcam = com.overdrive.app.surveillance.LensTag.stampsDashcam(
+                    mp4File, "dashcam".equals(layout), lens, grid);
 
             // Geo is writable only when the per-flow toggle is on AND we have
             // a usable fix. When it isn't, we used to skip the sidecar
@@ -126,53 +127,44 @@ public final class LocationSidecarWriter {
             // geo write nothing (identical to the pre-feature shape).
             boolean geoOk = isGeocodingEnabledForFlow(flow)
                     && effectiveStart != null && effectiveStart.hasFix();
-            if (!geoOk) {
-                if (dashcam) {
-                    JSONObject layoutOnly = new JSONObject();
-                    layoutOnly.put("version", 3);
-                    layoutOnly.put("layout", layout);
-                    writeJsonAtomic(mp4File, layoutOnly);
-                    try {
-                        com.overdrive.app.server.RecordingsIndex.getInstance().upsert(mp4File);
-                    } catch (Throwable t) {
-                        logger.warn("Index upsert after layout sidecar write failed for "
-                                + mp4File.getName() + ": " + t.getMessage());
-                    }
-                }
-                return;
-            }
+            if (!geoOk && !dashcam && lens == null && grid == null) return;
 
             // ---- JSON sidecar (v3-compatible subset) ----
             JSONObject root = new JSONObject();
             root.put("version", 3);
-            if (dashcam) root.put("layout", layout);
+            if (dashcam) root.put("layout", "dashcam");
+            if (lens != null) root.put("lens", lens);
+            if (grid != null) root.put(com.overdrive.app.surveillance.LensTag.GRID, grid);
             // durationMs unknown to this writer — the recorder owns it.
             // Readers tolerate absence; if a sentry reader tries
             // durationMs/0 they'll just get the default.
-            JSONObject geo = new JSONObject();
-            geo.put("start", effectiveStart.toJson());
-            // For cam_*/proximity_* clips we don't have a "peak" event
-            // (no actor tracking) — capture the recording-end fix as
-            // {@code geo.end} so e.g. a long dashcam clip carries the
-            // trip-end coordinate.
-            GeoSnapshot endGeo = GeoSnapshot.capture(0L);
-            if (endGeo.hasFix()) {
-                geo.put("end", endGeo.toJson());
+            if (geoOk) {
+                JSONObject geo = new JSONObject();
+                geo.put("start", effectiveStart.toJson());
+                // For cam_*/proximity_* clips we don't have a "peak" event
+                // (no actor tracking) — capture the recording-end fix as
+                // {@code geo.end} so e.g. a long dashcam clip carries the
+                // trip-end coordinate.
+                GeoSnapshot endGeo = GeoSnapshot.capture(0L);
+                if (endGeo.hasFix()) {
+                    geo.put("end", endGeo.toJson());
+                }
+                root.put("geo", geo);
             }
-            root.put("geo", geo);
 
             writeJsonAtomic(mp4File, root);
 
-            // Re-upsert the index so the just-written geo.start (and any
-            // geo.end) lands in /api/recordings without waiting on the
-            // FileObserver to spot the sidecar mtime change. The
-            // SidecarGeoUpdater's later mergePlace fires its own upsert.
+            // Re-upsert the index so the just-written metadata lands in
+            // /api/recordings without waiting on the FileObserver.
+            // The SidecarGeoUpdater's later mergePlace fires its own upsert.
             try {
                 com.overdrive.app.server.RecordingsIndex.getInstance().upsert(mp4File);
             } catch (Throwable t) {
-                logger.warn("Index upsert after geo sidecar write failed for "
-                        + mp4File.getName() + ": " + t.getMessage());
+                logger.warn("Index upsert after " + (geoOk ? "geo" : "layout")
+                        + " sidecar write failed for " + mp4File.getName() + ": " + t.getMessage());
             }
+
+            if (!geoOk) return;
 
             // ---- SRT prefix (location label at t=0 only) ----
             // Mirrors sentry: cache-only resolve, frozen-at-write. A
@@ -180,8 +172,11 @@ public final class LocationSidecarWriter {
             // don't emit a "Recording started" entry alone — sentry
             // does because it has actors; dashcam doesn't, and a
             // single-line SRT with just that key reads as noise).
+            PlaceResult cachedPlace = null;
             try {
-                writeSrtIfCached(mp4File, flow, effectiveStart);
+                cachedPlace = GeocodingResolver.getInstance().resolveCachedOnly(
+                        effectiveStart.lat, effectiveStart.lng, flow);
+                writeSrtIfCached(mp4File, cachedPlace);
             } catch (Throwable t) {
                 logger.warn("SRT prefix write failed for "
                         + mp4File.getName() + ": " + t.getMessage());
@@ -192,7 +187,7 @@ public final class LocationSidecarWriter {
             // and we re-merge inline; misses kick off the resolver
             // worker which calls SidecarGeoUpdater.mergePlaceForMp4
             // when Tier-B/C completes.
-            scheduleResolve(mp4File, flow, effectiveStart);
+            scheduleResolve(mp4File, flow, effectiveStart, cachedPlace);
         } catch (Throwable t) {
             logger.warn("writeSync failed for " + mp4File.getName()
                     + ": " + t.getMessage());
@@ -268,20 +263,20 @@ public final class LocationSidecarWriter {
             File jsonFile = new File(parent, base + ".json");
             File tmpFile = new File(jsonFile.getAbsolutePath() + ".tmp");
 
-            try (FileWriter fw = new FileWriter(tmpFile)) {
+            try (java.io.Writer fw = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(tmpFile), java.nio.charset.StandardCharsets.UTF_8)) {
                 fw.write(root.toString());
             }
 
-            if (!tmpFile.renameTo(jsonFile)) {
+            if (!RemovableStorageFs.renameTo(tmpFile, jsonFile)) {
                 // Same fallback pattern as sentry: direct rewrite when
                 // rename fails (cross-FS / SD-card quirks). Loses
                 // atomicity but keeps the data on disk.
-                try (FileWriter fw = new FileWriter(jsonFile)) {
+                try (java.io.Writer fw = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(jsonFile), java.nio.charset.StandardCharsets.UTF_8)) {
                     fw.write(root.toString());
                 }
-                try { tmpFile.delete(); } catch (Throwable ignored) {}
+                try { RemovableStorageFs.delete(tmpFile); } catch (Throwable ignored) {}
             }
-            try { jsonFile.setReadable(true, false); } catch (Throwable ignored) {}
+            try { RemovableStorageFs.setReadable(jsonFile, true, false); } catch (Throwable ignored) {}
             // Idle cleanup gate: sidecars land AFTER the mp4's save hook fired,
             // so without this bump their bytes stay invisible to the parked-tick
             // skip until the hourly backstop. Best-effort.
@@ -294,13 +289,9 @@ public final class LocationSidecarWriter {
         }
     }
 
-    private static void writeSrtIfCached(File mp4File, String flow,
-                                         GeoSnapshot startGeo) {
-        if (startGeo == null || !startGeo.hasFix()) return;
-        PlaceResult cached = GeocodingResolver.getInstance()
-                .resolveCachedOnly(startGeo.lat, startGeo.lng, flow);
-        if (cached == null) return;
-        String label = cached.shortLabel();
+    private static void writeSrtIfCached(File mp4File, PlaceResult cachedPlace) {
+        if (cachedPlace == null) return;
+        String label = cachedPlace.shortLabel();
         if (label == null || label.isEmpty()) return;
         SrtWriter srt = new SrtWriter();
         srt.addEvent(0L, SrtWriter.K_LOCATION_PREFIX, label);
@@ -317,15 +308,12 @@ public final class LocationSidecarWriter {
      * for Tier-C — we just hand it the flow.
      */
     private static void scheduleResolve(File mp4File, String flow,
-                                        GeoSnapshot startGeo) {
-        GeocodingResolver resolver = GeocodingResolver.getInstance();
-        PlaceResult fast = resolver.resolveCachedOnly(
-                startGeo.lat, startGeo.lng, flow);
-        if (fast != null) {
-            SidecarGeoUpdater.mergePlaceForMp4(mp4File, fast);
+                                        GeoSnapshot startGeo, PlaceResult cachedPlace) {
+        if (cachedPlace != null) {
+            SidecarGeoUpdater.mergePlaceForMp4(mp4File, cachedPlace);
             return;
         }
-        resolver.resolveAsync(startGeo.lat, startGeo.lng, flow, place -> {
+        GeocodingResolver.getInstance().resolveAsync(startGeo.lat, startGeo.lng, flow, place -> {
             if (place == null) return;
             SidecarGeoUpdater.mergePlaceForMp4(mp4File, place);
         });

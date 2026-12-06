@@ -44,34 +44,70 @@ public final class CameraConfigResolver {
         boolean requestedAutoProfile = selectedProfileId.isEmpty()
                 || CameraProfiles.PROFILE_AUTO.equalsIgnoreCase(selectedProfileId);
         boolean autoProfile = requestedAutoProfile && !dilink5;
-        // DiLink 100 legacy mode: the head unit, not the picked model, fixes the
-        // AVMCamera geometry (an "atto3-evo" pick would otherwise infer the
-        // DiLink 3 Atto 3 slice order). Stale probe ids from other modes are
-        // ignored so camera 0 (pano_h) is always used.
-        boolean dilink100 = autoProfile && !dilink4 && DiLink100Platform.isDiLink100();
+        if (autoProfile && !dilink4 && DiLink100Platform.isAvmPathActive()) {
+            return resolveDiLink100();
+        }
         String vehicleModelHint = preferSelectedVehicleModel(
                 readSelectedVehicleModel(), vehicleModel);
         CameraProfile profile = dilink5
                 ? CameraProfiles.get(CameraProfiles.PROFILE_DILINK5_SEALION7)
-                : dilink100
-                ? CameraProfiles.get(CameraProfiles.PROFILE_DILINK100_AVM)
                 : autoProfile
-                ? CameraProfiles.infer(vehicleModelHint)
+                ? CameraProfiles.infer(vehicleModelHint, DiLink5Platform.currentActiveMode(),
+                        android.os.Build.PRODUCT, android.os.Build.DEVICE)
                 : CameraProfiles.get(selectedProfileId);
+        if (autoProfile && AvmSurfaceTexturePlatform.usesByd100fTileOrder()) {
+            profile = AvmSurfaceTexturePlatform.byd100fProfile(profile);
+        }
 
-        int persistedPanoCameraId = (dilink5 || dilink100) ? profile.getPanoCameraId()
+        int persistedPanoCameraId = dilink5 ? profile.getPanoCameraId()
                 : optNonNegative(camera, "probedCameraId", profile.getPanoCameraId());
         int panoCameraId = persistedPanoCameraId;
-        boolean fixedGeometry = dilink5 || dilink100;
-        int panoSurfaceMode = fixedGeometry ? profile.getPanoSurfaceMode()
+        int panoSurfaceMode = dilink5 ? profile.getPanoSurfaceMode()
                 : optNonNegative(camera, "probedSurfaceMode", profile.getPanoSurfaceMode());
-        int panoWidth = fixedGeometry ? profile.getPanoWidth()
-                : optNonNegative(camera, "probedWidth", profile.getPanoWidth());
-        int panoHeight = fixedGeometry ? profile.getPanoHeight()
-                : optNonNegative(camera, "probedHeight", profile.getPanoHeight());
-        boolean manual = !fixedGeometry && camera.optBoolean("manualOverride", false);
-        boolean validated = fixedGeometry || camera.optBoolean("probedAndValidated", false);
-        boolean fallback = !fixedGeometry && camera.optBoolean("fallbackFromProbe", false);
+        // Saved dimensions may have been seeded from a profile rather than observed. A partial,
+        // zero, odd or implausibly large saved pair is never geometry; valid pairs are kept.
+        int savedWidth = camera.optInt("probedWidth", -1);
+        int savedHeight = camera.optInt("probedHeight", -1);
+        boolean savedGeometryUsable = isUsablePanoramicGeometry(savedWidth, savedHeight);
+        if (!dilink5 && !savedGeometryUsable && (savedWidth >= 0 || savedHeight >= 0)) {
+            logger.warn("Ignoring invalid saved panoramic geometry " + savedWidth + "x" + savedHeight
+                    + "; using profile dimensions");
+        }
+        int panoWidth = !dilink5 && savedGeometryUsable ? savedWidth : profile.getPanoWidth();
+        int panoHeight = !dilink5 && savedGeometryUsable ? savedHeight : profile.getPanoHeight();
+        boolean manual = !dilink5 && camera.optBoolean("manualOverride", false);
+        boolean validated = dilink5 || camera.optBoolean("probedAndValidated", false);
+        boolean fallback = !dilink5 && camera.optBoolean("fallbackFromProbe", false);
+
+        // Describe the values selected above without changing their precedence.
+        // In particular, even unvalidated legacy saves remain effective.
+        String cameraIdSource = CameraConfigProvenance.savedOrProfile(
+                dilink5, camera.optInt("probedCameraId", -1), manual, validated);
+        String surfaceModeSource = CameraConfigProvenance.savedOrProfile(
+                dilink5, camera.optInt("probedSurfaceMode", -1), false, false);
+        String geometrySource = dilink5 ? CameraConfigProvenance.MODE_PROFILE
+                : savedGeometryUsable ? CameraConfigProvenance.SAVED_UNVERIFIED
+                : CameraConfigProvenance.PROFILE_FALLBACK;
+
+        if (AvmSurfaceTexturePlatform.shouldResolvePanoramicTag(
+                com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode(),
+                autoProfile, manual, validated)) {
+            try {
+                AvmSurfaceTextureBackend.bootstrapVendorBridge();
+                int halCameraId = AvmCameraHelper.discoverPanoCameraId();
+                if (halCameraId >= 0) {
+                    panoCameraId = halCameraId;
+                    panoSurfaceMode = 0;
+                    cameraIdSource = CameraConfigProvenance.HAL_BMM_TAG;
+                    surfaceModeSource = CameraConfigProvenance.MODE_PROFILE;
+                    logger.info("SurfaceTexture panoramic HAL id=" + halCameraId
+                            + " preview=0; preserving profile geometry and role mapping");
+                }
+            } catch (Exception | LinkageError failure) {
+                logger.warn("SurfaceTexture camera discovery failed: "
+                        + failure.getMessage());
+            }
+        }
 
         if (dilink4) {
             // DIPlus panoramic recording does not use a vehicle-profile pin
@@ -94,6 +130,8 @@ public final class CameraConfigResolver {
                 }
                 panoCameraId = halSelection.getCameraId();
                 panoSurfaceMode = halSelection.getPreviewIndex();
+                cameraIdSource = CameraConfigProvenance.HAL_BMM_TAG;
+                surfaceModeSource = CameraConfigProvenance.HAL_TAG_PREVIEW_INDEX;
             }
             // Effective DI4 selection is HAL-owned, not a manual/profile pin.
             manual = false;
@@ -107,7 +145,7 @@ public final class CameraConfigResolver {
         JSONObject mappingsJson = camera.optJSONObject("roleMappings");
         // The native DiLink 5 hook emits one fixed canonical 2x2 order.
         // Do not let stale legacy role overrides desynchronize AI/preview geometry.
-        if (!fixedGeometry && mappingsJson != null) {
+        if (!dilink5 && mappingsJson != null) {
             for (CameraRole role : CameraRole.values()) {
                 JSONObject item = mappingsJson.optJSONObject(role.getKey());
                 CameraSourceRef sourceRef = CameraSourceRef.fromJson(item);
@@ -137,6 +175,9 @@ public final class CameraConfigResolver {
                 manual,
                 validated,
                 fallback,
+                cameraIdSource,
+                surfaceModeSource,
+                geometrySource,
                 roleMappings);
     }
 
@@ -158,6 +199,32 @@ public final class CameraConfigResolver {
                 false,
                 true,
                 false,
+                CameraConfigProvenance.MODE_PROFILE,
+                CameraConfigProvenance.MODE_PROFILE,
+                CameraConfigProvenance.MODE_PROFILE,
+                profile.getDefaultRoleMappings());
+    }
+
+    /**
+     * BYD100F DiLink 100, Default mode with the Auto profile: the head unit fixes the AVMCamera
+     * geometry. Probe results, manual ids and role overrides from other modes do not apply.
+     */
+    private static ResolvedCameraConfig resolveDiLink100() {
+        CameraProfile profile = CameraProfiles.dilink100Avm();
+        return new ResolvedCameraConfig(
+                profile,
+                CameraProfiles.PROFILE_AUTO,
+                true,
+                profile.getPanoCameraId(),
+                profile.getPanoWidth(),
+                profile.getPanoHeight(),
+                profile.getPanoSurfaceMode(),
+                false,
+                true,
+                false,
+                CameraConfigProvenance.MODE_PROFILE,
+                CameraConfigProvenance.MODE_PROFILE,
+                CameraConfigProvenance.MODE_PROFILE,
                 profile.getDefaultRoleMappings());
     }
 
@@ -290,6 +357,51 @@ public final class CameraConfigResolver {
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
+    /**
+     * Persist the recording engine (camera.recordingEngine = "cpu" / "gpu").
+     * Read when the pipeline starts, so callers restart the camera service.
+     */
+    public static boolean saveRecordingEngine(boolean cpu) {
+        return saveRecordingEngineMode(cpu ? com.overdrive.app.surveillance.RecordingEngine.CPU
+            : com.overdrive.app.surveillance.RecordingEngine.GPU);
+    }
+
+    /** "cpu", "gpu", or anything else for the platform default. */
+    public static boolean saveRecordingEngineMode(String mode) {
+        JSONObject update = new JSONObject();
+        putSafely(update, com.overdrive.app.surveillance.RecordingEngine.CONFIG_KEY,
+            com.overdrive.app.surveillance.RecordingEngine.normalize(mode));
+        // A deliberate choice retries the CPU even after a stored failure.
+        putSafely(update, com.overdrive.app.surveillance.RecordingEngine.BLOCK_KEY, "");
+        return UnifiedConfigManager.updateSection("camera", update);
+    }
+
+    /** camera.fastAiFrameCopy: native copy of AI frames off the GPU. Unset = on. */
+    public static final String FAST_AI_FRAME_COPY_KEY = "fastAiFrameCopy";
+
+    public static boolean isFastAiFrameCopyEnabled() {
+        try {
+            JSONObject cam = UnifiedConfigManager.loadConfig().optJSONObject("camera");
+            return cam == null || cam.optBoolean(FAST_AI_FRAME_COPY_KEY, true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static boolean saveFastAiFrameCopy(boolean enabled) {
+        JSONObject update = new JSONObject();
+        putSafely(update, FAST_AI_FRAME_COPY_KEY, enabled);
+        return UnifiedConfigManager.updateSection("camera", update);
+    }
+
+    /** Remember a CPU-engine failure for this app build (see RecordingEngine.BLOCK_KEY). */
+    public static boolean saveRecordingEngineBlock(String why) {
+        JSONObject update = new JSONObject();
+        putSafely(update, com.overdrive.app.surveillance.RecordingEngine.BLOCK_KEY,
+            com.overdrive.app.surveillance.RecordingEngine.blockEntry(why));
+        return UnifiedConfigManager.updateSection("camera", update);
+    }
+
     /** Shallow copy of a JSONObject — sufficient because role mappings are
      *  flat (string key → small JSONObject value). The values are themselves
      *  JSONObjects but we only ever overwrite or remove whole entries, never
@@ -307,10 +419,8 @@ public final class CameraConfigResolver {
     /**
      * Persist the user-selected camera profile (vehicle class). Empty / "auto"
      * resets to inferred-from-{@code ro.product.model}; any other id must
-     * exist in {@link CameraProfiles}. When switching to a known profile we
-     * seed {@code probedWidth/Height} from the profile defaults if not yet
-     * set, so the next pipeline init has correct strip geometry even before
-     * the runtime probe completes.
+     * exist in {@link CameraProfiles}. Profile defaults are resolved at runtime,
+     * never written as though they were observed probe dimensions.
      */
     public static boolean saveCameraProfile(String profileId) {
         if (isCamera2RuntimeSelected()) return false;
@@ -326,15 +436,18 @@ public final class CameraConfigResolver {
                 return false;
             }
             putSafely(update, "cameraProfile", profileId);
-            JSONObject section = getCameraSection();
-            CameraProfile profile = CameraProfiles.get(profileId);
-            if (!section.has("probedWidth"))  putSafely(update, "probedWidth",  profile.getPanoWidth());
-            if (!section.has("probedHeight")) putSafely(update, "probedHeight", profile.getPanoHeight());
         } else {
             logger.warn("Ignoring unknown camera profile: " + profileId);
             return false;
         }
         return UnifiedConfigManager.updateSection("camera", update);
+    }
+
+    /** Bounds only reject corrupt saved dimensions; they do not certify a HAL stream. */
+    static boolean isUsablePanoramicGeometry(int width, int height) {
+        return width >= 2 && height >= 2
+                && width <= 8192 && height <= 8192
+                && (width & 1) == 0 && (height & 1) == 0;
     }
 
     static String profileForMode(String profileId, boolean dilink5) {
@@ -475,6 +588,9 @@ public final class CameraConfigResolver {
         putSafely(out, "resolvedCameraProfileLabel", resolved.getProfile().getDisplayName());
         putSafely(out, "panoCameraId", resolved.getPanoCameraId());
         putSafely(out, "panoSurfaceMode", resolved.getPanoSurfaceMode());
+        putSafely(out, "panoCameraIdSource", resolved.getPanoCameraIdSource());
+        putSafely(out, "panoSurfaceModeSource", resolved.getPanoSurfaceModeSource());
+        putSafely(out, "panoGeometrySource", resolved.getPanoGeometrySource());
         putSafely(out, "panoWidth", resolved.getPanoWidth());
         putSafely(out, "panoHeight", resolved.getPanoHeight());
         boolean passiveApa = isPassiveApaModeEnabled();

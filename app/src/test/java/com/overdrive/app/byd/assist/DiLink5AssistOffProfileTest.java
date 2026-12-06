@@ -23,20 +23,25 @@ public class DiLink5AssistOffProfileTest {
     }
 
     @Test
-    public void readsTheFourVehicleKeysIndependently() throws Exception {
+    public void readsTheFiveVehicleKeysIndependently() throws Exception {
         JSONObject vehicle = new JSONObject()
                 .put("modelId", "sealion7")
                 .put(DiLink5AssistOffProfile.KEY_LDA, true)
-                .put(DiLink5AssistOffProfile.KEY_DMS, true);
+                .put(DiLink5AssistOffProfile.KEY_DMS, true)
+                .put(DiLink5AssistOffProfile.KEY_SLW, true);
         DiLink5AssistOffProfile p = DiLink5AssistOffProfile.fromVehicle(vehicle);
         assertTrue(p.anyEnabled());
         assertFalse(p.isEnabled(Control.CPD));
         assertTrue(p.isEnabled(Control.LDA));
         assertFalse(p.isEnabled(Control.ELKA));
         assertTrue(p.isEnabled(Control.DMS));
+        assertTrue(p.isEnabled(Control.SLW));
         // Non-boolean junk never enables.
-        JSONObject junk = new JSONObject().put(DiLink5AssistOffProfile.KEY_CPD, "yes");
+        JSONObject junk = new JSONObject()
+                .put(DiLink5AssistOffProfile.KEY_CPD, "yes")
+                .put(DiLink5AssistOffProfile.KEY_SLW, "yes");
         assertFalse(DiLink5AssistOffProfile.fromVehicle(junk).isEnabled(Control.CPD));
+        assertFalse(DiLink5AssistOffProfile.fromVehicle(junk).isEnabled(Control.SLW));
     }
 
     @Test
@@ -45,15 +50,19 @@ public class DiLink5AssistOffProfileTest {
         assertEquals("assistOffLda", DiLink5AssistOffProfile.keyFor(Control.LDA));
         assertEquals("assistOffElka", DiLink5AssistOffProfile.keyFor(Control.ELKA));
         assertEquals("assistOffDms", DiLink5AssistOffProfile.keyFor(Control.DMS));
+        assertEquals("assistOffSlw", DiLink5AssistOffProfile.keyFor(Control.SLW));
     }
 
     @Test
     public void toJsonUsesTheShortControlKeys() throws Exception {
-        JSONObject json = new DiLink5AssistOffProfile(true, false, true, false).toJson();
-        assertEquals(4, json.length());
+        JSONObject json = new DiLink5AssistOffProfile(true, false, true, false, true).toJson();
+        assertEquals(5, json.length());
         assertTrue(json.getBoolean("cpd"));
         assertFalse(json.getBoolean("lda"));
         assertTrue(json.getBoolean("elka"));
         assertFalse(json.getBoolean("dms"));
+        assertTrue(json.getBoolean("slw"));
+        // 4-arg constructor defaults SLW off.
+        assertFalse(new DiLink5AssistOffProfile(true, true, true, true).isEnabled(Control.SLW));
     }
 }

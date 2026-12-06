@@ -24,6 +24,7 @@
     'use strict';
     var STORAGE_KEY = 'overdrive_theme';
     var DEFAULT_THEME = 'dark';
+    var themeSelectedLocally = false;
 
     // Direction has to be on <html> before the stylesheet, same as the theme.
     // core.js only sets dir after the language file arrives, so every Hebrew
@@ -49,39 +50,42 @@
     // Translate [data-i18n] text while the HTML is still being parsed, so a
     // non-English page paints translated from the very first frame instead of
     // showing the English markup until core.js fetches the catalog. The
-    // catalog comes from (in order) the app bundle via AndroidBridge, the copy
-    // core.js cached in localStorage on the last load, or, on a cold cache
-    // only, a synchronous read of the same /i18n/<lang>.json. core.js picks up
-    // window.__odI18nEarly, does the full hydrate and refreshes the cache.
+    // catalog comes from the app bundle via AndroidBridge, else the copy
+    // core.js cached in localStorage on the last load, for the language
+    // core.js resolved then (this file has no resolveLang()). A cold cache
+    // paints as before: there is no synchronous fetch. core.js picks up
+    // window.__odI18nEarly, does the full hydrate and refreshes browser caches.
     // English users skip all of this.
     (function earlyI18n() {
         var code = '';
-        try { code = localStorage.getItem('overdrive_locale') || ''; } catch (e) {}
         try {
             if (window.AndroidBridge && typeof window.AndroidBridge.getAppLocale === 'function') {
-                code = window.AndroidBridge.getAppLocale() || code;
+                code = window.AndroidBridge.getAppLocale() || '';
             }
         } catch (e) {}
-        if (!code && navigator.language) code = navigator.language;
+        if (!code) {
+            try { code = localStorage.getItem('overdrive_i18n_catalog_lang') || ''; } catch (e) {}
+        }
         if (/^iw(-|$)/i.test(code)) code = 'he';
         if (/^he-/i.test(code)) code = 'he';
         if (!code || /^en(-|$)/i.test(code)) return;
+        var fromBundle = false;
         function load(lang) {
             try {
                 if (window.AndroidBridge && typeof window.AndroidBridge.getI18nCatalog === 'function') {
                     var b = window.AndroidBridge.getI18nCatalog(lang);
-                    if (b) return JSON.parse(b);
+                    if (b) {
+                        var parsed = JSON.parse(b);
+                        if (parsed) {
+                            fromBundle = true;
+                            return parsed;
+                        }
+                    }
                 }
             } catch (e) {}
             try {
                 var c = localStorage.getItem('overdrive_i18n_catalog_' + lang);
                 if (c) return JSON.parse(c);
-            } catch (e) {}
-            try {
-                var x = new XMLHttpRequest();
-                x.open('GET', '/i18n/' + lang + '.json', false);
-                x.send();
-                if (x.status === 200) return JSON.parse(x.responseText);
             } catch (e) {}
             return null;
         }
@@ -93,12 +97,16 @@
             for (var i = 0; i < parts.length && cur != null; i++) cur = cur[parts[i]];
             return cur;
         }
+        // Each element is translated once. A later text-node record under an element already
+        // done is a page script writing it, and the script's text must win.
         function apply(el) {
+            if (el.__odI18nEarly) return;
             var v = look(el.getAttribute('data-i18n'));
             if (typeof v !== 'string') return;
             for (var c = el.firstChild; c; c = c.nextSibling) {
                 if (c.nodeType === 3 && /\S/.test(c.nodeValue)) {
                     if (c.nodeValue !== v) c.nodeValue = v;
+                    el.__odI18nEarly = true;
                     return;
                 }
             }
@@ -121,7 +129,8 @@
         var existing = document.querySelectorAll('[data-i18n]');
         for (var e = 0; e < existing.length; e++) apply(existing[e]);
         obs.observe(document.documentElement, { childList: true, subtree: true });
-        window.__odI18nEarly = { lang: code, catalog: cat, stop: function () { obs.disconnect(); } };
+        window.__odI18nEarly = { lang: code, catalog: cat, fromBundle: fromBundle,
+            stop: function () { obs.disconnect(); } };
     })();
 
     // ─── Step 0: viewport-height stabilizer ─────────────────────────────────
@@ -249,12 +258,13 @@
     // truth there; syncing the web preference would let it flicker over
     // the app's value on the next data-theme stamp).
     function syncWithServer() {
-        if (IN_APP_WEBVIEW) return;
+        if (IN_APP_WEBVIEW || themeSelectedLocally) return;
         try {
             fetch('/api/settings/appearance', { credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.json() : null; })
                 .then(function (j) {
-                    if (!j || !j.theme) return;
+                    // A late bootstrap response must not undo an explicit local choice.
+                    if (themeSelectedLocally || !j || !j.theme) return;
                     var serverTheme = j.theme;
                     var local = readStoredTheme();
                     if (serverTheme !== local) {
@@ -272,7 +282,8 @@
     }
 
     // ─── Step 3: system-mode listener ──────────────────────────────────────
-    if (window.matchMedia) {
+    // Android owns the embedded theme, including subsequent appearance changes.
+    if (!IN_APP_WEBVIEW && window.matchMedia) {
         var sysMq = window.matchMedia('(prefers-color-scheme: light)');
         var sysListener = function () {
             if (readStoredTheme() === 'auto') {
@@ -299,6 +310,7 @@
          */
         set: function (value) {
             if (value !== 'dark' && value !== 'light' && value !== 'auto') return;
+            themeSelectedLocally = true;
             try { localStorage.setItem(STORAGE_KEY, value); } catch (e) {}
             stamp(resolveEffective(value));
             try {
@@ -569,7 +581,7 @@
         // Default popup direction; applyPickerAnchor() may override.
         wrap.setAttribute('data-popup', 'up');
         wrap.innerHTML =
-            '<button class="byd-theme-fab" type="button" aria-label="Theme">' +
+            '<button class="byd-theme-fab" type="button" aria-label="' + t('theme.picker_aria', 'Theme') + '" data-i18n-attr="aria-label:theme.picker_aria">' +
               '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
                 '<circle cx="12" cy="12" r="4"></circle>' +
                 '<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>' +
@@ -698,6 +710,42 @@
         container.style.filter = filter;
         container.style.webkitFilter = filter;
     }
+    // Tiles come from the internet. Without a connection the map stayed blank with no
+    // explanation, so say why until the first tile arrives.
+    var TILE_TIMEOUT_MS = 20000;
+    function mapOfflineText() {
+        var i18n = window.BYD && window.BYD.i18n;
+        var v = i18n && i18n.t ? i18n.t('map.tiles_unavailable') : null;
+        return v && v !== 'map.tiles_unavailable' ? v : 'Map unavailable: check the internet connection';
+    }
+    function watchTileFailures(map, layer) {
+        var notice = null;
+        var loaded = false;
+        function show() {
+            if (loaded || notice) return;
+            var box = map.getContainer && map.getContainer();
+            if (!box) return;
+            notice = document.createElement('div');
+            notice.className = 'byd-map-offline';
+            notice.setAttribute('role', 'status');
+            notice.textContent = mapOfflineText();
+            notice.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);' +
+                'z-index:450;max-width:80%;padding:8px 12px;border-radius:8px;text-align:center;' +
+                'pointer-events:none;font:13px/1.35 var(--family-sans,sans-serif);' +
+                'background:var(--bg-elevated,rgba(0,0,0,.72));color:var(--text-primary,#fff);';
+            box.appendChild(notice);
+        }
+        // A request that hangs (no route, stalled proxy) never fires tileerror.
+        var timer = setTimeout(show, TILE_TIMEOUT_MS);
+        layer.on('tileerror', show);
+        layer.on('tileload', function () {
+            loaded = true;
+            clearTimeout(timer);
+            if (notice) { notice.remove(); notice = null; }
+        });
+        map.on('remove', function () { clearTimeout(timer); });
+    }
+
     /**
      * Attach the shared OSM.de layer and keep its filter in sync with the
      * current theme. The caller still owns the map and layer lifecycle.
@@ -716,6 +764,7 @@
         });
         layer.addTo(map);
         applyTileTheme(layer);
+        watchTileFailures(map, layer);
         var obs = new MutationObserver(function () {
             try { applyTileTheme(layer); }
             catch (e) { /* map may be mid-teardown — ignore */ }
@@ -728,7 +777,7 @@
     // Initial apply (favicon only — brand-logo imgs may not exist yet) and
     // observe future data-theme changes.
     try {
-        applyThemeIcons(resolveEffective(readStoredTheme()));
+        window.BYD.theme.applyIcons();
         // Re-apply on DOMContentLoaded so any markup injected synchronously
         // during parse (or by scripts running before us) picks up the right
         // icon. app-shell.js also calls BYD.theme.applyIcons() after mount.

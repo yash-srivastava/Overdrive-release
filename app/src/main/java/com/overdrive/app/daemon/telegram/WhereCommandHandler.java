@@ -60,7 +60,8 @@ public class WhereCommandHandler implements TelegramCommandHandler {
 
         JSONObject signage = s.optJSONObject("signage");
         if (signage != null && signage.optBoolean("found", false)) {
-            String label = signage.optString("label", "");
+            String label = com.overdrive.app.parking.ParkingNotifier.signageLabel(
+                    signage, signage.optString("label", ""));
             if (!label.isEmpty()) b.append("🅿️ ").append(esc(label)).append("\n");
         }
 
@@ -101,7 +102,11 @@ public class WhereCommandHandler implements TelegramCommandHandler {
         String hour = Messages.get("units.hour_compact");
         if (hour == null || hour.isEmpty() || "units.hour_compact".equals(hour)) hour = "h";
         String hourTail = "h".equals(hour) ? " h" : " " + hour;
-        if (h >= 48) return (h / 24) + " d " + (h % 24) + hourTail;
+        if (h >= 48) {
+            String day = Messages.get("units.day_compact");
+            if (day == null || day.isEmpty() || "units.day_compact".equals(day)) day = "d";
+            return (h / 24) + " " + day + " " + (h % 24) + hourTail;
+        }
         String unit = Messages.get("units.minute_compact");
         if (unit == null || unit.isEmpty() || "units.minute_compact".equals(unit)) unit = "m";
         String suffix = "m".equals(unit) ? " m" : " " + unit;

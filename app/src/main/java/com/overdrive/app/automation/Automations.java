@@ -21,9 +21,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.List;
@@ -99,6 +96,9 @@ public class Automations {
     // hot path) is a field read instead of a full stream scan of the map. Maintained under SAVE_LOCK
     // alongside every mutation. volatile for cross-thread visibility from the telemetry thread.
     private static volatile int enabledCount = 0;
+    // Service Mode is a runtime-only gate; it never mutates saved automation settings.
+    private static volatile boolean serviceModeDisabled = ServiceModeAutomationGate.isPaused();
+    private static volatile long serviceModePauseGeneration = 0L;
     // Bumped whenever the automation feature crosses the enabled/disabled boundary. A publisher
     // samples this before and after its callback so a complete disable -> enable cycle cannot hide
     // between two identical isDisabled() reads and silently drop the observed vehicle state.
@@ -715,6 +715,13 @@ public class Automations {
      * runaway nesting without killing the worker.
      */
     public static boolean runActionList(java.util.List<AutomationAction> actionList) {
+        // This path is also called by key mappings, quick controls, and nested
+        // action groups, which never pass through triggerActionsInternal.
+        if (serviceModeDisabled) {
+            ACTION_CHAIN_SUCCEEDED.set(false);
+            abortChain();
+            return false;
+        }
         if (actionList == null || Thread.currentThread().isInterrupted()) return false;
         int depth = RUN_DEPTH.get();
         if (depth >= MAX_RUN_DEPTH) {
@@ -733,6 +740,12 @@ public class Automations {
         boolean successful = true;
         try {
             for (AutomationAction automationAction : actionList) {
+                // A pause can begin in the middle of a long action chain.
+                if (serviceModeDisabled) {
+                    ACTION_CHAIN_SUCCEEDED.set(false);
+                    abortChain();
+                    break;
+                }
                 if (!activeQueuedDefinitionIsCurrent()) {
                     ACTION_CHAIN_SUCCEEDED.set(false);
                     abortChain();
@@ -828,14 +841,40 @@ public class Automations {
     }
 
     /**
-     * Whether automations are disabled.
-     * Disabled when there are no automations or all of them are disabled. Backed by an O(1) cached
-     * count (not a map scan) because this is called ~30x per telemetry snapshot on the daemon hot path.
-     *
-     * @return Whether the automation feature is enabled
+     * Whether automations have no enabled subscribers. Service Mode deliberately
+     * does not affect this predicate: publishers must still update live state.
      */
     public static boolean isDisabled() {
         return enabledCount == 0;
+    }
+
+    /** Runtime-only gate controlled by ServiceModeManager; persisted rules remain untouched. */
+    public static void setServiceModeDisabled(boolean disabled) {
+        boolean changed = false;
+        synchronized (SAVE_LOCK) {
+            if (serviceModeDisabled != disabled) {
+                serviceModeDisabled = disabled;
+                if (disabled) serviceModePauseGeneration++;
+                // Queue workers use this generation to observe a complete
+                // disable/enable transition even if it occurs between polls.
+                enabledStateGeneration++;
+                changed = true;
+            }
+        }
+        if (changed) {
+            if (disabled) AutomationQueue.discardServiceModeReplay();
+            AutomationQueue.checkWorkerState();
+        }
+    }
+
+    /** Used by direct action-group endpoints that do not pass through triggerActionsInternal. */
+    public static boolean isServiceModeDisabled() {
+        return serviceModeDisabled;
+    }
+
+    /** Distinguishes publications overlapping a Service Mode pause, even after End. */
+    static long serviceModePauseGeneration() {
+        return serviceModePauseGeneration;
     }
 
     /** Package-local generation used by {@link AutomationQueue} to detect hidden disable cycles. */
@@ -1326,12 +1365,24 @@ public class Automations {
                 String nm = e.getValue().getName();
                 if (nm.isEmpty()) {
                     String k = e.getKey();
-                    nm = "Automation " + (k.length() > 8 ? k.substring(0, 8) : k);
-                }
+                    nm = Messages.get("automation.unnamed_name", k.length() > 8 ? k.substring(0, 8) : k);
+                } else nm = shownName(nm);
                 arr.put(new JSONObject().put("id", e.getKey()).put("name", nm));
             }
         } catch (Exception ignored) {}
         return arr;
+    }
+
+    // The scheduled AI insights automation is saved with an English name
+    // (GenAiInsights.scheduleName); show it in the app language. The stored name stays English.
+    private static final java.util.regex.Pattern INSIGHTS_SCHEDULE_NAME =
+            java.util.regex.Pattern.compile("AI Insights \u00b7 (Daily|Weekly) (\\d{2}:\\d{2})");
+
+    private static String shownName(String nm) {
+        java.util.regex.Matcher m = INSIGHTS_SCHEDULE_NAME.matcher(nm);
+        if (!m.matches()) return nm;
+        return Messages.get("Weekly".equals(m.group(1))
+                ? "automation.insights_schedule_weekly" : "automation.insights_schedule_daily", m.group(2));
     }
 
     /**
@@ -1347,8 +1398,8 @@ public class Automations {
                 String nm = a.getName();
                 if (nm.isEmpty()) {
                     String k = e.getKey();
-                    nm = "Automation " + (k.length() > 8 ? k.substring(0, 8) : k);
-                }
+                    nm = Messages.get("automation.unnamed_name", k.length() > 8 ? k.substring(0, 8) : k);
+                } else nm = shownName(nm);
                 rows.add(new JSONObject().put("id", e.getKey()).put("name", nm)
                         .put("mode", a.getMode()).put("glyph", glyphOrBolt(a.getActions())));
             }
@@ -1391,7 +1442,7 @@ public class Automations {
             case "sunroof": case "sunshade": return "window";
             case "tailgate": return "boot";
             case "setAc": case "acAuto": case "acSync": case "acAutoOff": case "fanOnly": case "maxCool": case "airPurify":
-            case "setAcTemp": case "stepAcTemp": case "setAcFan": case "recirculation": case "frontDefrost": case "rearDefrost":
+            case "setAcTemp": case "stepAcTemp": case "setAcFan": case "stepAcFan": case "recirculation": case "airflow": case "frontDefrost": case "rearDefrost":
             case "steeringHeat": case "seat": case "remoteClimateSchedule": case "remoteClimateScheduleUpdate":
             case "remoteClimateScheduleDelete": return "fan";
             case "flash": case "findCar": case "drl": case "headlight_mode": case "headlightLevel": case "hazard":
@@ -1401,7 +1452,7 @@ public class Automations {
             case "notification": case "showToast": case "showDialog": case "speak": return "bell";
             case "api": case "mqttPublish": return "cloud";
             case "shell": return "terminal";
-            case "radio": case "playAudio": case "stopAudio": case "mediaControl": case "mediaVolume": case "volumeStep": return "music";
+            case "radio": case "playAudio": case "stopAudio": case "mediaControl": case "mediaVolume": case "volumeStep": case "engineSound": return "music";
             case "safeKeep": case "surveillance": return "shield";
             case "genAiInsight": return "sparkle";
             case "manualClip": case "recording": case "showCameraFeed": case "showCameraView": case "native_camera_view": return "camera";
@@ -1491,55 +1542,12 @@ public class Automations {
             if (!AUTOMATION_HOME.exists()) AUTOMATION_HOME.mkdirs();
             // Snapshot to bytes under the lock so the persisted content is internally consistent.
             byte[] bytes = toJson().toString().getBytes(StandardCharsets.UTF_8);
-            try (FileOutputStream fos = new FileOutputStream(AUTOMATION_TMP)) {
-                fos.write(bytes);
-                fos.getFD().sync();
-            } catch (IOException e) {
-                logger.error("Failed to write automations scratch file");
-                return false;
-            }
-            // Promote the existing good file to the backup before replacing it, so a failure while the
-            // live file is momentarily gone still leaves a recoverable copy. Only a file that PARSES
-            // may become the backup: the live file is the thing suspected of being corrupt (that is
-            // why .bak exists), and copying it blind destroys the last known good — after which a
-            // second interruption loses every automation.
-            if (AUTOMATION_CONFIG.exists() && isParseable(AUTOMATION_CONFIG)) {
-                copyFile(AUTOMATION_CONFIG, AUTOMATION_BACKUP);
-            }
-            if (!AUTOMATION_TMP.renameTo(AUTOMATION_CONFIG)) {
-                logger.error("Failed to promote automations scratch file to live config");
-                return false;
-            }
+            // Only parseable live data may replace the last-known-good backup.
+            if (!AutomationStoreFiles.save(AUTOMATION_TMP, AUTOMATION_CONFIG, AUTOMATION_BACKUP,
+                    bytes, file -> AutomationStoreFiles.isParseable(file, "automation", logger::warn),
+                    "automations", logger::error)) return false;
             logger.info("Saved " + automations.size() + " Automations to " + AUTOMATION_CONFIG);
             return true;
-        }
-    }
-
-    /** Whether a file holds parseable JSON, so it is fit to become the last-known-good backup. */
-    private static boolean isParseable(File file) {
-        try {
-            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
-            new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-            return true;
-        } catch (Exception e) {
-            logger.warn("Live automation config is unparseable — keeping the existing backup");
-            return false;
-        }
-    }
-
-    /**
-     * Copy a file's bytes. Best-effort; failures are logged but not fatal (the backup is a safety net,
-     * not the source of truth).
-     */
-    private static void copyFile(File from, File to) {
-        try (FileInputStream in = new FileInputStream(from);
-             FileOutputStream out = new FileOutputStream(to)) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            out.getFD().sync();
-        } catch (IOException e) {
-            logger.error("Failed to back up automations config");
         }
     }
 
@@ -1557,7 +1565,8 @@ public class Automations {
                     // Repair the live file NOW. Leaving it corrupt keeps the system one
                     // interruption away from total loss, and until it is repaired every save
                     // must decline to refresh the backup, so the .bak ages indefinitely.
-                    copyFile(AUTOMATION_BACKUP, AUTOMATION_CONFIG);
+                    AutomationStoreFiles.copy(AUTOMATION_BACKUP, AUTOMATION_CONFIG,
+                            "Failed to back up automations config", logger::error);
                     logger.info("Recovered automations from backup after live config was "
                             + "unreadable; restored the live config from it");
                     return;
@@ -1576,9 +1585,7 @@ public class Automations {
     private static boolean tryLoadFrom(File file) {
         if (!file.exists()) return false;
         try {
-            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
-            String content = new String(bytes, StandardCharsets.UTF_8);
-            JSONObject json = new JSONObject(content);
+            JSONObject json = AutomationStoreFiles.readObject(file);
             // Build into a scratch map first so a parse failure part-way can't leave the live map
             // half-populated on top of what was already loaded.
             Map<String, Automation> loaded = new java.util.HashMap<>();
@@ -1650,14 +1657,14 @@ public class Automations {
                     AutomationExecutionHistory.record(id, "trigger", "queued",
                             TimeUnit.NANOSECONDS.toMillis(
                                     System.nanoTime() - evaluationStartedAt),
-                            "Signal " + key + (conditionsMet
+                            "Signal " + key.getType() + (conditionsMet
                                     ? " matched conditions" : " selected else branch"));
                 } else if (AutomationQueue.removeFromQueue(id)) {
                     logger.info("Removing automation from queue: " + id);
                     AutomationExecutionHistory.record(id, "trigger", "conditions_not_met",
                             TimeUnit.NANOSECONDS.toMillis(
                                     System.nanoTime() - evaluationStartedAt),
-                            "Signal " + key + " did not satisfy conditions");
+                            "Signal " + key.getType() + " did not satisfy conditions");
                 }
             });
         }
@@ -2054,7 +2061,11 @@ public class Automations {
                 fire = false;
             }
             if (fire) {
+                // Treat observations made during a pause as consumed. State is
+                // still updated; neither the edge nor an unchanged post-End
+                // snapshot may replay it (chargingState, lock, etc.).
                 stateDelivered.put(key, value);
+                if (serviceModeDisabled) fire = false;
             } else if (edgeRestatement) {
                 // PRESERVE the existing mark rather than writing one. The point of a restatement is
                 // that the stored value moves back to the edge's value without disturbing delivery
@@ -2078,7 +2089,7 @@ public class Automations {
             }
             oldForEdge = previous[0] != null ? previous[0] : value;
         }
-        if (fire) {
+        if (fire && !serviceModeDisabled) {
             deliver(key, oldForEdge);
         }
     }
@@ -2216,7 +2227,18 @@ public class Automations {
     private static final java.util.Set<String> mqttChannelsSeen =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    /** Fixed ASCII on purpose: it is sent as the HTTP status reason of a rejected save. */
+    /** Read-only: every inbound MQTT channel seen since start, by name, with its latest payload (null if none). */
+    public static Map<String, String> mqttChannelPayloads() {
+        Map<String, String> out = new java.util.TreeMap<>();
+        for (String channel : mqttChannelsSeen) {
+            Value v = getStateValue(com.overdrive.app.automation.condition.BydEvent.mqttTrigger(channel));
+            Object payload = v instanceof BaseValue ? ((BaseValue<?>) v).getValue() : null;
+            out.put(channel, payload == null ? null : payload.toString());
+        }
+        return out;
+    }
+
+    /** English for logs; the save API and GenAI drafts send errors.automation_mqtt_channel_invalid. */
     public static final String MQTT_CHANNEL_ERROR =
             "MQTT channel names may only use letters, numbers, '.', '_' and '-'.";
 
@@ -2299,6 +2321,8 @@ public class Automations {
         private boolean recorded;
         private AutomationAction deferredAction;
         private boolean deferredActionCompleted;
+        // The deferral last written to the execution history (a Wait Until yields every tick).
+        private AutomationAction historyDeferredAction;
         private long resumeAtNanos;
         private AutomationAction pendingWaitAction;
         private long pendingWaitDeadlineNanos;
@@ -2378,6 +2402,10 @@ public class Automations {
      * commands, variable mutations, pauses, and other arbitrary prefixes are skipped.
      */
     static boolean triggerQueuedStateSetters(String id) {
+        if (serviceModeDisabled) {
+            logger.info("Skipping queued automation state setters while Service Mode is active: " + id);
+            return true;
+        }
         Automation automation = automations.get(id);
         if (automation == null || automation.isDisabled()) return true;
         long automationRevision = automation.enabledStateRevision();
@@ -2526,6 +2554,7 @@ public class Automations {
         ACTIVE_QUEUED_AUTOMATION_ID.set(id);
         ACTIVE_QUEUED_DEFINITION_REVISION.set(cursor.automationRevision);
         boolean allActionsSucceeded = true;
+        boolean chainWasAborted = false;
         try {
             while (cursor.nextAction < cursor.actions.size()) {
                 if (Thread.currentThread().isInterrupted()) return false;
@@ -2571,6 +2600,7 @@ public class Automations {
                 if (!ownsQueuedDefinition(id, cursor)) return true;
                 if (chainAborted()) {
                     allActionsSucceeded = false;
+                    chainWasAborted = true;
                     cursor.nextAction = cursor.actions.size();
                     break;
                 }
@@ -2580,10 +2610,13 @@ public class Automations {
                             && !"actionGroup".equals(automationAction.getType())) {
                         cursor.advance(QUEUE_ACTION_OCCURRENCES.get());
                     }
-                    AutomationExecutionHistory.record(id, "execution", "deferred",
-                            TimeUnit.NANOSECONDS.toMillis(
-                                    System.nanoTime() - executionStartedAt),
-                            "Action chain yielded and will resume at its saved cursor");
+                    if (cursor.historyDeferredAction != cursor.deferredAction) {
+                        cursor.historyDeferredAction = cursor.deferredAction;
+                        AutomationExecutionHistory.record(id, "execution", "deferred",
+                                TimeUnit.NANOSECONDS.toMillis(
+                                        System.nanoTime() - executionStartedAt),
+                                "Action chain yielded and will resume at its saved cursor");
+                    }
                     return false;
                 }
                 if (Thread.currentThread().isInterrupted()) {
@@ -2646,9 +2679,11 @@ public class Automations {
             saveToFile();
         }
         AutomationExecutionHistory.record(id, "execution",
-                allActionsSucceeded ? "completed" : "completed_with_failures",
+                chainWasAborted ? "aborted"
+                        : allActionsSucceeded ? "completed" : "completed_with_failures",
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - executionStartedAt),
-                "All remaining actions reached a terminal state");
+                chainWasAborted ? "The chain was aborted; the remaining actions were not run"
+                        : "All remaining actions reached a terminal state");
         return true;
     }
 
@@ -2675,6 +2710,11 @@ public class Automations {
             String id, boolean checkConditions, boolean recordStats, boolean explicit) {
         Automation automation = automations.get(id);
         if (automation == null) return false;
+
+        if (serviceModeDisabled) {
+            logger.info("Skipping automation actions while Service Mode is active: " + id);
+            return true;
+        }
 
         // Automatic work accepts only automatic mode. Explicit work additionally
         // accepts manual-only mode, but never a fully disabled automation.

@@ -12,11 +12,14 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.CompoundButton;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.overdrive.app.R;
+import com.overdrive.app.camera.DiLink100Platform;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.services.AutoStartReapply;
 import com.overdrive.app.services.KeepAliveAccessibilityService;
 import com.overdrive.app.util.BydDataCacheWhitelist;
 
@@ -29,16 +32,39 @@ import com.overdrive.app.util.BydDataCacheWhitelist;
  *
  * Re-show policy: the dialog re-appears every time PackageInfo.lastUpdateTime
  * advances past the stored marker. That covers first install, in-app update,
- * adb sideload, and any other replace path. BYD wipes its autostart whitelist
- * on every install, so the user MUST be reminded to re-enable it.
+ * adb sideload, and any other replace path. On DiLink 3, BYD wipes its autostart
+ * whitelist on every install, so the user must be reminded to re-enable it.
  */
 public class SetupGuideDialog {
+    // A BYD settings round trip from this guide keeps an unlocked PIN session.
+    private static final long SETUP_RETURN_GRACE_MS = 3 * 60_000L;
+
 
     private static final String TAG = "SetupGuideDialog";
     private static final String PREFS_NAME = "overdrive_setup";
     private static final String KEY_LAST_SEEN_INSTALL_TIME = "last_seen_install_time";
     private static final long AUTOSTART_SERVICE_WAIT_MS = 5000L;
     private static final long AUTOSTART_SERVICE_POLL_MS = 200L;
+
+    /** lv2-optin: the guide on screen, if any, so nothing else stacks on it. Main thread. */
+    private static java.lang.ref.WeakReference<AlertDialog> showing;
+
+    /** lv2-optin: whether the guide is on screen now. Main thread. */
+    public static boolean isShowing() {
+        AlertDialog d = showing != null ? showing.get() : null;
+        return d != null && d.isShowing();
+    }
+
+    /**
+     * lv2-optin: whether the guide is done for this install (Done tapped, or not needed), so it won't come up on this
+     * launch: what waits for the guide waits for this. One preference read and one package query.
+     */
+    public static boolean isDoneForCurrentInstall(Context context) {
+        long current = getCurrentInstallTime(context);
+        long lastSeen = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_LAST_SEEN_INSTALL_TIME, 0L);
+        return current > 0 && current <= lastSeen && !isShowing();
+    }
 
     /**
      * Show the setup guide if the app's last install/update time has advanced
@@ -54,8 +80,41 @@ public class SetupGuideDialog {
         }
 
         boolean isUpdate = lastSeen > 0L;
+        if (isUpdate && !isAutoStartStepNeeded(context)
+                && OverlayPermissionChecker.isGranted(context)) {
+            Log.i(TAG, "update guide skipped: no auto-start restriction on this firmware");
+            markCurrentInstallSeen(context);
+            return false;
+        }
+        // Opted in: AutoStartReapply redoes BYD's switch and resets this marker if it gives up.
+        if (isUpdate && AutoStartReapply.willHandleCurrentInstall(context)
+                && OverlayPermissionChecker.isGranted(context)) {
+            Log.i(TAG, "update guide skipped: auto-start is re-applied automatically");
+            markCurrentInstallSeen(context);
+            return false;
+        }
         show(context, isUpdate);
         return true;
+    }
+
+    /** False on firmware that has no auto-start restriction to lift (see {@link AutoStartStepPolicy}). */
+    static boolean isAutoStartStepNeeded(Context context) {
+        return AutoStartStepPolicy.applies(
+                DiLink5Platform.isSelected(),
+                DiLink100Platform.isByd100f(),
+                hasAutoStartManager(context));
+    }
+
+    /** BYD's auto-start manager can be opened by the deep link or its launcher entry. */
+    private static boolean hasAutoStartManager(Context context) {
+        try {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            return pm.resolveActivity(buildAppStartManagementIntent(), 0) != null
+                    || pm.getLaunchIntentForPackage(BYD_APPSTART_PKG) != null;
+        } catch (Throwable t) {
+            // Unknown: keep the step rather than hide one the car may need.
+            return true;
+        }
     }
 
     /** Force-show the setup guide (e.g., from a settings entry). */
@@ -110,14 +169,23 @@ public class SetupGuideDialog {
         final StepRow autoStartStep = new StepRow(view,
                 R.id.tvAutoStartTitle, R.id.tvAutoStartBody,
                 R.id.btnOpenAutoStart, R.id.ivAutoStartCheck);
-        autoStartStep.button.setOnClickListener(v -> {
-            autoStartStep.button.setEnabled(false);
-            autoStartStep.button.setText(context.getString(R.string.setup_autostart_enabling));
-            runAutoStartWhenServiceReady(
-                    context,
-                    autoStartStep,
-                    SystemClock.elapsedRealtime() + AUTOSTART_SERVICE_WAIT_MS);
-        });
+        if (!isAutoStartStepNeeded(context)) {
+            autoStartStep.markComplete(context, R.string.setup_autostart_not_needed);
+        } else {
+            autoStartStep.button.setOnClickListener(v -> {
+                com.overdrive.app.auth.PinSession.INSTANCE.expectReturn(SETUP_RETURN_GRACE_MS);
+                autoStartStep.button.setEnabled(false);
+                autoStartStep.button.setText(context.getString(R.string.setup_autostart_enabling));
+                runAutoStartWhenServiceReady(
+                        context,
+                        autoStartStep,
+                        SystemClock.elapsedRealtime() + AUTOSTART_SERVICE_WAIT_MS);
+            });
+            if (AutoStartReapply.isDoneForCurrentInstall(context)) {
+                autoStartStep.markComplete(context, R.string.setup_autostart_enabled);
+            }
+            bindAutoStartReapply(context, view, autoStartStep);
+        }
 
         // Step 3: Overlay permission
         final StepRow overlayStep = new StepRow(view,
@@ -127,6 +195,7 @@ public class SetupGuideDialog {
         renderOverlayPermission(context, overlayStep);
 
         overlayStep.button.setOnClickListener(v -> {
+            com.overdrive.app.auth.PinSession.INSTANCE.expectReturn(SETUP_RETURN_GRACE_MS);
             try {
                 Intent intent = new Intent(
                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -175,7 +244,7 @@ public class SetupGuideDialog {
 
         // "Don't show again" — record current install time so the dialog stays
         // suppressed until PackageInfo.lastUpdateTime advances (next install
-        // or update). BYD wipes the autostart whitelist on every install, so
+        // or update). BYD wipes the autostart whitelist on every install on DiLink 3, so
         // the marker naturally invalidates and the dialog reappears post-update.
         view.findViewById(R.id.btnDone).setOnClickListener(v -> {
             markCurrentInstallSeen(context);
@@ -198,6 +267,7 @@ public class SetupGuideDialog {
         // accidental dismiss shouldn't permanently silence the reminder.
         view.findViewById(R.id.btnSkip).setOnClickListener(v -> dialog.dismiss());
 
+        showing = new java.lang.ref.WeakReference<>(dialog);
         dialog.show();
     }
 
@@ -288,6 +358,7 @@ public class SetupGuideDialog {
             com.overdrive.app.services.AutoStartEnabler.Result result) {
         if (success) {
             Log.i(TAG, "autostart auto-enable done (result=" + result + ")");
+            AutoStartReapply.markDoneForCurrentInstall(context);
             step.markComplete(context, R.string.setup_autostart_enabled);
             return;
         }
@@ -299,6 +370,27 @@ public class SetupGuideDialog {
                 context.getString(R.string.setup_autostart_failed),
                 Toast.LENGTH_LONG).show();
         openAutoStartSettings(context);
+    }
+
+    /** The opt-in switch; turning it on also runs the step now if this install still needs it. */
+    private static void bindAutoStartReapply(Context context, View root, StepRow step) {
+        CompoundButton toggle = root.findViewById(R.id.swAutoStartReapply);
+        View hint = root.findViewById(R.id.tvAutoStartReapplyHint);
+        if (toggle == null) return;
+        int visibility = AutoStartReapply.isAvailable(context) ? View.VISIBLE : View.GONE;
+        toggle.setVisibility(visibility);
+        if (hint != null) hint.setVisibility(visibility);
+        if (visibility != View.VISIBLE) return;
+        toggle.setChecked(AutoStartReapply.isEnabled(context));
+        toggle.setOnCheckedChangeListener((button, on) -> {
+            AutoStartReapply.setEnabled(context, on);
+            if (on && !AutoStartReapply.isDoneForCurrentInstall(context)
+                    && step.button != null
+                    && step.button.getVisibility() == View.VISIBLE
+                    && step.button.isEnabled()) {
+                step.button.performClick();
+            }
+        });
     }
 
     private static void renderOverlayPermission(Context context, StepRow step) {
@@ -341,6 +433,7 @@ public class SetupGuideDialog {
     }
 
     private static void openAutoStartSettings(Context context) {
+        com.overdrive.app.auth.PinSession.INSTANCE.expectReturn(SETUP_RETURN_GRACE_MS);
         // 1) Canonical BYD deep link.
         try {
             Intent direct = buildAppStartManagementIntent();

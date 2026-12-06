@@ -1,6 +1,8 @@
 package com.overdrive.app.ui.util
 
 import android.util.Log
+import androidx.annotation.StringRes
+import com.overdrive.app.R
 import com.overdrive.app.ui.model.RecordingFile
 import com.overdrive.app.util.DaemonHttpClient
 import okhttp3.OkHttpClient
@@ -110,11 +112,6 @@ object RecordingsApiClient {
          */
         val parkingSessionId: String? = null
     ) {
-        /**
-         * Build the query string for /api/recordings. CSV joins to match
-         * the server's parseQuery (which splits on `,` and treats spaces
-         * as `%20`).
-         */
         /** Resolve which type param to send: types takes precedence over type. */
         private fun typeParam(): String? = when {
             types.isNotEmpty() -> types.joinToString(",")
@@ -122,26 +119,15 @@ object RecordingsApiClient {
             else -> null
         }
 
-        fun toQuery(page: Int, pageSize: Int): String {
-            val sb = StringBuilder()
-            sb.append("page=").append(page)
-            sb.append("&pageSize=").append(pageSize)
-            typeParam()?.let { sb.append("&type=").append(enc(it)) }
-            if (!date.isNullOrEmpty()) sb.append("&date=").append(enc(date))
-            if (classes.isNotEmpty()) sb.append("&class=").append(enc(classes.joinToString(",")))
-            if (severities.isNotEmpty()) sb.append("&severity=").append(enc(severities.joinToString(",")))
-            if (proximities.isNotEmpty()) sb.append("&proximity=").append(enc(proximities.joinToString(",")))
-            if (!place.isNullOrEmpty()) sb.append("&place=").append(enc(place))
-            if (!placeContains.isNullOrEmpty()) sb.append("&placeContains=").append(enc(placeContains))
-            if (!country.isNullOrEmpty()) sb.append("&country=").append(enc(country))
-            if (storages.isNotEmpty()) sb.append("&storage=").append(enc(storages.joinToString(",")))
-            if (!parkingSessionId.isNullOrEmpty()) sb.append("&parkingSessionId=").append(enc(parkingSessionId))
-            return sb.toString()
+        fun toQuery(page: Int, pageSize: Int): String = buildString {
+            append("page=").append(page).append("&pageSize=").append(pageSize)
+            appendFilters(this)
         }
 
-        /** Same as toQuery but without paging — for /places, /dates, /stats. */
-        fun toContextQuery(): String {
-            val sb = StringBuilder()
+        /** Same as toQuery but without paging — for /places. */
+        fun toContextQuery(): String = buildString { appendFilters(this) }
+
+        private fun appendFilters(sb: StringBuilder) {
             typeParam()?.let { appendParam(sb, "type", it) }
             if (!date.isNullOrEmpty()) appendParam(sb, "date", date)
             if (classes.isNotEmpty()) appendParam(sb, "class", classes.joinToString(","))
@@ -152,7 +138,6 @@ object RecordingsApiClient {
             if (!country.isNullOrEmpty()) appendParam(sb, "country", country)
             if (storages.isNotEmpty()) appendParam(sb, "storage", storages.joinToString(","))
             if (!parkingSessionId.isNullOrEmpty()) appendParam(sb, "parkingSessionId", parkingSessionId)
-            return sb.toString()
         }
 
         private fun appendParam(sb: StringBuilder, k: String, v: String) {
@@ -203,16 +188,19 @@ object RecordingsApiClient {
         val indexUnavailable: Boolean = false
     )
 
+    /** OverDrive's clips and the volume they're written to, as the daemon sees them. */
+    data class StorageVolume(val usedBytes: Long, val availableBytes: Long, val totalBytes: Long)
+
     data class IncidentPackDownload(
         val file: File? = null,
-        val error: String? = null
+        /** The daemon's own error text, already in the app language. */
+        val error: String? = null,
+        /** App-side failure, shown when the daemon sent no text. */
+        @StringRes val errorRes: Int? = null
     )
 
     /** /api/recordings/places row. */
     data class PlaceBucket(val key: String, val label: String, val count: Int)
-
-    /** /api/recordings/dates row. */
-    data class DateBucket(val date: String, val count: Int, val hasSentry: Boolean)
 
     // -------------------------------------------------------------------
     // Public API
@@ -224,16 +212,15 @@ object RecordingsApiClient {
      * failure — caller decides whether to surface the skeleton or wait.
      */
     fun fetchRecordings(filter: Filter, page: Int, pageSize: Int): Page? {
-        return try {
-            val url = "$BASE_URL/api/recordings?" + filter.toQuery(page, pageSize)
-            val body = httpGet(url) ?: return null
-            val root = JSONObject(body)
+        return fetchJson("fetchRecordings", {
+            "$BASE_URL/api/recordings?" + filter.toQuery(page, pageSize)
+        }) { root ->
             // Index-down is a distinct, retryable state — surface it instead
             // of collapsing to null (which the caller treats as "daemon
             // unreachable" and answers with a latched direct-FS fallback).
             if (root.optBoolean("indexUnavailable", false)) {
                 Log.w(TAG, "fetchRecordings: recordings index unavailable, retryable")
-                return Page(
+                return@fetchJson Page(
                     recordings = emptyList(),
                     totalCount = 0,
                     totalPages = 1,
@@ -248,7 +235,7 @@ object RecordingsApiClient {
             }
             if (!root.optBoolean("success", false)) {
                 Log.w(TAG, "fetchRecordings success=false: ${root.optString("error")}")
-                return null
+                return@fetchJson null
             }
             val warming = root.optBoolean("warming", false)
             val progress = root.optJSONObject("progress")
@@ -273,9 +260,6 @@ object RecordingsApiClient {
                 reconciling = root.optBoolean("reconciling", false),
                 retryAfterMs = root.optLong("retryAfterMs", 1500L)
             )
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchRecordings failed: ${t.message}")
-            null
         }
     }
 
@@ -318,11 +302,34 @@ object RecordingsApiClient {
         return all
     }
 
+    /**
+     * /api/settings/storage. The daemon (shell UID) can read the SD/USB recordings and knows which
+     * volume is active; this app UID can't, so sizing them here gave "0 B used" and internal free
+     * space. Null on failure.
+     */
+    fun fetchStorageVolume(): StorageVolume? =
+        fetchJson(null, { "$BASE_URL/api/settings/storage" }, ::parseStorageVolume)
+
+    /** Used = recordings, plus sentry clips when they share the volume; free/total of that volume. */
+    internal fun parseStorageVolume(root: JSONObject): StorageVolume? {
+        if (!root.optBoolean("success", false)) return null
+        val volume = root.optString("recordingsStorageTypeActive", "INTERNAL")
+        val (free, total) = when (volume) {
+            "USB" -> root.optLong("usbFreeSpace", -1L) to root.optLong("usbTotalSpace", -1L)
+            "SD_CARD" -> root.optLong("sdCardFreeSpace", -1L) to root.optLong("sdCardTotalSpace", -1L)
+            else -> root.optLong("internalFreeSpace", -1L) to root.optLong("internalTotalSpace", -1L)
+        }
+        if (free < 0L || total <= 0L) return null
+        var used = root.optLong("recordingsSize", 0L).coerceAtLeast(0L)
+        if (root.optString("surveillanceStorageTypeActive", "INTERNAL") == volume) {
+            used += root.optLong("surveillanceSize", 0L).coerceAtLeast(0L)
+        }
+        return StorageVolume(used, free, total)
+    }
+
     /** /api/recordings/stats. Null on failure. */
     fun fetchStats(): StatsPayload? {
-        return try {
-            val body = httpGet("$BASE_URL/api/recordings/stats") ?: return null
-            val root = JSONObject(body)
+        return fetchJson("fetchStats", { "$BASE_URL/api/recordings/stats" }) { root ->
             // Index down: report it explicitly rather than collapsing to null.
             // null means "daemon unreachable", which sends the caller down a
             // direct-FS aggregate that (on SD/USB, or when the walk finds
@@ -330,7 +337,7 @@ object RecordingsApiClient {
             // same lie this whole fix exists to remove, and it would sit
             // directly above the library's honest "index unavailable" card.
             if (root.optBoolean("indexUnavailable", false)) {
-                return StatsPayload(
+                return@fetchJson StatsPayload(
                     totalCount = 0, totalSize = 0, totalToday = 0,
                     normalCount = 0, normalSize = 0, normalToday = 0,
                     sentryCount = 0, sentrySize = 0, sentryToday = 0,
@@ -340,7 +347,7 @@ object RecordingsApiClient {
                     indexUnavailable = true
                 )
             }
-            if (!root.optBoolean("success", false)) return null
+            if (!root.optBoolean("success", false)) return@fetchJson null
             val warmObj = root.optJSONObject("indexState")
             StatsPayload(
                 totalCount = root.optLong("totalCount", 0),
@@ -362,20 +369,16 @@ object RecordingsApiClient {
                 warmingDone = warmObj?.optInt("done", 0) ?: 0,
                 warmingTotal = warmObj?.optInt("total", 0) ?: 0
             )
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchStats failed: ${t.message}")
-            null
         }
     }
 
     /** /api/recordings/places. Null on failure. */
     fun fetchPlaces(filter: Filter): List<PlaceBucket>? {
-        return try {
+        return fetchJson("fetchPlaces", {
             val ctx = filter.toContextQuery()
-            val url = "$BASE_URL/api/recordings/places" + (if (ctx.isEmpty()) "" else "?$ctx")
-            val body = httpGet(url) ?: return null
-            val root = JSONObject(body)
-            if (!root.optBoolean("success", false)) return null
+            "$BASE_URL/api/recordings/places" + (if (ctx.isEmpty()) "" else "?$ctx")
+        }) { root ->
+            if (!root.optBoolean("success", false)) return@fetchJson null
             val arr = root.optJSONArray("places") ?: JSONArray()
             val out = ArrayList<PlaceBucket>(arr.length())
             for (i in 0 until arr.length()) {
@@ -387,32 +390,6 @@ object RecordingsApiClient {
                 ))
             }
             out
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchPlaces failed: ${t.message}")
-            null
-        }
-    }
-
-    /** /api/recordings/dates. Null on failure. */
-    fun fetchDates(): List<DateBucket>? {
-        return try {
-            val body = httpGet("$BASE_URL/api/recordings/dates") ?: return null
-            val root = JSONObject(body)
-            if (!root.optBoolean("success", false)) return null
-            val arr = root.optJSONArray("dates") ?: JSONArray()
-            val out = ArrayList<DateBucket>(arr.length())
-            for (i in 0 until arr.length()) {
-                val r = arr.optJSONObject(i) ?: continue
-                out.add(DateBucket(
-                    date = r.optString("date", ""),
-                    count = r.optInt("count", 0),
-                    hasSentry = r.optBoolean("hasSentry", false)
-                ))
-            }
-            out
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchDates failed: ${t.message}")
-            null
         }
     }
 
@@ -420,11 +397,7 @@ object RecordingsApiClient {
      * DELETE /api/recordings/{filename}. Returns true on HTTP 200 with
      * {success:true}. Body of the DELETE response is otherwise ignored.
      */
-    fun deleteRecording(filename: String): Boolean {
-        return deleteRecording(filename, null)
-    }
-
-    fun deleteRecording(filename: String, absolutePath: String?): Boolean {
+    private fun deleteRecording(filename: String, absolutePath: String?): Boolean {
         val pathQuery = absolutePath
             ?.takeIf(String::isNotEmpty)
             ?.let { "?path=${enc(it)}" }
@@ -505,7 +478,7 @@ object RecordingsApiClient {
         destinationDir: File
     ): IncidentPackDownload {
         if (!RECORDING_ID.matches(recordingId)) {
-            return IncidentPackDownload(error = "This recording is not indexed yet.")
+            return IncidentPackDownload(errorRes = R.string.toast_evidence_pack_unavailable)
         }
 
         var create: java.net.HttpURLConnection? = null
@@ -529,20 +502,19 @@ object RecordingsApiClient {
             val createBody = responseText(connection, createCode)
             if (createCode !in 200..299) {
                 return IncidentPackDownload(
-                    error = apiError(createBody, "Could not create evidence pack.")
+                    error = apiError(createBody),
+                    errorRes = R.string.evidence_pack_error_create
                 )
             }
 
             val packId = JSONObject(createBody).optString("id")
             if (!PACK_ID.matches(packId)) {
-                return IncidentPackDownload(
-                    error = "The daemon returned an invalid evidence-pack id."
-                )
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_create)
             }
             downloadIncidentPack(packId, destinationDir)
         } catch (t: Throwable) {
             Log.w(TAG, "createIncidentPack failed: ${t.message}")
-            IncidentPackDownload(error = t.message ?: "Could not create evidence pack.")
+            IncidentPackDownload(errorRes = R.string.evidence_pack_error_create)
         } finally {
             create?.disconnect()
         }
@@ -555,7 +527,7 @@ object RecordingsApiClient {
         if ((!destinationDir.isDirectory && !destinationDir.mkdirs()) ||
             !destinationDir.canWrite()
         ) {
-            return IncidentPackDownload(error = "Could not prepare evidence-pack storage.")
+            return IncidentPackDownload(errorRes = R.string.evidence_pack_error_storage)
         }
 
         val target = File(destinationDir, "OverDrive-Incident-$packId.zip")
@@ -572,10 +544,8 @@ object RecordingsApiClient {
             val code = connection.responseCode
             if (code !in 200..299) {
                 return IncidentPackDownload(
-                    error = apiError(
-                        responseText(connection, code),
-                        "Could not download evidence pack."
-                    )
+                    error = apiError(responseText(connection, code)),
+                    errorRes = R.string.evidence_pack_error_download
                 )
             }
             connection.inputStream.use { input ->
@@ -592,18 +562,18 @@ object RecordingsApiClient {
                 }
             }
             if (!isZip(partial)) {
-                return IncidentPackDownload(error = "The downloaded evidence pack is invalid.")
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_invalid)
             }
             if (target.exists() && !target.delete()) {
-                return IncidentPackDownload(error = "Could not replace the cached evidence pack.")
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_storage)
             }
             if (!partial.renameTo(target)) {
-                return IncidentPackDownload(error = "Could not finish the evidence-pack download.")
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_storage)
             }
             IncidentPackDownload(file = target)
         } catch (t: Throwable) {
             Log.w(TAG, "downloadIncidentPack failed: ${t.message}")
-            IncidentPackDownload(error = t.message ?: "Could not download evidence pack.")
+            IncidentPackDownload(errorRes = R.string.evidence_pack_error_download)
         } finally {
             partial.delete()
             download?.disconnect()
@@ -622,11 +592,11 @@ object RecordingsApiClient {
         return stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
     }
 
-    private fun apiError(body: String, fallback: String): String {
+    private fun apiError(body: String): String? {
         return try {
-            JSONObject(body).optString("error").takeIf(String::isNotBlank) ?: fallback
+            JSONObject(body).optString("error").takeIf(String::isNotBlank)
         } catch (_: Throwable) {
-            fallback
+            null
         }
     }
 
@@ -644,6 +614,21 @@ object RecordingsApiClient {
     // -------------------------------------------------------------------
     // Internals
     // -------------------------------------------------------------------
+
+    /** Keep transport and parse failures at one boundary; callers interpret JSON status. */
+    private inline fun <T> fetchJson(
+        operation: String?,
+        url: () -> String,
+        parse: (JSONObject) -> T?
+    ): T? {
+        return try {
+            val body = httpGet(url()) ?: return null
+            parse(JSONObject(body))
+        } catch (t: Throwable) {
+            if (operation != null) Log.w(TAG, "$operation failed: ${t.message}")
+            null
+        }
+    }
 
     private fun httpGet(url: String): String? {
         val req = Request.Builder().url(url).get().build()

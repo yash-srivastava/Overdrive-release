@@ -166,10 +166,13 @@ BYD.i18n = (function () {
         try { localStorage.setItem(STORAGE_KEY, lang); } catch (e) { /* private mode */ }
     }
 
-    // Last catalog fetched per language, kept in localStorage so the next page
+    // The active non-English catalog, kept in localStorage so the next page
     // load can translate synchronously instead of painting the English HTML
-    // and swapping text in after the fetch. Only non-English users write it.
+    // and swapping text in after the fetch. One entry only; CATALOG_LANG_KEY
+    // names the active language for theme.js, which runs before this file and
+    // has no resolveLang().
     var CATALOG_CACHE_PREFIX = 'overdrive_i18n_catalog_';
+    var CATALOG_LANG_KEY = 'overdrive_i18n_catalog_lang';
     function readCachedCatalog(lang) {
         try {
             var raw = localStorage.getItem(CATALOG_CACHE_PREFIX + lang);
@@ -177,32 +180,49 @@ BYD.i18n = (function () {
         } catch (e) { return null; }
     }
     function writeCachedCatalog(lang, cat) {
-        if (!cat || state.lang === DEFAULT_LANG) return;
-        try { localStorage.setItem(CATALOG_CACHE_PREFIX + lang, JSON.stringify(cat)); } catch (e) { /* quota / private mode */ }
+        // Never the English fallback: a stale copy would hide keys added since
+        // behind raw key names in script-built text (see init()).
+        if (!cat || lang === DEFAULT_LANG || lang !== state.lang) return;
+        try {
+            for (var i = localStorage.length - 1; i >= 0; i--) {
+                var k = localStorage.key(i);
+                if (k && k.indexOf(CATALOG_CACHE_PREFIX) === 0 && k !== CATALOG_LANG_KEY
+                        && k !== CATALOG_CACHE_PREFIX + lang) localStorage.removeItem(k);
+            }
+            localStorage.setItem(CATALOG_CACHE_PREFIX + lang, JSON.stringify(cat));
+        } catch (e) { /* quota / private mode */ }
     }
-    /** Catalog available without waiting: the app bundle in-app, else the cache. */
-    function syncCatalog(lang) {
+    function noteActiveLang(lang) {
+        try { localStorage.setItem(CATALOG_LANG_KEY, lang); } catch (e) { /* private mode */ }
+    }
+    /** The app bundle's catalog; null outside the app. */
+    function bundledCatalog(lang) {
         try {
             if (window.AndroidBridge
                     && typeof window.AndroidBridge.getI18nCatalog === 'function') {
                 var bundled = window.AndroidBridge.getI18nCatalog(lang);
                 if (bundled) return JSON.parse(bundled);
             }
-        } catch (e) { /* fall through to the cache */ }
-        return readCachedCatalog(lang);
+        } catch (e) { /* no bundle */ }
+        return null;
     }
+    // Single-use handoff from early hydration. Only immutable APK data qualifies;
+    // a localStorage catalog must still be refreshed, even inside the app if the
+    // bridge was unavailable during early paint.
+    var earlyBundle = null;
 
     /** Fetch the catalog JSON for `lang`. Falls back to en on failure. */
     function fetchCatalog(lang) {
+        // Reuse the parsed APK catalog from this document, not a browser cache.
+        // Consume the handoff even on a language mismatch so old catalogs are
+        // not retained after a locale change.
+        var prepared = earlyBundle;
+        earlyBundle = null;
+        if (prepared && prepared.lang === lang) return Promise.resolve(prepared.catalog);
         // The embedded WebView can read the APK asset directly. This avoids a
         // stale or unavailable daemon extract under /data/local/tmp/web/i18n.
-        try {
-            if (window.AndroidBridge
-                    && typeof window.AndroidBridge.getI18nCatalog === 'function') {
-                var bundled = window.AndroidBridge.getI18nCatalog(lang);
-                if (bundled) return Promise.resolve(JSON.parse(bundled));
-            }
-        } catch (e) { /* fall through to HTTP */ }
+        var bundled = bundledCatalog(lang);
+        if (bundled) return Promise.resolve(bundled);
         return fetch('/i18n/' + lang + '.json', { cache: 'no-cache' })
             .then(function (r) {
                 if (!r.ok) throw new Error('catalog ' + lang + ' http ' + r.status);
@@ -406,6 +426,7 @@ BYD.i18n = (function () {
         var resolved = resolveLang(lang);
         if (resolved === state.lang && state.loaded) return Promise.resolve();
         state.lang = resolved;
+        noteActiveLang(resolved);
         var revision = ++state.loadRevision;
         setStored(resolved);
         // A server/native-origin update has already been persisted. Do not
@@ -510,6 +531,7 @@ BYD.i18n = (function () {
         if (!picked) picked = getStored() || detectFromBrowser();
         var initialLang = resolveLang(picked);
         state.lang = initialLang;
+        noteActiveLang(initialLang);
         var revision = ++state.loadRevision;
         state.loadingPromise = fetchCatalog(initialLang).then(function (cat) {
             if (revision !== state.loadRevision || state.lang !== initialLang) return cat;
@@ -579,34 +601,58 @@ BYD.i18n = (function () {
     /**
      * Translate the page as soon as core.js runs, before first paint, when the
      * catalog is available synchronously (in-app bundle or localStorage cache).
-     * Pages still call init() later; it re-fetches the catalog and re-hydrates,
-     * so a stale cache is corrected without blocking the first paint.
+     * Pages still call init() later; it reuses an APK catalog or refreshes a
+     * browser cache, then re-hydrates so stale data cannot survive first paint.
      */
     (function earlyHydrate() {
-        var picked = null;
         try {
-            if (inAppWebView() && typeof window.AndroidBridge.getAppLocale === 'function') {
-                picked = window.AndroidBridge.getAppLocale();
+            // Stop theme.js's parse-time observer at DOMContentLoaded whatever happens below;
+            // left running it would revert script writes to [data-i18n] nodes for the page's life.
+            var early = window.__odI18nEarly;
+            if (early) {
+                var stopEarly = function () { early.stop(); };
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stopEarly);
+                else stopEarly();
             }
-        } catch (e) {}
-        var lang = resolveLang(picked || getStored() || detectFromBrowser());
-        if (lang === DEFAULT_LANG) return;
-        var early = window.__odI18nEarly;
-        var cat = (early && early.lang === lang) ? early.catalog : syncCatalog(lang);
-        if (early) {
-            var stopEarly = function () { early.stop(); };
-            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stopEarly);
-            else stopEarly();
-        }
-        if (!cat) return;
-        state.lang = lang;
-        state.catalog = cat;
-        state.enCatalog = syncCatalog(DEFAULT_LANG);
-        state.loaded = true;
-        hydrate(document);
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', function () { hydrate(document); });
-        }
+            var picked = null;
+            try {
+                if (inAppWebView() && typeof window.AndroidBridge.getAppLocale === 'function') {
+                    picked = window.AndroidBridge.getAppLocale();
+                }
+            } catch (e) {}
+            var lang = resolveLang(picked || getStored() || detectFromBrowser());
+            if (lang === DEFAULT_LANG) return;
+            var cat;
+            if (early && early.lang === lang && early.catalog) {
+                cat = early.catalog;
+                // Older theme.js has no provenance marker: safely refresh it.
+                if (early.fromBundle === true && inAppWebView()) {
+                    earlyBundle = { lang: lang, catalog: cat };
+                }
+            } else {
+                cat = bundledCatalog(lang);
+                if (cat) earlyBundle = { lang: lang, catalog: cat };
+                else cat = readCachedCatalog(lang);
+            }
+            if (!cat) return;
+            state.lang = lang;
+            state.catalog = cat;
+            // English fallback from the app bundle only: a cached copy would make init() skip the
+            // fresh English fetch, and keys added since would render as raw key names.
+            state.enCatalog = bundledCatalog(DEFAULT_LANG);
+            var earlyPass = function () {
+                // Once init() has started it owns hydration; another pass would overwrite text
+                // that page scripts wrote in between.
+                if (state.loadingPromise) return;
+                state.loaded = true;
+                hydrate(document);
+                // Without the English fallback (browser), t() would hand page scripts raw key
+                // names for untranslated keys, so it keeps answering null until init() is done.
+                if (!state.enCatalog) state.loaded = false;
+            };
+            earlyPass();
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', earlyPass);
+        } catch (e) { /* init() still translates the page */ }
     })();
 
     return {
@@ -668,6 +714,32 @@ BYD.units = {
 
     /** Return just the speed unit label. */
     speedLabel() { return this.mode === 'mi' ? 'mph' : 'km/h'; },
+
+    /** Number with fixed decimals in the app language ("12,3" in French), without grouping. */
+    num(value, decimals) {
+        var v = Number(value), d = decimals || 0;
+        try {
+            return v.toLocaleString(BYD.i18n.getLang(),
+                { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
+        } catch (e) {
+            return v.toFixed(d);
+        }
+    },
+
+    /** Size with a storage.unit_* unit ("12,3 Mo" in French); unit is B, KB, MB, GB or TB. */
+    size(value, unit, decimals) {
+        var n = this.num(value, decimals), key = 'storage.unit_' + unit.toLowerCase(), v = null;
+        try { v = BYD.i18n.t(key, { n: n }); } catch (e) { /* English below */ }
+        return v && v !== key ? v : n + ' ' + unit;
+    },
+
+    /** Amount with the currency symbol where the app language puts it ("€3.45", "3,45 €"). */
+    money(value, sym, decimals) {
+        var n = this.num(value, decimals != null ? decimals : 2), s = sym == null ? '' : String(sym), v = null;
+        try { v = BYD.i18n.t('common.money_amount', { sym: s, n: n }); } catch (e) { /* English below */ }
+        // Some symbols carry a trailing space ("CHF "), which an amount-first order leaves at the end.
+        return (v && v !== 'common.money_amount' ? v : s + n).trim();
+    },
 
     _timeLocaleHe() {
         var lang = '';
@@ -817,6 +889,57 @@ BYD.units = {
         return 'PSI';
     }
 };
+
+/**
+ * Clock times follow the head unit's 12/24-hour switch (/status.clock24h).
+ * Until the head unit has one set, times keep the page language's default.
+ */
+BYD.clock = (function () {
+    var KEY = 'overdrive_clock_24h';
+    var h24 = null;
+    try {
+        var saved = localStorage.getItem(KEY);
+        h24 = saved === '24' ? true : (saved === '12' ? false : null);
+    } catch (e) { /* private mode */ }
+
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+    /** Intl options with the head unit's hour12 added once it is known. */
+    function options(base) {
+        var opts = {};
+        for (var k in base) opts[k] = base[k];
+        if (h24 !== null) opts.hour12 = !h24;
+        return opts;
+    }
+
+    return {
+        is24h: function () { return h24; },
+
+        set: function (value) {
+            var next = (value === true || value === false) ? value : null;
+            if (next === h24) return;
+            h24 = next;
+            try {
+                if (next === null) localStorage.removeItem(KEY);
+                else localStorage.setItem(KEY, next ? '24' : '12');
+            } catch (e) { /* private mode */ }
+            try {
+                window.dispatchEvent(new CustomEvent('byd:clock-changed', { detail: { h24: next } }));
+            } catch (e) { /* CustomEvent unsupported */ }
+        },
+
+        options: options,
+
+        /** Time of day for a Date or epoch ms, e.g. "19:25" or "07:25 PM". */
+        time: function (value, lang, base) {
+            var d = value instanceof Date ? value : new Date(value);
+            if (isNaN(d.getTime())) return '';
+            // Built by hand: some engines print "24:05" for hour12:false.
+            if (h24 === true) return pad(d.getHours()) + ':' + pad(d.getMinutes());
+            return d.toLocaleTimeString(lang, options(base || { hour: '2-digit', minute: '2-digit' }));
+        }
+    };
+})();
 
 /**
  * Screenshot privacy mode.
@@ -987,11 +1110,401 @@ BYD.screenshotPrivacy = (function () {
     };
 })();
 
+/**
+ * Offline copy notice. When the car can't be reached, the phone's service worker serves its
+ * saved copy: replies carry X-OverDrive-Offline, pages an od-offline-shell meta tag.
+ */
+BYD.offline = (function () {
+    var DAY_MS = 86400000;
+    var RELOAD_KEY = 'od_offline_shell_reload';
+    var AUTO_RELOAD_KEY = 'od_offline_auto_reload';
+    var EDGE_RELOAD_KEY = 'od_offline_edge_reload';
+    var DIALOGS = '[aria-modal="true"],[role="dialog"],[role="alertdialog"],dialog[open],.modal-backdrop';
+    var INPUT_QUIET_MS = 5000;
+    // Pages with Apply/Save turn these on while edits are staged.
+    var PENDING = '.unsaved-indicator,.has-changes';
+    // Last pointer, touch, key, click, input or change event from the user.
+    var lastInput = 0;
+    // Touched since load (a click, key, input or change): it may hold unsaved edits, so no automatic reload.
+    var dirty = false;
+    // This page asked for a reload; the automatic one is not tried again.
+    var reloadAsked = false;
+    // While a reload is on its way, page handlers miss all of these; HELD ones also lose their default action.
+    // STOPPED ones keep it (passive listeners), so drags still scroll; a native slider moves but its input/change are stopped.
+    var HELD = ['pointerup', 'mouseup', 'touchend', 'click', 'keydown', 'submit'];
+    var STOPPED = ['pointerdown', 'mousedown', 'pointermove', 'mousemove', 'touchstart', 'touchmove', 'input', 'change'];
+    var HOLD_OPTS = { capture: true, passive: false };
+    var STOP_OPTS = { capture: true, passive: true };
+    var releaseTimer = null;
+    // Modifier keys and shortcuts aren't edits.
+    var MODIFIER = /^(Shift|Control|Alt|Meta|OS|CapsLock|Fn|AltGraph)$/;
+    // A live /status showed another app version than this offline shell.
+    var staleShell = false;
+    var active = false;
+    // The car answers again but the page still shows copied content: the banner offers a reload.
+    var back = false;
+    var cachedAt = null;
+    var dataFromCopy = false;
+    var shellSeen = false;
+    // App version of an offline shell page; null once a live /status has settled it.
+    var shellVersion = null;
+    // 'connecting' (the service worker hasn't heard from the car yet) or 'offline' while the banner shows.
+    // Connecting turns offline after 10 s. Within one outage offline turns back to connecting only on od-link-up.
+    var link = null;
+    var connectTimer = null;
+    var CONNECTING_MS = 10000;
+    // A same-origin GET other than /status failed on this page (auth.js calls noteLoadFailed()).
+    var loadFailed = false;
+    // Copied or failed data that no onReconnect handler refreshes: reload once that's safe.
+    var wantReload = false;
+    var reconnectHandlers = [];
+
+    function tr(key, vars, fallback) {
+        var v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, vars) : null;
+        if (v && v !== key) return v;
+        for (var name in vars) fallback = fallback.split('{' + name + '}').join(vars[name]);
+        return fallback;
+    }
+
+    function when(ms) {
+        var d = new Date(ms);
+        var lang = BYD.i18n.getLang();
+        // Same format as the sidebar clock (startClock).
+        var time = BYD.clock.time(d, lang, { hour: '2-digit', minute: '2-digit', hour12: false });
+        if (d.toDateString() === new Date().toDateString()) return time;
+        return d.toLocaleDateString(lang, { month: 'short', day: 'numeric' }) + ' ' + time;
+    }
+
+    function text() {
+        var age = cachedAt ? Date.now() - cachedAt : 0;
+        if (link === 'connecting') {
+            return tr('offline.connecting', { time: cachedAt ? when(cachedAt) : '--' },
+                'Connecting to the car · showing data from {time}');
+        }
+        if (age > 3 * DAY_MS) {
+            return tr('offline.banner_old', { days: Math.floor(age / DAY_MS) },
+                "Can't reach the car through this link · showing data from {days} days ago. " +
+                'If you changed or reset the tunnel, this link may no longer work.');
+        }
+        return tr('offline.banner', { time: cachedAt ? when(cachedAt) : '--' },
+            "Can't reach the car through this link · showing data from {time}");
+    }
+
+    function inBanner(t) {
+        for (var n = t; n && n.nodeType === 1; n = n.parentNode) {
+            if (n.id === 'odOfflineBanner') return true;
+        }
+        return false;
+    }
+
+    // Window capture runs before any page handler, whatever the page's CSS (e.g. a dock with pointer-events:auto).
+    function holdInput(e) {
+        if (inBanner(e.target)) return;
+        e.stopImmediatePropagation();
+        if (HELD.indexOf(e.type) >= 0) e.preventDefault();
+    }
+
+    function hold(on) {
+        var method = on ? 'addEventListener' : 'removeEventListener';
+        HELD.forEach(function (type) { window[method](type, holdInput, HOLD_OPTS); });
+        STOPPED.forEach(function (type) { window[method](type, holdInput, STOP_OPTS); });
+    }
+
+    /** Reloads. Until the new page commits (at most 20 s), only the banner takes taps and keys. */
+    function reloadNow() {
+        if (releaseTimer === null) hold(true);
+        else clearTimeout(releaseTimer);
+        releaseTimer = setTimeout(function () {
+            releaseTimer = null;
+            hold(false);
+        }, 20000);
+        window.location.reload();
+    }
+
+    function render() {
+        if ((!active && !back) || !document.body) return;
+        var el = document.getElementById('odOfflineBanner');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'odOfflineBanner';
+            el.setAttribute('aria-live', 'polite');
+            // A card clear of the top edge, where iOS blurs content. top:8px stays where env() is unsupported.
+            el.style.cssText = 'position:fixed;top:8px;top:calc(env(safe-area-inset-top, 0px) + 8px);' +
+                'left:10px;right:10px;margin:0 auto;max-width:560px;z-index:40000;' +
+                'padding:7px 12px;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.28);' +
+                'color:#1c1917;font-size:13px;font-weight:600;line-height:1.35;text-align:center;' +
+                '-webkit-text-size-adjust:100%;';
+            el.addEventListener('click', function () { if (back) reloadNow(); });
+            el.addEventListener('keydown', function (e) {
+                if (!back || !(e.key === 'Enter' || e.key === ' ' || e.keyCode === 13 || e.keyCode === 32)) return;
+                e.preventDefault();
+                reloadNow();
+            });
+            document.body.appendChild(el);
+        }
+        var role = back ? 'button' : 'status';
+        if (el.getAttribute('role') !== role) {
+            el.setAttribute('role', role);
+            if (back) el.setAttribute('tabindex', '0');
+            else el.removeAttribute('tabindex');
+            // The amber/connecting card lets taps through to the header under it (menu, back) while saved pages show.
+            el.style.pointerEvents = back ? 'auto' : 'none';
+            el.style.cursor = back ? 'pointer' : '';
+        }
+        el.style.background = back ? '#6ee7b7' : link === 'connecting' ? '#e2e8f0' : '#fbbf24';
+        var value = back ? tr('offline.back_online', null, 'Connected again. Tap to refresh.') : text();
+        if (el.textContent !== value) el.textContent = value;
+    }
+
+    function emit(name, detail) {
+        try {
+            window.dispatchEvent(new CustomEvent(name, { detail: detail }));
+        } catch (e) { /* CustomEvent unsupported */ }
+    }
+
+    function setLink(next) {
+        if (next !== 'connecting') {
+            link = 'offline';
+            clearTimeout(connectTimer);
+            connectTimer = null;
+        } else if (!link) {
+            link = 'connecting';
+            connectTimer = setTimeout(function () {
+                connectTimer = null;
+                if (active && link === 'connecting') { link = 'offline'; render(); }
+            }, CONNECTING_MS);
+        }
+    }
+
+    /** opts.data: non-/status data on this page came from the copy. opts.link: 'unknown' (connecting) or 'down' (default). */
+    function show(ms, opts) {
+        var at = Number(ms);
+        // The banner names the oldest copy on the page.
+        if (isFinite(at) && at > 0) cachedAt = cachedAt ? Math.min(cachedAt, at) : at;
+        if (opts && opts.data === true) dataFromCopy = true;
+        var wasActive = active;
+        active = true;
+        back = false;
+        setLink(opts && opts.link === 'unknown' ? 'connecting' : 'offline');
+        document.documentElement.setAttribute('data-od-offline', '1');
+        if (document.body) render();
+        else document.addEventListener('DOMContentLoaded', render);
+        if (!wasActive) emit('byd:offline', { cachedAt: cachedAt });
+    }
+
+    function hide() {
+        if (!active && !back) return;
+        var wasActive = active;
+        active = false;
+        back = false;
+        link = null;
+        clearTimeout(connectTimer);
+        connectTimer = null;
+        wantReload = false;
+        cachedAt = null;
+        dataFromCopy = false;
+        document.documentElement.removeAttribute('data-od-offline');
+        var el = document.getElementById('odOfflineBanner');
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+        if (wasActive) emit('byd:online', null);
+    }
+
+    /** Laid out, not visibility:hidden, no ancestor at opacity 0 (some closed overlays stay mounted, faded out). */
+    function shown(el) {
+        if (!el.getClientRects().length) return false;
+        if (!window.getComputedStyle) return true;
+        if (window.getComputedStyle(el).visibility === 'hidden') return false;
+        for (var n = el; n && n.nodeType === 1; n = n.parentNode) {
+            if (parseFloat(window.getComputedStyle(n).opacity) === 0) return false;
+        }
+        return true;
+    }
+
+    /** A .has-changes control, or an .unsaved-indicator switched on. display isn't inherited, so a marker
+     *  on an inactive tab still reads as on; Apply/Save switching them off makes the page safe again. */
+    function editsPending() {
+        var marks = document.querySelectorAll(PENDING);
+        for (var i = 0; i < marks.length; i++) {
+            if (marks[i].classList.contains('has-changes')) return true;
+            var cs = window.getComputedStyle ? window.getComputedStyle(marks[i]) : null;
+            if (cs ? cs.display !== 'none' : marks[i].classList.contains('show')) return true;
+        }
+        return false;
+    }
+
+    /** A BYD module (one level down, e.g. BYD.surveillance) reports edits staged on any of its tabs. */
+    function moduleUnsaved() {
+        var mods = window.BYD || {};
+        var keys = Object.keys(mods);
+        for (var i = 0; i < keys.length; i++) {
+            try {
+                var m = mods[keys[i]];
+                if (m !== null && typeof m === 'object' && m.hasUnsavedChanges === true) return true;
+            } catch (e) { /* a getter that throws is skipped */ }
+        }
+        return false;
+    }
+
+    /** Visible page, nothing changed or staged, no unsettled write, no input for 5 s, no focused field, no open dialog. */
+    function safeToReload() {
+        try {
+            if (document.hidden || dirty || editsPending()) return false;
+            if (moduleUnsaved()) return false;
+            // auth.js declares BYDAuth with const: a global binding, not a window property.
+            if (typeof BYDAuth !== 'undefined' && BYDAuth && BYDAuth.pendingWrites > 0) return false;
+            if (Date.now() - lastInput < INPUT_QUIET_MS) return false;
+            var el = document.activeElement;
+            if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return false;
+            var open = document.querySelectorAll(DIALOGS);
+            for (var i = 0; i < open.length; i++) {
+                if (shown(open[i])) return false;
+            }
+            return true;
+        } catch (e) { return false; }
+    }
+
+    /** True, and recorded, unless this tab already reloaded for key within ms. Storage errors: false. */
+    function reloadAllowed(key, ms) {
+        try {
+            if (Date.now() - (Number(sessionStorage.getItem(key)) || 0) < ms) return false;
+            sessionStorage.setItem(key, String(Date.now()));
+        } catch (e) { return false; }
+        return true;
+    }
+
+    /** A shell on an older app version reloads once that's safe; true when it asked. */
+    function reloadShell(status) {
+        var version = status && status.appVersion;
+        if (shellVersion !== null && version) {
+            staleShell = version !== shellVersion;
+            shellVersion = null;
+        }
+        // At most one reload a minute per tab, so a shell that keeps coming back can't loop.
+        if (!staleShell || reloadAsked || !safeToReload() || !reloadAllowed(RELOAD_KEY, 60000)) return false;
+        reloadAsked = true;
+        reloadNow();
+        return true;
+    }
+
+    /** Live /status. The first one while the banner shows is the reconnect: the banner goes, byd:online fires and
+     *  onReconnect handlers refresh the page in place. A reload follows only for a changed app version, or for
+     *  copied or failed data when no handler is registered. */
+    function onLiveStatus(status) {
+        if (active) {
+            var copied = dataFromCopy, at = cachedAt;
+            hide();
+            reconnectHandlers.slice().forEach(function (fn) {
+                try { fn(); } catch (e) { /* one failing handler doesn't stop the others */ }
+            });
+            wantReload = !reconnectHandlers.length && (copied || loadFailed);
+            // Without handlers the copy stays on screen until that reload.
+            if (wantReload) { dataFromCopy = copied; cachedAt = at; }
+        }
+        // A handler that showed the banner again started a new outage; its own reconnect decides.
+        if (active) return;
+        // Both rules are checked again on every live reply until one asks for a reload.
+        var askedBefore = reloadAsked;
+        if (!reloadShell(status) && wantReload && !reloadAsked && safeToReload() && reloadAllowed(AUTO_RELOAD_KEY, 30000)) {
+            reloadAsked = true;
+            reloadNow();
+        }
+        // A wanted reload that has to wait, or an earlier one that left this page here, offers the green tap banner.
+        if ((staleShell || wantReload) && !back && (askedBefore || !reloadAsked)) {
+            back = true;
+            render();
+        }
+    }
+
+    function readShell() {
+        var meta = shellSeen ? null : document.querySelector('meta[name="od-offline-shell"]');
+        if (!meta) return;
+        shellSeen = true;
+        // "<cachedAt>|<appVersion>[|<link>]". The worker serves copied pages at once while the link is unknown,
+        // so a copied page alone doesn't mean the car is down.
+        var parts = (meta.getAttribute('content') || '').split('|');
+        shellVersion = parts.length > 1 ? parts[1] : '';
+        show(parts[0], { link: parts[2] === 'down' ? 'down' : 'unknown' });
+    }
+
+    if (BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(render);
+    readShell();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', readShell);
+    /** Any input or change may be an unsaved edit (some pages stage switches until Apply), except in the global search. */
+    function unsavedEdit(e) {
+        var el = e.target;
+        return !(el && el.nodeType === 1 && el.closest && el.closest('.od-search-panel'));
+    }
+    /** A tap on the amber or connecting card's area, which falls through to the header under it. No coordinates: no. */
+    function onAmberCard(e) {
+        if (!active || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return false;
+        var el = document.getElementById('odOfflineBanner');
+        if (!el) return false;
+        var r = el.getBoundingClientRect();
+        return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    }
+
+    /** A click, or a key that could edit, outside the banner. */
+    function touches(e) {
+        if (inBanner(e.target)) return false;
+        if (e.type === 'click') return !onAmberCard(e);
+        return e.type === 'keydown' && !MODIFIER.test(e.key || '') && !e.metaKey && !e.ctrlKey && !e.altKey;
+    }
+    // Capture phase: a handler that stops propagation can't hide the input. Script-made taps, clicks and keys
+    // don't count; script-made input/change do (custom controls fire them from click handlers).
+    var noteInput = function (e) {
+        var value = e.type === 'input' || e.type === 'change';
+        if (!value && e.isTrusted === false) return;
+        lastInput = Date.now();
+        if (value ? unsavedEdit(e) : touches(e)) dirty = true;
+    };
+    ['pointerdown', 'touchstart', 'keydown', 'click', 'input', 'change'].forEach(function (type) {
+        document.addEventListener(type, noteInput, true);
+    });
+
+    return {
+        show: show,
+        hide: hide,
+        isActive: function () { return active; },
+        /** 'connecting', 'offline', or null when neither banner shows (also while the green one does). */
+        linkState: function () { return active ? link : null; },
+        /** fn() runs once per reconnect, after the banner is gone, to refresh the page's views in place. */
+        onReconnect: function (fn) {
+            if (typeof fn === 'function' && reconnectHandlers.indexOf(fn) < 0) reconnectHandlers.push(fn);
+        },
+        noteLoadFailed: function () { loadFailed = true; },
+        /** od-link-up: the worker heard the car, so writes go out while the page's own poll comes back. A later
+         *  copy tagged down makes the card amber again. */
+        /** od-edge-page: the tunnel edge answers pages itself now (sign-in, share gone, login), and the link
+         *  needs the user, so reload past the safety rules; at most once per 30 s per tab, never on http. */
+        _edgePage: function () {
+            // The sign-in page is already where the edge sends a refused session.
+            if (/\/login\.html$/.test(window.location.pathname)) return;
+            if (window.location.protocol === 'http:' || !reloadAllowed(EDGE_RELOAD_KEY, 30000)) return;
+            reloadAsked = true;
+            reloadNow();
+        },
+        _linkUp: function () {
+            if (!active) return;
+            clearTimeout(connectTimer);
+            connectTimer = null;
+            if (link === 'offline') {
+                link = 'connecting';
+                render();
+            }
+        },
+        _onLiveStatus: onLiveStatus
+    };
+})();
+
 BYD.core = {
     deviceId: null,
     pollInterval: null,
     tickInFlight: false,
+    // Set by startStatusPolling.
+    _pollNow: null,
     lastStatus: null,
+    // True only when the latest /status reply was the phone's saved copy (X-OverDrive-Offline).
+    lastPollWasCopy: false,
     // Counts /status fetch failures (network error, non-2xx, JSON parse).
     // Drives the UI "stale" / "disconnected" indicators and a sooner retry,
     // so a brief tunnel/Wi-Fi blip doesn't blank the dashboard for 5 s.
@@ -1009,6 +1522,10 @@ BYD.core = {
     // instantly on show (visibilitychange below forces an immediate tick).
     POLL_INTERVAL_HIDDEN_MS: 60000,
     POLL_STALE_AFTER_FAILURES: 2,
+    // A request in flight when the link dropped can hang on a dead socket; bound it so the poll resumes.
+    STATUS_FETCH_TIMEOUT_MS: 8000,
+    // Without a saved copy the service worker sends the follow-up to the network; don't wait for it.
+    STATUS_COPY_TIMEOUT_MS: 3000,
 
     /**
      * Initialize core module
@@ -1032,23 +1549,28 @@ BYD.core = {
             if (!document.hidden) {
                 const el = document.getElementById('currentTime');
                 if (el) {
-                    const time = new Date().toLocaleTimeString(BYD.i18n.getLang(), {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false
-                    });
+                    const time = BYD.clock.is24h() !== null
+                        ? BYD.clock.time(new Date(), BYD.i18n.getLang())
+                        : new Date().toLocaleTimeString(BYD.i18n.getLang(), {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false
+                        });
                     if (el.textContent !== time) { el.textContent = time; }
                 }
             }
             // Align the next wakeup with the next minute boundary.
             self.clockTimer = setTimeout(update, 60000 - (Date.now() % 60000) + 20);
         };
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) {
-                clearTimeout(self.clockTimer);
-                update();
-            }
-        });
+        const refreshNow = () => {
+            if (document.hidden) return;
+            clearTimeout(self.clockTimer);
+            update();
+        };
+        document.addEventListener('visibilitychange', refreshNow);
+        // The 12/24 h switch and a language change no longer ride a 1 s tick.
+        window.addEventListener('byd:clock-changed', refreshNow);
+        if (BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(refreshNow);
         update();
     },
 
@@ -1062,6 +1584,17 @@ BYD.core = {
      */
     startStatusPolling() {
         var self = this;
+        // An od-link-up during a tick queues one poll for the moment that tick ends.
+        var pollAgain = false;
+        function next(delay) {
+            self.tickInFlight = false;
+            if (pollAgain) {
+                pollAgain = false;
+                tick();
+            } else {
+                self.pollInterval = setTimeout(tick, delay);
+            }
+        }
         function tick() {
             // Single-flight guard: never run two self-rescheduling chains at
             // once. A visibilitychange firing mid-fetch must not spawn a
@@ -1070,7 +1603,6 @@ BYD.core = {
             self.tickInFlight = true;
             self.pollInterval = null;  // no pending timer while fetching
             self.refreshStatus().then(function (ok) {
-                self.tickInFlight = false;
                 var delay;
                 if (typeof document !== 'undefined' && document.hidden) {
                     // Tab not visible — back off to the hidden cadence
@@ -1079,12 +1611,11 @@ BYD.core = {
                 } else {
                     delay = ok ? self.POLL_INTERVAL_OK_MS : self.POLL_INTERVAL_RETRY_MS;
                 }
-                self.pollInterval = setTimeout(tick, delay);
+                next(delay);
             }, function () {
                 // refreshStatus() is async and could reject — clear the flag and
                 // reschedule so a thrown error can never wedge polling forever.
-                self.tickInFlight = false;
-                self.pollInterval = setTimeout(tick, self.POLL_INTERVAL_RETRY_MS);
+                next(self.POLL_INTERVAL_RETRY_MS);
             });
         }
         // Resume immediately when the tab becomes visible again: cancel the
@@ -1099,6 +1630,33 @@ BYD.core = {
                 }
             });
         }
+        // Network back, page restored from the back/forward cache or window refocused: poll now.
+        if (typeof window !== 'undefined' && window.addEventListener) {
+            var wake = function () {
+                if (self.tickInFlight || (typeof document !== 'undefined' && document.hidden)) return;
+                if (self.pollInterval) { clearTimeout(self.pollInterval); self.pollInterval = null; }
+                tick();
+            };
+            window.addEventListener('online', wake);
+            window.addEventListener('pageshow', wake);
+            window.addEventListener('focus', wake);
+        }
+        // Service worker link-up (_onLinkUp): poll now, or right after the poll in flight (one queued at most).
+        self._pollNow = function () {
+            if (self.tickInFlight) {
+                pollAgain = true;
+                return;
+            }
+            if (self.pollInterval) { clearTimeout(self.pollInterval); self.pollInterval = null; }
+            tick();
+        };
+        // The chain re-arms itself after every tick; restart it if it ever ends with nothing pending.
+        setInterval(function () {
+            if (!self.tickInFlight && !self.pollInterval
+                    && !(typeof document !== 'undefined' && document.hidden)) {
+                tick();
+            }
+        }, 15000);
         tick();
     },
 
@@ -1119,13 +1677,43 @@ BYD.core = {
      *          or null on failure.
      */
     async refreshStatus() {
+        var abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        var deadlineTimer = null;
+        var timedOut = false;
+        var timeoutMs = this.STATUS_FETCH_TIMEOUT_MS;
+        // Chrome 58 (in-car WebView) has no AbortController: the race still releases the poll.
+        var deadline = new Promise(function (resolve, reject) {
+            deadlineTimer = setTimeout(function () {
+                timedOut = true;
+                if (abort) { try { abort.abort(); } catch (ignored) {} }
+                reject(new Error('status request timed out'));
+            }, timeoutMs);
+        });
+        deadline.catch(function () {});
+        var recovered = this.pollFailureCount >= this.POLL_STALE_AFTER_FAILURES;
         try {
-            const res = await fetch('/status');
+            let res = null;
+            let status;
+            try {
+                res = await Promise.race([
+                    abort ? fetch('/status', { signal: abort.signal }) : fetch('/status'),
+                    deadline
+                ]);
+                if (res.ok) status = await Promise.race([res.json(), deadline]);
+            } catch (e) {
+                // Network error or our timeout (not an HTTP error or bad JSON): one try at the saved copy.
+                const copy = (timedOut || !res) ? await this._statusCopy() : null;
+                if (!copy) throw e;
+                res = copy.res;
+                status = copy.status;
+            }
             // 401 means JWT is missing/expired/invalid — bounce to login so
             // the user lands on a screen that actually does something. The
             // global fetch wrapper in auth.js attaches Authorization but does
             // NOT redirect on 401; we handle it here for /status specifically.
             if (res.status === 401) {
+                clearTimeout(deadlineTimer);
+                this.lastPollWasCopy = false;
                 this._showStaleBanner('disconnected');
                 const path = window.location.pathname + window.location.search;
                 window.location.href = '/login.html?redirect=' + encodeURIComponent(path);
@@ -1134,15 +1722,21 @@ BYD.core = {
             if (!res.ok) {
                 throw new Error('HTTP ' + res.status);
             }
-            const status = await res.json();
-            this.pollFailureCount = 0;
-            this._clearStaleBanner();
+            clearTimeout(deadlineTimer);
+            // Set by the phone's service worker on a reply it served from its saved copy.
+            const offlineAt = res.headers ? res.headers.get('X-OverDrive-Offline') : null;
+            const offline = offlineAt != null;
+            this.lastPollWasCopy = offline;
+            if (!offline) {
+                this.pollFailureCount = 0;
+                this._clearStaleBanner();
+            }
             this.lastStatus = status;
             // Track whether the server has ever delivered real vehicle data.
             // Drives the "Waiting for vehicle…" placeholder vs. last-known
             // behaviour on cards downstream.
             const hadData = !!(status.soc || status.range || status.charging);
-            if (hadData) this.hasEverHadVehicleData = true;
+            if (hadData && !offline) this.hasEverHadVehicleData = true;
 
             // One persisted developer switch controls native and web captures.
             // Apply before updating fields so newly-written sensitive values
@@ -1176,6 +1770,9 @@ BYD.core = {
                     || status.pressureUnit === 'bar') {
                 BYD.units.pressureMode = status.pressureUnit;
             }
+
+            // Head unit 12/24-hour switch; absent means not read yet, so keep the saved one.
+            if ('clock24h' in status) BYD.clock.set(status.clock24h);
 
             // Locale sync — ONLY in the Android WebView, where the app's
             // language picker is the source of truth. External tunnel /
@@ -1249,7 +1846,7 @@ BYD.core = {
 
             // Connection dot
             const connDot = document.getElementById('connDot');
-            if (connDot) {
+            if (connDot && !offline) {
                 connDot.classList.add('connected');
             }
 
@@ -1272,8 +1869,31 @@ BYD.core = {
                 BYD.recording.updateFromStatus(status);
             }
 
+            if (offline) {
+                // The saved copy stays on screen, but the poll counts as failed.
+                this.pollFailureCount++;
+                if (window.RemoteAccess && RemoteAccess.updateBluetoothStatus) {
+                    RemoteAccess.updateBluetoothStatus(status.bluetooth, true);
+                }
+                if (connDot) connDot.classList.remove('connected');
+                this._showStaleBanner('disconnected');
+                // The worker says whether it has heard from the car yet ('unknown') or not ('down').
+                const linkHeader = res.headers.get('X-OverDrive-Link');
+                BYD.offline.show(Number(offlineAt), { link: linkHeader === 'unknown' ? 'unknown' : 'down' });
+                return null;
+            }
+            BYD.offline._onLiveStatus(status);
+
+            if (recovered) {
+                // Pages restart their own pollers once the link is back.
+                setTimeout(function () {
+                    try { document.dispatchEvent(new CustomEvent('byd:reconnected')); } catch (ignored) {}
+                }, 0);
+            }
             return status;
         } catch (e) {
+            clearTimeout(deadlineTimer);
+            this.lastPollWasCopy = false;
             this.pollFailureCount++;
             if (window.RemoteAccess && RemoteAccess.updateBluetoothStatus) {
                 RemoteAccess.updateBluetoothStatus(this.lastStatus && this.lastStatus.bluetooth, true);
@@ -1289,6 +1909,40 @@ BYD.core = {
                 this._showStaleBanner(this.pollFailureCount > 4 ? 'disconnected' : 'stale');
             }
             return null;
+        }
+    },
+
+    /** The service worker saw the car answer again: poll now while the page shows the saved copy. */
+    _onLinkUp() {
+        BYD.offline._linkUp();
+        if (!BYD.offline.isActive() && !this.lastPollWasCopy) return;
+        if (this._pollNow) this._pollNow();
+        else this.refreshStatus().catch(function () {});
+    },
+
+    /** The phone's service worker copy of /status ({res, status}), or null. Only pages it controls. */
+    async _statusCopy() {
+        if (!(typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller)) return null;
+        var abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        var timer = null;
+        var timeoutMs = this.STATUS_COPY_TIMEOUT_MS;
+        var bound = new Promise(function (resolve, reject) {
+            timer = setTimeout(function () {
+                if (abort) { try { abort.abort(); } catch (ignored) {} }
+                reject(new Error('status copy timed out'));
+            }, timeoutMs);
+        });
+        bound.catch(function () {});
+        try {
+            var init = { headers: { 'X-OverDrive-Want-Copy': '1' } };
+            if (abort) init.signal = abort.signal;
+            var res = await Promise.race([fetch('/status', init), bound]);
+            if (!res.ok || !res.headers || res.headers.get('X-OverDrive-Offline') == null) return null;
+            return { res: res, status: await Promise.race([res.json(), bound]) };
+        } catch (e) {
+            return null;
+        } finally {
+            clearTimeout(timer);
         }
     },
 
@@ -1473,7 +2127,7 @@ BYD.core = {
             if (isCharging) {
                 if (powerKW > 0 && powerSource !== 'nominalPlaceholder') {
                     evPower.textContent = (isEstimated ? '~' : '')
-                        + powerKW.toFixed(1) + ' kW';
+                        + BYD.units.num(powerKW, 1) + ' kW';
                 } else {
                     // The nominal placeholder is not a measurement. Keep the charging
                     // state visible until a direct or data-derived value is available.
@@ -1499,7 +2153,7 @@ BYD.core = {
         const evSohEl = document.getElementById('evSohValue');
         const evSohRow = document.getElementById('evSohRow');
         if (evSohEl && status.soh && status.soh.percent > 0) {
-            evSohEl.textContent = status.soh.percent.toFixed(1) + '%';
+            evSohEl.textContent = BYD.units.num(status.soh.percent, 1) + '%';
             evSohEl.style.color = status.soh.percent >= 90 ? 'var(--success)' : status.soh.percent >= 80 ? 'var(--primary)' : status.soh.percent >= 70 ? 'var(--warning)' : 'var(--danger)';
             if (evSohRow) evSohRow.style.display = '';
         }
@@ -1541,38 +2195,53 @@ BYD.core = {
         const netIcon = document.getElementById('networkIcon');
         if (!netEl) return;
 
+        // The label names the connection; the value holds only its address.
         const net = status.network;
-        // Status is polled frequently; avoid reparsing identical SVG/HTML and
-        // invalidating layout when the connection details are unchanged.
-        const setHtml = (el, html) => {
-            if (el && el.innerHTML !== html) el.innerHTML = html;
+        const showAddress = (ip) => {
+            netEl.textContent = ip || '--';
+            netEl.className = ip ? 'status-value on net-addr' : 'status-value';
+            if (ip) netEl.setAttribute('title', ip); else netEl.removeAttribute('title');
         };
         if (!net) {
-            netEl.textContent = '--';
-            netEl.className = 'status-value';
-            setHtml(netIcon, this._wifiSvg());
+            this._setNetworkLabel('status.network', null);
+            showAddress('');
+            if (netIcon) netIcon.innerHTML = this._wifiSvg();
             return;
         }
 
         if (net.type === 'wifi') {
-            const ssid = net.ssid || BYD.i18n.t('status.wifi');
-            const ip = net.ip || '';
-            // Show SSID on first line, IP smaller below
-            setHtml(netEl, '<span class="net-ssid">' + this._esc(ssid) + '</span>' +
-                (ip ? '<span class="net-ip">' + this._esc(ip) + '</span>' : ''));
-            netEl.className = 'status-value on net-info';
-            setHtml(netIcon, this._wifiSvg());
+            this._setNetworkLabel('status.wifi', net.ssid || null);
+            showAddress(net.ip || '');
+            if (netIcon) netIcon.innerHTML = this._wifiSvg();
         } else if (net.type === 'cellular') {
-            const ip = net.ip || '';
-            setHtml(netEl, '<span class="net-ssid">' + this._esc(BYD.i18n.t('status.mobile_data')) + '</span>' +
-                (ip ? '<span class="net-ip">' + this._esc(ip) + '</span>' : ''));
-            netEl.className = 'status-value on net-info';
-            setHtml(netIcon, this._cellSvg());
+            this._setNetworkLabel('status.mobile_data', null);
+            showAddress(net.ip || '');
+            if (netIcon) netIcon.innerHTML = this._cellSvg();
         } else {
-            netEl.textContent = BYD.i18n.t('status.no_network');
+            this._setNetworkLabel('status.no_network', null);
+            showAddress('');
             netEl.className = 'status-value off';
-            setHtml(netIcon, this._wifiOffSvg());
+            if (netIcon) netIcon.innerHTML = this._wifiOffSvg();
         }
+    },
+
+    /** Rewrites the network row's label text and its i18n key, so a language switch keeps it. */
+    _setNetworkLabel(key, tooltip) {
+        const icon = document.getElementById('networkIcon');
+        const label = icon && icon.parentNode;
+        if (!label || !label.setAttribute) return;
+        label.setAttribute('data-i18n', key);
+        if (tooltip) label.setAttribute('title', tooltip); else label.removeAttribute('title');
+        const text = BYD.i18n.t(key);
+        if (text == null || text === key) return;
+        for (let i = 0; i < label.childNodes.length; i++) {
+            const node = label.childNodes[i];
+            if (node.nodeType === 3 && node.nodeValue.replace(/\s/g, '').length > 0) {
+                node.nodeValue = text;
+                return;
+            }
+        }
+        label.appendChild(document.createTextNode(text));
     },
 
     /** Escape HTML */
@@ -1714,16 +2383,30 @@ BYD.core = {
 
         var now = Date.now();
         var TTL_MS = 60000;
-        if (this._personalizedRangeFetched
+        if (this._personalizedRangeInFlight || (this._personalizedRangeFetched
                 && this._personalizedRangeFetchedAt
-                && (now - this._personalizedRangeFetchedAt) < TTL_MS) {
+                && (now - this._personalizedRangeFetchedAt) < TTL_MS)) {
             this._renderPersonalizedRange();
             return;
         }
 
+        // Status ticks do not await this secondary request. Bound its lifetime
+        // so a stalled response cannot wedge the single-flight guard.
+        this._personalizedRangeInFlight = true;
+        let timer;
         try {
-            const resp = await fetch('/api/trips/range');
-            const data = await resp.json();
+            const abort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const deadline = new Promise(function (resolve, reject) {
+                timer = setTimeout(function () {
+                    if (abort) { try { abort.abort(); } catch (ignored) {} }
+                    reject(new Error('range request timed out'));
+                }, 15000);
+            });
+            const resp = await Promise.race([
+                abort ? fetch('/api/trips/range', { signal: abort.signal }) : fetch('/api/trips/range'),
+                deadline
+            ]);
+            const data = await Promise.race([resp.json(), deadline]);
             this._personalizedRangeFetched = true;
             this._personalizedRangeFetchedAt = now;
             this._personalizedRangeKm = 0;
@@ -1749,6 +2432,9 @@ BYD.core = {
             this._personalizedRangeFetched = true;
             this._personalizedRangeFetchedAt = now;
             this._renderPersonalizedRange();
+        } finally {
+            clearTimeout(timer);
+            this._personalizedRangeInFlight = false;
         }
     },
 
@@ -1859,6 +2545,17 @@ BYD.core = {
         }, duration);
     }
 };
+
+// The phone's service worker posts od-link-up when the car answers again after an outage.
+try {
+    if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === 'function') {
+        navigator.serviceWorker.addEventListener('message', function (e) {
+            var type = e && e.data && e.data.type;
+            if (type === 'od-link-up') BYD.core._onLinkUp();
+            else if (type === 'od-edge-page') BYD.offline._edgePage();
+        });
+    }
+} catch (e) { /* no service worker access here */ }
 
 // Expose toast globally for convenience
 BYD.utils = BYD.utils || {};
@@ -1986,6 +2683,7 @@ BYD.utils.scrollToTop = function (anchor) {
  */
 BYD.utils._modalEscBound = false;
 BYD.utils._modalStack = [];
+BYD.utils._modalSequence = 0;
 BYD.utils._dismissTopModal = function (result) {
     var top = BYD.utils._modalStack.pop();
     if (top) top.dismiss(result);
@@ -2017,10 +2715,14 @@ BYD.utils._showModal = function (opts) {
         card.setAttribute('role', 'dialog');
         card.setAttribute('aria-modal', 'true');
 
+        // Each open dialog needs its own title and description references.
+        var modalId = 'ot-modal-' + (++BYD.utils._modalSequence);
         // Title + body — text content only, never raw HTML.
         if (opts.title) {
             var h = document.createElement('h3');
             h.className = 'soh-modal-title';
+            h.id = modalId + '-title';
+            card.setAttribute('aria-labelledby', h.id);
             h.textContent = opts.title;
             card.appendChild(h);
         }
@@ -2031,6 +2733,8 @@ BYD.utils._showModal = function (opts) {
             p.style.lineHeight = '1.5';
             p.style.color = 'var(--text-secondary, var(--text-primary))';
             p.style.whiteSpace = 'pre-wrap';
+            p.id = modalId + '-description';
+            card.setAttribute('aria-describedby', p.id);
             p.textContent = opts.body;
             card.appendChild(p);
         }

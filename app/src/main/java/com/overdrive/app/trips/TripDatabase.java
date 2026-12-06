@@ -1,5 +1,7 @@
 package com.overdrive.app.trips;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.logging.DaemonLogger;
 
 import java.sql.Connection;
@@ -30,17 +32,24 @@ public class TripDatabase {
     // AUTO_SERVER omitted — incompatible with DB_CLOSE_ON_EXIT=FALSE
     // (H2 throws JdbcSQLFeatureNotSupportedException at init). Single-
     // process architecture: only CameraDaemon writes, TripApiHandler reads
-    // from the same JVM. FILE_LOCK=SOCKET handles cross-process safety.
+    // from the same JVM. FILE_LOCK=FS (kernel lock) handles cross-process safety.
     // AUTO_COMPACT_FILL_RATE=50: idle-CPU tuning shared by all seven H2 stores
     // (see SocHistoryDatabase.JDBC_URL for the full rationale).
     private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
-            ";FILE_LOCK=SOCKET;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+            ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
             ";AUTO_COMPACT_FILL_RATE=50";
 
     // volatile: reassigned by reconnect() (now synchronized); the fence gives a
     // happens-before edge so any reader sees the freshly-swapped connection.
     private volatile Connection connection;
     private volatile boolean isInitialized = false;
+    // Bumped (under this monitor) by every trips-table write and every reopen; keys the DNA-average cache.
+    private long tripsWriteGen;
+    private long dnaCacheGen = -1;
+    private int dnaCacheDays;
+    private long dnaCacheAt;
+    private DnaScores dnaCache;
+    private static final long DNA_CACHE_MAX_AGE_MS = 10 * 60_000L;
     private final com.overdrive.app.storage.H2StoreSalvage storeSalvage =
             new com.overdrive.app.storage.H2StoreSalvage(DB_PATH, logger);
 
@@ -64,12 +73,15 @@ public class TripDatabase {
 
         for (int attempt = 1; attempt <= maxRetries; attempt++) {
             try {
-                connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                        DriverManager.getConnection(JDBC_URL, "sa", ""));
+                synchronized (this) { tripsWriteGen++; }
                 logger.info("H2 connection established");
 
-                // Tune H2 for embedded daemon use
+                // Tune H2 for embedded daemon use. H2 caches every page it writes, so
+                // the cache fills to this cap during a drive and stays full afterwards.
                 try (Statement stmt = connection.createStatement()) {
-                    stmt.execute("SET CACHE_SIZE 8192");
+                    stmt.execute("SET CACHE_SIZE 4096");
                 }
 
                 createTables();
@@ -147,7 +159,9 @@ public class TripDatabase {
     private synchronized void reconnect() {
         try {
             if (connection == null || connection.isClosed()) {
-                connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                        DriverManager.getConnection(JDBC_URL, "sa", ""));
+                tripsWriteGen++;
                 // Idempotent (IF NOT EXISTS throughout). A reopen against a wiped
                 // or replaced .mv.db would otherwise yield a table-less store that
                 // probe() still calls healthy (SELECT 1 needs no table), turning
@@ -197,7 +211,9 @@ public class TripDatabase {
             connection = null;
         }
         try {
-            connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+            connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                    DriverManager.getConnection(JDBC_URL, "sa", ""));
+            tripsWriteGen++;
             createTables();   // idempotent; see reconnect()
             isInitialized = true;
             logger.warn("H2 trip database force-reconnected after failed liveness probe");
@@ -241,17 +257,17 @@ public class TripDatabase {
     private void cleanupStaleLocks() {
         try {
             java.io.File lockFile = new java.io.File(DB_PATH + ".lock.db");
-            if (lockFile.exists()) {
-                long ageMs = System.currentTimeMillis() - lockFile.lastModified();
+            if (RemovableStorageFs.exists(lockFile)) {
+                long ageMs = System.currentTimeMillis() - RemovableStorageFs.lastModified(lockFile);
                 if (ageMs > 5 * 60 * 1000) {
-                    if (lockFile.delete()) {
+                    if (RemovableStorageFs.delete(lockFile)) {
                         logger.info("Deleted stale lock file (age: " + (ageMs / 1000) + "s)");
                     }
                 }
             }
             java.io.File traceFile = new java.io.File(DB_PATH + ".trace.db");
-            if (traceFile.exists()) {
-                traceFile.delete();
+            if (RemovableStorageFs.exists(traceFile)) {
+                RemovableStorageFs.delete(traceFile);
             }
         } catch (Exception e) {
             logger.debug("Lock cleanup failed: " + e.getMessage());
@@ -436,67 +452,10 @@ public class TripDatabase {
                 logger.debug("trips size column migration: " + e.getMessage());
             }
 
-            // Weekly rollups
-            stmt.execute(
-                "CREATE TABLE IF NOT EXISTS weekly_rollups (" +
-                "\"year\" INTEGER NOT NULL," +
-                "week_number INTEGER NOT NULL," +
-                "trip_count INTEGER DEFAULT 0," +
-                "total_distance_km REAL DEFAULT 0," +
-                "total_duration_seconds INTEGER DEFAULT 0," +
-                "avg_efficiency REAL DEFAULT 0," +
-                "total_energy_kwh REAL DEFAULT 0," +
-                "total_cost REAL DEFAULT 0," +
-                "avg_energy_per_km REAL DEFAULT 0," +
-                "avg_anticipation INTEGER DEFAULT 0," +
-                "avg_smoothness INTEGER DEFAULT 0," +
-                "avg_speed_discipline INTEGER DEFAULT 0," +
-                "avg_efficiency_score INTEGER DEFAULT 0," +
-                "avg_consistency INTEGER DEFAULT 0," +
-                "PRIMARY KEY (\"year\", week_number)" +
-                ")"
-            );
+            createRollupTable(stmt, "weekly_rollups", "week_number");
+            createRollupTable(stmt, "monthly_rollups", "month_number");
 
-            // Weekly rollups migration (for databases created before energy columns were added)
-            try {
-                stmt.execute("ALTER TABLE weekly_rollups ADD COLUMN IF NOT EXISTS total_energy_kwh REAL DEFAULT 0");
-                stmt.execute("ALTER TABLE weekly_rollups ADD COLUMN IF NOT EXISTS total_cost REAL DEFAULT 0");
-                stmt.execute("ALTER TABLE weekly_rollups ADD COLUMN IF NOT EXISTS avg_energy_per_km REAL DEFAULT 0");
-            } catch (Exception e) {
-                logger.debug("weekly_rollups energy migration: " + e.getMessage());
-            }
-
-            // Monthly rollups
-            stmt.execute(
-                "CREATE TABLE IF NOT EXISTS monthly_rollups (" +
-                "\"year\" INTEGER NOT NULL," +
-                "month_number INTEGER NOT NULL," +
-                "trip_count INTEGER DEFAULT 0," +
-                "total_distance_km REAL DEFAULT 0," +
-                "total_duration_seconds INTEGER DEFAULT 0," +
-                "avg_efficiency REAL DEFAULT 0," +
-                "total_energy_kwh REAL DEFAULT 0," +
-                "total_cost REAL DEFAULT 0," +
-                "avg_energy_per_km REAL DEFAULT 0," +
-                "avg_anticipation INTEGER DEFAULT 0," +
-                "avg_smoothness INTEGER DEFAULT 0," +
-                "avg_speed_discipline INTEGER DEFAULT 0," +
-                "avg_efficiency_score INTEGER DEFAULT 0," +
-                "avg_consistency INTEGER DEFAULT 0," +
-                "PRIMARY KEY (\"year\", month_number)" +
-                ")"
-            );
-
-            // Monthly rollups migration (for databases created before energy columns were added)
-            try {
-                stmt.execute("ALTER TABLE monthly_rollups ADD COLUMN IF NOT EXISTS total_energy_kwh REAL DEFAULT 0");
-                stmt.execute("ALTER TABLE monthly_rollups ADD COLUMN IF NOT EXISTS total_cost REAL DEFAULT 0");
-                stmt.execute("ALTER TABLE monthly_rollups ADD COLUMN IF NOT EXISTS avg_energy_per_km REAL DEFAULT 0");
-            } catch (Exception e) {
-                logger.debug("monthly_rollups energy migration: " + e.getMessage());
-            }
-
-            // Consumption buckets
+            // Legacy range buckets: retained for database compatibility and Reset Data.
             stmt.execute(
                 "CREATE TABLE IF NOT EXISTS consumption_buckets (" +
                 "bucket_key VARCHAR(64) PRIMARY KEY," +
@@ -506,11 +465,7 @@ public class TripDatabase {
                 ")"
             );
 
-            // PHEV fuel-consumption buckets — same shape as the EV table but
-            // stores litres-per-km. Populated only by trips classified as
-            // FUEL-mode (ICE share ≥ 50%) with a non-zero litresUsed snapshot.
-            // Table is empty on BEV vehicles; harmless. Idempotent CREATE so
-            // re-runs after migration are no-ops.
+            // Legacy fuel buckets: keep the original litres-per-km schema as well.
             stmt.execute(
                 "CREATE TABLE IF NOT EXISTS fuel_consumption_buckets (" +
                 "bucket_key VARCHAR(64) PRIMARY KEY," +
@@ -519,43 +474,82 @@ public class TripDatabase {
                 "sum_squared_litres_per_km REAL DEFAULT 0" +
                 ")"
             );
+
+            // The driver's range calibration: one row, id 1.
+            stmt.execute(
+                "CREATE TABLE IF NOT EXISTS range_calibration (" +
+                "id INTEGER PRIMARY KEY," +
+                "norm_rate DOUBLE PRECISION," +
+                "picked_rate DOUBLE PRECISION," +
+                "picked_range_km DOUBLE PRECISION," +
+                "picked_soc DOUBLE PRECISION," +
+                "set_at_ms BIGINT" +
+                ")"
+            );
+        }
+    }
+
+    // Both tables retain their existing period key and column definitions.
+    private void createRollupTable(Statement stmt, String table, String periodColumn) throws Exception {
+        stmt.execute(
+            "CREATE TABLE IF NOT EXISTS " + table + " (" +
+            "\"year\" INTEGER NOT NULL," +
+            periodColumn + " INTEGER NOT NULL," +
+            "trip_count INTEGER DEFAULT 0," +
+            "total_distance_km REAL DEFAULT 0," +
+            "total_duration_seconds INTEGER DEFAULT 0," +
+            "avg_efficiency REAL DEFAULT 0," +
+            "total_energy_kwh REAL DEFAULT 0," +
+            "total_cost REAL DEFAULT 0," +
+            "avg_energy_per_km REAL DEFAULT 0," +
+            "avg_anticipation INTEGER DEFAULT 0," +
+            "avg_smoothness INTEGER DEFAULT 0," +
+            "avg_speed_discipline INTEGER DEFAULT 0," +
+            "avg_efficiency_score INTEGER DEFAULT 0," +
+            "avg_consistency INTEGER DEFAULT 0," +
+            "PRIMARY KEY (\"year\", " + periodColumn + ")" +
+            ")"
+        );
+
+        // Rollup migration (for databases created before energy columns were added)
+        try {
+            stmt.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS total_energy_kwh REAL DEFAULT 0");
+            stmt.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS total_cost REAL DEFAULT 0");
+            stmt.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS avg_energy_per_km REAL DEFAULT 0");
+        } catch (Exception e) {
+            logger.debug(table + " energy migration: " + e.getMessage());
         }
     }
 
     // ==================== TRIP CRUD (Task 7.2) ====================
+
+    // One ordered column list for both full-row writes; setTripParams follows this order.
+    private static final String[] TRIP_WRITE_COLUMNS = (
+            "start_time, end_time, distance_km, duration_seconds, avg_speed_kmh, max_speed_kmh, " +
+            "soc_start, soc_end, kwh_start, kwh_end, energy_per_km, electricity_rate, currency, " +
+            "trip_cost, kinematic_state, gradient_profile, elevation_gain_m, elevation_loss_m, " +
+            "avg_gradient_pct, efficiency_soc_per_km, start_lat, start_lon, end_lat, end_lon, " +
+            "ext_temp_c, anticipation_score, smoothness_score, speed_discipline_score, " +
+            "efficiency_score, consistency_score, micro_moments_json, telemetry_file_path, " +
+            "route_id, is_phev, fuel_pct_start, fuel_pct_end, litres_used, fuel_price_per_l, " +
+            "fuel_cost, electric_cost, ice_seconds, fuel_con_start, fuel_con_end, size_bytes, " +
+            "sidecar_size_bytes, odometer_start_km, odometer_end_km, rate_source, rate_label, " +
+            "elec_con_start, elec_con_end").split(", ");
+    private static final String INSERT_TRIP_SQL = "INSERT INTO trips ("
+            + String.join(", ", TRIP_WRITE_COLUMNS) + ") VALUES ("
+            + String.join(", ", java.util.Collections.nCopies(TRIP_WRITE_COLUMNS.length, "?")) + ")";
+    private static final String UPDATE_TRIP_SQL = "UPDATE trips SET "
+            + String.join("=?, ", TRIP_WRITE_COLUMNS) + "=? WHERE id=?";
 
     /**
      * Insert a new trip record and return the auto-generated id.
      */
     public synchronized long insertTrip(TripRecord trip) {
         if (!ensureConnection()) return -1;
+        tripsWriteGen++;
 
-        String sql = "INSERT INTO trips (start_time, end_time, distance_km, duration_seconds, " +
-                "avg_speed_kmh, max_speed_kmh, soc_start, soc_end, kwh_start, kwh_end, energy_per_km, " +
-                "electricity_rate, currency, trip_cost, kinematic_state, " +
-                "gradient_profile, elevation_gain_m, elevation_loss_m, avg_gradient_pct, " +
-                "efficiency_soc_per_km, " +
-                "start_lat, start_lon, end_lat, end_lon, ext_temp_c, " +
-                "anticipation_score, smoothness_score, speed_discipline_score, " +
-                "efficiency_score, consistency_score, micro_moments_json, telemetry_file_path, route_id, " +
-                "is_phev, fuel_pct_start, fuel_pct_end, litres_used, fuel_price_per_l, fuel_cost, " +
-                "electric_cost, ice_seconds, fuel_con_start, fuel_con_end, size_bytes, sidecar_size_bytes, " +
-                "odometer_start_km, odometer_end_km, rate_source, rate_label, " +
-                "elec_con_start, elec_con_end) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (PreparedStatement pstmt = connection.prepareStatement(INSERT_TRIP_SQL, Statement.RETURN_GENERATED_KEYS)) {
             setTripParams(pstmt, trip);
-            pstmt.setObject(33, trip.routeId > 0 ? trip.routeId : null);
-            setTripFuelParams(pstmt, trip, 34);
-            pstmt.setLong(44, trip.sizeBytes);
-            pstmt.setLong(45, trip.sidecarSizeBytes);
-            pstmt.setDouble(46, trip.odometerStartKm);
-            pstmt.setDouble(47, trip.odometerEndKm);
-            pstmt.setString(48, trip.rateSource != null ? trip.rateSource : "");
-            pstmt.setString(49, trip.rateLabel != null ? trip.rateLabel : "");
-            pstmt.setDouble(50, trip.elecConStart);
-            pstmt.setDouble(51, trip.elecConEnd);
             pstmt.executeUpdate();
 
             try (ResultSet keys = pstmt.getGeneratedKeys()) {
@@ -583,35 +577,11 @@ public class TripDatabase {
      */
     public synchronized boolean updateTrip(TripRecord trip) {
         if (!ensureConnection()) return false;
+        tripsWriteGen++;
 
-        String sql = "UPDATE trips SET start_time=?, end_time=?, distance_km=?, duration_seconds=?, " +
-                "avg_speed_kmh=?, max_speed_kmh=?, soc_start=?, soc_end=?, kwh_start=?, kwh_end=?, energy_per_km=?, " +
-                "electricity_rate=?, currency=?, trip_cost=?, kinematic_state=?, " +
-                "gradient_profile=?, elevation_gain_m=?, elevation_loss_m=?, avg_gradient_pct=?, " +
-                "efficiency_soc_per_km=?, " +
-                "start_lat=?, start_lon=?, end_lat=?, end_lon=?, ext_temp_c=?, " +
-                "anticipation_score=?, smoothness_score=?, speed_discipline_score=?, " +
-                "efficiency_score=?, consistency_score=?, micro_moments_json=?, telemetry_file_path=?, " +
-                "route_id=?, " +
-                "is_phev=?, fuel_pct_start=?, fuel_pct_end=?, litres_used=?, fuel_price_per_l=?, " +
-                "fuel_cost=?, electric_cost=?, ice_seconds=?, fuel_con_start=?, fuel_con_end=?, " +
-                "size_bytes=?, sidecar_size_bytes=?, odometer_start_km=?, odometer_end_km=?, " +
-                "rate_source=?, rate_label=?, elec_con_start=?, elec_con_end=? " +
-                "WHERE id=?";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (PreparedStatement pstmt = connection.prepareStatement(UPDATE_TRIP_SQL)) {
             setTripParams(pstmt, trip);
-            pstmt.setObject(33, trip.routeId > 0 ? trip.routeId : null);
-            setTripFuelParams(pstmt, trip, 34);
-            pstmt.setLong(44, trip.sizeBytes);
-            pstmt.setLong(45, trip.sidecarSizeBytes);
-            pstmt.setDouble(46, trip.odometerStartKm);
-            pstmt.setDouble(47, trip.odometerEndKm);
-            pstmt.setString(48, trip.rateSource != null ? trip.rateSource : "");
-            pstmt.setString(49, trip.rateLabel != null ? trip.rateLabel : "");
-            pstmt.setDouble(50, trip.elecConStart);
-            pstmt.setDouble(51, trip.elecConEnd);
-            pstmt.setLong(52, trip.id);
+            pstmt.setLong(TRIP_WRITE_COLUMNS.length + 1, trip.id);
             int rows = pstmt.executeUpdate();
             logger.debug("Updated trip id=" + trip.id + " (rows=" + rows + ")");
             return rows > 0;
@@ -626,21 +596,14 @@ public class TripDatabase {
      * Get a single trip by id, or null if not found.
      */
     public synchronized TripRecord getTrip(long id) {
-        if (!ensureConnection()) return null;
+        return getTrip(id, true);
+    }
 
-        String sql = "SELECT * FROM trips WHERE id=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, id);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readTripFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trip id=" + id, e);
-            reconnect();
-        }
-        return null;
+    private TripRecord getTrip(long id, boolean includeMoments) {
+        if (!ensureConnection()) return null;
+        String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE id=?";
+        return readFirst(sql, pstmt -> pstmt.setLong(1, id), this::readTripFromResultSet,
+                null, "Failed to get trip id=" + id, true);
     }
 
     /**
@@ -650,19 +613,10 @@ public class TripDatabase {
      * most one row; older stragglers belong to recovery / the 24h janitor.
      */
     public synchronized List<TripRecord> getUnfinalizedTrips() {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
+        if (!ensureConnection()) return new ArrayList<>();
         String sql = "SELECT * FROM trips WHERE end_time = 0 ORDER BY start_time DESC LIMIT 10";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            while (rs.next()) {
-                trips.add(readTripFromResultSet(rs));
-            }
-        } catch (Exception e) {
-            logger.error("Failed to list unfinalized trips", e);
-            reconnect();
-        }
-        return trips;
+        return readList(sql, NO_QUERY_PARAMS, this::readTripFromResultSet,
+                "Failed to list unfinalized trips", true);
     }
 
     /**
@@ -688,31 +642,20 @@ public class TripDatabase {
      * older rows during a paging session.
      */
     public synchronized List<TripRecord> getTrips(int days, int limit, int offset) {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
-        if (offset < 0) offset = 0;
+        return getTrips(days, limit, offset, true);
+    }
 
+    private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments) {
+        if (!ensureConnection()) return new ArrayList<>();
         long cutoff = System.currentTimeMillis() - ((long) days * 86400000L);
-        // end_time > 0: rows are inserted at trip START now; a half-open row
-        // (in-flight drive, or a crash awaiting the recovery finalize pass)
-        // must not surface in the trips list as a zero-distance entry.
-        String sql = "SELECT * FROM trips WHERE start_time >= ? AND end_time > 0 " +
-                "ORDER BY start_time DESC LIMIT ? OFFSET ?";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        // Half-open rows must not appear as zero-distance trips in the list.
+        String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
+                "AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
+        return readList(sql, pstmt -> {
             pstmt.setLong(1, cutoff);
             pstmt.setInt(2, limit);
-            pstmt.setInt(3, offset);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips", e);
-            reconnect();
-        }
-        return trips;
+            pstmt.setInt(3, Math.max(0, offset));
+        }, this::readTripFromResultSet, "Failed to get trips", true);
     }
 
     /**
@@ -720,51 +663,20 @@ public class TripDatabase {
      * CLOB makes H2 copy it into a temporary LOB, a store write on every read.
      */
     public synchronized List<TripRecord> getTripsWithoutMoments(int days, int limit, int offset) {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
-        if (offset < 0) offset = 0;
-
-        long cutoff = System.currentTimeMillis() - ((long) days * 86400000L);
-        String sql = "SELECT " + COLUMNS_WITHOUT_MOMENTS + " FROM trips WHERE start_time >= ? AND end_time > 0 " +
-                "ORDER BY start_time DESC LIMIT ? OFFSET ?";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, cutoff);
-            pstmt.setInt(2, limit);
-            pstmt.setInt(3, offset);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips", e);
-            reconnect();
-        }
-        return trips;
+        return getTrips(days, limit, offset, false);
     }
 
     /** {@link #getTrip(long)} with micro_moments_json read as NULL; see {@link #getTripsWithoutMoments}. */
     public synchronized TripRecord getTripWithoutMoments(long id) {
-        if (!ensureConnection()) return null;
-
-        String sql = "SELECT " + COLUMNS_WITHOUT_MOMENTS + " FROM trips WHERE id=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, id);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readTripFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trip id=" + id, e);
-            reconnect();
-        }
-        return null;
+        return getTrip(id, false);
     }
 
     private static final String COLUMNS_WITHOUT_MOMENTS =
             "* EXCEPT (micro_moments_json), CAST(NULL AS VARCHAR) AS micro_moments_json";
+
+    private static String tripColumns(boolean includeMoments) {
+        return includeMoments ? "*" : COLUMNS_WITHOUT_MOMENTS;
+    }
 
     /**
      * List trips whose start_time falls within an explicit [fromMs, toMs]
@@ -778,30 +690,27 @@ public class TripDatabase {
      * recent trips. The {@code start_time} index makes the range scan cheap.
      */
     public synchronized List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset) {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
-        if (offset < 0) offset = 0;
-        if (toMs <= 0) toMs = System.currentTimeMillis();
-        if (fromMs > toMs) { long t = fromMs; fromMs = toMs; toMs = t; }
+        return getTripsBetween(fromMs, toMs, limit, offset, true);
+    }
+
+    private List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset,
+                                            boolean includeMoments) {
+        if (!ensureConnection()) return new ArrayList<>();
+        long upper = toMs <= 0 ? System.currentTimeMillis() : toMs;
+        long start = Math.min(fromMs, upper);
+        long end = Math.max(fromMs, upper);
 
         // end_time > 0: exclude in-flight / not-yet-finalized rows (see getTrips).
-        String sql = "SELECT * FROM trips WHERE start_time >= ? AND start_time <= ? "
-                + "AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, fromMs);
-            pstmt.setLong(2, toMs);
+        String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
+                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ?" +
+                (includeMoments ? " OFFSET ?" : "");
+        return readList(sql, pstmt -> {
+            pstmt.setLong(1, start);
+            pstmt.setLong(2, end);
             pstmt.setInt(3, limit);
-            pstmt.setInt(4, offset);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips in range", e);
-            reconnect();
-        }
-        return trips;
+            if (includeMoments) pstmt.setInt(4, Math.max(0, offset));
+        }, this::readTripFromResultSet,
+                includeMoments ? "Failed to get trips in range" : "Failed to get trips for period totals", true);
     }
 
     /**
@@ -810,27 +719,7 @@ public class TripDatabase {
      * totals on GET /api/trips/summary.
      */
     public synchronized List<TripRecord> getTripsBetweenWithoutMoments(long fromMs, long toMs, int limit) {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
-        if (toMs <= 0) toMs = System.currentTimeMillis();
-        if (fromMs > toMs) { long t = fromMs; fromMs = toMs; toMs = t; }
-
-        String sql = "SELECT " + COLUMNS_WITHOUT_MOMENTS + " FROM trips WHERE start_time >= ? "
-                + "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, fromMs);
-            pstmt.setLong(2, toMs);
-            pstmt.setInt(3, limit);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips for period totals", e);
-            reconnect();
-        }
-        return trips;
+        return getTripsBetween(fromMs, toMs, limit, 0, false);
     }
 
     /**
@@ -838,6 +727,7 @@ public class TripDatabase {
      */
     public synchronized boolean deleteTrip(long id) {
         if (!ensureConnection()) return false;
+        tripsWriteGen++;
 
         String sql = "DELETE FROM trips WHERE id=?";
         try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
@@ -867,6 +757,7 @@ public class TripDatabase {
      */
     public synchronized int deleteByTelemetryPath(String absPath) {
         if (absPath == null || !ensureConnection()) return 0;
+        tripsWriteGen++;
 
         String sql = "DELETE FROM trips WHERE telemetry_file_path=?";
         try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
@@ -965,7 +856,7 @@ public class TripDatabase {
                     // it'll reappear when the card remounts. volumeUp==null →
                     // unknown → preserve (fail safe).
                     boolean volAvailable = (volumeUp == null) ? false : volumeUp.test(path);
-                    if (volAvailable && !new java.io.File(path).exists()) {
+                    if (volAvailable && RemovableStorageFs.isConfirmedAbsent(new java.io.File(path))) {
                         missingFileOrphans.add(rs.getLong("id"));
                     }
                 }
@@ -992,6 +883,7 @@ public class TripDatabase {
             if (orphanIds.isEmpty()) return 0;
 
             int deleted = 0;
+            tripsWriteGen++;
             String del = "DELETE FROM trips WHERE id=?";
             try (PreparedStatement pstmt = connection.prepareStatement(del)) {
                 for (Long id : orphanIds) {
@@ -1015,19 +907,9 @@ public class TripDatabase {
      */
     public synchronized int getTripCount() {
         if (!ensureConnection()) return 0;
-
         // end_time > 0: don't count the in-flight drive (see getTrips).
-        String sql = "SELECT COUNT(*) FROM trips WHERE end_time > 0";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            if (rs.next()) {
-                return rs.getInt(1);
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trip count", e);
-            reconnect();
-        }
-        return 0;
+        return readFirst("SELECT COUNT(*) FROM trips WHERE end_time > 0",
+                NO_QUERY_PARAMS, rs -> rs.getInt(1), 0, "Failed to get trip count", true);
     }
 
     // ==================== ROUTE MATCHING ====================
@@ -1102,22 +984,12 @@ public class TripDatabase {
      * Get trips by route_id — O(1) indexed lookup.
      */
     public synchronized java.util.List<TripRecord> getTripsByRoute(long routeId, int limit) {
-        java.util.List<TripRecord> trips = new java.util.ArrayList<>();
-        if (!ensureConnection()) return trips;
-
+        if (!ensureConnection()) return new ArrayList<>();
         String sql = "SELECT * FROM trips WHERE route_id = ? ORDER BY start_time DESC LIMIT ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        return readList(sql, pstmt -> {
             pstmt.setLong(1, routeId);
             pstmt.setInt(2, limit);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips by route", e);
-        }
-        return trips;
+        }, this::readTripFromResultSet, "Failed to get trips by route", false);
     }
 
     /**
@@ -1167,7 +1039,7 @@ public class TripDatabase {
 
     /**
      * Update the weekly rollup for the ISO week of the given trip.
-     * Uses MERGE with running average: new_avg = (old_avg * old_count + new_value) / (old_count + 1)
+     * Uses a running average: new_avg = (old_avg * old_count + new_value) / (old_count + 1)
      */
     public synchronized void updateWeeklyRollup(TripRecord trip) {
         if (!ensureConnection()) return;
@@ -1183,59 +1055,7 @@ public class TripDatabase {
             // First try to read existing rollup
             WeeklyRollup existing = getWeeklyRollup(year, week);
 
-            if (existing == null) {
-                // Insert new rollup
-                String sql = "INSERT INTO weekly_rollups (\"year\", week_number, trip_count, " +
-                        "total_distance_km, total_duration_seconds, avg_efficiency, " +
-                        "total_energy_kwh, total_cost, avg_energy_per_km, " +
-                        "avg_anticipation, avg_smoothness, avg_speed_discipline, " +
-                        "avg_efficiency_score, avg_consistency) " +
-                        "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setInt(1, year);
-                    pstmt.setInt(2, week);
-                    pstmt.setDouble(3, trip.distanceKm);
-                    pstmt.setInt(4, trip.durationSeconds);
-                    pstmt.setDouble(5, trip.efficiencySocPerKm);
-                    pstmt.setDouble(6, trip.getResolvedEnergyKwh());
-                    pstmt.setDouble(7, trip.tripCost);
-                    pstmt.setDouble(8, trip.energyPerKm);
-                    pstmt.setInt(9, trip.anticipationScore);
-                    pstmt.setInt(10, trip.smoothnessScore);
-                    pstmt.setInt(11, trip.speedDisciplineScore);
-                    pstmt.setInt(12, trip.efficiencyScore);
-                    pstmt.setInt(13, trip.consistencyScore);
-                    pstmt.executeUpdate();
-                }
-            } else {
-                // Update with running averages
-                int oldCount = existing.tripCount;
-                int newCount = oldCount + 1;
-
-                String sql = "UPDATE weekly_rollups SET trip_count=?, " +
-                        "total_distance_km=?, total_duration_seconds=?, avg_efficiency=?, " +
-                        "total_energy_kwh=?, total_cost=?, avg_energy_per_km=?, " +
-                        "avg_anticipation=?, avg_smoothness=?, avg_speed_discipline=?, " +
-                        "avg_efficiency_score=?, avg_consistency=? " +
-                        "WHERE \"year\"=? AND week_number=?";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setInt(1, newCount);
-                    pstmt.setDouble(2, existing.totalDistanceKm + trip.distanceKm);
-                    pstmt.setInt(3, existing.totalDurationSeconds + trip.durationSeconds);
-                    pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
-                    pstmt.setDouble(5, existing.totalEnergyKwh + trip.getResolvedEnergyKwh());
-                    pstmt.setDouble(6, existing.totalCost + trip.tripCost);
-                    pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
-                    pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
-                    pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
-                    pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
-                    pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
-                    pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
-                    pstmt.setInt(13, year);
-                    pstmt.setInt(14, week);
-                    pstmt.executeUpdate();
-                }
-            }
+            updateRollup("weekly_rollups", "week_number", year, week, trip, existing);
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 // The trips this (year, week) key holds: its week, a day either side, in its calendar
                 // year; weeks 1 and 52/53 also take the year's other end. The key itself decides.
@@ -1278,7 +1098,7 @@ public class TripDatabase {
 
     /**
      * Update the monthly rollup for the month of the given trip.
-     * Uses MERGE with running average: new_avg = (old_avg * old_count + new_value) / (old_count + 1)
+     * Uses a running average: new_avg = (old_avg * old_count + new_value) / (old_count + 1)
      */
     public synchronized void updateMonthlyRollup(TripRecord trip) {
         if (!ensureConnection()) return;
@@ -1292,59 +1112,7 @@ public class TripDatabase {
             // First try to read existing rollup
             MonthlyRollup existing = getMonthlyRollup(year, month);
 
-            if (existing == null) {
-                // Insert new rollup
-                String sql = "INSERT INTO monthly_rollups (\"year\", month_number, trip_count, " +
-                        "total_distance_km, total_duration_seconds, avg_efficiency, " +
-                        "total_energy_kwh, total_cost, avg_energy_per_km, " +
-                        "avg_anticipation, avg_smoothness, avg_speed_discipline, " +
-                        "avg_efficiency_score, avg_consistency) " +
-                        "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setInt(1, year);
-                    pstmt.setInt(2, month);
-                    pstmt.setDouble(3, trip.distanceKm);
-                    pstmt.setInt(4, trip.durationSeconds);
-                    pstmt.setDouble(5, trip.efficiencySocPerKm);
-                    pstmt.setDouble(6, trip.getResolvedEnergyKwh());
-                    pstmt.setDouble(7, trip.tripCost);
-                    pstmt.setDouble(8, trip.energyPerKm);
-                    pstmt.setInt(9, trip.anticipationScore);
-                    pstmt.setInt(10, trip.smoothnessScore);
-                    pstmt.setInt(11, trip.speedDisciplineScore);
-                    pstmt.setInt(12, trip.efficiencyScore);
-                    pstmt.setInt(13, trip.consistencyScore);
-                    pstmt.executeUpdate();
-                }
-            } else {
-                // Update with running averages
-                int oldCount = existing.tripCount;
-                int newCount = oldCount + 1;
-
-                String sql = "UPDATE monthly_rollups SET trip_count=?, " +
-                        "total_distance_km=?, total_duration_seconds=?, avg_efficiency=?, " +
-                        "total_energy_kwh=?, total_cost=?, avg_energy_per_km=?, " +
-                        "avg_anticipation=?, avg_smoothness=?, avg_speed_discipline=?, " +
-                        "avg_efficiency_score=?, avg_consistency=? " +
-                        "WHERE \"year\"=? AND month_number=?";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setInt(1, newCount);
-                    pstmt.setDouble(2, existing.totalDistanceKm + trip.distanceKm);
-                    pstmt.setInt(3, existing.totalDurationSeconds + trip.durationSeconds);
-                    pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
-                    pstmt.setDouble(5, existing.totalEnergyKwh + trip.getResolvedEnergyKwh());
-                    pstmt.setDouble(6, existing.totalCost + trip.tripCost);
-                    pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
-                    pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
-                    pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
-                    pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
-                    pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
-                    pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
-                    pstmt.setInt(13, year);
-                    pstmt.setInt(14, month);
-                    pstmt.executeUpdate();
-                }
-            }
+            updateRollup("monthly_rollups", "month_number", year, month, trip, existing);
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 Calendar from = (Calendar) cal.clone();
                 from.set(Calendar.DAY_OF_MONTH, 1);
@@ -1365,75 +1133,139 @@ public class TripDatabase {
         }
     }
 
+    // Table and period column names are fixed internal literals at both call sites.
+    private void updateRollup(String table, String periodColumn, int year, int period,
+                              TripRecord trip, TripRollup existing) throws Exception {
+        if (existing == null) {
+            insertRollup(table, periodColumn, year, period, trip);
+        } else {
+            // Update with running averages
+            int oldCount = existing.tripCount;
+            int newCount = oldCount + 1;
+
+            try (PreparedStatement pstmt = prepareRollupUpdate(table, periodColumn)) {
+                pstmt.setInt(1, newCount);
+                pstmt.setDouble(2, existing.totalDistanceKm + trip.distanceKm);
+                pstmt.setInt(3, existing.totalDurationSeconds + trip.durationSeconds);
+                pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
+                pstmt.setDouble(5, existing.totalEnergyKwh + trip.getResolvedEnergyKwh());
+                pstmt.setDouble(6, existing.totalCost + trip.tripCost);
+                pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
+                pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
+                pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
+                pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
+                pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
+                pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
+                pstmt.setInt(13, year);
+                pstmt.setInt(14, period);
+                pstmt.executeUpdate();
+            }
+        }
+    }
+
+    private void insertRollup(String table, String periodColumn, int year, int period,
+                              TripRecord trip) throws Exception {
+        String sql = "INSERT INTO " + table + " (\"year\", " + periodColumn + ", trip_count, " +
+                "total_distance_km, total_duration_seconds, avg_efficiency, " +
+                "total_energy_kwh, total_cost, avg_energy_per_km, " +
+                "avg_anticipation, avg_smoothness, avg_speed_discipline, " +
+                "avg_efficiency_score, avg_consistency) " +
+                "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            pstmt.setInt(1, year);
+            pstmt.setInt(2, period);
+            pstmt.setDouble(3, trip.distanceKm);
+            pstmt.setInt(4, trip.durationSeconds);
+            pstmt.setDouble(5, trip.efficiencySocPerKm);
+            pstmt.setDouble(6, trip.getResolvedEnergyKwh());
+            pstmt.setDouble(7, trip.tripCost);
+            pstmt.setDouble(8, trip.energyPerKm);
+            pstmt.setInt(9, trip.anticipationScore);
+            pstmt.setInt(10, trip.smoothnessScore);
+            pstmt.setInt(11, trip.speedDisciplineScore);
+            pstmt.setInt(12, trip.efficiencyScore);
+            pstmt.setInt(13, trip.consistencyScore);
+            pstmt.executeUpdate();
+        }
+    }
+
+    // Keep this UPDATE column order in sync with the parameter bindings in updateRollup().
+    private PreparedStatement prepareRollupUpdate(String table, String periodColumn) throws Exception {
+        String sql = "UPDATE " + table + " SET trip_count=?, " +
+                "total_distance_km=?, total_duration_seconds=?, avg_efficiency=?, " +
+                "total_energy_kwh=?, total_cost=?, avg_energy_per_km=?, " +
+                "avg_anticipation=?, avg_smoothness=?, avg_speed_discipline=?, " +
+                "avg_efficiency_score=?, avg_consistency=? " +
+                "WHERE \"year\"=? AND " + periodColumn + "=?";
+        return connection.prepareStatement(sql);
+    }
+
     /**
      * Get a weekly rollup by year and ISO week number.
      */
     public synchronized WeeklyRollup getWeeklyRollup(int year, int week) {
         if (!ensureConnection()) return null;
-
-        String sql = "SELECT * FROM weekly_rollups WHERE \"year\"=? AND week_number=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, year);
-            pstmt.setInt(2, week);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readWeeklyRollupFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get weekly rollup year=" + year + " week=" + week, e);
-            reconnect();
-        }
-        return null;
+        return getRollup("weekly_rollups", "week_number", year, week,
+                this::readWeeklyRollupFromResultSet,
+                "Failed to get weekly rollup year=" + year + " week=" + week, true);
     }
 
     /**
      * Get the most recent N weekly rollups, ordered by year/week descending.
      */
     public synchronized List<WeeklyRollup> getRecentWeeklyRollups(int weeks) {
-        List<WeeklyRollup> rollups = new ArrayList<>();
-        if (!ensureConnection()) return rollups;
-
-        String sql = "SELECT * FROM weekly_rollups ORDER BY \"year\" DESC, week_number DESC LIMIT ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, weeks);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    rollups.add(readWeeklyRollupFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get recent weekly rollups", e);
-            reconnect();
-        }
-        return rollups;
+        return getRecentRollups(weeks, "weekly_rollups", "week_number", "weekly",
+                this::readWeeklyRollupFromResultSet);
     }
 
     /**
      * Get the most recent N monthly rollups, ordered by year/month descending.
      */
     public synchronized List<MonthlyRollup> getRecentMonthlyRollups(int months) {
-        List<MonthlyRollup> rollups = new ArrayList<>();
-        if (!ensureConnection()) return rollups;
+        return getRecentRollups(months, "monthly_rollups", "month_number", "monthly",
+                this::readMonthlyRollupFromResultSet);
+    }
 
-        String sql = "SELECT * FROM monthly_rollups ORDER BY \"year\" DESC, month_number DESC LIMIT ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, months);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    rollups.add(readMonthlyRollupFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get recent monthly rollups", e);
-            reconnect();
-        }
-        return rollups;
+    private <T extends TripRollup> List<T> getRecentRollups(int limit, String table,
+            String periodColumn, String label, RowReader<T> reader) {
+        if (!ensureConnection()) return new ArrayList<>();
+        String sql = "SELECT * FROM " + table + " ORDER BY \"year\" DESC, " + periodColumn + " DESC LIMIT ?";
+        return readList(sql, pstmt -> pstmt.setInt(1, limit), reader,
+                "Failed to get recent " + label + " rollups", true);
+    }
+
+    private <T extends TripRollup> T getRollup(String table, String periodColumn, int year, int period,
+            RowReader<T> reader, String error, boolean reconnectOnError) {
+        String sql = "SELECT * FROM " + table + " WHERE \"year\"=? AND " + periodColumn + "=?";
+        return readFirst(sql, pstmt -> {
+            pstmt.setInt(1, year);
+            pstmt.setInt(2, period);
+        }, reader, null, error, reconnectOnError);
     }
 
     /**
      * Compute average DNA scores over the given number of days.
      */
+    /**
+     * {@link #getAverageDna} for a hot poll: reused until a trips write or reopen, and at most
+     * {@link #DNA_CACHE_MAX_AGE_MS} as the window slides. A null (none or failed) is not cached.
+     * Callers must not modify the returned scores.
+     */
+    public synchronized DnaScores getAverageDnaCached(int days) {
+        long now = System.currentTimeMillis();
+        if (dnaCache != null && dnaCacheGen == tripsWriteGen && dnaCacheDays == days
+                && now >= dnaCacheAt && now - dnaCacheAt < DNA_CACHE_MAX_AGE_MS) {
+            return dnaCache;
+        }
+        DnaScores s = getAverageDna(days);
+        // read after the query: a reopen inside ensureConnection() bumps it
+        dnaCacheGen = tripsWriteGen;
+        dnaCacheDays = days;
+        dnaCacheAt = now;
+        dnaCache = s;
+        return s;
+    }
+
     public synchronized DnaScores getAverageDna(int days) {
         if (!ensureConnection()) return null;
 
@@ -1450,88 +1282,16 @@ public class TripDatabase {
                 "FROM trips WHERE start_time >= ? AND (anticipation_score > 0 OR smoothness_score > 0 " +
                 "OR speed_discipline_score > 0 OR efficiency_score > 0 OR consistency_score > 0)";
 
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, cutoff);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next() && rs.getInt("cnt") > 0) {
-                    DnaScores scores = new DnaScores();
-                    scores.anticipation = (int) Math.round(rs.getDouble("avg_ant"));
-                    scores.smoothness = (int) Math.round(rs.getDouble("avg_smo"));
-                    scores.speedDiscipline = (int) Math.round(rs.getDouble("avg_spd"));
-                    scores.efficiency = (int) Math.round(rs.getDouble("avg_eff"));
-                    scores.consistency = (int) Math.round(rs.getDouble("avg_con"));
-                    return scores;
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get average DNA scores", e);
-            reconnect();
-        }
-        return null;
-    }
-
-    // ==================== CONSUMPTION BUCKETS (Task 7.4) ====================
-
-    /**
-     * Update a consumption bucket by incrementing sampleCount, adding to sum, and adding square to sumSquared.
-     * Uses MERGE semantics: insert if not exists, update if exists.
-     */
-    public synchronized void updateConsumptionBucket(String bucketKey, double consumptionKwhPerKm) {
-        if (!ensureConnection()) return;
-
-        try {
-            // Try to read existing bucket
-            ConsumptionBucket existing = getBucket(bucketKey);
-
-            if (existing == null) {
-                // Insert new bucket
-                String sql = "INSERT INTO consumption_buckets (bucket_key, sample_count, sum_kwh_per_km, sum_squared_kwh_per_km) " +
-                        "VALUES (?, 1, ?, ?)";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setString(1, bucketKey);
-                    pstmt.setDouble(2, consumptionKwhPerKm);
-                    pstmt.setDouble(3, consumptionKwhPerKm * consumptionKwhPerKm);
-                    pstmt.executeUpdate();
-                }
-            } else {
-                // Update existing bucket: increment count, add to sum, add square to sumSquared
-                String sql = "UPDATE consumption_buckets SET sample_count = sample_count + 1, " +
-                        "sum_kwh_per_km = sum_kwh_per_km + ?, " +
-                        "sum_squared_kwh_per_km = sum_squared_kwh_per_km + ? " +
-                        "WHERE bucket_key = ?";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setDouble(1, consumptionKwhPerKm);
-                    pstmt.setDouble(2, consumptionKwhPerKm * consumptionKwhPerKm);
-                    pstmt.setString(3, bucketKey);
-                    pstmt.executeUpdate();
-                }
-            }
-            logger.debug("Updated consumption bucket: " + bucketKey);
-        } catch (Exception e) {
-            logger.error("Failed to update consumption bucket: " + bucketKey, e);
-            reconnect();
-        }
-    }
-
-    /**
-     * Get a consumption bucket by key, or null if not found.
-     */
-    public synchronized ConsumptionBucket getBucket(String bucketKey) {
-        if (!ensureConnection()) return null;
-
-        String sql = "SELECT * FROM consumption_buckets WHERE bucket_key = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setString(1, bucketKey);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readBucketFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get consumption bucket: " + bucketKey, e);
-            reconnect();
-        }
-        return null;
+        return readFirst(sql, pstmt -> pstmt.setLong(1, cutoff), rs -> {
+            if (rs.getInt("cnt") <= 0) return null;
+            DnaScores scores = new DnaScores();
+            scores.anticipation = (int) Math.round(rs.getDouble("avg_ant"));
+            scores.smoothness = (int) Math.round(rs.getDouble("avg_smo"));
+            scores.speedDiscipline = (int) Math.round(rs.getDouble("avg_spd"));
+            scores.efficiency = (int) Math.round(rs.getDouble("avg_eff"));
+            scores.consistency = (int) Math.round(rs.getDouble("avg_con"));
+            return scores;
+        }, null, "Failed to get average DNA scores", true);
     }
 
     /**
@@ -1542,11 +1302,12 @@ public class TripDatabase {
      */
     public synchronized long resetAll() {
         if (!ensureConnection()) return -1;
+        tripsWriteGen++;
         long total = 0;
         // Order matters only weakly here (no FK constraints in the schema),
         // but child-like tables before parent feels right and matches the
         // create-order idiom used elsewhere in this file.
-        String[] tables = {"consumption_buckets", "fuel_consumption_buckets",
+        String[] tables = {"consumption_buckets", "fuel_consumption_buckets", "range_calibration",
                            "monthly_rollups", "weekly_rollups", "routes", "trips"};
         try (Statement stmt = connection.createStatement()) {
             for (String t : tables) {
@@ -1570,7 +1331,7 @@ public class TripDatabase {
     //       them apart from rows whose real file vanished, and skip them; and
     //   (b) the per-trip raw-telemetry detail view degrades gracefully (no file).
     // Import replays each row through the SAME ingestion path a live trip uses
-    // (insertTrip → rollups → route) so routes/rollups/buckets rebuild correctly
+    // (insertTrip → rollups → route) so routes and rollups rebuild correctly
     // and never PK-collide; ids are auto-assigned (never carried from the bundle).
 
     /** Sentinel telemetry path marking a row imported from a backup (no on-disk
@@ -1695,7 +1456,7 @@ public class TripDatabase {
         java.util.LinkedHashSet<String> seenDirs = new java.util.LinkedHashSet<>();
         java.util.List<java.io.File> files = new java.util.ArrayList<>();
         for (java.io.File dir : tripsDirs) {
-            if (dir == null || !dir.isDirectory()) continue;
+            if (dir == null || !RemovableStorageFs.isDirectory(dir)) continue;
             if (!seenDirs.add(dir.getAbsolutePath())) continue;
             // BOUNDED listing: SD/USB trips dirs are FUSE-bridged and a bare
             // listFiles() can hang indefinitely on a flaky mount mid-write —
@@ -1861,7 +1622,7 @@ public class TripDatabase {
                     }
                     if (rowDeleted) {
                         try {
-                            if (!f.delete()) {
+                            if (!RemovableStorageFs.delete(f)) {
                                 logger.warn("recover: could not delete below-threshold file " + baseName);
                             }
                         } catch (Throwable ignored) { }
@@ -1874,7 +1635,7 @@ public class TripDatabase {
                     continue;
                 }
                 long sz;
-                try { sz = f.length(); } catch (Throwable e) { sz = 0; }
+                try { sz = RemovableStorageFs.length(f); } catch (Throwable e) { sz = 0; }
                 // Score from the surviving telemetry OUTSIDE the monitor (pure
                 // CPU over ≤ a few thousand samples). The five DNA axes minus
                 // efficiency are fully derivable from the journal; the row
@@ -1972,7 +1733,7 @@ public class TripDatabase {
             // far preferable to pinning isBackfillComplete=false (which would
             // revert the whole storage card to the multi-minute FUSE walk).
             long sz = 0;
-            try { sz = f.length(); } catch (Throwable ignored) { sz = 0; }
+            try { sz = RemovableStorageFs.length(f); } catch (Throwable ignored) { sz = 0; }
             t.sizeBytes = sz > 0 ? sz : 1;
             t.sidecarSizeBytes = 0;
 
@@ -2168,15 +1929,16 @@ public class TripDatabase {
         // scoreable data (1 Hz rows) leaves the trip unscored, the UI's "no data".
         double[] elevation = diLink5 ? TripScoreEngine.journalElevation(samples, Long.MAX_VALUE) : null;
         // DI5: 1 Hz rows stand in for their 5 Hz samples, for the coverage gate as for the engine.
-        if (diLink5) scoring = TripScoreEngine.diLink5At5Hz(scoring);
-        if (scoring.isEmpty() || (diLink5 && !TripScoreEngine.hasDiLink5ScoringCoverage(
-                TripScoreEngine.scoreableSeconds(scoring), target.durationSeconds))) {
+        TripScoreEngine.ExpandedScoringSamples expanded = diLink5
+                ? new TripScoreEngine.ExpandedScoringSamples(scoring) : null;
+        if (scoring.isEmpty() || (expanded != null && !TripScoreEngine.hasDiLink5ScoringCoverage(
+                expanded.seconds, target.durationSeconds))) {
             if (elevation != null) TripScoreEngine.applyElevation(target, elevation[0], elevation[1]);
             return;
         }
         try {
             if (elevation != null) {
-                new TripScoreEngine().computeSummary(target, scoring, elevation[0], elevation[1]);
+                new TripScoreEngine().computeExpandedSummary(target, expanded, elevation[0], elevation[1]);
             } else {
                 new TripScoreEngine().computeSummary(target, scoring);
             }
@@ -2461,7 +2223,7 @@ public class TripDatabase {
         String path = row.telemetryFilePath;
         if (path == null || path.isEmpty() || isImportedPath(path)) return null;
         java.io.File f = new java.io.File(path);
-        if (!f.isFile()) return null;
+        if (!RemovableStorageFs.isFile(f)) return null;
         if (isActiveTripFileNow(f.getAbsolutePath())) return null;
 
         java.util.List<TelemetrySample> samples;
@@ -2571,7 +2333,7 @@ public class TripDatabase {
 
     /**
      * Export ALL trip rows as a JSON array (stats only — no telemetry files,
-     * no derived rollup/route/bucket tables; those rebuild on import). Each
+     * no derived rollup/route tables; those rebuild on import). Each
      * element carries the portable trip columns. Read-only.
      */
     /** One finished trip in the {@link #exportTripsJson} row format, or null. */
@@ -2825,160 +2587,107 @@ public class TripDatabase {
         return t;
     }
 
-    /**
-     * Clear all consumption buckets. Called when nominal capacity changes
-     * significantly (e.g., wrong capacity was detected previously) to prevent
-     * poisoned consumption rates from corrupting range estimates.
-     */
-    public synchronized void clearConsumptionBuckets() {
-        if (!ensureConnection()) return;
-        try (Statement stmt = connection.createStatement()) {
-            int deleted = stmt.executeUpdate("DELETE FROM consumption_buckets");
-            logger.info("Cleared " + deleted + " consumption buckets (capacity changed)");
-        } catch (Exception e) {
-            logger.error("Failed to clear consumption buckets", e);
-        }
-    }
+    // ==================== RANGE CALIBRATION ====================
 
-    /**
-     * Get the overall average across all consumption buckets.
-     * Aggregates: sum all sums / sum all counts.
-     */
-    public synchronized ConsumptionBucket getOverallAverage() {
+    public synchronized RangeCalibration getRangeCalibration() {
         if (!ensureConnection()) return null;
-
-        String sql = "SELECT SUM(sample_count) as total_count, " +
-                "SUM(sum_kwh_per_km) as total_sum, " +
-                "SUM(sum_squared_kwh_per_km) as total_sum_sq " +
-                "FROM consumption_buckets";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            if (rs.next()) {
-                int totalCount = rs.getInt("total_count");
-                if (totalCount == 0) return null;
-
-                ConsumptionBucket overall = new ConsumptionBucket();
-                overall.bucketKey = "overall";
-                overall.sampleCount = totalCount;
-                overall.sumKwhPerKm = rs.getDouble("total_sum");
-                overall.sumSquaredKwhPerKm = rs.getDouble("total_sum_sq");
-                return overall;
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get overall consumption average", e);
-            reconnect();
-        }
-        return null;
+        String sql = "SELECT norm_rate, picked_rate, picked_range_km, picked_soc, set_at_ms "
+                + "FROM range_calibration WHERE id = 1";
+        return readFirst(sql, NO_QUERY_PARAMS, rs -> {
+            RangeCalibration c = new RangeCalibration(rs.getDouble(1), rs.getDouble(2),
+                    rs.getDouble(3), rs.getDouble(4), rs.getLong(5));
+            return c.isUsable() ? c : null;
+        }, null, "Failed to read range calibration", true);
     }
 
-    // ==================== FUEL CONSUMPTION BUCKETS (PHEV) ====================
-
-    /**
-     * Update a fuel consumption bucket — same MERGE-style semantics as the
-     * EV bucket, but tracks litres-per-km instead of kWh-per-km. The
-     * underlying {@link ConsumptionBucket} record is reused; the read path
-     * fills {@code sumKwhPerKm} with the litres-per-km value so existing
-     * bucket-resolution code can stay generic.
-     */
-    public synchronized void updateFuelConsumptionBucket(String bucketKey, double litresPerKm) {
-        if (!ensureConnection()) return;
-
-        try {
-            ConsumptionBucket existing = getFuelBucket(bucketKey);
-
-            if (existing == null) {
-                String sql = "INSERT INTO fuel_consumption_buckets "
-                        + "(bucket_key, sample_count, sum_litres_per_km, sum_squared_litres_per_km) "
-                        + "VALUES (?, 1, ?, ?)";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setString(1, bucketKey);
-                    pstmt.setDouble(2, litresPerKm);
-                    pstmt.setDouble(3, litresPerKm * litresPerKm);
-                    pstmt.executeUpdate();
-                }
-            } else {
-                String sql = "UPDATE fuel_consumption_buckets SET sample_count = sample_count + 1, "
-                        + "sum_litres_per_km = sum_litres_per_km + ?, "
-                        + "sum_squared_litres_per_km = sum_squared_litres_per_km + ? "
-                        + "WHERE bucket_key = ?";
-                try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-                    pstmt.setDouble(1, litresPerKm);
-                    pstmt.setDouble(2, litresPerKm * litresPerKm);
-                    pstmt.setString(3, bucketKey);
-                    pstmt.executeUpdate();
-                }
-            }
-            logger.debug("Updated fuel bucket: " + bucketKey);
-        } catch (Exception e) {
-            logger.error("Failed to update fuel bucket: " + bucketKey, e);
-            reconnect();
-        }
-    }
-
-    /**
-     * Get a fuel consumption bucket by key, or null if not found.
-     * Returns the same {@link ConsumptionBucket} type with its sumKwhPerKm
-     * field populated from the underlying litres-per-km column for
-     * call-site uniformity with the EV path.
-     */
-    public synchronized ConsumptionBucket getFuelBucket(String bucketKey) {
-        if (!ensureConnection()) return null;
-
-        String sql = "SELECT bucket_key, sample_count, sum_litres_per_km, sum_squared_litres_per_km "
-                + "FROM fuel_consumption_buckets WHERE bucket_key = ?";
+    public synchronized boolean setRangeCalibration(RangeCalibration c) {
+        if (c == null || !c.isUsable() || !ensureConnection()) return false;
+        String sql = "MERGE INTO range_calibration (id, norm_rate, picked_rate, picked_range_km, "
+                + "picked_soc, set_at_ms) KEY(id) VALUES (1, ?, ?, ?, ?, ?)";
         try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setString(1, bucketKey);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    ConsumptionBucket b = new ConsumptionBucket();
-                    b.bucketKey = rs.getString("bucket_key");
-                    b.sampleCount = rs.getInt("sample_count");
-                    b.sumKwhPerKm = rs.getDouble("sum_litres_per_km");
-                    b.sumSquaredKwhPerKm = rs.getDouble("sum_squared_litres_per_km");
-                    return b;
-                }
-            }
+            pstmt.setDouble(1, c.normRateKwhPerKm);
+            pstmt.setDouble(2, c.pickedRateKwhPerKm);
+            pstmt.setDouble(3, c.pickedRangeKm);
+            pstmt.setDouble(4, c.pickedSocPercent);
+            pstmt.setLong(5, c.setAtMs);
+            pstmt.executeUpdate();
+            return true;
         } catch (Exception e) {
-            logger.error("Failed to get fuel bucket: " + bucketKey, e);
+            logger.error("Failed to save range calibration", e);
             reconnect();
+            return false;
         }
-        return null;
+    }
+
+    public synchronized boolean clearRangeCalibration() {
+        if (!ensureConnection()) return false;
+        try (Statement stmt = connection.createStatement()) {
+            stmt.executeUpdate("DELETE FROM range_calibration");
+            return true;
+        } catch (Exception e) {
+            logger.error("Failed to clear range calibration", e);
+            reconnect();
+            return false;
+        }
     }
 
     /**
-     * Overall average across all fuel buckets, mirroring
-     * {@link #getOverallAverage()} for the EV side.
+     * "count:maxId:km:lastEnd" of finalized trips started since {@code sinceMs}; any insert,
+     * finalize, delete or reset changes it. Null when the table can't be read.
      */
-    public synchronized ConsumptionBucket getOverallFuelAverage() {
+    public synchronized String getTripsFingerprint(long sinceMs) {
         if (!ensureConnection()) return null;
-
-        String sql = "SELECT SUM(sample_count) as total_count, "
-                + "SUM(sum_litres_per_km) as total_sum, "
-                + "SUM(sum_squared_litres_per_km) as total_sum_sq "
-                + "FROM fuel_consumption_buckets";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            if (rs.next()) {
-                int totalCount = rs.getInt("total_count");
-                if (totalCount == 0) return null;
-
-                ConsumptionBucket overall = new ConsumptionBucket();
-                overall.bucketKey = "overall";
-                overall.sampleCount = totalCount;
-                overall.sumKwhPerKm = rs.getDouble("total_sum");
-                overall.sumSquaredKwhPerKm = rs.getDouble("total_sum_sq");
-                return overall;
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get overall fuel average", e);
-            reconnect();
-        }
-        return null;
+        String sql = "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(distance_km), 0), "
+                + "COALESCE(MAX(end_time), 0) FROM trips WHERE start_time >= ? AND end_time > 0";
+        return readFirst(sql, pstmt -> pstmt.setLong(1, sinceMs),
+                rs -> rs.getLong(1) + ":" + rs.getLong(2) + ":" + rs.getDouble(3) + ":" + rs.getLong(4),
+                null, "Failed to read trips fingerprint", true);
     }
 
     // ==================== HELPERS ====================
+
+    @FunctionalInterface
+    private interface QueryBinder {
+        void bind(PreparedStatement pstmt) throws Exception;
+    }
+
+    @FunctionalInterface
+    private interface RowReader<T> {
+        T read(ResultSet rs) throws Exception;
+    }
+
+    private static final QueryBinder NO_QUERY_PARAMS = pstmt -> {};
+
+    // Callers retain their connection checks and synchronization. Some reads deliberately
+    // log without reconnecting (route lookup and the monthly rollup inside its update).
+    private <T> T readFirst(String sql, QueryBinder binder, RowReader<T> reader,
+            T fallback, String error, boolean reconnectOnError) {
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            binder.bind(pstmt);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (rs.next()) return reader.read(rs);
+            }
+        } catch (Exception e) {
+            logger.error(error, e);
+            if (reconnectOnError) reconnect();
+        }
+        return fallback;
+    }
+
+    private <T> List<T> readList(String sql, QueryBinder binder, RowReader<T> reader,
+            String error, boolean reconnectOnError) {
+        List<T> rows = new ArrayList<>();
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            binder.bind(pstmt);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) rows.add(reader.read(rs));
+            }
+        } catch (Exception e) {
+            logger.error(error, e);
+            if (reconnectOnError) reconnect();
+        }
+        return rows;
+    }
 
     /**
      * Read a TripRecord from a ResultSet row.
@@ -3053,9 +2762,8 @@ public class TripDatabase {
     }
 
     /**
-     * Set PreparedStatement parameters for a TripRecord (positions 1-32).
-     * Position 33 (route_id) is set by the caller; PHEV fuel columns at
-     * positions 34-43 are bound by {@link #setTripFuelParams}.
+     * Bind all 51 trip columns in the order shared by INSERT and UPDATE.
+     * UPDATE binds the row ID after the shared write columns.
      */
     private void setTripParams(PreparedStatement pstmt, TripRecord trip) throws Exception {
         pstmt.setLong(1, trip.startTime);
@@ -3090,27 +2798,25 @@ public class TripDatabase {
         pstmt.setInt(30, trip.consistencyScore);
         pstmt.setString(31, trip.microMomentsJson);
         pstmt.setString(32, trip.telemetryFilePath);
-    }
-
-    /**
-     * Bind PHEV / fuel-cost params starting at {@code firstIdx}. Pulled into
-     * its own helper so insert/update share one source of truth for the
-     * fuel column ordering. Position is intentional (matches column list in
-     * the calling SQL): is_phev, fuel_pct_start, fuel_pct_end, litres_used,
-     * fuel_price_per_l, fuel_cost, electric_cost, ice_seconds,
-     * fuel_con_start, fuel_con_end.
-     */
-    private void setTripFuelParams(PreparedStatement pstmt, TripRecord trip, int firstIdx) throws Exception {
-        pstmt.setBoolean(firstIdx,     trip.isPhev);
-        pstmt.setDouble (firstIdx + 1, trip.fuelPctStart);
-        pstmt.setDouble (firstIdx + 2, trip.fuelPctEnd);
-        pstmt.setDouble (firstIdx + 3, trip.litresUsed);
-        pstmt.setDouble (firstIdx + 4, trip.fuelPricePerL);
-        pstmt.setDouble (firstIdx + 5, trip.fuelCost);
-        pstmt.setDouble (firstIdx + 6, trip.electricCost);
-        pstmt.setInt    (firstIdx + 7, trip.iceSeconds());
-        pstmt.setDouble (firstIdx + 8, trip.fuelConStart);
-        pstmt.setDouble (firstIdx + 9, trip.fuelConEnd);
+        pstmt.setObject(33, trip.routeId > 0 ? trip.routeId : null);
+        pstmt.setBoolean(34, trip.isPhev);
+        pstmt.setDouble(35, trip.fuelPctStart);
+        pstmt.setDouble(36, trip.fuelPctEnd);
+        pstmt.setDouble(37, trip.litresUsed);
+        pstmt.setDouble(38, trip.fuelPricePerL);
+        pstmt.setDouble(39, trip.fuelCost);
+        pstmt.setDouble(40, trip.electricCost);
+        pstmt.setInt(41, trip.iceSeconds());
+        pstmt.setDouble(42, trip.fuelConStart);
+        pstmt.setDouble(43, trip.fuelConEnd);
+        pstmt.setLong(44, trip.sizeBytes);
+        pstmt.setLong(45, trip.sidecarSizeBytes);
+        pstmt.setDouble(46, trip.odometerStartKm);
+        pstmt.setDouble(47, trip.odometerEndKm);
+        pstmt.setString(48, trip.rateSource != null ? trip.rateSource : "");
+        pstmt.setString(49, trip.rateLabel != null ? trip.rateLabel : "");
+        pstmt.setDouble(50, trip.elecConStart);
+        pstmt.setDouble(51, trip.elecConEnd);
     }
 
     /**
@@ -3120,18 +2826,7 @@ public class TripDatabase {
         WeeklyRollup rollup = new WeeklyRollup();
         rollup.year = rs.getInt("year");
         rollup.weekNumber = rs.getInt("week_number");
-        rollup.tripCount = rs.getInt("trip_count");
-        rollup.totalDistanceKm = rs.getDouble("total_distance_km");
-        rollup.totalDurationSeconds = rs.getInt("total_duration_seconds");
-        rollup.avgEfficiency = rs.getDouble("avg_efficiency");
-        rollup.totalEnergyKwh = rs.getDouble("total_energy_kwh");
-        rollup.totalCost = rs.getDouble("total_cost");
-        rollup.avgEnergyPerKm = rs.getDouble("avg_energy_per_km");
-        rollup.avgAnticipation = rs.getInt("avg_anticipation");
-        rollup.avgSmoothness = rs.getInt("avg_smoothness");
-        rollup.avgSpeedDiscipline = rs.getInt("avg_speed_discipline");
-        rollup.avgEfficiencyScore = rs.getInt("avg_efficiency_score");
-        rollup.avgConsistency = rs.getInt("avg_consistency");
+        readRollupTotals(rs, rollup);
         return rollup;
     }
 
@@ -3142,6 +2837,11 @@ public class TripDatabase {
         MonthlyRollup rollup = new MonthlyRollup();
         rollup.year = rs.getInt("year");
         rollup.month = rs.getInt("month_number");
+        readRollupTotals(rs, rollup);
+        return rollup;
+    }
+
+    private void readRollupTotals(ResultSet rs, TripRollup rollup) throws Exception {
         rollup.tripCount = rs.getInt("trip_count");
         rollup.totalDistanceKm = rs.getDouble("total_distance_km");
         rollup.totalDurationSeconds = rs.getInt("total_duration_seconds");
@@ -3154,43 +2854,17 @@ public class TripDatabase {
         rollup.avgSpeedDiscipline = rs.getInt("avg_speed_discipline");
         rollup.avgEfficiencyScore = rs.getInt("avg_efficiency_score");
         rollup.avgConsistency = rs.getInt("avg_consistency");
-        return rollup;
-    }
-
-    /**
-     * Read a ConsumptionBucket from a ResultSet row.
-     */
-    private ConsumptionBucket readBucketFromResultSet(ResultSet rs) throws Exception {
-        ConsumptionBucket bucket = new ConsumptionBucket();
-        bucket.bucketKey = rs.getString("bucket_key");
-        bucket.sampleCount = rs.getInt("sample_count");
-        bucket.sumKwhPerKm = rs.getDouble("sum_kwh_per_km");
-        bucket.sumSquaredKwhPerKm = rs.getDouble("sum_squared_kwh_per_km");
-        return bucket;
     }
 
     /**
      * Get a monthly rollup by year and month (internal helper for updateMonthlyRollup).
      */
     private MonthlyRollup getMonthlyRollup(int year, int month) {
-        String sql = "SELECT * FROM monthly_rollups WHERE \"year\"=? AND month_number=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, year);
-            pstmt.setInt(2, month);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readMonthlyRollupFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get monthly rollup year=" + year + " month=" + month, e);
-        }
-        return null;
+        return getRollup("monthly_rollups", "month_number", year, month,
+                this::readMonthlyRollupFromResultSet,
+                "Failed to get monthly rollup year=" + year + " month=" + month, false);
     }
 
-    /**
-     * Compute running average: (oldAvg * oldCount + newValue) / (oldCount + 1)
-     */
     /** Windows clipped to [lo, hi), sorted and merged, so no trip falls in two of them. */
     private static java.util.List<long[]> mergeWithin(java.util.List<long[]> windows, long lo, long hi) {
         java.util.List<long[]> clipped = new java.util.ArrayList<>();
@@ -3269,6 +2943,7 @@ public class TripDatabase {
         }
     }
 
+    /** Compute running average: (oldAvg * oldCount + newValue) / (oldCount + 1). */
     private double runningAvg(double oldAvg, int oldCount, double newValue) {
         return (oldAvg * oldCount + newValue) / (oldCount + 1);
     }
@@ -3288,6 +2963,7 @@ public class TripDatabase {
      */
     public synchronized int deleteOrphanedTrips(long olderThanMs) {
         if (!ensureConnection()) return 0;
+        tripsWriteGen++;
         try (PreparedStatement pstmt = connection.prepareStatement(
                 "DELETE FROM trips WHERE (end_time = 0 OR duration_seconds = 0) AND start_time < ?")) {
             pstmt.setLong(1, olderThanMs);
@@ -3317,7 +2993,7 @@ public class TripDatabase {
      * <p>Drop-in replacement for the FUSE-walking
      * {@code StorageManager.getTripsSize()} on full-storage devices where the
      * filesystem walk took 10-20 minutes. H2 keeps the trips table in its
-     * 8MB CACHE_SIZE, so this is a sub-millisecond aggregate. Returns 0 on
+     * 4MB CACHE_SIZE, so this is a sub-millisecond aggregate. Returns 0 on
      * connection failure so the caller can fall back to the slow walk.
      *
      * <p>Authoritativeness: only accurate once {@link #isBackfillComplete()}
@@ -3327,20 +3003,11 @@ public class TripDatabase {
      */
     public long getTotalSizeBytes() {
         if (!ensureConnection()) return 0;
-
         synchronized (this) {
             String sql = "SELECT COALESCE(SUM(size_bytes + sidecar_size_bytes), 0) FROM trips";
-            try (PreparedStatement pstmt = connection.prepareStatement(sql);
-                 ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getLong(1);
-                }
-            } catch (Exception e) {
-                logger.error("Failed to compute total trips size", e);
-                reconnect();
-            }
+            return readFirst(sql, NO_QUERY_PARAMS, rs -> rs.getLong(1), 0L,
+                    "Failed to compute total trips size", true);
         }
-        return 0;
     }
 
     /**
@@ -3453,8 +3120,8 @@ public class TripDatabase {
                         if (p != null && !p.isEmpty()) {
                             try {
                                 java.io.File f = new java.io.File(p);
-                                if (f.exists() && f.isFile()) {
-                                    sz = f.length();
+                                if (RemovableStorageFs.exists(f) && RemovableStorageFs.isFile(f)) {
+                                    sz = RemovableStorageFs.length(f);
                                 }
                             } catch (Throwable ignored) {
                                 // Permissions / FUSE blip — leave at 0 so

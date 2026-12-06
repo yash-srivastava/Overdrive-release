@@ -30,6 +30,7 @@ var CHARGING = {
     pageSize: 20,
     sessions: [],
     sortOrder: 'recent',
+    _sessionNavBusy: false,
     currentSessionId: null,
     _detailSessionId: null,
     _detailGeneration: 0,
@@ -55,6 +56,8 @@ var CHARGING = {
     tariffGpsLat: null,
     tariffGpsLng: null,
     _editingTariff: null,
+    /** Create flow: non-null when user picked a session place instead of live GPS. */
+    _tariffPinDraft: null,
     // Default match radius for a new tariff, in metres. Mirrors
     // TariffProfile.DEFAULT_RADIUS_M — tight enough to mean "this charger"
     // rather than "this neighbourhood", while covering normal GPS scatter.
@@ -79,17 +82,15 @@ var CHARGING = {
     // Sessions-tab location filter (tariff id, or '' = all). In-memory only —
     // period chips are not persisted either.
     locationTariffFilter: '',
-    _locationFilterFetchActive: false,
+    _locationSessions: null,
+    _locationSessionsKey: null,
+    _locationLoadKey: null,
+    _locationLoadGeneration: 0,
     _liveRefreshTimer: null,
     _liveRefreshInFlight: null,
     _liveRefreshGeneration: 0,
     _liveLoadGeneration: 0,
     LIVE_REFRESH_INTERVAL_MS: 15000,
-    _socGeom: null,           // cached SoC-chart geometry for hover hit-testing
-    _socHoverIdx: null,       // active hovered sample index (null = no crosshair)
-    // Per-session detail-chart hover (power / ramp / temp) keeps its state on
-    // each canvas element (canvas._chgHoverSpec / _chgHoverIdx), so no shared
-    // field here — multiple detail charts hover independently.
     socHours: 168,            // SoC chart window in hours (period selector; default 7d)
     // Canvas palette — dark defaults, replaced by _refreshPalette() reading the
     // --chart-* CSS variables on theme flip (same pattern as trips.js).
@@ -124,6 +125,7 @@ var CHARGING = {
         var self = this;
         document.addEventListener('ot-tabs:active-changed', function (ev) {
             self.hideDetail();
+            self._hoverBase = null;
             // Canvas charts on a display:none tab render at a degenerate size
             // (offsetParent is null → _renderSummaryCharts skips them). They were
             // painted once on first load while the Stats tab was hidden, so the
@@ -178,8 +180,10 @@ var CHARGING = {
         // show stale first-paint values. Mirrors core.js/road-sense.js. Guarded
         // by _writing so it can't clobber an in-flight save.
         document.addEventListener('visibilitychange', function () {
-            if (document.visibilityState === 'hidden') self._stopVisibleRefresh();
-            else self._restartVisibleRefresh(true);
+            if (document.visibilityState === 'hidden') {
+                self._hoverBase = null;
+                self._stopVisibleRefresh();
+            } else self._restartVisibleRefresh(true);
         });
 
         this._showSkeleton();
@@ -195,6 +199,12 @@ var CHARGING = {
                 }, 0);
             }
         } catch (e) {}
+        if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            // Same refresh as a return to the page; hidden, that return does it.
+            BYD.offline.onReconnect(function () {
+                if (document.visibilityState !== 'hidden') self._restartVisibleRefresh(true);
+            });
+        }
     },
 
     _syncTabPresentation: function (activeId) {
@@ -336,6 +346,8 @@ var CHARGING = {
         this._sessionsGeneration++;
         this._tariffsGeneration++;
         this._sessionsLoadMorePending = false;
+        this._locationLoadGeneration++;
+        this._locationLoadKey = null;
     },
 
     _restartVisibleRefresh: function (useBootstrap) {
@@ -638,7 +650,8 @@ var CHARGING = {
         var btns = document.querySelectorAll('#socPeriodTabs .filter-tab');
         for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active');
         if (btn) btn.classList.add('active');
-        this._socHoverIdx = null;
+        var canvas = document.getElementById('socChart');
+        if (canvas) canvas._chgHoverIdx = null;
         this.loadSoc();
     },
 
@@ -882,7 +895,7 @@ var CHARGING = {
         this._setText('kwhHeroLabel',
             this._t('charge.hero_avg_power', 'Average power'));
         this._setText('kwhHeroValue', periodPower.value > 0
-            ? periodPower.value.toFixed(1) : '--');
+            ? this._num(periodPower.value, 1) : '--');
         this._setText('kwhHeroUnit', 'kW');
         if (periodPower.live) {
             this._setText('kwhHeroSub',
@@ -938,7 +951,7 @@ var CHARGING = {
         this._setText('summarySessions', pSessions > 0 ? pSessions : '--');
         this._setText('summaryEnergy', pEnergy > 0
             ? (periodEnergyApproximate ? '~' : '')
-                + pEnergy.toFixed(1) + ' kWh'
+                + this._num(pEnergy, 1) + ' kWh'
             : '--');
         this._setText('summaryCost', pCost > 0
             ? (periodEnergyApproximate ? '~' : '')
@@ -1073,7 +1086,7 @@ var CHARGING = {
             kwEstimated = live.isEstimated === true;
         }
         stat(this, 'chargeLivePower', kw > 0
-            ? (kwEstimated ? '≈' : '') + kw.toFixed(1) + ' kW' : '');
+            ? (kwEstimated ? '≈' : '') + this._num(kw, 1) + ' kW' : '');
 
         var poisoned = !!s && s.powerDataQuality === 'poisoned';
         var rowApproximate = s ? this._energyIsApproximate(s) : false;
@@ -1087,7 +1100,7 @@ var CHARGING = {
             kwhApproximate = this._energyIsApproximate(live);
         }
         stat(this, 'chargeLiveAdded', kwh > 0
-            ? (kwhApproximate ? '~' : '') + kwh.toFixed(1) + ' kWh' : '');
+            ? (kwhApproximate ? '~' : '') + this._num(kwh, 1) + ' kWh' : '');
 
         var cost = '';
         if (s && s.cost != null && s.cost > 0) {
@@ -1128,8 +1141,9 @@ var CHARGING = {
         var completedAt = Date.now() + mins * 60000;
         var clock = '';
         try {
-            clock = new Date(completedAt).toLocaleTimeString(
-                [], { hour: 'numeric', minute: '2-digit' });
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            clock = BYD.clock.time(
+                new Date(completedAt), lang, { hour: 'numeric', minute: '2-digit' });
         } catch (e) {
             var d = new Date(completedAt);
             clock = d.getHours() + ':'
@@ -1259,6 +1273,7 @@ var CHARGING = {
         if (offset === 0) this.sessions = sessions || [];
         else this.sessions = this.sessions.concat(sessions || []);
         this.currentOffset = offset;
+        if (offset === 0) this._ensureLocationSessions();
 
         // Track the open in-progress session (if any) so the stats period tiles
         // can classify its DC/AC tier without re-querying.
@@ -1279,8 +1294,7 @@ var CHARGING = {
         }
 
         this._renderSessionCards();
-        this._maybeLoadMoreForLocationFilter();
-        this._syncSessionEmptyForLocationFilter();
+        if (this.currentSessionId != null) this._paintSessionPager();
         if (this.currentSessionId != null) {
             for (var di = 0; di < this.sessions.length; di++) {
                 var detailRow = this.sessions[di];
@@ -1296,9 +1310,9 @@ var CHARGING = {
         // "Load more" visible only when the last page was full.
         var more = document.getElementById('loadMoreBtn');
         if (more) more.style.display = (sessions && sessions.length >= this.pageSize) ? '' : 'none';
-        if (this.locationTariffFilter && more
-                && more.style.display === 'none') {
-            this._locationFilterFetchActive = false;
+        // The filtered view already holds the whole period.
+        if (more && this.locationTariffFilter && this._locationSessions !== null) {
+            more.style.display = 'none';
         }
         this._syncSessionEmptyForLocationFilter();
     },
@@ -1346,7 +1360,7 @@ var CHARGING = {
                     && s.livePowerKw != null
                     && s.livePowerKw > 0;
                 var peakStr = chipKw > 0
-                    ? (powerEstimated ? '≈' : '') + chipKw.toFixed(1) + ' kW'
+                    ? (powerEstimated ? '≈' : '') + self._num(chipKw, 1) + ' kW'
                     : '';
                 var energyApproximate = self._energyIsApproximate(s);
                 var estimateLabel = powerEstimated && energyApproximate
@@ -1358,7 +1372,7 @@ var CHARGING = {
                 // Contradictory legacy power data is not presented as charging evidence.
                 var energy = (!poisoned && s.energyAdded && s.energyAdded > 0)
                     ? (energyApproximate ? '~' : '+')
-                        + s.energyAdded.toFixed(1) + ' kWh'
+                        + self._num(s.energyAdded, 1) + ' kWh'
                     : '--';
                 var socRange = self._socRangeText(s);
                 var dur = (s.durationMinutes != null) ? self._fmtDuration(s.durationMinutes) : '';
@@ -1440,7 +1454,7 @@ var CHARGING = {
                                 self._esc(estimateLabel) +
                               '</span>'
                             : '') +
-                        (calibration ? '<div class="calibration-badge">LFP CALIBRATION CANDIDATE</div>' : '') +
+                        (calibration ? '<div class="calibration-badge">' + self._esc(self._t('charge.lfp_candidate_badge', 'LFP CALIBRATION CANDIDATE')) + '</div>' : '') +
                         (poisoned ? '<div class="quality-warning">' + self._qualityWarningContent(
                             self._t('charge.quality_warning_short', 'Contradictory power and charging energy hidden.')) + '</div>' : '') +
                     '</div>' +
@@ -1513,68 +1527,104 @@ var CHARGING = {
 
     // ==================== LOCATION FILTER (sessions tab) ====================
 
+    // Filtered view = the whole period (_locationSessions) with the live first
+    // page layered on top, so the 15 s refresh keeps the newest rows current.
     _visibleSessions: function () {
         if (!this.locationTariffFilter) return this.sessions.slice(0);
-        var out = [];
         var id = this.locationTariffFilter;
-        for (var i = 0; i < this.sessions.length; i++) {
-            if (this._sessionMatchesLocationFilter(this.sessions[i], id)) {
-                out.push(this.sessions[i]);
-            }
+        var rows = this._locationRows();
+        var out = [];
+        for (var i = 0; i < rows.length; i++) {
+            if (this._sessionMatchesLocationFilter(rows[i], id)) out.push(rows[i]);
         }
         return out;
     },
 
-    _sessionMatchesLocationFilter: function (s, tariffId) {
-        if (!s || !tariffId) return true;
-        var owner = this._sessionTariffOwner(s);
-        return owner === tariffId;
+    _locationRows: function () {
+        var rows = [];
+        var seen = {};
+        var add = function (list) {
+            for (var i = 0; i < list.length; i++) {
+                var s = list[i];
+                if (!s || seen[String(s.id)]) continue;
+                seen[String(s.id)] = true;
+                rows.push(s);
+            }
+        };
+        add(this.sessions || []);
+        add(this._locationSessions || []);
+        return rows;
     },
 
-    /** Tariff that priced (or would in-circle-price) this session — mirrors stored tariff_id with a resolveInCircle fallback. */
+    _sessionMatchesLocationFilter: function (s, tariffId) {
+        if (!s || !tariffId) return true;
+        return this._sessionTariffOwner(s) === tariffId;
+    },
+
+    // The tariff whose circle holds this charge. The stored tariffId wins for
+    // overlapping circles, but only inside its own circle: a pinned default
+    // also prices charges outside every circle.
     _sessionTariffOwner: function (s) {
         if (!s) return '';
-        if (s.tariffId) return String(s.tariffId);
-        var resolved = this._resolveInCircleTariffId(s);
-        return resolved || '';
+        var id = s.tariffId ? String(s.tariffId) : '';
+        if (id && this._sessionInTariffCircle(s, this._tariffById(id))) return id;
+        return this._resolveInCircleTariffId(s);
+    },
+
+    _tariffById: function (id) {
+        var rows = this.tariffs || [];
+        for (var i = 0; i < rows.length; i++) {
+            if (rows[i] && rows[i].id === id) return rows[i];
+        }
+        return null;
+    },
+
+    _sessionPoint: function (s) {
+        if (!s || s.lat == null || s.lng == null) return null;
+        var lat = Number(s.lat);
+        var lng = Number(s.lng);
+        // (0,0) is the "no fix" sentinel, as in TariffManager.
+        if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) return null;
+        return { lat: lat, lng: lng };
+    },
+
+    _sessionInTariffCircle: function (s, p) {
+        var pt = this._sessionPoint(s);
+        if (!pt || !p) return false;
+        var d = this._haversineM(pt.lat, pt.lng, Number(p.lat), Number(p.lng));
+        return d <= Number(p.radiusM || 0);   // NaN fails closed
     },
 
     // Client mirror of TariffManager.resolveInCircle — smallest radius wins;
     // only profiles that price this gun type; (0,0) never matches.
     _resolveInCircleTariffId: function (s) {
-        if (!s || s.lat == null || s.lng == null) return '';
-        var lat = Number(s.lat);
-        var lng = Number(s.lng);
-        if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) {
-            return '';
-        }
-        var isDc = s.isDc === true ? 1 : 0;
+        var pt = this._sessionPoint(s);
+        if (!pt) return '';
+        var isDc = s.isDc === true;
         var rows = this.tariffs || [];
         var best = null;
-        var bestDist = null;
+        var bestR = 0;
+        var bestDist = 0;
         for (var i = 0; i < rows.length; i++) {
             var p = rows[i];
-            if (!p || p.enabled === false) continue;
-            if (this._tariffRateFor(p, isDc === 1) <= 0) continue;
-            var d = this._haversineM(lat, lng, p.lat, p.lng);
-            var r = p.radiusM != null ? p.radiusM : 0;
+            if (!p || !p.id || p.enabled === false) continue;
+            if (this._tariffRateFor(p, isDc) <= 0) continue;
+            var d = this._haversineM(pt.lat, pt.lng, Number(p.lat), Number(p.lng));
+            var r = Number(p.radiusM || 0);
             if (!(d <= r)) continue;
-            if (best === null
-                    || r < best.radiusM
-                    || (r === best.radiusM && d < bestDist)) {
+            if (best === null || r < bestR || (r === bestR && d < bestDist)) {
                 best = p;
+                bestR = r;
                 bestDist = d;
             }
         }
         return best ? best.id : '';
     },
 
+    // TariffProfile.rateFor: DC uses dcRate when set, everything else acRate.
     _tariffRateFor: function (profile, isDc) {
-        if (!profile || profile.enabled === false) return 0;
-        if (isDc) {
-            if (profile.dcRate > 0) return profile.dcRate;
-            return profile.acRate > 0 ? profile.acRate : 0;
-        }
+        if (!profile) return 0;
+        if (isDc && profile.dcRate > 0) return profile.dcRate;
         return profile.acRate > 0 ? profile.acRate : 0;
     },
 
@@ -1587,8 +1637,7 @@ var CHARGING = {
         var a = Math.sin(dPhi / 2) * Math.sin(dPhi / 2)
             + Math.cos(phi1) * Math.cos(phi2)
                 * Math.sin(dLambda / 2) * Math.sin(dLambda / 2);
-        var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        return r * c;
+        return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     },
 
     _locationFilterTariffs: function () {
@@ -1601,107 +1650,129 @@ var CHARGING = {
     },
 
     _locationTariffLabel: function (id) {
-        var rows = this.tariffs || [];
-        for (var i = 0; i < rows.length; i++) {
-            if (rows[i] && rows[i].id === id) {
-                return (rows[i].label && rows[i].label !== '')
-                    ? rows[i].label
-                    : this._t('charge.tariff_unnamed', 'Unnamed tariff');
-            }
-        }
-        return id;
+        var t = this._tariffById(id);
+        if (!t) return id;
+        return (t.label && t.label !== '')
+            ? t.label
+            : this._t('charge.tariff_unnamed', 'Unnamed tariff');
     },
 
     _renderLocationFilterControl: function () {
-        var row = document.getElementById('chargeLocationFilterRow');
-        var hint = document.getElementById('chargeLocationFilterHint');
+        var chip = document.getElementById('chargeLocationFilterRow');
         var sel = document.getElementById('sessionLocationFilter');
-        if (!row || !sel) return;
+        if (!chip || !sel) return;
         var tariffs = this._locationFilterTariffs();
-        if (tariffs.length === 0) {
-            row.style.display = 'none';
-            if (hint) {
-                hint.style.display = '';
-                hint.textContent = this._t(
-                    'charge.filter_location_hint',
-                    'Add location tariffs in Settings to filter by place.');
-            }
-            if (this.locationTariffFilter) this.setLocationFilter('');
-            return;
-        }
-        if (hint) hint.style.display = 'none';
-        row.style.display = '';
         var prev = this.locationTariffFilter || '';
+        var still = false;
         var optionsHtml = '<option value="">' + this._esc(
             this._t('charge.filter_all_locations', 'All locations')) + '</option>';
         for (var i = 0; i < tariffs.length; i++) {
             var t = tariffs[i];
-            var label = (t.label && t.label !== '')
-                ? t.label
-                : this._t('charge.tariff_unnamed', 'Unnamed tariff');
+            if (t.id === prev) still = true;
             optionsHtml += '<option value="' + this._esc(t.id) + '">'
-                + this._esc(label) + '</option>';
+                + this._esc(this._locationTariffLabel(t.id)) + '</option>';
         }
+        chip.style.display = tariffs.length > 0 ? '' : 'none';
         sel.innerHTML = optionsHtml;
-        var still = false;
-        for (var j = 0; j < tariffs.length; j++) {
-            if (tariffs[j].id === prev) { still = true; break; }
+        if (prev && !still) {
+            // The selected tariff was deleted: go back to every session.
+            this.setLocationFilter('');
+            return;
         }
-        this.locationTariffFilter = still ? prev : '';
-        sel.value = this.locationTariffFilter;
+        sel.value = prev;
         this._syncCopySummaryButton();
+        // A tariff edit can move its circle, so re-derive the filtered view.
+        if (prev) this._renderLocationView();
     },
 
     setLocationFilter: function (value) {
-        this.locationTariffFilter = value || '';
+        var next = value || '';
         var sel = document.getElementById('sessionLocationFilter');
-        if (sel && sel.value !== this.locationTariffFilter) {
-            sel.value = this.locationTariffFilter;
-        }
+        if (sel && sel.value !== next) sel.value = next;
+        this.locationTariffFilter = next;
+        this._locationLoadGeneration++;
+        this._locationLoadKey = null;
+        this._locationSessions = null;
+        this._locationSessionsKey = null;
         this._syncCopySummaryButton();
-        this._locationFilterFetchActive = !!this.locationTariffFilter;
         this.currentOffset = 0;
         this._showSkeleton();
         this._loadCurrentLivePair();
     },
 
-    _maybeLoadMoreForLocationFilter: function () {
-        if (!this.locationTariffFilter || !this._locationFilterFetchActive) {
-            return;
-        }
-        if (this._sessionsLoadMorePending) return;
+    // Called on every first-page apply: (re)load the whole period when the
+    // filter is on and the period (or a visibility restart) changed.
+    _ensureLocationSessions: function () {
+        if (!this.locationTariffFilter) return;
+        var periodKey = this._sessionsPeriodKey;
+        if (periodKey == null || this._locationLoadKey === periodKey) return;
+        if (this._locationSessionsKey !== periodKey) this._locationSessions = null;
+        this._loadLocationSessions(periodKey);
+    },
+
+    _loadLocationSessions: function (periodKey) {
+        var self = this;
+        var generation = ++this._locationLoadGeneration;
+        var limit = 200;   // server-side page cap
+        var maxPages = 50;
+        var rows = [];
+        this._locationLoadKey = periodKey;
+        var stale = function () {
+            return generation !== self._locationLoadGeneration
+                || !self.locationTariffFilter
+                || periodKey !== self._periodKey();
+        };
+        var page = function (n) {
+            return self._fetchJson('/api/charging?' + periodKey
+                    + '&limit=' + limit + '&offset=' + (n * limit))
+                .then(function (d) {
+                    if (stale()) return null;
+                    var batch = self._payload(d, 'sessions', true, true);
+                    if (batch === null) throw new Error('invalid sessions payload');
+                    rows = rows.concat(batch);
+                    if (batch.length >= limit && n + 1 < maxPages) return page(n + 1);
+                    self._locationSessions = rows;
+                    self._locationSessionsKey = periodKey;
+                    self._renderLocationView();
+                    return true;
+                });
+        };
+        return page(0).catch(function () {
+            if (stale()) return null;
+            self._locationLoadKey = null;   // retried by the next refresh
+            self._renderLocationView();
+            return false;
+        });
+    },
+
+    _renderLocationView: function () {
+        if (!this.locationTariffFilter) return;
+        this._renderSessionCards();
         var more = document.getElementById('loadMoreBtn');
-        if (more && more.style.display !== 'none') {
-            var self = this;
-            setTimeout(function () { self.loadMore(); }, 0);
-            return;
-        }
-        this._locationFilterFetchActive = false;
-        if (this.summaryCache) {
-            this._applyLocationFilteredSessionSummary();
-        }
+        if (more && this._locationSessions !== null) more.style.display = 'none';
+        this._syncSessionEmptyForLocationFilter();
+        this._applyLocationFilteredSessionSummary();
+        if (this.currentSessionId != null) this._paintSessionPager();
     },
 
     _syncSessionEmptyForLocationFilter: function () {
         var empty = document.getElementById('sessionEmptyState');
         if (!empty) return;
-        if (this.locationTariffFilter && this._locationFilterFetchActive) {
-            empty.style.display = 'none';
-            return;
-        }
-        var visible = this._visibleSessions();
-        var show = this.locationTariffFilter
-            ? (visible.length === 0)
-            : (this.sessions.length === 0);
+        var filtered = !!this.locationTariffFilter;
+        // While the period is still loading, don't claim it is empty.
+        var show = filtered
+            ? (this._locationSessions !== null && this._visibleSessions().length === 0)
+            : this.sessions.length === 0;
         empty.style.display = show ? '' : 'none';
         var msg = empty.querySelector('[data-i18n="charge.no_sessions_yet"]');
-        if (msg && this.locationTariffFilter && show) {
-            msg.textContent = this._t(
-                'charge.no_sessions_location',
-                'No sessions at this location in the selected period');
-        } else if (msg) {
-            msg.textContent = this._t('charge.no_sessions_yet', 'No charging sessions yet');
+        if (msg) {
+            msg.textContent = filtered
+                ? this._t('charge.no_sessions_location',
+                    'No sessions at this location in the selected period')
+                : this._t('charge.no_sessions_yet', 'No charging sessions yet');
         }
+        var hint = empty.querySelector('[data-i18n="charge.no_sessions_hint"]');
+        if (hint) hint.style.display = filtered ? 'none' : '';
     },
 
     _aggregateSessionsForSummary: function (sessions) {
@@ -1730,57 +1801,54 @@ var CHARGING = {
         return out;
     },
 
-    _applyLocationFilteredSessionSummary: function () {
-        var tariffId = this.locationTariffFilter;
-        if (!tariffId || !this.summaryCache) return;
-        var matched = [];
-        for (var i = 0; i < this.sessions.length; i++) {
-            if (this._sessionMatchesLocationFilter(this.sessions[i], tariffId)) {
-                matched.push(this.sessions[i]);
-            }
-        }
-        var agg = this._aggregateSessionsForSummary(matched);
-        var live = this.summaryCache.live || {};
-        var isCharging = live.charging === true;
-        var liveMatches = this._liveSession
-            && this._sessionMatchesLocationFilter(this._liveSession, tariffId);
-        var liveKwh = (live.sessionKwh != null && live.sessionKwh > 0)
-            ? live.sessionKwh : 0;
+    // Completed sessions at the selected location plus the open one when it
+    // is charging there (same live additions as the period tiles).
+    _locationSummaryTotals: function () {
+        var agg = this._aggregateSessionsForSummary(this._visibleSessions());
+        var live = (this.summaryCache && this.summaryCache.live) || {};
+        var liveHere = live.charging === true && !!this._liveSession
+            && this._sessionMatchesLocationFilter(
+                this._liveSession, this.locationTariffFilter);
+        var liveKwh = (liveHere && live.sessionKwh > 0) ? live.sessionKwh : 0;
         var liveRate = this._liveRate();
-        var liveCost = (isCharging && liveMatches && liveKwh > 0 && liveRate > 0)
-            ? liveKwh * liveRate : 0;
-        var liveDc = 0;
-        var liveAc = 0;
-        if (isCharging && liveMatches && this._liveSession) {
-            var k = this._typeKind(this._liveSession);
-            if (k === 'dc') liveDc = 1;
-            else if (k === 'fast' || k === 'slow') liveAc = 1;
-        }
-        var liveRange = (isCharging && liveMatches && this._liveSession
-                && this._liveSession.rangeGained > 0)
-            ? this._liveSession.rangeGained : 0;
-        var liveEnergyApprox = isCharging && liveMatches && liveKwh > 0
-            && this._energyIsApproximate(live);
-        var approx = agg.approximate || liveEnergyApprox;
-        var pSessions = agg.sessions + (isCharging && liveMatches ? 1 : 0);
-        var pEnergy = agg.energy + (isCharging && liveMatches ? liveKwh : 0);
-        var pCost = agg.cost + liveCost;
-        var pRange = agg.range + liveRange;
-        this._setText('summarySessions', pSessions > 0 ? pSessions : '--');
-        this._setText('summaryEnergy', pEnergy > 0
-            ? (approx ? '~' : '') + pEnergy.toFixed(1) + ' kWh'
-            : '--');
-        this._setText('summaryCost', pCost > 0
-            ? (approx ? '~' : '') + this._money(pCost)
-            : '--');
-        this._setText('summaryDcAc',
-            (agg.dc + liveDc) + ' / ' + (agg.ac + liveAc));
-        this._setText('summaryRangeGained', pRange > 0
-            ? (approx ? '~' : '') + this._dist(pRange)
-            : '--');
-        this._showCard('summaryEstimateDisclosure',
-            approx || (isCharging && liveMatches && live.cost > 0));
+        var liveCost = (liveKwh > 0 && liveRate > 0) ? liveKwh * liveRate : 0;
+        var kind = liveHere ? this._typeKind(this._liveSession) : '';
+        return {
+            sessions: agg.sessions + (liveHere ? 1 : 0),
+            energy: agg.energy + liveKwh,
+            cost: agg.cost + liveCost,
+            dc: agg.dc + (kind === 'dc' ? 1 : 0),
+            ac: agg.ac + ((kind === 'fast' || kind === 'slow') ? 1 : 0),
+            range: agg.range + ((liveHere && this._liveSession.rangeGained > 0)
+                ? this._liveSession.rangeGained : 0),
+            approx: agg.approximate
+                || (liveKwh > 0 && this._energyIsApproximate(live)),
+            liveCost: liveCost
+        };
+    },
+
+    _applyLocationFilteredSessionSummary: function () {
+        if (!this.locationTariffFilter || !this.summaryCache) return;
         this._syncCopySummaryButton();
+        if (this._locationSessions === null) {
+            // Still loading: a first-page subtotal would understate the period.
+            var ids = ['summarySessions', 'summaryEnergy', 'summaryCost',
+                'summaryDcAc', 'summaryRangeGained'];
+            for (var i = 0; i < ids.length; i++) this._setText(ids[i], '--');
+            this._showCard('summaryEstimateDisclosure', false);
+            return;
+        }
+        var t = this._locationSummaryTotals();
+        var mark = t.approx ? '~' : '';
+        this._setText('summarySessions', t.sessions > 0 ? t.sessions : '--');
+        this._setText('summaryEnergy', t.energy > 0
+            ? mark + this._num(t.energy, 1) + ' kWh' : '--');
+        this._setText('summaryCost', t.cost > 0
+            ? mark + this._money(t.cost) : '--');
+        this._setText('summaryDcAc', t.dc + ' / ' + t.ac);
+        this._setText('summaryRangeGained', t.range > 0
+            ? mark + this._dist(t.range) : '--');
+        this._showCard('summaryEstimateDisclosure', t.approx || t.liveCost > 0);
     },
 
     _syncCopySummaryButton: function () {
@@ -1789,68 +1857,42 @@ var CHARGING = {
         if (!wrap || !btn) return;
         var show = !!this.locationTariffFilter;
         wrap.style.display = show ? '' : 'none';
-        btn.style.display = show ? '' : 'none';
+        btn.disabled = !show || this._locationSessions === null;
     },
 
     _periodLabelForCopy: function () {
+        var self = this;
+        var day = function (ms) { return self._dateKey(new Date(ms)); };
+        var now = Date.now();
         if (this._rangeFrom != null) {
-            var fromTxt = this._calFromKey
-                ? this._calFromKey
-                : (this._rangeFrom ? this._dateKey(new Date(this._rangeFrom)) : '');
-            var toTxt = this._calToKey
-                ? this._calToKey
-                : (this._rangeTo
-                    ? this._dateKey(new Date(this._rangeTo)) : '');
-            if (fromTxt && toTxt) return fromTxt + ' – ' + toTxt;
-            if (fromTxt) return fromTxt + ' –';
-            if (toTxt) return '– ' + toTxt;
-            return this._t('charge.filter_custom', 'Custom');
+            return day(this._rangeFrom) + ' – '
+                + day(this._rangeTo != null ? this._rangeTo : now);
         }
-        if (this.currentDays === 7) {
-            return this._t('charge.filter_7d', '7 days');
+        if (this.currentDays > 0) {
+            return day(now - this.currentDays * 86400000) + ' – ' + day(now);
         }
-        if (this.currentDays === 30) {
-            return this._t('charge.filter_30d', '30 days');
-        }
-        if (!this.currentDays) {
-            return this._t('charge.filter_all', 'All time');
-        }
-        return this.currentDays + ' days';
+        return this._t('charge.filter_all', 'All time');
     },
 
     copyLocationSummary: function () {
         var tariffId = this.locationTariffFilter;
-        if (!tariffId) return;
-        var label = this._locationTariffLabel(tariffId);
-        var matched = [];
-        for (var i = 0; i < this.sessions.length; i++) {
-            if (this._sessionMatchesLocationFilter(this.sessions[i], tariffId)) {
-                matched.push(this.sessions[i]);
-            }
-        }
-        var agg = this._aggregateSessionsForSummary(matched);
-        var live = this.summaryCache ? (this.summaryCache.live || {}) : {};
-        var isCharging = live.charging === true;
-        var liveMatches = this._liveSession
-            && this._sessionMatchesLocationFilter(this._liveSession, tariffId);
-        var liveKwh = (live.sessionKwh != null && live.sessionKwh > 0)
-            ? live.sessionKwh : 0;
-        var liveRate = this._liveRate();
-        var liveCost = (isCharging && liveMatches && liveKwh > 0 && liveRate > 0)
-            ? liveKwh * liveRate : 0;
-        var pSessions = agg.sessions + (isCharging && liveMatches ? 1 : 0);
-        var pEnergy = agg.energy + (isCharging && liveMatches ? liveKwh : 0);
-        var pCost = agg.cost + liveCost;
-        var lines = [
-            label,
-            this._periodLabelForCopy(),
-            this._t('charge.summary_sessions', 'Sessions') + ': ' + pSessions,
-            this._t('charge.summary_energy', 'Energy') + ': '
-                + (pEnergy > 0 ? pEnergy.toFixed(1) + ' kWh' : '--'),
-            this._t('charge.summary_cost', 'Cost') + ': '
-                + (pCost > 0 ? this._money(pCost) : '--')
-        ];
+        if (!tariffId || this._locationSessions === null) return;
+        var t = this._locationSummaryTotals();
+        var mark = t.approx ? '~' : '';
         var self = this;
+        // "Label: value" from the catalog, so each language sets its own spacing.
+        var labelValue = function (label, value) {
+            return self._t('common.label_value', label + ': ' + value, { label: label, value: value });
+        };
+        var lines = [
+            this._locationTariffLabel(tariffId),
+            this._periodLabelForCopy(),
+            labelValue(this._t('charge.summary_sessions', 'Sessions'), t.sessions),
+            labelValue(this._t('charge.summary_energy', 'Energy'),
+                t.energy > 0 ? mark + this._num(t.energy, 1) + ' kWh' : '--'),
+            labelValue(this._t('charge.summary_cost', 'Cost'),
+                t.cost > 0 ? mark + this._money(t.cost) : '--')
+        ];
         this._copyTextToClipboard(lines.join('\n'), function (ok) {
             if (ok) {
                 self._toast(self._t('charge.summary_copied', 'Summary copied'), 'success');
@@ -1861,12 +1903,13 @@ var CHARGING = {
     },
 
     _copyTextToClipboard: function (text, done) {
+        var self = this;
         var finished = typeof done === 'function' ? done : function () {};
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(function () {
                 finished(true);
             }, function () {
-                CHARGING._copyTextFallback(text, finished);
+                self._copyTextFallback(text, finished);
             });
             return;
         }
@@ -1967,44 +2010,9 @@ var CHARGING = {
         var title = document.getElementById('chargeCalendarTitle');
         if (!grid || !this._calMonth) return;
         var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
-        var year = this._calMonth.getFullYear(), month = this._calMonth.getMonth();
-        var monthDate = new Date(year, month, 1);
-        try { title.textContent = new Intl.DateTimeFormat(lang, { month: 'long' }).format(monthDate) + ' ' + year; }
-        catch (e) { title.textContent = monthDate.toLocaleDateString(lang, { month: 'long' }) + ' ' + year; }
-        grid.innerHTML = '';
-
-        var wkFmt; try { wkFmt = new Intl.DateTimeFormat(lang, { weekday: 'short' }); } catch (e) { wkFmt = null; }
-        for (var w = 0; w < 7; w++) {
-            var dd = new Date(2024, 0, 7 + w);
-            var el = document.createElement('div');
-            el.className = 'calendar-weekday';
-            el.textContent = wkFmt ? wkFmt.format(dd) : dd.toLocaleDateString(lang, { weekday: 'short' });
-            grid.appendChild(el);
-        }
-        var firstDay = new Date(year, month, 1).getDay();
-        var daysInMonth = new Date(year, month + 1, 0).getDate();
-        var daysInPrev = new Date(year, month, 0).getDate();
-        var todayKey = this._dateKey(new Date());
-        for (var i = firstDay - 1; i >= 0; i--) this._calDayCell(grid, daysInPrev - i, this._dateKey(new Date(year, month - 1, daysInPrev - i)), true, todayKey);
-        for (var day = 1; day <= daysInMonth; day++) this._calDayCell(grid, day, this._dateKey(new Date(year, month, day)), false, todayKey);
-        for (var d2 = 1; grid.children.length - 7 + d2 <= 42; d2++) this._calDayCell(grid, d2, this._dateKey(new Date(year, month + 1, d2)), true, todayKey);
-    },
-
-    _calDayCell: function (grid, day, dateKey, otherMonth, todayKey) {
         var self = this;
-        var el = document.createElement('div');
-        el.className = 'calendar-day';
-        el.textContent = day;
-        el.dataset.date = dateKey;
-        if (otherMonth) el.classList.add('other-month');
-        if (dateKey === todayKey) el.classList.add('today');
-        if (dateKey === this._calFromKey || dateKey === this._calToKey) el.classList.add('selected');
-        else if (this._calFromKey && this._calToKey && dateKey > this._calFromKey && dateKey < this._calToKey) el.classList.add('in-range');
-        // Disable future dates.
-        var today = new Date(); today.setHours(0, 0, 0, 0);
-        if (new Date(dateKey + 'T00:00:00') > today) el.classList.add('disabled');
-        else el.addEventListener('click', function () { self._calPick(dateKey); });
-        grid.appendChild(el);
+        ODRangeCalendar.render(grid, title, this._calMonth, lang,
+            this._calFromKey, this._calToKey, function (key) { self._calPick(key); });
     },
 
     _calPick: function (dateKey) {
@@ -2034,26 +2042,96 @@ var CHARGING = {
         // outlined pills (the active selection shows via the calendar highlight).
         var fromLabel = this._t('charge.range_from', 'From');
         var toLabel = this._t('charge.range_to', 'To');
-        if (fromTxt) fromTxt.textContent = this._calFromKey ? (fromLabel + ': ' + fmt(this._calFromKey)) : fromLabel;
-        if (toTxt) toTxt.textContent = this._calToKey ? (toLabel + ': ' + fmt(this._calToKey)) : toLabel;
+        // "Label: value" from the catalog, so each language sets its own spacing.
+        var self = this;
+        var labelValue = function (label, key) {
+            var value = fmt(key);
+            return self._t('common.label_value', label + ': ' + value, { label: label, value: value });
+        };
+        if (fromTxt) fromTxt.textContent = this._calFromKey ? labelValue(fromLabel, this._calFromKey) : fromLabel;
+        if (toTxt) toTxt.textContent = this._calToKey ? labelValue(toLabel, this._calToKey) : toLabel;
     },
 
     // "YYYY-MM-DD" local date key.
     _dateKey: function (d) {
-        var m = d.getMonth() + 1, day = d.getDate();
-        return d.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+        return ODRangeCalendar.dateKey(d);
     },
     // date key → epoch-ms at local 00:00 (or 23:59:59.999 when endOfDay).
     _keyToMs: function (key, endOfDay) {
-        var p = key.split('-');
-        if (p.length !== 3) return null;
-        var y = parseInt(p[0], 10), mo = parseInt(p[1], 10) - 1, da = parseInt(p[2], 10);
-        if (isNaN(y) || isNaN(mo) || isNaN(da)) return null;
-        return (endOfDay ? new Date(y, mo, da, 23, 59, 59, 999) : new Date(y, mo, da, 0, 0, 0, 0)).getTime();
+        return ODRangeCalendar.keyToMs(key, endOfDay);
     },
 
     loadMore: function () {
-        this.loadSessions(this.currentOffset + this.pageSize);
+        return this.loadSessions(this.currentOffset + this.pageSize);
+    },
+
+    /** The sessions in the order _renderSessionCards shows them. */
+    _displayedSessions: function () {
+        var self = this;
+        var list = this._visibleSessions();
+        list.sort(function (a, b) {
+            var at = a && a.startTime ? a.startTime : 0;
+            var bt = b && b.startTime ? b.startTime : 0;
+            return self.sortOrder === 'oldest' ? at - bt : bt - at;
+        });
+        return list;
+    },
+
+    _sessionPagerIndex: function (list) {
+        if (this.currentSessionId == null) return -1;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].id) === String(this.currentSessionId)) return i;
+        }
+        return -1;
+    },
+
+    _moreSessions: function () {
+        var more = document.getElementById('loadMoreBtn');
+        return !!more && more.style.display !== 'none';
+    },
+
+    // Previous / next follow the list as sorted; older sessions load at the end they belong to.
+    _paintSessionPager: function () {
+        var prev = document.getElementById('detailPrevBtn');
+        var next = document.getElementById('detailNextBtn');
+        if (!prev || !next) return;
+        var list = this._displayedSessions();
+        var i = this._sessionPagerIndex(list);
+        var olderFirst = this.sortOrder === 'oldest';
+        var more = this._moreSessions();
+        prev.disabled = this._sessionNavBusy || i < 0 || (i === 0 && !(olderFirst && more));
+        next.disabled = this._sessionNavBusy || i < 0
+            || (i === list.length - 1 && !(!olderFirst && more));
+    },
+
+    navigateSession: function (step) {
+        var self = this;
+        var list = this._displayedSessions();
+        var i = this._sessionPagerIndex(list);
+        if (i < 0 || this._sessionNavBusy) return;
+        var target = list[i + step];
+        if (target) {
+            this.showDetail(target.id);
+            return;
+        }
+        var wantsOlder = this.sortOrder === 'oldest' ? step < 0 : step > 0;
+        if (!wantsOlder || !this._moreSessions()) return;
+        var id = this.currentSessionId;
+        this._sessionNavBusy = true;
+        this._paintSessionPager();
+        var done = function () {
+            self._sessionNavBusy = false;
+            if (self.currentSessionId == null || String(self.currentSessionId) !== String(id)) {
+                self._paintSessionPager();
+                return;
+            }
+            var after = self._displayedSessions();
+            var j = self._sessionPagerIndex(after);
+            var following = j >= 0 ? after[j + step] : null;
+            if (following) self.showDetail(following.id);
+            else self._paintSessionPager();
+        };
+        this.loadMore().then(done, done);
     },
 
     // ==================== DETAIL DRILL-IN ====================
@@ -2062,6 +2140,7 @@ var CHARGING = {
         var self = this;
         var generation = ++this._detailGeneration;
         this.currentSessionId = id;
+        this._paintSessionPager();
         this._detailSessionId = null;
         // Fail closed until the cached or fetched row proves this session is
         // complete. This also covers a detail opened before its list page loads.
@@ -2146,13 +2225,15 @@ var CHARGING = {
         this._clearDetailHoverState();
     },
 
-    // Reset the per-canvas hover index on the three detail charts so a crosshair
+    // Reset the per-canvas hover index on the detail charts so a crosshair
     // doesn't carry between sessions.
     _clearDetailHoverState: function () {
         var ids = ['detailPowerChart', 'detailTempChart'];
         for (var i = 0; i < ids.length; i++) {
             var c = document.getElementById(ids[i]);
-            if (c) { c._chgHoverIdx = null; }
+            if (c) {
+                this._resetHover(c);
+            }
         }
     },
 
@@ -2258,8 +2339,8 @@ var CHARGING = {
         var calibration = s.calibration && s.calibration.qualified === true;
         var qualityWarning = document.getElementById('detailQualityWarning');
         if (qualityWarning) {
-            var warningText = (calibration ? 'LFP calibration candidate. ' : '') +
-                (poisoned ? 'Contradictory power and charging energy are hidden because this session contains invalid legacy power data.' : '');
+            var warningText = (calibration ? this._t('charge.lfp_candidate_note', 'LFP calibration candidate.') + ' ' : '') +
+                (poisoned ? this._t('charge.legacy_power_hidden', 'Contradictory power and charging energy are hidden because this session contains invalid legacy power data.') : '');
             qualityWarning.innerHTML = poisoned
                 ? this._qualityWarningContent(warningText)
                 : '<span class="quality-warning-text">' + this._esc(warningText) + '</span>';
@@ -2273,20 +2354,20 @@ var CHARGING = {
         // Same '~' convention as the list row: reconstructed/estimated energy is not exact.
         this._setText('detailEnergy', (!poisoned && s.energyAdded && s.energyAdded > 0)
             ? (energyApproximate ? '~' : '+')
-                + s.energyAdded.toFixed(1) + ' kWh' : '--');
+                + this._num(s.energyAdded, 1) + ' kWh' : '--');
         this._setText('detailAvgPowerLabel', chargingNow
             ? this._t('charge.detail_current_power', 'Current power')
             : this._t('charge.detail_avg_power', 'Average power'));
         this._setText('detailAvgPower', chargingNow
             ? (livePowerKw > 0
-                ? (powerEstimated ? '≈' : '') + livePowerKw.toFixed(1) + ' kW'
+                ? (powerEstimated ? '≈' : '') + this._num(livePowerKw, 1) + ' kW'
                 : '--')
             : (!poisoned && s.avgPower != null && s.avgPower > 0
-                ? s.avgPower.toFixed(1) + ' kW'
+                ? this._num(s.avgPower, 1) + ' kW'
                 : notMeasured));
         var displayedPeak = this._displayPeakKw(s);
         var peakText = displayedPeak > 0
-            ? displayedPeak.toFixed(1) + ' kW' : notMeasured;
+            ? this._num(displayedPeak, 1) + ' kW' : notMeasured;
         this._setText('detailPeakPower', peakText);
         this._setText('detailChartPeak',
             peakText === notMeasured ? '--' : peakText);
@@ -2391,13 +2472,13 @@ var CHARGING = {
         if (avgCount > 0) avg = avgTotal / avgCount;
         this._setText('detailTempHigh',
             high != null && isFinite(high)
-                ? high.toFixed(1) + '°C' : '--');
+                ? this._num(high, 1) + '°C' : '--');
         this._setText('detailTempLow',
             low != null && isFinite(low)
-                ? low.toFixed(1) + '°C' : '--');
+                ? this._num(low, 1) + '°C' : '--');
         this._setText('detailTempAvg',
             avg != null && isFinite(avg)
-                ? avg.toFixed(1) + '°C' : '--');
+                ? this._num(avg, 1) + '°C' : '--');
     },
 
     // Open the session's location in the system maps app. Uses window.open so
@@ -2657,9 +2738,13 @@ var CHARGING = {
                         if (self.sessions[i].id !== id) kept.push(self.sessions[i]);
                     }
                     self.sessions = kept;
+                    if (self._locationSessions) {
+                        self._locationSessions = self._locationSessions.filter(function (s) {
+                            return s && s.id !== id;
+                        });
+                    }
                     self._renderSessionCards();
-                    var empty = document.getElementById('sessionEmptyState');
-                    if (empty) empty.style.display = (self.sessions.length === 0) ? '' : 'none';
+                    self._syncSessionEmptyForLocationFilter();
                     self._loadCurrentLivePair();
                 } else {
                     self._toast(self._t('charge.delete_failed', 'Could not delete session'), 'error');
@@ -2692,10 +2777,88 @@ var CHARGING = {
 
     // ==================== CHART RENDERERS (Canvas2D, DPR-scaled) ====================
 
+    // One detached backing canvas for the entire page, allocated only on hover.
+    // At most 4 MiB of nominal RGBA pixels, not counting browser/driver overhead.
+    _hoverBase: null,
+
+    _forgetHoverBase: function (canvas) {
+        if (this._hoverBase && this._hoverBase.canvas === canvas) this._hoverBase = null;
+    },
+
+    _restoreHoverBase: function (canvas) {
+        var base = this._hoverBase;
+        if (!base || base.canvas !== canvas || base.image.width !== canvas.width
+                || base.image.height !== canvas.height) return false;
+        try {
+            var ctx = canvas.getContext('2d');
+            if (!ctx) return false;
+            ctx.save();
+            try {
+                // Copy backing pixels, not CSS pixels (the visible context is DPR-scaled).
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.globalAlpha = 1;
+                ctx.globalCompositeOperation = 'copy';
+                ctx.drawImage(base.image, 0, 0);
+            } finally { ctx.restore(); }
+            canvas._chargingHoverClean = true;
+            canvas._chargingHoverPainted = false;
+            return true;
+        } catch (e) {
+            this._forgetHoverBase(canvas);
+            return false;
+        }
+    },
+
+    _hoverLayoutStale: function (canvas) {
+        var dpr = window.devicePixelRatio || 1;
+        var w = canvas.clientWidth || (canvas.parentNode && canvas.parentNode.clientWidth) || 320;
+        return Math.round(w * dpr) !== canvas.width;
+    },
+
+    _prepareHoverBase: function (canvas, repaint) {
+        if (this._hoverLayoutStale(canvas)) {
+            this._forgetHoverBase(canvas);
+            canvas._chargingHoverClean = false;
+        }
+        if (!canvas._chargingHoverClean && !this._restoreHoverBase(canvas)) {
+            repaint(); // Legacy/oversized canvas or cache failure: rebuild as before.
+            if (!canvas._chargingHoverClean) return false;
+        }
+        if (!this._hoverBase || this._hoverBase.canvas !== canvas) {
+            this._hoverBase = null;
+            if (canvas.width > 0 && canvas.height > 0 && canvas.width * canvas.height <= 1048576) {
+                try {
+                    var image = document.createElement('canvas');
+                    image.width = canvas.width;
+                    image.height = canvas.height;
+                    var ctx = image.getContext('2d');
+                    if (ctx) {
+                        ctx.drawImage(canvas, 0, 0);
+                        this._hoverBase = { canvas: canvas, image: image };
+                    }
+                } catch (e) { /* Keep rendering without the optional cache. */ }
+            }
+        }
+        return true;
+    },
+
+    _finishHover: function (canvas, repaint) {
+        if (this._hoverLayoutStale(canvas)) {
+            this._forgetHoverBase(canvas);
+            canvas._chargingHoverClean = false;
+        }
+        if (!canvas._chargingHoverClean && !this._restoreHoverBase(canvas)) repaint();
+        this._forgetHoverBase(canvas);
+        canvas._chargingHoverPainted = false;
+    },
+
     _setupCanvas: function (canvas, h) {
         var dpr = window.devicePixelRatio || 1;
         var w = canvas.clientWidth || canvas.parentNode.clientWidth || 320;
         var height = h || 180;
+        this._forgetHoverBase(canvas);
+        canvas._chargingHoverClean = true;
+        canvas._chargingHoverPainted = false;
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(height * dpr);
         canvas.style.height = height + 'px';
@@ -2709,6 +2872,8 @@ var CHARGING = {
     _clearCanvas: function (id) {
         var c = document.getElementById(id);
         if (!c) return;
+        this._resetHover(c);
+        c._chargingHoverClean = true;
         var ctx = c.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, c.width, c.height);
     },
@@ -2799,119 +2964,16 @@ var CHARGING = {
 
         this._drawTimeLabels(ctx, pts, pad, plotW, plotH);
 
-        // Cache geometry so the hover handler can map a pointer x back to the
-        // nearest sample and redraw a crosshair + tooltip without recomputing.
-        this._socGeom = {
-            canvas: canvas, list: pts.list, t0: t0, tSpan: tSpan,
-            pad: pad, plotW: plotW, plotH: plotH, w: w, h: h
-        };
-        this._setupSocHover(canvas);
-        // Repaint any active crosshair (e.g. after a theme flip re-render).
-        if (this._socHoverIdx != null) this._drawSocHover(this._socHoverIdx);
-    },
-
-    // Attach pointer handlers ONCE per canvas (idempotent via a flag) so a
-    // re-render doesn't stack listeners. Mirrors performance.js interaction.
-    _setupSocHover: function (canvas) {
-        if (!canvas || canvas._socHoverBound) return;
-        canvas._socHoverBound = true;
         var self = this;
-        var onMove = function (clientX) {
-            var g = self._socGeom;
-            if (!g) return;
-            var rect = g.canvas.getBoundingClientRect();
-            var px = clientX - rect.left;
-            // Find nearest sample by x.
-            var best = -1, bestDx = 1e9;
-            for (var i = 0; i < g.list.length; i++) {
-                var sx = g.pad.l + ((g.list[i].t - g.t0) / g.tSpan) * g.plotW;
-                var dx = Math.abs(sx - px);
-                if (dx < bestDx) { bestDx = dx; best = i; }
-            }
-            if (best >= 0) { self._socHoverIdx = best; self._drawSocHover(best); }
-        };
-        canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
-        canvas.addEventListener('mouseleave', function () {
-            self._socHoverIdx = null;
-            if (self.socHistoryCache) self.renderSocOverTime(canvas, self.socHistoryCache);
-        });
-        canvas.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchmove', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchend', function () {
-            setTimeout(function () {
-                self._socHoverIdx = null;
+        this._registerHover(canvas, {
+            samples: pts.list, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
+            compact: true,
+            render: function () {
                 if (self.socHistoryCache) self.renderSocOverTime(canvas, self.socHistoryCache);
-            }, 1500);
+            },
+            dot: function (c, p, px) { self._drawHoverDot(c, px, y(p.soc), self.colors.brand); },
+            lines: function (p) { return [Math.round(p.soc) + '%', self._fmtDate(p.t)]; }
         });
-    },
-
-    // Draw the crosshair + dot + tooltip for the sample at index `idx`. Repaints
-    // the base chart first (cheap) so the overlay doesn't accumulate.
-    _drawSocHover: function (idx) {
-        var g = this._socGeom;
-        if (!g || !g.list || idx == null || idx < 0 || idx >= g.list.length) return;
-        // Repaint base, but guard against recursion (renderSocOverTime calls
-        // _drawSocHover at the end — so temporarily clear the index).
-        var saved = this._socHoverIdx;
-        this._socHoverIdx = null;
-        this.renderSocOverTime(g.canvas, this.socHistoryCache);
-        this._socHoverIdx = saved;
-
-        var ctx = g.canvas.getContext('2d');
-        if (!ctx) return;
-        var p = g.list[idx];
-        var px = g.pad.l + ((p.t - g.t0) / g.tSpan) * g.plotW;
-        var py = g.pad.t + (1 - (p.soc / 100)) * g.plotH;
-
-        // Crosshair line.
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(px, g.pad.t);
-        ctx.lineTo(px, g.pad.t + g.plotH);
-        ctx.strokeStyle = this._rgba(this.colors.text, 0.35);
-        ctx.lineWidth = 1;
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([]);
-
-        // Point marker.
-        ctx.beginPath();
-        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = this.colors.brand;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = this.colors.dotStroke;
-        ctx.stroke();
-
-        // Tooltip box: time + SoC% (+ "charging" marker when applicable).
-        var socTxt = Math.round(p.soc) + '%';
-        var timeTxt = this._fmtDate(p.t);
-        ctx.font = '11px Inter, sans-serif';
-        var tw = Math.max(ctx.measureText(socTxt).width, ctx.measureText(timeTxt).width) + 16;
-        var th = 34;
-        var bx = px + 10; if (bx + tw > g.w - 4) bx = px - tw - 10;
-        if (bx < 4) bx = 4;
-        var by = g.pad.t + 4;
-        ctx.beginPath();
-        this._roundRectPath(ctx, bx, by, tw, th, 6);
-        ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
-        ctx.fill();
-        ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = this.colors.textStrong;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.font = '600 12px Inter, sans-serif';
-        ctx.fillText(socTxt, bx + 8, by + 5);
-        ctx.fillStyle = this.colors.textMuted;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.fillText(timeTxt, bx + 8, by + 19);
-        ctx.restore();
     },
 
     // Combined per-session chart: power kW (left axis, filled line) + SoC%
@@ -3020,21 +3082,18 @@ var CHARGING = {
         // Register geometry for the shared detail-chart hover. The tooltip shows
         // power kW + SoC% + clock time at the nearest sample.
         var selfP = this;
-        this._registerDetailHover(canvas, {
-            samples: samples, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w, h: h,
+        this._registerHover(canvas, {
+            samples: samples, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
             render: function () {
                 selfP.renderPowerCurve(canvas, selfP._powerCurvePoints(selfP.samplesCache));
             },
             dot: function (c, p, px) {
                 if (p.power == null) return;
-                var py = yP(p.power);
-                c.beginPath(); c.arc(px, py, 3.5, 0, Math.PI * 2);
-                c.fillStyle = selfP.colors.brand; c.fill();
-                c.lineWidth = 2; c.strokeStyle = selfP.colors.dotStroke; c.stroke();
+                selfP._drawHoverDot(c, px, yP(p.power), selfP.colors.brand);
             },
             lines: function (p) {
                 var L = [];
-                if (p.power != null) L.push(p.power.toFixed(1) + ' kW');
+                if (p.power != null) L.push(selfP._num(p.power, 1) + ' kW');
                 if (p.soc != null) L.push(Math.round(p.soc) + '%');
                 L.push(selfP._fmtClock(p.t));
                 return L;
@@ -3128,19 +3187,16 @@ var CHARGING = {
         this._drawClockAxis(ctx, t0, pts[pts.length - 1].t, pad, plotW, plotH);
 
         var selfT = this;
-        this._registerDetailHover(canvas, {
-            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w, h: h,
+        this._registerHover(canvas, {
+            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
             render: function () { selfT.renderTempBand(canvas, selfT.samplesCache); },
             dot: function (c, p, px) {
                 if (p.avg == null) return;
-                var py = y(p.avg);
-                c.beginPath(); c.arc(px, py, 3.5, 0, Math.PI * 2);
-                c.fillStyle = selfT.colors.amber; c.fill();
-                c.lineWidth = 2; c.strokeStyle = selfT.colors.dotStroke; c.stroke();
+                selfT._drawHoverDot(c, px, y(p.avg), selfT.colors.amber);
             },
             lines: function (p) {
                 var L = [];
-                if (p.avg != null) L.push(Math.round(p.avg) + '° avg');
+                if (p.avg != null) L.push(selfT._t('charge.temp_avg_tip', Math.round(p.avg) + '° avg', { temp: Math.round(p.avg) }));
                 if (p.hi != null && p.lo != null && p.hi !== p.lo) L.push(Math.round(p.lo) + '–' + Math.round(p.hi) + '°');
                 L.push(selfT._fmtClock(p.t));
                 return L;
@@ -3148,207 +3204,154 @@ var CHARGING = {
         });
     },
 
-    // ---- Shared detail-chart hover --------------------------------------
-    // One implementation drives the power / ramp / temp charts. `spec` carries
-    // the chart's geometry + sample array plus three callbacks: render() to
-    // repaint the base chart, dot(ctx,p,px) to mark the hovered point, and
-    // lines(p) -> [strings] for the tooltip. State lives on the canvas element
-    // so multiple detail charts hover independently.
-    _registerDetailHover: function (canvas, spec) {
-        if (!canvas) return;
+    // All charts share one per-canvas selection and backing-pixel lifecycle.
+    // The spec describes either timed samples or bar rectangles, plus repaint
+    // and tooltip callbacks. Only the marker and tooltip placement differ.
+    _resetHover: function (canvas) {
+        this._forgetHoverBase(canvas);
+        canvas._chgHoverSpec = null;
+        canvas._chgHoverIdx = null;
+        canvas._chargingHoverPainted = false;
+    },
+
+    _registerHover: function (canvas, spec) {
         canvas._chgHoverSpec = spec;
         var self = this;
-        if (canvas._chgHoverBound) {
-            // Re-paint an active crosshair after a re-render (theme flip / poll).
-            if (canvas._chgHoverIdx != null) this._drawDetailHover(canvas);
-            return;
+        if (!canvas._chgHoverBound) {
+            canvas._chgHoverBound = true;
+            var onMove = function (clientX) {
+                var g = canvas._chgHoverSpec;
+                if (!g) return;
+                // Rebuild stale geometry before hit-testing, even for the same index.
+                if (self._hoverLayoutStale(canvas)) {
+                    canvas._chgHoverIdx = null;
+                    self._finishHover(canvas, g.render);
+                    g = canvas._chgHoverSpec;
+                    if (!g || self._hoverLayoutStale(canvas)) return;
+                }
+                var px = clientX - canvas.getBoundingClientRect().left;
+                var items = g.rects || g.samples;
+                var best = -1, bestDx = 1e9;
+                for (var i = 0; i < items.length; i++) {
+                    var sx = self._hoverX(g, items[i]);
+                    if (sx == null) continue;
+                    var dx = Math.abs(sx - px);
+                    if (dx < bestDx) { bestDx = dx; best = i; }
+                }
+                if (best >= 0 && (canvas._chgHoverIdx !== best || !canvas._chargingHoverPainted)) {
+                    canvas._chgHoverIdx = best;
+                    self._drawHover(canvas);
+                }
+            };
+            var clear = function () {
+                if (canvas._chgHoverIdx == null) return;
+                canvas._chgHoverIdx = null;
+                var g = canvas._chgHoverSpec;
+                self._finishHover(canvas, function () { if (g) g.render(); });
+            };
+            var touch = function (e) {
+                if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
+            };
+            canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
+            canvas.addEventListener('mouseleave', clear);
+            canvas.addEventListener('touchstart', touch, { passive: false });
+            canvas.addEventListener('touchmove', touch, { passive: false });
+            canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
+            canvas.addEventListener('touchcancel', clear);
         }
-        canvas._chgHoverBound = true;
-        var onMove = function (clientX) {
-            var g = canvas._chgHoverSpec;
-            if (!g) return;
-            var rect = canvas.getBoundingClientRect();
-            var px = clientX - rect.left;
-            var best = -1, bestDx = 1e9;
-            for (var i = 0; i < g.samples.length; i++) {
-                if (g.samples[i] == null || g.samples[i].t == null) continue;
-                var sx = g.pad.l + ((g.samples[i].t - g.t0) / g.tSpan) * g.plotW;
-                var dx = Math.abs(sx - px);
-                if (dx < bestDx) { bestDx = dx; best = i; }
-            }
-            if (best >= 0) { canvas._chgHoverIdx = best; self._drawDetailHover(canvas); }
-        };
-        var clear = function () {
-            canvas._chgHoverIdx = null;
-            var g = canvas._chgHoverSpec;
-            if (g && g.render) g.render();
-        };
-        canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
-        canvas.addEventListener('mouseleave', clear);
-        canvas.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchmove', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
-        if (canvas._chgHoverIdx != null) this._drawDetailHover(canvas);
+        // Repaint a selection after an external render (theme flip / poll).
+        if (canvas._chgHoverIdx != null) this._drawHover(canvas);
     },
 
-    _drawDetailHover: function (canvas) {
+    _hoverX: function (g, item) {
+        if (g.rects) return item.bx + item.bw / 2;
+        if (item == null || item.t == null) return null;
+        return g.pad.l + ((item.t - g.t0) / g.tSpan) * g.plotW;
+    },
+
+    _drawHover: function (canvas) {
         var g = canvas._chgHoverSpec;
         var idx = canvas._chgHoverIdx;
-        if (!g || idx == null || idx < 0 || idx >= g.samples.length) return;
-        var p = g.samples[idx];
-        if (p == null || p.t == null) return;
-        // Repaint base first (guard recursion: render() re-enters this via
-        // _registerDetailHover, so clear the index across the repaint).
-        var saved = canvas._chgHoverIdx;
-        canvas._chgHoverIdx = null;
-        if (g.render) g.render();
-        canvas._chgHoverIdx = saved;
-        // render() rebuilds the spec (new closures) — re-read it.
+        if (!g || idx == null || idx < 0 || idx >= (g.rects || g.samples).length) return;
+        if (!this._prepareHoverBase(canvas, function () {
+            canvas._chgHoverIdx = null;
+            try { g.render(); }
+            finally { canvas._chgHoverIdx = idx; }
+        })) return;
+        // A fallback render can replace the geometry or clear the chart.
         g = canvas._chgHoverSpec;
-
+        if (!g || idx >= (g.rects || g.samples).length) return;
+        var item = (g.rects || g.samples)[idx];
+        var px = this._hoverX(g, item);
+        if (px == null) return;
         var ctx = canvas.getContext('2d');
         if (!ctx) return;
-        var px = g.pad.l + ((p.t - g.t0) / g.tSpan) * g.plotW;
-
+        canvas._chargingHoverClean = false;
+        canvas._chargingHoverPainted = false;
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(px, g.pad.t);
-        ctx.lineTo(px, g.pad.t + g.plotH);
-        ctx.strokeStyle = this._rgba(this.colors.text, 0.35);
-        ctx.lineWidth = 1;
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([]);
-
-        if (g.dot) { try { g.dot(ctx, p, px); } catch (e) {} }
-
-        var lines = g.lines ? g.lines(p) : [];
-        if (lines && lines.length) {
-            ctx.font = '600 12px Inter, sans-serif';
-            var tw = 0;
-            for (var i = 0; i < lines.length; i++) tw = Math.max(tw, ctx.measureText(lines[i]).width);
-            tw += 16;
-            var th = 12 + lines.length * 15;
-            var bx = px + 10; if (bx + tw > g.w - 4) bx = px - tw - 10;
-            if (bx < 4) bx = 4;
-            var by = g.pad.t + 4;
-            ctx.beginPath();
-            this._roundRectPath(ctx, bx, by, tw, th, 6);
-            ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
-            ctx.fill();
-            ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
-            ctx.lineWidth = 1;
+        if (g.rects) {
+            this._roundRectPath(ctx, item.bx, item.by, item.bw, item.bh, 3);
+            ctx.strokeStyle = this.colors.textStrong;
+            ctx.lineWidth = 2;
             ctx.stroke();
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'top';
-            var ty = by + 6;
-            for (var k = 0; k < lines.length; k++) {
-                ctx.fillStyle = (k === 0) ? this.colors.textStrong : this.colors.textMuted;
-                ctx.font = (k === 0) ? '600 12px Inter, sans-serif' : '10px Inter, sans-serif';
-                ctx.fillText(lines[k], bx + 8, ty);
-                ty += 15;
-            }
+        } else {
+            ctx.moveTo(px, g.pad.t);
+            ctx.lineTo(px, g.pad.t + g.plotH);
+            ctx.strokeStyle = this._rgba(this.colors.text, 0.35);
+            ctx.lineWidth = 1;
+            if (this._supportsLineDash(ctx)) ctx.setLineDash([4, 4]);
+            ctx.stroke();
+            if (this._supportsLineDash(ctx)) ctx.setLineDash([]);
+            if (g.dot) { try { g.dot(ctx, item, px); } catch (e) {} }
         }
+        this._drawHoverTooltip(ctx, g, px, item);
         ctx.restore();
+        canvas._chargingHoverPainted = true;
     },
 
-    // Bar hover: nearest bar by pointer x within the plot. `spec` =
-    // { rects:[{bx,by,bw,bh,p}], w, h, pad, render(), lines(p) }. State on the
-    // canvas element so it composes with the other charts.
-    _registerBarHover: function (canvas, spec) {
-        if (!canvas) return;
-        canvas._barSpec = spec;
-        var self = this;
-        if (canvas._barBound) {
-            if (canvas._barIdx != null) this._drawBarHover(canvas);
-            return;
-        }
-        canvas._barBound = true;
-        var onMove = function (clientX) {
-            var g = canvas._barSpec;
-            if (!g) return;
-            var rect = canvas.getBoundingClientRect();
-            var px = clientX - rect.left;
-            var best = -1, bestDx = 1e9;
-            for (var i = 0; i < g.rects.length; i++) {
-                var cx = g.rects[i].bx + g.rects[i].bw / 2;
-                var dx = Math.abs(cx - px);
-                if (dx < bestDx) { bestDx = dx; best = i; }
-            }
-            if (best >= 0) { canvas._barIdx = best; self._drawBarHover(canvas); }
-        };
-        var clear = function () {
-            canvas._barIdx = null;
-            var g = canvas._barSpec;
-            if (g && g.render) g.render();
-        };
-        canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
-        canvas.addEventListener('mouseleave', clear);
-        canvas.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchmove', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
-        if (canvas._barIdx != null) this._drawBarHover(canvas);
-    },
-
-    _drawBarHover: function (canvas) {
-        var g = canvas._barSpec;
-        var idx = canvas._barIdx;
-        if (!g || idx == null || idx < 0 || idx >= g.rects.length) return;
-        var r = g.rects[idx];
-        var saved = canvas._barIdx;
-        canvas._barIdx = null;
-        if (g.render) g.render();
-        canvas._barIdx = saved;
-        g = canvas._barSpec;
-        r = g.rects[idx];
-
-        var ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.save();
-        // Highlight the hovered bar with an outline.
+    _drawHoverDot: function (ctx, x, y, color) {
         ctx.beginPath();
-        this._roundRectPath(ctx, r.bx, r.by, r.bw, r.bh, 3);
-        ctx.strokeStyle = this.colors.textStrong;
+        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
         ctx.lineWidth = 2;
+        ctx.strokeStyle = this.colors.dotStroke;
         ctx.stroke();
+    },
 
-        var lines = g.lines ? g.lines(r.p) : [];
-        if (lines && lines.length) {
-            ctx.font = '600 12px Inter, sans-serif';
-            var tw = 0;
-            for (var i = 0; i < lines.length; i++) tw = Math.max(tw, ctx.measureText(lines[i]).width);
-            tw += 16;
-            var th = 12 + lines.length * 15;
-            var cx = r.bx + r.bw / 2;
-            var bx = cx + 10; if (bx + tw > g.w - 4) bx = cx - tw - 10;
-            if (bx < 4) bx = 4;
-            var by = r.by - th - 6; if (by < g.pad.t) by = g.pad.t + 2;
-            ctx.beginPath();
-            this._roundRectPath(ctx, bx, by, tw, th, 6);
-            ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
-            ctx.fill();
-            ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'top';
-            var ty = by + 6;
-            for (var k = 0; k < lines.length; k++) {
-                ctx.fillStyle = (k === 0) ? this.colors.textStrong : this.colors.textMuted;
-                ctx.font = (k === 0) ? '600 12px Inter, sans-serif' : '10px Inter, sans-serif';
-                ctx.fillText(lines[k], bx + 8, ty);
-                ty += 15;
-            }
+    _drawHoverTooltip: function (ctx, g, px, item) {
+        var lines = g.lines(g.rects ? item.p : item);
+        if (!lines || !lines.length) return;
+        ctx.font = g.compact ? '11px Inter, sans-serif' : '600 12px Inter, sans-serif';
+        var tw = 0;
+        for (var i = 0; i < lines.length; i++) tw = Math.max(tw, ctx.measureText(lines[i]).width);
+        tw += 16;
+        var th = g.compact ? 34 : 12 + lines.length * 15;
+        var bx = px + 10;
+        if (bx + tw > g.w - 4) bx = px - tw - 10;
+        if (bx < 4) bx = 4;
+        var by = g.pad.t + 4;
+        if (g.rects) {
+            by = item.by - th - 6;
+            if (by < g.pad.t) by = g.pad.t + 2;
         }
-        ctx.restore();
+        ctx.beginPath();
+        this._roundRectPath(ctx, bx, by, tw, th, 6);
+        ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
+        ctx.fill();
+        ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        var ty = by + (g.compact ? 5 : 6);
+        for (var k = 0; k < lines.length; k++) {
+            ctx.fillStyle = k === 0 ? this.colors.textStrong : this.colors.textMuted;
+            ctx.font = k === 0 ? '600 12px Inter, sans-serif' : '10px Inter, sans-serif';
+            ctx.fillText(lines[k], bx + 8, ty);
+            ty += g.compact ? 14 : 15;
+        }
     },
 
     // Two-series legend drawn at the top-right of a chart's plot area: a solid
@@ -3457,16 +3460,13 @@ var CHARGING = {
         var selfS = this;
         var pts = [];
         for (var z = 0; z < trend.length; z++) { if (trend[z] != null) pts.push({ t: trend[z].day, soh: trend[z].soh }); }
-        this._registerDetailHover(canvas, {
-            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w, h: h,
+        this._registerHover(canvas, {
+            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
             render: function () { selfS.renderSohTrend(canvas, selfS.summaryCache ? selfS.summaryCache.sohTrend : trend); },
             dot: function (c, p, px) {
-                var py = y(p.soh);
-                c.beginPath(); c.arc(px, py, 3.5, 0, Math.PI * 2);
-                c.fillStyle = selfS.colors.good; c.fill();
-                c.lineWidth = 2; c.strokeStyle = selfS.colors.dotStroke; c.stroke();
+                selfS._drawHoverDot(c, px, y(p.soh), selfS.colors.good);
             },
-            lines: function (p) { return [p.soh.toFixed(1) + '%', selfS._fmtDay(p.t)]; }
+            lines: function (p) { return [selfS._num(p.soh, 1) + '%', selfS._fmtDay(p.t)]; }
         });
     },
 
@@ -3510,8 +3510,8 @@ var CHARGING = {
 
         // Bar hover → cost + energy + date.
         var selfC = this;
-        this._registerBarHover(canvas, {
-            rects: rects, w: w, h: h, pad: pad,
+        this._registerHover(canvas, {
+            rects: rects, w: w, pad: pad,
             render: function () { selfC.renderCostBars(canvas, selfC.summaryCache ? (selfC.summaryCache.daily || []) : daily); },
             lines: function (p) {
                 var approximate = (p.estimated || p.incomplete || 0) > 0;
@@ -3519,7 +3519,7 @@ var CHARGING = {
                 var L = [prefix + selfC._money(p.cost || 0)];
                 if (p.energy != null && p.energy > 0) {
                     L.push(prefix
-                        + (Math.round(p.energy * 10) / 10)
+                        + selfC._num(p.energy, 1)
                         + ' kWh');
                 }
                 L.push(selfC._fmtDay(p.day));
@@ -3570,7 +3570,7 @@ var CHARGING = {
         if (maxK <= 0) { this._clearCanvas(canvas.id); return; }
         maxK *= 1.1;
 
-        var fmtNum = function (v) { return v >= 10 ? v.toFixed(0) : (Math.round(v * 10) / 10).toString(); };
+        var selfN = this, fmtNum = function (v) { var r = Math.round(v * 10) / 10; return v >= 10 ? v.toFixed(0) : selfN._num(r, r % 1 ? 1 : 0); };
         this._drawGrid(ctx, pad, plotW, plotH, [0, maxK / 2, maxK],
             function (v) { return fmtNum(v); }, maxK, 0);
 
@@ -3606,8 +3606,8 @@ var CHARGING = {
 
         // Bar hover → date + kWh (+ cost).
         var selfE = this;
-        this._registerBarHover(canvas, {
-            rects: rects, w: w, h: h, pad: pad,
+        this._registerHover(canvas, {
+            rects: rects, w: w, pad: pad,
             render: function () { selfE.renderEfficiency(canvas, selfE.sessions); },
             lines: function (p) {
                 var prefix = p.approximate ? '~' : '';
@@ -3712,8 +3712,7 @@ var CHARGING = {
         return this._fetchJson('/api/charging/tariffs')
             .then(function (d) {
                 if (generation !== self._tariffsGeneration) return null;
-                if (!d || d.success !== true || d.error
-                        || !Array.isArray(d.tariffs)) {
+                if (!d || d.success !== true || !self._tariffListFromPayload(d)) {
                     throw new Error('invalid tariffs payload');
                 }
                 self._applyTariffs(d);
@@ -3730,6 +3729,31 @@ var CHARGING = {
      * `meta` carries the default id, the live GPS fix and which tariff matches
      * it — that's what drives the "auto here" pill without a second request.
      */
+    /** Resolve the profile list from a tariffs GET/bootstrap payload. */
+    _tariffListFromPayload: function (d) {
+        if (!d || d.error || d.success === false) return null;
+        var meta = d.meta || d;
+        if (Array.isArray(d.tariffs)) return d.tariffs;
+        if (meta && Array.isArray(meta.tariffs)) return meta.tariffs;
+        return null;
+    },
+
+    _upsertTariffFromServer: function (t) {
+        if (!t || !t.id) return;
+        var rows = (this.tariffs || []).slice(0);
+        for (var i = 0; i < rows.length; i++) {
+            if (rows[i].id === t.id) {
+                rows[i] = t;
+                this.tariffs = rows;
+                this.renderTariffs();
+                return;
+            }
+        }
+        rows.push(t);
+        this.tariffs = rows;
+        this.renderTariffs();
+    },
+
     _applyTariffs: function (d) {
         if (!d) return;
         // A failed endpoint/bootstrap section yields {error:...} (or success:false),
@@ -3737,9 +3761,10 @@ var CHARGING = {
         // rendered rows AND closed an open editor on a transient failure. Keep the
         // last good state instead.
         if (d.error || d.success === false) return;
-        if (!d.tariffs && !(d.meta && d.meta.tariffs)) return;
+        var list = this._tariffListFromPayload(d);
+        if (!list) return;
         var meta = d.meta || d;
-        this.tariffs = d.tariffs || meta.tariffs || [];
+        this.tariffs = list;
         this.defaultTariffId = meta.defaultTariffId || '';
         this.matchedTariffId = meta.matchedTariffId || '';
         this.maxTariffs = meta.maxTariffs || 40;
@@ -3751,7 +3776,10 @@ var CHARGING = {
         this._renderLocationFilterControl();
         // Keep the chip honest about the fix the save will actually use.
         var ed = document.getElementById('tariffEditor');
-        if (ed && ed.style.display !== 'none') this._renderTariffLocChip();
+        if (ed && ed.style.display !== 'none') {
+            this._renderTariffLocPicker();
+            this._renderTariffLocChip();
+        }
     },
 
     renderTariffs: function () {
@@ -3844,11 +3872,11 @@ var CHARGING = {
         // Rate line: AC always, DC only when this place bills it separately.
         var rateBits = [];
         if (t.acRate > 0) {
-            rateBits.push('<span class="mono">' + this._esc(cur) + t.acRate.toFixed(2) + '</span>'
+            rateBits.push('<span class="mono">' + this._esc(this._money(t.acRate, cur)) + '</span>'
                 + ' ' + this._esc(this._t('charge.tariff_ac_short', 'AC')));
         }
         if (t.dcRate > 0) {
-            rateBits.push('<span class="mono">' + this._esc(cur) + t.dcRate.toFixed(2) + '</span>'
+            rateBits.push('<span class="mono">' + this._esc(this._money(t.dcRate, cur)) + '</span>'
                 + ' ' + this._esc(this._t('charge.tariff_dc_short', 'DC')));
         }
         if (rateBits.length === 0) {
@@ -3944,6 +3972,8 @@ var CHARGING = {
             t ? (t.dcRate > 0 ? t.dcRate : '') : (this.dcRate > 0 ? this.dcRate : ''));
         this._setInput('tariffRadiusInput', t ? (t.radiusM || this.TARIFF_DEFAULT_RADIUS_M) : this.TARIFF_DEFAULT_RADIUS_M);
 
+        this._tariffPinDraft = null;
+        this._renderTariffLocPicker();
         this._renderTariffLocChip();
         this._setTariffError('');
         editor.style.display = '';
@@ -3957,14 +3987,97 @@ var CHARGING = {
      * previously showed the page-load snapshot while the save sent a newer fix, so
      * the tariff could be pinned somewhere the user never confirmed.
      */
+    _sessionPlacesForTariffPin: function () {
+        var sessions = this.sessions || [];
+        var seen = {};
+        var out = [];
+        for (var i = 0; i < sessions.length; i++) {
+            var s = sessions[i];
+            if (!s || s.lat == null || s.lng == null) continue;
+            var lat = Number(s.lat);
+            var lng = Number(s.lng);
+            if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) continue;
+            var key = lat.toFixed(3) + ',' + lng.toFixed(3);
+            if (seen[key]) continue;
+            seen[key] = true;
+            var label = this._locationLabel(s);
+            out.push({
+                lat: lat,
+                lng: lng,
+                label: label || (lat.toFixed(3) + ', ' + lng.toFixed(3))
+            });
+        }
+        return out;
+    },
+
+    _effectiveTariffPinCoordinates: function () {
+        var t = this._editingTariff;
+        if (t && t.lat != null && t.lng != null) {
+            return { lat: t.lat, lng: t.lng };
+        }
+        if (this._tariffPinDraft) {
+            return { lat: this._tariffPinDraft.lat, lng: this._tariffPinDraft.lng };
+        }
+        if (this.tariffGpsLat != null && this.tariffGpsLng != null) {
+            return { lat: this.tariffGpsLat, lng: this.tariffGpsLng };
+        }
+        return null;
+    },
+
+    setTariffPinFromPick: function (value) {
+        if (!value || value === 'gps') {
+            this._tariffPinDraft = null;
+        } else {
+            var parts = String(value).split(',');
+            if (parts.length === 2) {
+                var lat = parseFloat(parts[0]);
+                var lng = parseFloat(parts[1]);
+                if (isFinite(lat) && isFinite(lng)) {
+                    this._tariffPinDraft = { lat: lat, lng: lng };
+                }
+            }
+        }
+        this._renderTariffLocChip();
+    },
+
+    _renderTariffLocPicker: function () {
+        var sel = document.getElementById('tariffLocPick');
+        var hint = document.getElementById('tariffLocPickHint');
+        if (!sel) return;
+        if (this._editingTariff) {
+            sel.style.display = 'none';
+            if (hint) hint.style.display = 'none';
+            return;
+        }
+        var places = this._sessionPlacesForTariffPin();
+        if (places.length === 0) {
+            sel.style.display = 'none';
+            sel.innerHTML = '';
+            if (hint) hint.style.display = 'none';
+            return;
+        }
+        sel.style.display = '';
+        if (hint) hint.style.display = '';
+        var html = '<option value="gps">' + this._esc(
+            this._t('charge.tariff_loc_gps', 'Current position')) + '</option>';
+        var pin = this._tariffPinDraft;
+        for (var i = 0; i < places.length; i++) {
+            var p = places[i];
+            var val = p.lat + ',' + p.lng;
+            var selected = pin && pin.lat === p.lat && pin.lng === p.lng;
+            html += '<option value="' + val + '"' + (selected ? ' selected' : '') + '>'
+                + this._esc(p.label) + '</option>';
+        }
+        sel.innerHTML = html;
+        if (!pin) sel.value = 'gps';
+    },
+
     _renderTariffLocChip: function () {
         var locText = document.getElementById('tariffLocText');
         if (!locText) return;
-        var t = this._editingTariff;
-        if (t && t.lat != null && t.lng != null) {
-            locText.textContent = t.lat.toFixed(5) + ', ' + t.lng.toFixed(5);
-        } else if (this.tariffGpsLat != null && this.tariffGpsLng != null) {
-            locText.textContent = this.tariffGpsLat.toFixed(5) + ', ' + this.tariffGpsLng.toFixed(5);
+        var pin = this._effectiveTariffPinCoordinates();
+        if (pin) {
+            locText.textContent = pin.lat.toFixed(5) + ', ' + pin.lng.toFixed(5);
         } else {
             locText.textContent = this._t('charge.tariff_no_gps', 'Waiting for GPS…');
         }
@@ -3974,6 +4087,7 @@ var CHARGING = {
         var editor = document.getElementById('tariffEditor');
         if (editor) editor.style.display = 'none';
         this._editingTariff = null;
+        this._tariffPinDraft = null;
         this._setTariffError('');
     },
 
@@ -4047,12 +4161,12 @@ var CHARGING = {
         };
         if (editing) {
             body.id = editing.id;
-        } else if (this.tariffGpsLat != null && this.tariffGpsLng != null) {
-            // Pin to the fix the user was shown in the location chip. Otherwise the
-            // server re-reads GPS at POST time and the tariff can land somewhere the
-            // user never confirmed (they may have driven off since opening the form).
-            body.lat = this.tariffGpsLat;
-            body.lng = this.tariffGpsLng;
+        } else {
+            var pin = this._effectiveTariffPinCoordinates();
+            if (pin) {
+                body.lat = pin.lat;
+                body.lng = pin.lng;
+            }
         }
 
         var btn = document.getElementById('tariffSaveBtn');
@@ -4072,6 +4186,7 @@ var CHARGING = {
                   return;
               }
               self.closeTariffEditor();
+              if (!editing && d.tariff) self._upsertTariffFromServer(d.tariff);
               // Confirm the automatic behaviour explicitly on save — the whole
               // point of a tariff is that the user never touches it again, so
               // say so once with the actual radius rather than leaving them to
@@ -4200,10 +4315,16 @@ var CHARGING = {
 
     // ==================== FORMAT / DOM HELPERS ====================
 
-    _money: function (v) {
+    _money: function (v, cur) {
         if (v == null) return '--';
-        var sym = this.currency || '$';
+        var sym = cur || this.currency || '$';
+        if (window.BYD && BYD.units && typeof BYD.units.money === 'function') return BYD.units.money(v, sym, 2);
         return sym + v.toFixed(2);
+    },
+
+    _num: function (v, digits) {
+        if (window.BYD && BYD.units && typeof BYD.units.num === 'function') return BYD.units.num(v, digits);
+        return v.toFixed(digits);
     },
 
     _dist: function (km) {
@@ -4237,15 +4358,17 @@ var CHARGING = {
         if (!ts) return '';
         try {
             var d = new Date(ts);
-            return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
-                   d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            return d.toLocaleDateString(lang, { month: 'short', day: 'numeric' }) + ' ' +
+                   BYD.clock.time(d, lang);
         } catch (e) { return ''; }
     },
 
     _fmtClock: function (ts) {
         try {
             var d = new Date(ts);
-            return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            return BYD.clock.time(d, lang);
         } catch (e) { return ''; }
     },
 
@@ -4267,7 +4390,8 @@ var CHARGING = {
     _fmtDay: function (ts) {
         if (!ts) return '';
         try {
-            return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            return new Date(ts).toLocaleDateString(lang, { month: 'short', day: 'numeric' });
         } catch (e) { return ''; }
     },
 

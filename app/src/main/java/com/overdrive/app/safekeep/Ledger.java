@@ -23,7 +23,7 @@ public final class Ledger {
     private static final DaemonLogger logger = DaemonLogger.getInstance("SafeKeepLedger");
     private static final String DB_PATH = com.overdrive.app.util.ScratchRoot.path("overdrive_safekeep_h2");
     private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH
-            + ";FILE_LOCK=SOCKET;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE"
+            + ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE"
             + ";WRITE_DELAY=0;AUTO_COMPACT_FILL_RATE=50";
 
     public static final String PENDING = "PENDING";
@@ -364,10 +364,6 @@ public final class Ledger {
         return path != null && countWhere("local_path=? AND state IN ('" + PENDING + "','" + ACTIVE + "')", path) > 0;
     }
 
-    public void clearSession(long id) {
-        exec("UPDATE sync_item SET session_json=NULL, bytes_confirmed=0, crypt_json=NULL WHERE id=?", id);
-    }
-
     public void markDone(long id, String remoteRef, String md5, String sha256, long now) {
         exec("UPDATE sync_item SET state='" + DONE + "', remote_ref=?, md5=?, sha256=?, completed_at=?,"
                         + " session_json=NULL, crypt_json=NULL, error_class=NULL, last_error=NULL WHERE id=?",
@@ -612,11 +608,6 @@ public final class Ledger {
         return query("SELECT * FROM sync_item WHERE dest_id=? AND lane=? AND state='" + DONE + "'"
                 + " AND remote_ref IS NOT NULL ORDER BY completed_at ASC LIMIT " + Math.max(1, limit),
                 limit, destId, lane);
-    }
-
-    public int countDone(String destId, String lane) {
-        return countWhere("dest_id=? AND lane=? AND state='" + DONE + "' AND remote_ref IS NOT NULL",
-                destId, lane);
     }
 
     /** {lane -> {state -> [count, bytes]}} across all destinations. */

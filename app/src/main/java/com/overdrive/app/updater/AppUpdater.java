@@ -8,7 +8,9 @@ import android.os.StatFs;
 import android.util.Log;
 
 import com.overdrive.app.BuildConfig;
-import com.overdrive.app.launcher.AdbShellExecutor;
+import com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback;
+import com.overdrive.app.server.Messages;
+import com.overdrive.app.util.ShellProcessScripts;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,6 +22,7 @@ import java.net.HttpURLConnection;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -28,13 +31,8 @@ import okhttp3.Response;
 /**
  * Checks GitHub Releases for app updates and handles download + silent install.
  *
- * Release model:
- * - Fixed tags: "alpha", "debug", "prod" (future)
- * - APK is replaced in-place on the same release
- * - Update detection: compare asset updated_at vs last installed timestamp
- * - Debug tag is ignored in release builds
- *
- * API: https://api.github.com/repos/yash-srivastava/Overdrive-release/releases/tags/{channel}
+ * Alpha releases are selected from a catalog; Braveheart checks the rolling
+ * release using version labels and the asset's updated_at timestamp.
  */
 public class AppUpdater {
 
@@ -42,7 +40,7 @@ public class AppUpdater {
     private static final String GITHUB_REPO = "yash-srivastava/Overdrive-release";
     private static final String PREFS_NAME = "app_updater";
     // LEGACY (pre-channel) baseline key/file. Still read once by
-    // migrateBaseline() to seed the per-channel "alpha" slot, then unused.
+    // migrateAlphaBaseline() to seed the per-channel "alpha" slot, then unused.
     // The live baseline is per-channel — see prefKeyForChannel /
     // timestampFileForChannel — so a braveheart asset timestamp can never
     // false-suppress against a stored alpha timestamp (or vice-versa).
@@ -146,50 +144,6 @@ public class AppUpdater {
     // Sentinels for the post-update handshake (see UpdateLifecycle).
     private static final String UPDATE_IN_PROGRESS_FILE = UpdateLifecycle.UPDATE_IN_PROGRESS_FILE;
 
-    /**
-     * Build a ps+awk+kill snippet that kills processes whose argv contains
-     * {@code pattern}, excluding the calling shell's own PID. Replaces
-     * every {@code pkill -9 -f '<pattern>'} that used to live in shell
-     * payloads — pkill -f matches against /proc/&lt;pid&gt;/cmdline, so the
-     * calling sh -c wrapper (whose cmdline contains the literal pattern)
-     * self-matches and gets SIGKILLed before subsequent commands run.
-     * ps+awk+kill keys on PID instead, with a {@code $$} guard.
-     */
-    private static String psAwkKillLine(String pattern) {
-        return "MY_PID=$$; ps -A -o PID,ARGS | grep -F '" + pattern + "' | grep -v grep "
-            + "| awk '{print $1}' | while read pid; do "
-            + "if [ \"$pid\" != \"$MY_PID\" ]; then kill -9 $pid 2>/dev/null; fi; done\n";
-    }
-
-    private static boolean isDiLink5ModeSelected() {
-        try {
-            com.overdrive.app.camera.dilink5.DiLink5Platform
-                    .refreshActiveMode();
-            return com.overdrive.app.camera.dilink5.DiLink5Platform
-                    .isSelected();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static String diLink5CaptureKillScript() {
-        if (!isDiLink5ModeSelected()) return "";
-        return com.overdrive.app.camera.dilink5.DiLink5CaptureStop.gracefulStopScript()
-                + psAwkKillLine("fast_cam_capture")
-                + psAwkKillLine("qcarcam_test")
-                + "killall -9 fast_cam_capture 2>/dev/null\n"
-                + "killall -9 qcarcam_test 2>/dev/null\n";
-    }
-
-    private static String diLink5CaptureVerificationScript() {
-        if (!isDiLink5ModeSelected()) return "";
-        return "CAPTURE_PIDS=$(ps -A -o PID,ARGS | awk -v self=$$ "
-                + "'$1 != self && ($0 ~ /fast_cam_capture/ || "
-                + "$0 ~ /qcarcam_test/) {print $1}')\n"
-                + "if [ -n \"$CAPTURE_PIDS\" ]; then "
-                + "echo \"camera capture child still running: $CAPTURE_PIDS\" >&2; "
-                + "exit 1; fi\n";
-    }
     private static final String POST_UPDATE_FILE = UpdateLifecycle.POST_UPDATE_FILE;
 
     private final Context context;
@@ -259,7 +213,6 @@ public class AppUpdater {
         canWriteTmpCached = ok;
         return ok;
     }
-    private AdbShellExecutor adb; // Lazy — only created when install is triggered
     private com.overdrive.app.launcher.AdbDaemonLauncher adbLauncher; // For daemon management
 
     private String latestDownloadUrl;
@@ -267,6 +220,7 @@ public class AppUpdater {
     private String releaseNotes;
     private String remoteVersion;
     private String remoteUpdatedAt;
+    private String latestApkDigest;
     /**
      * Channel the pending install BELONGS to, captured at the SEED point
      * (checkForUpdate = the resolved channel; prepareInstall = alpha, since the
@@ -354,13 +308,6 @@ public class AppUpdater {
         cleanupLeftoverApk(true);
     }
 
-    private AdbShellExecutor getAdb() {
-        if (adb == null) {
-            adb = new AdbShellExecutor(context);
-        }
-        return adb;
-    }
-
     private com.overdrive.app.launcher.AdbDaemonLauncher getAdbLauncher() {
         if (adbLauncher == null) {
             adbLauncher = new com.overdrive.app.launcher.AdbDaemonLauncher(context);
@@ -369,7 +316,7 @@ public class AppUpdater {
     }
 
     /**
-     * Release per-instance ADB executor + tunnel-poll scheduler that this
+     * Release per-instance ADB launcher resources that this
      * AppUpdater lazily allocated. AppUpdater is NOT a process singleton
      * — it's `new`'d at every call site (MainActivity manual-check, the
      * 6h periodic check, UpdateApiHandler, SettingsAboutFragment,
@@ -391,12 +338,6 @@ public class AppUpdater {
             if (adbLauncher != null) {
                 adbLauncher.releasePerInstanceResources();
                 adbLauncher = null;
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (adb != null) {
-                adb.shutdown();
-                adb = null;
             }
         } catch (Exception ignored) {}
     }
@@ -421,7 +362,7 @@ public class AppUpdater {
      *
      * Direct exec is also faster (no socket round-trip per command).
      *
-     * Callback semantics match {@link com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback}:
+     * Callback semantics match {@link LaunchCallback}:
      * onLog gets the combined stdout/stderr, then onLaunched fires on success
      * (exit 0) or onError on a non-zero exit / spawn failure.
      */
@@ -459,8 +400,32 @@ public class AppUpdater {
         }
     }
 
+    /** Signal completion after publishing the callback's result. */
+    private static LaunchCallback completingShellCallback(boolean[] done,
+            Consumer<String> log, Runnable success, Consumer<String> error) {
+        return new LaunchCallback() {
+            @Override public void onLog(String message) {
+                if (log != null) log.accept(message);
+            }
+            @Override public void onLaunched() {
+                if (success != null) success.run();
+                complete();
+            }
+            @Override public void onError(String message) {
+                if (error != null) error.accept(message);
+                complete();
+            }
+            private void complete() {
+                synchronized (done) {
+                    done[0] = true;
+                    done.notifyAll();
+                }
+            }
+        };
+    }
+
     private void runShell(String command,
-                          com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                          LaunchCallback callback) {
         // Tunnel through ADB if this process can't write /data/local/tmp
         // directly (the canonical app-process state). See canWriteLocalTmp
         // for why this beats a UID==2000 check.
@@ -468,7 +433,7 @@ public class AppUpdater {
             getAdbLauncher().executeShellCommand(command, callback);
             return;
         }
-        runShellDirect(command, callback);
+        runShellDirect(command, 0, callback);
     }
 
     /**
@@ -487,7 +452,7 @@ public class AppUpdater {
      * The daemon-process path (direct exec) is unchanged — no dadb involved.
      */
     private void runShellLong(String command, long deadlineMs,
-                              com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                              LaunchCallback callback) {
         if (!canWriteLocalTmp()) {
             getAdbLauncher().executeShellCommandBulk(command, deadlineMs, callback);
             return;
@@ -497,12 +462,6 @@ public class AppUpdater {
         // install gate) forever, and the gate's age-based takeover would
         // eventually hand a second update the right to clobber this one.
         runShellDirect(command, deadlineMs, callback);
-    }
-
-    /** Daemon-process leg of {@link #runShell} (unbounded, short commands). */
-    private void runShellDirect(String command,
-                                com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
-        runShellDirect(command, 0, callback);
     }
 
     /**
@@ -528,7 +487,7 @@ public class AppUpdater {
      * behavior for {@link #runShell}'s short commands.
      */
     private void runShellDirect(String command, long deadlineMs,
-                                com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                                LaunchCallback callback) {
         String pidFile = null;
         try {
             String execCommand = command;
@@ -555,31 +514,15 @@ public class AppUpdater {
                 reaper.setDaemon(true);
                 reaper.start();
             }
-            StringBuilder out = new StringBuilder();
+            String combined;
             int exit;
             try {
-                java.io.BufferedReader stdout = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(p.getInputStream()));
-                java.io.BufferedReader stderr = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(p.getErrorStream()));
-                String line;
-                while ((line = stdout.readLine()) != null) {
-                    out.append(line).append('\n');
-                }
-                while ((line = stderr.readLine()) != null) {
-                    out.append(line).append('\n');
-                }
+                combined = readShellOutput(p);
                 exit = p.waitFor();
             } finally {
                 if (reaper != null) reaper.interrupt();
             }
-            String combined = out.toString().trim();
-            if (!combined.isEmpty()) callback.onLog(combined);
-            if (exit == 0) {
-                callback.onLaunched();
-            } else {
-                callback.onError("Exit " + exit + ": " + combined);
-            }
+            reportShellResult(callback, exit, combined);
         } catch (Exception e) {
             callback.onError("Execution failed: " + e.getMessage());
         } finally {
@@ -590,6 +533,25 @@ public class AppUpdater {
             if (pidFile != null) {
                 try { new java.io.File(pidFile).delete(); } catch (Exception ignored) {}
             }
+        }
+    }
+
+    private static String readShellOutput(Process process) throws java.io.IOException {
+        StringBuilder out = new StringBuilder();
+        for (InputStream stream : new InputStream[]{process.getInputStream(), process.getErrorStream()}) {
+            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(stream));
+            String line;
+            while ((line = reader.readLine()) != null) out.append(line).append('\n');
+        }
+        return out.toString().trim();
+    }
+
+    private static void reportShellResult(LaunchCallback callback, int exit, String output) {
+        if (!output.isEmpty()) callback.onLog(output);
+        if (exit == 0) {
+            callback.onLaunched();
+        } else {
+            callback.onError("Exit " + exit + ": " + output);
         }
     }
 
@@ -642,7 +604,7 @@ public class AppUpdater {
      * /data/local/tmp writability check used by runShell.
      */
     private void runShellScript(String scriptBody,
-                                com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                                LaunchCallback callback) {
         if (!canWriteLocalTmp()) {
             getAdbLauncher().executeShellScript(scriptBody, callback);
             return;
@@ -659,22 +621,8 @@ public class AppUpdater {
             scriptFile.setExecutable(true, false);
 
             Process p = Runtime.getRuntime().exec(new String[]{"sh", scriptPath});
-            StringBuilder out = new StringBuilder();
-            java.io.BufferedReader stdout = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(p.getInputStream()));
-            java.io.BufferedReader stderr = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(p.getErrorStream()));
-            String line;
-            while ((line = stdout.readLine()) != null) out.append(line).append('\n');
-            while ((line = stderr.readLine()) != null) out.append(line).append('\n');
-            int exit = p.waitFor();
-            String combined = out.toString().trim();
-            if (!combined.isEmpty()) callback.onLog(combined);
-            if (exit == 0) {
-                callback.onLaunched();
-            } else {
-                callback.onError("Exit " + exit + ": " + combined);
-            }
+            String combined = readShellOutput(p);
+            reportShellResult(callback, p.waitFor(), combined);
         } catch (Exception e) {
             callback.onError("Script execution failed: " + e.getMessage());
         } finally {
@@ -711,10 +659,6 @@ public class AppUpdater {
     private static final String STORAGE_ERROR_MESSAGE =
             "Not enough storage to update Overdrive. Free space on the head unit and try again.";
 
-    private String getApkPath() {
-        return APK_PATH;
-    }
-
     private void cleanupLeftoverApk(boolean staleOnly) {
         try {
             // Also age out a stale Telegram post-update hint older than 24h —
@@ -727,7 +671,7 @@ public class AppUpdater {
             String cmd = apkRemoval + "; " +
                     "find " + UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE +
                     " -mmin +1440 -delete 2>/dev/null; echo done";
-            runShell(cmd, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+            runShell(cmd, new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() { Log.i(TAG, "Cleaned up leftover APK"); }
                 @Override public void onError(String e) {}
@@ -735,9 +679,16 @@ public class AppUpdater {
         } catch (Exception ignored) {}
     }
 
+    private static Request releaseRequest(String path) {
+        return new Request.Builder()
+                .url("https://api.github.com/repos/" + GITHUB_REPO + path)
+                .header("Accept", "application/vnd.github.v3+json")
+                .build();
+    }
+
     /**
      * Locate the first {@code .apk} asset in a release's {@code assets} array.
-     * Returns {@code {browser_download_url, name, updated_at, size}} or {@code null}
+     * Returns {@code {browser_download_url, name, updated_at, size, digest}} or {@code null}
      * when the release carries no APK (notes-only / draft). Shared by
      * {@link #checkForUpdate} (braveheart) and {@link #listVersions} (alpha)
      * so the single-asset find lives in exactly one place.
@@ -755,11 +706,52 @@ public class AppUpdater {
                         url,
                         name,
                         asset.optString("updated_at", ""),
-                        String.valueOf(Math.max(0L, asset.optLong("size", 0L)))
+                        String.valueOf(Math.max(0L, asset.optLong("size", 0L))),
+                        asset.optString("digest", "")
                 };
             }
         }
         return null;
+    }
+
+    private static final Object RUNNING_APK_SHA_LOCK = new Object();
+    private static String runningApkShaKey = "";
+    private static String runningApkSha = "";
+
+    /** True only when GitHub's {@code sha256:} asset digest matches the installed base APK. */
+    static boolean isRunningApk(Context context, String digest) {
+        if (context == null || digest == null || !digest.regionMatches(true, 0, "sha256:", 0, 7)) {
+            return false;
+        }
+        try {
+            File apk = new File(context.getPackageManager()
+                    .getApplicationInfo(BuildConfig.APPLICATION_ID, 0).sourceDir);
+            String key = apk.getPath() + ":" + apk.length() + ":" + apk.lastModified();
+            String sha;
+            synchronized (RUNNING_APK_SHA_LOCK) {
+                if (!key.equals(runningApkShaKey)) {
+                    runningApkSha = sha256Hex(apk);
+                    runningApkShaKey = key;
+                }
+                sha = runningApkSha;
+            }
+            return !sha.isEmpty() && sha.equalsIgnoreCase(digest.substring(7).trim());
+        } catch (Exception e) {
+            Log.w(TAG, "Running APK digest unavailable: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static String sha256Hex(File file) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        }
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : md.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+        return hex.toString();
     }
 
     static long requiredUpdateFreeBytes(long apkSizeBytes) {
@@ -787,9 +779,8 @@ public class AppUpdater {
 
             long requiredMiB = (required + MIB - 1L) / MIB;
             long availableMiB = Math.max(0L, available) / MIB;
-            return "Not enough storage to update Overdrive. Only " + availableMiB
-                    + " MB is free; " + requiredMiB
-                    + " MB is required. Free space on the head unit and try again.";
+            return Messages.get("errors.update_storage_low_with_sizes",
+                    String.valueOf(availableMiB), String.valueOf(requiredMiB));
         } catch (Exception e) {
             // A failed stat must not block updates on vendor ROMs with unusual
             // /data/local/tmp permissions; the download/install errors remain
@@ -823,7 +814,7 @@ public class AppUpdater {
         // main-thread invoker never eats the SharedPreferences commit / shell.
         if (CHANNEL_ALPHA.equals(channel)) {
             executor.execute(() -> {
-                migrateBaseline(channel);
+                migrateAlphaBaseline();
                 runCallback(() -> callback.onNoUpdate(getDisplayVersion(context)));
             });
             return;
@@ -831,16 +822,8 @@ public class AppUpdater {
 
         executor.execute(() -> {
             try {
-                migrateBaseline(channel);
-                String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                        "/releases/tags/" + channel;
-
                 OkHttpClient client = buildClient(15, 15);
-
-                Request request = new Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/vnd.github.v3+json")
-                        .build();
+                Request request = releaseRequest("/releases/tags/" + channel);
 
                 try (Response response = client.newCall(request).execute()) {
                     if (!response.isSuccessful()) {
@@ -862,10 +845,12 @@ public class AppUpdater {
                     String apkUrl = apk[0];
                     String apkName = apk[1];
                     String updatedAt = apk[2];
+                    String apkDigest = apk[4];
 
                     latestDownloadUrl = apkUrl;
                     latestApkSizeBytes = Long.parseLong(apk[3]);
                     remoteUpdatedAt = updatedAt;
+                    latestApkDigest = apkDigest;
                     // Bind the pending install to THIS channel at the seed
                     // point so downloadAndInstall advances the right baseline
                     // even if the channel toggle flips mid-install.
@@ -880,10 +865,7 @@ public class AppUpdater {
                     // "unknown" (which freezes the displayed version while the
                     // baseline still advances).
                     remoteVersion = resolveRemoteLabel(release, apkName, channel);
-                    // Report what AppUpdater previously persisted so the
-                    // user-facing "you're on version X" matches what
-                    // SettingsAboutFragment shows. BuildConfig.VERSION_NAME
-                    // is the gradle stub and unrelated to GitHub releases.
+                    // Keep the reported version aligned with the About screen.
                     String currentVersion = getDisplayVersion(context);
 
                     // CROSS-CHANNEL OFFER (checked FIRST, before any baseline
@@ -944,8 +926,7 @@ public class AppUpdater {
                     String remoteNumeric = numericVersion(remoteVersion);
                     String installedLabel = getDisplayVersion(context);
                     String installedNumeric =
-                            (channelOfLabel(installedLabel) != null
-                                    && channel.equals(channelOfLabel(installedLabel)))
+                            channel.equals(channelOfLabel(installedLabel))
                                     ? numericVersion(installedLabel) : "";
                     if (!remoteNumeric.isEmpty() && !installedNumeric.isEmpty()
                             && isNewerVersion(installedNumeric, remoteNumeric)) {
@@ -957,15 +938,14 @@ public class AppUpdater {
                         return;
                     }
 
-                    // DOWNGRADE PROTECTION:
-                    // If the running build has a strictly newer numeric version than the remote
-                    // release on the same channel (e.g. running 60.1, remote is 60.0), suppress
-                    // the offer. A passive update check must never offer a downgrade as a "newer" build.
-                    if (!remoteNumeric.isEmpty() && !installedNumeric.isEmpty()
-                            && isNewerVersion(remoteNumeric, installedNumeric)) {
-                        Log.i(TAG, "Installed version " + installedNumeric
-                                + " is newer than remote " + remoteNumeric
-                                + " — suppressing downgrade offer");
+                    // Never offer an older build on the same channel. BuildConfig is the running
+                    // code's own identity; VERSION_FILE can be stale-high after an adb downgrade.
+                    String runningNumeric = numericVersion(getInstalledVersion());
+                    if (installedChannel != null && !remoteNumeric.isEmpty()
+                            && !runningNumeric.isEmpty()
+                            && isNewerVersion(remoteNumeric, runningNumeric)) {
+                        Log.i(TAG, "Running " + runningNumeric + " is newer than remote "
+                                + remoteNumeric + " — not offering a downgrade");
                         runCallback(() -> callback.onNoUpdate(currentVersion));
                         return;
                     }
@@ -1059,36 +1039,20 @@ public class AppUpdater {
                         return;
                     }
 
-                    Log.i(TAG, "Channel: " + channel + ", Current: " + currentVersion +
-                            ", Remote: " + remoteVersion + ", APK updated: " + updatedAt +
-                            ", Last installed: " + lastInstalledTimestamp);
-
-                    // EQUAL-VERSION AUTO-HEALING & SUPPRESSION:
-                    // If the remote version is identical to the running version
-                    // on the same channel (e.g. both braveheart-v60.1), this is NOT a
-                    // newer update for the user. It happens either because:
-                    // 1) The user installed this build out-of-band (sideload, adb, OTA)
-                    //    so lastInstalledTimestamp in /data/local/tmp was never updated,
-                    // 2) Or upstream re-uploaded the APK/touched the rolling release
-                    //    with the same version number.
-                    // Offering an update with identical current/remote strings
-                    // ("v60.1 -> v60.1") makes no sense and spams the user with a
-                    // redundant dialog. Reconcile the local timestamp baseline silently
-                    // and report onNoUpdate.
-                    boolean isSameVersion = remoteVersion.equals(currentVersion)
-                            || (!remoteNumeric.isEmpty() && !installedNumeric.isEmpty()
-                                    && remoteNumeric.equals(installedNumeric));
-                    if (apkUpdated && isSameVersion) {
+                    // A re-upload with the same label is a real update unless the asset IS the
+                    // running APK (out-of-band install of this exact build): then just re-seed.
+                    if (apkUpdated && isRunningApk(context, apkDigest)) {
                         saveLastUpdateTimestamp(channel, updatedAt);
-                        if (appInstallTime > 0) {
-                            saveInstallTimeBaseline(context, channel, appInstallTime);
-                        }
-                        Log.i(TAG, "Build already running (" + currentVersion
-                                + ") — reconciled timestamp baseline: " + updatedAt
-                                + ", suppressing same-version offer");
+                        saveInstallTimeBaseline(context, channel, appInstallTime);
+                        Log.i(TAG, "Remote asset is the running APK (" + currentVersion
+                                + ") — re-seeded baseline " + updatedAt);
                         runCallback(() -> callback.onNoUpdate(currentVersion));
                         return;
                     }
+
+                    Log.i(TAG, "Channel: " + channel + ", Current: " + currentVersion +
+                            ", Remote: " + remoteVersion + ", APK updated: " + updatedAt +
+                            ", Last installed: " + lastInstalledTimestamp);
 
                     if (apkUpdated) {
                         runCallback(() -> callback.onUpdateAvailable(
@@ -1105,10 +1069,145 @@ public class AppUpdater {
     }
 
     /**
-     * Download APK, then stop daemons, then install silently.
-     * Download happens first so user can cancel before daemons are killed.
+     * Download before stopping daemons; guard is null for manual installs.
+     * Recheck admission before the irreversible stop/pm-install handoff.
      */
+    public interface AutoInstallGuard {
+        boolean canInstall();
+    }
+
+    /** A scheduled install cannot switch channels, downgrade or overwrite same-version builds. */
+    public boolean isEligibleForAutomaticInstall() {
+        String installed = getInstalledVersion();
+        String remote = remoteVersion;
+        return CHANNEL_BRAVEHEART.equals(pendingChannel)
+                && installed != null && installed.matches("braveheart-v[0-9]+(\\.[0-9]+)*")
+                && remote != null && remote.matches("braveheart-v[0-9]+(\\.[0-9]+)*")
+                && isNewerVersion(numericVersion(installed), numericVersion(remote))
+                && latestApkDigest != null
+                && latestApkDigest.matches("sha256:[0-9a-fA-F]{64}");
+    }
+
+    String automaticAssetDigest() { return normalizedDigest(); }
+
+    public boolean wasAutomaticAssetAttempted() {
+        return AutoUpdateAttemptState.isAttempted(normalizedDigest())
+                || AutoUpdateAttemptState.isRejected(normalizedDigest());
+    }
+
+    private String normalizedDigest() {
+        return latestApkDigest == null ? "" : latestApkDigest.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Distinguish stable APK incompatibility from a transient PackageManager failure. */
+    private static final class AutoApkCompatibilityResult {
+        final String error;
+        final boolean deterministic;
+
+        private AutoApkCompatibilityResult(String error, boolean deterministic) {
+            this.error = error;
+            this.deterministic = deterministic;
+        }
+
+        static AutoApkCompatibilityResult reject(String reason) {
+            return new AutoApkCompatibilityResult(reason, true);
+        }
+
+        static AutoApkCompatibilityResult retry(String reason) {
+            return new AutoApkCompatibilityResult(reason, false);
+        }
+    }
+
+    /** Fail closed before teardown, but only persist a proven package/code/signer mismatch. */
+    private AutoApkCompatibilityResult automaticApkCompatibilityError() {
+        try {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            // Android 10 archive parsing requires GET_SIGNATURES even when requesting signingInfo.
+            int flags = android.content.pm.PackageManager.GET_SIGNATURES;
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                flags |= android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES;
+            }
+            android.content.pm.PackageInfo staged = pm.getPackageArchiveInfo(APK_PATH, flags);
+            android.content.pm.PackageInfo installed = pm.getPackageInfo(BuildConfig.APPLICATION_ID, flags);
+            if (staged == null || installed == null) {
+                return AutoApkCompatibilityResult.retry("APK archive/package details unavailable");
+            }
+            if (staged.packageName == null || installed.packageName == null) {
+                return AutoApkCompatibilityResult.retry("APK package identity unavailable");
+            }
+            if (!BuildConfig.APPLICATION_ID.equals(staged.packageName)
+                    || !BuildConfig.APPLICATION_ID.equals(installed.packageName)) {
+                return AutoApkCompatibilityResult.reject("APK package identity differs");
+            }
+            long stagedCode = android.os.Build.VERSION.SDK_INT >= 28
+                    ? staged.getLongVersionCode() : staged.versionCode;
+            long installedCode = android.os.Build.VERSION.SDK_INT >= 28
+                    ? installed.getLongVersionCode() : installed.versionCode;
+            if (stagedCode <= installedCode) {
+                return AutoApkCompatibilityResult.reject("staged versionCode " + stagedCode
+                        + " is not newer than installed " + installedCode);
+            }
+            android.content.pm.Signature[] stagedSigners = apkSigners(staged);
+            android.content.pm.Signature[] installedSigners = apkSigners(installed);
+            if (stagedSigners == null || installedSigners == null
+                    || stagedSigners.length == 0 || installedSigners.length == 0) {
+                return AutoApkCompatibilityResult.retry("APK signing certificates unavailable");
+            }
+            if (stagedSigners.length != installedSigners.length) {
+                return AutoApkCompatibilityResult.reject("APK signing certificates differ");
+            }
+            java.util.List<String> incoming = new java.util.ArrayList<>();
+            java.util.List<String> existing = new java.util.ArrayList<>();
+            for (android.content.pm.Signature signature : stagedSigners) {
+                incoming.add(signature.toCharsString());
+            }
+            for (android.content.pm.Signature signature : installedSigners) {
+                existing.add(signature.toCharsString());
+            }
+            java.util.Collections.sort(incoming);
+            java.util.Collections.sort(existing);
+            return incoming.equals(existing) ? null
+                    : AutoApkCompatibilityResult.reject("APK signing certificates differ");
+        } catch (Exception e) {
+            com.overdrive.app.logging.DaemonLogger.getInstance("CameraDaemon")
+                    .warn("Auto-update: APK preflight unavailable; will retry: " + e);
+            return AutoApkCompatibilityResult.retry(
+                    "APK preflight unavailable: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static android.content.pm.Signature[] apkSigners(android.content.pm.PackageInfo info) {
+        if (android.os.Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+            return info.signingInfo.getApkContentsSigners();
+        }
+        // API 29 getPackageArchiveInfo can populate only legacy signatures.
+        return info.signatures;
+    }
+
+    /** For auto installs only: SHA-256 of bytes staged, prior to any daemon stop. */
+    /** TRUE/FALSE once a hash was computed; null when the digest or the hash is unavailable. */
+    private Boolean automaticApkSha256Matches() throws Exception {
+        String digest = normalizedDigest();
+        if (!digest.matches("sha256:[0-9a-f]{64}")) return null;
+        if (canWriteLocalTmp()) {
+            return digest.substring(7).equals(sha256Hex(new File(APK_PATH)));
+        }
+        final boolean[] done = {false};
+        final String[] result = {null};
+        runShell("sha256sum " + APK_PATH, completingShellCallback(done, message -> result[0] = message,
+                null, null));
+        awaitFlag(done, 30_000L);
+        String line = done[0] && result[0] != null
+                ? result[0].trim().toLowerCase(java.util.Locale.ROOT) : "";
+        if (!line.matches("^[0-9a-f]{64}\\s+.*")) return null;
+        return line.startsWith(digest.substring(7));
+    }
+
     public void downloadAndInstall(InstallCallback callback) {
+        downloadAndInstall(callback, null);
+    }
+
+    public void downloadAndInstall(InstallCallback callback, AutoInstallGuard guard) {
         cancelled = false;
         executor.execute(() -> {
             boolean rollbackMetadataOnException = false;
@@ -1118,7 +1217,18 @@ public class AppUpdater {
             String preparedPriorDisplayVersion = null;
             try {
                 if (latestDownloadUrl == null) {
-                    postInstallError(callback, "No download URL");
+                    postInstallError(callback, Messages.get("errors.update_no_download_url"));
+                    return;
+                }
+                if (guard != null && (!guard.canInstall() || !isEligibleForAutomaticInstall()
+                        || wasAutomaticAssetAttempted())) {
+                    postInstallError(callback, "Automatic update deferred: ineligible release or unsafe vehicle");
+                    return;
+                }
+                // The shell/ADB download fallback cannot observe metering
+                // changes per chunk. Never use it for unattended downloads.
+                if (guard != null && !canWriteLocalTmp()) {
+                    postInstallError(callback, "Automatic update deferred: direct download unavailable");
                     return;
                 }
 
@@ -1166,30 +1276,21 @@ public class AppUpdater {
                 if (canWriteLocalTmp()) {
                     // Direct OkHttp — runs synchronously on the executor thread.
                     try {
-                        downloadApkOkHttp(latestDownloadUrl, APK_PATH, callback);
+                        downloadApkOkHttp(latestDownloadUrl, APK_PATH, callback, guard);
                         dlResult[0] = "OK";
                     } catch (Exception e) {
-                        dlResult[0] = "ERROR: " + (e.getMessage() == null ? "download failed" : e.getMessage());
+                        dlResult[0] = "ERROR: " + (guard != null && !guard.canInstall()
+                                ? "Automatic update deferred: admission lost during download"
+                                : (e.getMessage() == null ? "download failed" : e.getMessage()));
                     }
                     dlDone[0] = true;
                 } else {
                     String downloadCmd = buildDownloadCommand(latestDownloadUrl, APK_PATH);
                     // Bulk lane: the command itself deadlines at 600s (timeout/
                     // --max-time inside buildDownloadCommand); 640s of margin.
-                    runShellLong(downloadCmd, DOWNLOAD_DEADLINE_MS, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String message) {
-                            dlResult[0] = message;
-                        }
-                        @Override public void onLaunched() {
-                            dlDone[0] = true;
-                            synchronized (dlDone) { dlDone.notify(); }
-                        }
-                        @Override public void onError(String error) {
-                            dlResult[0] = "ERROR: " + error;
-                            dlDone[0] = true;
-                            synchronized (dlDone) { dlDone.notify(); }
-                        }
-                    });
+                    runShellLong(downloadCmd, DOWNLOAD_DEADLINE_MS, completingShellCallback(dlDone,
+                            message -> dlResult[0] = message, null,
+                            error -> dlResult[0] = "ERROR: " + error));
 
                     // Outer ceiling — only relevant for the shell path (the
                     // OkHttp path already returned synchronously above). MUST
@@ -1200,18 +1301,21 @@ public class AppUpdater {
                 }
 
                 if (cancelled) {
-                    runShell("rm -f " + APK_PATH, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) {}
-                        @Override public void onLaunched() {}
-                        @Override public void onError(String e) {}
-                    });
+                    runShell("rm -f " + APK_PATH, NOOP_SHELL);
                     postInstallError(callback, "Cancelled");
                     return;
                 }
 
                 String dlOutput = dlResult[0] != null ? dlResult[0] : "";
                 if (dlOutput.startsWith("ERROR") || !dlOutput.contains("OK")) {
-                    postInstallError(callback, "Download failed: " + dlOutput);
+                    // Lost admission takes precedence over any transport error or timeout.
+                    if (guard != null && !guard.canInstall()) {
+                        postInstallError(callback, "Automatic update deferred: admission lost during download");
+                    } else if (guard != null && dlOutput.startsWith("ERROR: Automatic update deferred:")) {
+                        postInstallError(callback, dlOutput.substring("ERROR: ".length()));
+                    } else {
+                        postInstallError(callback, Messages.get("errors.update_download_failed_with_detail", dlOutput));
+                    }
                     return;
                 }
 
@@ -1222,18 +1326,9 @@ public class AppUpdater {
                 final boolean[] szDone = {false};
                 final String[] szResult = {null};
                 runShell("stat -c%s " + APK_PATH + " 2>/dev/null || echo 0",
-                        new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                    @Override public void onLog(String message) { szResult[0] = message.trim(); }
-                    @Override public void onLaunched() {
-                        szDone[0] = true;
-                        synchronized (szDone) { szDone.notify(); }
-                    }
-                    @Override public void onError(String error) {
-                        szResult[0] = "0";
-                        szDone[0] = true;
-                        synchronized (szDone) { szDone.notify(); }
-                    }
-                });
+                        completingShellCallback(szDone,
+                                message -> szResult[0] = message.trim(), null,
+                                error -> szResult[0] = "0"));
                 synchronized (szDone) {
                     if (!szDone[0]) szDone.wait(10000);
                 }
@@ -1241,12 +1336,48 @@ public class AppUpdater {
                 long fileSize = 0;
                 try { fileSize = Long.parseLong(szResult[0].trim()); } catch (Exception ignored) {}
                 if (fileSize < 1_000_000) {
-                    runShell("rm -f " + APK_PATH, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) {}
-                        @Override public void onLaunched() {}
-                        @Override public void onError(String e) {}
-                    });
-                    postInstallError(callback, "Invalid APK (size: " + fileSize + ")");
+                    runShell("rm -f " + APK_PATH, NOOP_SHELL);
+                    postInstallError(callback, Messages.get("errors.update_invalid_apk_size", String.valueOf(fileSize)));
+                    return;
+                }
+
+                Boolean shaMatches = guard == null ? Boolean.TRUE : automaticApkSha256Matches();
+                if (!Boolean.TRUE.equals(shaMatches)) {
+                    new File(APK_PATH).delete();
+                    // Full fresh download over TLS: a computed mismatch is stored; no hash backs off.
+                    if (shaMatches != null) {
+                        AutoUpdateAttemptState.reject(normalizedDigest(), "staged APK SHA-256 mismatch");
+                    }
+                    postInstallError(callback, "Automatic update preflight failed: SHA-256 "
+                            + (shaMatches == null ? "unavailable" : "mismatch"));
+                    return;
+                }
+
+                // Reject incompatible APKs before touching the camera or its
+                // persisted update metadata. Parsing/signing failures fail closed.
+                if (guard != null) {
+                    AutoApkCompatibilityResult incompatible = automaticApkCompatibilityError();
+                    if (incompatible != null) {
+                        com.overdrive.app.logging.DaemonLogger.getInstance("CameraDaemon")
+                                .warn("Auto-update: staged APK preflight: " + incompatible.error);
+                        if (incompatible.deterministic) {
+                            AutoUpdateAttemptState.reject(normalizedDigest(), incompatible.error);
+                        }
+                        // A PackageManager exception, unreadable archive or
+                        // missing signing data may be transient. Back off, never
+                        // store these as permanent per-digest rejections.
+                        postInstallError(callback, (incompatible.deterministic
+                                ? "Automatic update rejected: " : "Automatic update preflight failed: ")
+                                + incompatible.error);
+                        return;
+                    }
+                }
+
+                // The car may have switched ACC ON during the (potentially
+                // lengthy) APK download. An automatic install MUST NOT stop
+                // camera daemons on an outdated parking observation.
+                if (guard != null && !guard.canInstall()) {
+                    postInstallError(callback, "Automatic update deferred: vehicle became active");
                     return;
                 }
 
@@ -1264,6 +1395,12 @@ public class AppUpdater {
                 // the update retryable and never reads as "install underway".
                 boolean cameraPrepareAttempted = prepareDiLink5CameraForInstall();
                 abortCameraOnException = cameraPrepareAttempted;
+
+                if (guard != null && !guard.canInstall()) {
+                    if (abortCameraOnException) abortPreparedCameraRestart();
+                    postInstallError(callback, "Automatic update deferred: vehicle became active");
+                    return;
+                }
 
                 // Step 3: Save update info BEFORE we touch any daemon (the daemon
                 // process — if we're running inside it — is about to die, and the
@@ -1333,12 +1470,33 @@ public class AppUpdater {
                 //   /data/local/tmp/ and kick it off detached (subshell + closed
                 //   stdio so init reparents it), then return. The script runs
                 //   on its own; our death is fine.
+                if (guard != null && !guard.canInstall()) {
+                    rollbackPreparedUpdateMetadata(
+                            channel, priorUpdateTimestamp, priorDisplayVersion);
+                    if (abortCameraOnException) abortPreparedCameraRestart();
+                    rollbackMetadataOnException = false;
+                    postInstallError(callback, "Automatic update deferred: vehicle became active");
+                    return;
+                }
+                // This reservation survives the detached pm-install failure and
+                // relaunch, including a crash before the failure callback. A new
+                // GitHub APK digest is the only way to permit another attempt.
+                if (guard != null && !AutoUpdateAttemptState.reserve(normalizedDigest())) {
+                    rollbackPreparedUpdateMetadata(channel, priorUpdateTimestamp, priorDisplayVersion);
+                    if (abortCameraOnException) abortPreparedCameraRestart();
+                    rollbackMetadataOnException = false;
+                    postInstallError(callback, "Could not persist automatic install attempt");
+                    return;
+                }
                 if (canWriteLocalTmp()) {
                     postProgress(callback, "Stopping daemons & installing...");
                     boolean detachedStarted = runDetachedInstall(
                             callback, channel, priorUpdateTimestamp,
-                            priorDisplayVersion);
+                            priorDisplayVersion, guard != null);
                     if (!detachedStarted) {
+                        if (guard != null) {
+                            AutoUpdateAttemptState.releaseReservation(normalizedDigest());
+                        }
                         if (abortCameraOnException) abortPreparedCameraRestart();
                         rollbackPreparedUpdateMetadata(
                                 channel, priorUpdateTimestamp,
@@ -1372,27 +1530,16 @@ public class AppUpdater {
 
                 // Bulk lane: pm install of a ~60MB APK can run minutes on slow
                 // flash with no output; must not hold or sever the control lane.
-                String installCmd = "pm install -r -d " + APK_PATH +
+                String installCmd = (guard == null ? "pm install -r -d " : "pm install -r ") + APK_PATH +
                     "; rm -f " + APK_PATH +
                     "; sleep 2; am start -n com.overdrive.app/.ui.MainActivity" +
                     " --ez " + UpdateLifecycle.EXTRA_POST_UPDATE + " true" +
                     " --ez minimize_on_start true";
 
-                runShellLong(installCmd, INSTALL_DEADLINE_MS, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                    @Override public void onLog(String message) {
-                        Log.i(TAG, "Install: " + message);
-                        result[0] = message;
-                    }
-                    @Override public void onLaunched() {
-                        done[0] = true;
-                        synchronized (done) { done.notify(); }
-                    }
-                    @Override public void onError(String error) {
-                        result[0] = "ERROR: " + error;
-                        done[0] = true;
-                        synchronized (done) { done.notify(); }
-                    }
-                });
+                runShellLong(installCmd, INSTALL_DEADLINE_MS, completingShellCallback(done, message -> {
+                    Log.i(TAG, "Install: " + message);
+                    result[0] = message;
+                }, null, error -> result[0] = "ERROR: " + error));
 
                 // MUST outlast INSTALL_DEADLINE_MS: a 60s wait here used to
                 // roll back version metadata while pm install (up to minutes
@@ -1416,12 +1563,7 @@ public class AppUpdater {
                     // label, but REMOVE (not store the literal fallback) when
                     // there was no prior real build — keeps PREF_UPDATED_VERSION
                     // consistent across all three rollback paths.
-                    if (priorDisplayVersion != null && !priorDisplayVersion.isEmpty()
-                            && !DISPLAY_VERSION_FALLBACK.equals(priorDisplayVersion)) {
-                        pe.putString(PREF_UPDATED_VERSION, priorDisplayVersion);
-                    } else {
-                        pe.remove(PREF_UPDATED_VERSION);
-                    }
+                    restorePriorVersion(pe, priorDisplayVersion);
                     pe.commit();
                     // Restore the per-channel timestamp FILE too (the pref
                     // edit above only fixes the SharedPreferences half; the
@@ -1438,12 +1580,7 @@ public class AppUpdater {
                         // permanently stuck at onNoUpdate. Mirrors the detached
                         // path's empty-prior rm. App UID can't write
                         // /data/local/tmp directly, so route through runShell.
-                        runShell("rm -f " + timestampFileForChannel(channel),
-                                new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                                    @Override public void onLog(String m) {}
-                                    @Override public void onLaunched() {}
-                                    @Override public void onError(String e) {}
-                                });
+                        runShell("rm -f " + timestampFileForChannel(channel), NOOP_SHELL);
                     }
                     // Restore VERSION_FILE to the prior display label so the
                     // About/web "current version" doesn't show the build that
@@ -1454,17 +1591,12 @@ public class AppUpdater {
                     // Wipe the post-update sentinels + the leftover APK — install
                     // never landed, so there's nothing for the next launch to
                     // recover from (rm APK mirrors the cancel/size-fail paths).
-                    runShell(
-                            "rm -f " + UPDATE_IN_PROGRESS_FILE + " " + POST_UPDATE_FILE + " " + APK_PATH,
-                            new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                                @Override public void onLog(String m) {}
-                                @Override public void onLaunched() {}
-                                @Override public void onError(String e) {}
-                            });
+                    runShell("rm -f " + UPDATE_IN_PROGRESS_FILE + " " + POST_UPDATE_FILE + " " + APK_PATH,
+                            NOOP_SHELL);
                     // A daemon that survived the stop sweep must not stay start-latched.
                     if (cameraPrepareAttempted) abortPreparedCameraRestart();
                     abortCameraOnException = false;
-                    postInstallError(callback, "Install failed: " + output);
+                    postInstallError(callback, Messages.get("errors.update_install_failed_with_detail", output));
                 } else {
                     // Install succeeded — NOW advance the persisted display label
                     // (the pre-install write at step 3 was removed so a failed
@@ -1484,190 +1616,20 @@ public class AppUpdater {
                             preparedPriorDisplayVersion);
                 }
                 Log.e(TAG, "Install error: " + e.getMessage());
-                postInstallError(callback, e.getMessage());
+                postInstallError(callback, guard != null && !guard.canInstall()
+                        ? "Automatic update deferred: admission lost during install preparation"
+                        : e.getMessage());
             }
         });
     }
 
-    // ==================== COMPANION APK INSTALL (OverDrive Launcher, WP-H) ====================
-    //
-    // Silent install of a SEPARATE companion package (com.overdrive.launcher)
-    // from its OWN GitHub release track. This is fully ADDITIVE and REUSES the
-    // download + `pm install` primitives of the core self-update path
-    // ({@link #firstApkAsset}, {@link #buildClient}, {@link #downloadApkOkHttp} /
-    // {@link #buildDownloadCommand}, {@link #runShell}), but deliberately does
-    // NOT touch ANY of core's self-update bookkeeping:
-    //   - no {@link #stopAllDaemons()} / kill cascade (we are NOT replacing
-    //     OURSELVES, so no core process needs to die),
-    //   - no per-channel baseline / VERSION_FILE / PREF_JUST_UPDATED writes
-    //     (those track CORE's version, not the companion's),
-    //   - no `am start` relaunch of MainActivity.
-    // `pm install -r` of a DIFFERENT package never kills core's process, so the
-    // simple synchronous flow the pre-daemon app-process path used is sufficient
-    // and safe from either UID (runShell tunnels through the ADB daemon launcher
-    // when the app UID can't write /data/local/tmp). The core self-update
-    // methods ({@link #downloadAndInstall} / {@link #runDetachedInstall}) are
-    // left BYTE-IDENTICAL by this addition.
-    private static final String COMPANION_APK_PATH =
-            com.overdrive.app.util.ScratchRoot.path("overdrive_companion.apk");
-
     /** No-op shell callback for fire-and-forget cleanup commands. */
-    private static final com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback NOOP_SHELL =
-            new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+    private static final LaunchCallback NOOP_SHELL =
+            new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() {}
                 @Override public void onError(String e) {}
             };
-
-    /**
-     * Resolve, download, and silently install a companion APK from a GitHub
-     * release track that is INDEPENDENT of core's update channels. Runs on the
-     * shared {@link #executor}. The companion (e.g. {@code com.overdrive.launcher})
-     * is a fully optional add-on: this method has no side effect on core's own
-     * version/state, and core behaves identically whether or not it is ever
-     * called.
-     *
-     * <p>Serializes against the core self-update via the SAME process-wide
-     * {@link #tryBeginInstall()} gate so a companion install and a core update
-     * can't race the shared {@code /data/local/tmp} staging + {@code pm install}.
-     *
-     * @param repo     {@code "owner/name"} GitHub repo of the companion release
-     *                 track (parameterized — the companion ships separately from
-     *                 core, so its repo/tag are supplied by the caller)
-     * @param tag      release tag to install (e.g. {@code "prod"})
-     * @param callback progress / success / error surface — SAME contract as the
-     *                 core install ({@link InstallCallback})
-     */
-    public void installCompanionApk(String repo, String tag, InstallCallback callback) {
-        cancelled = false;
-        executor.execute(() -> {
-            boolean gateHeld = false;
-            try {
-                if (repo == null || repo.isEmpty() || tag == null || tag.isEmpty()) {
-                    postInstallError(callback, "No companion release configured");
-                    return;
-                }
-                if (!tryBeginInstall()) {
-                    postInstallError(callback, "Another install is already in progress");
-                    return;
-                }
-                gateHeld = true;
-
-                // Step 1: resolve the first APK asset on the companion release.
-                // Reuses the exact GitHub-release asset resolution the core path
-                // uses (firstApkAsset), just against the companion repo/tag.
-                postProgress(callback, "Resolving launcher release...");
-                String apiUrl = "https://api.github.com/repos/" + repo
-                        + "/releases/tags/" + tag;
-                OkHttpClient client = buildClient(15, 15);
-                Request request = new Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/vnd.github.v3+json")
-                        .build();
-                String downloadUrl;
-                try (Response response = client.newCall(request).execute()) {
-                    if (!response.isSuccessful()) {
-                        postInstallError(callback, "GitHub API error: HTTP " + response.code());
-                        return;
-                    }
-                    JSONObject release = new JSONObject(response.body().string());
-                    String[] apk = firstApkAsset(release.optJSONArray("assets"));
-                    if (apk == null) {
-                        postInstallError(callback, "No APK found in launcher release");
-                        return;
-                    }
-                    downloadUrl = apk[0];
-                }
-
-                // Step 2: download to a companion-specific path (NEVER the core
-                // APK_PATH, so a concurrent core update and this can't clobber
-                // each other's staged bytes). Same two transfer paths as the
-                // core install: direct OkHttp when we can write /data/local/tmp
-                // (daemon UID), else the ADB-tunnelled shell download.
-                postProgress(callback, "Downloading launcher...");
-                runCallback(() -> callback.onDownloadProgress(-1));
-                final String[] dlResult = {null};
-                if (canWriteLocalTmp()) {
-                    try {
-                        downloadApkOkHttp(downloadUrl, COMPANION_APK_PATH, callback);
-                        dlResult[0] = "OK";
-                    } catch (Exception e) {
-                        dlResult[0] = "ERROR: " + (e.getMessage() == null ? "download failed" : e.getMessage());
-                    }
-                } else {
-                    final boolean[] dlDone = {false};
-                    String downloadCmd = buildDownloadCommand(downloadUrl, COMPANION_APK_PATH);
-                    runShellLong(downloadCmd, DOWNLOAD_DEADLINE_MS, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) { dlResult[0] = m; }
-                        @Override public void onLaunched() { dlDone[0] = true; synchronized (dlDone) { dlDone.notify(); } }
-                        @Override public void onError(String e) { dlResult[0] = "ERROR: " + e; dlDone[0] = true; synchronized (dlDone) { dlDone.notify(); } }
-                    });
-                    // Wait must outlast the deadline — see the invariant note.
-                    awaitFlag(dlDone, DOWNLOAD_DEADLINE_MS + WAIT_MARGIN_MS);
-                }
-
-                if (cancelled) {
-                    runShell("rm -f " + COMPANION_APK_PATH, NOOP_SHELL);
-                    postInstallError(callback, "Cancelled");
-                    return;
-                }
-                String dlOutput = dlResult[0] != null ? dlResult[0] : "";
-                if (dlOutput.startsWith("ERROR") || !dlOutput.contains("OK")) {
-                    postInstallError(callback, "Download failed: " + dlOutput);
-                    return;
-                }
-                runCallback(() -> callback.onDownloadProgress(100));
-
-                // Step 3: size sanity check (same >=1MB floor as the core path).
-                final boolean[] szDone = {false};
-                final String[] szResult = {null};
-                runShell("stat -c%s " + COMPANION_APK_PATH + " 2>/dev/null || echo 0",
-                        new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                    @Override public void onLog(String m) { szResult[0] = m.trim(); }
-                    @Override public void onLaunched() { szDone[0] = true; synchronized (szDone) { szDone.notify(); } }
-                    @Override public void onError(String e) { szResult[0] = "0"; szDone[0] = true; synchronized (szDone) { szDone.notify(); } }
-                });
-                synchronized (szDone) { if (!szDone[0]) szDone.wait(10000); }
-                long fileSize = 0;
-                try { fileSize = Long.parseLong(szResult[0].trim()); } catch (Exception ignored) {}
-                if (fileSize < 1_000_000) {
-                    runShell("rm -f " + COMPANION_APK_PATH, NOOP_SHELL);
-                    postInstallError(callback, "Invalid APK (size: " + fileSize + ")");
-                    return;
-                }
-
-                // Step 4: `pm install -r` the companion. NO daemon kill, NO
-                // relaunch, NO baseline writes — this replaces a DIFFERENT
-                // package, so core keeps running untouched.
-                postProgress(callback, "Installing launcher...");
-                final boolean[] done = {false};
-                final String[] result = {null};
-                String installCmd = "pm install -r " + COMPANION_APK_PATH
-                        + "; rm -f " + COMPANION_APK_PATH;
-                runShellLong(installCmd, INSTALL_DEADLINE_MS, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                    @Override public void onLog(String m) { Log.i(TAG, "Companion install: " + m); result[0] = m; }
-                    @Override public void onLaunched() { done[0] = true; synchronized (done) { done.notify(); } }
-                    @Override public void onError(String e) { result[0] = "ERROR: " + e; done[0] = true; synchronized (done) { done.notify(); } }
-                });
-                // Wait must outlast the deadline — see the invariant note.
-                awaitFlag(done, INSTALL_DEADLINE_MS + WAIT_MARGIN_MS);
-
-                String output = result[0] != null ? result[0] : "";
-                if (output.toLowerCase().contains("success")) {
-                    postProgress(callback, "Launcher installed.");
-                    runCallback(callback::onSuccess);
-                } else {
-                    runShell("rm -f " + COMPANION_APK_PATH, NOOP_SHELL);
-                    postInstallError(callback, "Install failed: " + output);
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Companion install error: " + e.getMessage());
-                postInstallError(callback, e.getMessage());
-            } finally {
-                if (gateHeld) endInstall();
-            }
-        });
-    }
 
     /**
      * Build a shell command that downloads a URL to a file path.
@@ -1726,8 +1688,8 @@ public class AppUpdater {
      * {@link #cancelled} between reads so the dialog's Cancel button
      * stops the transfer within one buffer's worth.
      */
-    private void downloadApkOkHttp(String url, String outputPath, InstallCallback callback)
-            throws Exception {
+    private void downloadApkOkHttp(String url, String outputPath, InstallCallback callback,
+                                   AutoInstallGuard guard) throws Exception {
         // Drop any stale APK from a previous attempt so a partial download
         // can't be confused with a complete one if we fail mid-stream.
         new File(outputPath).delete();
@@ -1747,20 +1709,25 @@ public class AppUpdater {
             java.net.Proxy proxy = com.overdrive.app.mqtt.ProxyHelper.getHttpProxy();
             boolean usedProxy = proxy != null && proxy.type() != java.net.Proxy.Type.DIRECT;
             try {
-                doStreamingDownload(url, outputPath, proxy, callback, deadlineNanos);
+                doStreamingDownload(url, outputPath, proxy, callback, deadlineNanos, guard);
             } catch (Exception primary) {
                 // If we tried via sing-box/Tailscale and failed, the proxy may
                 // have died mid-flight (sing-box restart, Tailscale link drop).
-                if (cancelled) throw primary;
-                if (!usedProxy) throw primary;
+                if (guard != null && !guard.canInstall()) {
+                    throw new java.io.IOException("Automatic update deferred: admission lost after proxy failure", primary);
+                }
+                if (cancelled || !usedProxy) throw primary;
                 Log.w(TAG, "Download via proxy failed (" + primary.getMessage()
                         + "); retrying direct");
                 com.overdrive.app.mqtt.ProxyHelper.invalidateCache();
                 try {
-                    doStreamingDownload(url, outputPath, java.net.Proxy.NO_PROXY, callback, deadlineNanos);
+                    doStreamingDownload(url, outputPath, java.net.Proxy.NO_PROXY, callback, deadlineNanos, guard);
                 } catch (Exception retry) {
+                    if (guard != null && !guard.canInstall()) {
+                        throw new java.io.IOException("Automatic update deferred: admission lost on direct retry", retry);
+                    }
                     throw new java.io.IOException(
-                            primary.getMessage() + " (direct retry: " + retry.getMessage() + ")");
+                            primary.getMessage() + " (direct retry: " + retry.getMessage() + ")", retry);
                 }
             }
             completed = true;
@@ -1774,7 +1741,7 @@ public class AppUpdater {
      */
     private void doStreamingDownload(String url, String outputPath,
                                      java.net.Proxy proxy, InstallCallback callback,
-                                     long deadlineNanos)
+                                     long deadlineNanos, AutoInstallGuard guard)
             throws Exception {
         if (System.nanoTime() > deadlineNanos) {
             throw new java.io.IOException("Download deadline exceeded before attempt");
@@ -1817,6 +1784,15 @@ public class AppUpdater {
                 while ((n = in.read(buf)) != -1) {
                     if (cancelled) {
                         throw new java.io.IOException("Cancelled");
+                    }
+                    if (guard != null && !AutoUpdateScheduler.unmetered()) {
+                        throw new java.io.IOException("Automatic update deferred: network became metered");
+                    }
+                    // Expensive ACC/probe/config reads only on each 4 MiB boundary.
+                    // The lightweight metering check above runs on EVERY chunk.
+                    if (guard != null && bytesRead / (4L * MIB)
+                            != (bytesRead + n) / (4L * MIB) && !guard.canInstall()) {
+                        throw new java.io.IOException("Automatic update deferred: vehicle no longer safe");
                     }
                     // Absolute cap — per-read timeouts reset on every packet
                     // and never bound a slow-but-flowing stream (see caller).
@@ -1872,7 +1848,7 @@ public class AppUpdater {
      * @return true when a release was requested, so a failed handoff can resume the camera
      */
     private boolean prepareDiLink5CameraForInstall() {
-        if (!isDiLink5ModeSelected()) return false;
+        if (!com.overdrive.app.camera.dilink5.DiLink5CaptureStop.isDiLink5Selected()) return false;
         String failure = prepareCameraDaemonForUpdate();
         if (failure == null) {
             Log.i(TAG, "DiLink 5 camera released before install");
@@ -2025,25 +2001,6 @@ public class AppUpdater {
     }
 
     /**
-     * Set when abort-restart could not resume trip sampling, so the caller can
-     * tell the user their trip is no longer recording. Null when the last abort
-     * succeeded or none was attempted.
-     */
-    private volatile String lastAbortRestartFailure;
-
-    /**
-     * Suffix warning the user that trip recording did not resume, or "" when it
-     * did. Appended to the safe-stop message so a frozen recorder is visible
-     * instead of hidden behind "stopped safely".
-     */
-    private String abortRestartWarning() {
-        String failure = lastAbortRestartFailure;
-        return failure == null ? ""
-                : " (warning: trip recording did not resume — " + failure
-                        + "; restart the camera daemon to resume)";
-    }
-
-    /**
      * Best-effort cancellation for a prepare request whose subsequent install
      * handoff failed. The endpoint is idempotent when trips are disabled or no
      * active trip was quiesced.
@@ -2072,11 +2029,6 @@ public class AppUpdater {
                 Log.e(TAG, "abort-restart returned HTTP " + statusCode
                         + (detail.isEmpty() ? "" : ": " + detail)
                         + " — trip sampling may still be frozen");
-                lastAbortRestartFailure = detail.isEmpty()
-                        ? "camera daemon could not resume trip recording"
-                        : detail;
-            } else {
-                lastAbortRestartFailure = null;
             }
         } catch (Exception e) {
             Log.w(TAG, "Could not abort prepared camera restart: "
@@ -2085,6 +2037,14 @@ public class AppUpdater {
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+    }
+
+    private static void restorePriorVersion(SharedPreferences.Editor editor, String version) {
+        if (version != null && !version.isEmpty() && !DISPLAY_VERSION_FALLBACK.equals(version)) {
+            editor.putString(PREF_UPDATED_VERSION, version);
+        } else {
+            editor.remove(PREF_UPDATED_VERSION);
         }
     }
 
@@ -2105,13 +2065,7 @@ public class AppUpdater {
                             .putString(prefKeyForChannel(channel),
                                     priorUpdateTimestamp != null
                                             ? priorUpdateTimestamp : "");
-            if (priorDisplayVersion != null
-                    && !priorDisplayVersion.isEmpty()
-                    && !DISPLAY_VERSION_FALLBACK.equals(priorDisplayVersion)) {
-                editor.putString(PREF_UPDATED_VERSION, priorDisplayVersion);
-            } else {
-                editor.remove(PREF_UPDATED_VERSION);
-            }
+            restorePriorVersion(editor, priorDisplayVersion);
             editor.commit();
 
             if (priorUpdateTimestamp != null
@@ -2124,14 +2078,14 @@ public class AppUpdater {
                     + APK_PATH + " /data/local/tmp/overdrive_install.sh "
                     + com.overdrive.app.util.ScratchRoot.path("overdrive_install.sh.tmp"));
             runShell(
-                    "for S in /data/local/tmp/camera_daemon.disabled "
-                            + com.overdrive.app.util.ScratchRoot.path("acc_sentry_daemon.disabled;") + " do "
+                    "for S in "
+                            + com.overdrive.app.util.ScratchRoot.path("camera_daemon.disabled") + " "
+                            + com.overdrive.app.util.ScratchRoot.path("acc_sentry_daemon.disabled") + "; do "
                             + "R=$(head -1 \"$S\" 2>/dev/null); "
                             + "case \"$R\" in 'disabled for update'*|"
                             + "'disabled by stopAllDaemons sweep'*|"
                             + "'disabled by killDaemon'*) "
-                            + "rm -f \"$S\" 2>/dev/null;; esac; done",
-                    NOOP_SHELL);
+                            + "rm -f \"$S\" 2>/dev/null;; esac; done", NOOP_SHELL);
         } catch (Exception e) {
             Log.w(TAG, "Could not roll back aborted update metadata: "
                     + e.getMessage());
@@ -2162,10 +2116,11 @@ public class AppUpdater {
      */
     private boolean runDetachedInstall(InstallCallback callback, String channel,
                                        String priorUpdateTimestamp,
-                                       String priorDisplayVersion) {
+                                       String priorDisplayVersion, boolean automatic) {
         String scriptPath = com.overdrive.app.util.ScratchRoot.path("overdrive_install.sh");
         String logPath = com.overdrive.app.util.ScratchRoot.path("overdrive_install.log");
-        String diLink5CaptureCleanup = diLink5CaptureKillScript();
+        String diLink5CaptureCleanup = com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                .updateKillScriptIfSelected();
 
         StringBuilder script = new StringBuilder();
         script.append("#!/system/bin/sh\n");
@@ -2189,7 +2144,8 @@ public class AppUpdater {
         script.append("chmod 666 /data/local/tmp/camera_daemon.disabled 2>/dev/null\n");
         // Plant the acc-sentry sentinel so its shell watchdog
         // (start_acc_sentry.sh) bails out on its next iteration if our pkill
-        // misses a respawn race. Cleared below alongside camera_daemon.disabled.
+        // misses a respawn race. Both markers stay through pm install; the new
+        // process clears them in UpdateLifecycle's post-update reset.
         // World-readable so the watchdog (UID 2000) can stat the file when it
         // was written by the install script (running as the app UID).
         //
@@ -2203,23 +2159,23 @@ public class AppUpdater {
         script.append("[ -f /data/local/tmp/acc_sentry_daemon.disabled ] || "
                 + "echo \"disabled for update at $(date)\" > /data/local/tmp/acc_sentry_daemon.disabled\n");
         script.append("chmod 666 /data/local/tmp/acc_sentry_daemon.disabled 2>/dev/null\n");
-        script.append(psAwkKillLine("cam_daemon"));
+        script.append(ShellProcessScripts.psAwkKillLine("cam_daemon"));
         script.append(diLink5CaptureCleanup);
-        script.append(psAwkKillLine("acc_sentry"));
-        script.append(psAwkKillLine("start_telegram"));
+        script.append(ShellProcessScripts.psAwkKillLine("acc_sentry"));
+        script.append(ShellProcessScripts.psAwkKillLine("start_telegram"));
         script.append("killall -9 byd_cam_daemon 2>/dev/null\n");
-        script.append(psAwkKillLine("sentry_daemon"));
-        script.append(psAwkKillLine("telegram_bot_daemon"));
-        script.append(psAwkKillLine("sentry_proxy"));
-        script.append(psAwkKillLine("cloudflared"));
+        script.append(ShellProcessScripts.psAwkKillLine("sentry_daemon"));
+        script.append(ShellProcessScripts.psAwkKillLine("telegram_bot_daemon"));
+        script.append(ShellProcessScripts.psAwkKillLine("sentry_proxy"));
+        script.append(ShellProcessScripts.psAwkKillLine("cloudflared"));
         script.append("killall -9 cloudflared 2>/dev/null\n");
-        script.append(psAwkKillLine("zrok"));
+        script.append(ShellProcessScripts.psAwkKillLine("zrok"));
         script.append("killall -9 zrok 2>/dev/null\n");
-        script.append(psAwkKillLine("sing-box"));
+        script.append(ShellProcessScripts.psAwkKillLine("sing-box"));
         script.append("killall -9 sing-box 2>/dev/null\n");
-        script.append(psAwkKillLine("tailscaled"));
+        script.append(ShellProcessScripts.psAwkKillLine("tailscaled"));
         script.append("killall -9 tailscaled 2>/dev/null\n");
-        script.append(psAwkKillLine("wgproxy"));
+        script.append(ShellProcessScripts.psAwkKillLine("wgproxy"));
         script.append("killall -9 wgproxy 2>/dev/null\n");
         script.append("rm -f /data/local/tmp/start_cam_daemon.sh "
                 + com.overdrive.app.util.ScratchRoot.path("cam_watchdog.pid") + " 2>/dev/null\n");
@@ -2252,12 +2208,12 @@ public class AppUpdater {
         // UpdateLifecycle.hardResetDaemons() clears these machine-written markers post-update
         // once the newly installed app is booted and ready to service IPC/broadcasts.
         script.append("sleep 2\n");
-        // Step 4: install. `pm install -r -d` allows downgrades (-d) so a
-        // bad release doesn't strand the user, and replaces the existing app
-        // (-r). Stdout is captured into PM_OUT so step 4b can include the
+        // Step 4: manual installs keep their existing -d downgrade option;
+        // automatic installs use -r only. Stdout is captured into PM_OUT so step 4b can include the
         // failure reason in the progress JSON if `pm install` exits non-zero.
         script.append("echo \"[install] running pm install\"\n");
-        script.append("PM_OUT=$(pm install -r -d ").append(APK_PATH).append(" 2>&1)\n");
+        script.append(automatic ? "PM_OUT=$(pm install -r " : "PM_OUT=$(pm install -r -d ")
+                .append(APK_PATH).append(" 2>&1)\n");
         script.append("INSTALL_RC=$?\n");
         script.append("echo \"$PM_OUT\"\n");
         script.append("rm -f ").append(APK_PATH).append("\n");
@@ -2313,7 +2269,8 @@ public class AppUpdater {
               .append("\",\"priorDisplayVersion\":\"")
               .append(shellSafe(priorDisplayVersion))
               .append("\",\"ts\":%s}' ");
-        script.append("\"$PM_ESC\" \"$TS\" > /data/local/tmp/overdrive_update_progress.json\n");
+        // The daemon reads progress from the active scratch root (the alternate dir on some DiLink 5 cars).
+        script.append("\"$PM_ESC\" \"$TS\" > " + com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json") + "\n");
         script.append("  echo \"[install] FAILED rc=$INSTALL_RC\"\n");
         // Roll back the on-disk baseline + display files the daemon advanced
         // before pm install (the app-process consumeFailedUpdateError only
@@ -2393,7 +2350,7 @@ public class AppUpdater {
         // onSuccess path, never reached here). Nothing else overwrites it until
         // the NEXT install's "queued" write, so delete it now — pure hygiene so
         // a fresh poll doesn't see a stale terminal record.
-        script.append("  rm -f /data/local/tmp/overdrive_update_progress.json\n");
+        script.append("  rm -f " + com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json") + "\n");
         // Advance the persisted display label NOW — and ONLY here, on pm-install
         // success. VERSION_FILE drives the user-visible "current version" on every
         // surface (About / status / toast), so it must move only after the new
@@ -2482,18 +2439,15 @@ public class AppUpdater {
             return true;
         } catch (Exception e) {
             Log.e(TAG, "Detached install failed: " + e.getMessage());
-            postInstallError(callback, "Detached install failed: " + e.getMessage());
+            postInstallError(callback, Messages.get("errors.update_detached_install_failed_with_detail",
+                    String.valueOf(e.getMessage())));
             return false;
         }
     }
 
     private void cleanup(String path) {
         try {
-            runShell("rm -f " + path, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                @Override public void onLog(String m) {}
-                @Override public void onLaunched() {}
-                @Override public void onError(String e) {}
-            });
+            runShell("rm -f " + path, NOOP_SHELL);
         } catch (Exception ignored) {}
     }
 
@@ -2501,9 +2455,11 @@ public class AppUpdater {
         Log.i(TAG, "Stopping all daemons...");
 
         com.overdrive.app.launcher.AdbDaemonLauncher launcher = getAdbLauncher();
-        String diLink5CaptureCleanup = diLink5CaptureKillScript();
+        String diLink5CaptureCleanup = com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                .updateKillScriptIfSelected();
         String diLink5CaptureVerification =
-                diLink5CaptureVerificationScript();
+                com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                        .updateVerificationScriptIfSelected();
 
         // Step 0: Plant the post-update sentinels so the new process knows to
         // run a hard-reset before starting daemons (see UpdateLifecycle). The
@@ -2514,18 +2470,8 @@ public class AppUpdater {
                 "echo 'update at $(date)' > " + UPDATE_IN_PROGRESS_FILE + "; " +
                 "echo 'update at $(date)' > " + POST_UPDATE_FILE + "; " +
                 "echo done";
-        runShell(markerCmd, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String m) {}
-            @Override public void onLaunched() {
-                markerDone[0] = true;
-                synchronized (markerDone) { markerDone.notify(); }
-            }
-            @Override public void onError(String e) {
-                Log.w(TAG, "Sentinel write: " + e);
-                markerDone[0] = true;
-                synchronized (markerDone) { markerDone.notify(); }
-            }
-        });
+        runShell(markerCmd, completingShellCallback(markerDone, null, null,
+                e -> Log.w(TAG, "Sentinel write: " + e)));
         try {
             synchronized (markerDone) {
                 if (!markerDone[0]) markerDone.wait(3000);
@@ -2551,9 +2497,9 @@ public class AppUpdater {
         String killWatchdogsCmd =
                 "[ -f /data/local/tmp/camera_daemon.disabled ] || " +
                 "echo 'disabled for update at $(date)' > /data/local/tmp/camera_daemon.disabled\n" +
-                psAwkKillLine("cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("cam_daemon") +
                 diLink5CaptureCleanup +
-                psAwkKillLine("acc_sentry") +
+                ShellProcessScripts.psAwkKillLine("acc_sentry") +
                 "rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/cam_watchdog.pid /data/local/tmp/camera_daemon.lock 2>/dev/null\n" +
                 "rm -rf /data/local/tmp/cam_watchdog.lock 2>/dev/null\n" +
                 "rm -f /data/local/tmp/start_acc_sentry.sh /data/local/tmp/acc_sentry_daemon.lock 2>/dev/null\n" +
@@ -2561,19 +2507,9 @@ public class AppUpdater {
                 "echo done\n";
 
         final boolean[] wdDone = {false};
-        runShellScript(killWatchdogsCmd, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String m) {}
-            @Override public void onLaunched() {
-                Log.i(TAG, "Watchdog scripts killed");
-                wdDone[0] = true;
-                synchronized (wdDone) { wdDone.notify(); }
-            }
-            @Override public void onError(String e) {
-                Log.w(TAG, "Watchdog kill: " + e);
-                wdDone[0] = true;
-                synchronized (wdDone) { wdDone.notify(); }
-            }
-        });
+        runShellScript(killWatchdogsCmd, completingShellCallback(wdDone, null,
+                () -> Log.i(TAG, "Watchdog scripts killed"),
+                e -> Log.w(TAG, "Watchdog kill: " + e)));
         try {
             synchronized (wdDone) {
                 if (!wdDone[0]) wdDone.wait(5000);
@@ -2590,19 +2526,9 @@ public class AppUpdater {
         
         for (String daemon : daemons) {
             final boolean[] done = {false};
-            launcher.killDaemon(daemon, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                @Override public void onLog(String m) {}
-                @Override public void onLaunched() {
-                    Log.i(TAG, "Stopped: " + daemon);
-                    done[0] = true;
-                    synchronized (done) { done.notify(); }
-                }
-                @Override public void onError(String e) {
-                    Log.w(TAG, "Stop " + daemon + ": " + e);
-                    done[0] = true;
-                    synchronized (done) { done.notify(); }
-                }
-            });
+            launcher.killDaemon(daemon, completingShellCallback(done, null,
+                    () -> Log.i(TAG, "Stopped: " + daemon),
+                    e -> Log.w(TAG, "Stop " + daemon + ": " + e)));
             
             try {
                 synchronized (done) {
@@ -2654,20 +2580,20 @@ public class AppUpdater {
                 "chmod 666 /data/local/tmp/telegram_bot_daemon.disabled 2>/dev/null\n" +
                 "rm -f /data/local/tmp/cam_watchdog.pid 2>/dev/null\n" +
                 "rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/start_acc_sentry.sh /data/local/tmp/start_zrok.sh /data/local/tmp/start_telegram.sh 2>/dev/null\n" +
-                psAwkKillLine("cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("cam_daemon") +
                 diLink5CaptureCleanup +
-                psAwkKillLine("acc_sentry") +
-                psAwkKillLine("sentry_daemon") +
-                psAwkKillLine("telegram_bot_daemon") +
-                psAwkKillLine("sentry_proxy") +
-                psAwkKillLine("cloudflared") +
-                psAwkKillLine("zrok") +
-                psAwkKillLine("sing-box") +
-                psAwkKillLine("tailscaled") +
+                ShellProcessScripts.psAwkKillLine("acc_sentry") +
+                ShellProcessScripts.psAwkKillLine("sentry_daemon") +
+                ShellProcessScripts.psAwkKillLine("telegram_bot_daemon") +
+                ShellProcessScripts.psAwkKillLine("sentry_proxy") +
+                ShellProcessScripts.psAwkKillLine("cloudflared") +
+                ShellProcessScripts.psAwkKillLine("zrok") +
+                ShellProcessScripts.psAwkKillLine("sing-box") +
+                ShellProcessScripts.psAwkKillLine("tailscaled") +
                 "killall -9 cloudflared 2>/dev/null\n" +
                 "killall -9 zrok 2>/dev/null\n" +
                 "killall -9 tailscaled 2>/dev/null\n" +
-                psAwkKillLine("wgproxy") +
+                ShellProcessScripts.psAwkKillLine("wgproxy") +
                 "killall -9 wgproxy 2>/dev/null\n" +
                 "killall -9 sing-box 2>/dev/null\n" +
                 "sleep 1\n" +
@@ -2683,19 +2609,9 @@ public class AppUpdater {
 
         final boolean[] sweepDone = {false};
         final boolean[] cameraStopConfirmed = {false};
-        runShellScript(sweepScript, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String m) {}
-            @Override public void onLaunched() {
-                cameraStopConfirmed[0] = true;
-                sweepDone[0] = true;
-                synchronized (sweepDone) { sweepDone.notify(); }
-            }
-            @Override public void onError(String e) {
-                Log.w(TAG, "stopAllDaemons sweep error: " + e);
-                sweepDone[0] = true;
-                synchronized (sweepDone) { sweepDone.notify(); }
-            }
-        });
+        runShellScript(sweepScript, completingShellCallback(sweepDone, null,
+                () -> cameraStopConfirmed[0] = true,
+                e -> Log.w(TAG, "stopAllDaemons sweep error: " + e)));
         try {
             synchronized (sweepDone) {
                 if (!sweepDone[0]) sweepDone.wait(5000);
@@ -2886,35 +2802,27 @@ public class AppUpdater {
     /**
      * One-time, idempotent: seed the per-channel "alpha" baseline from the
      * legacy unsuffixed baseline so a current user who updated to this build
-     * via the bare "alpha" tag keeps their detection baseline. No-op for any
-     * channel other than alpha (braveheart has no legacy baseline — its first
-     * check hits the empty-baseline seed branch and stores a fresh one).
+     * via the bare "alpha" tag keeps their detection baseline.
      *
      * SharedPreferences half runs in-process (both UIDs). The filesystem half
      * routes through runShell (the app UID cannot write /data/local/tmp
      * directly) and only copies when the legacy file exists AND the
      * per-channel file does not, so a re-run never clobbers a live baseline.
      */
-    private void migrateBaseline(String channel) {
-        if (!CHANNEL_ALPHA.equals(channel)) return;
+    private void migrateAlphaBaseline() {
         try {
             SharedPreferences prefs =
                     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String perChannelKey = prefKeyForChannel(channel);
+            String perChannelKey = prefKeyForChannel(CHANNEL_ALPHA);
             if (!prefs.getString(perChannelKey, "").isEmpty()) return; // already migrated
             String legacy = prefs.getString(PREF_LAST_UPDATE_TIME, "");
             if (!legacy.isEmpty()) {
                 prefs.edit().putString(perChannelKey, legacy).commit();
             }
             final String src = UPDATE_TIMESTAMP_FILE;
-            final String dst = timestampFileForChannel(channel);
+            final String dst = timestampFileForChannel(CHANNEL_ALPHA);
             runShell("[ -f " + src + " ] && [ ! -f " + dst + " ] && cp " + src + " " + dst
-                            + " && chmod 644 " + dst + " 2>/dev/null; echo done",
-                    new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) {}
-                        @Override public void onLaunched() {}
-                        @Override public void onError(String e) {}
-                    });
+                            + " && chmod 644 " + dst + " 2>/dev/null; echo done", NOOP_SHELL);
         } catch (Exception ignored) {}
     }
 
@@ -3016,7 +2924,7 @@ public class AppUpdater {
             // VERSION_FILE writes, which chmod 644 for the same reason.
             runShell("echo '" + safeTs + "' > " + tsFile
                             + "; chmod 644 " + tsFile + " 2>/dev/null",
-                    new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+                    new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() {}
                 @Override public void onError(String error) {
@@ -3050,7 +2958,7 @@ public class AppUpdater {
             // republishes). Same chmod precedent as the .byd_device_id file.
             runShell("echo '" + shellSafe(version) + "' > " + VERSION_FILE
                             + "; chmod 644 " + VERSION_FILE + " 2>/dev/null",
-                    new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+                    new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() {}
                 @Override public void onError(String error) {
@@ -3064,11 +2972,20 @@ public class AppUpdater {
         runCallback(() -> cb.onError(msg));
     }
     private void postInstallError(InstallCallback cb, String msg) {
-        String error = userFacingInstallError(msg);
+        // Matched in English (the install script embeds STORAGE_ERROR_MESSAGE); shown in the app language.
+        String mapped = userFacingInstallError(msg);
+        String error = STORAGE_ERROR_MESSAGE.equals(mapped) ? Messages.get("errors.update_storage_low")
+                : UPDATE_FAILED_MESSAGE.equals(mapped) ? Messages.get("errors.update_failed") : mapped;
         runCallback(() -> cb.onError(error));
     }
+    private static final String UPDATE_FAILED_MESSAGE = "Update failed";
+
+    /** The detached install script records the storage error in English; readers show it in the app language. */
+    public static boolean isStorageError(String error) {
+        return error != null && error.trim().startsWith("Not enough storage to update Overdrive.");
+    }
     static String userFacingInstallError(String msg) {
-        String error = msg == null || msg.trim().isEmpty() ? "Update failed" : msg.trim();
+        String error = msg == null || msg.trim().isEmpty() ? UPDATE_FAILED_MESSAGE : msg.trim();
         if (error.startsWith("Not enough storage to update Overdrive.")) return error;
         String lower = error.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("no space left")
@@ -3078,6 +2995,41 @@ public class AppUpdater {
                 || lower.contains("not enough space")) {
             return STORAGE_ERROR_MESSAGE;
         }
+        return error;
+    }
+
+    // Check, version-list and alpha-resolve failures stay English for the log; the helpers
+    // below let the app (string resources) and the daemon (Messages) show them in the app language.
+    private static final java.util.regex.Pattern GITHUB_HTTP_ERROR =
+            java.util.regex.Pattern.compile("^GitHub API (?:error: )?HTTP (\\d{3})\\b");
+
+    /** HTTP status of a "GitHub API error: HTTP n" / "GitHub API HTTP n" failure, else -1. */
+    public static int githubHttpStatus(String error) {
+        if (error == null) return -1;
+        java.util.regex.Matcher m = GITHUB_HTTP_ERROR.matcher(error.trim());
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /** "No APK found in release" (check) or "No APK in release tag" (alpha resolve). */
+    public static boolean isNoApkError(String error) {
+        return error != null && error.trim().startsWith("No APK ");
+    }
+
+    /** OkHttp failure text meaning GitHub could not be reached. */
+    public static boolean isNetworkError(String error) {
+        if (error == null) return false;
+        String lower = error.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("unable to resolve host") || lower.contains("failed to connect")
+                || lower.contains("timeout") || lower.contains("timed out")
+                || lower.contains("network is unreachable") || lower.contains("connection");
+    }
+
+    /** Daemon-side wording of a check failure; unrecognised details pass through unchanged. */
+    public static String userFacingCheckError(String error) {
+        int status = githubHttpStatus(error);
+        if (status > 0) return Messages.get("errors.update_github_http", String.valueOf(status));
+        if (isNoApkError(error)) return Messages.get("errors.update_no_apk");
+        if (isNetworkError(error)) return Messages.get("errors.update_github_unreachable");
         return error;
     }
     private void postProgress(InstallCallback cb, String msg) {
@@ -3128,7 +3080,6 @@ public class AppUpdater {
      * alongside the error toast.
      */
     public static String consumeFailedUpdateError(Context context) {
-        if (!hasFailedUpdateMarker()) return null;
         String err = null;
         String priorUpdateTs = null;
         String priorUpdateChannel = null;
@@ -3143,13 +3094,17 @@ public class AppUpdater {
                 while ((line = r.readLine()) != null) sb.append(line);
             }
             JSONObject j = new JSONObject(sb.toString());
+            // Validate and consume the same snapshot of the progress record.
+            if (!"error".equals(j.optString("phase", ""))) return null;
             err = j.optString("error", null);
             if (err == null || err.isEmpty()) err = j.optString("message", "Install failed");
             priorUpdateTs = j.optString("priorUpdateTs", null);
             priorUpdateChannel = j.optString("priorUpdateChannel", null);
             priorDisplayVersion = j.optString("priorDisplayVersion", null);
             recordTs = j.optLong("ts", 0);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            return null;
+        }
         // One-shot guard. The phase=error record is deliberately LEFT in place
         // below (so the web's reconnect re-read can observe it after the daemon
         // restarts — see the no-delete note further down), which means a later
@@ -3203,12 +3158,7 @@ public class AppUpdater {
             // a real prior label is restored; the fallback/empty sentinel means
             // "no prior real build" → remove.
             if (priorDisplayVersion != null) {
-                if (!priorDisplayVersion.isEmpty()
-                        && !DISPLAY_VERSION_FALLBACK.equals(priorDisplayVersion)) {
-                    e.putString(PREF_UPDATED_VERSION, priorDisplayVersion);
-                } else {
-                    e.remove(PREF_UPDATED_VERSION);
-                }
+                restorePriorVersion(e, priorDisplayVersion);
             }
             // Empty string is the legitimate "no prior install" sentinel
             // (saveLastUpdateTimestamp always writes a value after first
@@ -3238,103 +3188,6 @@ public class AppUpdater {
         // app UID can neither truncate nor unlink.)
         try { new java.io.File(POST_UPDATE_FILE).delete(); } catch (Exception ignored) {}
         return err;
-    }
-
-    /**
-     * True when the progress JSON exists and reports phase=error. Used as a
-     * gate so consumeJustUpdatedVersion doesn't toast "Updated to vX" for an
-     * install that never landed.
-     */
-    private static boolean hasFailedUpdateMarker() {
-        try {
-            java.io.File f = new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"));
-            if (!f.exists()) return false;
-            StringBuilder sb = new StringBuilder();
-            try (java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(new java.io.FileInputStream(f)))) {
-                String line;
-                while ((line = r.readLine()) != null) sb.append(line);
-            }
-            return new JSONObject(sb.toString()).optString("phase", "").equals("error");
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /**
-     * Fetch the latest published version label for the current channel from
-     * GitHub Releases (best-effort, non-blocking). Returns the same label
-     * format as the on-device "display version" (e.g. "alpha-v6.1") so the
-     * UI can swap one for the other without further parsing.
-     *
-     * Used by the Settings → About surface so the user sees the truth-source
-     * version (what's published) rather than what was last installed locally.
-     * Falls back through {@link #onError} when offline / proxy down.
-     */
-    public interface RemoteVersionCallback {
-        void onResult(String version);
-        void onError(String error);
-    }
-
-    public void fetchLatestReleaseVersion(RemoteVersionCallback callback) {
-        // The published label for the resolved channel. For alpha this is the
-        // bare rolling-head tag (the legacy "alpha" release); for braveheart
-        // it's the "braveheart" tag. Both expose a single .apk whose name
-        // extractVersion parses into the display label.
-        String channel = resolveChannel();
-        if (channel == null || channel.isEmpty()) {
-            runCallback(() -> callback.onError("No channel configured"));
-            return;
-        }
-        executor.execute(() -> {
-            try {
-                String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                        "/releases/tags/" + channel;
-
-                OkHttpClient client = buildClient(10, 10);
-                Request request = new Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/vnd.github.v3+json")
-                        .build();
-
-                try (Response response = client.newCall(request).execute()) {
-                    if (!response.isSuccessful()) {
-                        String err = "GitHub API HTTP " + response.code();
-                        runCallback(() -> callback.onError(err));
-                        return;
-                    }
-                    JSONObject release = new JSONObject(response.body().string());
-                    JSONArray assets = release.optJSONArray("assets");
-                    String label = null;
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject asset = assets.getJSONObject(i);
-                            String name = asset.optString("name", "");
-                            if (name.endsWith(".apk")) {
-                                label = extractVersion(name);
-                                break;
-                            }
-                        }
-                    }
-                    if (label == null || label.isEmpty() || "unknown".equals(label)) {
-                        // Fallback to the release tag_name when the asset name
-                        // doesn't expose a parseable version.
-                        label = release.optString("tag_name", "");
-                    }
-                    final String result = label;
-                    runCallback(() -> {
-                        if (result == null || result.isEmpty()) {
-                            callback.onError("No version in release");
-                        } else {
-                            callback.onResult(result);
-                        }
-                    });
-                }
-            } catch (Exception e) {
-                String err = e.getMessage() != null ? e.getMessage() : "Unknown error";
-                runCallback(() -> callback.onError(err));
-            }
-        });
     }
 
     // ==================== Alpha catalog (pick-any) ====================
@@ -3400,13 +3253,8 @@ public class AppUpdater {
     public void listVersions(VersionListCallback callback) {
         executor.execute(() -> {
             try {
-                String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                        "/releases?per_page=100";
                 OkHttpClient client = buildClient(15, 15);
-                Request request = new Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/vnd.github.v3+json")
-                        .build();
+                Request request = releaseRequest("/releases?per_page=100");
                 try (Response response = client.newCall(request).execute()) {
                     if (!response.isSuccessful()) {
                         String err = "GitHub API HTTP " + response.code();
@@ -3444,7 +3292,7 @@ public class AppUpdater {
                         if (notes.length() > RELEASE_NOTES_CAP) {
                             notes = notes.substring(0, RELEASE_NOTES_CAP);
                         }
-                        String relation = relationTo(currentVersion, label, numeric);
+                        String relation = relationTo(currentVersion, numeric);
                         VersionEntry entry = new VersionEntry(
                                 label, tag, apk[0], apk[2],
                                 rel.optString("published_at", ""), notes, relation);
@@ -3453,9 +3301,7 @@ public class AppUpdater {
                         // First wins, UNLESS the incumbent is the legacy bare
                         // "alpha" and this one is an explicit alpha-v* — prefer
                         // the immutable per-version release.
-                        if (existing == null) {
-                            byVersion.put(numeric, entry);
-                        } else if (existing.tag.equals("alpha") && isAlphaArchive) {
+                        if (existing == null || (existing.tag.equals("alpha") && isAlphaArchive)) {
                             byVersion.put(numeric, entry);
                         }
                     }
@@ -3507,7 +3353,7 @@ public class AppUpdater {
      * fresh sideload showing {@link #DISPLAY_VERSION_FALLBACK}) so the UI
      * shows a neutral chip rather than a misleading "older".
      */
-    private static String relationTo(String installed, String label, String numeric) {
+    private static String relationTo(String installed, String numeric) {
         if (installed == null || installed.isEmpty()
                 || DISPLAY_VERSION_FALLBACK.equals(installed)) {
             return "unknown";
@@ -3553,13 +3399,8 @@ public class AppUpdater {
         if (!isValidAlphaTag(tag)) {
             throw new IllegalArgumentException("Unsupported version tag: " + tag);
         }
-        String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                "/releases/tags/" + tag;
         OkHttpClient client = buildClient(15, 15);
-        Request request = new Request.Builder()
-                .url(apiUrl)
-                .header("Accept", "application/vnd.github.v3+json")
-                .build();
+        Request request = releaseRequest("/releases/tags/" + tag);
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
                 throw new java.io.IOException("GitHub API HTTP " + response.code());
@@ -3616,64 +3457,21 @@ public class AppUpdater {
      * release in build.gradle.kts.
      */
     public static String getInstalledVersion() {
-        return getInstalledVersion((Context) null);
-    }
-
-    public static String getInstalledVersion(Context context) {
-        if (context == null) {
-            try {
-                context = com.overdrive.app.daemon.CameraDaemon.getAppContext();
-            } catch (Throwable ignored) {}
-        }
-        String ver = null;
-        if (context != null) {
-            try {
-                android.content.pm.PackageInfo pInfo = context.getPackageManager()
-                        .getPackageInfo(context.getPackageName(), 0);
-                if (pInfo != null && pInfo.versionName != null && !pInfo.versionName.trim().isEmpty()) {
-                    ver = pInfo.versionName.trim();
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (ver == null || ver.isEmpty()) {
-            ver = BuildConfig.VERSION_NAME;
-        }
         String channel = BuildConfig.UPDATE_CHANNEL;
+        String ver = BuildConfig.VERSION_NAME;
         if (ver == null || ver.isEmpty()) return DISPLAY_VERSION_FALLBACK;
         if (channel == null || channel.isEmpty()) return "v" + ver;
         return channel + "-v" + ver;
     }
 
     /**
-     * The GitHub release label that was actually downloaded+installed, as the
-     * update flow recorded it (PREF_UPDATED_VERSION for the app process,
-     * VERSION_FILE for the daemon — both written from {@link #extractVersion}
-     * of the installed APK's filename, e.g. "alpha-v26.1"). This is the version
-     * the USER cares about: when an APK is re-published on the same release tag
-     * without bumping gradle's versionName, BuildConfig.VERSION_NAME goes stale
-     * but this label tracks the real GitHub build. Returns "" when nothing has
-     * been installed via the in-app updater yet (fresh sideload / Studio run).
-     *
-     * Staleness guard: VERSION_FILE / PREF_UPDATED_VERSION survive a
-     * cross-channel flash, so we ONLY trust the persisted label when its channel
-     * prefix matches the running build's channel (BuildConfig.UPDATE_CHANNEL).
-     * On a mismatch (ran alpha, persisted label is braveheart, or vice-versa)
-     * the persisted value is stale-for-this-build and we fall back to
-     * BuildConfig — this is exactly the "About showed the wrong channel after a
-     * cross-channel install" case the BuildConfig-only path was guarding.
+     * The installed GitHub label from the cross-UID version file, or "" when
+     * it is absent, malformed, from another channel or older than the running build.
+     * The file also tracks same-tag republishes without a BuildConfig version bump.
      */
-    private static String persistedGithubVersion(Context context) {
-        // SINGLE cross-process source of truth: the world-readable FILE
-        // /data/local/tmp/overdrive_version, written by EVERY install path
-        // (chmod 644) regardless of which process ran it. We deliberately do
-        // NOT consult per-UID SharedPreferences here: PREF_UPDATED_VERSION is
-        // per-process, so a daemon-run install (web/Telegram) updates the
-        // daemon's prefs + the file but NOT the app's prefs — reading the app's
-        // prefs is exactly what made the About row show a stale label while the
-        // webapp was correct. File-only ⇒ app, daemon, web, Telegram, IPC all
-        // resolve identically. If the file is absent/unreadable we fall back to
-        // the BuildConfig identity (caller), never to a per-UID pref.
-        // (context is unused now; kept for call-site compatibility.)
+    private static String persistedGithubVersion() {
+        // The world-readable file, not per-UID preferences, keeps all clients
+        // in agreement after daemon-run installs.
         String label = readVersionFile();
         if (label == null || label.isEmpty()
                 || DISPLAY_VERSION_FALLBACK.equals(label)) {
@@ -3698,22 +3496,13 @@ public class AppUpdater {
                 && !labelChannel.equals(runningChannel)) {
             return "";   // stale cross-channel label — let the caller fall back
         }
-
-        // STALENESS GUARD (PackageManager / OS package as Source of Truth):
-        // If an update was installed (via pm install, OTA or background script)
-        // but the file in /data/local/tmp was not updated (e.g. due to SELinux
-        // isolation where the daemon wrote to ALT_DIR but the untrusted app UI reads
-        // LEGACY_DIR), the persisted label on disk is stale and must not mask the
-        // real running version. If the installed package in Android OS is equal or
-        // newer than the file label, the file label must not hold back the display version.
-        String installed = getInstalledVersion(context);
-        String installedNumeric = numericVersion(installed);
-        if (!installedNumeric.isEmpty() && !labelNumeric.equals(installedNumeric)) {
-            if (!isNewerVersion(installedNumeric, labelNumeric)) {
-                return "";   // installed package is newer or mismatching: file is stale
-            }
+        // A label older than the running build is stale (the install finished but the file was
+        // not rewritten, or this process reads another scratch root than the daemon wrote), and
+        // would loop "update available". BuildConfig is the build actually running.
+        String installedNumeric = numericVersion(getInstalledVersion());
+        if (!installedNumeric.isEmpty() && isNewerVersion(labelNumeric, installedNumeric)) {
+            return "";
         }
-
         return label;
     }
 
@@ -3741,8 +3530,8 @@ public class AppUpdater {
      * matches the GitHub build they're on, even when versionName wasn't bumped.
      */
     public static String getDisplayVersion(Context context) {
-        String github = persistedGithubVersion(context);
-        return !github.isEmpty() ? github : getInstalledVersion(context);
+        String github = persistedGithubVersion();
+        return !github.isEmpty() ? github : getInstalledVersion();
     }
 
     /**
@@ -3751,10 +3540,6 @@ public class AppUpdater {
      * VERSION_FILE since the daemon has no SharedPreferences), else BuildConfig.
      */
     public static String getDisplayVersionFromFile() {
-        Context ctx = null;
-        try {
-            ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
-        } catch (Throwable ignored) {}
-        return getDisplayVersion(ctx);
+        return getDisplayVersion(null);
     }
 }

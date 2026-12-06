@@ -32,6 +32,25 @@ public class KeyFobEventEvaluatorTest {
         catch (IllegalArgumentException expected) { }
     }
 
+    @Test public void unknownLayoutFrameIsNeitherPresenceNorAbsence() throws Exception {
+        // #1860: a D50F frame that does not decode cleanly arrives as mask -1 (or 12): no arrival,
+        // no armed Away seed, and the last Away seed is cleared rather than kept.
+        KeyFobEventEvaluator e = evaluator("near");
+        for (int mask : new int[]{-1, 12}) {
+            KeyFobEventEvaluator.Snapshot s = read(e, mask == -1 ? 1 : 2, mask == -1 ? 1 : 2, mask, 100);
+            assertFalse(s.arrival);
+            assertFalse(s.departure);
+            assertFalse(s.armed);
+            assertEquals("unknown_event", s.reason);
+            assertEquals("UNKNOWN", s.state);
+        }
+        KeyFobEventEvaluator away = evaluator("away_to_near");
+        assertTrue(read(away, 1, 1, 4, 100).armed);
+        KeyFobEventEvaluator.Snapshot cleared = read(away, 2, 2, -1, 101);
+        assertFalse(cleared.armed);
+        assertFalse(away.allowsLock(101));
+    }
+
     @Test public void measuredAwayIgnoreNearBurstProducesOneArrival() throws Exception {
         KeyFobEventEvaluator e = evaluator("away_to_near");
         assertTrue(read(e, 1, 1, 4, 100).armed);

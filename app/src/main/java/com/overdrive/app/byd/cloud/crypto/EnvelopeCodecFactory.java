@@ -34,13 +34,6 @@ public final class EnvelopeCodecFactory {
                 : BangcleTablesFile.openStream(ctx);
     }
 
-    /** Whether a valid cached table file already exists for the region. */
-    public static boolean isCacheValid(boolean isChina) {
-        return isChina
-                ? WbskTablesFile.isValid(new java.io.File(WbskTablesFile.CACHE_PATH))
-                : BangcleTablesFile.isValid(new java.io.File(BangcleTablesFile.CACHE_PATH));
-    }
-
     /** Human-readable cache description for logs. */
     public static String describeCache(boolean isChina) {
         return isChina ? WbskTablesFile.describeCache() : BangcleTablesFile.describeCache();

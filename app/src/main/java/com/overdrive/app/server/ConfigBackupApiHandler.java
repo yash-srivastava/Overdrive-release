@@ -64,14 +64,16 @@ public class ConfigBackupApiHandler {
         // the bundle; default is settings-only.
         boolean includeTrips = path != null && path.contains("trips=true");
         try {
+            // (the login code only for a caller holding a session, not a loopback caller without one)
             JSONObject bundle = ConfigBackupService.buildBundle(
                     AppUpdater.getInstalledVersion(),
                     deviceModel(),
                     System.currentTimeMillis(),
-                    includeTrips);
+                    includeTrips,
+                    HttpServer.callerHasSession());
             HttpResponse.sendJson(out, bundle.toString());
         } catch (Exception e) {
-            HttpResponse.sendJsonError(out, "Could not build backup: " + e.getMessage());
+            HttpResponse.sendJsonError(out, Messages.get("errors.backup_build_failed_with_detail", String.valueOf(e.getMessage())));
         }
     }
 
@@ -85,11 +87,11 @@ public class ConfigBackupApiHandler {
         // Parse the query param properly (not a substring match) so a stray
         // "confirm=true" inside another value can't satisfy the gate.
         if (!preview && !hasConfirmTrue(path)) {
-            HttpResponse.sendJsonError(out, "Restore requires confirmation.");
+            HttpResponse.sendJsonError(out, Messages.get("errors.backup_confirmation_required"));
             return;
         }
         if (body == null || body.trim().isEmpty()) {
-            HttpResponse.sendJsonError(out, "No backup data received.");
+            HttpResponse.sendJsonError(out, Messages.get("errors.backup_no_data"));
             return;
         }
 
@@ -98,7 +100,7 @@ public class ConfigBackupApiHandler {
             // Body is the bundle JSON directly (the UI POSTs the parsed file).
             bundle = new JSONObject(body);
         } catch (Exception e) {
-            HttpResponse.sendJsonError(out, "File is not a valid Overdrive backup.");
+            HttpResponse.sendJsonError(out, Messages.get("errors.backup_invalid_file"));
             return;
         }
 
@@ -109,10 +111,11 @@ public class ConfigBackupApiHandler {
         // Previewing the un-stripped bundle let a tunnel user be shown a restore that
         // silently differs from the one they then confirm.
         stripShellGatesIfUntrusted(bundle);
+        if (!preview && !StepUpGate.requireBundle("config", Messages.get("stepup.restore_a_backup"), out)) return;
 
         ConfigBackupService.ApplyResult result = preview
                 ? ConfigBackupService.validateBundle(bundle, appVer, model)
-                : ConfigBackupService.applyBundle(bundle, appVer, model);
+                : ConfigBackupService.applyBundle(bundle, appVer, model, HttpServer.callerHasSession());
 
         JSONObject r = new JSONObject();
         r.put("valid", result.getSuccess());

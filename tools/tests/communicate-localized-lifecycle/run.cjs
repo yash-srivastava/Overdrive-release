@@ -57,7 +57,9 @@ for (const translation of ['translated', 'fallback']) {
     fixture.tick(time);
     cleaned(fixture);
     check(fixture.sent[0].type, 'stop');
-    check(fixture.sent[0].reason, translation === 'translated' ? 'Translated:' + key : fallback);
+    // The stop reason is protocol (isGracefulStopReason matches it); only the display is localized.
+    check(fixture.sent[0].reason, fallback);
+    check(fixture.states.at(-1)[2], translation === 'translated' ? 'Translated:' + key : fallback);
   }
 }
 for (const event of ['visibilitychange', 'pagehide', 'beforeunload']) {

@@ -416,7 +416,13 @@ public final class GenAiContext {
                 + "OverDrive language (" + language + "). If the user's "
                 + "latest message or speech is clearly in another language, "
                 + "reply in that language instead. For mixed-language input, "
-                + "use the language of the request. Keep identifiers, JSON "
+                + "use the language of the request. Text the app inserts "
+                + "in the conversation (it starts with OVERDRIVE or "
+                + "OverDrive, such as a trip briefing, a confirmation "
+                + "result or context data) is not the user's words and "
+                + "never changes the reply language; only what the user "
+                + "said or typed counts, such as the text after the USER "
+                + "REQUEST: marker. Keep identifiers, JSON "
                 + "keys, enum values, model names, code, commands, paths, "
                 + "units, and quoted telemetry unchanged.";
         String task = taskInstructions == null
@@ -577,7 +583,7 @@ public final class GenAiContext {
             JSONObject detail = detailResponse.optJSONObject("trip");
             if (detail == null) detail = summary;
 
-            JSONObject out = copyAllowed(detail, TRIP_KEYS);
+            JSONObject out = copyTripFields(detail);
             String rawMoments = detail.optString("microMomentsJson", "");
             if (!rawMoments.isEmpty() && rawMoments.length() <= 64_000) {
                 MicroMoments moments = MicroMoments.fromJson(rawMoments);
@@ -648,7 +654,7 @@ public final class GenAiContext {
                      i < candidates.length() && safeTrips.length() < 12; i++) {
                     JSONObject row = candidates.optJSONObject(i);
                     if (row != null) {
-                        safeTrips.put(copyAllowed(row, TRIP_KEYS));
+                        safeTrips.put(copyTripFields(row));
                     }
                 }
             }
@@ -687,7 +693,7 @@ public final class GenAiContext {
 
             int count = candidates == null ? 0 : candidates.length();
             out.put("available", true);
-            out.put("latestTrip", copyAllowed(latest, TRIP_KEYS));
+            out.put("latestTrip", copyTripFields(latest));
             out.put("baseline", new JSONObject()
                     .put("basis", basis == null ? "" : basis)
                     .put("sampleCount", count)
@@ -1082,8 +1088,7 @@ public final class GenAiContext {
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject row = rows.optJSONObject(i);
                     if (row != null) {
-                        sessions.put(copyAllowed(
-                                row, CHARGING_SESSION_KEYS));
+                        sessions.put(copyChargingSessionFields(row));
                     }
                 }
             }
@@ -1258,7 +1263,8 @@ public final class GenAiContext {
     static final long MAX_DIAGNOSTIC_LOG_AGE_MS = 48L * 3600_000L;
     private static final java.util.regex.Pattern DIAGNOSTIC_LINE_TS_PATTERN =
             java.util.regex.Pattern.compile(
-                    "(?:([+-]\\d{4})\\s+)?(\\d{4})[-/](\\d{2})[-/](\\d{2})[T\\s](\\d{2}):(\\d{2}):(\\d{2})");
+                    // Anchored: only a leading timestamp dates the line, not one quoted in it.
+                    "^\\[?(?:([+-]\\d{4})\\s+)?(\\d{4})[-/](\\d{2})[-/](\\d{2})[T\\s](\\d{2}):(\\d{2}):(\\d{2})");
 
     static long parseDiagnosticLineTimestampMs(String line) {
         if (line == null || line.isEmpty()) return 0L;
@@ -1414,7 +1420,7 @@ public final class GenAiContext {
                 "(?i)\\b[A-Z]:\\\\[^\\s\"']+",
                 "[REDACTED_PATH]");
         value = value.replaceAll(
-                "(?i)\\b[^\\s/\\\\]+\\.(?:mp4|mkv|mov|ts|jpg|jpeg|png|webp|srt)\\b(?!\\.[A-Za-z0-9_])",
+                "(?i)(?<![^\\s/\\\\])[^\\s/\\\\]+\\.(?:mp4|mkv|mov|ts|jpg|jpeg|png|webp|srt)\\b(?!\\.[A-Za-z0-9_])",
                 "[REDACTED_MEDIA]");
         value = value.replaceAll(
                 "\\b[A-Za-z0-9_\\-+/=]{40,}\\b",
@@ -1462,6 +1468,15 @@ public final class GenAiContext {
             default:
                 return "";
         }
+    }
+
+    // Keep the field policy shared without exposing the mutable key arrays.
+    static JSONObject copyTripFields(JSONObject source) {
+        return copyAllowed(source, TRIP_KEYS);
+    }
+
+    static JSONObject copyChargingSessionFields(JSONObject source) {
+        return copyAllowed(source, CHARGING_SESSION_KEYS);
     }
 
     static JSONObject copyAllowed(JSONObject source, String... keys) {

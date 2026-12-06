@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.util.Log
+import com.overdrive.app.rails.bar.BarBootGuard
 import com.overdrive.app.services.DaemonKeepaliveService
 import com.overdrive.app.ui.daemon.DaemonStartupManager
 import com.overdrive.app.ui.util.PreferencesManager
@@ -40,6 +41,12 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
 
         Log.d(TAG, "Received broadcast: $action")
+
+        // lv2-bar: put BYD's bar back if the last session left it hidden, before core starts and brings ours back.
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON") {
+            BarBootGuard.onBoot(context)
+        }
 
         // Unambiguous ignition edge → publish the cross-process ignition hint FIRST,
         // before the debounce and the parked-marker recovery path below (both can
@@ -372,6 +379,8 @@ class BootReceiver : BroadcastReceiver() {
      * arriving after the judge erased the marker also brings the stack back.
      */
     private fun launchStack(appCtx: Context, trigger: String) {
+        com.overdrive.app.server.ServiceModeAppRecovery.tryRestore(appCtx)
+
         // Only reached on an actual launch path — bump the debounce timer here (not at the
         // top) so suppressed passive returns never shadow a subsequent recovery.
         lastStartTime = System.currentTimeMillis()

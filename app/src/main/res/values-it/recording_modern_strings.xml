@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">Caricamento registrazioni</string>
+    <string name="recording_library_refreshing">Aggiornamento registrazioni</string>
+    <string name="recording_library_loading_more">Caricamento di altre registrazioni</string>
+    <string name="recording_library_page_error">Impossibile caricare altre registrazioni.</string>
+    <string name="recording_library_page_unavailable">Altre registrazioni sono temporaneamente non disponibili.</string>
+    <string name="recording_library_refresh_error">Impossibile aggiornare. Vengono mostrate le registrazioni già caricate.</string>
+    <string name="recording_library_fatal_title">Impossibile aprire le registrazioni</string>
+    <string name="recording_library_fatal_body">Controlla il servizio di registrazione e l\'archiviazione, poi riprova.</string>
+    <string name="recording_library_select">Seleziona registrazioni</string>
+    <string name="recording_library_open_filters">Filtra registrazioni</string>
+    <string name="recording_library_clear_search">Cancella ricerca luogo</string>
+    <string name="recording_preview_details">Dettagli registrazione</string>
+    <string name="cd_expand_recording_details">Mostra dettagli registrazione</string>
+    <string name="cd_collapse_recording_details">Nascondi dettagli registrazione</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. Apri registrazione.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">Selezionato. Tocca due volte per deselezionare.</string>
+    <string name="recording_item_not_selected_action">Non selezionato. Tocca due volte per selezionare.</string>
+    <string name="recording_item_select">Seleziona %1$s</string>
+    <string name="recording_item_deselect">Deseleziona %1$s</string>
+    <string name="cd_pause">Pausa</string>
+    <string name="cd_player_unmute">Attiva audio</string>
+    <string name="cd_player_mute_audio">Disattiva audio</string>
+    <string name="video_player_buffering">Caricamento video</string>
+    <string name="video_player_error_title">Impossibile riprodurre questa registrazione</string>
+    <string name="video_player_error_body">Il file potrebbe non essere disponibile oppure il dispositivo di archiviazione potrebbe essere stato scollegato.</string>
+    <string name="video_player_retry">Riprova</string>
+    <string name="video_player_next">Registrazione successiva</string>
+    <string name="video_timeline_empty">Timeline eventi. Nessun evento rilevato.</string>
+    <string name="video_timeline_events">Timeline eventi. %1$d eventi rilevati. Tocca per passare all\'evento più vicino.</string>
+    <string name="video_timeline_selected">Evento %1$s a %2$s</string>
+</resources>

@@ -2,6 +2,7 @@ package com.overdrive.app.safekeep.dest;
 
 import com.overdrive.app.safekeep.SafeKeepSecrets;
 import com.overdrive.app.safekeep.auth.OAuthTokens;
+import com.overdrive.app.server.Messages;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -69,18 +70,8 @@ final class DropboxDestination implements Destination {
     }
 
     private Response rpc(String url, JSONObject arg) throws DestError {
-        try {
-            RequestBody body = RequestBody.create(arg == null ? "null" : arg.toString(), JSON);
-            Response r = http.newCall(authed(new Request.Builder().url(url).post(body)).build()).execute();
-            if (r.code() == 401) {
-                r.close();
-                tokens.invalidate();
-                r = http.newCall(authed(new Request.Builder().url(url).post(body)).build()).execute();
-            }
-            return r;
-        } catch (java.io.IOException e) {
-            throw DestError.network(e);
-        }
+        RequestBody body = RequestBody.create(arg == null ? "null" : arg.toString(), JSON);
+        return Http.authorized(http, tokens, null, new Request.Builder().url(url).post(body));
     }
 
     /** Dropbox-API-Arg must be ASCII; JSON-escape everything else. */
@@ -204,9 +195,9 @@ final class DropboxDestination implements Destination {
 
     private static DestError mapError(String ctx, Response r, String body) {
         if (r.code() == 409 && (body.contains("not_found") || body.contains("closed"))) {
-            return new DestError(DestError.Kind.SESSION_GONE, ctx + ": session expired", 409, 0);
+            return new DestError(DestError.Kind.SESSION_GONE, Messages.get("errors.safekeep_session_expired", ctx), 409, 0);
         }
-        if (body.contains("insufficient_space")) return new DestError(DestError.Kind.QUOTA_FULL, ctx + ": Dropbox is full", r.code(), 0);
+        if (body.contains("insufficient_space")) return new DestError(DestError.Kind.QUOTA_FULL, Messages.get("errors.safekeep_dropbox_full", ctx), r.code(), 0);
         return Http.error(ctx, r, body);
     }
 
@@ -317,7 +308,7 @@ final class DropboxDestination implements Destination {
             Request req = authed(new Request.Builder().url(CONTENT + "/files/download")
                     .header("Dropbox-API-Arg", apiArg(new JSONObject().put("path", remoteRef)))
                     .post(RequestBody.create(new byte[0], null))).build();
-            try (Response r = http.newCall(req).execute()) {
+            try (Response r = Http.execute(http, null, req)) {
                 if (!r.isSuccessful()) throw Http.error("Dropbox download", r, Http.body(r));
                 return Http.bytes(r, maxBytes);
             }

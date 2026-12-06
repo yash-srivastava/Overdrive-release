@@ -12,6 +12,8 @@ const TRIPS = {
     pageSize: 20,
     trips: [],
     currentTripId: null,
+    _pagerTripId: null,
+    _tripNavBusy: false,
     _detailRequestSequence: 0,
     _activeDetailRequest: null,
     _detailAbortController: null,
@@ -27,6 +29,10 @@ const TRIPS = {
     routeLayer: null,
     sliderMarker: null,
     telemetryCache: null,
+    _socTrack: null,
+    // A row without a SoC reading keeps the previous one for this long (ms); past it the
+    // timeline breaks the SoC line and the readouts show '--' instead of a stale value.
+    _socHoldMs: 120000,
     radarScoresCache: null,
     rangeCache: null,
     pendingStorageType: null,
@@ -35,19 +41,6 @@ const TRIPS = {
     currency: '$',
     _hydrated: false,
     _writeQueue: Promise.resolve(),
-    _cdrReady: false,
-    _cdrWritePending: false,
-    _cdrCleanupPending: false,
-    _cdrWritesPending: 0,
-    _cdrWriteVersion: 0,
-    _cdrSaveTimer: null,
-    _cdrDirty: {},
-    cdrCleanupEnabled: false,
-    cdrConfig: {
-        reservedSpaceMb: 2000,
-        protectedHours: 24,
-        minFilesKeep: 10
-    },
     // Pack capacity from SohEstimator (user override or auto-detected).
     // Used as the fallback nominal when a trip's kwhStart wasn't recorded.
     // 0 means the daemon hasn't surfaced one yet; falls through to the
@@ -255,6 +248,12 @@ const TRIPS = {
             }
         });
 
+        // Before the reads below: a page with a handler is refreshed in place, never reloaded.
+        if (!this._reconnectBound && window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            this._reconnectBound = true;
+            BYD.offline.onReconnect(() => this._refreshAfterReconnect());
+        }
+
         // Render skeletons immediately so the user sees something while the
         // bootstrap fetch is in flight. The storage card especially used to
         // sit blank for the entire 10-20 minute SD-card walk; even though
@@ -268,6 +267,7 @@ const TRIPS = {
         // returns an unsuccessful payload — worst-case behaviour is
         // unchanged.
         let usedBootstrap = false;
+        let bootstrapStale = false;
         // The bootstrap trip page participates in the same generation scheme as
         // filter/list requests. If the user changes the filter while this
         // composite request is in flight, its config/storage slices may still be
@@ -278,10 +278,14 @@ const TRIPS = {
             this._daysSummaryKey(this.currentDays), false);
         try {
             const bootstrapResp = await fetch('/api/trips/bootstrap');
+            // A copied bootstrap shows, but its list reloads and its settings read again once the car answers.
+            const copied = this._fromCopy(bootstrapResp);
+            bootstrapListRequest.copied = copied;
             const bootstrapData = await bootstrapResp.json();
             if (bootstrapData && bootstrapData.success && bootstrapData.bootstrap) {
                 const b = bootstrapData.bootstrap;
-                if (b.config)  this._applyConfigPayload(b.config);
+                bootstrapStale = copied || this._offlineShown();
+                if (b.config)  this._applyConfigPayload(b.config, copied);
                 if (b.storage) this._applyStoragePayload(b.storage);
                 if (b.dna)     this._applyDnaPayload(b.dna);
                 if (b.summary) this._applySummaryPayload(b.summary, bootstrapSummaryRequest);
@@ -314,9 +318,7 @@ const TRIPS = {
         if (BYD.utils && BYD.utils.unlockSettingsHydration) {
             BYD.utils.unlockSettingsHydration();
         }
-        // CDR status can recursively scan a slow or unhealthy SD card. Keep
-        // its controls gated by _cdrReady instead of holding the whole page.
-        this.loadCdrInfo();
+        this._openRangeCalibrationFromLink();
         this._startStorageRefresh();
         // Repaint when the unit preference changes elsewhere (core.js's /status
         // poll, or another page). Idempotent guard: init() can run more than once.
@@ -327,6 +329,15 @@ const TRIPS = {
                 self._repaintForUnitChange(
                     event && event.detail ? event.detail.mode : null);
             });
+            window.addEventListener('byd:clock-changed', function () {
+                if (self.trips && self.trips.length > 0) self.renderTripList(self.trips);
+            });
+        }
+        // A reconnect while the reads above were on their way: refresh now what came from the copy or failed.
+        // A banner that shows again gets its own reconnect.
+        if (this._reconnectDuringInit) {
+            this._reconnectDuringInit = false;
+            if ((!usedBootstrap || bootstrapStale) && !this._offlineShown()) this._refreshAfterReconnect();
         }
         try {
             const deepLinkId =
@@ -336,6 +347,56 @@ const TRIPS = {
             }
         } catch (e) {}
         console.log('[Trips] Initialized (bootstrap=' + usedBootstrap + ')');
+    },
+
+    /** After an outage (while hidden: on the next return to the page, once; while init reads: when it's done).
+     *  Settings never read from the car read again; their edits were refused. The list reloads page 1 only if it
+     *  failed, is still loading or came from the copy, so live pages and the scroll stay. DNA, range, summary read. */
+    _refreshAfterReconnect() {
+        if (document.hidden) {
+            if (this._reconnectDeferred) return;
+            this._reconnectDeferred = true;
+            const shown = () => {
+                if (document.hidden) return;
+                document.removeEventListener('visibilitychange', shown);
+                this._reconnectDeferred = false;
+                this._refreshAfterReconnect();
+            };
+            document.addEventListener('visibilitychange', shown);
+            return;
+        }
+        if (!this._hydrated) { this._reconnectDuringInit = true; return; }
+        if (!this._configLoaded) this.loadConfig();
+        this.loadDna();
+        this.loadRange();
+        const ranged = this.rangeFromMs != null;
+        if (this._listFailed || this._listPending || this._listCopied) {
+            if (ranged) this.loadTripsBetween(this.rangeFromMs, this.rangeToMs, 0);
+            else this.loadTrips(this.currentDays, 0);
+        }
+        if (ranged) this.loadSummaryRange(this.rangeFromMs, this.rangeToMs);
+        else this.loadSummary(this.currentDays);
+    },
+
+    /** True, with a toast, until the car's trip settings arrived: saving before that would write defaults. */
+    _configBlocked() {
+        if (this._configLoaded) return false;
+        const key = 'trip.settings.not_loaded';
+        let text = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : null;
+        if (!text || text === key) text = 'Could not read the saved trip settings — reload the page before changing them.';
+        if (BYD.utils && BYD.utils.toast) BYD.utils.toast(text, 'error');
+        return true;
+    },
+
+    /** The reply was the phone's saved copy, not the car. */
+    _fromCopy(resp) {
+        return !!(resp && resp.headers && typeof resp.headers.get === 'function'
+            && resp.headers.get('X-OverDrive-Offline') !== null);
+    },
+
+    /** The offline or connecting banner shows: what renders now may be the copy. */
+    _offlineShown() {
+        return !!(window.BYD && BYD.offline && typeof BYD.offline.isActive === 'function' && BYD.offline.isActive());
     },
 
     /**
@@ -355,8 +416,7 @@ const TRIPS = {
      * loadStorageSettings()/_applyStoragePayload(), which rewrite the whole storage
      * card: on a 10s cadence that reset the shared Apply button (silently killing
      * unsaved COST edits, whose inputs only call showApplyNeeded and so are invisible
-     * to any storage-dirty guard), re-ran loadCdrInfo() (snapping the three CDR
-     * sliders back under the user's finger), and rewrote slider.value. Reading a
+     * to any storage-dirty guard), and rewrote slider.value. Reading a
      * payload and touching nothing but the advisory has none of those side effects,
      * so it needs no dirty-guard at all.
      */
@@ -451,8 +511,10 @@ const TRIPS = {
      * missing or unsuccessful payload is a no-op so the bootstrap path
      * can pass through partial responses without guarding here.
      */
-    _applyConfigPayload(data) {
+    _applyConfigPayload(data, copied) {
         if (!data || !data.config) return;
+        // Only a read from the car sets this; the copy, a refused or failed toggle never do.
+        if (!copied) this._configLoaded = true;
         const el = document.getElementById('tripsEnabled');
         if (el) el.checked = data.config.enabled || false;
         // Remember it so the Trips-tab empty state can distinguish "feature is
@@ -513,6 +575,10 @@ const TRIPS = {
     async toggleEnabled() {
         const el = document.getElementById('tripsEnabled');
         if (!el || !this._hydrated) return false;
+        if (this._configBlocked()) {
+            el.checked = !el.checked;
+            return false;
+        }
         const checked = el.checked;
         const previous = !!this.tripsEnabled;
         this.tripsEnabled = checked;
@@ -646,7 +712,7 @@ const TRIPS = {
 
         if (this.lastChargeRate > 0) {
             const cur = this.lastChargeCurrency || this.currency || '$';
-            const rate = cur + this.lastChargeRate.toFixed(2);
+            const rate = BYD.units.money(this.lastChargeRate, cur, 2);
             const label = this.lastChargeTariffLabel;
             txt.textContent = label
                 ? tRC('trip.settings.rate_from_charge_named',
@@ -702,7 +768,7 @@ const TRIPS = {
     /** Switch tank/price unit between L and gal — preserves stored litres. */
     setFuelUnit(unit) {
         const next = unit === 'gal' ? 'gal' : 'L';
-        if (next === this.fuelUnit) return;
+        if (next === this.fuelUnit || this._configBlocked()) return;
         this.fuelUnit = next;
         this.applyFuelInputs();
         this.showApplyNeeded();
@@ -711,7 +777,7 @@ const TRIPS = {
     async setDistanceUnit(unit) {
         if (!this._hydrated || (unit !== 'km' && unit !== 'mi')) return;
         const previous = BYD.units.mode;
-        if (unit === previous) return;
+        if (unit === previous || this._configBlocked()) return;
         const kmBtn = document.getElementById('unitKm');
         const miBtn = document.getElementById('unitMi');
         this.updateDistanceUnitButtons(unit);
@@ -753,6 +819,7 @@ const TRIPS = {
             if (this.rangeFromMs == null && this._lastSummaryPayload) {
                 this._applySummaryPayload(this._lastSummaryPayload);
             }
+            if (this._lastRangePayload) this._applyRangePayload(this._lastRangePayload);
             this.updateCostHero();
         } catch (e) {
             console.warn('[Trips] Unit repaint failed:', e);
@@ -911,17 +978,6 @@ const TRIPS = {
             else pathEl.textContent = BYD.i18n.t('trip.internal_path_default');
         }
 
-        // CDR cleanup card is SD-only (BYD's built-in dashcam)
-        const cdrCard = document.getElementById('tripCdrCleanupCard');
-        const cdrWasVisible = cdrCard && cdrCard.style.display !== 'none';
-        if (cdrCard) cdrCard.style.display = s.storageType === 'SD_CARD' ? 'block' : 'none';
-        if (s.storageType === 'SD_CARD') {
-            if (!cdrWasVisible) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            this._applyCdrConfig(this.cdrConfig);
-            this.loadCdrInfo();
-        }
-
         this.pendingStorageType = null;
         this.pendingStorageLimit = null;
         this.resetApplyButton();
@@ -939,7 +995,7 @@ const TRIPS = {
      *
      * Split out of _applyStoragePayload so the 10s poll can refresh it too.
      * It writes only display state and the `disabled` flag — never a slider
-     * value, the Apply button, or the CDR sliders — so unlike the rest of the
+     * value or the Apply button — so unlike the rest of the
      * storage card it needs no dirty-guard and can run under the user's hands.
      * That matters because the SD button starts disabled when the card isn't
      * detected, and a disabled button cannot POST the type change whose mount
@@ -1066,15 +1122,6 @@ const TRIPS = {
             }
         }
 
-        const cdrCard = document.getElementById('tripCdrCleanupCard');
-        const cdrWasVisible = cdrCard && cdrCard.style.display !== 'none';
-        if (cdrCard) cdrCard.style.display = type === 'SD_CARD' ? 'block' : 'none';
-        if (type === 'SD_CARD') {
-            if (!cdrWasVisible) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            this._applyCdrConfig(this.cdrConfig);
-            this.loadCdrInfo();
-        }
         // The destination volume changed, so re-evaluate against ITS capacity.
         this.updateBudgetBanner();
         this.showApplyNeeded();
@@ -1134,6 +1181,7 @@ const TRIPS = {
     },
 
     showApplyNeeded() {
+        if (this._configBlocked()) return;
         const btn = document.getElementById('storageApplyBtn');
         if (btn) { btn.disabled = false; btn.textContent = BYD.i18n.t('trip.apply_changes'); }
     },
@@ -1144,6 +1192,7 @@ const TRIPS = {
     },
 
     async applyStorageSettings() {
+        if (this._configBlocked()) return;
         const btn = document.getElementById('storageApplyBtn');
         const body = {};
         if (this.pendingStorageType !== null) body.storageType = this.pendingStorageType;
@@ -1189,7 +1238,12 @@ const TRIPS = {
             await this.loadStorageSettings();
 
             if (rejected && BYD.utils && BYD.utils.toast) {
-                const fields = rejected.map(function (r) { return r.field; }).join(', ');
+                // Field ids are API names; show the setting labels instead.
+                const labels = { storageType: 'trip.settings.storage_location', storageLimitMb: 'trip.settings.storage_limit' };
+                const fields = rejected.map(function (r) {
+                    const v = labels[r.field] ? BYD.i18n.t(labels[r.field]) : null;
+                    return v && v !== labels[r.field] ? v : r.field;
+                }).join(', ');
                 BYD.utils.toast(
                     BYD.i18n.t('trip.values_rejected', {fields: fields})
                         || ('Some values rejected: ' + fields),
@@ -1197,353 +1251,8 @@ const TRIPS = {
             }
         } catch (e) {
             console.warn('[Trips] Apply storage failed:', e);
+            this._toastSaveFailed();
             if (btn) { btn.disabled = false; btn.textContent = BYD.i18n.t('trip.apply_changes'); }
-        }
-    },
-
-    // ==================== CDR CLEANUP ====================
-
-    async toggleCdrCleanup() {
-        const el = document.getElementById('tripCdrEnabled');
-        if (!el || !this._hydrated || !this._cdrReady
-                || this._cdrWritePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0) return;
-        const enabled = el ? el.checked : false;
-        const previous = this.cdrCleanupEnabled;
-        let saved = false;
-        this._cdrWriteVersion++;
-        this._cdrWritePending = true;
-        this._cdrWritesPending++;
-        this._setCdrEnabled(previous);
-        try {
-            const data = await this._postJson('/api/storage/external/config', { enabled: enabled });
-            if (data) {
-                saved = true;
-                this._setCdrEnabled(data.cleanupEnabled == null ? enabled : !!data.cleanupEnabled);
-                this._applyCdrConfig(data);
-            } else {
-                this._setCdrEnabled(previous);
-                this._toastSaveFailed();
-            }
-        } finally {
-            this._cdrWritesPending--;
-            this._cdrWritePending = false;
-            if (!saved) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrInfo();
-            }
-        }
-    },
-
-    _setCdrEnabled(enabled) {
-        this.cdrCleanupEnabled = !!enabled;
-        const el = document.getElementById('tripCdrEnabled');
-        const badge = document.getElementById('tripCdrBadge');
-        const cleanupButton = document.getElementById('tripCdrCleanupNow');
-        if (el) {
-            if (!this._cdrWritePending) el.checked = this.cdrCleanupEnabled;
-            el.disabled = !this._cdrReady
-                || this._cdrWritePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || !!this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0;
-        }
-        if (cleanupButton) {
-            cleanupButton.disabled = !this._cdrReady || !this.cdrCleanupEnabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || !!this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0;
-        }
-        if (badge) {
-            badge.textContent = this.cdrCleanupEnabled
-                ? BYD.i18n.t('status.on') : BYD.i18n.t('status.off');
-            badge.className = 'status-badge '
-                + (this.cdrCleanupEnabled ? 'active' : 'inactive');
-        }
-    },
-
-    updateCdrReserved(val) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.reservedSpaceMb = parseInt(val, 10);
-        this._cdrDirty.reservedSpaceMb = this.cdrConfig.reservedSpaceMb;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('tripCdrReservedValue');
-        if (el) el.textContent = (val / 1000).toFixed(1) + ' GB';
-        this.saveCdrConfig();
-    },
-
-    updateCdrProtected(val) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.protectedHours = parseInt(val, 10);
-        this._cdrDirty.protectedHours = this.cdrConfig.protectedHours;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('tripCdrProtectedValue');
-        if (el) el.textContent = val + BYD.units.hourSuffix(true);
-        this.saveCdrConfig();
-    },
-
-    updateCdrMinKeep(val) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.minFilesKeep = parseInt(val, 10);
-        this._cdrDirty.minFilesKeep = this.cdrConfig.minFilesKeep;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('tripCdrMinKeepValue');
-        if (el) el.textContent = val;
-        this.saveCdrConfig();
-    },
-
-    saveCdrConfig() {
-        if (this._cdrSaveTimer) clearTimeout(this._cdrSaveTimer);
-        this._cdrSaveTimer = setTimeout(() => {
-            this._cdrSaveTimer = null;
-            this._flushCdrConfig();
-        }, 200);
-        this._setCdrEnabled(this.cdrCleanupEnabled);
-    },
-
-    async _flushCdrConfig() {
-        if (!this._hydrated || !this._cdrReady) return;
-        const body = this._cdrDirty;
-        this._cdrDirty = {};
-        if (Object.keys(body).length === 0) return;
-        const writeVersion = this._cdrWriteVersion;
-        this._cdrWritesPending++;
-        this._setCdrEnabled(this.cdrCleanupEnabled);
-        this._applyCdrConfig(this.cdrConfig);
-        let saved = false;
-        try {
-            const data = await this._postJson('/api/storage/external/config', body);
-            if (!data) return;
-            saved = true;
-            if (writeVersion !== this._cdrWriteVersion) return;
-            if (data.cleanupEnabled != null) {
-                this._setCdrEnabled(!!data.cleanupEnabled);
-            }
-            this._applyCdrConfig(data);
-        } finally {
-            this._cdrWritesPending--;
-            if (!saved) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrInfo();
-            }
-        }
-    },
-
-    async triggerCdrCleanup() {
-        const button = document.getElementById('tripCdrCleanupNow');
-        if (!this._hydrated || !this._cdrReady || !this.cdrCleanupEnabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0
-                || (button && button.disabled)) return;
-        if (!confirm(BYD.i18n.t('trip.cdr.delete_confirm'))) return;
-        this._cdrCleanupPending = true;
-        this._setCdrEnabled(this.cdrCleanupEnabled);
-        this._applyCdrConfig(this.cdrConfig);
-        try {
-            const resp = await fetch('/api/storage/external/cleanup', { method: 'POST' });
-            const data = await resp.json();
-            if (data.success) {
-                const msg = data.filesDeleted > 0
-                    ? BYD.i18n.t('recording.cdr_freed', {
-                        size: data.freedFormatted, files: data.filesDeleted
-                    })
-                    : BYD.i18n.t('recording.cdr_no_cleanup');
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
-                this.loadCdrInfo();
-            } else if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(
-                    data.error || BYD.i18n.t('recording.cdr_cleanup_failed'), 'error');
-            }
-        } catch (e) {
-            console.warn('[Trips] CDR cleanup failed:', e);
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(BYD.i18n.t('recording.cdr_trigger_failed'), 'error');
-            }
-        } finally {
-            this._cdrCleanupPending = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            this._applyCdrConfig(this.cdrConfig);
-        }
-    },
-
-    // Rebuild trip rows from telemetry files still on disk (history lost when
-    // the storage volume was briefly undetected). User-triggered only. The scan
-    // runs server-side on a background thread (can take minutes on a large SD),
-    // so we START it then POLL /api/trips/recover/status instead of holding one
-    // long request open (which would tie up an HTTP pool thread + hang the UI).
-    async recoverTrips() {
-        const btn = document.getElementById('tripRecoverBtn');
-        const out = document.getElementById('tripRecoverResult');
-        const t = (k, fb) => (window.BYD && BYD.i18n && BYD.i18n.t(k) && BYD.i18n.t(k) !== k) ? BYD.i18n.t(k) : fb;
-        if (btn) { btn.disabled = true; btn.textContent = t('trip.recover.scanning', 'Scanning…'); }
-        if (out) out.style.display = 'none';
-
-        const finish = (data) => {
-            const msg = (data && data.message) || (data && data.success
-                ? t('trip.recover.done', 'Recovery complete.')
-                : t('trip.recover.failed', 'Recovery failed.'));
-            if (out) { out.textContent = msg; out.style.display = 'block'; }
-            if (window.BYD && BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(msg, (data && data.success) ? (data.recovered > 0 ? 'success' : 'info') : 'error');
-            }
-            if (data && data.success && data.recovered > 0) {
-                // Recovered trips are OLD history, so widen the window + switch
-                // to the Trips tab so they're actually visible.
-                const RECOVER_WINDOW_DAYS = 3650;
-                this.currentDays = RECOVER_WINDOW_DAYS;
-                this.currentOffset = 0;
-                this.currentCursor = null;
-                this.rangeFromMs = null;
-                this.rangeToMs = null;
-                this._invalidateSummaryRequests();
-                const rangeRow = document.getElementById('tripRangeRow');
-                if (rangeRow) rangeRow.classList.remove('open');
-                try { document.querySelectorAll('.filter-tab').forEach(el => el.classList.remove('active')); } catch (e) {}
-                Promise.resolve()
-                    .then(() => this.loadTrips(RECOVER_WINDOW_DAYS, 0)).catch(() => {})
-                    .then(() => this.loadSummary && this.loadSummary(RECOVER_WINDOW_DAYS)).catch(() => {})
-                    .then(() => this.loadStorageSettings()).catch(() => {})
-                    .then(() => {
-                        try {
-                            const tripsTabBtn = document.querySelector('[data-tab-target="trips"]');
-                            if (tripsTabBtn) tripsTabBtn.click();
-                        } catch (e) {}
-                    });
-            }
-            if (btn) { btn.disabled = false; btn.textContent = t('trip.recover.button', 'Scan & Recover Trips'); }
-        };
-
-        const poll = async (attempt) => {
-            // Up to ~10 min (200 * 3s) — generous for a large FUSE-bridged SD.
-            if (attempt > 200) { finish({ success: false, message: t('trip.recover.timeout', 'Recovery is taking too long. Check the Trips tab shortly.') }); return; }
-            try {
-                const r = await fetch('/api/trips/recover/status');
-                const s = await r.json();
-                if (s && s.done) { finish(s); return; }
-                setTimeout(() => poll(attempt + 1), 3000);
-            } catch (e) {
-                setTimeout(() => poll(attempt + 1), 3000);   // transient — keep polling
-            }
-        };
-
-        try {
-            const resp = await fetch('/api/trips/recover', { method: 'POST' });
-            const data = await resp.json();
-            if (!resp.ok || (data && data.error)) {
-                finish({ success: false, message: (data && (data.message || data.error)) || t('trip.recover.failed', 'Recovery failed.') });
-                return;
-            }
-            if (data && data.started === false && data.running) {
-                // Another run is already going — just start polling it.
-                poll(0);
-                return;
-            }
-            poll(0);
-        } catch (e) {
-            console.warn('[Trips] recover start failed:', e);
-            finish({ success: false, message: t('trip.recover.failed', 'Recovery failed.') });
-        }
-    },
-
-    async loadCdrInfo() {
-        // The CDR card moved to storage.html; skip the (possibly slow) SD scan here.
-        if (!document.getElementById('tripCdrCleanupCard')) return false;
-        if (this._cdrWritesPending > 0) return false;
-        const writeVersion = this._cdrWriteVersion;
-        try {
-            const resp = await fetch('/api/storage/external');
-            const data = await resp.json();
-            if (!data.success
-                    || this._cdrWritesPending > 0
-                    || writeVersion !== this._cdrWriteVersion) return false;
-            this._cdrReady = true;
-
-            // SD status row (tripSdCardStatus/tripSdStatusDot/tripSdStatusText/
-            // tripSdSpaceInfo) is owned by _paintVolumeAvailability() — reached
-            // from both the initial load and the 10s poll — and reads from
-            // /api/trips/storage → StorageManager.isSdCardAvailable(). Don't
-            // paint it here: ExternalStorageCleaner keeps its own cached
-            // sdCardAvailable flag and on some firmwares diverges from
-            // StorageManager (the cleaner won't refresh once cached true,
-            // even after StorageManager remounts the volume), which would
-            // flip the row to "SD Card: Not detected" right after Apply.
-
-            // CDR info
-            this.setEl('tripCdrPath', data.cdrPath || '--');
-            this.setEl('tripCdrUsage', data.cdrUsageFormatted || '--');
-            this.setEl('tripCdrFileCount',
-                data.cdrFileCount == null ? '--' : data.cdrFileCount);
-            this.setEl('tripCdrProtected', data.cdrProtectedFormatted || '--');
-            this.setEl('tripCdrDeletable', data.cdrDeletableFormatted || '--');
-            this.setEl('tripCdrTotalFreed', data.totalBytesFreedFormatted || '--');
-            this.setEl('tripCdrTotalDeleted',
-                data.totalFilesDeleted == null ? '--' : data.totalFilesDeleted);
-
-            // Background monitor + last cleanup + recommend banner
-            const monEl = document.getElementById('tripCdrMonitoring');
-            if (monEl) {
-                if (!data.cleanupEnabled) {
-                    monEl.textContent = BYD.i18n.t('common.disabled');
-                    monEl.style.color = '';
-                } else if (data.monitoringActive) {
-                    monEl.textContent = BYD.i18n.t('common.running');
-                    monEl.style.color = '#22c55e';
-                } else {
-                    monEl.textContent = BYD.i18n.t('common.idle');
-                    monEl.style.color = '#94a3b8';
-                }
-            }
-
-            const lastEl = document.getElementById('tripCdrLastCleanup');
-            if (lastEl) lastEl.textContent = this._formatCdrRelativeTime(data.lastCleanupTime || 0);
-
-            const banner = document.getElementById('tripCdrRecommendBanner');
-            if (banner) banner.style.display = data.recommendAutoCleanup ? 'block' : 'none';
-
-            // Config
-            this._setCdrEnabled(!!data.cleanupEnabled);
-            this._applyCdrConfig(data);
-            return true;
-        } catch (e) { /* CDR info not critical */ }
-        return false;
-    },
-
-    _applyCdrConfig(data) {
-        const rs = document.getElementById('tripCdrReservedSlider');
-        if (typeof data.reservedSpaceMb === 'number') {
-            this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            if (rs) rs.value = data.reservedSpaceMb;
-            this.setEl('tripCdrReservedValue', (data.reservedSpaceMb / 1000).toFixed(1) + ' GB');
-        }
-        if (rs) {
-            rs.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0;
-        }
-
-        const ps = document.getElementById('tripCdrProtectedSlider');
-        if (typeof data.protectedHours === 'number') {
-            this.cdrConfig.protectedHours = data.protectedHours;
-            if (ps) ps.value = data.protectedHours;
-            this.setEl('tripCdrProtectedValue', data.protectedHours + BYD.units.hourSuffix(true));
-        }
-        if (ps) {
-            ps.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0;
-        }
-
-        const ms = document.getElementById('tripCdrMinKeepSlider');
-        if (typeof data.minFilesKeep === 'number') {
-            this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            if (ms) ms.value = data.minFilesKeep;
-            this.setEl('tripCdrMinKeepValue', data.minFilesKeep);
-        }
-        if (ms) {
-            ms.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0;
         }
     },
 
@@ -1643,11 +1352,13 @@ const TRIPS = {
             const resp = request.controller
                 ? await fetch(q, { signal: request.controller.signal })
                 : await fetch(q);
+            request.copied = this._fromCopy(resp);
             const data = await resp.json();
             if (!this._isCurrentListRequest(request)) return;
             this._applyTripsPayload(data, off, request);
         } catch (e) {
             if (!this._isCurrentListRequest(request) || this._isAbortError(e)) return;
+            if (!request.loadMore) this._listFailed = true;
             console.warn('[Trips] Load trips for range failed:', e);
             const skel = document.getElementById('tripListSkeleton');
             if (skel) skel.style.display = 'none';
@@ -1684,48 +1395,12 @@ const TRIPS = {
         const title = document.getElementById('calendarTitle');
         if (!grid || !this._calMonth) return;
         const lang = BYD.i18n.getLang();
-        const year = this._calMonth.getFullYear(), month = this._calMonth.getMonth();
-        const monthDate = new Date(year, month, 1);
-        try { title.textContent = new Intl.DateTimeFormat(lang, { month: 'long' }).format(monthDate) + ' ' + year; }
-        catch (e) { title.textContent = monthDate.toLocaleDateString(lang, { month: 'long' }) + ' ' + year; }
-
-        grid.innerHTML = '';
-        let wkFmt; try { wkFmt = new Intl.DateTimeFormat(lang, { weekday: 'short' }); } catch (e) { wkFmt = null; }
-        for (let w = 0; w < 7; w++) {
-            const dd = new Date(2024, 0, 7 + w);   // 2024-01-07 is a Sunday
-            const el = document.createElement('div');
-            el.className = 'calendar-weekday';
-            el.textContent = wkFmt ? wkFmt.format(dd) : dd.toLocaleDateString(lang, { weekday: 'short' });
-            grid.appendChild(el);
-        }
-
-        const firstDay = new Date(year, month, 1).getDay();
-        const daysInMonth = new Date(year, month + 1, 0).getDate();
-        const daysInPrev = new Date(year, month, 0).getDate();
-        const todayKey = this._dateKey(new Date());
-        for (let i = firstDay - 1; i >= 0; i--) this._calDayCell(grid, daysInPrev - i, this._dateKey(new Date(year, month - 1, daysInPrev - i)), true, todayKey);
-        for (let day = 1; day <= daysInMonth; day++) this._calDayCell(grid, day, this._dateKey(new Date(year, month, day)), false, todayKey);
-        for (let d2 = 1; grid.children.length - 7 + d2 <= 42; d2++) this._calDayCell(grid, d2, this._dateKey(new Date(year, month + 1, d2)), true, todayKey);
+        const self = this;
+        ODRangeCalendar.render(grid, title, this._calMonth, lang,
+            this._calFromKey, this._calToKey, function (key) { self._calPick(key); });
 
         // Overlay dots on days that have trips (trips-specific enhancement).
         this.loadCalendarDots();
-    },
-
-    _calDayCell(grid, day, dateKey, otherMonth, todayKey) {
-        const self = this;
-        const el = document.createElement('div');
-        el.className = 'calendar-day';
-        el.textContent = day;
-        el.dataset.date = dateKey;
-        if (otherMonth) el.classList.add('other-month');
-        if (dateKey === todayKey) el.classList.add('today');
-        if (dateKey === this._calFromKey || dateKey === this._calToKey) el.classList.add('selected');
-        else if (this._calFromKey && this._calToKey && dateKey > this._calFromKey && dateKey < this._calToKey) el.classList.add('in-range');
-        // Disable future dates.
-        const today = new Date(); today.setHours(0, 0, 0, 0);
-        if (new Date(dateKey + 'T00:00:00') > today) el.classList.add('disabled');
-        else el.addEventListener('click', function () { self._calPick(dateKey); });
-        grid.appendChild(el);
     },
 
     _calPick(dateKey) {
@@ -1751,8 +1426,14 @@ const TRIPS = {
         };
         const fromLabel = BYD.i18n.t('trip.daterange.from');
         const toLabel = BYD.i18n.t('trip.daterange.to');
-        if (fromTxt) fromTxt.textContent = this._calFromKey ? (fromLabel + ': ' + fmt(this._calFromKey)) : fromLabel;
-        if (toTxt) toTxt.textContent = this._calToKey ? (toLabel + ': ' + fmt(this._calToKey)) : toLabel;
+        if (fromTxt) fromTxt.textContent = this._calFromKey ? this._labelValue(fromLabel, fmt(this._calFromKey)) : fromLabel;
+        if (toTxt) toTxt.textContent = this._calToKey ? this._labelValue(toLabel, fmt(this._calToKey)) : toLabel;
+    },
+
+    // "Label: value" from the catalog, so each language sets its own spacing ("Vitesse : 50 km/h").
+    _labelValue(label, value) {
+        const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t('trip.label_value', { label: label, value: value }) : null;
+        return v && v !== 'trip.label_value' ? v : label + ': ' + value;
     },
 
     // Overlay "has-trips" dots on the currently rendered month (best-effort).
@@ -1780,16 +1461,11 @@ const TRIPS = {
 
     // "YYYY-MM-DD" local date key.
     _dateKey(d) {
-        const m = d.getMonth() + 1, day = d.getDate();
-        return d.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+        return ODRangeCalendar.dateKey(d);
     },
     // date key → epoch-ms at local 00:00 (or 23:59:59.999 when endOfDay).
     _keyToMs(key, endOfDay) {
-        const p = key.split('-');
-        if (p.length !== 3) return null;
-        const y = parseInt(p[0], 10), mo = parseInt(p[1], 10) - 1, da = parseInt(p[2], 10);
-        if (isNaN(y) || isNaN(mo) || isNaN(da)) return null;
-        return (endOfDay ? new Date(y, mo, da, 23, 59, 59, 999) : new Date(y, mo, da, 0, 0, 0, 0)).getTime();
+        return ODRangeCalendar.keyToMs(key, endOfDay);
     },
 
     renderStorageUsage(usedMb, limitMb, count, unit) {
@@ -1860,6 +1536,8 @@ const TRIPS = {
         this._activeListKey = key;
         this._listAbortController = controller;
         this._listLoadMoreInFlight = request.loadMore;
+        // A page-1 read is on its way (the reconnect handler reloads a list that is pending or failed).
+        if (!request.loadMore) this._listPending = true;
 
         const btn = document.getElementById('loadMoreBtn');
         if (btn) btn.disabled = request.loadMore;
@@ -1874,6 +1552,7 @@ const TRIPS = {
 
     _finishListRequest(request) {
         if (!this._isCurrentListRequest(request)) return;
+        if (!request.loadMore) this._listPending = false;
         if (this._listAbortController === request.controller) {
             this._listAbortController = null;
         }
@@ -1938,11 +1617,13 @@ const TRIPS = {
             const resp = request.controller
                 ? await fetch(url, { signal: request.controller.signal })
                 : await fetch(url);
+            request.copied = this._fromCopy(resp);
             const data = await resp.json();
             if (!this._isCurrentListRequest(request)) return;
             this._applyTripsPayload(data, off, request);
         } catch (e) {
             if (!this._isCurrentListRequest(request) || this._isAbortError(e)) return;
+            if (!request.loadMore) this._listFailed = true;
             console.warn('[Trips] Load trips failed:', e);
             const skel = document.getElementById('tripListSkeleton');
             if (skel) skel.style.display = 'none';
@@ -1967,6 +1648,7 @@ const TRIPS = {
         if (!data || data.error || !Array.isArray(data.trips)) {
             console.warn('[Trips] Trip list response failed:',
                 data && data.error ? data.error : 'invalid response');
+            if (request ? !request.loadMore : off === 0) this._listFailed = true;
             return false;
         }
         const page = data.trips;
@@ -1999,23 +1681,115 @@ const TRIPS = {
             this.currentCursor = null;
             if (btn) btn.style.display = 'none';
         }
+        // Rows from the copy are replaced by page 1 once the car answers; so is a page 1 shown under the
+        // offline banner. A live Load more page under the banner keeps the pages.
+        const copied = !!(request && request.copied);
+        if (reset) {
+            this._listFailed = false;
+            this._listCopied = copied || this._offlineShown();
+        } else if (copied) {
+            this._listCopied = true;
+        }
         return true;
     },
 
     loadMore() {
-        if (this._listLoadMoreInFlight) return;
+        if (this._listLoadMoreInFlight) return Promise.resolve();
         // Paginate through the same time window — don't widen `currentDays`,
         // that would re-fetch the same head rows under a larger cutoff and
         // produce duplicates relative to what we already have. When a custom
         // range is active, page through it instead of the days window.
         if (this.rangeFromMs != null) {
-            this.loadTripsBetween(
+            return this.loadTripsBetween(
                 this.rangeFromMs, this.rangeToMs,
                 this.currentOffset, this.currentCursor);
-        } else {
-            this.loadTrips(
-                this.currentDays, this.currentOffset, this.currentCursor);
         }
+        return this.loadTrips(
+            this.currentDays, this.currentOffset, this.currentCursor);
+    },
+
+    _groupTripsByDay(trips) {
+        const groups = {};
+        const options = { weekday: 'long', month: 'short', day: 'numeric' };
+        let formatter = null;
+        // Reuse the locale formatter within this synchronous pass only.
+        // The next pass picks up locale and time-zone changes.
+        if (trips.length > 1 && typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
+            try { formatter = new Intl.DateTimeFormat(BYD.i18n.getLang(), options); }
+            catch (e) { /* Retain the original Date path on older engines. */ }
+        }
+        trips.forEach(t => {
+            const date = new Date(t.startTime || t.start_time);
+            // Unlike Date.toLocaleDateString, Intl.format throws on invalid dates.
+            const day = formatter && Number.isFinite(date.getTime())
+                ? formatter.format(date) : date.toLocaleDateString(BYD.i18n.getLang(), options);
+            if (!groups[day]) groups[day] = [];
+            groups[day].push(t);
+        });
+        return groups;
+    },
+
+    /** The trips in the order renderTripList shows them (grouped by day). */
+    _displayedTrips() {
+        const groups = this._groupTripsByDay(this.trips || []);
+        const ordered = [];
+        Object.keys(groups).forEach(day => { groups[day].forEach(t => ordered.push(t)); });
+        return ordered;
+    },
+
+    _tripPagerIndex(list) {
+        const key = this._pagerTripId == null ? null : this._tripIdKey({ id: this._pagerTripId });
+        if (key == null) return -1;
+        for (let i = 0; i < list.length; i++) {
+            if (this._tripIdKey(list[i]) === key) return i;
+        }
+        return -1;
+    },
+
+    _moreTrips() {
+        const btn = document.getElementById('loadMoreBtn');
+        return !!btn && btn.style.display === 'block';
+    },
+
+    // Previous / next follow the list as shown, loading more trips at its end.
+    _paintTripPager() {
+        const prev = document.getElementById('tripPrevBtn');
+        const next = document.getElementById('tripNextBtn');
+        if (!prev || !next) return;
+        const list = this._displayedTrips();
+        const i = this._tripPagerIndex(list);
+        prev.disabled = this._tripNavBusy || i <= 0;
+        next.disabled = this._tripNavBusy || i < 0 || (i + 1 >= list.length && !this._moreTrips());
+    },
+
+    async navigateTrip(step) {
+        const list = this._displayedTrips();
+        const i = this._tripPagerIndex(list);
+        if (i < 0 || this._tripNavBusy) return;
+        const target = list[i + step];
+        if (target) {
+            this.showDetail(target.id);
+            return;
+        }
+        if (step < 0 || !this._moreTrips()) return;
+        const id = this._pagerTripId;
+        this._tripNavBusy = true;
+        this._paintTripPager();
+        try {
+            await this.loadMore();
+        } catch (e) {
+            // The list keeps its error handling; the pager just re-enables.
+        }
+        this._tripNavBusy = false;
+        if (this._pagerTripId == null || String(this._pagerTripId) !== String(id)) {
+            this._paintTripPager();
+            return;
+        }
+        const after = this._displayedTrips();
+        const j = this._tripPagerIndex(after);
+        const following = j >= 0 ? after[j + 1] : null;
+        if (following) this.showDetail(following.id);
+        else this._paintTripPager();
     },
 
     renderTripList(trips) {
@@ -2025,14 +1799,7 @@ const TRIPS = {
         container.innerHTML = '';
         if (skel) container.appendChild(skel);
 
-        const groups = {};
-        trips.forEach(t => {
-            const day = new Date(t.startTime || t.start_time).toLocaleDateString(BYD.i18n.getLang(), {
-                weekday: 'long', month: 'short', day: 'numeric'
-            });
-            if (!groups[day]) groups[day] = [];
-            groups[day].push(t);
-        });
+        const groups = this._groupTripsByDay(trips);
 
         Object.keys(groups).forEach(day => {
             const header = document.createElement('h3');
@@ -2052,6 +1819,7 @@ const TRIPS = {
         this.updatePeriodSummary();
         this.updateCostHero();
         this.decorateParkingGaps(trips);
+        if (this._pagerTripId != null) this._paintTripPager();
     },
 
     /**
@@ -2082,10 +1850,26 @@ const TRIPS = {
         if (token !== this._parkingGapToken || sessions.length === 0) return;
         const fmtDur = ms => {
             const mins = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(mins / 60), m = mins % 60;
-            if (h >= 48) return Math.floor(h / 24) + ' d ' + (h % 24) + ' h';
+            if (h >= 48) {
+                const dl = BYD.i18n.t('vehicle.day_compact');
+                return Math.floor(h / 24) + ' ' + (dl && dl !== 'vehicle.day_compact' ? dl : 'd') + ' ' + (h % 24) + BYD.units.hourSuffix(false);
+            }
             var s = BYD.units.minuteSuffix(true, false);
             var hs = BYD.units.hourSuffix(false);
             return h > 0 ? h + hs + ' ' + (m < 10 ? '0' : '') + m + s : m + s;
+        };
+        // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "G", "B2").
+        const signageLabel = sig => {
+            const tr = (k, v) => { const r = BYD.i18n.t(k, v); return r && r !== k ? r : null; };
+            const parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv), b = /^B(\d+)$/.exec(lv);
+            if (m) parts.push(tr('parking.signage_level', { n: m[1] }) || lv);
+            else if (lv === 'Roof') parts.push(tr('parking.signage_roof') || lv);
+            else if (lv === 'G') parts.push(tr('parking.signage_ground') || lv);
+            else if (b) parts.push(tr('parking.signage_basement', { n: b[1] }) || lv);
+            else if (lv) parts.push(lv);
+            if (sig.zone) parts.push(tr('parking.signage_zone', { zone: sig.zone }) || 'Zone ' + sig.zone);
+            if (sig.bay) parts.push(tr('parking.signage_bay', { bay: sig.bay }) || 'Bay ' + sig.bay);
+            return parts.length ? parts.join(' · ') : (sig.label || '');
         };
         const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         container.querySelectorAll('.trip-card[data-trip-end]').forEach(card => {
@@ -2096,7 +1880,7 @@ const TRIPS = {
             const s = sessions.find(x => x.startedMs >= end - 5 * 60000 && x.startedMs <= end + 20 * 60000);
             if (!s) return;
             const place = s.safeZone || (s.place && (s.place.short || s.place.displayName)) || '';
-            const level = s.signage && s.signage.found ? s.signage.label : '';
+            const level = s.signage && s.signage.found ? signageLabel(s.signage) : '';
             const dur = s.open ? BYD.i18n.t('parking.now_parked') : fmtDur((s.endedMs || Date.now()) - s.startedMs);
             const a = document.createElement('a');
             a.className = 'trip-park-gap';
@@ -2170,7 +1954,7 @@ const TRIPS = {
         card.onclick = () => this.showDetail(trip.id);
 
         const startTime = new Date(trip.startTime || trip.start_time);
-        const timeStr = startTime.toLocaleTimeString(BYD.i18n.getLang(), { hour: '2-digit', minute: '2-digit' });
+        const timeStr = BYD.clock.time(startTime, BYD.i18n.getLang());
         const dist = (trip.distanceKm || trip.distance_km || 0).toFixed(2);
         const dur = this.formatDuration(trip.durationSeconds || trip.duration_seconds || 0);
         const avgScore = this.getAvgScore(trip);
@@ -2191,10 +1975,10 @@ const TRIPS = {
         const noScore = recovered || !this.hasScoreData(trip);
         // efficiency is "% per km" stored — convert to per-mi when needed
         const effRaw = trip.efficiencySocPerKm || trip.efficiency_soc_per_km || 0;
-        const eff = (BYD.units.mode === 'mi' ? effRaw / BYD.units.KM_TO_MI : effRaw).toFixed(2);
+        const eff = BYD.units.num(BYD.units.mode === 'mi' ? effRaw / BYD.units.KM_TO_MI : effRaw, 2);
         const avgSpd = (trip.avgSpeedKmh || trip.avg_speed_kmh || 0).toFixed(2);
-        const socStart = (trip.socStart || trip.soc_start || 0).toFixed(2);
-        const socEnd = (trip.socEnd || trip.soc_end || 0).toFixed(2);
+        const socStart = BYD.units.num(trip.socStart || trip.soc_start || 0, 2);
+        const socEnd = BYD.units.num(trip.socEnd || trip.soc_end || 0, 2);
         const tripId = trip.id;
         const energyUsed = trip.energyUsedKwh || trip.energy_used_kwh || 0;
         const tripCost = trip.tripCost || trip.trip_cost || 0;
@@ -2202,9 +1986,9 @@ const TRIPS = {
         let costStr = '';
         const cur = trip.currency || this.currency || '$';
         if (tripCost > 0) {
-            costStr = cur + tripCost.toFixed(2);
+            costStr = BYD.units.money(tripCost, cur, 2);
         } else if (energyUsed > 0 && this.electricityRate > 0) {
-            costStr = cur + (energyUsed * this.electricityRate).toFixed(2);
+            costStr = BYD.units.money(energyUsed * this.electricityRate, cur, 2);
         } else if (this.electricityRate > 0) {
             // Fallback: estimate from SoC delta for old trips without kWh data.
             // Requires BOTH bookends: a failed end read is stored as 0, and
@@ -2216,7 +2000,7 @@ const TRIPS = {
                 // Prefer per-trip kwhStart, then user/auto nominal, then 82.56 default
                 const nominal = this.estimateNominalKwh(trip);
                 const estEnergy = (socDelta / 100) * nominal;
-                costStr = '~' + cur + (estEnergy * this.electricityRate).toFixed(2);
+                costStr = '~' + BYD.units.money(estEnergy * this.electricityRate, cur, 2);
             }
         }
 
@@ -2231,19 +2015,19 @@ const TRIPS = {
         const litresVal = trip.litresUsed || trip.litres_used || 0;
         let breakdownStr = '';
         if (!recovered && fuelCostVal > 0 && electricCost > 0) {
-            breakdownStr = this.ICON_ELECTRIC + ' ' + cur + electricCost.toFixed(2)
-                + '  +  ' + this.ICON_PETROL + ' ' + cur + fuelCostVal.toFixed(2);
+            breakdownStr = this.ICON_ELECTRIC + ' ' + BYD.units.money(electricCost, cur, 2)
+                + '  +  ' + this.ICON_PETROL + ' ' + BYD.units.money(fuelCostVal, cur, 2);
         } else if (!recovered && fuelCostVal > 0) {
             // Petrol-only leg (charge-sustain / empty battery): label it so the
             // cost isn't mistaken for an electricity charge.
             // Respect the fuel-unit preference, as the detail tile already does —
             // otherwise the same trip reads "4.20 L" on its card and "1.11 gal"
             // when opened.
-            breakdownStr = this.ICON_PETROL + ' ' + cur + fuelCostVal.toFixed(2)
+            breakdownStr = this.ICON_PETROL + ' ' + BYD.units.money(fuelCostVal, cur, 2)
                 + (litresVal > 0
                     ? ' · ' + (this.fuelUnit === 'gal'
-                        ? (litresVal / this.LITRES_PER_GAL).toFixed(2) + ' gal'
-                        : litresVal.toFixed(2) + ' L')
+                        ? BYD.units.num(litresVal / this.LITRES_PER_GAL, 2) + ' gal'
+                        : BYD.units.num(litresVal, 2) + ' L')
                     : '');
         }
 
@@ -2278,7 +2062,7 @@ const TRIPS = {
         let fuelStr = '';
         if (fuelStart >= 0 && fuelEnd >= 0) {
             fuelStr = metric('', '<path d="M3 22h13M5 22V8a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14"/><path d="M15 6V4a1 1 0 0 1 1-1h0a1 1 0 0 1 1 1v10a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V8.5"/><path d="M7 10h6"/>',
-                fuelStart.toFixed(2) + '<span class="rtl-flip-arrow">→</span>' + fuelEnd.toFixed(2) + '%',
+                BYD.units.num(fuelStart, 2) + '<span class="rtl-flip-arrow">→</span>' + BYD.units.num(fuelEnd, 2) + '%',
                 tRC('trip.summary.litres', 'Petrol'));
         }
 
@@ -2292,7 +2076,7 @@ const TRIPS = {
         const energyCapsule = (recovered || (capsuleEnergy === 0 && !(effRaw > 0)))
             ? ''
             : metric('', '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>',
-                capsuleEnergy !== 0 ? capsuleEnergy.toFixed(2) + ' kWh' : eff + BYD.units.socPerDistLabel(),
+                capsuleEnergy !== 0 ? BYD.units.num(capsuleEnergy, 2) + ' kWh' : eff + BYD.units.socPerDistLabel(),
                 tRC('trip.detail.energy', 'Energy'));
         // SoC capsule: only when BOTH bookends were actually read (>0). The
         // daemon stores 0 for a failed read, and a recovery-finalized row never
@@ -2320,7 +2104,7 @@ const TRIPS = {
         const noScoreTitle = this.esc(recovered
             ? tRC('trip.recovered.badge_title', 'Recovered from telemetry — no driving score available')
             : tRC('trip.no_score_badge_title', 'Driving score unavailable for this trip'));
-        const scoreTitle = this.esc(tRC('trip.card.driver_score', 'Driver Score') + ': ' + avgScore);
+        const scoreTitle = this.esc(this._labelValue(tRC('trip.card.driver_score', 'Driver Score'), avgScore));
         const scoreBadge = noScore
             ? '<div class="trip-score-badge recovered" role="img" title="' + noScoreTitle + '" aria-label="' + noScoreTitle + '">' +
                 '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></div>'
@@ -2374,10 +2158,15 @@ const TRIPS = {
     // ==================== DNA & SUMMARY ====================
 
     async loadDna() {
+        // A reply paints unless a newer success already did; failures paint nothing here.
+        const seq = this._dnaSeq = (this._dnaSeq || 0) + 1;
         try {
             const resp = await fetch('/api/trips/dna?days=30');
             const data = await resp.json();
-            this._applyDnaPayload(data);
+            if (data && data.dna && seq > (this._dnaOk || 0)) {
+                this._dnaOk = seq;
+                this._applyDnaPayload(data);
+            }
         } catch (e) { console.warn('[Trips] DNA load failed:', e); }
     },
 
@@ -2445,29 +2234,21 @@ const TRIPS = {
 
     async loadSummary(days) {
         const d = days == null ? 7 : days;
-        const request = this._beginSummaryRequest(this._daysSummaryKey(d), true);
-        try {
-            const url = '/api/trips/summary?days=' + d;
-            const resp = request.controller
-                ? await fetch(url, { signal: request.controller.signal })
-                : await fetch(url);
-            const data = await resp.json();
-            if (!this._isCurrentSummaryRequest(request)) return;
-            this._applySummaryPayload(data, request);
-        } catch (e) {
-            if (!this._isCurrentSummaryRequest(request) || this._isAbortError(e)) return;
-            console.warn('[Trips] Summary load failed:', e);
-        } finally {
-            this._finishSummaryRequest(request);
-        }
+        return this._loadSummary(this._daysSummaryKey(d), '/api/trips/summary?days=' + d,
+            '[Trips] Summary load failed:');
     },
 
     // Exact totals for the picked From → To range (the response's `period`).
     async loadSummaryRange(fromMs, toMs) {
-        const request = this._beginSummaryRequest(this._rangeListKey(fromMs, toMs), true);
+        let url = '/api/trips/summary?from=' + fromMs;
+        if (toMs != null) url += '&to=' + toMs;
+        return this._loadSummary(this._rangeListKey(fromMs, toMs), url,
+            '[Trips] Range summary load failed:');
+    },
+
+    async _loadSummary(key, url, errorMessage) {
+        const request = this._beginSummaryRequest(key, true);
         try {
-            let url = '/api/trips/summary?from=' + fromMs;
-            if (toMs != null) url += '&to=' + toMs;
             const resp = request.controller
                 ? await fetch(url, { signal: request.controller.signal })
                 : await fetch(url);
@@ -2476,7 +2257,7 @@ const TRIPS = {
             this._applySummaryPayload(data, request);
         } catch (e) {
             if (!this._isCurrentSummaryRequest(request) || this._isAbortError(e)) return;
-            console.warn('[Trips] Range summary load failed:', e);
+            console.warn(errorMessage, e);
         } finally {
             this._finishSummaryRequest(request);
         }
@@ -2502,41 +2283,37 @@ const TRIPS = {
         if (!data || !Array.isArray(data.summary)) return false;
         this._lastSummaryPayload = data;
         if (data.summary.length === 0) {
-            this.setEl('summaryTrips', 0);
-            this.setEl('summaryDistance', '0.0');
-            this.setEl('summaryTime', '0.0');
-            this.setEl('summaryEfficiency', '--');
-            // Clear the energy/cost half of the card too. Writing only the four
-            // fields above left the previous window's numbers on screen, so
-            // narrowing the range to one with no trips showed "0 trips / 0.0 km"
-            // beside a stale "47.2 kWh / $6.80".
-            this.setEl('summaryEnergy', '--');
-            this.setEl('summaryConsumption', '--');
-            this.setEl('summaryEfficiency2', '--');
-            this.setEl('summaryCost', '--');
-            const emptyFuelTile = document.getElementById('summaryFuelTile');
-            if (emptyFuelTile) emptyFuelTile.style.display = 'none';
+            this._renderEmptySummary(BYD.units.num(0, 1));
             return true;
         }
         const s = data.summary[0];
-        this.setEl('summaryTrips', s.tripCount || s.trip_count || 0);
-        this.setEl('summaryDistance', BYD.units.distVal(s.totalDistanceKm || s.total_distance_km || 0).toFixed(1));
-        this.setEl('summaryTime', ((s.totalDurationSeconds || s.total_duration_seconds || 0) / 3600).toFixed(1));
-        // Compute overall from 5 sub-scores (matching backend integer division)
+        // Overall from five sub-scores (matching backend integer division).
         const sA = s.avgAnticipation || s.avg_anticipation || 0;
         const sS = s.avgSmoothness || s.avg_smoothness || 0;
         const sSD = s.avgSpeedDiscipline || s.avg_speed_discipline || 0;
         const sE = s.avgEfficiencyScore || s.avg_efficiency_score || 0;
         const sC = s.avgConsistency || s.avg_consistency || 0;
-        this.setEl('summaryEfficiency', Math.floor((sA + sS + sSD + sE + sC) / 5));
+        this._renderSummaryCore(s.tripCount || s.trip_count || 0,
+            BYD.units.num(BYD.units.distVal(s.totalDistanceKm || s.total_distance_km || 0), 1),
+            BYD.units.num((s.totalDurationSeconds || s.total_duration_seconds || 0) / 3600, 1),
+            Math.floor((sA + sS + sSD + sE + sC) / 5));
         return true;
     },
 
+    _renderSummaryCore(count, distance, hours, score) {
+        this.setEl('summaryTrips', count);
+        this.setEl('summaryDistance', distance);
+        this.setEl('summaryTime', hours);
+        this.setEl('summaryEfficiency', score);
+    },
+
     _resetCoreSummary() {
-        this.setEl('summaryTrips', '--');
-        this.setEl('summaryDistance', '--');
-        this.setEl('summaryTime', '--');
-        this.setEl('summaryEfficiency', '--');
+        this._renderSummaryCore('--', '--', '--', '--');
+    },
+
+    _renderEmptySummary(distanceAndHours) {
+        this._renderSummaryCore(0, distanceAndHours, distanceAndHours, '--');
+        this._renderSummaryMetrics(0, 0, 0, 0, 0, false);
     },
 
     // ==================== CLIENT-SIDE SUMMARY ====================
@@ -2553,18 +2330,7 @@ const TRIPS = {
         // that early-returned before still behave the same (they never reached
         // here with an empty list mid-session).
         if (!trips || trips.length === 0) {
-            if (this.rangeFromMs != null) {
-                this.setEl('summaryTrips', 0);
-                this.setEl('summaryDistance', '--');
-                this.setEl('summaryTime', '--');
-                this.setEl('summaryEfficiency', '--');
-                this.setEl('summaryEnergy', '--');
-                this.setEl('summaryConsumption', '--');
-                this.setEl('summaryEfficiency2', '--');
-                this.setEl('summaryCost', '--');
-                const fuelTile = document.getElementById('summaryFuelTile');
-                if (fuelTile) fuelTile.style.display = 'none';
-            }
+            if (this.rangeFromMs != null) this._renderEmptySummary('--');
             return;
         }
 
@@ -2575,7 +2341,6 @@ const TRIPS = {
         // and a flag tracking whether any trip in scope was PHEV (gates the
         // tile visibility — BEV-only windows hide it entirely).
         let totalLitres = 0;
-        let totalFuelCost = 0;
         let anyPhev = false;
         trips.forEach(t => {
             totalDist += t.distanceKm || t.distance_km || 0;
@@ -2609,108 +2374,53 @@ const TRIPS = {
             // aggregation is a pure sum — no live config dependency.
             if (t.isPhev || t.is_phev) anyPhev = true;
             totalLitres += t.litresUsed || t.litres_used || 0;
-            totalFuelCost += t.fuelCost || t.fuel_cost || 0;
         });
 
         // Preset-day core totals come from /api/trips/summary and represent the
         // complete server-side period. Only a custom range is client-owned;
         // otherwise pagination would replace full totals with the loaded subset.
         if (this.rangeFromMs != null) {
-            this.setEl('summaryTrips', trips.length);
-            this.setEl('summaryDistance', BYD.units.distVal(totalDist).toFixed(1));
-            this.setEl('summaryTime', (totalDur / 3600).toFixed(1));
-            this.setEl('summaryEfficiency', scoreCount > 0 ? Math.floor(scoreSum / scoreCount) : '--');
+            this._renderSummaryCore(trips.length, BYD.units.num(BYD.units.distVal(totalDist), 1),
+                BYD.units.num(totalDur / 3600, 1), scoreCount > 0 ? Math.floor(scoreSum / scoreCount) : '--');
         }
-        this.setEl('summaryEnergy', totalEnergy > 0 ? totalEnergy.toFixed(1) : '--');
-
-        // Average consumption: kWh/100km or kWh/100mi (works for BEV and PHEV)
-        // Prefer direct kWh measurement, fall back to SOC-based estimate.
-        if (totalDist > 0.5) {
-            if (totalEnergy > 0) {
-                const kwhPer100km = (totalEnergy / totalDist) * 100;
-                this.setEl('summaryConsumption', BYD.units.per100Val(kwhPer100km).toFixed(1));
-            } else if (totalSocDelta > 0) {
-                const socPer100km = (totalSocDelta / totalDist) * 100;
-                this.setEl('summaryConsumption', BYD.units.per100Val(socPer100km).toFixed(1) + '%');
-            } else {
-                this.setEl('summaryConsumption', '--');
-            }
-        } else {
-            this.setEl('summaryConsumption', '--');
-        }
-
-        // Distance-per-energy efficiency: km/kWh (or mi/kWh). The intuitive
-        // "how far per unit of energy" metric — only meaningful with measured
-        // kWh, so no SoC fallback (that lives in the consumption tile above).
-        if (totalDist > 0.5 && totalEnergy > 0) {
-            const kmPerKwh = totalDist / totalEnergy;
-            this.setEl('summaryEfficiency2', BYD.units.effVal(kmPerKwh).toFixed(1));
-        } else {
-            this.setEl('summaryEfficiency2', '--');
-        }
-
-        if (totalCost > 0) {
-            this.setEl('summaryCost', (this.currency || '$') + totalCost.toFixed(1));
-        } else if (totalEnergy > 0 && this.electricityRate > 0) {
-            const computed = totalEnergy * this.electricityRate;
-            this.setEl('summaryCost', (this.currency || '$') + computed.toFixed(1));
-        } else {
-            this.setEl('summaryCost', '--');
-        }
-
-        // Petrol roll-up — visible only when at least one PHEV trip is in
-        // scope. Shows aggregate litres (or gallons in user's chosen unit)
-        // with a sub-line of total petrol cost when known.
-        var fuelTile = document.getElementById('summaryFuelTile');
-        if (fuelTile) {
-            if (anyPhev && totalLitres > 0) {
-                var label;
-                if (this.fuelUnit === 'gal') {
-                    label = (totalLitres / this.LITRES_PER_GAL).toFixed(1) + ' gal';
-                } else {
-                    label = totalLitres.toFixed(1) + ' L';
-                }
-                this.setEl('summaryFuel', label);
-                fuelTile.style.display = '';
-            } else {
-                fuelTile.style.display = 'none';
-            }
-        }
+        this._renderSummaryMetrics(totalDist, totalEnergy, totalSocDelta, totalCost, totalLitres, anyPhev);
     },
 
-    // Fill every period-summary tile from the daemon's totals for the listed window.
+    // Daemon totals cover the whole listed window, not just loaded pages.
     _renderPeriodTotals(p) {
         const dist = Number(p.totalDistanceKm) || 0;
-        const energy = Number(p.totalEnergyKwh) || 0;
-        const socDelta = Number(p.totalSocDelta) || 0;
-        const cost = Number(p.totalCost) || 0;
-        const litres = Number(p.totalLitres) || 0;
-        this.setEl('summaryTrips', Number(p.tripCount) || 0);
-        this.setEl('summaryDistance', BYD.units.distVal(dist).toFixed(1));
-        this.setEl('summaryTime', ((Number(p.totalDurationSeconds) || 0) / 3600).toFixed(1));
-        this.setEl('summaryEfficiency', p.avgScore != null ? p.avgScore : '--');
-        this.setEl('summaryEnergy', energy > 0 ? energy.toFixed(1) : '--');
+        this._renderSummaryCore(Number(p.tripCount) || 0, BYD.units.num(BYD.units.distVal(dist), 1),
+            BYD.units.num((Number(p.totalDurationSeconds) || 0) / 3600, 1),
+            p.avgScore != null ? p.avgScore : '--');
+        this._renderSummaryMetrics(dist, Number(p.totalEnergyKwh) || 0,
+            Number(p.totalSocDelta) || 0, Number(p.totalCost) || 0,
+            Number(p.totalLitres) || 0, p.anyPhev);
+    },
+
+    // Shared formatting for both daemon and client totals.
+    _renderSummaryMetrics(dist, energy, socDelta, cost, litres, anyPhev) {
+        this.setEl('summaryEnergy', energy > 0 ? BYD.units.num(energy, 1) : '--');
         if (dist > 0.5 && energy > 0) {
-            this.setEl('summaryConsumption', BYD.units.per100Val((energy / dist) * 100).toFixed(1));
+            this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((energy / dist) * 100), 1));
         } else if (dist > 0.5 && socDelta > 0) {
-            this.setEl('summaryConsumption', BYD.units.per100Val((socDelta / dist) * 100).toFixed(1) + '%');
+            this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((socDelta / dist) * 100), 1) + '%');
         } else {
             this.setEl('summaryConsumption', '--');
         }
-        this.setEl('summaryEfficiency2', dist > 0.5 && energy > 0 ? BYD.units.effVal(dist / energy).toFixed(1) : '--');
+        this.setEl('summaryEfficiency2', dist > 0.5 && energy > 0 ? BYD.units.num(BYD.units.effVal(dist / energy), 1) : '--');
         if (cost > 0) {
-            this.setEl('summaryCost', (this.currency || '$') + cost.toFixed(1));
+            this.setEl('summaryCost', BYD.units.money(cost, this.currency || '$', 1));
         } else if (energy > 0 && this.electricityRate > 0) {
-            this.setEl('summaryCost', (this.currency || '$') + (energy * this.electricityRate).toFixed(1));
+            this.setEl('summaryCost', BYD.units.money(energy * this.electricityRate, this.currency || '$', 1));
         } else {
             this.setEl('summaryCost', '--');
         }
         const fuelTile = document.getElementById('summaryFuelTile');
         if (fuelTile) {
-            if (p.anyPhev && litres > 0) {
+            if (anyPhev && litres > 0) {
                 this.setEl('summaryFuel', this.fuelUnit === 'gal'
-                    ? (litres / this.LITRES_PER_GAL).toFixed(1) + ' gal'
-                    : litres.toFixed(1) + ' L');
+                    ? BYD.units.num(litres / this.LITRES_PER_GAL, 1) + ' gal'
+                    : BYD.units.num(litres, 1) + ' L');
                 fuelTile.style.display = '';
             } else {
                 fuelTile.style.display = 'none';
@@ -2760,14 +2470,16 @@ const TRIPS = {
             const kwhPerDist = BYD.units.mode === 'mi' ? kwhPerKm / BYD.units.KM_TO_MI : kwhPerKm;
             noRate.style.display = 'none';
             dataDiv.style.display = 'block';
-            this.setEl('costPerKmValue', this.currency + costPerDist.toFixed(2));
+            this.setEl('costPerKmValue', BYD.units.money(costPerDist, this.currency, 2));
             this.setEl('costPerKmUnit', BYD.units.perDistLabel());
             // Formula capsule below circle (single source of truth — no duplicate text)
             const formulaCapsule = document.getElementById('costFormulaCapsule');
             if (formulaCapsule) {
                 formulaCapsule.textContent = BYD.i18n.t('trip.card.cost_formula', {
-                    kwh: kwhPerDist.toFixed(3),
-                    rate: this.currency + this.electricityRate
+                    kwh: BYD.units.num(kwhPerDist, 3),
+                    // The rate as entered, so keep its own decimals (up to 4).
+                    rate: BYD.units.money(this.electricityRate, this.currency,
+                        Math.min(4, (String(this.electricityRate).split('.')[1] || '').length))
                 });
                 formulaCapsule.style.display = '';
             }
@@ -2790,11 +2502,11 @@ const TRIPS = {
     },
 
     /**
-     * Generic circle gauge renderer — used by range and cost cards.
+     * Shared ring renderer. Score cards supply an explicit, wider glow.
      */
-    renderCircleGauge(canvasId, percent, color) {
+    renderCircleGauge(canvasId, percent, color, scoreGlow) {
         const canvas = document.getElementById(canvasId);
-        if (!canvas) return;
+        if (!canvas) return false;
         const dpr = window.devicePixelRatio || 1;
         const size = 140;
         canvas.width = size * dpr;
@@ -2813,15 +2525,15 @@ const TRIPS = {
         ctx.lineWidth = lineWidth;
         ctx.stroke();
 
-        if (percent > 0) {
+        if (percent > 0 || scoreGlow) {
             const startAngle = -Math.PI / 2;
             const endAngle = startAngle + (percent / 100) * Math.PI * 2;
 
             // Glow
             ctx.beginPath();
             ctx.arc(cx, cy, radius, startAngle, endAngle);
-            ctx.strokeStyle = color.replace(')', ',0.3)').replace('rgb', 'rgba');
-            ctx.lineWidth = lineWidth + 6;
+            ctx.strokeStyle = scoreGlow || color.replace(')', ',0.3)').replace('rgb', 'rgba');
+            ctx.lineWidth = lineWidth + (scoreGlow ? 8 : 6);
             ctx.lineCap = 'round';
             ctx.stroke();
 
@@ -2833,15 +2545,24 @@ const TRIPS = {
             ctx.lineCap = 'round';
             ctx.stroke();
         }
+        return true;
     },
 
     async loadRange() {
+        // A success paints unless a newer success already did; a failure only if nothing newer painted.
+        const seq = this._rangeSeq = (this._rangeSeq || 0) + 1;
         try {
             const resp = await fetch('/api/trips/range');
             const data = await resp.json();
+            const ok = !!data && data.success !== false;
+            if (ok ? seq < (this._rangeOk || 0) : seq < (this._rangeLast || 0)) return;
+            if (ok) this._rangeOk = seq;
+            this._rangeLast = Math.max(this._rangeLast || 0, seq);
             this._applyRangePayload(data);
         } catch (e) {
             console.warn('[Trips] Range load failed:', e);
+            if (seq < (this._rangeLast || 0)) return;
+            this._rangeLast = seq;
             this.renderCircleGauge('rangeCircleCanvas', 0, 'rgba(14,165,233,0.2)');
             this.renderPetrolRange(null);
         }
@@ -2858,6 +2579,7 @@ const TRIPS = {
         try {
             const content = document.getElementById('rangeHeroContent');
             if (!content) return;
+            this._lastRangePayload = data || null;
 
             if (data && data.range && data.range !== null) {
                 const r = data.range;
@@ -2891,116 +2613,33 @@ const TRIPS = {
                 if (capsule && builtIn > 0) {
                     const delta = predicted - builtIn;
                     const deltaSign = delta >= 0 ? '+' : '';
-                    capsule.innerHTML = predicted + ' vs ' + builtIn + ' ' + distLbl + ' <span style="opacity:0.7;margin-left:2px;">(' + deltaSign + delta + ')</span>';
+                    const vsText = this._rangeT('trip.range_vs_builtin', { predicted: predicted, builtIn: builtIn, unit: distLbl })
+                        || predicted + ' vs ' + builtIn + ' ' + distLbl;
+                    capsule.innerHTML = this.esc(vsText) + ' <span style="opacity:0.7;margin-left:2px;">(' + deltaSign + delta + ')</span>';
                     capsule.className = 'range-delta-capsule ' + (delta >= 0 ? 'better' : 'worse');
                     capsule.style.display = '';
                 } else if (capsule) {
-                    capsule.textContent = lower + ' – ' + upper + ' ' + distLbl + ' range';
+                    capsule.textContent = this._rangeT('trip.range_band', { lower: lower, upper: upper, unit: distLbl })
+                        || lower + ' – ' + upper + ' ' + distLbl + ' range';
                     capsule.className = 'range-delta-capsule neutral';
                     capsule.style.display = '';
                 }
 
-                // Build hover tooltip matching score-hero-tooltip design
                 const tooltip = document.getElementById('rangeHeroTooltip');
                 if (tooltip) {
                     tooltip.style.display = '';
-                    let tt = '<div class="range-tooltip-title">' + BYD.i18n.t('trip.range_tooltip_title') + '</div>';
-
-                    tt += '<div class="range-tooltip-row"><span class="range-tooltip-label">' + BYD.i18n.t('trip.range_confidence') + '</span><span class="range-tooltip-value">' + lower + ' – ' + upper + ' ' + distLbl + '</span></div>';
-
-                    // Conditions pills.
-                    // Backend bucketKey formats (see RangeEstimator.java):
-                    //   "suburban_mild_low"          — exact bucket: 3 pills
-                    //   "suburban_mild_low(blend)"   — neighbor blend: 3 pills + mode note
-                    //   "city(profile)"              — speed-profile fallback: 1 pill + mode note
-                    //   "overall"                    — global average: no pills, mode note only
-                    const bucketKey = r.bucketKey || r.bucket_key || '';
-                    const samples = r.sampleCount || r.sample_count || 0;
-                    if (bucketKey) {
-                        const modeMatch = bucketKey.match(/\(([^)]+)\)$/);
-                        const mode = modeMatch ? modeMatch[1] : (bucketKey === 'overall' ? 'overall' : 'exact');
-                        const cleanKey = bucketKey.replace(/\([^)]+\)$/, '');
-                        const parts = cleanKey === 'overall' ? [] : cleanKey.split('_');
-
-                        // Canonical category sets — must match RangeEstimator.computeBucketKey().
-                        // The bucket key is always English in the DB (e.g. "city_mild_low");
-                        // we look up display strings here at render time so the same row
-                        // localises per user.
-                        const SPEEDS = { city: 1, suburban: 1, highway: 1 };
-                        const TEMPS  = { cold: 1, mild: 1, hot: 1 };
-                        const STYLES = { low: 1, mid: 1, high: 1 };
-
-                        const speedLabels = {
-                            city: BYD.i18n.t('trip.speed_label.city'),
-                            suburban: BYD.i18n.t('trip.speed_label.suburban'),
-                            highway: BYD.i18n.t('trip.speed_label.highway')
-                        };
-                        const tempLabels = { cold: BYD.i18n.t('trip.temp_label.cold'), mild: BYD.i18n.t('trip.temp_label.mild'), hot: BYD.i18n.t('trip.temp_label.hot') };
-                        const styleLabels = { low: BYD.i18n.t('trip.style_label.low'), mid: BYD.i18n.t('trip.style_label.mid'), high: BYD.i18n.t('trip.style_label.high') };
-                        const speedColors = { city: 'rgba(99,102,241,0.15);color:#6366F1', suburban: 'rgba(0,212,170,0.15);color:var(--brand-primary)', highway: 'rgba(245,158,11,0.15);color:var(--warning)' };
-                        const tempColors = { cold: 'rgba(14,165,233,0.15);color:#0EA5E9', mild: 'rgba(34,197,94,0.15);color:#22C55E', hot: 'rgba(239,68,68,0.15);color:var(--danger)' };
-                        const styleColors = { low: 'rgba(34,197,94,0.15);color:#22C55E', mid: 'rgba(245,158,11,0.15);color:var(--warning)', high: 'rgba(239,68,68,0.15);color:var(--danger)' };
-                        const neutralPill = 'rgba(148,163,184,0.18);color:var(--text-muted)';
-
-                        // Pull the speed/temp/style tokens out of the cleaned key. The
-                        // canonical layout is "<speed>_<temp>_<style>" but legacy or
-                        // partial data could have fewer/non-canonical tokens; we slot
-                        // each token into the dimension whose vocabulary it matches.
-                        // Anything that doesn't match a known category is dropped so
-                        // we never render the literal string "undefined".
-                        let sp = '', tp = '', st = '';
-                        for (let i = 0; i < parts.length; i++) {
-                            const p = parts[i];
-                            if (!p) continue;
-                            if (!sp && SPEEDS[p]) sp = p;
-                            else if (!tp && TEMPS[p]) tp = p;
-                            else if (!st && STYLES[p]) st = p;
-                        }
-
-                        tt += '<div class="range-tooltip-conditions">';
-                        tt += '<div class="range-tooltip-conditions-label">' + BYD.i18n.t('trip.range_current_conditions') + '</div>';
-                        tt += '<div class="range-tooltip-pills">';
-
-                        if (sp) {
-                            tt += '<span class="range-tooltip-pill" style="background:' + speedColors[sp] + ';">' + speedLabels[sp] + '</span>';
-                        }
-                        if (tp) {
-                            tt += '<span class="range-tooltip-pill" style="background:' + tempColors[tp] + ';">' + tempLabels[tp] + '</span>';
-                        }
-                        if (st) {
-                            tt += '<span class="range-tooltip-pill" style="background:' + styleColors[st] + ';">' + styleLabels[st] + '</span>';
-                        }
-                        // Surface non-canonical bucket keys so we can spot stale
-                        // rows without having to scrape the DB. Quiet for the
-                        // overall/profile/blend forms which legitimately have
-                        // fewer than 3 dimensions.
-                        if (cleanKey !== 'overall' && parts.length >= 1
-                                && (!sp || (parts.length >= 3 && (!tp || !st)))) {
-                            console.warn('[Trips] Range bucket key has unexpected tokens:', bucketKey);
-                        }
-
-                        tt += '</div>';
-
-                        // Explain how the estimate was produced when we fell back
-                        let modeNote = '';
-                        if (mode === 'blend') modeNote = BYD.i18n.t('trip.range_mode_blend');
-                        else if (mode === 'profile') modeNote = BYD.i18n.t('trip.range_mode_profile');
-                        else if (mode === 'overall') modeNote = BYD.i18n.t('trip.range_mode_overall');
-                        if (modeNote) {
-                            tt += '<div class="range-tooltip-samples" style="color:var(--text-muted);font-style:italic;">' + modeNote + '</div>';
-                        }
-
-                        tt += '<div class="range-tooltip-samples">' + BYD.i18n.t('trip.range_based_on', {count: samples}) + '</div>';
-                        tt += '</div>';
-                    }
-
-                    tooltip.innerHTML = tt;
+                    tooltip.innerHTML = this._rangeTooltipHtml(r, lower, upper, distLbl);
                 }
+                this._renderRangeCalibrateRow(r);
             } else {
                 content.innerHTML = '<div class="range-hero-no-data"><div>' + BYD.i18n.t('trip.drive_more_unlock') + '</div></div>';
                 this.renderCircleGauge('rangeCircleCanvas', 0, 'rgba(14,165,233,0.2)');
                 const capsule = document.getElementById('rangeDeltaCapsule');
                 if (capsule) capsule.style.display = 'none';
+                const tooltip = document.getElementById('rangeHeroTooltip');
+                if (tooltip) tooltip.style.display = 'none';
+                this._renderRangeCalibrateRow(null);
+                this._closeRangeCalibration();
             }
 
             // PHEV petrol leg — data.fuelRange is the LEARNED estimate (needs
@@ -3011,11 +2650,302 @@ const TRIPS = {
             this.renderPetrolRange((data && data.fuelRange) || null,
                                    data && data.totalRangeKm,
                                    data && data.halFuelRangeKm);
+            // Until hydration unlocks, the page swallows the Stats tab click.
+            if (this._hydrated) this._openRangeCalibrationFromLink();
         } catch (e) {
             console.warn('[Trips] Range apply failed:', e);
             this.renderCircleGauge('rangeCircleCanvas', 0, 'rgba(14,165,233,0.2)');
             this.renderPetrolRange(null);
         }
+    },
+
+    // ==================== RANGE CALIBRATION ====================
+
+    _rangeT(key, vars) {
+        const v = BYD.i18n.t(key, vars);
+        return (v && v !== key) ? v : '';
+    },
+
+    /** Keeps "320 km" reading left to right inside Hebrew and Arabic sentences. */
+    _rangeLtr(s) {
+        return '\u200E' + s + '\u200E';
+    },
+
+    _rangeEsc(s) {
+        const d = document.createElement('div');
+        d.textContent = s == null ? '' : String(s);
+        return d.innerHTML;
+    },
+
+    /** Range card tooltip: the band, the consumption behind it, and what it rests on. */
+    _rangeTooltipHtml(r, lower, upper, distLbl) {
+        const esc = (s) => this._rangeEsc(s);
+        const row = (label, value) => '<div class="range-tooltip-row"><span class="range-tooltip-label">'
+            + esc(label) + '</span><span class="range-tooltip-value">' + esc(value) + '</span></div>';
+        let tt = '<div class="range-tooltip-title">' + esc(this._rangeT('trip.range_tooltip_title')) + '</div>';
+        tt += row(this._rangeT('trip.range_confidence'), this._rangeLtr(lower + ' – ' + upper + ' ' + distLbl));
+        const kwh = Number(r.kwhPer100Km);
+        if (isFinite(kwh) && kwh > 0) {
+            tt += row(this._rangeT('trip.range_cal.expected_use'),
+                this._rangeLtr(BYD.units.per100Val(kwh).toFixed(1) + ' ' + BYD.units.consumptionLabel()));
+        }
+        const cal = r.calibration;
+        if (cal && cal.sharePct > 0) tt += row(this._rangeT('trip.range_cal.calibration_row'), cal.sharePct + '%');
+        if (r.liveSharePct > 0) tt += row(this._rangeT('trip.range_cal.live_row'), r.liveSharePct + '%');
+        const notes = [];
+        const tf = Number(r.tempFactor);
+        const temp = Number(r.tempC);
+        if (isFinite(tf) && isFinite(temp) && Math.abs(tf - 1) >= 0.01) {
+            notes.push(this._rangeT('trip.range_cal.temp_adjust', { temp: this._rangeLtr(Math.round(temp) + ' °C') }));
+        }
+        const count = Number(r.sampleCount);
+        const basisKm = Number(r.basisKm);
+        if (count > 0 && basisKm > 0) {
+            notes.push(this._rangeT('trip.range_cal.basis', { km: this._rangeLtr(BYD.units.dist(basisKm)), count: count }));
+        }
+        if (notes.length) {
+            tt += '<div class="range-tooltip-conditions">';
+            notes.forEach((n) => { if (n) tt += '<div class="range-tooltip-samples">' + esc(n) + '</div>'; });
+            tt += '</div>';
+        }
+        return tt;
+    },
+
+    _rangeSliderInfo(r) {
+        const sl = r && r.calibrate;
+        const usable = r ? Number(r.usableKwh) : NaN;
+        if (!sl || !(usable > 0) || !(sl.minRangeKm > 0) || !(sl.maxRangeKm > sl.minRangeKm)) return null;
+        return { sl: sl, usable: usable };
+    },
+
+    _renderRangeCalibrateRow(r) {
+        const row = document.getElementById('rangeCalibrateRow');
+        if (!row) return;
+        if (!this._rangeSliderInfo(r)) {
+            row.style.display = 'none';
+            row.innerHTML = '';
+            return;
+        }
+        const cal = r.calibration;
+        const active = !!(cal && cal.sharePct > 0);
+        let html = '';
+        if (active) {
+            html += '<span class="range-cal-chip">' + this._rangeEsc(this._rangeT('trip.range_cal.chip', { pct: cal.sharePct })) + '</span>';
+        }
+        html += '<button type="button" class="range-cal-btn" id="rangeCalibrateBtn">'
+            + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
+            + '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>'
+            + '<span>' + this._rangeEsc(this._rangeT(active ? 'trip.range_cal.adjust' : 'trip.range_cal.button')) + '</span></button>';
+        row.innerHTML = html;
+        row.style.display = '';
+        const btn = document.getElementById('rangeCalibrateBtn');
+        if (btn) {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.openRangeCalibration();
+            });
+        }
+    },
+
+    /** trips.html#calibrate-range opens the sheet once the range has loaded. */
+    _openRangeCalibrationFromLink() {
+        if (this._rangeLinkHandled || window.location.hash !== '#calibrate-range') return;
+        const r = this._lastRangePayload && this._lastRangePayload.range;
+        if (!this._rangeSliderInfo(r)) return;
+        this._rangeLinkHandled = true;
+        try {
+            history.replaceState(null, '', window.location.pathname + window.location.search);
+        } catch (e) { /* keep the hash */ }
+        // The range card lives on the Stats tab; land there under the sheet.
+        const statsTab = document.querySelector('.bottom-tab[data-tab-target="stats"]');
+        if (statsTab && statsTab.getAttribute('aria-selected') !== 'true') statsTab.click();
+        this.openRangeCalibration();
+    },
+
+    _closeRangeCalibration() {
+        const open = document.getElementById('rangeCalBackdrop');
+        if (open && open.parentNode) open.parentNode.removeChild(open);
+        if (this._rangeCalKeyHandler) {
+            document.removeEventListener('keydown', this._rangeCalKeyHandler);
+            this._rangeCalKeyHandler = null;
+        }
+    },
+
+    openRangeCalibration() {
+        const r = this._lastRangePayload && this._lastRangePayload.range;
+        const info = this._rangeSliderInfo(r);
+        if (!info) return;
+        this._closeRangeCalibration();
+        const sl = info.sl;
+        const usable = info.usable;
+        const mi = BYD.units.mode === 'mi';
+        const toDisp = (km) => (mi ? km * BYD.units.KM_TO_MI : km);
+        const toKm = (v) => (mi ? v / BYD.units.KM_TO_MI : v);
+        const minD = Math.ceil(toDisp(sl.minRangeKm));
+        const maxD = Math.floor(toDisp(sl.maxRangeKm));
+        if (!(maxD > minD)) return;
+        const distLbl = BYD.units.distLabel();
+        const cal = r.calibration;
+        const active = !!(cal && cal.sharePct > 0);
+        const tripsD = Math.min(maxD, Math.max(minD, Math.round(toDisp(sl.tripsRangeKm))));
+        const startKm = active ? Number(r.predictedRangeKm) : sl.tripsRangeKm;
+        const startD = Math.min(maxD, Math.max(minD, Math.round(toDisp(startKm))));
+        const t = (k, v) => this._rangeT(k, v);
+        const el = (tag, cls, text) => {
+            const n = document.createElement(tag);
+            if (cls) n.className = cls;
+            if (text != null) n.textContent = text;
+            return n;
+        };
+
+        const backdrop = el('div', 'modal-backdrop');
+        backdrop.id = 'rangeCalBackdrop';
+        backdrop.style.display = 'flex';
+        const card = el('div', 'modal-card range-cal-card');
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        card.setAttribute('aria-labelledby', 'rangeCalTitle');
+        const title = el('h3', 'soh-modal-title', t('trip.range_cal.title'));
+        title.id = 'rangeCalTitle';
+        card.appendChild(title);
+        const soc = Number(r.socPercent);
+        if (isFinite(soc) && soc > 0) card.appendChild(el('p', 'range-cal-prompt', t('trip.range_cal.prompt', { soc: Math.round(soc) })));
+
+        const readout = el('div', 'range-cal-readout');
+        const valueEl = el('span', 'range-cal-value', String(startD));
+        readout.appendChild(valueEl);
+        readout.appendChild(el('span', 'range-cal-unit', distLbl));
+        card.appendChild(readout);
+        const rateEl = el('div', 'range-cal-rate');
+        card.appendChild(rateEl);
+
+        const wrap = el('div', 'range-cal-slider-wrap');
+        wrap.setAttribute('dir', 'ltr');
+        const track = el('div', 'range-cal-track');
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'slider range-cal-slider';
+        input.min = String(minD);
+        input.max = String(maxD);
+        input.step = '1';
+        input.value = String(startD);
+        input.setAttribute('aria-label', t('trip.range_cal.aria_slider'));
+        track.appendChild(input);
+        const tick = el('div', 'range-cal-tick');
+        tick.setAttribute('aria-hidden', 'true');
+        const pct = (tripsD - minD) / (maxD - minD);
+        tick.style.left = 'calc(9px + (100% - 18px) * ' + pct.toFixed(4) + ')';
+        track.appendChild(tick);
+        wrap.appendChild(track);
+        const ends = el('div', 'range-cal-ends');
+        ends.appendChild(el('span', null, minD + ' ' + distLbl));
+        ends.appendChild(el('span', null, maxD + ' ' + distLbl));
+        wrap.appendChild(ends);
+        card.appendChild(wrap);
+        const ltr = (v) => this._rangeLtr(v);
+        card.appendChild(el('p', 'range-cal-trips', t('trip.range_cal.your_trips', { value: ltr(tripsD + ' ' + distLbl) })));
+
+        const carKm = Number(r.builtInRangeKm);
+        if (carKm > 0) {
+            const carD = Math.round(toDisp(carKm));
+            const outside = carD < minD || carD > maxD;
+            card.appendChild(el('p', 'range-cal-note', t(outside ? 'trip.range_cal.car_outside' : 'trip.range_cal.car_shows',
+                { value: ltr(carD + ' ' + distLbl) })));
+        }
+        if (Number(r.liveSharePct) > 0) card.appendChild(el('p', 'range-cal-note', t('trip.range_cal.driving_note')));
+        card.appendChild(el('p', 'range-cal-explain', t('trip.range_cal.explain', { km: BYD.units.dist(300) })));
+        if (active) card.appendChild(el('p', 'range-cal-share', t('trip.range_cal.share', { pct: cal.sharePct })));
+
+        const actions = el('div', 'soh-modal-actions');
+        let removeBtn = null;
+        if (active) {
+            removeBtn = el('button', 'btn btn-secondary range-cal-remove', t('trip.range_cal.remove'));
+            removeBtn.type = 'button';
+            actions.appendChild(removeBtn);
+        }
+        const cancelBtn = el('button', 'btn btn-secondary', t('common.cancel'));
+        cancelBtn.type = 'button';
+        const saveBtn = el('button', 'btn btn-primary', t('common.save'));
+        saveBtn.type = 'button';
+        actions.appendChild(cancelBtn);
+        actions.appendChild(saveBtn);
+        card.appendChild(actions);
+        backdrop.appendChild(card);
+
+        const update = () => {
+            const v = Math.min(maxD, Math.max(minD, Number(input.value) || startD));
+            valueEl.textContent = String(v);
+            const kwh100 = usable / toKm(v) * 100;
+            rateEl.textContent = this._rangeLtr('≈ ' + BYD.units.per100Val(kwh100).toFixed(1) + ' ' + BYD.units.consumptionLabel());
+            input.setAttribute('aria-valuetext', v + ' ' + distLbl);
+        };
+        input.addEventListener('input', update);
+        input.addEventListener('change', update);
+        update();
+
+        const close = () => this._closeRangeCalibration();
+        const setBusy = (busy) => {
+            [saveBtn, cancelBtn, removeBtn, input].forEach((b) => { if (b) b.disabled = busy; });
+        };
+        backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+        cancelBtn.addEventListener('click', close);
+        this._rangeCalKeyHandler = (e) => { if (e.key === 'Escape' || e.keyCode === 27) close(); };
+        document.addEventListener('keydown', this._rangeCalKeyHandler);
+
+        saveBtn.addEventListener('click', async () => {
+            const v = Math.min(maxD, Math.max(minD, Number(input.value) || startD));
+            const km = toKm(v);
+            setBusy(true);
+            const res = await this._sendRangeCalibration('POST', { kwhPer100Km: usable / km * 100, rangeKm: km });
+            setBusy(false);
+            this._finishRangeCalibration(res, 'trip.range_cal.saved');
+        });
+        if (removeBtn) {
+            removeBtn.addEventListener('click', async () => {
+                setBusy(true);
+                const res = await this._sendRangeCalibration('DELETE', null);
+                setBusy(false);
+                this._finishRangeCalibration(res, 'trip.range_cal.removed');
+            });
+        }
+        document.body.appendChild(backdrop);
+        card.tabIndex = -1;
+        try { card.focus(); } catch (e) { /* focus is best effort */ }
+    },
+
+    async _sendRangeCalibration(method, body) {
+        try {
+            const opts = { method: method };
+            if (body) {
+                opts.headers = { 'Content-Type': 'application/json' };
+                opts.body = JSON.stringify(body);
+            }
+            const resp = await fetch('/api/trips/range/calibration', opts);
+            let data = null;
+            try { data = await resp.json(); } catch (e) { data = null; }
+            return { ok: resp.ok && !!data && data.success === true, status: resp.status, data: data };
+        } catch (e) {
+            console.warn('[Trips] Range calibration failed:', e);
+            return { ok: false, status: 0, data: null };
+        }
+    },
+
+    _finishRangeCalibration(res, doneKey) {
+        const toast = (msg, kind) => { if (msg && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, kind); };
+        if (res.ok) {
+            this._closeRangeCalibration();
+            this._applyRangePayload(res.data);
+            toast(this._rangeT(doneKey), 'success');
+            return;
+        }
+        const reason = res.data && res.data.reason;
+        if (res.status === 409 && (reason === 'out_of_band' || reason === 'no_model')) {
+            this._closeRangeCalibration();
+            toast(this._rangeT('trip.range_cal.stale'), 'info');
+            this.loadRange();
+            return;
+        }
+        toast(this._rangeT('trip.range_cal.failed') || BYD.i18n.t('common.error'), 'error');
     },
 
     /**
@@ -3109,6 +3039,7 @@ const TRIPS = {
     },
 
     _clearDetailCanvas(id) {
+        if (id === 'timelineChart') this._releaseTimelineBase();
         const canvas = document.getElementById(id);
         if (!canvas) return;
         canvas.onmousemove = null;
@@ -3134,6 +3065,7 @@ const TRIPS = {
         this.telemetryCache = null;
         this.currentTripData = null;
         this._timelineAxis = null;
+        this._socTrack = null;
         this.routeLayer = null;
         this.sliderMarker = null;
         this._mapRetries = 0;
@@ -3286,8 +3218,35 @@ const TRIPS = {
         return true;
     },
 
+    // Recordings Timeline for this trip's window; ES5 because this page runs in the in-car WebView.
+    _showWatchDrive: function (trip) {
+        var sub = document.getElementById('detailSubtitle');
+        if (!sub || !sub.parentNode) return;
+        var link = document.getElementById('tripWatchDriveLink');
+        var start = new Date(trip.startTime || trip.start_time).getTime();
+        var end = new Date(trip.endTime || trip.end_time || 0).getTime();
+        if (!isFinite(start) || start <= 0) {
+            if (link) link.style.display = 'none';
+            return;
+        }
+        if (!link) {
+            link = document.createElement('a');
+            link.id = 'tripWatchDriveLink';
+            link.className = 'detail-back-btn';
+            link.style.cssText = 'display:inline-flex;margin-top:12px;text-decoration:none;';
+            link.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span></span>';
+            sub.parentNode.insertBefore(link, sub.nextSibling);
+        }
+        var label = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t('tlview.watchDrive') : null;
+        link.lastChild.textContent = (label && label !== 'tlview.watchDrive') ? label : 'Watch this drive';
+        link.href = 'events.html?view=timeline&t=' + start + (isFinite(end) && end > start ? '&end=' + end : '');
+        link.style.display = 'inline-flex';
+    },
+
     async showDetail(tripId) {
         const detailRequest = this._beginDetailRequest(tripId);
+        this._pagerTripId = tripId;
+        this._paintTripPager();
         let summaryBound = false;
         document.getElementById('tripListView').classList.add('hidden');
         document.getElementById('tripDetail').classList.add('active');
@@ -3313,10 +3272,11 @@ const TRIPS = {
             const start = new Date(trip.startTime || trip.start_time);
             const lang = BYD.i18n.getLang();
             this.setEl('detailTitle', start.toLocaleDateString(lang, { weekday: 'long', month: 'long', day: 'numeric' }));
-            this.setEl('detailSubtitle', start.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) +
-                ' – ' + new Date(trip.endTime || trip.end_time).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }));
+            this.setEl('detailSubtitle', BYD.clock.time(start, lang) +
+                ' – ' + BYD.clock.time(new Date(trip.endTime || trip.end_time), lang));
+            this._showWatchDrive(trip);
             this.setEl('detailDuration', this.formatDuration(trip.durationSeconds || trip.duration_seconds || 0));
-            this.setEl('detailSocDelta', socPair ? ((trip.socStart || trip.soc_start || 0) - (trip.socEnd || trip.soc_end || 0)).toFixed(2) + '%' : '--');
+            this.setEl('detailSocDelta', socPair ? BYD.units.num((trip.socStart || trip.soc_start || 0) - (trip.socEnd || trip.soc_end || 0), 2) + '%' : '--');
             // Show energy kWh or efficiency
             const detailEnergy = trip.energyUsedKwh || trip.energy_used_kwh || 0;
             // Signed net energy: negative when the pack ended FULLER than it
@@ -3336,8 +3296,8 @@ const TRIPS = {
             // reads) fall through every real branch — show '--', not "0.00".
             const detailEffSoc = trip.efficiencySocPerKm || trip.efficiency_soc_per_km || 0;
             this.setEl('detailEfficiency', recovered ? '--'
-                : (displayEnergy !== 0 ? (energyMetered ? displayEnergy.toFixed(3) : displayEnergy.toFixed(2)) + ' kWh'
-                : (energyMetered ? '0.000 kWh' : (detailEffSoc > 0 ? detailEffSoc.toFixed(2) : '--'))));
+                : (displayEnergy !== 0 ? BYD.units.num(displayEnergy, energyMetered ? 3 : 2) + ' kWh'
+                : (energyMetered ? BYD.units.num(0, 3) + ' kWh' : (detailEffSoc > 0 ? BYD.units.num(detailEffSoc, 2) : '--'))));
             // Average consumption: kWh/100km or %/100km — convert per-100 rate
             // when the user is on miles (kWh/100mi = kWh/100km / KM_TO_MI).
             const tripDist = trip.distanceKm || trip.distance_km || 0;
@@ -3345,19 +3305,19 @@ const TRIPS = {
                 this.setEl('detailConsumption', '--');
             } else if (tripDist > 0.1 && displayEnergy !== 0) {
                 const per100km = (displayEnergy / tripDist) * 100;
-                this.setEl('detailConsumption', BYD.units.per100Val(per100km).toFixed(2));
+                this.setEl('detailConsumption', BYD.units.num(BYD.units.per100Val(per100km), 2));
             } else if (tripDist > 0.1 && energyMetered) {
                 // Metered zero over a real distance — report the rate as 0, not
                 // "--": the vehicle measured it and it genuinely drew nothing
                 // (e.g. a PHEV leg driven entirely on the engine).
-                this.setEl('detailConsumption', (0).toFixed(2));
+                this.setEl('detailConsumption', BYD.units.num(0, 2));
             } else if (tripDist > 0.1) {
                 // SoC-based consumption needs BOTH bookends — a failed end
                 // read (stored 0) would fabricate a full-pack consumption.
                 const socDelta = (trip.socStart || trip.soc_start || 0) - (trip.socEnd || trip.soc_end || 0);
                 if (socPair && socDelta > 0) {
                     const socPer100km = (socDelta / tripDist) * 100;
-                    this.setEl('detailConsumption', BYD.units.per100Val(socPer100km).toFixed(2) + '%');
+                    this.setEl('detailConsumption', BYD.units.num(BYD.units.per100Val(socPer100km), 2) + '%');
                 } else {
                     this.setEl('detailConsumption', '--');
                 }
@@ -3368,20 +3328,20 @@ const TRIPS = {
             // only — mirrors the period-summary tile.
             if (!recovered && tripDist > 0.1 && detailEnergy > 0) {
                 const kmPerKwh = tripDist / detailEnergy;
-                this.setEl('detailEfficiency2', BYD.units.effVal(kmPerKwh).toFixed(1));
+                this.setEl('detailEfficiency2', BYD.units.num(BYD.units.effVal(kmPerKwh), 1));
             } else {
                 this.setEl('detailEfficiency2', '--');
             }
-            this.setEl('detailDistance', BYD.units.distVal(trip.distanceKm || trip.distance_km || 0).toFixed(2));
-            this.setEl('detailAvgSpeed', BYD.units.speedVal(trip.avgSpeedKmh || trip.avg_speed_kmh || 0).toFixed(2));
-            this.setEl('detailMaxSpeed', BYD.units.speedVal(trip.maxSpeedKmh || trip.max_speed_kmh || 0).toFixed(2));
+            this.setEl('detailDistance', BYD.units.num(BYD.units.distVal(trip.distanceKm || trip.distance_km || 0), 2));
+            this.setEl('detailAvgSpeed', BYD.units.num(BYD.units.speedVal(trip.avgSpeedKmh || trip.avg_speed_kmh || 0), 2));
+            this.setEl('detailMaxSpeed', BYD.units.num(BYD.units.speedVal(trip.maxSpeedKmh || trip.max_speed_kmh || 0), 2));
             // Each SoC bookend shows only if IT was read (>0): a recovery-
             // finalized row keeps a real start SoC but has no end read, and
             // rendering that missing side as "0.00%" reads as a dead pack.
             const detailSocStartVal = trip.socStart || trip.soc_start || 0;
             const detailSocEndVal = trip.socEnd || trip.soc_end || 0;
-            this.setEl('detailSocStart', detailSocStartVal > 0 ? detailSocStartVal.toFixed(2) + '%' : '--');
-            this.setEl('detailSocEnd', detailSocEndVal > 0 ? detailSocEndVal.toFixed(2) + '%' : '--');
+            this.setEl('detailSocStart', detailSocStartVal > 0 ? BYD.units.num(detailSocStartVal, 2) + '%' : '--');
+            this.setEl('detailSocEnd', detailSocEndVal > 0 ? BYD.units.num(detailSocEndVal, 2) + '%' : '--');
 
             // Odometer tiles — absolute start/end readings, unit-aware. Only
             // shown when both are present (>0); recovered trips and HALs that
@@ -3420,14 +3380,14 @@ const TRIPS = {
             const fuelEndTile = document.getElementById('detailFuelEndTile');
             const litresTile = document.getElementById('detailLitresUsedTile');
             if (detailFuelStart >= 0 && detailFuelEnd >= 0) {
-                this.setEl('detailFuelStart', detailFuelStart.toFixed(2) + '%');
-                this.setEl('detailFuelEnd', detailFuelEnd.toFixed(2) + '%');
+                this.setEl('detailFuelStart', BYD.units.num(detailFuelStart, 2) + '%');
+                this.setEl('detailFuelEnd', BYD.units.num(detailFuelEnd, 2) + '%');
                 if (fuelStartTile) fuelStartTile.style.display = '';
                 if (fuelEndTile) fuelEndTile.style.display = '';
                 if (detailLitres > 0) {
                     var litresLabel = this.fuelUnit === 'gal'
-                        ? (detailLitres / this.LITRES_PER_GAL).toFixed(2) + ' gal'
-                        : detailLitres.toFixed(2) + ' L';
+                        ? BYD.units.num(detailLitres / this.LITRES_PER_GAL, 2) + ' gal'
+                        : BYD.units.num(detailLitres, 2) + ' L';
                     this.setEl('detailLitresUsed', litresLabel);
                     if (litresTile) litresTile.style.display = '';
                 } else if (litresTile) {
@@ -3464,7 +3424,7 @@ const TRIPS = {
             // separate breakdown card for PHEV trips that ran ICE.
             const detailCost = trip.tripCost || trip.trip_cost || 0;
             const detailCurrency = trip.currency || this.currency || '$';
-            this.setEl('detailCost', (!recovered && detailCost > 0) ? detailCurrency + detailCost.toFixed(2) : '--');
+            this.setEl('detailCost', (!recovered && detailCost > 0) ? BYD.units.money(detailCost, detailCurrency, 2) : '--');
             if (recovered) { this.renderCostBreakdown(null, detailCurrency); } else { this.renderCostBreakdown(trip, detailCurrency); }
 
             // A recovered trip has no driving-DNA scores (not in telemetry), so
@@ -3584,6 +3544,7 @@ const TRIPS = {
     },
 
     hideDetail() {
+        this._pagerTripId = null;
         this._cancelDetailRequest();
         this._resetDetailViewState();
         const detail = document.getElementById('tripDetail');
@@ -3609,11 +3570,27 @@ const TRIPS = {
         }
 
         const key = useElapsed ? 'e' : 't';
+        // Wall-clock corrections can make legacy timestamps run backwards.
+        // Only use binary search when the chosen axis is actually ordered.
+        let ordered = useElapsed;
+        if (!useElapsed && samples && samples.length) {
+            ordered = true;
+            let previous = -Infinity;
+            for (let i = 0; i < samples.length; i++) {
+                const t = samples[i] && samples[i].t;
+                if (typeof t !== 'number' || !isFinite(t) || t < previous) {
+                    ordered = false;
+                    break;
+                }
+                previous = t;
+            }
+        }
         const start = samples && samples.length ? samples[0][key] : 0;
         const end = samples && samples.length ? samples[samples.length - 1][key] : start;
         return {
             samples: samples,
             key: key,
+            ordered: ordered,
             start: start,
             end: end,
             range: end - start || 1
@@ -3625,6 +3602,77 @@ const TRIPS = {
             this._timelineAxis = this._selectTimelineAxis(samples);
         }
         return this._timelineAxis;
+    },
+
+    _closestTimelineSample(samples, axisKey, target) {
+        const axis = this._timelineAxisFor(samples);
+        if (axis.ordered && axis.key === axisKey && isFinite(target)) {
+            const lowerBound = value => {
+                let lo = 0, hi = samples.length;
+                while (lo < hi) {
+                    const mid = lo + Math.floor((hi - lo) / 2);
+                    if (samples[mid][axisKey] < value) lo = mid + 1;
+                    else hi = mid;
+                }
+                return lo;
+            };
+            const right = lowerBound(target);
+            if (right === 0) return 0;
+            const leftValue = samples[right - 1][axisKey];
+            if (right < samples.length && samples[right][axisKey] - target < target - leftValue) {
+                return right;
+            }
+            // Match the old strict-less-than scan: earliest row wins ties,
+            // including duplicate timestamps on the left of the target.
+            return isFinite(target - leftValue) ? lowerBound(leftValue) : 0;
+        }
+        let closest = 0, minDiff = Infinity;
+        for (let i = 0; i < samples.length; i++) {
+            const diff = Math.abs(samples[i][axisKey] - target);
+            if (diff < minDiff) { minDiff = diff; closest = i; }
+        }
+        return closest;
+    },
+
+    /** A telemetry row's recorded battery SoC ('so'), or NaN. 0 is "no reading", as for a trip's SoC. */
+    _socReading(sample) {
+        const so = sample ? Number(sample.so) : NaN;
+        return isFinite(so) && so > 0 && so <= 100 ? so : NaN;
+    },
+
+    /**
+     * The battery SoC the car reported along the trip, or null when no row carries one (trips
+     * recorded before rows carried SoC). at[i] is row i's reading, or the previous one held for
+     * up to _socHoldMs. Those older trips get no SoC line: the straight line from start to end
+     * SoC drawn before misread any trip whose charge was held (a PHEV in HEV mode) or rose.
+     */
+    _socTrackFor(samples) {
+        if (this._socTrack && this._socTrack.samples === samples) return this._socTrack.track;
+        const axisKey = this._timelineAxisFor(samples).key;
+        let track = null;
+        if (samples && samples.length) {
+            const at = new Array(samples.length);
+            let heldSoc = NaN, heldAt = NaN;
+            let first = NaN, last = NaN, min = Infinity, max = -Infinity;
+            for (let i = 0; i < samples.length; i++) {
+                const soc = this._socReading(samples[i]);
+                const t = samples[i] ? samples[i][axisKey] : NaN;
+                if (isFinite(soc)) {
+                    heldSoc = soc;
+                    heldAt = t;
+                    if (!isFinite(first)) first = soc;
+                    last = soc;
+                    if (soc < min) min = soc;
+                    if (soc > max) max = soc;
+                    at[i] = soc;
+                } else {
+                    at[i] = t - heldAt <= this._socHoldMs ? heldSoc : NaN;
+                }
+            }
+            if (isFinite(first)) track = { at: at, first: first, last: last, min: min, max: max };
+        }
+        this._socTrack = { samples: samples, track: track };
+        return track;
     },
 
     setupTimelineSlider(samples) {
@@ -3690,7 +3738,7 @@ const TRIPS = {
         for (var i = lo; i < hi; i++) {
             var a = samples[i];
             var b = samples[i + 1];
-            if (!a || !b || !a.la || !a.lo || !b.la || !b.lo) continue;
+            if (!a || !b || !this._telemetryHasGps(a) || !this._telemetryHasGps(b)) continue;
             if (Math.abs(b.la - a.la) < minDelta && Math.abs(b.lo - a.lo) < minDelta) continue;
             var dLon = (b.lo - a.lo) * Math.PI / 180;
             var lat1 = a.la * Math.PI / 180;
@@ -3707,7 +3755,7 @@ const TRIPS = {
         return Math.atan2(sumSin / pairs, sumCos / pairs) * 180 / Math.PI;
     },
 
-    updateSliderDisplay(idx) {
+    updateSliderDisplay(idx, skipTimeline) {
         const samples = this.telemetryCache;
         if (!samples || idx >= samples.length) return;
         const s = samples[idx];
@@ -3722,18 +3770,13 @@ const TRIPS = {
         this.setEl('sliderBrake', s.b || 0);
         this.setEl('sliderCurrentTime', min + ':' + (sec < 10 ? '0' : '') + sec);
 
-        // SoC interpolated
-        const tripData = this.currentTripData;
-        if (tripData) {
-            const socS = parseFloat(tripData.socStart || tripData.soc_start || 0);
-            const socE = parseFloat(tripData.socEnd || tripData.soc_end || 0);
-            const totalSamples = samples.length - 1;
-            const socAtIdx = totalSamples > 0 ? socS + (socE - socS) * (idx / totalSamples) : socS;
-            this.setEl('sliderSoc', socAtIdx.toFixed(1));
-        }
+        // SoC the car reported at this row ('--' on trips recorded without per-row SoC)
+        const socTrack = this._socTrackFor(samples);
+        const socAtIdx = socTrack ? socTrack.at[idx] : NaN;
+        this.setEl('sliderSoc', isFinite(socAtIdx) ? socAtIdx.toFixed(1) : '--');
 
         // 2. Sync Map Marker with heading rotation
-        if (this.leafletMap && this.sliderMarker && s.la && s.lo) {
+        if (this.leafletMap && this.sliderMarker && this._telemetryHasGps(s)) {
             this.sliderMarker.setLatLng([s.la, s.lo]);
             // Compute a smoothed heading.
             //
@@ -3780,7 +3823,7 @@ const TRIPS = {
 
         // 3. Sync Timeline chart scrubber
         const tlCanvas = document.getElementById('timelineChart');
-        if (tlCanvas && samples.length > 1) {
+        if (!skipTimeline && tlCanvas && samples.length > 1) {
             this.renderTimeline(tlCanvas, samples, idx);
         }
     },
@@ -3877,14 +3920,14 @@ const TRIPS = {
             // This trip vs route average
             html += '<div class="rc-compare">';
             html += '<div class="rc-col"><div class="td-eyebrow">' + esc(tr('trip.route_compare.this_trip', 'This trip')) + '</div>';
-            if (tripEnergy > 0) html += stat(this.ICON_ELECTRIC, tripEnergy.toFixed(1) + ' kWh');
+            if (tripEnergy > 0) html += stat(this.ICON_ELECTRIC, BYD.units.num(tripEnergy, 1) + ' kWh');
             html += stat(IC_CLOCK, minutes(tripDur));
-            if (tripCost > 0) html += stat(IC_COST, currency + tripCost.toFixed(1));
+            if (tripCost > 0) html += stat(IC_COST, BYD.units.money(tripCost, currency, 1));
             html += '</div>';
             html += '<div class="rc-col is-avg"><div class="td-eyebrow">' + esc(tr('trip.route_compare.route_avg', 'Route average')) + '</div>';
-            if (avgEnergy > 0) html += stat(this.ICON_ELECTRIC, avgEnergy.toFixed(1) + ' kWh');
+            if (avgEnergy > 0) html += stat(this.ICON_ELECTRIC, BYD.units.num(avgEnergy, 1) + ' kWh');
             html += stat(IC_CLOCK, minutes(avgDur));
-            if (avgCost > 0) html += stat(IC_COST, currency + avgCost.toFixed(1));
+            if (avgCost > 0) html += stat(IC_COST, BYD.units.money(avgCost, currency, 1));
             html += '</div>';
             html += '</div>';
 
@@ -3905,13 +3948,13 @@ const TRIPS = {
             html += '<div class="td-eyebrow rc-list-head">' + esc(tr('trip.route_compare.trips_on_route', 'Trips on this route ({count})', { count: data.count })) + '</div>';
             const bestLabel = tr('trip.route_legend_best', 'Best');
             similar.slice(0, 5).forEach(function(t) {
-                var date = new Date(t.startTime || t.start_time).toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+                var date = new Date(t.startTime || t.start_time).toLocaleDateString(BYD.i18n.getLang(), BYD.clock.options({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
                 var energy = (t.energyUsedKwh || t.energy_used_kwh || 0);
                 var cost = t.tripCost || t.trip_cost || 0;
                 var isBest = t.id === stats.bestTripId;
                 html += '<button type="button" class="route-comparison-item" onclick="TRIPS.showDetail(' + Number(t.id) + ')">';
                 html += '<span class="route-comparison-date">' + esc(date) + (isBest ? '<span class="rc-best">' + esc(bestLabel) + '</span>' : '') + '</span>';
-                html += '<span class="route-comparison-eff">' + esc((energy > 0 ? energy.toFixed(1) + ' kWh' : '--') + (cost > 0 ? ' · ' + currency + cost.toFixed(0) : '')) + '</span>';
+                html += '<span class="route-comparison-eff">' + esc((energy > 0 ? BYD.units.num(energy, 1) + ' kWh' : '--') + (cost > 0 ? ' · ' + BYD.units.money(cost, currency, 0) : '')) + '</span>';
                 html += ico('<path d="m9 18 6-6-6-6"/>', 'rc-chevron');
                 html += '</button>';
             });
@@ -4229,13 +4272,12 @@ const TRIPS = {
         var distKm = trip.distanceKm || trip.distance_km || 0;
         var totalCost = trip.tripCost || trip.trip_cost || 0;
 
-        // Escape the currency symbol — every other interpolated value is a
-        // numeric .toFixed string that can't contain HTML metacharacters.
+        // Escape the amounts, which carry the currency symbol; the other
+        // interpolated values are numbers that can't contain HTML metacharacters.
         var esc = (function () {
             var d = document.createElement('div');
             return function (s) { d.textContent = s == null ? '' : String(s); return d.innerHTML; };
         })();
-        var curEsc = esc(currency);
 
         var rows = [];
         var title = '<div class="td-eyebrow">' + esc(BYD.i18n.t('trip.cost_breakdown_title')) + '</div>';
@@ -4243,19 +4285,19 @@ const TRIPS = {
         if (electricCost > 0) {
             rows.push('<div class="cb-row">'
                 + '<span class="cb-label">' + this.ICON_ELECTRIC + esc(BYD.i18n.t('trip.cost_electric_line', {
-                    kwh: energyKwh.toFixed(1),
-                    rate: currency + rate.toFixed(2)
+                    kwh: BYD.units.num(energyKwh, 1),
+                    rate: BYD.units.money(rate, currency, 2)
                   })) + '</span>'
-                + '<span class="cb-val">' + curEsc + electricCost.toFixed(2) + '</span>'
+                + '<span class="cb-val">' + esc(BYD.units.money(electricCost, currency, 2)) + '</span>'
                 + '</div>');
         }
         if (fuelCost > 0) {
             rows.push('<div class="cb-row">'
                 + '<span class="cb-label">' + this.ICON_PETROL + esc(BYD.i18n.t('trip.cost_petrol_line', {
-                    litres: litres.toFixed(2),
-                    rate: currency + fuelPrice.toFixed(2)
+                    litres: BYD.units.num(litres, 2),
+                    rate: BYD.units.money(fuelPrice, currency, 2)
                   })) + '</span>'
-                + '<span class="cb-val">' + curEsc + fuelCost.toFixed(2) + '</span>'
+                + '<span class="cb-val">' + esc(BYD.units.money(fuelCost, currency, 2)) + '</span>'
                 + '</div>');
         } else if (isPhev && litres <= 0 && this.tankCapacityL <= 0) {
             // PHEV with no metered fuel and no tank size set — surface a
@@ -4267,7 +4309,7 @@ const TRIPS = {
         }
         rows.push('<div class="cb-row is-total">'
             + '<span class="cb-label">' + esc(BYD.i18n.t('trip.cost_total_line')) + '</span>'
-            + '<span class="cb-val">' + curEsc + totalCost.toFixed(2) + '</span>'
+            + '<span class="cb-val">' + esc(BYD.units.money(totalCost, currency, 2)) + '</span>'
             + '</div>');
 
         // l/100km capsule + HEV mode share — these are useful diagnostics
@@ -4275,7 +4317,7 @@ const TRIPS = {
         var foot = [];
         if (litres > 0 && distKm > 0.1) {
             var lp100 = (litres * 100) / distKm;
-            foot.push(BYD.i18n.t('trip.consumption_l_per_100km', { value: lp100.toFixed(1) }));
+            foot.push(BYD.i18n.t('trip.consumption_l_per_100km', { value: BYD.units.num(lp100, 1) }));
         }
         // HEV mode share. Prefer DISTANCE: the engine idles in traffic and runs at low speed, so
         // its share of the trip's TIME badly understates how far the car actually moved on it —
@@ -4389,52 +4431,12 @@ const TRIPS = {
     // ==================== SCORE CIRCLE ====================
 
     renderScoreCircle(score) {
-        const canvas = document.getElementById('scoreCircleCanvas');
-        if (!canvas) return;
-
-        const dpr = window.devicePixelRatio || 1;
-        const size = 140;
-        canvas.width = size * dpr;
-        canvas.height = size * dpr;
-        canvas.style.width = size + 'px';
-        canvas.style.height = size + 'px';
-
-        const ctx = canvas.getContext('2d');
-        ctx.scale(dpr, dpr);
-
-        const cx = size / 2, cy = size / 2, radius = 58, lineWidth = 8;
-
-        let color, glowColor;
-        if (score >= 80) { color = '#22C55E'; glowColor = 'rgba(34,197,94,0.3)'; }
-        else if (score >= 60) { color = '#00D4AA'; glowColor = 'rgba(0,212,170,0.3)'; }
-        else if (score >= 40) { color = '#F59E0B'; glowColor = 'rgba(245,158,11,0.3)'; }
-        else { color = '#EF4444'; glowColor = 'rgba(239,68,68,0.3)'; }
-
-        // Background ring
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = this.colors.arcTrack;
-        ctx.lineWidth = lineWidth;
-        ctx.stroke();
-
-        const startAngle = -Math.PI / 2;
-        const endAngle = startAngle + (score / 100) * Math.PI * 2;
-
-        // Glow
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, startAngle, endAngle);
-        ctx.strokeStyle = glowColor;
-        ctx.lineWidth = lineWidth + 8;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-
-        // Main arc
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, startAngle, endAngle);
-        ctx.strokeStyle = color;
-        ctx.lineWidth = lineWidth;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        let cls, color, rgb;
+        if (score >= 80) { cls = 'excellent'; color = '#22C55E'; rgb = '34,197,94'; }
+        else if (score >= 60) { cls = 'good'; color = '#00D4AA'; rgb = '0,212,170'; }
+        else if (score >= 40) { cls = 'average'; color = '#F59E0B'; rgb = '245,158,11'; }
+        else { cls = 'poor'; color = '#EF4444'; rgb = '239,68,68'; }
+        if (!this.renderCircleGauge('scoreCircleCanvas', score, color, `rgba(${rgb},0.3)`)) return;
 
         // Update text
         const numberEl = document.getElementById('scoreHeroNumber');
@@ -4443,12 +4445,7 @@ const TRIPS = {
         if (numberEl) numberEl.textContent = score;
         if (starEl) starEl.style.color = color;
 
-        let label, cls, tierKey;
-        if (score >= 80) { tierKey = 'excellent'; cls = 'excellent'; }
-        else if (score >= 60) { tierKey = 'good'; cls = 'good'; }
-        else if (score >= 40) { tierKey = 'average'; cls = 'average'; }
-        else { tierKey = 'needs_improvement'; cls = 'poor'; }
-        label = BYD.i18n.t('trip.tier.' + tierKey);
+        const label = BYD.i18n.t('trip.tier.' + (cls === 'poor' ? 'needs_improvement' : cls));
 
         if (labelEl) {
             labelEl.textContent = label;
@@ -4458,19 +4455,10 @@ const TRIPS = {
         // Dynamic card background based on score tier
         const card = document.getElementById('scoreHeroCard');
         if (card) {
-            if (score >= 80) {
-                card.style.background = 'linear-gradient(135deg, rgba(34,197,94,0.1) 0%, rgba(34,197,94,0.04) 100%)';
-                card.style.borderColor = 'rgba(34,197,94,0.2)';
-            } else if (score >= 60) {
-                card.style.background = 'linear-gradient(135deg, rgba(0,212,170,0.08) 0%, rgba(14,165,233,0.06) 100%)';
-                card.style.borderColor = 'rgba(0,212,170,0.15)';
-            } else if (score >= 40) {
-                card.style.background = 'linear-gradient(135deg, rgba(245,158,11,0.1) 0%, rgba(245,158,11,0.04) 100%)';
-                card.style.borderColor = 'rgba(245,158,11,0.2)';
-            } else {
-                card.style.background = 'linear-gradient(135deg, rgba(239,68,68,0.1) 0%, rgba(239,68,68,0.04) 100%)';
-                card.style.borderColor = 'rgba(239,68,68,0.2)';
-            }
+            card.style.background = cls === 'good'
+                ? 'linear-gradient(135deg, rgba(0,212,170,0.08) 0%, rgba(14,165,233,0.06) 100%)'
+                : `linear-gradient(135deg, rgba(${rgb},0.1) 0%, rgba(${rgb},0.04) 100%)`;
+            card.style.borderColor = `rgba(${rgb},${cls === 'good' ? 0.15 : 0.2})`;
         }
 
         // Update tooltip content based on score and DNA breakdown
@@ -4484,21 +4472,12 @@ const TRIPS = {
         // Highlight active tier
         tierPills.forEach(pill => {
             pill.classList.remove('active');
-            if (score >= 80 && pill.classList.contains('t-excellent')) pill.classList.add('active');
-            else if (score >= 60 && score < 80 && pill.classList.contains('t-good')) pill.classList.add('active');
-            else if (score >= 40 && score < 60 && pill.classList.contains('t-average')) pill.classList.add('active');
-            else if (score < 40 && pill.classList.contains('t-poor')) pill.classList.add('active');
+            if ((cls !== 'poor' || score < 40) && pill.classList.contains('t-' + cls)) {
+                pill.classList.add('active');
+            }
         });
 
-        // Dynamic description based on score tier
-        if (tooltipDesc) {
-            var descKey;
-            if (score >= 80) descKey = 'excellent';
-            else if (score >= 60) descKey = 'good';
-            else if (score >= 40) descKey = 'average';
-            else descKey = 'poor';
-            tooltipDesc.textContent = BYD.i18n.t('trip.tier_desc.' + descKey);
-        }
+        if (tooltipDesc) tooltipDesc.textContent = BYD.i18n.t('trip.tier_desc.' + cls);
 
         // Dynamic tip based on actual weakest DNA score. Score keys are read
         // from the API (snake_case server, camelCase legacy alias); both shapes
@@ -4726,128 +4705,95 @@ const TRIPS = {
 
     // ==================== TIMELINE CHART ====================
 
+    _releaseTimelineBase() {
+        if (this._timelineBase) {
+            // Release the extra backing store rather than retaining the last trip.
+            this._timelineBase.image.width = 0;
+            this._timelineBase = null;
+        }
+    },
+
     renderTimeline(canvas, telemetry, highlightIdx) {
         const dpr = window.devicePixelRatio || 1;
         const rect = canvas.getBoundingClientRect();
-        // Fallback for zero-height containers on old WebView without aspect-ratio
+        // Fallback for zero-height containers on old WebView without aspect-ratio.
         const w = rect.width || 300;
         const h = rect.height > 0 ? rect.height : 160;
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        canvas.style.width = w + 'px';
-        canvas.style.height = h + 'px';
-        const ctx = canvas.getContext('2d');
-        ctx.scale(dpr, dpr);
-
         const pad = { top: 10, right: 40, bottom: 25, left: 50 };
         const cw = w - pad.left - pad.right;
         const ch = h - pad.top - pad.bottom;
-
-        ctx.clearRect(0, 0, w, h);
-        if (!telemetry || telemetry.length < 2) return;
+        if (!telemetry || telemetry.length < 2) {
+            this._releaseTimelineBase();
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+            canvas.style.width = w + 'px';
+            canvas.style.height = h + 'px';
+            return;
+        }
 
         const axis = this._timelineAxisFor(telemetry);
         const axisKey = axis.key;
         const tStart = axis.start;
         const tRange = axis.range;
-        const maxSpeed = Math.max(10, ...telemetry.map(s => s.s || 0));
-
-        // Grid lines
-        ctx.strokeStyle = this.colors.grid;
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= 4; i++) {
-            const y = pad.top + (ch * i / 4);
-            ctx.beginPath();
-            ctx.moveTo(pad.left, y);
-            ctx.lineTo(w - pad.right, y);
-            ctx.stroke();
-            ctx.fillStyle = this.colors.text;
-            ctx.font = '10px Inter, sans-serif';
-            ctx.textAlign = 'right';
-            ctx.fillText(Math.round(maxSpeed * (1 - i / 4)), pad.left - 6, y + 3);
-        }
-
-        // Brake area (red, from bottom)
-        ctx.beginPath();
-        ctx.moveTo(pad.left, pad.top + ch);
-        telemetry.forEach((s, i) => {
-            const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
-            const y = pad.top + ch - ((s.b || 0) / 100) * ch;
-            ctx.lineTo(x, y);
-        });
-        ctx.lineTo(pad.left + cw, pad.top + ch);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.2)';
-        ctx.fill();
-
-        // Accel pedal area (blue, from bottom)
-        ctx.beginPath();
-        ctx.moveTo(pad.left, pad.top + ch);
-        telemetry.forEach((s, i) => {
-            const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
-            const y = pad.top + ch - ((s.a || 0) / 100) * ch;
-            ctx.lineTo(x, y);
-        });
-        ctx.lineTo(pad.left + cw, pad.top + ch);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(14, 165, 233, 0.15)';
-        ctx.fill();
-
-        // Speed line
-        ctx.beginPath();
-        telemetry.forEach((s, i) => {
-            const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
-            const y = pad.top + ch - ((s.s || 0) / maxSpeed) * ch;
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        });
-        ctx.strokeStyle = this.colors.brand;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // X-axis labels
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        const durMin = tRange / 60000;
+        const socTrack = this._socTrackFor(telemetry);
         const minSuf = BYD.units.minuteSuffix(false, false);
-        ctx.fillText('0' + minSuf, pad.left, h - 5);
-        ctx.fillText(Math.round(durMin / 2) + minSuf, pad.left + cw / 2, h - 5);
-        ctx.fillText(Math.round(durMin) + minSuf, w - pad.right, h - 5);
-
-        // SoC% interpolated line (right Y-axis, zoomed to actual range)
-        const tripData = this.currentTripData;
-        const socStart = tripData ? parseFloat(tripData.socStart || tripData.soc_start || 0) : 0;
-        const socEnd = tripData ? parseFloat(tripData.socEnd || tripData.soc_end || 0) : 0;
-        const hasSoc = socStart > 0 || socEnd > 0;
-
-        if (hasSoc) {
-            // Use a zoomed Y range: pad 5% above and below the actual SoC range
-            const socMin = Math.max(0, Math.min(socStart, socEnd) - 5);
-            const socMax = Math.min(100, Math.max(socStart, socEnd) + 5);
-            const socRange = socMax - socMin || 1;
-
-            // Right Y-axis labels
-            ctx.fillStyle = 'rgba(245,158,11,0.7)';
-            ctx.font = '10px Inter, sans-serif';
-            ctx.textAlign = 'right';
-            ctx.fillText(socStart.toFixed(1) + '%', w - 2, pad.top + ch - ((socStart - socMin) / socRange) * ch + 3);
-            ctx.fillText(socEnd.toFixed(1) + '%', w - 2, pad.top + ch - ((socEnd - socMin) / socRange) * ch + 3);
-
-            // SoC line
-            ctx.beginPath();
-            telemetry.forEach((s, i) => {
-                const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
-                const progress = (s[axisKey] - tStart) / tRange;
-                const soc = socStart + (socEnd - socStart) * progress;
-                const y = pad.top + ch - ((soc - socMin) / socRange) * ch;
-                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.strokeStyle = 'rgba(245,158,11,0.6)';
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([6, 4]);
-            ctx.stroke();
-            ctx.setLineDash([]);
+        const palette = [this.colors.grid, this.colors.text, this.colors.brand].join('|');
+        let ctx = canvas.getContext('2d');
+        const cached = this._timelineBase;
+        const fontsReady = !document.fonts || document.fonts.status !== 'loading';
+        let reused = false;
+        // Telemetry arrays are replaced on detail loads, never edited in place.
+        if (fontsReady && cached && cached.canvas === canvas && cached.samples === telemetry
+                && cached.w === w && cached.h === h && cached.dpr === dpr
+                && cached.palette === palette && cached.minSuf === minSuf
+                && canvas.width === cached.image.width && canvas.height === cached.image.height) {
+            try {
+                // Copy at backing-store resolution; avoid fractional-DPR resampling.
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(cached.image, 0, 0);
+                ctx.scale(dpr, dpr);
+                reused = true;
+            } catch (e) { /* fall back to the original full draw */ }
         }
+        let maxSpeed;
+        if (reused) {
+            maxSpeed = cached.maxSpeed;
+        } else {
+            this._releaseTimelineBase();
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+            canvas.style.width = w + 'px';
+            canvas.style.height = h + 'px';
+            ctx = canvas.getContext('2d');
+            ctx.scale(dpr, dpr);
+            ctx.clearRect(0, 0, w, h);
+            // Avoid a temporary array and the argument-count limit of Math.max(...samples).
+            maxSpeed = 10;
+            for (let i = 0; i < telemetry.length; i++) {
+                maxSpeed = Math.max(maxSpeed, telemetry[i].s || 0);
+            }
+            this._drawTimelineBase(ctx, telemetry, axis, w, h, pad, cw, ch, maxSpeed, socTrack, minSuf);
+            // One ordinary detached Canvas2D (Chrome 58 compatible), at most 4 MiB
+            // of nominal RGBA pixels. Large canvases keep the full redraw path.
+            if (fontsReady && (!document.fonts || document.fonts.status !== 'loading')
+                    && canvas.width > 0 && canvas.height > 0 && canvas.width * canvas.height <= 1048576
+                    && typeof ctx.setTransform === 'function' && typeof ctx.drawImage === 'function') {
+                let image;
+                try {
+                    image = document.createElement('canvas');
+                    image.width = canvas.width;
+                    image.height = canvas.height;
+                    image.getContext('2d').drawImage(canvas, 0, 0);
+                    this._timelineBase = { canvas, samples: telemetry, w, h, dpr, palette, minSuf, maxSpeed, image };
+                } catch (e) {
+                    if (image) image.width = 0;
+                    // No cache is needed for correctness on older/limited renderers.
+                }
+            }
+        }
+        const socLegend = document.getElementById('tlLegendSoc');
+        if (socLegend) socLegend.style.display = socTrack ? 'flex' : 'none';
 
         // Compute pedal stats on first render
         if (highlightIdx === undefined) {
@@ -4906,20 +4852,124 @@ const TRIPS = {
             // Convert: telemetry samples are km/h, and speedLabel() follows the
             // user's unit — printing the raw value under an "mph" label disagreed
             // with the HUD above by ~61% for the same sample.
-            ctx.fillText('Speed: '
-                    + Math.round(BYD.units.speedVal(s.s || 0))
-                    + ' ' + BYD.units.speedLabel(), tx + 8, ty + 15);
-            ctx.fillText('Accel: ' + (s.a || 0) + '%', tx + 8, ty + 30);
-            ctx.fillText('Brake: ' + (s.b || 0) + '%', tx + 8, ty + 45);
-            // SoC interpolated
-            if (hasSoc) {
-                const progress = (s[axisKey] - tStart) / tRange;
-                const socAtPoint = socStart + (socEnd - socStart) * progress;
+            const tl = (k, fb) => { const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(k) : null; return v && v !== k ? v : fb; };
+            ctx.fillText(this._labelValue(tl('trip.timeline.speed', 'Speed'),
+                    Math.round(BYD.units.speedVal(s.s || 0))
+                    + ' ' + BYD.units.speedLabel()), tx + 8, ty + 15);
+            ctx.fillText(this._labelValue(tl('trip.timeline.accel', 'Accel'), (s.a || 0) + '%'), tx + 8, ty + 30);
+            ctx.fillText(this._labelValue(tl('trip.timeline.brake', 'Brake'), (s.b || 0) + '%'), tx + 8, ty + 45);
+            // SoC the car reported at this row
+            const socAtPoint = socTrack ? socTrack.at[highlightIdx] : NaN;
+            if (isFinite(socAtPoint)) {
                 ctx.fillStyle = 'rgba(245,158,11,0.8)';
-                ctx.fillText('SoC: ' + socAtPoint.toFixed(1) + '%', tx + 8, ty + 60);
+                ctx.fillText(this._labelValue(tl('trip.timeline.soc', 'SoC'), socAtPoint.toFixed(1) + '%'), tx + 8, ty + 60);
             }
-        } else {
+        }
+        if (!reused || highlightIdx === undefined) {
             this.setupChartHover(canvas, telemetry, axisKey, tStart, tRange, cw, pad);
+        }
+    },
+
+    _drawTimelineBase(ctx, telemetry, axis, w, h, pad, cw, ch, maxSpeed, socTrack, minSuf) {
+        const axisKey = axis.key;
+        const tStart = axis.start;
+        const tRange = axis.range;
+        // Grid lines
+        ctx.strokeStyle = this.colors.grid;
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+            const y = pad.top + (ch * i / 4);
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y);
+            ctx.lineTo(w - pad.right, y);
+            ctx.stroke();
+            ctx.fillStyle = this.colors.text;
+            ctx.font = '10px Inter, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText(Math.round(maxSpeed * (1 - i / 4)), pad.left - 6, y + 3);
+        }
+
+        // Brake area (red, from bottom)
+        ctx.beginPath();
+        ctx.moveTo(pad.left, pad.top + ch);
+        telemetry.forEach((s, i) => {
+            const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
+            const y = pad.top + ch - ((s.b || 0) / 100) * ch;
+            ctx.lineTo(x, y);
+        });
+        ctx.lineTo(pad.left + cw, pad.top + ch);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.2)';
+        ctx.fill();
+
+        // Accel pedal area (blue, from bottom)
+        ctx.beginPath();
+        ctx.moveTo(pad.left, pad.top + ch);
+        telemetry.forEach((s, i) => {
+            const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
+            const y = pad.top + ch - ((s.a || 0) / 100) * ch;
+            ctx.lineTo(x, y);
+        });
+        ctx.lineTo(pad.left + cw, pad.top + ch);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.15)';
+        ctx.fill();
+
+        // Speed line
+        ctx.beginPath();
+        telemetry.forEach((s, i) => {
+            const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
+            const y = pad.top + ch - ((s.s || 0) / maxSpeed) * ch;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = this.colors.brand;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // X-axis labels
+        ctx.fillStyle = this.colors.text;
+        ctx.font = '10px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        const durMin = tRange / 60000;
+        ctx.fillText('0' + minSuf, pad.left, h - 5);
+        ctx.fillText(Math.round(durMin / 2) + minSuf, pad.left + cw / 2, h - 5);
+        ctx.fillText(Math.round(durMin) + minSuf, w - pad.right, h - 5);
+
+        // SoC% line (right Y-axis, zoomed to the recorded range): the SoC the car reported
+        // along the trip, so a charge held in HEV mode reads flat. Trips recorded without
+        // per-row SoC draw no line (and hide its legend entry) rather than a made-up one.
+        if (socTrack) {
+            // Use a zoomed Y range: pad 5% above and below the recorded SoC range
+            const socMin = Math.max(0, socTrack.min - 5);
+            const socMax = Math.min(100, socTrack.max + 5);
+            const socRange = socMax - socMin || 1;
+            const socY = soc => pad.top + ch - ((soc - socMin) / socRange) * ch;
+
+            // Right Y-axis labels: first and last reading (one label when they would overlap)
+            ctx.fillStyle = 'rgba(245,158,11,0.7)';
+            ctx.font = '10px Inter, sans-serif';
+            ctx.textAlign = 'right';
+            if (Math.abs(socY(socTrack.first) - socY(socTrack.last)) >= 11) {
+                ctx.fillText(socTrack.first.toFixed(1) + '%', w - 2, socY(socTrack.first) + 3);
+            }
+            ctx.fillText(socTrack.last.toFixed(1) + '%', w - 2, socY(socTrack.last) + 3);
+
+            // SoC line through the readings, broken where they stop for longer than _socHoldMs
+            ctx.beginPath();
+            let prevAt = NaN;
+            telemetry.forEach(s => {
+                const soc = this._socReading(s);
+                if (!isFinite(soc)) return;
+                const x = pad.left + ((s[axisKey] - tStart) / tRange) * cw;
+                if (s[axisKey] - prevAt <= this._socHoldMs) ctx.lineTo(x, socY(soc));
+                else ctx.moveTo(x, socY(soc));
+                prevAt = s[axisKey];
+            });
+            ctx.strokeStyle = 'rgba(245,158,11,0.6)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
         }
     },
 
@@ -4934,14 +4984,10 @@ const TRIPS = {
             if (mx < pad.left || mx > pad.left + cw) return;
             const relX = mx - pad.left;
             const targetT = tStart + (relX / cw) * tRange;
-            let closest = 0, minDiff = Infinity;
-            for (let i = 0; i < telemetry.length; i++) {
-                const diff = Math.abs(telemetry[i][axisKey] - targetT);
-                if (diff < minDiff) { minDiff = diff; closest = i; }
-            }
+            const closest = self._closestTimelineSample(telemetry, axisKey, targetT);
             self.renderTimeline(canvas, telemetry, closest);
             const slider = document.getElementById('timelineSlider');
-            if (slider) { slider.value = closest; self.updateSliderDisplay(closest); }
+            if (slider) { slider.value = closest; self.updateSliderDisplay(closest, true); }
         };
         canvas.onmouseleave = function() {
             self.renderTimeline(canvas, telemetry);
@@ -4968,14 +5014,10 @@ const TRIPS = {
                 if (mx < pad.left || mx > pad.left + cw) return;
                 const relX = mx - pad.left;
                 const targetT = tStart + (relX / cw) * tRange;
-                let closest = 0, minDiff = Infinity;
-                for (let i = 0; i < telemetry.length; i++) {
-                    const diff = Math.abs(telemetry[i][axisKey] - targetT);
-                    if (diff < minDiff) { minDiff = diff; closest = i; }
-                }
+                const closest = self._closestTimelineSample(telemetry, axisKey, targetT);
                 self.renderTimeline(canvas, telemetry, closest);
                 const slider = document.getElementById('timelineSlider');
-                if (slider) { slider.value = closest; self.updateSliderDisplay(closest); }
+                if (slider) { slider.value = closest; self.updateSliderDisplay(closest, true); }
             }
         };
         canvas.ontouchend = function() {
@@ -5131,16 +5173,87 @@ const TRIPS = {
 
             const summaryEl = document.getElementById('speedHistSummary');
             if (summaryEl) {
+                const tRC = (k, fb) => (window.BYD && BYD.i18n && BYD.i18n.t(k) && BYD.i18n.t(k) !== k) ? BYD.i18n.t(k) : fb;
                 summaryEl.innerHTML =
-                    '<span class="speed-hist-stat">Avg: <span class="shval">' + BYD.units.speed(avg) + '</span></span>' +
-                    '<span class="speed-hist-stat">Max: <span class="shval">' + BYD.units.speed(max) + '</span></span>' +
-                    '<span class="speed-hist-stat">Low speed: <span class="shval">' + lowPct + '%</span></span>' +
-                    '<span class="speed-hist-stat">High speed: <span class="shval">' + highPct + '%</span></span>';
+                    '<span class="speed-hist-stat">' + tRC('trip.speed_hist_avg', 'Avg:') + ' <span class="shval">' + BYD.units.speed(avg) + '</span></span>' +
+                    '<span class="speed-hist-stat">' + tRC('trip.speed_hist_max', 'Max:') + ' <span class="shval">' + BYD.units.speed(max) + '</span></span>' +
+                    '<span class="speed-hist-stat">' + tRC('trip.speed_hist_low', 'Low speed:') + ' <span class="shval">' + lowPct + '%</span></span>' +
+                    '<span class="speed-hist-stat">' + tRC('trip.speed_hist_high', 'High speed:') + ' <span class="shval">' + highPct + '%</span></span>';
             }
         }
     },
 
     // ==================== ROUTE MAP ====================
+
+    _telemetryHasGps(sample) {
+        if (!sample) return false;
+        var la = sample.la;
+        var lo = sample.lo;
+        if (typeof la !== 'number' || typeof lo !== 'number') return false;
+        if (!isFinite(la) || !isFinite(lo)) return false;
+        if (la === 0 && lo === 0) return false;
+        if (Math.abs(la) > 90 || Math.abs(lo) > 180) return false;
+        return true;
+    },
+
+    _gpsPointsFromTelemetry(telemetry) {
+        if (!telemetry || !telemetry.length) return [];
+        var out = [];
+        for (var i = 0; i < telemetry.length; i++) {
+            if (this._telemetryHasGps(telemetry[i])) out.push(telemetry[i]);
+        }
+        return out;
+    },
+
+    _showTripMapMessage(container, i18nKey) {
+        if (!container) return;
+        var msg = BYD.i18n.t(i18nKey);
+        if (!msg || msg === i18nKey) {
+            msg = i18nKey === 'trip.map_unavailable'
+                ? 'Map library not available'
+                : 'No GPS data available';
+        }
+        container.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-muted);">'
+            + this.esc(msg) + '</div>';
+    },
+
+    _renderRouteRibbon(points, map) {
+        if (points.length < 2) return;
+        var coords = points.map(function (p) { return [p.la, p.lo]; });
+        // One missing speed disables the speed legend for the entire ribbon.
+        for (var i = 0; i < points.length; i++) {
+            if (typeof points[i].s !== 'number' || !isFinite(points[i].s)) {
+                L.polyline(coords, { color: this.colors.brand, weight: 4, opacity: 0.85 }).addTo(map);
+                return;
+            }
+        }
+
+        // Each edge keeps its destination sample's speed band. Batch disjoint
+        // runs of the same color as separate subpaths of a single Leaflet layer.
+        // This bounds layer/DOM count to three without joining unrelated runs.
+        var bands = Object.create(null);
+        var order = [];
+        var runColor = null;
+        var run = null;
+        for (var j = 1; j < coords.length; j++) {
+            var color = this._speedColorForRoute(points[j].s);
+            if (color !== runColor) {
+                if (!bands[color]) {
+                    bands[color] = [];
+                    order.push(color);
+                }
+                run = [coords[j - 1]];
+                bands[color].push(run);
+                runColor = color;
+            }
+            run.push(coords[j]);
+        }
+        // First-seen band order preserves the old stacking for non-repeated bands.
+        for (var k = 0; k < order.length; k++) {
+            var band = order[k];
+            L.polyline(bands[band], { color: band, weight: 4, opacity: 0.85 }).addTo(map);
+        }
+    },
 
     renderRouteMap(container, telemetry, detailRequest) {
         if (detailRequest && !this._isCurrentDetailRequest(detailRequest)) return;
@@ -5161,6 +5274,7 @@ const TRIPS = {
         }
         if (!telemetry || telemetry.length < 2) {
             console.warn('[Trips] renderRouteMap: not enough telemetry');
+            this._showTripMapMessage(container, 'trip.no_gps_data');
             return;
         }
 
@@ -5176,6 +5290,7 @@ const TRIPS = {
                 }, 1000);
             } else {
                 console.error('[Trips] Leaflet never loaded after 5 retries');
+                this._showTripMapMessage(container, 'trip.map_unavailable');
             }
             return;
         }
@@ -5201,10 +5316,11 @@ const TRIPS = {
         }
         this._layoutRetries = 0;
 
-        const points = telemetry.filter(s => s.la && s.lo && s.la !== 0 && s.lo !== 0);
+        const points = this._gpsPointsFromTelemetry(telemetry);
         console.log('[Trips] GPS points with coordinates:', points.length);
         if (points.length < 2) {
             console.warn('[Trips] renderRouteMap: not enough GPS points with coordinates');
+            this._showTripMapMessage(container, 'trip.no_gps_data');
             return;
         }
 
@@ -5219,7 +5335,7 @@ const TRIPS = {
 
         // Create map and SET VIEW before adding any layers
         this.leafletMap = L.map(container, {
-            zoomControl: true,
+            zoomControl: false,
             attributionControl: false,
             scrollWheelZoom: false,
             dragging: true,
@@ -5227,6 +5343,10 @@ const TRIPS = {
             touchZoom: true,
             bounceAtZoomLimits: false
         });
+        // Own zoom control: Leaflet's default +/- titles and aria-labels are English.
+        const zt = (k, fb) => { const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(k) : null; return v && v !== k ? v : fb; };
+        L.control.zoom({ zoomInTitle: zt('map.zoom_in', 'Zoom in'), zoomOutTitle: zt('map.zoom_out', 'Zoom out') })
+            .addTo(this.leafletMap);
 
         if (isFinite(minLat) && isFinite(maxLat) && isFinite(minLon) && isFinite(maxLon) &&
             maxLat > minLat && maxLon > minLon) {
@@ -5240,43 +5360,7 @@ const TRIPS = {
 
         console.log('[Trips] Map created successfully, tiles added, bounds set');
 
-        // Route ribbon, colored by speed (matches the map legend: green <40,
-        // yellow 40–80, red >80 km/h). Leaflet can't gradient a single polyline,
-        // so we walk the points and emit one polyline per RUN of same-colored
-        // samples — merging consecutive same-band points keeps the layer count
-        // near the number of band transitions instead of one-per-sample, which
-        // matters on the old WebView for long/dense trips. Each run is seeded
-        // with the previous point so the bands stay visually joined (no gaps).
-        //
-        // Fallback: only color when EVERY retained point carries a numeric speed.
-        // A trip with any missing `.s` would otherwise mix in the brand color and
-        // show an undocumented 4th band, so in that case we draw the original
-        // single flat-brand ribbon exactly as before.
-        var coords = points.map(function (p) { return [p.la, p.lo]; });
-        var hasAllSpeeds = true;
-        for (var si = 0; si < points.length; si++) {
-            if (typeof points[si].s !== 'number' || !isFinite(points[si].s)) { hasAllSpeeds = false; break; }
-        }
-        if (!hasAllSpeeds) {
-            L.polyline(coords, { color: this.colors.brand, weight: 4, opacity: 0.85 }).addTo(this.leafletMap);
-        } else {
-            var runStart = 0;
-            var runColor = this._speedColorForRoute(points[0].s);
-            for (var i = 1; i <= points.length; i++) {
-                var segColor = (i < points.length) ? this._speedColorForRoute(points[i].s) : null;
-                // Flush the run when the color changes or we reach the end.
-                if (i === points.length || segColor !== runColor) {
-                    L.polyline(coords.slice(runStart, i), {
-                        color: runColor,
-                        weight: 4,
-                        opacity: 0.85
-                    }).addTo(this.leafletMap);
-                    // Start the next run one point back so it connects to this one.
-                    runStart = i - 1;
-                    runColor = segColor;
-                }
-            }
-        }
+        this._renderRouteRibbon(points, this.leafletMap);
 
         // Start marker
         var startIcon = L.divIcon({
@@ -5392,7 +5476,7 @@ const TRIPS = {
             let closestIdx = 0, minDist = Infinity;
             const allTel = self.telemetryCache || [];
             for (let i = 0; i < allTel.length; i++) {
-                if (!allTel[i].la || !allTel[i].lo) continue;
+                if (!self._telemetryHasGps(allTel[i])) continue;
                 const dLat = allTel[i].la - clickLat;
                 const dLon = allTel[i].lo - clickLon;
                 const dist = dLat * dLat + dLon * dLon;
@@ -5447,34 +5531,6 @@ const TRIPS = {
     setEl(id, val) {
         const el = document.getElementById(id);
         if (el) el.textContent = val;
-    },
-
-    _formatCdrRelativeTime(ts) {
-        if (!ts || ts <= 0) return 'Never';
-        const diffSec = Math.floor((Date.now() - ts) / 1000);
-        if (diffSec < 0) return 'Just now';
-        if (diffSec < 60) {
-            var secsAgo = diffSec;
-            var secPhrase = (window.BYD && BYD.i18n && BYD.i18n.t)
-                ? BYD.i18n.t('recording.seconds_ago', { n: secsAgo }) : null;
-            if (secPhrase && secPhrase !== 'recording.seconds_ago') return secPhrase;
-            return secsAgo + 's ago';
-        }
-        if (diffSec < 3600) {
-            var minsAgo = Math.floor(diffSec / 60);
-            var phrase = (window.BYD && BYD.i18n && BYD.i18n.t)
-                ? BYD.i18n.t('recording.minutes_ago', { n: minsAgo }) : null;
-            if (phrase && phrase !== 'recording.minutes_ago') return phrase;
-            return minsAgo + ' min ago';
-        }
-        if (diffSec < 86400) {
-            var hoursAgo = Math.floor(diffSec / 3600);
-            var hourPhrase = (window.BYD && BYD.i18n && BYD.i18n.t)
-                ? BYD.i18n.t('recording.hours_ago', { n: hoursAgo }) : null;
-            if (hourPhrase && hourPhrase !== 'recording.hours_ago') return hourPhrase;
-            return hoursAgo + 'h ago';
-        }
-        return Math.floor(diffSec / 86400) + 'd ago';
     },
 
     getAvgScore(trip) {

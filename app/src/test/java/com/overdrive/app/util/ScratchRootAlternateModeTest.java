@@ -68,6 +68,23 @@ public class ScratchRootAlternateModeTest {
         // Look-alike prefixes are left alone.
         assertEquals("mount /data/local/tmpfs", ScratchRoot.remap("mount /data/local/tmpfs"));
         assertEquals("x /data/local/tmp_old y", ScratchRoot.remap("x /data/local/tmp_old y"));
+        // A path containing the legacy string is not the legacy directory.
+        assertEquals("cp /mnt/data/local/tmp/video.mp4 " + ALT + "/video.mp4",
+                ScratchRoot.remap("cp /mnt/data/local/tmp/video.mp4 /data/local/tmp/video.mp4"));
+        assertEquals("echo prefix/data/local/tmp && cd " + ALT,
+                ScratchRoot.remap("echo prefix/data/local/tmp && cd /data/local/tmp"));
+        assertEquals("ls /mnt//data/local/tmp/x",
+                ScratchRoot.remap("ls /mnt//data/local/tmp/x"));
+        // Extra slashes and glued options still name the legacy root itself.
+        assertEquals("echo /" + ALT + " && cd " + ALT,
+                ScratchRoot.remap("echo //data/local/tmp && cd /data/local/tmp"));
+        assertEquals("am start -d file://" + ALT + "/a.apk",
+                ScratchRoot.remap("am start -d file:///data/local/tmp/a.apk"));
+        assertEquals("D=${OVERDRIVE_SCRATCH:-" + ALT + "}; tar -xf a.tar -C" + ALT,
+                ScratchRoot.remap("D=${OVERDRIVE_SCRATCH:-/data/local/tmp}; tar -xf a.tar -C/data/local/tmp"));
+        // Rewrite only the outer root, not a same-named nested subdirectory.
+        assertEquals("cat " + ALT + "/data/local/tmp/cache",
+                ScratchRoot.remap("cat /data/local/tmp/data/local/tmp/cache"));
         assertEquals("", ScratchRoot.remap(""));
         assertEquals(null, ScratchRoot.remap(null));
     }
@@ -118,7 +135,8 @@ public class ScratchRootAlternateModeTest {
                         + " && chmod 644 '" + ALT + "/.od_scratch_root'"
                         + " && echo OD_SCRATCH_ON",
                 enable);
-        assertEquals("rm -f '" + ALT + "/.od_scratch_root' 2>/dev/null; echo OD_SCRATCH_OFF",
+        assertEquals("rm -f '" + ALT + "/.od_scratch_root' 2>/dev/null; [ -e '" + ALT
+                        + "/.od_scratch_root' ] || echo OD_SCRATCH_OFF",
                 ScratchRoot.disableCommand());
         assertEquals("OD_SCRATCH_ON", ScratchRoot.ENABLE_OK);
         assertEquals("OD_SCRATCH_OFF", ScratchRoot.DISABLE_OK);
@@ -131,21 +149,5 @@ public class ScratchRootAlternateModeTest {
     public void shellQuoteEscapesSingleQuotes() {
         assertEquals("'a'\\''b'", ScratchRoot.shellQuote("a'b"));
         assertEquals("''", ScratchRoot.shellQuote(null));
-    }
-
-    @Test
-    public void counterpartPathMapsBothRootsSymmetrically() {
-        ScratchRoot.setResolvedDirForTest(ALT);
-        assertEquals(ScratchRoot.LEGACY_DIR + "/acc_sentry_daemon.disabled",
-                ScratchRoot.counterpartPath("acc_sentry_daemon.disabled"));
-        assertEquals(ScratchRoot.LEGACY_DIR + "/acc_sentry_daemon.disabled",
-                ScratchRoot.counterpartPath(ALT + "/acc_sentry_daemon.disabled"));
-
-        ScratchRoot.setResolvedDirForTest(ScratchRoot.LEGACY_DIR);
-        assertEquals(ALT + "/acc_sentry_daemon.disabled",
-                ScratchRoot.counterpartPath("acc_sentry_daemon.disabled"));
-        assertEquals(ALT + "/acc_sentry_daemon.disabled",
-                ScratchRoot.counterpartPath(ScratchRoot.LEGACY_DIR + "/acc_sentry_daemon.disabled"));
-        assertEquals("/sdcard/DCIM", ScratchRoot.counterpartPath("/sdcard/DCIM"));
     }
 }

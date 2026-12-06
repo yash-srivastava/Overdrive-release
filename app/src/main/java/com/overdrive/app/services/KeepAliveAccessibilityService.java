@@ -47,6 +47,9 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
     private static volatile KeepAliveAccessibilityService instance;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final WifiDebuggingDialogController.Lifecycle wifiDebuggingDialogLifecycle =
+            new WifiDebuggingDialogController.Lifecycle(
+                    () -> new WifiDebuggingDialogController(this, mainHandler));
 
     /** The bound service, or null when the a11y service isn't enabled or connected. */
     public static KeepAliveAccessibilityService getInstance() {
@@ -68,6 +71,7 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
     @Override
     public void onServiceConnected() {
         super.onServiceConnected();
+        wifiDebuggingDialogLifecycle.attach();
 
         Log.i(TAG, "AccessibilityService connected — process is now protected");
 
@@ -134,6 +138,7 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
             return;
         }
         instance = this;
+        AutoStartReapply.onServiceConnected(this);
 
         // Seed the conditional-keymap foreground cache in case the active window
         // was already open before this service connected. Future window changes
@@ -215,6 +220,7 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
         final int type = event.getEventType();
 
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            wifiDebuggingDialogLifecycle.onAccessibilityEvent(event);
             try {
                 KeyMapDispatcher.INSTANCE.onForegroundPackageChanged(
                         stringValue(event.getPackageName()));
@@ -357,6 +363,8 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
      */
     private void captureSeatPosition(int slot) {
         captureExecutor.execute(() -> {
+            // Config read off the a11y thread; the daemon also refuses captures while paused.
+            if (com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("seat_positions")) return;
             HttpURLConnection conn = null;
             try {
                 conn = DaemonHttpClient.open("/api/positions/capture?slot=" + slot, "POST", 3000, 8000);
@@ -412,18 +420,28 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
      * Drive {@link AutoStartEnabler} once, off the main thread, reporting the outcome back
      * on it.
      *
-     * <p>Triggered deliberately from the setup wizard's button and never automatically. An
-     * earlier version ran it from onServiceConnected, which re-fired on every reconnect and
-     * app-churn and repeatedly popped BYD's dialog in the user's face. Single-flight is
-     * enforced inside the enabler, so a double-tap cannot double-run.
+     * <p>Triggered from the setup wizard's button, or by the opt-in {@link AutoStartReapply}
+     * at most three automatic attempts per install. An earlier version ran it from every
+     * onServiceConnected, which re-fired on every reconnect and app-churn and repeatedly
+     * popped BYD's dialog in the user's face. Single-flight is enforced inside the enabler,
+     * so a double-tap cannot double-run.
      */
     public void runAutoStartEnabler(final Callback callback) {
+        runAutoStartEnabler(callback, false);
+    }
+
+    /** {@code automatic}: {@link AutoStartReapply}'s own attempt, so the web dashboard can say it ran by itself. */
+    public void runAutoStartEnabler(final Callback callback, final boolean automatic) {
         try {
             final AutoStartEnabler enabler = new AutoStartEnabler(this);
             Thread worker = new Thread(() -> {
                 AutoStartEnabler.Result result = null;
                 try {
+                    long install = AutoStartObservation.currentInstall(this);
                     result = enabler.run();
+                    if (result != null) {
+                        AutoStartObservation.record(this, install, result, automatic);
+                    }
                 } catch (Throwable t) {
                     Log.w(TAG, "runAutoStartEnabler worker threw: " + t);
                 }
@@ -451,9 +469,13 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
     @Override
     public boolean onUnbind(Intent intent) {
         Log.i(TAG, "AccessibilityService unbound — clearing instance");
+        wifiDebuggingDialogLifecycle.unbind();
         // Only if it is still OURS: a reconnect can construct the new instance before the old
         // one unbinds, and an unguarded null would erase the live service's registration.
-        if (instance == this) instance = null;
+        if (instance == this) {
+            instance = null;
+            AutoStartReapply.onServiceDisconnected();
+        }
         return super.onUnbind(intent);
     }
 
@@ -465,7 +487,11 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         Log.w(TAG, "AccessibilityService destroyed — attempting restart");
-        if (instance == this) instance = null;
+        if (instance == this) {
+            instance = null;
+            AutoStartReapply.onServiceDisconnected();
+        }
+        wifiDebuggingDialogLifecycle.destroy();
 
         // Non-daemon single-thread pool with no core timeout: every disable/re-enable cycle
         // that captured a position would otherwise strand one more idle thread for the life

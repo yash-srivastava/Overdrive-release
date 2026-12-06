@@ -12,6 +12,12 @@
         return key;
     }
 
+    // Date and time in the app language and the head unit's 12/24 h setting.
+    function dateTime(ms) {
+        var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+        return new Date(ms).toLocaleString(lang, window.BYD && BYD.clock ? BYD.clock.options({}) : {});
+    }
+
     var DEFAULT_URLS = {
         openai: 'https://api.openai.com',
         anthropic: 'https://api.anthropic.com',
@@ -90,6 +96,35 @@
             this.loadStatus().then(function () {
                 self.openInitialTab();
             });
+            if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+                BYD.offline.onReconnect(function () { self.refreshAfterReconnect(); });
+            }
+        },
+
+        /** Back online: a status that never arrived, the routines and the evidence packs read again.
+         *  A provider field being edited, a routine write in flight and a staged routine switch stay.
+         *  While hidden: on the next return to the page, once. */
+        refreshAfterReconnect: function () {
+            var self = this;
+            if (document.hidden) {
+                if (this.reconnectDeferred) return;
+                this.reconnectDeferred = true;
+                document.addEventListener('visibilitychange', function shown() {
+                    if (document.hidden) return;
+                    document.removeEventListener('visibilitychange', shown);
+                    self.reconnectDeferred = false;
+                    self.refreshAfterReconnect();
+                });
+                return;
+            }
+            var focused = document.activeElement;
+            var editing = !!(focused && /^genAi/.test(focused.id || '') && focused.id !== 'genAiInput');
+            if (!this.status && !editing) this.loadStatus();
+            var toggle = document.getElementById('genAiRoutineLearningEnabled');
+            var staged = !!(toggle && this.status
+                && toggle.checked !== !!this.status.routineLearningEnabled);
+            if (!this.routineBusy && !staged) this.loadRoutineStatus();
+            this.loadIncidentPacks();
         },
 
         bind: function () {
@@ -154,7 +189,12 @@
                         return;
                     }
                     self.selectedMode = mode;
-                    var prompt = this.getAttribute('data-prompt') || '';
+                    // Prompt in the page language; half sentences keep their trailing space.
+                    var fallback = this.getAttribute('data-prompt') || '';
+                    var promptKey = (this.getAttribute('data-i18n') || '') + '_prompt';
+                    var prompt = t(promptKey);
+                    if (prompt === promptKey) prompt = fallback;
+                    else if (/\s$/.test(fallback)) prompt = prompt.replace(/\s*$/, ' ');
                     if (input) {
                         input.value = prompt;
                         input.focus();
@@ -267,11 +307,20 @@
 
         loadStatus: function () {
             var self = this;
+            // Overlapping reads: a success applies unless a newer success did, a failure only if nothing newer
+            // applied. A status set meanwhile by a save's reply (statusSaves) also wins over this read.
+            var seq = this.statusSeq = (this.statusSeq || 0) + 1;
+            var saves = this.statusSaves || 0;
             return this.request('/api/genai/status').then(function (status) {
+                if (seq < (self.statusOk || 0) || (self.statusSaves || 0) !== saves) return;
+                self.statusOk = seq;
+                if (seq > (self.statusLast || 0)) self.statusLast = seq;
                 self.status = status;
                 self.renderStatus();
                 self.populateConfig();
             }).catch(function (error) {
+                if (seq < (self.statusLast || 0) || (self.statusSaves || 0) !== saves) return;
+                self.statusLast = seq;
                 self.showState(t('genai.state_unavailable'), error.message, 'error');
                 self.toast(error.message, 'error');
             });
@@ -559,6 +608,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(this.configPayload())
             }).then(function (status) {
+                self.statusSaves = (self.statusSaves || 0) + 1;
                 self.status = status;
                 self.renderStatus();
                 self.populateConfig();
@@ -581,6 +631,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: false })
             }).then(function (status) {
+                self.statusSaves = (self.statusSaves || 0) + 1;
                 self.status = status;
                 self.renderStatus();
                 self.toast(t('genai.disabled_toast'), 'success');
@@ -614,6 +665,7 @@
             this.stopVoice('GenAI disabled', true);
             return this.request('/api/genai/config', { method: 'DELETE' })
                 .then(function (status) {
+                    self.statusSaves = (self.statusSaves || 0) + 1;
                     self.status = status;
                     self.messages = [];
                     self.renderMessages();
@@ -1272,6 +1324,7 @@
                         !!document.getElementById('genAiInsightNotifications').checked
                 })
             }).then(function (status) {
+                self.statusSaves = (self.statusSaves || 0) + 1;
                 self.status = status;
                 self.populateConfig();
                 self.renderStatus();
@@ -1307,7 +1360,12 @@
 
         loadRoutineStatus: function () {
             var self = this;
+            // Same reply rule as loadStatus.
+            var seq = this.routineSeq = (this.routineSeq || 0) + 1;
             return this.request('/api/genai/routines').then(function (status) {
+                if (seq < (self.routineOk || 0)) return;
+                self.routineOk = seq;
+                if (seq > (self.routineLast || 0)) self.routineLast = seq;
                 self.renderRoutineStatus(status || {});
                 var toggle =
                     document.getElementById('genAiRoutineLearningEnabled');
@@ -1315,6 +1373,8 @@
                     toggle.checked = !!status.enabled;
                 }
             }).catch(function (error) {
+                if (seq < (self.routineLast || 0)) return;
+                self.routineLast = seq;
                 var host =
                     document.getElementById('genAiRoutineSuggestions');
                 if (host) host.textContent =
@@ -1525,10 +1585,17 @@
 
         loadIncidentPacks: function () {
             var self = this;
+            // Same reply rule as loadStatus.
+            var seq = this.packsSeq = (this.packsSeq || 0) + 1;
             return this.request('/api/genai/incidents?limit=5')
                 .then(function (response) {
+                    if (seq < (self.packsOk || 0)) return;
+                    self.packsOk = seq;
+                    if (seq > (self.packsLast || 0)) self.packsLast = seq;
                     self.renderIncidentPacks(response.packs || []);
                 }).catch(function (error) {
+                    if (seq < (self.packsLast || 0)) return;
+                    self.packsLast = seq;
                     var host =
                         document.getElementById('genAiIncidentPacks');
                     if (host) host.textContent =
@@ -1558,7 +1625,7 @@
                 meta.className = 'ai-result-meta';
                 var created = Number(pack.createdAt || 0);
                 meta.textContent = created > 0
-                    ? new Date(created).toLocaleString()
+                    ? dateTime(created)
                     : t('genai.pack_saved_local');
                 card.appendChild(meta);
                 var controls = document.createElement('div');
@@ -2455,7 +2522,14 @@
                     title.textContent = item.isDc ? t('genai.history_dc_charging')
                         : t('genai.history_charging');
                 } else {
-                    title.textContent = item.type
+                    var typeKey = {
+                        sentry: 'genai.history_event_sentry',
+                        proximity: 'genai.history_event_proximity',
+                        replay: 'genai.history_event_replay',
+                        normal: 'genai.history_event_normal',
+                        oemDashcam: 'genai.history_event_oem_dashcam'
+                    }[String(item.type)];
+                    title.textContent = typeKey ? t(typeKey) : item.type
                         ? t('genai.history_event', { type: String(item.type) })
                         : t('genai.history_recording_event');
                 }
@@ -2507,11 +2581,19 @@
                     }
                 } else {
                     if (item.peakSeverity) {
-                        detailParts.push(String(item.peakSeverity));
+                        var severityKey = 'events.severity_'
+                            + String(item.peakSeverity).toLowerCase();
+                        var severity = t(severityKey);
+                        detailParts.push(severity !== severityKey
+                            ? severity : String(item.peakSeverity));
                     }
-                    if (item.peakProximity) {
-                        detailParts.push(String(item.peakProximity)
-                            .replace(/_/g, ' '));
+                    if (item.peakProximity
+                            && String(item.peakProximity).toUpperCase() !== 'UNKNOWN') {
+                        var proximityKey = 'events.proximity_'
+                            + String(item.peakProximity).toLowerCase();
+                        var proximity = t(proximityKey);
+                        detailParts.push(proximity !== proximityKey ? proximity
+                            : String(item.peakProximity).replace(/_/g, ' '));
                     }
                     var actors = Number(item.personCount || 0)
                         + Number(item.vehicleCount || 0)
@@ -2530,7 +2612,7 @@
                 var metaParts = [];
                 if (when > 0) {
                     try {
-                        metaParts.push(new Date(when).toLocaleString());
+                        metaParts.push(dateTime(when));
                     } catch (error) {}
                 }
                 if (item.place) {

@@ -20,6 +20,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 
@@ -2401,8 +2402,11 @@ public class SohEstimator {
             String nomStr = String.format(java.util.Locale.US, "%.1f", nominalCapacityKwh);
             String title = com.overdrive.app.server.Messages.get(
                 "notifications.soh_frame_mismatch_title");
+            Locale bodyLocale = frameMismatchBodyLocale();
             String body = com.overdrive.app.server.Messages.get(
-                "notifications.soh_frame_mismatch_body", peakStr, nomStr);
+                "notifications.soh_frame_mismatch_body",
+                String.format(bodyLocale, "%.1f", peakRemainKwhAtFull),
+                String.format(bodyLocale, "%.1f", nominalCapacityKwh));
             com.overdrive.app.notifications.NotificationBus.get().publish(
                 new com.overdrive.app.notifications.NotificationEvent(
                     "vehicle.health.soh.frame_mismatch",
@@ -2424,19 +2428,15 @@ public class SohEstimator {
         }
     }
 
-    /**
-     * SOH derived from the peak frame anchor. {@code -1} until the anchor has
-     * stabilized at {@link #PEAK_REMAIN_KWH_REQUIRED_SAMPLES} samples; this
-     * gate prevents a single noisy peak from displaying a misleading SOH
-     * before enough confirming observations exist.
-     */
-    public double getFrameAnchorSoh() {
-        if (peakRemainKwhAtFull <= 0 || nominalCapacityKwh <= 0) return -1;
-        if (peakRemainKwhSamples < PEAK_REMAIN_KWH_REQUIRED_SAMPLES) return -1;
-        double soh = (peakRemainKwhAtFull / nominalCapacityKwh) * 100.0;
-        if (soh < MIN_SOH) return MIN_SOH;
-        if (soh > MAX_SOH) return MAX_SOH;
-        return soh;
+    /** The app language's decimal mark once its catalog words the body; English (US) before that. */
+    private static Locale frameMismatchBodyLocale() {
+        try {
+            if (!com.overdrive.app.server.Messages.hasOwnTranslation(
+                    "notifications.soh_frame_mismatch_body")) return Locale.US;
+            return Locale.forLanguageTag(com.overdrive.app.server.LocaleManager.get());
+        } catch (Throwable t) {
+            return Locale.US;
+        }
     }
 
     // ==================== GETTERS ====================
@@ -2729,9 +2729,8 @@ public class SohEstimator {
     }
 
     /**
-     * Lock-held variant of {@link #getFrameAnchorSoh()} for callers that have
-     * already acquired {@code autoDetectLock} and need a consistent snapshot
-     * with sibling fields. Identical formula — see that method for behavior.
+     * SOH derived from the peak frame anchor, or -1 until enough samples exist.
+     * Callers hold {@code autoDetectLock} for a consistent snapshot of the inputs.
      */
     private double getFrameAnchorSohLocked() {
         if (peakRemainKwhAtFull <= 0 || nominalCapacityKwh <= 0) return -1;
@@ -2750,10 +2749,7 @@ public class SohEstimator {
     public double getCalibrationSoh() { return calibrationSoh; }
     public long getCalibrationTimestampMs() { return calibrationTimestampMs; }
     public double getCapacityAhSoh() { return capacityAhSoh; }
-    public long getCapacityAhTimestampMs() { return capacityAhTimestampMs; }
     public double getPeakRemainKwhAtFull() { return peakRemainKwhAtFull; }
-    public long getPeakRemainKwhTimestampMs() { return peakRemainKwhTimestampMs; }
-    public int getPeakRemainKwhSamples() { return peakRemainKwhSamples; }
     public boolean hasEstimate() { return currentSoh > 0; }
 
     public double getEstimatedCapacityKwh() {
@@ -3294,53 +3290,6 @@ public class SohEstimator {
             : PersistenceOutcome.FAILED;
     }
 
-    private void persistClearedStateTombstoneOrThrow(String operation) {
-        PersistenceOutcome outcome =
-            persistClearedStateTombstoneWithDurabilityRetries(operation);
-        if (outcome != PersistenceOutcome.DURABLE) {
-            throw new IllegalStateException(
-                "Could not durably " + operation
-                    + (outcome.wasCommitted()
-                        ? " after committing the tombstone"
-                        : ""));
-        }
-    }
-
-    /**
-     * Write a fresh schema-reset snapshot, preserving only a validated nominal
-     * capacity when migration retained one.
-     */
-    private void writeSchemaStamp() {
-        synchronized (autoDetectLock) {
-            try {
-                // Start fresh rather than loading and pruning the legacy file.
-                // Unknown/stale keys must not survive a schema reset and later
-                // become meaningful again.
-                long replacementEpoch = resetModelEpoch > 0
-                    ? nextResetModelEpoch(resetModelEpoch)
-                    : initialResetModelEpoch();
-                RestoredState replacement = new RestoredState();
-                replacement.nominalCapacityKwh = nominalCapacityKwh;
-                replacement.nominalSource = nominalSource;
-                replacement.resetModelEpoch = replacementEpoch;
-                Properties props =
-                    nominalOnlyProperties(replacement, true);
-                if (nominalCapacityKwh > 0) {
-                    putNominalIdentity(
-                        props, nominalCapacityKwh, nominalSource);
-                }
-                PersistenceOutcome outcome =
-                    publishPropertiesWithDurabilityRetries(
-                        props, "stamp SOH schema");
-                if (outcome.wasCommitted()) {
-                    resetModelEpoch = replacementEpoch;
-                }
-            } catch (Exception e) {
-                logger.error("Failed to stamp schema version: " + e.getMessage());
-            }
-        }
-    }
-
     private void persistEstimate() {
         persistEstimateWithOutcome();
     }
@@ -3651,7 +3600,7 @@ public class SohEstimator {
     // ORDERING: the DM-i branches must precede their BEV namesakes, and adding one must not
     // change any BEV outcome. That is an ordering invariant no caller can express.
     static double mapCarTypeToCapacity(String carType) {
-        String ct = carType.toUpperCase();
+        String ct = carType.toUpperCase(Locale.ROOT);
         // PHEV / DM-i marketing strings FIRST — otherwise "Seal U DM-i" falls into
         // the BEV "SEAL U" branch (71.8) and "Destroyer 05" matches nothing. These
         // return the GROSS nameplate (18.3), which is exactly what the SOH formula

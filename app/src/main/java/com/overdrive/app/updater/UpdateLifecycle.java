@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.overdrive.app.launcher.AdbDaemonLauncher;
+import com.overdrive.app.util.ShellProcessScripts;
 
 import java.io.File;
 
@@ -23,36 +24,6 @@ import java.io.File;
 public final class UpdateLifecycle {
 
     private static final String TAG = "UpdateLifecycle";
-
-    /**
-     * Build a ps+awk+kill snippet for {@code pattern}, excluding the calling
-     * shell's own PID via {@code $$}. Replaces every {@code pkill -9 -f
-     * '<pattern>'} site — pkill -f matches the calling shell's argv on the
-     * literal pattern and SIGKILLs it before subsequent commands run.
-     */
-    private static String psAwkKillLine(String pattern) {
-        return "MY_PID=$$; ps -A -o PID,ARGS | grep -F '" + pattern + "' | grep -v grep "
-            + "| awk '{print $1}' | while read pid; do "
-            + "if [ \"$pid\" != \"$MY_PID\" ]; then kill -9 $pid 2>/dev/null; fi; done\n";
-    }
-
-    private static String diLink5CaptureKillScript() {
-        try {
-            com.overdrive.app.camera.dilink5.DiLink5Platform
-                    .refreshActiveMode();
-            if (!com.overdrive.app.camera.dilink5.DiLink5Platform
-                    .isSelected()) {
-                return "";
-            }
-        } catch (Throwable ignored) {
-            return "";
-        }
-        return com.overdrive.app.camera.dilink5.DiLink5CaptureStop.gracefulStopScript()
-                + psAwkKillLine("fast_cam_capture")
-                + psAwkKillLine("qcarcam_test")
-                + "killall -9 fast_cam_capture 2>/dev/null\n"
-                + "killall -9 qcarcam_test 2>/dev/null\n";
-    }
 
     public static final String UPDATE_IN_PROGRESS_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_update_in_progress");
     public static final String POST_UPDATE_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_post_update");
@@ -105,7 +76,8 @@ public final class UpdateLifecycle {
     public static void hardResetDaemons(Context ctx, Runnable onComplete) {
         Log.i(TAG, "post-update detected — hard-resetting daemons");
         long start = System.currentTimeMillis();
-        String diLink5CaptureCleanup = diLink5CaptureKillScript();
+        String diLink5CaptureCleanup = com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                .updateKillScriptIfSelected();
         // We allocate a fresh AdbDaemonLauncher here because hardResetDaemons
         // is static and runs early in MainActivity.runDaemonStartup, before
         // the per-Activity DaemonStartupManager's launcher is necessarily
@@ -166,24 +138,24 @@ public final class UpdateLifecycle {
                 // ps+awk+kill cascade — single-source-of-truth process
                 // names below. Each pattern walks /proc and SIGKILLs the
                 // matching PIDs except the calling shell's own PID.
-                psAwkKillLine("start_cam_daemon") +
-                psAwkKillLine("start_acc_sentry") +
-                psAwkKillLine("start_telegram") +
-                psAwkKillLine("byd_cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("start_cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("start_acc_sentry") +
+                ShellProcessScripts.psAwkKillLine("start_telegram") +
+                ShellProcessScripts.psAwkKillLine("byd_cam_daemon") +
                 diLink5CaptureCleanup +
-                psAwkKillLine("cam_daemon") +
-                psAwkKillLine("sentry_daemon") +
-                psAwkKillLine("acc_sentry_daemon") +
-                psAwkKillLine("telegram_bot_daemon") +
-                psAwkKillLine("sentry_proxy") +
-                psAwkKillLine("cloudflared") +
-                psAwkKillLine("zrok") +
-                psAwkKillLine("sing-box") +
-                psAwkKillLine("tailscaled") +
+                ShellProcessScripts.psAwkKillLine("cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("sentry_daemon") +
+                ShellProcessScripts.psAwkKillLine("acc_sentry_daemon") +
+                ShellProcessScripts.psAwkKillLine("telegram_bot_daemon") +
+                ShellProcessScripts.psAwkKillLine("sentry_proxy") +
+                ShellProcessScripts.psAwkKillLine("cloudflared") +
+                ShellProcessScripts.psAwkKillLine("zrok") +
+                ShellProcessScripts.psAwkKillLine("sing-box") +
+                ShellProcessScripts.psAwkKillLine("tailscaled") +
                 "killall -9 cloudflared 2>/dev/null\n" +
                 "killall -9 zrok 2>/dev/null\n" +
                 "killall -9 tailscaled 2>/dev/null\n" +
-                psAwkKillLine("wgproxy") +
+                ShellProcessScripts.psAwkKillLine("wgproxy") +
                 "killall -9 wgproxy 2>/dev/null\n" +
                 "killall -9 sing-box 2>/dev/null\n" +
                 // Brief settle so SIGKILL'd daemons release their lockfiles
@@ -207,9 +179,10 @@ public final class UpdateLifecycle {
                 // and must survive the update.
                 // The post-update markers (UPDATE_IN_PROGRESS_FILE /
                 // POST_UPDATE_FILE) survive — new process owns them.
-                "for S in /data/local/tmp/camera_daemon.disabled " +
+                "for S in " +
+                com.overdrive.app.util.ScratchRoot.path("camera_daemon.disabled") + " " +
                 com.overdrive.app.util.ScratchRoot.path("sentry_daemon.disabled") + " " +
-                com.overdrive.app.util.ScratchRoot.path("acc_sentry_daemon.disabled;") + " do\n" +
+                com.overdrive.app.util.ScratchRoot.path("acc_sentry_daemon.disabled") + "; do\n" +
                 "  R=$(head -1 \"$S\" 2>/dev/null)\n" +
                 "  case \"$R\" in " +
                 "'disabled by post-update reset'*|'disabled for update'*|" +
@@ -219,10 +192,9 @@ public final class UpdateLifecycle {
                 // Stale daemon-log cleanup: only when the NEWLY-INSTALLED build
                 // does NOT capture logs (BuildConfig.LOG_CAPTURE is false — i.e.
                 // a braveheart→alpha/stable downgrade). braveheart keeps file
-                // logging on for every tag, and NOTHING ages those *.log files
-                // out (DaemonLogger.cleanupOldLogs has no callers; the Kotlin
-                // LogCleaner only touches the app cache dir), so after a
-                // downgrade they'd linger forever. We must NOT run this on a
+                // logging on for every tag. LogCleaner only touches the app cache
+                // dir, so stale daemon logs need this downgrade cleanup.
+                // We must NOT run this on a
                 // braveheart→braveheart update or we'd wipe the very logs the
                 // user wants to send. Excludes the install log + sentinels.
                 (com.overdrive.app.BuildConfig.LOG_CAPTURE ? "" :

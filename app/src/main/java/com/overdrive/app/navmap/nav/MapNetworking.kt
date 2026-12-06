@@ -138,21 +138,33 @@ object MapNetworking {
      *   metric:   <10m "Now"; ≤50m → nearest 10m; <1km → nearest 50m; else "x.x km"
      *   imperial: <50ft "Now"; <0.1mi → nearest 50ft; else "x.x mi"
      */
-    fun formatTurnDistance(meters: Double): String {
+    fun formatTurnDistance(meters: Double, now: String): String {
         if (useMiles) {
             val feet = meters / M_PER_FOOT
             return when {
-                feet < 50 -> "Now"
+                feet < 50 -> now
                 feet < 528 -> "${(Math.round(feet / 50.0) * 50).toInt()} ft"   // <0.1 mi
                 else -> String.format("%.1f mi", meters / M_PER_MILE)
             }
         }
         return when {
-            meters < 10 -> "Now"
+            meters < 10 -> now
             meters <= 50 -> "${(Math.round(meters / 10.0) * 10).toInt()} m"
             meters < 1000 -> "${(Math.round(meters / 50.0) * 50).toInt()} m"
             else -> String.format("%.1f km", meters / 1000.0)
         }
+    }
+
+    // One client for the process, so map opens reuse its connections. 20 calls per host as the SDK's own client
+    // allows: OkHttp's default 5 queued visible tiles behind each other and behind offline-region downloads.
+    private val tileClient: OkHttpClient by lazy {
+        builder()
+            .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 20 })
+            .addInterceptor(VectorTileKeys.interceptor())
+            .addInterceptor(com.overdrive.app.navmap.google.GoogleHttp.interceptor())
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 
     /**
@@ -168,11 +180,6 @@ object MapNetworking {
      */
     fun installMapLibreHttpClient() {
         try {
-            val tileClient = builder()
-                .addInterceptor(com.overdrive.app.navmap.google.GoogleHttp.interceptor())
-                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
             org.maplibre.android.module.http.HttpRequestUtil.setOkHttpClient(tileClient)
         } catch (_: Throwable) {
             // Best-effort: if the MapLibre http module isn't present/changes, fall

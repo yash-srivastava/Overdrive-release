@@ -13,7 +13,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.util.Iterator;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * High-level BYD cloud API client.
@@ -42,10 +45,25 @@ public final class BydCloudClient {
             "OVERDRIVE_BLOCKED_DRIVING";
     private static final AtomicLong smartChargeRequestOrder = new AtomicLong();
 
+    // Overseas realtime and remote-control requests from an account the car is shared with must
+    // carry a signed outer userType=1; the cloud refuses a wrong declaration before the car hears it.
+    private static final String USER_TYPE_SHARED = "1";
+    private static final String CODE_SHARED_NOT_DECLARED = "1001";
+    private static final String CODE_NOT_SHARED = "8003";
+    /** "userId|vin" → whether that account reaches the car as a shared user. */
+    private static final ConcurrentMap<String, Boolean> SHARED_ACCOUNT_VINS =
+            new ConcurrentHashMap<>();
+
     public BydCloudClient(BydCloudConfig config) {
         this.config = config;
         // Region selects the transport codec: WBSK for China, Bangcle otherwise.
         this.codec = EnvelopeCodecFactory.createCodec(config.isChinaRegion());
+    }
+
+    BydCloudClient(BydCloudConfig config, EnvelopeCodec codec, BydCloudTransport transport) {
+        this.config = config;
+        this.codec = codec;
+        this.transport = transport;
     }
 
     /**
@@ -74,6 +92,12 @@ public final class BydCloudClient {
      */
     public synchronized void login() throws IOException {
         if (!isReady()) throw new IllegalStateException("Client not initialized");
+        // #1600: never sign in on our own after another device took the session; that would log
+        // the phone app out and the two would keep kicking each other off.
+        if (CloudSignOutState.isSignedOutElsewhere()) {
+            session = null;
+            throw new SignedOutElsewhereException();
+        }
 
         long nowMs = System.currentTimeMillis();
         boolean cn = config.isChinaRegion();
@@ -88,9 +112,9 @@ public final class BydCloudClient {
             // Don't throw a hard error — the session will be retried on next command
             if ("1009".equals(code)) {
                 logger.warn("Login got server error 1009 — BYD cloud temporarily unavailable");
-                throw new IOException("BYD cloud temporarily unavailable (1009)");
+                throw new ReplyCodeException("BYD cloud temporarily unavailable (1009)", code);
             }
-            throw new IOException("Login failed: code=" + code + " message=" + msg);
+            throw new ReplyCodeException("Login failed: code=" + code + " message=" + msg, code);
         }
 
         String respondData = response.optString("respondData", "");
@@ -140,6 +164,43 @@ public final class BydCloudClient {
     }
 
     /**
+     * The user chose to sign in again after another device took the session (#1600). Clears the
+     * signed-out state, then logs in (which logs the other device out).
+     */
+    public synchronized void signInAgainByUser() throws IOException {
+        CloudSignOutState.clear();
+        session = null;
+        login();
+    }
+
+    /** The BYD account is signed in on another device; OverDrive won't sign in until the user does. */
+    public static final class SignedOutElsewhereException extends IOException {
+        public SignedOutElsewhereException() {
+            super("BYD cloud: signed out because another device signed in with this account (code 1002)");
+        }
+    }
+
+    /**
+     * The cloud refused a login, vehicle list or PIN check with a non-zero code.
+     * The message is the English log text.
+     */
+    public static final class ReplyCodeException extends IOException {
+        public final String code;
+
+        public ReplyCodeException(String message, String code) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    /** The account lists no vehicle with a VIN. The message is the English log text. */
+    public static final class NoVehicleException extends IOException {
+        public NoVehicleException(String message) {
+            super(message);
+        }
+    }
+
+    /**
      * Ensure we have a valid session, re-authenticating if needed.
      * Retries login once with a short backoff on transient server errors (1009).
      * Synchronized so the check-then-login is atomic — without this two
@@ -148,6 +209,10 @@ public final class BydCloudClient {
      */
     public synchronized BydCloudSession ensureSession() throws IOException {
         throwIfInterrupted();
+        if (CloudSignOutState.isSignedOutElsewhere()) {
+            session = null;
+            throw new SignedOutElsewhereException();
+        }
         if (session == null || session.isExpired()) {
             try {
                 login();
@@ -180,14 +245,6 @@ public final class BydCloudClient {
     // ── Vehicle List ────────────────────────────────────────────────────
 
     /**
-     * Fetch all vehicles and return the first VIN.
-     */
-    public String fetchFirstVin() throws IOException {
-        String[] result = fetchFirstVinAndEnergyType();
-        return result[0];
-    }
-
-    /**
      * Fetch all vehicles and return [VIN, energyType].
      */
     public String[] fetchFirstVinAndEnergyType() throws IOException {
@@ -206,7 +263,7 @@ public final class BydCloudClient {
             }
         }
 
-        throw new IOException("No vehicle with VIN found");
+        throw new NoVehicleException("No vehicle with VIN found");
     }
 
     private JSONArray fetchVehicleList() throws IOException {
@@ -225,7 +282,7 @@ public final class BydCloudClient {
 
         String code = response.optString("code", "");
         if (!"0".equals(code)) {
-            throw new IOException("Vehicle list failed: code=" + code);
+            throw new ReplyCodeException("Vehicle list failed: code=" + code, code);
         }
 
         String respondDataHex = response.optString("respondData", "");
@@ -249,10 +306,108 @@ public final class BydCloudClient {
         }
 
         if (list == null || list.length() == 0) {
-            throw new IOException("No vehicles found on account");
+            throw new NoVehicleException("No vehicles found on account");
         }
 
+        seedSharedVins(s, list);
         return list;
+    }
+
+    /** First guess per VIN; never overrides what the cloud's answers already corrected. */
+    private void seedSharedVins(BydCloudSession s, JSONArray list) {
+        if (config.isChinaRegion()) return;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject vehicle = list.optJSONObject(i);
+            String vin = vehicle == null ? "" : vehicle.optString("vin", "");
+            if (vin.isEmpty()) continue;
+            boolean shared = isSharedVehicle(vehicle);
+            if (SHARED_ACCOUNT_VINS.putIfAbsent(sharedKey(s, vin), shared) == null && shared) {
+                logger.info("BYD cloud: VIN ***" + vin.substring(Math.max(0, vin.length() - 4))
+                        + " is shared with this account; declaring userType=1");
+            }
+        }
+    }
+
+    /** A non-zero empowerId or a negative empowerType marks a car shared with the account. */
+    static boolean isSharedVehicle(JSONObject vehicle) {
+        Double empowerId = numberOf(vehicle.opt("empowerId"));
+        Double empowerType = numberOf(vehicle.opt("empowerType"));
+        return (empowerId != null && empowerId != 0d) || (empowerType != null && empowerType < 0d);
+    }
+
+    private static Double numberOf(Object value) {
+        double n;
+        if (value instanceof Number) {
+            n = ((Number) value).doubleValue();
+        } else if (value instanceof String) {
+            try {
+                n = Double.parseDouble(((String) value).trim());
+            } catch (NumberFormatException notANumber) {
+                return null;
+            }
+        } else {
+            return null;
+        }
+        return Double.isNaN(n) ? null : n;
+    }
+
+    private static String sharedKey(BydCloudSession s, String vin) {
+        return s.userId + "|" + vin;
+    }
+
+    private String userTypeFor(BydCloudSession s, String vin) {
+        if (config.isChinaRegion() || vin == null || vin.isEmpty()) return null;
+        return Boolean.TRUE.equals(SHARED_ACCOUNT_VINS.get(sharedKey(s, vin)))
+                ? USER_TYPE_SHARED : null;
+    }
+
+    /** Whether {@code first} is the cloud's refusal of the userType it was sent with. */
+    private boolean needsOtherUserType(String endpoint, BydCloudSession s, String vin,
+                                       String sentUserType, JSONObject first) {
+        if (config.isChinaRegion() || vin == null || vin.isEmpty() || first == null) return false;
+        String wrongUserType = sentUserType != null ? CODE_NOT_SHARED : CODE_SHARED_NOT_DECLARED;
+        return wrongUserType.equals(first.optString("code", ""))
+                && !s.userTypeSettled.contains(vin + "|" + endpoint);
+    }
+
+    /**
+     * Resends a refused request once with the other userType (fresh random and timeStamp) and
+     * remembers what worked. Refused both ways, the first answer stands for the rest of the login.
+     */
+    private JSONObject withUserTypeCorrected(String endpoint, BydCloudSession s, String vin,
+                                             JSONObject inner, String sentUserType,
+                                             JSONObject first, long callTimeoutMs,
+                                             BooleanSupplier authority) throws IOException {
+        if (!needsOtherUserType(endpoint, s, vin, sentUserType, first)) return first;
+        boolean shared = sentUserType != null;
+        long retryMs = System.currentTimeMillis();
+        JSONObject retryInner = new JSONObject();
+        try {
+            for (Iterator<String> it = inner.keys(); it.hasNext(); ) {
+                String key = it.next();
+                retryInner.put(key, inner.opt(key));
+            }
+            retryInner.put("random", BydCryptoUtils.randomHex16());
+            retryInner.put("timeStamp", String.valueOf(retryMs));
+        } catch (Exception e) {
+            return first;
+        }
+        TokenEnvelope retry = buildTokenOuterEnvelope(
+                retryMs, s, retryInner, shared ? null : USER_TYPE_SHARED);
+        JSONObject second = transport.postSecure(endpoint, retry.outer, callTimeoutMs, authority);
+        String refusedBothWays = shared ? CODE_SHARED_NOT_DECLARED : CODE_NOT_SHARED;
+        if (refusedBothWays.equals(second.optString("code", ""))) {
+            if (s.userTypeSettled.add(vin + "|" + endpoint)) {
+                logger.info("BYD cloud " + endpoint + " refused with and without userType: code="
+                        + first.optString("code", "") + "/" + refusedBothWays);
+            }
+            return first;
+        }
+        SHARED_ACCOUNT_VINS.put(sharedKey(s, vin), !shared);
+        logger.info("BYD cloud: VIN ***" + vin.substring(Math.max(0, vin.length() - 4))
+                + (shared ? " answers as the owner; userType dropped"
+                          : " is shared with this account; declaring userType=1"));
+        return second;
     }
 
     /** Return cached capability data when it still belongs to {@code vin}. */
@@ -328,11 +483,6 @@ public final class BydCloudClient {
     /**
      * Verify the control PIN. Must be called once before remote commands.
      */
-    /** True once {@link #verifyControlPassword(String)} has succeeded this session. */
-    public boolean isControlPasswordVerified() {
-        return commandsVerified;
-    }
-
     public void verifyControlPassword(String vin) throws IOException {
         // Idempotent — once we've verified the PIN this session, every subsequent
         // /control/remoteControl call piggybacks on the same verification flag.
@@ -363,7 +513,7 @@ public final class BydCloudClient {
         String code = response.optString("code", "");
         if (!"0".equals(code)) {
             String msg = response.optString("message", "");
-            throw new IOException("Control PIN verification failed: code=" + code + " " + msg);
+            throw new ReplyCodeException("Control PIN verification failed: code=" + code + " " + msg, code);
         }
 
         commandsVerified = true;
@@ -371,95 +521,6 @@ public final class BydCloudClient {
     }
 
     // ── Remote Commands ─────────────────────────────────────────────────
-
-    /**
-     * Flash the vehicle's lights.
-     */
-    public boolean flashLights(String vin) throws IOException {
-        return executeRemoteCommand(vin, "FLASHLIGHTNOWHISTLE", true);
-    }
-
-    /**
-     * Flash lights without waiting for result polling.
-     */
-    public boolean flashLightsNoWait(String vin) throws IOException {
-        return executeRemoteCommand(vin, "FLASHLIGHTNOWHISTLE", false);
-    }
-
-    /**
-     * Find car (horn + lights).
-     */
-    public boolean findCar(String vin) throws IOException {
-        return executeRemoteCommand(vin, "FINDCAR", true);
-    }
-
-    /**
-     * Find car without waiting for result polling.
-     */
-    public boolean findCarNoWait(String vin) throws IOException {
-        return executeRemoteCommand(vin, "FINDCAR", false);
-    }
-
-    /**
-     * Lock the vehicle.
-     */
-    public boolean lock(String vin) throws IOException {
-        return executeRemoteCommand(vin, "LOCKDOOR", true);
-    }
-
-    /**
-     * Unlock the vehicle.
-     */
-    public boolean unlock(String vin) throws IOException {
-        return executeRemoteCommand(vin, "OPENDOOR", true);
-    }
-
-    /**
-     * Start remote AC with target temp.
-     * BYD OPENAIR: temperature applies to driver+copilot, cycle_mode=2 (auto),
-     * remote_mode=4 (cool/heat auto), default time_span=3 (20 min).
-     */
-    public boolean startClimate(String vin, double tempCelsius) throws IOException {
-        return executeRemoteCommand(vin, "OPENAIR", climateStartParams(tempCelsius), true).success;
-    }
-
-    /**
-     * Stop remote AC.
-     */
-    public boolean stopClimate(String vin) throws IOException {
-        return executeRemoteCommand(vin, "CLOSEAIR", null, true).success;
-    }
-
-    /**
-     * Close all four windows.
-     */
-    public boolean closeAllWindows(String vin) throws IOException {
-        return executeRemoteCommand(vin, "CLOSEWINDOW", null, true).success;
-    }
-
-    /** Cloud OPENWINDOW only cracks all windows for ventilation; it is not a full-open command. */
-    public boolean ventAllWindows(String vin) throws IOException {
-        return executeRemoteCommand(vin, "OPENWINDOW", null, true).success;
-    }
-
-    /**
-     * Toggle traction battery preconditioning heat.
-     * BATTERYHEAT: batteryHeatSwitch=1 enables, 0 disables.
-     */
-    public boolean setBatteryHeat(String vin, boolean on) throws IOException {
-        JSONObject extra = new JSONObject();
-        try {
-            extra.put("batteryHeatSwitch", on ? 1 : 0);
-        } catch (Exception e) {
-            throw new IOException("Failed to build BATTERYHEAT params", e);
-        }
-        return executeRemoteCommand(vin, "BATTERYHEAT", extra, true).success;
-    }
-
-    /** Build pyBYD-compatible OPENAIR controlParamsMap with the OEM default 20-minute session. */
-    public static JSONObject climateStartParams(double tempCelsius) throws IOException {
-        return climateStartParams(tempCelsius, 20);
-    }
 
     /**
      * Build pyBYD-compatible OPENAIR controlParamsMap.
@@ -586,37 +647,12 @@ public final class BydCloudClient {
     }
 
     /**
-     * Set seat heating/ventilation via cloud (commandType VENTILATIONHEATING).
-     *
-     * <p>BYD's cloud command requires sending the FULL seat-climate snapshot in
-     * one POST — there's no "just change one seat" variant. We pass the current
-     * state of all known seats (driver+passenger heat+vent), zero out unknown
-     * surfaces (rear seats, steering wheel), and let the BMS apply the diff.
-     *
-     * <p>Level scale is INVERTED on the wire vs. our 0..2 UI convention:
-     * <ul>
-     *   <li>UI 0 (off) → wire 3</li>
-     *   <li>UI 1 (low) → wire 2</li>
-     *   <li>UI 2 (high) → wire 1</li>
-     *   <li>0 = "not applicable / feature absent" — used for seats we don't track</li>
-     * </ul>
-     *
-     * @param chairType "1"=driver changed, "2"=copilot, "5"=steering wheel
-     */
-    public boolean setSeatClimate(String vin, String chairType,
-                                   int driverHeatUi, int driverVentUi,
-                                   int passengerHeatUi, int passengerVentUi) throws IOException {
-        // Retained for callers built before the router supplied a confirmed
-        // steering-wheel state. New routed calls must use the overload below:
-        // wire value 3 is an explicit steering-wheel OFF command.
-        return setSeatClimate(vin, chairType, driverHeatUi, driverVentUi,
-                passengerHeatUi, passengerVentUi, 3);
-    }
-
-    /**
      * Send a complete, state-preserving front-seat command. The steering-wheel
      * field is also part of BYD's composite payload, so it must be a known wire
-     * state (1=on or 3=off), never an assumed default.
+     * state (1=on or 3=off), never an assumed default. BYD requires the full
+     * front-seat snapshot; UI levels 0/1/2 map to wire levels 3/2/1.
+     *
+     * @param chairType "1"=driver changed, "2"=copilot, "5"=steering wheel
      */
     public boolean setSeatClimate(String vin, String chairType,
                                    int driverHeatUi, int driverVentUi,
@@ -637,17 +673,9 @@ public final class BydCloudClient {
     }
 
     /**
-     * Build pyBYD-compatible VENTILATIONHEATING parameters. BYD's current
-     * API model declares the level and mode fields as JSON numbers; only
-     * chairType is a string selector.
+     * Build VENTILATIONHEATING parameters with an explicit steering-wheel state.
+     * Level and mode fields are JSON numbers; chairType is a string selector.
      */
-    static JSONObject seatClimateParams(String chairType,
-                                        int driverHeatUi, int driverVentUi,
-                                        int passengerHeatUi, int passengerVentUi) throws IOException {
-        return seatClimateParams(chairType, driverHeatUi, driverVentUi,
-                passengerHeatUi, passengerVentUi, 3);
-    }
-
     static JSONObject seatClimateParams(String chairType,
                                         int driverHeatUi, int driverVentUi,
                                         int passengerHeatUi, int passengerVentUi,
@@ -1144,13 +1172,25 @@ public final class BydCloudClient {
         return executeRemoteCommand(vin, commandType, extraParams, waitForResult);
     }
 
-    private boolean executeRemoteCommand(String vin, String commandType, boolean waitForResult) throws IOException {
-        return executeRemoteCommand(vin, commandType, null, waitForResult).success;
+    /** Optional authority belongs only to the manual request that supplied it. */
+    public CloudCommandResult executeRemoteCommandWithCode(String vin, String commandType,
+                                                           JSONObject extraParams,
+                                                           boolean waitForResult,
+                                                           BooleanSupplier authority) throws IOException {
+        return executeRemoteCommand(vin, commandType, extraParams, waitForResult, authority);
     }
 
     private CloudCommandResult executeRemoteCommand(String vin, String commandType,
                                                     JSONObject extraParams,
                                                     boolean waitForResult) throws IOException {
+        return executeRemoteCommand(vin, commandType, extraParams, waitForResult, null);
+    }
+
+    private CloudCommandResult executeRemoteCommand(String vin, String commandType,
+                                                    JSONObject extraParams,
+                                                    boolean waitForResult,
+                                                    BooleanSupplier authority) throws IOException {
+        BydCloudTransport.requireCurrentAuthority(authority);
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("remote command cancelled");
         }
@@ -1159,6 +1199,7 @@ public final class BydCloudClient {
         }
 
         BydCloudSession s = ensureSession();
+        BydCloudTransport.requireCurrentAuthority(authority);
         long nowMs = System.currentTimeMillis();
 
         // Build remote control request
@@ -1181,7 +1222,8 @@ public final class BydCloudClient {
             throw new IOException("Failed to build command request", e);
         }
 
-        TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner);
+        String userType = userTypeFor(s, vin);
+        TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner, userType);
         String guardKey = drivingSafetyGuardForRemoteCommand(commandType);
         if (guardKey != null) {
             boolean blocked;
@@ -1200,7 +1242,17 @@ public final class BydCloudClient {
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("remote command cancelled");
         }
-        JSONObject response = transport.postSecure("/control/remoteControl", env.outer);
+        JSONObject response = transport.postSecure(
+                "/control/remoteControl", env.outer, 0L, authority);
+        if (needsOtherUserType("/control/remoteControl", s, vin, userType, response)
+                && isRemoteCommandBlocked(guardKey)) {
+            logger.warn("Blocked cloud command " + commandType
+                    + " at transport boundary");
+            return new CloudCommandResult(
+                    false, DRIVING_SAFETY_BLOCKED_CODE, "blocked while driving");
+        }
+        response = withUserTypeCorrected("/control/remoteControl", s, vin, inner, userType,
+                response, 0L, authority);
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("remote command cancelled");
         }
@@ -1244,6 +1296,15 @@ public final class BydCloudClient {
 
         logger.info("Remote command " + commandType + " dispatched (fire-and-forget)");
         return new CloudCommandResult(true, "0", "");
+    }
+
+    private static boolean isRemoteCommandBlocked(String guardKey) {
+        if (guardKey == null) return false;
+        try {
+            return DrivingSafetyGuard.isActionBlocked(guardKey);
+        } catch (Throwable unavailable) {
+            return true;
+        }
     }
 
     private static String drivingSafetyGuardForRemoteCommand(String commandType) {
@@ -1304,9 +1365,12 @@ public final class BydCloudClient {
                 continue;
             }
 
-            TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner);
+            String userType = userTypeFor(s, vin);
+            TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner, userType);
             try {
                 JSONObject response = transport.postSecure("/control/remoteControlResult", env.outer);
+                response = withUserTypeCorrected("/control/remoteControlResult", s, vin, inner,
+                        userType, response, 0L, null);
                 String code = response.optString("code", "");
                 
                 if (!"0".equals(code)) continue;
@@ -1377,11 +1441,14 @@ public final class BydCloudClient {
             throw new IOException("Failed to build realtime request", e);
         }
 
-        TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner);
+        String userType = userTypeFor(s, vin);
+        TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner, userType);
         JSONObject response = postRealtimeSecure(
                 "/vehicleInfo/vehicle/vehicleRealTimeRequest",
                 env.outer,
                 callTimeoutMs);
+        response = withUserTypeCorrected("/vehicleInfo/vehicle/vehicleRealTimeRequest", s, vin,
+                inner, userType, response, callTimeoutMs, null);
 
         String code = response.optString("code", "");
         if (!"0".equals(code)) {
@@ -1416,12 +1483,15 @@ public final class BydCloudClient {
                 pollInner.put("requestSerial", requestSerial);
             } catch (Exception e) { continue; }
 
-            TokenEnvelope pollEnv = buildTokenOuterEnvelope(nowMs, s, pollInner);
+            String pollUserType = userTypeFor(s, vin);
+            TokenEnvelope pollEnv = buildTokenOuterEnvelope(nowMs, s, pollInner, pollUserType);
             try {
                 JSONObject pollResp = postRealtimeSecure(
                         "/vehicleInfo/vehicle/vehicleRealTimeResult",
                         pollEnv.outer,
                         callTimeoutMs);
+                pollResp = withUserTypeCorrected("/vehicleInfo/vehicle/vehicleRealTimeResult", s,
+                        vin, pollInner, pollUserType, pollResp, callTimeoutMs, null);
                 if (!"0".equals(pollResp.optString("code", ""))) continue;
 
                 String pollData = pollResp.optString("respondData", "");
@@ -1783,6 +1853,12 @@ public final class BydCloudClient {
     }
 
     private TokenEnvelope buildTokenOuterEnvelope(long nowMs, BydCloudSession s, JSONObject inner) {
+        return buildTokenOuterEnvelope(nowMs, s, inner, null);
+    }
+
+    /** A non-null overseas {@code userType} is sent and signed; the cloud answers 1007 to an unsigned one. */
+    private TokenEnvelope buildTokenOuterEnvelope(long nowMs, BydCloudSession s, JSONObject inner,
+                                                  String userType) {
         if (config.isChinaRegion()) {
             return buildCnTokenOuterEnvelope(nowMs, s, inner);
         }
@@ -1800,6 +1876,7 @@ public final class BydCloudClient {
             signFields.put("imeiMD5", config.imeiMd5);
             signFields.put("language", config.language);
             signFields.put("reqTimestamp", reqTimestamp);
+            if (userType != null) signFields.put("userType", userType);
 
             String sign = BydCryptoUtils.sha1Mixed(
                     BydCryptoUtils.buildSignString(signFields, signKey));
@@ -1820,6 +1897,7 @@ public final class BydCloudClient {
             outer.put("sdk", "35");
             outer.put("mod", "Xiaomi");
             outer.put("serviceTime", String.valueOf(System.currentTimeMillis()));
+            if (userType != null) outer.put("userType", userType);
 
             outer.put("checkcode", BydCryptoUtils.computeCheckcode(outer));
 

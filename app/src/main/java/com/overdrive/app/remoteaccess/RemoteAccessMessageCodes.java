@@ -101,9 +101,18 @@ public final class RemoteAccessMessageCodes {
         exact("Automatic action paused because GPS accuracy is insufficient", "gps_accuracy_poor");
         exact("Proximity is disabled", "proximity_disabled");
         exact("Automatic action paused until a fresh, reliable GPS position is available", "gps_unavailable");
+        // A GPS pause with ParkedPosition's reason appended (RemoteAccessApiHandler.withoutParkedPosition).
+        // No ';' in {message}: nested in a cloud-leg outcome, it is left to the outcome rules below.
+        rule("([^;]+); no parked position \\(car has driven (\\S+) km since its last GPS fix\\)",
+                "no_parked_position_driven", "message", "km");
+        rule("([^;]+); no parked position \\((.+)\\)", "no_parked_position", "message", "reason");
         exact("Driver door is already locked; the key fob search is paused while locked", "keyfob_search_paused_locked");
         exact("Every active Bluetooth phone must confirm Away; a nearby key prevents locking", "phones_must_confirm_away");
         exact("Fresh confirmed keyfob departure is required", "keyfob_departure_required");
+        exact("A trusted phone is near the car; phone priority blocks keyfob locking", "keyfob_lock_phone_near");
+        exact("The key was left inside after a phone lock; unlock with a trusted phone", "keyfob_unlock_key_inside");
+        exact("D50F keyfob experiment: key absence confirmed, but this experiment never locks the car from the key alone",
+                "keyfob_d50f_experiment_no_lock");
         exact("Newer signal revoked this transition", "newer_signal_revoked");
         exact("Learning mode: no vehicle command sent", "learning_mode_no_command");
         exact("Approach reading expired before the command", "approach_expired");
@@ -125,6 +134,7 @@ public final class RemoteAccessMessageCodes {
         rule("Local command accepted; awaiting driver-door readback" + DETAIL, "local_accepted_awaiting", "detail");
         exact("Command sent; vehicle confirmation off", "sent_confirmation_off");
         exact("Driver-door lock state confirmed", "lock_state_confirmed");
+        exact("Driver-door unlock state confirmed", "unlock_state_confirmed");
         exact("Command accepted; driver-door change could not be confirmed", "accepted_unconfirmed");
         exact("Driver door still locked; local command re-sent", "still_locked_resent");
         rule("Cloud command accepted; awaiting driver-door readback" + DETAIL, "cloud_accepted_awaiting", "detail");
@@ -137,6 +147,15 @@ public final class RemoteAccessMessageCodes {
                 "confirmed_local_cloud_failed", "cloud", "detail");
         rule("Driver-door lock state confirmed without a command \\(local command failed: (.*)\\); cloud command failed: " + PHRASE + DETAIL,
                 "confirmed_without_command_cloud_failed", "failure", "cloud", "detail");
+        rule("Driver-door unlock state confirmed via local command; cloud command not sent" + DETAIL,
+                "unlock_confirmed_local_cloud_not_sent", "detail");
+        rule("Driver-door unlock state confirmed without a command \\(local command failed: (.*)\\); cloud command not sent" + DETAIL,
+                "unlock_confirmed_without_command_cloud_not_sent", "failure", "detail");
+        rule("Driver-door unlock state confirmed via cloud command" + DETAIL, "unlock_confirmed_via_cloud", "detail");
+        rule("Driver-door unlock state confirmed via local command; cloud command failed: " + PHRASE + DETAIL,
+                "unlock_confirmed_local_cloud_failed", "cloud", "detail");
+        rule("Driver-door unlock state confirmed without a command \\(local command failed: (.*)\\); cloud command failed: " + PHRASE + DETAIL,
+                "unlock_confirmed_without_command_cloud_failed", "failure", "cloud", "detail");
         rule("Cloud command acknowledged; driver-door change could not be confirmed locally" + DETAIL,
                 "cloud_acknowledged_unconfirmed", "detail");
         rule("Command accepted; driver-door change could not be confirmed; cloud command not sent: " + PHRASE + DETAIL,
@@ -190,8 +209,13 @@ public final class RemoteAccessMessageCodes {
         // Nested phrases: cloud leg results, cloud skip reasons and collector outcomes.
         PHRASES.put("cloud not configured", "phrase_cloud_not_configured");
         PHRASES.put("cloud leg not available for this command", "phrase_cloud_not_available");
+        PHRASES.put("no network", "phrase_no_network");
         PHRASES.put("blocked: vehicle not confirmed parked", "phrase_not_parked");
         PHRASES.put("vehicle not confirmed parked", "phrase_not_parked");
+        PHRASES.put("no GPS fix recorded since OverDrive started", "phrase_parked_no_fix");
+        PHRASES.put("no odometer reading before the last GPS fix", "phrase_parked_no_odometer");
+        PHRASES.put("odometer unavailable", "phrase_parked_odometer_unavailable");
+        PHRASES.put("odometer reads lower than at the last GPS fix", "phrase_parked_odometer_lower");
         PHRASES.put("acknowledged", "phrase_acknowledged");
         PHRASES.put("timeout", "phrase_timeout");
         PHRASES.put("car offline in BYD cloud", "phrase_car_offline");
@@ -207,6 +231,8 @@ public final class RemoteAccessMessageCodes {
         PHRASES.put("collector started/refreshed; active=true", "phrase_collector_active");
         PHRASES.put("collector started/refreshed; active=false", "phrase_collector_inactive");
         PHRASES.put("collector not started: car app unavailable", "phrase_collector_no_app");
+        PHRASES.put("collector not started: A trusted phone is no longer paired", "phrase_collector_unpaired");
+        PHRASES.put("collector not started: Previous monitor is still stopping", "phrase_collector_stopping");
     }
 
     private RemoteAccessMessageCodes() {}
@@ -244,6 +270,8 @@ public final class RemoteAccessMessageCodes {
     /**
      * Adds {@code <field>Key}, {@code <field>Args} and {@code <field>ArgKeys} for {@code message}
      * to {@code target} when it has a code; otherwise leaves {@code target} untouched. Never throws.
+     * An argument that is itself a coded text with arguments also gets {@code <field>ArgCodes.<name>}
+     * ({@code key}, {@code args}, {@code argKeys}), one level deep.
      */
     public static JSONObject annotate(JSONObject target, String field, String message) {
         if (target == null) return null;
@@ -253,6 +281,15 @@ public final class RemoteAccessMessageCodes {
             target.put(field + "Key", code.key);
             if (!code.args.isEmpty()) target.put(field + "Args", new JSONObject(code.args));
             if (!code.argKeys.isEmpty()) target.put(field + "ArgKeys", new JSONObject(code.argKeys));
+            JSONObject argCodes = new JSONObject();
+            for (Map.Entry<String, String> arg : code.args.entrySet()) {
+                if (code.argKeys.containsKey(arg.getKey()) || "doors".equals(arg.getKey())) continue;
+                Code nested = classify(arg.getValue());
+                if (nested == null) continue;
+                argCodes.put(arg.getKey(), new JSONObject().put("key", nested.key)
+                        .put("args", new JSONObject(nested.args)).put("argKeys", new JSONObject(nested.argKeys)));
+            }
+            if (argCodes.length() > 0) target.put(field + "ArgCodes", argCodes);
         } catch (Exception ignored) {
             // Display metadata only: the English text alone is still a complete answer.
         }

@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.BuildConfig
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.mqtt.ProxyHelper
@@ -18,6 +19,9 @@ class TailscaleLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "TailscaleLauncher"
 
@@ -35,11 +39,13 @@ class TailscaleLauncher(
         private val TAILSCALE_PROXY_FILE: String get() = "$TAILSCALE_HOME/proxy_enabled"
         private const val TAILSCALE_PROXY_PORT = "8539"
 
-        // Dashboard ingress. Tailscale userspace networking forwards an
-        // unconfigured tailnet port to the same localhost port, which makes a
-        // remote peer look identical to a trusted in-device caller. Publishing
-        // 8080 through TCP Serve with PROXY v1 gives HttpServer a trustworthy
-        // tunnel marker while preserving the existing http://100.x:8080 URL.
+        // Dashboard ingress. Stock userspace networking forwards an unconfigured
+        // tailnet port to the same localhost port; the bundled tailscaled is
+        // patched to drop those (tools/patches), so only Serve ports are reachable.
+        // Serve's own forward still reaches 8080 from 127.0.0.1, which looks
+        // identical to a trusted in-device caller, so publishing 8080 through TCP
+        // Serve with PROXY v1 gives HttpServer a trustworthy tunnel marker while
+        // preserving the existing http://100.x:8080 URL.
         private const val DASHBOARD_PORT = "8080"
         private const val DASHBOARD_BACKEND = "tcp://127.0.0.1:$DASHBOARD_PORT"
         private const val DASHBOARD_DENY_BACKEND = "tcp://127.0.0.1:1"
@@ -393,7 +399,7 @@ class TailscaleLauncher(
             } else {
                 startDashboardServeWatch()
                 logManager.error(TAG, "Failed to get tailscale url. Are you logged in?")
-                callback.onError("Failed to get tailscale url. Are you logged in?")
+                callback.onError(strings.getString(R.string.daemon_err_tailscale_no_url))
                 callback.onTunnelUrl(null)
             }
         }
@@ -401,9 +407,8 @@ class TailscaleLauncher(
 
     private fun launchInstalledTailscale(callback: TailscaleCallback) {
         val useProxy = ProxyHelper.probePort(PROXY_PORT)
-        val healthyProxy = useProxy && ProxyHelper.isEgressProxyAvailable()
         isProxyEnabled { enableProxy ->
-            launchTailscaleDaemon(healthyProxy, enableProxy, callback)
+            launchTailscaleDaemon(useProxy, enableProxy, callback)
         }
     }
 
@@ -434,9 +439,8 @@ class TailscaleLauncher(
         attempt: Int = 0
     ) {
         if (attempt >= 3) {
-            val error = "Could not stop the stale tailscale daemon for update"
-            logManager.error(TAG, error)
-            callback.onError(error)
+            logManager.error(TAG, "Could not stop the stale tailscale daemon for update")
+            callback.onError(strings.getString(R.string.daemon_err_tailscale_stale_stop_failed))
             return
         }
 
@@ -475,7 +479,7 @@ class TailscaleLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to stop stale tailscale daemon: $error")
-                    callback.onError("Failed to update tailscale: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_update_failed, "tailscale", error))
                 }
             }
         )
@@ -537,7 +541,7 @@ class TailscaleLauncher(
                 override fun onError(error: String) {
                     finishDashboardServeWatch(launchGeneration)
                     logManager.error(TAG, "Failed to start tailscale daemon: $error")
-                    callback.onError("Failed to start tailscale daemon: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_tailscale_start_failed, error))
                 }
             }
         )
@@ -564,7 +568,7 @@ class TailscaleLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to install tailscale: $error")
-                    callback.onError("Failed to install tailscale: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_install_failed, "tailscale", error))
                 }
             }
         )

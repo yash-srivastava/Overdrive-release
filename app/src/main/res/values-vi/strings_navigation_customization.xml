@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_title">Điều hướng</string>
+    <string name="settings_navigation_subtitle">Chọn các mục tùy chọn được ghim trong thanh điều hướng bên trái.</string>
+    <string name="settings_navigation_fixed_hint">Bảng điều khiển, Cài đặt và Giới thiệu luôn khả dụng.</string>
+    <string name="settings_navigation_reset">Khôi phục mặc định</string>
+    <string name="settings_navigation_reset_done">Đã khôi phục thanh điều hướng</string>
+    <string name="settings_navigation_shown">đang hiển thị</string>
+    <string name="settings_navigation_hidden">Đã ẩn</string>
+    <string name="settings_navigation_option_state">%1$s, %2$s trong thanh điều hướng</string>
+</resources>

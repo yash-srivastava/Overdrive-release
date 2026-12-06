@@ -22,33 +22,8 @@ import java.nio.FloatBuffer;
 import java.util.Locale;
 
 /**
- * AsyncGpuDownscaler - Zero-stutter GPU thumbnail generator.
- * 
- * Uses a dedicated background thread with EGL context sharing to avoid
- * expensive eglMakeCurrent calls on the main render thread.
- * 
- * Key features:
- * - Dedicated background thread (never touches main thread's EGL)
- * - Shared EGL context (can read main thread's camera texture)
- * - ImageReader DMA output (zero-copy to system RAM)
- * - Non-blocking postFrame() returns instantly
- * 
- * USAGE:
- * 1. Initialize from GL thread (onSurfaceCreated):
- *    gpuDownscaler.init(EGL14.eglGetCurrentContext());
- * 
- * 2. In onDrawFrame (main thread):
- *    drawCameraPreview();
- *    GLES20.glFlush();  // Ensure texture is ready before background reads it
- *    gpuDownscaler.postFrame(cameraTextureId);
- * 
- * 3. In AI thread:
- *    Image image = gpuDownscaler.acquireLatestImage();
- *    if (image != null) {
- *        ByteBuffer buf = GpuDownscaler.getDirectBuffer(image);
- *        tflite.run(buf, output);  // Zero-copy!
- *        image.close();
- *    }
+ * GPU mosaic and road-frame downscaler. The AI lane uses direct readback;
+ * a separate shared EGL context serves the ImageReader-based probes and road frames.
  */
 public class GpuDownscaler {
     private static final String TAG = "GpuDownscaler";
@@ -71,6 +46,17 @@ public class GpuDownscaler {
     
     // Shared context from main thread
     private EGLContext sharedContext;
+    private EGLConfig eglConfig;
+
+    // Custom Layouts road view (front camera, perspective): on request only, render thread only.
+    private ImageReader roadReader;
+    private EGLSurface roadSurface = EGL14.EGL_NO_SURFACE;
+    private int roadProgram;
+    private int roadW;
+    private int roadH;
+    private int roadFence = -1;  // -1 unknown, 1 GLES3 fences, 0 glFinish
+    private final java.util.concurrent.atomic.AtomicBoolean roadBusy =
+        new java.util.concurrent.atomic.AtomicBoolean();
 
     // Per-quadrant strip offsets and the runtime-baked fragment shader.
     // Default mirrors legacy Seal/Atto layout. Pass quadrant offsets from
@@ -82,27 +68,51 @@ public class GpuDownscaler {
         0.75f, 0.50f, 0.00f, 0.25f
     };
 
-    // Shader program
+    // Separate shader bindings for the child EGL context and the caller's GL context.
     private int programId;
-    private int aPositionLocation;
-    private int aTexCoordLocation;
-    private int uCameraTexLocation;
-    private int uTexMatrixLocation;
-    private int uApaModeLocation;
-    private int uApplyManualYFlipLocation;
-    // Per-role producer corner + flip uniforms — main programId.
-    private int uProducerForFrontLocation = -1;
-    private int uProducerForRightLocation = -1;
-    private int uProducerForRearLocation = -1;
-    private int uProducerForLeftLocation = -1;
-    private int uFlipForFrontLocation = -1;
-    private int uFlipForRightLocation = -1;
-    private int uFlipForRearLocation = -1;
-    private int uFlipForLeftLocation = -1;
-    private int uRedMaskStrengthLocation = -1;
+    private final MosaicBindings readerBindings = new MosaicBindings();
+    private final MosaicBindings directBindings = new MosaicBindings();
     private volatile boolean redMaskEnabled = false;
-    private int uApaCenterInsetLocation = -1;
     private volatile float apaCenterInset = 0.0f;
+
+    private static final class MosaicBindings {
+        private int aPosition = -1;
+        private int aTexCoord = -1;
+        private int uCameraTex = -1;
+        private int uTexMatrix = -1;
+        private int uApaMode = -1;
+        private int uApplyManualYFlip = -1;
+        private int uProducerForFront = -1;
+        private int uProducerForRight = -1;
+        private int uProducerForRear = -1;
+        private int uProducerForLeft = -1;
+        private int uFlipForFront = -1;
+        private int uFlipForRight = -1;
+        private int uFlipForRear = -1;
+        private int uFlipForLeft = -1;
+        private int uRedMaskStrength = -1;
+        private int uApaCenterInset = -1;
+
+        private void load(int programId) {
+            aPosition = GLES20.glGetAttribLocation(programId, "aPosition");
+            aTexCoord = GLES20.glGetAttribLocation(programId, "aTexCoord");
+            uCameraTex = GLES20.glGetUniformLocation(programId, "uCameraTex");
+            uTexMatrix = GLES20.glGetUniformLocation(programId, "uTexMatrix");
+            uApaMode = GLES20.glGetUniformLocation(programId, "uApaMode");
+            uApplyManualYFlip = GLES20.glGetUniformLocation(programId, "uApplyManualYFlip");
+            uProducerForFront = GLES20.glGetUniformLocation(programId, "uProducerForFront");
+            uProducerForRight = GLES20.glGetUniformLocation(programId, "uProducerForRight");
+            uProducerForRear  = GLES20.glGetUniformLocation(programId, "uProducerForRear");
+            uProducerForLeft  = GLES20.glGetUniformLocation(programId, "uProducerForLeft");
+            uFlipForFront = GLES20.glGetUniformLocation(programId, "uFlipForFront");
+            uFlipForRight = GLES20.glGetUniformLocation(programId, "uFlipForRight");
+            uFlipForRear  = GLES20.glGetUniformLocation(programId, "uFlipForRear");
+            uFlipForLeft  = GLES20.glGetUniformLocation(programId, "uFlipForLeft");
+            uRedMaskStrength = GLES20.glGetUniformLocation(programId, "uRedMaskStrength");
+            uApaCenterInset = GLES20.glGetUniformLocation(programId, "uApaCenterInset");
+        }
+    }
+
     // Producer-corner remap + per-role X/Y flip flags (Variant A on
     // DiLink 4). UI thread writes via setProducerCornerMap/setFlipFlags;
     // GL thread reads in drawFrame paths under producerCornerMapLock.
@@ -117,8 +127,7 @@ public class GpuDownscaler {
     };
     private final Object producerCornerMapLock = new Object();
 
-    // GL entry points are serialized per instance. Reuse uniform snapshots
-    // rather than allocating two arrays for every camera preprocessing draw.
+    // readPixelsDirect scratch only (AI-lane thread); drawFrame uses per-call arrays.
     private final float[] drawProducerCorners = new float[8];
     private final float[] drawFlipFlags = new float[8];
     private final int[] drawSavedViewport = new int[4];
@@ -182,38 +191,6 @@ public class GpuDownscaler {
         "    vTexCoord = (uTexMatrix * vec4(src, 0.0, 1.0)).xy;\n" +
         "}\n";
     
-    /**
-     * Creates the async downscaler with shared EGL context.
-     *
-     * @param mainThreadContext EGL context from main render thread (for texture sharing)
-     */
-    public GpuDownscaler(EGLContext mainThreadContext) {
-        this(mainThreadContext, null, false);
-    }
-
-    public GpuDownscaler(EGLContext mainThreadContext, float[] quadrantStripOffsetX) {
-        this(mainThreadContext, quadrantStripOffsetX, false);
-    }
-
-    public GpuDownscaler(
-            EGLContext mainThreadContext,
-            float[] quadrantStripOffsetX,
-            boolean isTexture2D) {
-        this.sharedContext = mainThreadContext;
-        this.isTexture2D = isTexture2D;
-        this.quadrantStripOffsetX = normalizeOffsets(quadrantStripOffsetX);
-        this.fragmentShader = buildFragmentShader(
-            this.quadrantStripOffsetX, isTexture2D);
-
-        // Start background thread
-        renderThread = new HandlerThread("GpuDownscalerThread");
-        renderThread.start();
-        renderHandler = new Handler(renderThread.getLooper());
-
-        // Initialize EGL on background thread
-        renderHandler.post(this::initGlOnThread);
-    }
-
     /**
      * Default constructor - call init() later with context.
      */
@@ -309,15 +286,6 @@ public class GpuDownscaler {
         return init(ctx);
     }
     
-    /**
-     * Legacy init with grayscale flag (ignored, always RGBA).
-     * 
-     * ⚠️ WARNING: Must be called from GL thread!
-     */
-    public boolean init(boolean grayscaleMode) {
-        return init();
-    }
-    
     private void initGlOnThread() {
         try {
             // Setup ImageReader
@@ -340,7 +308,8 @@ public class GpuDownscaler {
             EGLConfig[] configs = new EGLConfig[1];
             int[] numConfigs = new int[1];
             EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0);
-            
+            eglConfig = configs[0];
+
             // Create context with sharing (can read main thread's textures)
             int[] contextAttribs = {
                 EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
@@ -407,38 +376,12 @@ public class GpuDownscaler {
             throw new RuntimeException("Failed to create shader program");
         }
         
-        aPositionLocation = GLES20.glGetAttribLocation(programId, "aPosition");
-        aTexCoordLocation = GLES20.glGetAttribLocation(programId, "aTexCoord");
-        uCameraTexLocation = GLES20.glGetUniformLocation(programId, "uCameraTex");
-        uTexMatrixLocation = GLES20.glGetUniformLocation(programId, "uTexMatrix");
-        uApaModeLocation = GLES20.glGetUniformLocation(programId, "uApaMode");
-        uApplyManualYFlipLocation = GLES20.glGetUniformLocation(programId, "uApplyManualYFlip");
-        uProducerForFrontLocation = GLES20.glGetUniformLocation(programId, "uProducerForFront");
-        uProducerForRightLocation = GLES20.glGetUniformLocation(programId, "uProducerForRight");
-        uProducerForRearLocation  = GLES20.glGetUniformLocation(programId, "uProducerForRear");
-        uProducerForLeftLocation  = GLES20.glGetUniformLocation(programId, "uProducerForLeft");
-        uFlipForFrontLocation = GLES20.glGetUniformLocation(programId, "uFlipForFront");
-        uFlipForRightLocation = GLES20.glGetUniformLocation(programId, "uFlipForRight");
-        uFlipForRearLocation  = GLES20.glGetUniformLocation(programId, "uFlipForRear");
-        uFlipForLeftLocation  = GLES20.glGetUniformLocation(programId, "uFlipForLeft");
-        uRedMaskStrengthLocation = GLES20.glGetUniformLocation(programId, "uRedMaskStrength");
-        uApaCenterInsetLocation = GLES20.glGetUniformLocation(programId, "uApaCenterInset");
+        readerBindings.load(programId);
 
         vertexBuffer = GlUtil.createFloatBuffer(VERTEX_COORDS);
         texCoordBuffer = GlUtil.createFloatBuffer(TEX_COORDS);
     }
 
-    /**
-     * Non-blocking call to trigger a downscale.
-     * Returns immediately - rendering happens on background thread.
-     * 
-     * @param textureId Camera texture ID from main thread
-     */
-    public void postFrame(int textureId) {
-        if (!initialized || renderHandler == null) return;
-        renderHandler.post(() -> drawFrame(textureId));
-    }
-    
     /**
      * Get the latest image for AI inference.
      * Call from AI thread, not main thread.
@@ -464,72 +407,261 @@ public class GpuDownscaler {
     private void drawFrame(int textureId) {
         if (!initialized) return;
         
+        drawMosaic(textureId, programId, readerBindings, null, null);
+
+        // Swap to ImageReader (DMA transfer)
+        EGL14.eglSwapBuffers(eglDisplay, eglSurface);
+    }
+
+    /** Draw into the target already selected by the caller on its owning GL thread. */
+    private void drawMosaic(int textureId, int program, MosaicBindings bindings,
+                            float[] corners, float[] flips) {
         GLES20.glViewport(0, 0, WIDTH, HEIGHT);
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        
-        GLES20.glUseProgram(programId);
-        
-        // Bind main thread's camera texture (allowed via shared context)
+
+        GLES20.glUseProgram(program);
+
+        // Bind the camera texture in the current GL context.
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(
             isTexture2D ? GLES20.GL_TEXTURE_2D
                         : GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
             textureId);
-        GLES20.glUniform1i(uCameraTexLocation, 0);
-        if (uTexMatrixLocation >= 0) {
-            GLES20.glUniformMatrix4fv(uTexMatrixLocation, 1, false, currentTexMatrix, 0);
+        GLES20.glUniform1i(bindings.uCameraTex, 0);
+        if (bindings.uTexMatrix >= 0) {
+            GLES20.glUniformMatrix4fv(bindings.uTexMatrix, 1, false, currentTexMatrix, 0);
         }
-        if (uApaModeLocation >= 0) {
-            GLES20.glUniform1f(uApaModeLocation, (float) cameraLayout);
+        if (bindings.uApaMode >= 0) {
+            GLES20.glUniform1f(bindings.uApaMode, (float) cameraLayout);
         }
-        if (uApplyManualYFlipLocation >= 0) {
-            GLES20.glUniform1f(uApplyManualYFlipLocation,
+        if (bindings.uApplyManualYFlip >= 0) {
+            GLES20.glUniform1f(bindings.uApplyManualYFlip,
                 (cameraLayout == 1 || cameraLayout == 3) ? 0.0f : 1.0f);
         }
-        if (uProducerForFrontLocation >= 0) {
-            float[] m = drawProducerCorners;
-            float[] f = drawFlipFlags;
+        if (bindings.uProducerForFront >= 0) {
+            float[] m = corners != null ? corners : new float[8];
+            float[] f = flips != null ? flips : new float[8];
             snapshotProducerCornersAndFlips(m, f);
-            GLES20.glUniform2f(uProducerForFrontLocation, m[0], m[1]);
-            GLES20.glUniform2f(uProducerForRightLocation, m[2], m[3]);
-            GLES20.glUniform2f(uProducerForRearLocation,  m[4], m[5]);
-            GLES20.glUniform2f(uProducerForLeftLocation,  m[6], m[7]);
-            if (uFlipForFrontLocation >= 0) {
-                GLES20.glUniform2f(uFlipForFrontLocation, f[0], f[1]);
-                GLES20.glUniform2f(uFlipForRightLocation, f[2], f[3]);
-                GLES20.glUniform2f(uFlipForRearLocation,  f[4], f[5]);
-                GLES20.glUniform2f(uFlipForLeftLocation,  f[6], f[7]);
+            GLES20.glUniform2f(bindings.uProducerForFront, m[0], m[1]);
+            GLES20.glUniform2f(bindings.uProducerForRight, m[2], m[3]);
+            GLES20.glUniform2f(bindings.uProducerForRear,  m[4], m[5]);
+            GLES20.glUniform2f(bindings.uProducerForLeft,  m[6], m[7]);
+            if (bindings.uFlipForFront >= 0) {
+                GLES20.glUniform2f(bindings.uFlipForFront, f[0], f[1]);
+                GLES20.glUniform2f(bindings.uFlipForRight, f[2], f[3]);
+                GLES20.glUniform2f(bindings.uFlipForRear,  f[4], f[5]);
+                GLES20.glUniform2f(bindings.uFlipForLeft,  f[6], f[7]);
             }
         }
-        if (uRedMaskStrengthLocation >= 0) {
-            GLES20.glUniform1f(uRedMaskStrengthLocation, redMaskEnabled ? 1.0f : 0.0f);
+        if (bindings.uRedMaskStrength >= 0) {
+            GLES20.glUniform1f(bindings.uRedMaskStrength, redMaskEnabled ? 1.0f : 0.0f);
         }
-        if (uApaCenterInsetLocation >= 0) {
-            GLES20.glUniform1f(uApaCenterInsetLocation, apaCenterInset);
+        if (bindings.uApaCenterInset >= 0) {
+            GLES20.glUniform1f(bindings.uApaCenterInset, apaCenterInset);
         }
 
         // Draw quad
-        GLES20.glEnableVertexAttribArray(aPositionLocation);
-        GLES20.glVertexAttribPointer(aPositionLocation, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
+        GLES20.glEnableVertexAttribArray(bindings.aPosition);
+        GLES20.glVertexAttribPointer(bindings.aPosition, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
 
-        GLES20.glEnableVertexAttribArray(aTexCoordLocation);
-        GLES20.glVertexAttribPointer(aTexCoordLocation, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
+        GLES20.glEnableVertexAttribArray(bindings.aTexCoord);
+        GLES20.glVertexAttribPointer(bindings.aTexCoord, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        
-        GLES20.glDisableVertexAttribArray(aPositionLocation);
-        GLES20.glDisableVertexAttribArray(aTexCoordLocation);
-        
-        // Swap to ImageReader (DMA transfer)
-        EGL14.eglSwapBuffers(eglDisplay, eglSurface);
+
+        GLES20.glDisableVertexAttribArray(bindings.aPosition);
+        GLES20.glDisableVertexAttribArray(bindings.aTexCoord);
     }
-    
+
+    /** Receives one road view on the render thread: RGBA rows, top first. Copy before returning. */
+    public interface RoadFrameSink {
+        void onRoadFrame(ByteBuffer rgba, int width, int height, int rowStride);
+    }
+
+    /**
+     * Custom Layouts road model: renders the front camera's perspective road view (spec from RoadView.gpuSpec)
+     * on this thread and hands it to the sink. Non-blocking; false when busy, down, or not the legacy strip.
+     */
+    public boolean postRoadFrame(int textureId, com.overdrive.app.camera.AiLaneGl.CameraState camera,
+            float[] spec, RoadFrameSink sink) {
+        Handler h = renderHandler;
+        if (!initialized || h == null || textureId <= 0 || camera == null || sink == null
+                || spec == null || spec.length < 9 || cameraLayout != 0 || !isIdentity(currentTexMatrix)) {
+            return false;
+        }
+        if (!roadBusy.compareAndSet(false, true)) return false;
+        boolean posted = h.post(() -> {
+            try {
+                drawRoadFrame(textureId, camera, spec, sink);
+            } finally {
+                roadBusy.set(false);
+            }
+        });
+        if (!posted) roadBusy.set(false);
+        return posted;
+    }
+
+    private void drawRoadFrame(int textureId, com.overdrive.app.camera.AiLaneGl.CameraState camera,
+            float[] spec, RoadFrameSink sink) {
+        if (!initialized) return;
+        int w = (int) spec[0];
+        int h = (int) spec[1];
+        boolean drawn = false;
+        try {
+            if (!ensureRoadTarget(w, h)) return;
+            if (!EGL14.eglMakeCurrent(eglDisplay, roadSurface, roadSurface, eglContext)) return;
+            // Same discipline as the AI lane: hold the camera texture only while our sample is in flight.
+            synchronized (camera.cameraTextureLock()) {
+                if (camera.isCameraTextureValid()) {
+                    GLES20.glViewport(0, 0, w, h);
+                    GLES20.glUseProgram(roadProgram);
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+                    GLES20.glBindTexture(isTexture2D ? GLES20.GL_TEXTURE_2D
+                        : GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
+                    GLES20.glUniform1i(GLES20.glGetUniformLocation(roadProgram, "uCameraTex"), 0);
+                    GLES20.glUniform2f(GLES20.glGetUniformLocation(roadProgram, "uSize"), w, h);
+                    GLES20.glUniform1f(GLES20.glGetUniformLocation(roadProgram, "uFocal"), spec[2]);
+                    GLES20.glUniform2f(GLES20.glGetUniformLocation(roadProgram, "uRot"), spec[3], spec[4]);
+                    GLES20.glUniform4f(GLES20.glGetUniformLocation(roadProgram, "uLens"),
+                        spec[5], spec[6], spec[7], spec[8]);
+                    GLES20.glUniform2f(GLES20.glGetUniformLocation(roadProgram, "uStrip"),
+                        quadrantStripOffsetX[0], 0.25f);
+                    int aPos = GLES20.glGetAttribLocation(roadProgram, "aPosition");
+                    int aTex = GLES20.glGetAttribLocation(roadProgram, "aTexCoord");
+                    GLES20.glEnableVertexAttribArray(aPos);
+                    GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
+                    GLES20.glEnableVertexAttribArray(aTex);
+                    GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+                    GLES20.glDisableVertexAttribArray(aPos);
+                    GLES20.glDisableVertexAttribArray(aTex);
+                    roadSampleBarrier();
+                    drawn = true;
+                }
+            }
+            if (!drawn) return;
+            EGL14.eglSwapBuffers(eglDisplay, roadSurface);
+            Image img = null;
+            for (int i = 0; i < 10 && img == null; i++) {
+                img = roadReader.acquireLatestImage();
+                if (img == null) Thread.sleep(2);
+            }
+            if (img == null) return;
+            try {
+                Image.Plane p = img.getPlanes()[0];
+                sink.onRoadFrame(p.getBuffer(), w, h, p.getRowStride());
+            } finally {
+                img.close();
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable t) {
+            logger.warn("road view failed: " + t.getMessage());
+        } finally {
+            if (eglDisplay != null && eglSurface != null && eglSurface != EGL14.EGL_NO_SURFACE) {
+                EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
+            }
+        }
+    }
+
+    /** Road reader, surface and program, built on first use (render thread). */
+    private boolean ensureRoadTarget(int w, int h) {
+        if (roadReader != null && (roadW != w || roadH != h)) releaseRoadTarget();
+        if (roadReader == null) {
+            roadReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+            roadSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, roadReader.getSurface(),
+                new int[] { EGL14.EGL_NONE }, 0);
+            if (roadSurface == null || roadSurface == EGL14.EGL_NO_SURFACE) {
+                roadSurface = EGL14.EGL_NO_SURFACE;
+                roadReader.close();
+                roadReader = null;
+                return false;
+            }
+            roadW = w;
+            roadH = h;
+        }
+        if (roadProgram == 0) {
+            roadProgram = GlUtil.createProgram(ROAD_VERTEX_SHADER, buildRoadFragmentShader(isTexture2D));
+            if (roadProgram == 0) return false;
+        }
+        if (roadFence < 0) {
+            String v = GLES20.glGetString(GLES20.GL_VERSION);
+            roadFence = v != null && v.contains("OpenGL ES 3") ? 1 : 0;
+        }
+        return true;
+    }
+
+    /** Our camera sample must finish before the camera thread may recycle the buffer (see AiLaneGl). */
+    private void roadSampleBarrier() {
+        if (roadFence == 1) {
+            long fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            if (fence != 0) {
+                int r = GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 50_000_000L);
+                GLES30.glDeleteSync(fence);
+                if (r != GLES30.GL_TIMEOUT_EXPIRED && r != GLES30.GL_WAIT_FAILED) return;
+            }
+        }
+        GLES20.glFinish();
+    }
+
+    /** Render thread: frees the road surface + reader (the program goes with the context). */
+    private void releaseRoadTarget() {
+        if (roadSurface != null && roadSurface != EGL14.EGL_NO_SURFACE && eglDisplay != null) {
+            EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
+            EGL14.eglDestroySurface(eglDisplay, roadSurface);
+        }
+        roadSurface = EGL14.EGL_NO_SURFACE;
+        if (roadReader != null) {
+            try { roadReader.close(); } catch (Throwable ignored) {}
+            roadReader = null;
+        }
+    }
+
+    private static boolean isIdentity(float[] m) {
+        for (int i = 0; i < 16; i++) {
+            if (m[i] != ((i % 5 == 0) ? 1f : 0f)) return false;
+        }
+        return true;
+    }
+
+    private static final String ROAD_VERTEX_SHADER =
+        "attribute vec4 aPosition;\n" +
+        "attribute vec2 aTexCoord;\n" +
+        "varying vec2 vPos;\n" +
+        "void main() {\n" +
+        "    gl_Position = aPosition;\n" +
+        "    vPos = vec2(aTexCoord.x, 1.0 - aTexCoord.y);\n" +
+        "}\n";
+
+    /** Pinhole view ray → rotation onto the lens axis → equidistant fisheye → front tile of the strip. */
+    private static String buildRoadFragmentShader(boolean isTexture2D) {
+        return "#extension GL_OES_EGL_image_external : " + (isTexture2D ? "enable\n" : "require\n") +
+            "precision highp float;\n" +
+            (isTexture2D ? "uniform sampler2D uCameraTex;\n" : "uniform samplerExternalOES uCameraTex;\n") +
+            "uniform vec2 uSize;\n" +
+            "uniform float uFocal;\n" +
+            "uniform vec2 uRot;\n" +
+            "uniform vec4 uLens;\n" +
+            "uniform vec2 uStrip;\n" +
+            "varying vec2 vPos;\n" +
+            "void main() {\n" +
+            "    vec2 p = (vPos * uSize - 0.5 * uSize) / uFocal;\n" +
+            "    float y2 = p.y * uRot.x - uRot.y;\n" +
+            "    float z2 = p.y * uRot.y + uRot.x;\n" +
+            "    float rr = length(vec2(p.x, y2));\n" +
+            "    float th = atan(rr, z2);\n" +
+            "    vec2 d = rr > 1e-6 ? vec2(p.x, y2) / rr : vec2(0.0);\n" +
+            "    vec2 t = clamp(vec2(uLens.x + uLens.z * th * d.x, uLens.y + uLens.z * th * d.y / uLens.w), 0.0, 1.0);\n" +
+            "    gl_FragColor = texture2D(uCameraTex, vec2(uStrip.x + t.x * uStrip.y, t.y));\n" +
+            "}\n";
+    }
+
     /**
      * Synchronous downscale + readback. Draws the camera texture on the downscaler
      * thread, waits for completion, then reads the result.
      * 
-     * SOTA: Previous async pattern (postFrame + sleep(5ms) + acquireLatestImage) was
+     * SOTA: Previous asynchronous draw-and-sleep pattern was
      * unreliable — the 5ms sleep was often not enough for the render thread to complete,
      * resulting in stale frames. This synchronous approach ensures the readback always
      * gets the current frame.
@@ -624,27 +756,10 @@ public class GpuDownscaler {
     // SOTA: Direct GL-thread readback (bypasses broken async ImageReader path)
     // ========================================================================
     
-    private int directFbo = -1;
-    private int directTexture = -1;
+    private final MosaicTarget directTarget = new MosaicTarget();
     private int directProgram = -1;
-    private int directAPosition = -1;
-    private int directATexCoord = -1;
-    private int directUCameraTex = -1;
-    private int directUTexMatrix = -1;
-    private int directUApaMode = -1;
-    private int directUApplyManualYFlip = -1;
-    private int directUProducerForFront = -1;
-    private int directUProducerForRight = -1;
-    private int directUProducerForRear = -1;
-    private int directUProducerForLeft = -1;
-    private int directUFlipForFront = -1;
-    private int directUFlipForRight = -1;
-    private int directUFlipForRear = -1;
-    private int directUFlipForLeft = -1;
-    private int directURedMaskStrength = -1;
-    private int directUApaCenterInset = -1;
-    private byte[] directRgbBuffer = null;
-    private byte[] directScratchRgba = null;  // bulk-copy RGBA scratch for Y-flip pack
+    private DirectRgbReadback directReadback;
+    private DirectReadbackDiagnostics directDiagnostics;
     private boolean directInitialized = false;
 
     // Tier 2 SOTA: PBO ring + fence-sync replaces the double-FBO ping-pong.
@@ -663,21 +778,6 @@ public class GpuDownscaler {
     private boolean directGles3Available = false;
     private ByteBuffer directFallbackReadBuffer = null;
 
-    // Single-buffered SYNCHRONOUS readback path. Used by the camera-mapping
-    // dialog snapshot endpoint where surveillance may be off and the async
-    // PBO-ring path would hand back null until enough frames had been
-    // queued for a fence to signal. This path renders to a dedicated FBO
-    // and reads back in the SAME call — glReadPixels is implicitly a sync
-    // point, so the bytes are guaranteed valid on return. Independent
-    // FBO/texture from the async path so the AI lane's PBO ring state
-    // isn't disturbed.
-    private int syncFbo = -1;
-    private int syncTexture = -1;
-    private ByteBuffer syncReadBuffer = null;
-    private byte[] syncRgbBuffer = null;
-    private byte[] syncScratchRgba = null;
-    private boolean syncInitialized = false;
-    
     /**
      * SOTA Tier 2: PBO ring + fence-sync.
      *
@@ -685,7 +785,7 @@ public class GpuDownscaler {
      * driver queues a DMA into the PBO and returns immediately. Drop a
      * {@code glFenceSync} right after. On a future call, drain the OLDEST
      * fence with a zero-timeout {@code glClientWaitSync}; if signaled, map
-     * the PBO read-only and bulk-copy out. If not signaled, return null —
+     * the PBO read-only and pack RGB before unmapping. If not signaled, return null —
      * the AI lane falls back to mosaic for THIS tick. We never block this
      * GL thread on a glReadPixels stall; the readback latency lands as a
      * one-tick AI staleness, which is invisible at V2's 10 Hz.
@@ -696,68 +796,49 @@ public class GpuDownscaler {
      * a synchronization point on Adreno when an OpenCL job is in the same
      * hardware queue. PBO + fence-sync gives the driver complete freedom
      * to pipeline the readback against unrelated GPU work.
+     *
+     * <p>The returned RGB array is owned and reused by {@link DirectRgbReadback}.
+     * The caller must finish consuming it before requesting another frame;
+     * {@code AiLaneGl} enforces this with the worker-busy gate.
      */
     public byte[] readPixelsDirect(int cameraTextureId) {
         if (!directInitialized) initDirectFbo();
         if (!directInitialized) return null;
+        if (directDiagnostics == null) {
+            byte[] frame = readPixelsDirectFrame(cameraTextureId);
+            if (frame != null && directReadback != null && directReadback.lastMismatch()) {
+                logger.warn("Fast AI frame copy differed from the standard copy; using the standard copy");
+            }
+            return frame;
+        }
+        long start = System.nanoTime();
+        byte[] result = readPixelsDirectFrame(cameraTextureId);
+        long elapsed = System.nanoTime() - start;
+        directDiagnostics.record(elapsed, result != null, directReadback);
+        return result;
+    }
+
+    private byte[] readPixelsDirectFrame(int cameraTextureId) {
 
         int[] savedViewport = drawSavedViewport;
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, savedViewport, 0);
+        try {
+            return renderAndReadPixelsDirect(cameraTextureId);
+        } catch (OutOfMemoryError e) {
+            // JNI may need a temporary array even with preallocated Java buffers.
+            directReadback.finish(false);
+            logger.warn("readPixelsDirect: insufficient memory; dropping frame");
+            return null;
+        } finally {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
+        }
+    }
 
+    private byte[] renderAndReadPixelsDirect(int cameraTextureId) {
         // ---- 1. Render the current camera frame into the FBO ----
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, directFbo);
-        GLES20.glViewport(0, 0, WIDTH, HEIGHT);
-        GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-
-        GLES20.glUseProgram(directProgram);
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(
-            isTexture2D ? GLES20.GL_TEXTURE_2D
-                        : GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            cameraTextureId);
-        GLES20.glUniform1i(directUCameraTex, 0);
-        if (directUTexMatrix >= 0) {
-            GLES20.glUniformMatrix4fv(directUTexMatrix, 1, false, currentTexMatrix, 0);
-        }
-        if (directUApaMode >= 0) {
-            GLES20.glUniform1f(directUApaMode, (float) cameraLayout);
-        }
-        if (directUApplyManualYFlip >= 0) {
-            GLES20.glUniform1f(directUApplyManualYFlip,
-                (cameraLayout == 1 || cameraLayout == 3) ? 0.0f : 1.0f);
-        }
-        if (directUProducerForFront >= 0) {
-            float[] m = drawProducerCorners;
-            float[] f = drawFlipFlags;
-            snapshotProducerCornersAndFlips(m, f);
-            GLES20.glUniform2f(directUProducerForFront, m[0], m[1]);
-            GLES20.glUniform2f(directUProducerForRight, m[2], m[3]);
-            GLES20.glUniform2f(directUProducerForRear,  m[4], m[5]);
-            GLES20.glUniform2f(directUProducerForLeft,  m[6], m[7]);
-            if (directUFlipForFront >= 0) {
-                GLES20.glUniform2f(directUFlipForFront, f[0], f[1]);
-                GLES20.glUniform2f(directUFlipForRight, f[2], f[3]);
-                GLES20.glUniform2f(directUFlipForRear,  f[4], f[5]);
-                GLES20.glUniform2f(directUFlipForLeft,  f[6], f[7]);
-            }
-        }
-        if (directURedMaskStrength >= 0) {
-            GLES20.glUniform1f(directURedMaskStrength, redMaskEnabled ? 1.0f : 0.0f);
-        }
-        if (directUApaCenterInset >= 0) {
-            GLES20.glUniform1f(directUApaCenterInset, apaCenterInset);
-        }
-
-        GLES20.glEnableVertexAttribArray(directAPosition);
-        GLES20.glVertexAttribPointer(directAPosition, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
-        GLES20.glEnableVertexAttribArray(directATexCoord);
-        GLES20.glVertexAttribPointer(directATexCoord, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
-
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-
-        GLES20.glDisableVertexAttribArray(directAPosition);
-        GLES20.glDisableVertexAttribArray(directATexCoord);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, directTarget.fbo);
+        drawMosaic(cameraTextureId, directProgram, directBindings, drawProducerCorners, drawFlipFlags);
 
         // GLES2 fallback: synchronous read into a direct buffer.
         if (!directGles3Available) {
@@ -765,23 +846,8 @@ public class GpuDownscaler {
             GLES20.glReadPixels(0, 0, WIDTH, HEIGHT, GLES20.GL_RGBA,
                     GLES20.GL_UNSIGNED_BYTE, directFallbackReadBuffer);
             directFallbackReadBuffer.rewind();
-            directFallbackReadBuffer.get(directScratchRgba, 0, DIRECT_PBO_BYTES);
-            byte[] src = directScratchRgba;
-            byte[] dst = directRgbBuffer;
-            final int rowRgbaBytes = WIDTH * 4;
-            int dstIdx = 0;
-            for (int y = HEIGHT - 1; y >= 0; y--) {
-                int srcRow = y * rowRgbaBytes;
-                for (int x = 0; x < WIDTH; x++) {
-                    int s = srcRow + (x << 2);
-                    dst[dstIdx++] = src[s];
-                    dst[dstIdx++] = src[s + 1];
-                    dst[dstIdx++] = src[s + 2];
-                }
-            }
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-            GLES20.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
-            return dst;
+            directReadback.prepare(directFallbackReadBuffer);
+            return directReadback.finish(true);
         }
 
         // ---- 2. Queue an async DMA into the head PBO ----
@@ -789,9 +855,12 @@ public class GpuDownscaler {
         boolean ringFull = (nextHead == directRingTail) && directFenceSyncs[directRingTail] != 0L;
         if (!ringFull) {
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, directPboIds[directRingHead]);
-            GLES30.glReadPixels(0, 0, WIDTH, HEIGHT,
-                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, 0);
-            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
+            try {
+                GLES30.glReadPixels(0, 0, WIDTH, HEIGHT,
+                        GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, 0);
+            } finally {
+                GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
+            }
             directFenceSyncs[directRingHead] = GLES30.glFenceSync(
                     GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             directRingHead = nextHead;
@@ -804,109 +873,85 @@ public class GpuDownscaler {
             boolean signaled = (sig == GLES30.GL_ALREADY_SIGNALED
                              || sig == GLES30.GL_CONDITION_SATISFIED);
             boolean waitFailed = (sig == GLES30.GL_WAIT_FAILED);
-            if (signaled) {
-                if (directScratchRgba == null || directScratchRgba.length != DIRECT_PBO_BYTES) {
-                    directScratchRgba = new byte[DIRECT_PBO_BYTES];
-                }
-                GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, directPboIds[directRingTail]);
-                java.nio.Buffer mapped = GLES30.glMapBufferRange(
-                        GLES30.GL_PIXEL_PACK_BUFFER, 0, DIRECT_PBO_BYTES,
-                        GLES30.GL_MAP_READ_BIT);
-                boolean mappingValid = false;
-                try {
-                    if (mapped instanceof ByteBuffer) {
-                        ByteBuffer bb = (ByteBuffer) mapped;
-                        bb.order(java.nio.ByteOrder.nativeOrder());
-                        bb.rewind();
-                        if (bb.remaining() >= DIRECT_PBO_BYTES) {
-                            bb.get(directScratchRgba, 0, DIRECT_PBO_BYTES);
-                            // GL_FALSE means the mapped data store became corrupt.
-                            mappingValid = GLES30.glUnmapBuffer(
-                                    GLES30.GL_PIXEL_PACK_BUFFER);
+            try {
+                if (signaled) {
+                    GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, directPboIds[directRingTail]);
+                    java.nio.Buffer mapped = null;
+                    boolean prepared = false;
+                    boolean mappingValid = false;
+                    try {
+                        mapped = GLES30.glMapBufferRange(
+                                GLES30.GL_PIXEL_PACK_BUFFER, 0, DIRECT_PBO_BYTES,
+                                GLES30.GL_MAP_READ_BIT);
+                        if (mapped instanceof ByteBuffer) {
+                            ByteBuffer bb = (ByteBuffer) mapped;
+                            bb.rewind();
+                            directReadback.prepare(bb);
+                            prepared = true;
                         } else {
-                            GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER);
-                            logger.warn("readPixelsDirect: mapped PBO is smaller than expected");
+                            logger.warn("readPixelsDirect: no usable PBO mapping");
                         }
-                    } else if (mapped != null) {
-                        // A non-ByteBuffer mapping is still mapped and must be unmapped.
-                        GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER);
-                        logger.warn("readPixelsDirect: glMapBufferRange returned unsupported buffer type");
-                    } else {
-                        logger.warn("readPixelsDirect: glMapBufferRange failed");
-                    }
-                } finally {
-                    GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
-                }
-
-                if (mappingValid) {
-                    byte[] src = directScratchRgba;
-                    byte[] dst = directRgbBuffer;
-                    final int rowRgbaBytes = WIDTH * 4;
-                    int dstIdx = 0;
-                    for (int y = HEIGHT - 1; y >= 0; y--) {
-                        int srcRow = y * rowRgbaBytes;
-                        for (int x = 0; x < WIDTH; x++) {
-                            int s = srcRow + (x << 2);
-                            dst[dstIdx++] = src[s];
-                            dst[dstIdx++] = src[s + 1];
-                            dst[dstIdx++] = src[s + 2];
+                    } catch (RuntimeException e) {
+                        logger.warn("readPixelsDirect: RGB pack failed: " + e.getMessage());
+                    } finally {
+                        try {
+                            // A non-ByteBuffer mapping still has to be unmapped.
+                            // GL_FALSE invalidates even a successfully packed frame.
+                            if (mapped != null) {
+                                mappingValid = GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER);
+                            }
+                        } catch (RuntimeException e) {
+                            logger.warn("readPixelsDirect: PBO unmap failed: " + e.getMessage());
+                        } finally {
+                            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
                         }
                     }
-                    result = dst;
-                } else {
-                    logger.warn("readPixelsDirect: discarding invalid PBO contents");
+                    result = directReadback.finish(prepared && mappingValid);
+                    if (result == null) {
+                        logger.warn("readPixelsDirect: discarding invalid PBO contents");
+                    }
+                } else if (waitFailed) {
+                    logger.warn("readPixelsDirect: glClientWaitSync failed; discarding PBO slot");
                 }
-            } else if (waitFailed) {
-                logger.warn("readPixelsDirect: glClientWaitSync failed; discarding PBO slot");
-            }
-
-            // Retire signaled and failed fences. A timeout remains queued for
-            // the next frame, but GL_WAIT_FAILED must not wedge the ring forever.
-            if (signaled || waitFailed) {
-                GLES30.glDeleteSync(directFenceSyncs[directRingTail]);
-                directFenceSyncs[directRingTail] = 0L;
-                directRingTail = (directRingTail + 1) % DIRECT_PBO_RING_SIZE;
+            } finally {
+                // Retire completed/failed slots even if mapping, JNI or unmap throws.
+                if (signaled || waitFailed) {
+                    try {
+                        GLES30.glDeleteSync(directFenceSyncs[directRingTail]);
+                    } finally {
+                        directFenceSyncs[directRingTail] = 0L;
+                        directRingTail = (directRingTail + 1) % DIRECT_PBO_RING_SIZE;
+                    }
+                }
             }
             // GL_TIMEOUT_EXPIRED — leave the fence in place and poll next call.
         }
 
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
-
         return result;
     }
     
-    private void initDirectFbo() {
-        try {
-            // Reuse the program if initSyncFbo already compiled it. Both
-            // paths use the same vertex+fragment shader source, so a second
-            // compile here would just leak the first program object.
-            if (directProgram <= 0) {
-                directProgram = GlUtil.createProgram(VERTEX_SHADER, fragmentShader);
-                if (directProgram == 0) { logger.error("Direct FBO shader failed"); return; }
-                directAPosition = GLES20.glGetAttribLocation(directProgram, "aPosition");
-                directATexCoord = GLES20.glGetAttribLocation(directProgram, "aTexCoord");
-                directUCameraTex = GLES20.glGetUniformLocation(directProgram, "uCameraTex");
-                directUTexMatrix = GLES20.glGetUniformLocation(directProgram, "uTexMatrix");
-                directUApaMode = GLES20.glGetUniformLocation(directProgram, "uApaMode");
-                directUApplyManualYFlip = GLES20.glGetUniformLocation(directProgram, "uApplyManualYFlip");
-                directUProducerForFront = GLES20.glGetUniformLocation(directProgram, "uProducerForFront");
-                directUProducerForRight = GLES20.glGetUniformLocation(directProgram, "uProducerForRight");
-                directUProducerForRear  = GLES20.glGetUniformLocation(directProgram, "uProducerForRear");
-                directUProducerForLeft  = GLES20.glGetUniformLocation(directProgram, "uProducerForLeft");
-                directUFlipForFront = GLES20.glGetUniformLocation(directProgram, "uFlipForFront");
-                directUFlipForRight = GLES20.glGetUniformLocation(directProgram, "uFlipForRight");
-                directUFlipForRear  = GLES20.glGetUniformLocation(directProgram, "uFlipForRear");
-                directUFlipForLeft  = GLES20.glGetUniformLocation(directProgram, "uFlipForLeft");
-                directURedMaskStrength = GLES20.glGetUniformLocation(directProgram, "uRedMaskStrength");
-                directUApaCenterInset = GLES20.glGetUniformLocation(directProgram, "uApaCenterInset");
-            }
+    // Direct readback owns this program on the caller's GL context.
+    private boolean ensureDirectProgram(String path) {
+        if (directProgram > 0) return true;
+        directProgram = GlUtil.createProgram(VERTEX_SHADER, fragmentShader);
+        if (directProgram == 0) {
+            logger.error(path + " FBO shader failed");
+            return false;
+        }
+        directBindings.load(directProgram);
+        return true;
+    }
 
-            // Single render FBO.
+    /** RGBA framebuffer/texture pair for direct readback. */
+    private static final class MosaicTarget {
+        private int fbo = -1;
+        private int texture = -1;
+
+        private boolean init(String path) {
             int[] texIds = new int[1];
             GLES20.glGenTextures(1, texIds, 0);
-            directTexture = texIds[0];
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, directTexture);
+            texture = texIds[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, WIDTH, HEIGHT, 0,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
@@ -914,16 +959,42 @@ public class GpuDownscaler {
 
             int[] fboIds = new int[1];
             GLES20.glGenFramebuffers(1, fboIds, 0);
-            directFbo = fboIds[0];
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, directFbo);
+            fbo = fboIds[0];
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo);
             GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
-                    GLES20.GL_TEXTURE_2D, directTexture, 0);
+                    GLES20.GL_TEXTURE_2D, texture, 0);
             int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                logger.error("Direct FBO incomplete: " + status);
-                return;
+                logger.error(path + " FBO incomplete: " + status);
+                return false;
             }
+            return true;
+        }
+
+        private void release() {
+            if (fbo >= 0) {
+                try { GLES20.glDeleteFramebuffers(1, new int[]{fbo}, 0); } catch (Throwable ignored) {}
+                fbo = -1;
+            }
+            if (texture >= 0) {
+                try { GLES20.glDeleteTextures(1, new int[]{texture}, 0); } catch (Throwable ignored) {}
+                texture = -1;
+            }
+        }
+    }
+
+    private void initDirectFbo() {
+        try {
+            if (!ensureDirectProgram("Direct")) return;
+            if (!directTarget.init("Direct")) return;
+
+            // The debug property overrides the Camera probe setting and adds timing logs.
+            DirectRgbReadback.Mode override = DirectReadbackDiagnostics.readMode();
+            DirectRgbReadback.Mode mode = override != null ? override
+                    : DirectReadbackDiagnostics.configuredMode();
+            // Reserve CPU arrays before creating or mapping any PBOs.
+            DirectRgbReadback readback = new DirectRgbReadback(WIDTH, HEIGHT, mode);
 
             // GL version probe (one-shot). PBO + fence-sync require GLES 3.
             String glVer = GLES20.glGetString(GLES20.GL_VERSION);
@@ -947,8 +1018,10 @@ public class GpuDownscaler {
                 directFallbackReadBuffer.order(java.nio.ByteOrder.nativeOrder());
             }
 
-            directRgbBuffer = new byte[WIDTH * HEIGHT * 3];
-            directScratchRgba = new byte[DIRECT_PBO_BYTES];
+            directReadback = readback;
+            directDiagnostics = override == null ? null : new DirectReadbackDiagnostics(override,
+                    directGles3Available, WIDTH, HEIGHT);
+            logger.info("AI frame copy: " + mode + (override != null ? " (debug property)" : ""));
 
             if (vertexBuffer == null) vertexBuffer = GlUtil.createFloatBuffer(VERTEX_COORDS);
             if (texCoordBuffer == null) texCoordBuffer = GlUtil.createFloatBuffer(TEX_COORDS);
@@ -961,221 +1034,16 @@ public class GpuDownscaler {
                     + DIRECT_PBO_RING_SIZE + ", " + WIDTH + "×" + HEIGHT + " RGBA)");
         } catch (Exception e) {
             logger.error("Failed to init direct FBO: " + e.getMessage());
+            releaseDirectResources();
         }
     }
 
-    /**
-     * Synchronous single-shot readback. Renders {@code cameraTextureId} into
-     * a dedicated 640x480 FBO and reads it back in the same call. Always
-     * returns valid bytes on success (no double-buffer warmup race). MUST be
-     * called from the GL thread that owns {@code cameraTextureId}.
-     *
-     * <p>Used by the camera-mapping dialog snapshot endpoint where surveillance
-     * may be off and the async {@link #readPixelsDirect(int)} would return
-     * null on its first call. Independent of the async path's FBO state, so
-     * calling this here doesn't disturb the AI lane's PBO ring cadence.
-     *
-     * <p>Cost: ~10-15 ms (glReadPixels stalls until the GPU finishes the
-     * render). Acceptable for one-shot dialog use; do NOT call per-frame.
-     *
-     * <p>Lazy-inits its FBO + program on first call. Reuses the existing
-     * {@code directProgram} if {@link #initDirectFbo()} ran first; otherwise
-     * compiles a fresh program. The shared shader source is the same
-     * fragment shader the async path uses.
-     *
-     * @return RGB byte[] of length WIDTH*HEIGHT*3, Y-flipped to image
-     *         convention. Null on init failure.
-     */
-    public byte[] readPixelsSync(int cameraTextureId) {
-        if (!syncInitialized) initSyncFbo();
-        if (!syncInitialized) return null;
-
-        int[] savedViewport = drawSavedViewport;
-        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, savedViewport, 0);
-
-        try {
-            // Render the camera OES texture into the sync FBO.
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, syncFbo);
-            GLES20.glViewport(0, 0, WIDTH, HEIGHT);
-            GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-
-            GLES20.glUseProgram(directProgram);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(
-                isTexture2D ? GLES20.GL_TEXTURE_2D
-                            : GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-                cameraTextureId);
-            GLES20.glUniform1i(directUCameraTex, 0);
-            if (directUTexMatrix >= 0) {
-                GLES20.glUniformMatrix4fv(directUTexMatrix, 1, false, currentTexMatrix, 0);
-            }
-            if (directUApaMode >= 0) {
-                GLES20.glUniform1f(directUApaMode, (float) cameraLayout);
-            }
-            if (directUApplyManualYFlip >= 0) {
-                GLES20.glUniform1f(directUApplyManualYFlip,
-                    (cameraLayout == 1 || cameraLayout == 3) ? 0.0f : 1.0f);
-            }
-            if (directUProducerForFront >= 0) {
-                float[] m = drawProducerCorners;
-                float[] f = drawFlipFlags;
-                snapshotProducerCornersAndFlips(m, f);
-                GLES20.glUniform2f(directUProducerForFront, m[0], m[1]);
-                GLES20.glUniform2f(directUProducerForRight, m[2], m[3]);
-                GLES20.glUniform2f(directUProducerForRear,  m[4], m[5]);
-                GLES20.glUniform2f(directUProducerForLeft,  m[6], m[7]);
-                if (directUFlipForFront >= 0) {
-                    GLES20.glUniform2f(directUFlipForFront, f[0], f[1]);
-                    GLES20.glUniform2f(directUFlipForRight, f[2], f[3]);
-                    GLES20.glUniform2f(directUFlipForRear,  f[4], f[5]);
-                    GLES20.glUniform2f(directUFlipForLeft,  f[6], f[7]);
-                }
-            }
-            if (directURedMaskStrength >= 0) {
-                GLES20.glUniform1f(directURedMaskStrength, redMaskEnabled ? 1.0f : 0.0f);
-            }
-            if (directUApaCenterInset >= 0) {
-                GLES20.glUniform1f(directUApaCenterInset, apaCenterInset);
-            }
-
-            GLES20.glEnableVertexAttribArray(directAPosition);
-            GLES20.glVertexAttribPointer(directAPosition, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
-            GLES20.glEnableVertexAttribArray(directATexCoord);
-            GLES20.glVertexAttribPointer(directATexCoord, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
-
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-
-            GLES20.glDisableVertexAttribArray(directAPosition);
-            GLES20.glDisableVertexAttribArray(directATexCoord);
-
-            // Read back from the FBO we just rendered to. glReadPixels is a
-            // synchronization point — the GPU finishes the draw before this
-            // returns, so the bytes are guaranteed valid.
-            syncReadBuffer.clear();
-            GLES20.glReadPixels(0, 0, WIDTH, HEIGHT, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, syncReadBuffer);
-
-            syncReadBuffer.rewind();
-            syncReadBuffer.get(syncScratchRgba, 0, WIDTH * HEIGHT * 4);
-
-            byte[] src = syncScratchRgba;
-            byte[] dst = syncRgbBuffer;
-            final int rowRgbaBytes = WIDTH * 4;
-            int dstIdx = 0;
-            for (int y = HEIGHT - 1; y >= 0; y--) {
-                int srcRow = y * rowRgbaBytes;
-                for (int x = 0; x < WIDTH; x++) {
-                    int s = srcRow + (x << 2);
-                    dst[dstIdx++] = src[s];
-                    dst[dstIdx++] = src[s + 1];
-                    dst[dstIdx++] = src[s + 2];
-                }
-            }
-            return dst;
-        } catch (Throwable t) {
-            logger.warn("readPixelsSync failed: " + t.getClass().getSimpleName()
-                    + ": " + t.getMessage());
-            return null;
-        } finally {
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-            GLES20.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
-        }
-    }
-
-    private void initSyncFbo() {
-        try {
-            // Reuse the async path's compiled program if it exists. Otherwise
-            // compile our own copy from the shared shader source. The async
-            // and sync paths share the same vertex+fragment shader so this is
-            // safe regardless of which lazy-inits first.
-            if (directProgram <= 0) {
-                directProgram = GlUtil.createProgram(VERTEX_SHADER, fragmentShader);
-                if (directProgram == 0) {
-                    logger.error("Sync FBO shader failed");
-                    return;
-                }
-                directAPosition = GLES20.glGetAttribLocation(directProgram, "aPosition");
-                directATexCoord = GLES20.glGetAttribLocation(directProgram, "aTexCoord");
-                directUCameraTex = GLES20.glGetUniformLocation(directProgram, "uCameraTex");
-                directUTexMatrix = GLES20.glGetUniformLocation(directProgram, "uTexMatrix");
-                directUApaMode = GLES20.glGetUniformLocation(directProgram, "uApaMode");
-                directUApplyManualYFlip = GLES20.glGetUniformLocation(directProgram, "uApplyManualYFlip");
-                directUProducerForFront = GLES20.glGetUniformLocation(directProgram, "uProducerForFront");
-                directUProducerForRight = GLES20.glGetUniformLocation(directProgram, "uProducerForRight");
-                directUProducerForRear  = GLES20.glGetUniformLocation(directProgram, "uProducerForRear");
-                directUProducerForLeft  = GLES20.glGetUniformLocation(directProgram, "uProducerForLeft");
-                directUFlipForFront = GLES20.glGetUniformLocation(directProgram, "uFlipForFront");
-                directUFlipForRight = GLES20.glGetUniformLocation(directProgram, "uFlipForRight");
-                directUFlipForRear  = GLES20.glGetUniformLocation(directProgram, "uFlipForRear");
-                directUFlipForLeft  = GLES20.glGetUniformLocation(directProgram, "uFlipForLeft");
-                directURedMaskStrength = GLES20.glGetUniformLocation(directProgram, "uRedMaskStrength");
-                directUApaCenterInset = GLES20.glGetUniformLocation(directProgram, "uApaCenterInset");
-            }
-
-            int[] texIds = new int[1];
-            GLES20.glGenTextures(1, texIds, 0);
-            syncTexture = texIds[0];
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, syncTexture);
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, WIDTH, HEIGHT, 0,
-                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-
-            int[] fboIds = new int[1];
-            GLES20.glGenFramebuffers(1, fboIds, 0);
-            syncFbo = fboIds[0];
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, syncFbo);
-            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
-                    GLES20.GL_TEXTURE_2D, syncTexture, 0);
-
-            int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-            if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                logger.error("Sync FBO incomplete: " + status);
-                return;
-            }
-
-            syncReadBuffer = ByteBuffer.allocateDirect(WIDTH * HEIGHT * 4);
-            syncReadBuffer.order(java.nio.ByteOrder.nativeOrder());
-            syncRgbBuffer = new byte[WIDTH * HEIGHT * 3];
-            syncScratchRgba = new byte[WIDTH * HEIGHT * 4];
-
-            if (vertexBuffer == null) vertexBuffer = GlUtil.createFloatBuffer(VERTEX_COORDS);
-            if (texCoordBuffer == null) texCoordBuffer = GlUtil.createFloatBuffer(TEX_COORDS);
-
-            syncInitialized = true;
-            logger.info("Synchronous FBO readback initialized (640x480)");
-        } catch (Exception e) {
-            logger.error("Failed to init sync FBO: " + e.getMessage());
-        }
-    }
-
-    // Utility methods
-    public static ByteBuffer getDirectBuffer(Image image) {
-        if (image == null) return null;
-        return image.getPlanes()[0].getBuffer();
-    }
-    
-    public static int getRowStride(Image image) {
-        if (image == null) return 0;
-        return image.getPlanes()[0].getRowStride();
-    }
-    
-    public static int getPixelStride(Image image) {
-        if (image == null) return 0;
-        return image.getPlanes()[0].getPixelStride();
-    }
-    
     public int getWidth() { return WIDTH; }
     public int getHeight() { return HEIGHT; }
-    public boolean isGrayscaleMode() { return false; }
-    public int getBytesPerPixel() { return 4; }
-    public void recycleBuffer(byte[] buffer) { }
-    public String getPoolStats() { return "Async ImageReader (zero-stutter)"; }
 
     /**
      * Publishes the SurfaceTexture transform matrix that subsequent draws
-     * (drawFrame / readPixelsDirect / readPixelsSync) will upload to the
+     * (drawFrame / readPixelsDirect) will upload to the
      * shader's uTexMatrix. Plain copy — same GL thread as the readers.
      */
     public void setTextureMatrix(float[] matrix4x4) {
@@ -1261,7 +1129,7 @@ public class GpuDownscaler {
     
     /**
      * Release the direct-path GL resources (PBO ring, FBO, texture, shader
-     * program shared with the sync path). MUST be called on whichever GL
+     * program). MUST be called on whichever GL
      * thread/context originally allocated these — under Tier 1 wiring,
      * that is the AiLaneGl thread (because readPixelsDirect is invoked
      * from AiLaneGl.processOnce). The pipeline shutdown path calls this
@@ -1293,38 +1161,19 @@ public class GpuDownscaler {
             try { GLES30.glDeleteBuffers(DIRECT_PBO_RING_SIZE, directPboIds, 0); } catch (Throwable ignored) {}
             for (int i = 0; i < DIRECT_PBO_RING_SIZE; i++) directPboIds[i] = 0;
         }
-        if (directFbo >= 0) {
-            try { GLES20.glDeleteFramebuffers(1, new int[]{directFbo}, 0); } catch (Throwable ignored) {}
-            directFbo = -1;
-        }
-        if (directTexture >= 0) {
-            try { GLES20.glDeleteTextures(1, new int[]{directTexture}, 0); } catch (Throwable ignored) {}
-            directTexture = -1;
-        }
-        if (syncFbo >= 0) {
-            try { GLES20.glDeleteFramebuffers(1, new int[]{syncFbo}, 0); } catch (Throwable ignored) {}
-            syncFbo = -1;
-        }
-        if (syncTexture >= 0) {
-            try { GLES20.glDeleteTextures(1, new int[]{syncTexture}, 0); } catch (Throwable ignored) {}
-            syncTexture = -1;
-        }
+        directTarget.release();
         if (directProgram > 0) {
             try { GLES20.glDeleteProgram(directProgram); } catch (Throwable ignored) {}
             directProgram = -1;
         }
         // Drop CPU-side scratch + readback buffers. Deleting the GL handles
         // alone leaves ~5 MB of byte[] / direct ByteBuffers retained for the
-        // daemon's lifetime; lazy paths re-init these on next call.
-        directRgbBuffer = null;
-        directScratchRgba = null;
+        // daemon's lifetime; lazy readback re-initializes these on next call.
+        directReadback = null;
+        directDiagnostics = null;
         directFallbackReadBuffer = null;
-        syncReadBuffer = null;
-        syncRgbBuffer = null;
-        syncScratchRgba = null;
         reusableRgbBuffer = null;
         directInitialized = false;
-        syncInitialized = false;
     }
 
     /**
@@ -1378,12 +1227,20 @@ public class GpuDownscaler {
                         GLES20.glDeleteProgram(programId);
                         programId = 0;
                     }
+                    if (roadProgram != 0) {
+                        GLES20.glDeleteProgram(roadProgram);
+                        roadProgram = 0;
+                    }
                     // 2. Unbind. This is what lets the deferred destruction of
                     //    the context/surface actually complete — destroying a
                     //    CURRENT context only marks it for deletion.
                     if (eglDisplay != null && eglDisplay != EGL14.EGL_NO_DISPLAY) {
                         EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE,
                             EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+                        if (roadSurface != null && roadSurface != EGL14.EGL_NO_SURFACE) {
+                            EGL14.eglDestroySurface(eglDisplay, roadSurface);
+                            roadSurface = EGL14.EGL_NO_SURFACE;
+                        }
                         if (eglSurface != null && eglSurface != EGL14.EGL_NO_SURFACE) {
                             EGL14.eglDestroySurface(eglDisplay, eglSurface);
                             eglSurface = EGL14.EGL_NO_SURFACE;
@@ -1464,6 +1321,10 @@ public class GpuDownscaler {
                     try { imageReader.close(); } catch (Throwable ignored) {}
                     imageReader = null;
                 }
+                if (roadReader != null) {
+                    try { roadReader.close(); } catch (Throwable ignored) {}
+                    roadReader = null;
+                }
                 logger.warn("AsyncGpuDownscaler release INCOMPLETE (process recovery requested)");
                 return;
             }
@@ -1472,6 +1333,10 @@ public class GpuDownscaler {
         if (imageReader != null) {
             imageReader.close();
             imageReader = null;
+        }
+        if (roadReader != null) {
+            try { roadReader.close(); } catch (Throwable ignored) {}
+            roadReader = null;
         }
 
         logger.info("AsyncGpuDownscaler released");
@@ -1528,10 +1393,6 @@ public class GpuDownscaler {
      * Build the downscaler fragment shader with the four per-quadrant
      * strip-X offsets baked in. Order: {Front=TL, Right=TR, Rear=BL, Left=BR}.
      */
-    private static String buildFragmentShader(float[] offsets) {
-        return buildFragmentShader(offsets, false);
-    }
-
     private static String buildFragmentShader(
             float[] offsets,
             boolean isTexture2D) {

@@ -26,13 +26,39 @@ public final class VoiceOverlay {
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable hideRunnable = this::hideNow;
+    /**
+     * Ticket of the newest show, finish or hide request, taken on the caller's thread. A show still
+     * queued on the main thread when a later hide was asked for must not run: its removeCallbacks
+     * would swallow that hide and leave the pill up (a briefing turn started and cancelled back to
+     * back at car start kept "Thinking…" on screen for a whole drive, 4 Dec).
+     */
+    private final java.util.concurrent.atomic.AtomicLong requests = new java.util.concurrent.atomic.AtomicLong();
     private Context themed;
+    /** App language {@link #themed} was built for: a mid-drive language change rebuilds it. */
+    private String themedLocales;
     private WindowManager wm;
     private LinearLayout root;
     private VoiceOrbView orb;
     private TextView title;
     private boolean attached;
     private volatile Runnable onTap;
+
+    /** The reverse camera (or a gear not yet known) owns the screen: every pill steps aside meanwhile. */
+    private static volatile boolean suppressed;
+    private static volatile java.lang.ref.WeakReference<VoiceOverlay> current;
+
+    /** Main thread or any; applies to the pill on screen and any shown later. */
+    public static void setSuppressed(boolean on) {
+        if (suppressed == on) return;
+        suppressed = on;
+        java.lang.ref.WeakReference<VoiceOverlay> ref = current;
+        VoiceOverlay o = ref == null ? null : ref.get();
+        if (o != null) o.main.post(o::applySuppressed);
+    }
+
+    private void applySuppressed() {
+        if (root != null) root.setVisibility(suppressed ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
 
     public VoiceOverlay(Context context) {
         app = context.getApplicationContext();
@@ -52,21 +78,28 @@ public final class VoiceOverlay {
     }
 
     public void show(int orbState, CharSequence text) {
+        long ticket = requests.incrementAndGet();
         main.post(() -> {
+            // a later show, finish or hide was asked for meanwhile: it decides what is on screen
+            if (ticket != requests.get()) return;
             main.removeCallbacks(hideRunnable);
             if (!ensureAttached()) return;
             orb.setState(orbState);
             title.setText(text);
+            applySuppressed();
         });
     }
 
     /** Shows a terminal state and hides after {@code holdMs}. */
     public void finish(int orbState, CharSequence text, long holdMs) {
+        long ticket = requests.incrementAndGet();
         main.post(() -> {
+            if (ticket != requests.get()) return;
             main.removeCallbacks(hideRunnable);
             if (!ensureAttached()) return;
             orb.setState(orbState);
             title.setText(text);
+            applySuppressed();
             main.postDelayed(hideRunnable, holdMs);
         });
     }
@@ -77,10 +110,12 @@ public final class VoiceOverlay {
     }
 
     public void hide() {
+        requests.incrementAndGet();
         main.post(hideRunnable);
     }
 
     public void release() {
+        requests.incrementAndGet();
         main.post(() -> {
             hideNow();
             root = null;
@@ -108,6 +143,7 @@ public final class VoiceOverlay {
             lp.y = dp(28);
             wm.addView(root, lp);
             attached = true;
+            current = new java.lang.ref.WeakReference<>(this);
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "attach failed: " + t.getMessage());
@@ -157,7 +193,11 @@ public final class VoiceOverlay {
     }
 
     private Context themedContext() {
-        if (themed != null) return themed;
+        androidx.core.os.LocaleListCompat locales =
+                androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
+        String tags = locales.toLanguageTags();
+        Context cached = themed;
+        if (cached != null && tags.equals(themedLocales)) return cached;
         Configuration cfg = new Configuration(app.getResources().getConfiguration());
         boolean overridden = false;
         int mode = androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode();
@@ -170,12 +210,11 @@ public final class VoiceOverlay {
                     | Configuration.UI_MODE_NIGHT_NO;
             overridden = true;
         }
-        androidx.core.os.LocaleListCompat locales =
-                androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
         if (!locales.isEmpty() && locales.get(0) != null) {
             cfg.setLocales(new android.os.LocaleList(locales.get(0)));
             overridden = true;
         }
+        themedLocales = tags;
         themed = overridden ? app.createConfigurationContext(cfg) : app;
         return themed;
     }

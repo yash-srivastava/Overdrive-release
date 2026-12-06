@@ -1,5 +1,7 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -8,6 +10,8 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.LocaleManager;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.util.DaemonFonts;
 
 import java.io.File;
@@ -15,6 +19,7 @@ import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -34,27 +39,26 @@ import java.util.Map;
  * of the ACTOR, not of the captured frame, so it is refreshed on every observation
  * independently of whether the pixels are re-captured. See {@link #observe}.
  *
- * Memory bound: one slot per active actorId, one 640×640 RGB byte[] each
- * (~1.2 MB). Worst case at MAX_TRACKS=32 ≈ 38 MB; in practice 1–4 actors so
- * ~5 MB during a recording. All slots are dropped when the recording closes.
+ * Memory bound: one slot per actorId, at most one 640×640 RGB array per slot
+ * (~1.2 MB). Slots captured by the same observe call share a single array,
+ * and a fully replaced shared array can be reused for the next observation.
+ * The worst case is still about 38 MB for 32 distinct peak frames. All slots
+ * and the spare are released from the live buffer when the recording closes.
  */
 public final class ThumbnailBuffer {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("ThumbBuf");
 
-    /**
-     * Preserve the detector crop's native dimensions. Foveated crops are already
-     * 640×640; mosaic crops can be only 320×240. Stretching the latter to a
-     * 640×640 square adds no detail and distorts both the scene and the bbox.
-     * Keep more of the available JPEG detail because this file is shared by
-     * Telegram sendPhoto and Web Push notification images.
-     */
+    /** Long side of the output JPEG; the crop keeps its aspect ratio (640×640 foveated, 320×240 mosaic → 640×480). */
+    private static final int OUT_SIDE = 640;
     private static final int JPEG_QUALITY = 95;
 
     /** Package-visible so the caller-driven per-actor writer (see
      *  {@link #writePerActorJpeg}) can iterate a snapshot of slots after
      *  the buffer has been cleared synchronously. */
     static final class Slot {
+        // May be shared with other slots from the same observation. Read-only
+        // outside observe; never overwrite while another slot references it.
         byte[] rgb;
         int srcW;
         int srcH;
@@ -85,6 +89,10 @@ public final class ThumbnailBuffer {
     }
 
     private final Map<Long, Slot> slots = new HashMap<>();
+    // One detached array for consecutive shared-frame refreshes. Retain only
+    // when at least two live slots share the replacement of the same size,
+    // so the spare does not consume more memory than the copies it saves.
+    private byte[] spareRgb;
 
     /**
      * Consecutive observations on which an actor's bbox showed ZERO confirmed
@@ -129,8 +137,9 @@ public final class ThumbnailBuffer {
 
     /**
      * Hard cap on {@link #slots}. Unlike {@link #ZERO_MOTION_MAP_CAP} this one is
-     * about BYTES, not entries: each Slot owns a {@code byte[w*h*3]} crop, which is
-     * 640×640×3 = 1.2 MB on the foveated path. 32 slots ≈ 39 MB worst case.
+     * about BYTES, not entries: each Slot references a {@code byte[w*h*3]} crop,
+     * which is 640×640×3 = 1.2 MB on the foveated path. 32 distinct frames
+     * cost about 39 MB worst case; slots from the same capture share pixels.
      *
      * <p>Why a cap is needed at all. Slots are only released at
      * {@link #drainSnapshotForAsync()} (segment rotation / recording stop) or
@@ -282,34 +291,18 @@ public final class ThumbnailBuffer {
      * Observe a frame: examine each Actor in the snapshot and update its slot
      * iff the new tuple beats the existing one.
      *
-     * The {@code rgb} buffer is COPIED into the slot — the caller is free to
-     * recycle their own buffer immediately.
+     * The {@code rgb} buffer is copied at most once for all slots capturing
+     * this observation — the caller is free to recycle their own buffer
+     * immediately.
+     *
+     * The motion mask enables motion-grounded staticness for hero ranking.
+     * When unavailable, pass null explicitly: every actor is treated as live.
      *
      * @param actors  Snapshot from {@link ActorTracker#update(java.util.List, int, int, int, long, long)}
      * @param rgb     RGB byte[] (length = w*h*3) of the YOLO crop the actors were detected in
      * @param w       Width of the rgb buffer (e.g. 320 for mosaic, 640 for foveated)
      * @param h       Height of the rgb buffer
      * @param camera  Quadrant index
-     *
-     * @deprecated NO CURRENT CALLERS — the engine uses the mask-aware overload
-     *     {@link #observe(List, byte[], int, int, int, float[], float, float, float, float)}.
-     *     Retained only as the documented fail-open entry point for a caller that
-     *     genuinely cannot supply the motion mask. Prefer the mask-aware form:
-     *     without the mask, motion-grounded staticness is disabled and every actor
-     *     is ranked LIVE, so stationary scenery can win the hero again — the exact
-     *     bug that motivated Tier 1. Kept (rather than deleted) so that failure
-     *     mode is spelled out at the call site instead of being rediscovered.
-     */
-    @Deprecated
-    public synchronized void observe(List<Actor> actors, byte[] rgb, int w, int h, int camera) {
-        observe(actors, rgb, w, h, camera, null, 1f, 0f, 1f, 0f);
-    }
-
-    /**
-     * As {@link #observe(List, byte[], int, int, int)} but with the motion
-     * pipeline's per-block confidence mask for THIS frame, enabling
-     * motion-grounded staticness for hero ranking.
-     *
      * @param blockConf per-block confidence over the 320×240 grid, or
      *                  {@code null} when unavailable — null FAILS OPEN (all
      *                  actors treated as live, never demoted).
@@ -323,9 +316,17 @@ public final class ThumbnailBuffer {
                                      float mapAx, float mapBx, float mapAy, float mapBy) {
         if (actors == null || actors.isEmpty() || rgb == null || w <= 0 || h <= 0) return;
         long now = System.currentTimeMillis();
+        // One borrowed crop per call. Capture lazily, only after the existing
+        // score/geometry/coherence gates accept at least one actor. Do not
+        // deduplicate across calls: the producer can reuse its input array.
+        byte[] capturedRgb = null;
+        byte[] replacedShared = null;
         for (Actor a : actors) {
             // Only consider actors that hit at least NOTICE in this frame's quadrant
             if (a.peakCamera != camera) continue;
+            // An unconfirmed person (a 1-2 frame class flicker) is left out of the clip's counts,
+            // so it must not burn a "person" label into the hero either. Once confirmed it is eligible.
+            if (a.classGroup == Actor.ClassGroup.PERSON && !a.confirmed) continue;
             // BACKGROUND SCENERY (parked car, a tree briefly uncovered by motion)
             // must never win the thumbnail: a bbox drawn over a static car in the
             // distance reads to the user as "the system flagged this as a threat".
@@ -729,12 +730,23 @@ public final class ThumbnailBuffer {
             }
 
             Slot s = existing != null ? existing : new Slot();
-            // Re-allocate only if size changed (or first capture) — avoids per-frame churn
-            int needBytes = w * h * 3;
-            if (s.rgb == null || s.rgb.length != needBytes) {
-                s.rgb = new byte[needBytes];
+            if (capturedRgb == null) {
+                int needBytes = w * h * 3;
+                // Preserve allocation-free refresh for an exclusively owned
+                // array. A shared old frame must survive for actors that do
+                // not recapture on this tick (copy-on-write).
+                capturedRgb = reusablePixels(s, needBytes);
+                if (capturedRgb == null) {
+                    if (s.rgb != null && s.rgb.length == needBytes) {
+                        replacedShared = s.rgb;
+                    }
+                    capturedRgb = spareRgb != null && spareRgb.length == needBytes
+                            ? spareRgb : new byte[needBytes];
+                }
+                spareRgb = null;
+                System.arraycopy(rgb, 0, capturedRgb, 0, needBytes);
             }
-            System.arraycopy(rgb, 0, s.rgb, 0, needBytes);
+            s.rgb = capturedRgb;
             s.srcW = w;
             s.srcH = h;
             s.bboxX = a.peakBboxX;
@@ -752,6 +764,34 @@ public final class ThumbnailBuffer {
             s.staticNonThreat = staticNonThreat;
             slots.put(a.actorId, s);
         }
+        // If every owner recaptured (or was evicted), the old shared frame
+        // is detached. Alternate it with the new one on subsequent ticks
+        // instead of allocating a full crop for every shared refresh.
+        if (replacedShared != null && countOwners(replacedShared) == 0
+                && countOwners(capturedRgb) >= 2) {
+            spareRgb = replacedShared;
+        }
+    }
+
+    private int countOwners(byte[] pixels) {
+        int count = 0;
+        for (Slot slot : slots.values()) {
+            if (slot.rgb == pixels) count++;
+        }
+        return count;
+    }
+
+    /** Called under the observe lock, before publishing the first capture of a tick. */
+    private byte[] reusablePixels(Slot owner, int needBytes) {
+        byte[] pixels = owner.rgb;
+        if (pixels == null || pixels.length != needBytes) return null;
+        // The map is capped at MAX_SLOTS. Drained snapshots are not in this
+        // map and no new slot borrows from them, so they cannot alias an
+        // array owned exclusively by an active slot.
+        for (Slot other : slots.values()) {
+            if (other != owner && other.rgb == pixels) return null;
+        }
+        return pixels;
     }
 
     /**
@@ -859,13 +899,14 @@ public final class ThumbnailBuffer {
      * <p>Returning a snapshot rather than draining inside the writer lets
      * the caller decide which executor to use AND lets the buffer be
      * cleared synchronously here — so the next recording's
-     * {@link #observe(java.util.List, byte[], int, int, int)} starts with a
-     * clean slate even if per-actor writes are still pending.
+     * {@link #observe(java.util.List, byte[], int, int, int, float[], float, float, float, float)}
+     * starts with a clean slate even if per-actor writes are still pending.
      *
      * <p>The returned slots reference the SAME {@code byte[] rgb} arrays the
-     * buffer was holding — caller must NOT mutate them. After this call the
-     * buffer no longer holds them, so they're safe to use until the
-     * background executor finishes JPEG compression.
+     * buffer was holding (possibly shared by several slots) — caller must NOT
+     * mutate them. After this call the buffer no longer holds them, so
+     * they're safe to use until the background executor finishes JPEG
+     * compression.
      *
      * @return list of slots (empty if nothing captured). Never null.
      */
@@ -873,8 +914,8 @@ public final class ThumbnailBuffer {
         // Preserve the staticness VERDICTS across the drain.
         //
         // The notification/caption headline pick (isActorStaticNonThreat) runs
-        // AFTER this drain — stopRecording calls flushSegmentMetadata (which drains
-        // here) and only then publishMotionFinal / sendFinalTelegramNotification.
+        // AFTER this drain in stopRecording, which captures slots before
+        // publishing the final notifications.
         // Without this carry-over, every lookup after the drain would hit an empty
         // `slots` map and return false for every actor, silently collapsing the
         // live-beats-static tier back to plain class rank on exactly the two
@@ -894,6 +935,7 @@ public final class ThumbnailBuffer {
         // slotted (all captures blocked by the crop-coherence gates) can't leak
         // an entry and grow this map without bound.
         zeroMotionObs.clear();
+        spareRgb = null;
         if (slots.isEmpty()) return java.util.Collections.emptyList();
         List<Slot> snap = new ArrayList<>(slots.values());
         slots.clear();
@@ -933,8 +975,8 @@ public final class ThumbnailBuffer {
     public synchronized boolean isActorStaticNonThreat(long actorId) {
         Slot s = slots.get(actorId);
         if (s != null) return s.staticNonThreat;
-        // Post-drain fallback: stopRecording drains the slots (inside
-        // flushSegmentMetadata) BEFORE it publishes the final push / Telegram
+        // Post-drain fallback: stopRecording drains the slots BEFORE
+        // it publishes the final push / Telegram
         // caption, so by the time those threat picks ask, `slots` is empty. The
         // drain stashes the static actorIds precisely so this lookup still answers
         // for the event being published.
@@ -943,6 +985,7 @@ public final class ThumbnailBuffer {
 
     /** Drop everything (e.g. when recording aborted). */
     public synchronized void clear() {
+        spareRgb = null;
         slots.clear();
         zeroMotionObs.clear();
         lastStaticActorIds.clear();
@@ -993,11 +1036,24 @@ public final class ThumbnailBuffer {
             }
             bmp.setPixels(pixels, 0, s.srcW, 0, 0, s.srcW, s.srcH);
 
-            // Do not upscale small mosaic crops or force them into a square.
-            // Native-size output avoids interpolation blur and preserves the
-            // source aspect ratio; foveated 640×640 crops remain unchanged.
-            out = bmp;
-            bmp = null;  // ownership transferred to `out`
+            // Fit the long side to OUT_SIDE without changing the aspect, so the label stays legible.
+            float fit = (float) OUT_SIDE / Math.max(s.srcW, s.srcH);
+            int outW = Math.max(1, Math.round(s.srcW * fit));
+            int outH = Math.max(1, Math.round(s.srcH * fit));
+            if (s.srcW != outW || s.srcH != outH) {
+                out = Bitmap.createScaledBitmap(bmp, outW, outH, true);
+                // bmp is now redundant — recycle eagerly (and null it so the
+                // finally block doesn't double-recycle). createScaledBitmap
+                // can also return the same bitmap if dims happened to match;
+                // guard by identity.
+                if (out != bmp) {
+                    bmp.recycle();
+                    bmp = null;
+                }
+            } else {
+                out = bmp;
+                bmp = null;  // ownership transferred to `out`
+            }
 
             // Draw bbox + label
             Canvas canvas = new Canvas(out);
@@ -1006,8 +1062,8 @@ public final class ThumbnailBuffer {
             stroke.setStrokeWidth(4f);
             stroke.setColor(severityColor(s.severity));
 
-            float scaleX = 1f;
-            float scaleY = 1f;
+            float scaleX = (float) out.getWidth() / s.srcW;
+            float scaleY = (float) out.getHeight() / s.srcH;
             Rect r = new Rect(
                     Math.round(s.bboxX * scaleX),
                     Math.round(s.bboxY * scaleY),
@@ -1025,10 +1081,16 @@ public final class ThumbnailBuffer {
             label.setShadowLayer(3f, 0f, 0f, Color.BLACK);
             DaemonFonts.apply(label, Typeface.NORMAL);
             if (DaemonFonts.canDrawText()) {
-                String text = Actor.severityLabel(s.severity) + " · "
-                        + Actor.groupLabel(s.classGroup) + " · "
-                        + Actor.proximityLabel(s.proximity);
-                canvas.drawText(text, Math.max(8, r.left), Math.max(32, r.top - 8), label);
+                String text = heroLabel(s, label);
+                // Keep a longer translation inside the image: shift it left, shrink only past full width.
+                float maxW = out.getWidth() - 16f;
+                float textW = label.measureText(text);
+                if (textW > maxW && maxW > 0f) {
+                    label.setTextSize(28f * maxW / textW);
+                    textW = maxW;
+                }
+                float x = Math.max(8f, Math.min(r.left, out.getWidth() - 8f - textW));
+                canvas.drawText(text, x, Math.max(32, r.top - 8), label);
             }
 
             // Atomic write: compress to <name>.tmp, fsync, rename to <name>.
@@ -1038,20 +1100,20 @@ public final class ThumbnailBuffer {
             // no regeneration path once the sidecar names it as heroThumbnail.
             // Same discipline EventTimelineCollector uses for the JSON sidecar.
             File tmpFile = new File(outFile.getAbsolutePath() + ".tmp");
-            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+            try (FileOutputStream fos = RemovableStorageFs.openOutput(tmpFile)) {
                 out.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos);
                 try { fos.getFD().sync(); } catch (Throwable ignored) {}
             }
             // World-readable so the Telegram daemon (separate UID, typically
             // shell/2000) can read the JPEG with sendPhoto. Set on tmp BEFORE
             // rename so the readable bit lands atomically with the file move.
-            try { tmpFile.setReadable(true, /*ownerOnly=*/false); } catch (Throwable ignored) {}
-            if (!tmpFile.renameTo(outFile)) {
+            try { RemovableStorageFs.setReadable(tmpFile, true, false); } catch (Throwable ignored) {}
+            if (!RemovableStorageFs.renameTo(tmpFile, outFile)) {
                 // Rename failed (e.g. cross-volume on weird mounts). Best-effort
                 // direct copy as a fallback so we don't lose the hero entirely.
-                outFile.delete();
-                if (!tmpFile.renameTo(outFile)) {
-                    tmpFile.delete();
+                RemovableStorageFs.delete(outFile);
+                if (!RemovableStorageFs.renameTo(tmpFile, outFile)) {
+                    RemovableStorageFs.delete(tmpFile);
                     throw new java.io.IOException("Failed to atomically rename " + tmpFile + " → " + outFile);
                 }
             }
@@ -1064,6 +1126,62 @@ public final class ThumbnailBuffer {
             if (bmp != null && bmp != out) bmp.recycle();
         }
         return argbScratchLocal;
+    }
+
+    /**
+     * Label burnt into the JPEG. The motion push and Telegram send it with a caption in the app
+     * language, so it takes the push's own words under the push's gate (English until the locale's
+     * sheet has the motion templates). English, a missing word or a glyph the font lacks keeps the
+     * English label, never a mixed one. Actor ids stay raw; only the drawn words change.
+     */
+    private static String heroLabel(Slot s, Paint paint) {
+        String english = Actor.severityLabel(s.severity) + " · "
+                + Actor.groupLabel(s.classGroup) + " · "
+                + Actor.proximityLabel(s.proximity);
+        try {
+            if ("en".equals(LocaleManager.get())
+                    || !Messages.hasOwnTranslation("notifications.motion.actor_at")) return english;
+            // groupLabel ids (person/vehicle/bike/animal/object) match the actor_* key suffixes.
+            String text = ownText("notifications.motion.actor_" + Actor.groupLabel(s.classGroup));
+            // Unknown proximity and the NOTICE tier have no word, as in the push and Telegram captions.
+            if (text != null && s.proximity != null && s.proximity != Actor.Proximity.UNKNOWN) {
+                String prox = ownText("notifications.motion.proximity_"
+                        + s.proximity.name().toLowerCase(Locale.ROOT));
+                text = prox == null ? null : text + " · " + prox;
+            }
+            if (text != null && s.severity == Actor.Severity.CRITICAL) {
+                text = ownText("notifications.motion.tier_critical", text);
+            } else if (text != null && s.severity == Actor.Severity.ALERT) {
+                text = ownText("notifications.motion.tier_alert", text);
+            }
+            return text != null && canDraw(paint, text) ? text : english;
+        } catch (Throwable t) {
+            return english;
+        }
+    }
+
+    /**
+     * Paint.hasGlyph is false for a multi-char string that is not one ligature and for a space,
+     * so test each base char; marks and spaces follow their script.
+     */
+    private static boolean canDraw(Paint paint, String text) {
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            int type = Character.getType(cp);
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                    || type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+                    || type == Character.ENCLOSING_MARK) continue;
+            if (!paint.hasGlyph(new String(Character.toChars(cp)))) return false;
+        }
+        return true;
+    }
+
+    /** The active locale's own text, or null: never the English fallback or a raw key. */
+    private static String ownText(String key, Object... args) {
+        if (!Messages.hasOwnTranslation(key)) return null;
+        String v = Messages.get(key, args);
+        return v == null || v.isEmpty() || v.equals(key) ? null : v;
     }
 
     private static int severityColor(Actor.Severity sev) {

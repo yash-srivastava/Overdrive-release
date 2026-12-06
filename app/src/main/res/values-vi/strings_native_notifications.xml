@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel_roadsense_overlay">Lớp phủ RoadSense</string>
+    <string name="notif_roadsense_overlay_text">Lớp phủ cảnh báo nguy hiểm đang hoạt động</string>
+    <string name="notif_channel_roadsense_imu">IMU RoadSense</string>
+    <string name="notif_roadsense_imu_text">Đang phát hiện tình trạng mặt đường</string>
+    <string name="notif_channel_onscreen_messages">Thông báo trên màn hình</string>
+    <string name="notif_onscreen_message_title">Thông báo trên màn hình</string>
+    <string name="notif_channel_parked_impact">Theo dõi va chạm khi đỗ xe</string>
+    <string name="notif_parked_impact_title">Giám sát</string>
+    <string name="notif_parked_impact_text">Đang theo dõi va chạm khi đỗ xe</string>
+    <string name="notif_network_hotspot">Mạng và điểm phát sóng</string>
+    <string name="notif_channel_media_playback">Phát nội dung đa phương tiện</string>
+    <string name="notif_roadsense_chime_title">Cảnh báo RoadSense</string>
+    <string name="notif_roadsense_chime_text">Đang phát âm báo an toàn</string>
+    <string name="notif_channel_location">Dịch vụ vị trí</string>
+    <string name="notif_channel_location_desc">Theo dõi GPS để giám sát</string>
+    <string name="notif_location_title">Định vị đang hoạt động</string>
+    <string name="notif_location_text">Đang theo dõi GPS</string>
+    <string name="notif_vehicle_control">Điều khiển xe</string>
+    <string name="notif_media_title">Đang phát âm thanh</string>
+    <string name="notif_media_text">Tự động hóa OverDrive</string>
+    <string name="notif_channel_keepalive">Duy trì dịch vụ nền</string>
+    <string name="notif_channel_keepalive_desc">Giữ các dịch vụ chạy ngầm</string>
+    <string name="notif_channel_summary">Trạng thái OverDrive</string>
+    <string name="notif_channel_summary_desc">Hàng trạng thái tổng hợp của các dịch vụ nền OverDrive</string>
+    <string name="notif_channel_remote_voice">Giọng nói từ xa</string>
+    <string name="notif_channel_status_overlay">Lớp phủ trạng thái</string>
+    <string name="notif_channel_status_overlay_desc">Lớp phủ trạng thái ghi hình và chuyến đi</string>
+</resources>

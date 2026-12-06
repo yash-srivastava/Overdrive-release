@@ -98,6 +98,8 @@ public class AudioApiHandler {
         }
         // Preview an uploaded sound from the web UI (plays on the head unit).
         if (cleanPath.equals("/api/audio/library/play") && method.equals("POST")) {
+            if (VehicleControlApiHandler.isRemoteCaller()
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.play_sound_in_the_car"), out)) return true;
             handleAudioLibraryPlay(out, body);
             return true;
         }
@@ -201,7 +203,7 @@ public class AudioApiHandler {
         try { req = new JSONObject(body); } catch (Exception e) { HttpResponse.sendJsonError(out, "Invalid JSON"); return; }
 
         String name = safeAudioName(req.optString("filename", ""));
-        if (name == null) { HttpResponse.sendJsonError(out, "Invalid filename (need .mp3/.wav/.mp4/.m4a/.aac/.ogg)"); return; }
+        if (name == null) { HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_invalid_filename")); return; }
         String dataB64 = req.optString("dataBase64", "");
         if (dataB64.isEmpty()) { HttpResponse.sendJsonError(out, "Missing dataBase64"); return; }
         int comma = dataB64.indexOf(',');
@@ -210,8 +212,9 @@ public class AudioApiHandler {
         byte[] data;
         try { data = android.util.Base64.decode(dataB64, android.util.Base64.DEFAULT); }
         catch (Exception e) { HttpResponse.sendJsonError(out, "Invalid base64"); return; }
-        if (data.length == 0) { HttpResponse.sendJsonError(out, "Empty file"); return; }
-        if (data.length > MAX_AUDIO_BYTES) { HttpResponse.sendJsonError(out, "File too large (max 48MB)"); return; }
+        if (data.length == 0) { HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_empty_file")); return; }
+        if (data.length > MAX_AUDIO_BYTES) { HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_file_too_large_mb",
+                String.valueOf(MAX_AUDIO_BYTES / (1024 * 1024)))); return; }
 
         java.io.File dir = new java.io.File(AUDIO_DIR);
         if (!dir.exists()) {
@@ -253,13 +256,13 @@ public class AudioApiHandler {
             fos.getFD().sync();
         } catch (Throwable t) {
             try { tmpFile.delete(); } catch (Exception ignored) {}
-            HttpResponse.sendJsonError(out, "Write failed: " + t.getMessage());
+            HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_write_failed_with_detail", t.getMessage()));
             return;
         }
         try { tmpFile.setReadable(true, false); } catch (Exception ignored) {}
         if (!tmpFile.renameTo(outFile)) {
             try { tmpFile.delete(); } catch (Exception ignored) {}
-            HttpResponse.sendJsonError(out, "Rename failed");
+            HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_rename_failed"));
             return;
         }
         try { outFile.setReadable(true, false); } catch (Exception ignored) {}
@@ -323,7 +326,7 @@ public class AudioApiHandler {
         java.io.File f = new java.io.File(AUDIO_DIR, safe);
         boolean deleted = f.exists() && f.delete();
         resp.put("success", deleted);
-        if (!deleted) resp.put("error", "Not found");
+        if (!deleted) resp.put("error", Messages.get("errors.audio_library_not_found"));
         HttpResponse.sendJson(out, resp.toString());
     }
 
@@ -351,12 +354,12 @@ public class AudioApiHandler {
         // name — reported {"success":true} while nothing played, with only logcat
         // showing the app-side 404. Fail honestly instead.
         if (!f.isFile() || f.length() == 0) {
-            HttpResponse.sendJsonError(out, "Sound not found: " + safe);
+            HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_sound_not_found_with_name", safe));
             return;
         }
         boolean ok = com.overdrive.app.byd.AudioPlaybackController.play(f.getAbsolutePath(), channel);
         resp.put("success", ok);
-        if (!ok) resp.put("error", "Could not play");
+        if (!ok) resp.put("error", Messages.get("errors.audio_library_play_failed"));
         HttpResponse.sendJson(out, resp.toString());
     }
 
@@ -429,7 +432,7 @@ public class AudioApiHandler {
             response.put("avasAvailable", available);
             if (!available) {
                 response.put("success", false);
-                response.put("error", "AVAS unreachable — 'auto' service null (car asleep or non-BYD build)");
+                response.put("error", Messages.get("errors.audio_avas_unreachable"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -506,7 +509,7 @@ public class AudioApiHandler {
             response.put("avasAvailable", available);
             if (!available) {
                 response.put("success", false);
-                response.put("error", "AVAS unreachable — 'auto' service null");
+                response.put("error", Messages.get("errors.audio_avas_unreachable"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -964,41 +967,9 @@ public class AudioApiHandler {
                 return;
             }
             short[] samples = new short[4800];
-            long t0 = System.nanoTime();
-            int totalRead = 0;
-            while (totalRead < samples.length) {
-                int n = rec.read(samples, totalRead, samples.length - totalRead);
-                if (n <= 0) {
-                    attempt.put("readError", "read returned " + n);
-                    break;
-                }
-                totalRead += n;
-                if (System.nanoTime() - t0 > 500_000_000L) {
-                    attempt.put("readTimeout", true);
-                    break;
-                }
-            }
-            attempt.put("samplesRead", totalRead);
+            int totalRead = readProbeSamples(rec, samples, attempt, false);
             if (totalRead > 0) {
-                double sumSq = 0.0;
-                int peak = 0;
-                int nonZero = 0;
-                for (int s = 0; s < totalRead; s++) {
-                    int v = samples[s];
-                    if (v != 0) nonZero++;
-                    int abs = v < 0 ? -v : v;
-                    if (abs > peak) peak = abs;
-                    sumSq += (double) v * v;
-                }
-                double rms = Math.sqrt(sumSq / totalRead);
-                double rmsDb = rms > 0 ? 20.0 * Math.log10(rms / 32768.0) : Double.NEGATIVE_INFINITY;
-                attempt.put("nonZeroSamples", nonZero);
-                attempt.put("peakAmplitude", peak);
-                attempt.put("rms", rms);
-                attempt.put("rmsDb", Double.isInfinite(rmsDb) ? "-inf"
-                    : String.format(java.util.Locale.US, "%.2f", rmsDb));
-                attempt.put("rmsDbValue", Double.isInfinite(rmsDb) ? -999.0 : rmsDb);
-                attempt.put("usable", !Double.isInfinite(rmsDb) && rmsDb > -70.0);
+                MicProbeLevels.append(samples, totalRead, attempt, true);
             }
             try { rec.stop(); } catch (Exception ignored) {}
             attempt.put("ok", true);
@@ -1007,6 +978,30 @@ public class AudioApiHandler {
         } finally {
             try { rec.release(); } catch (Exception ignored) {}
         }
+    }
+
+    /** Read a probe's PCM samples while retaining its endpoint-specific diagnostics. */
+    private static int readProbeSamples(AudioRecord rec, short[] samples, JSONObject attempt,
+                                        boolean detailed) throws org.json.JSONException {
+        long t0 = System.nanoTime();
+        int totalRead = 0;
+        while (totalRead < samples.length) {
+            int n = rec.read(samples, totalRead, samples.length - totalRead);
+            if (n <= 0) {
+                attempt.put("readError", "read returned " + n
+                        + (detailed ? " after " + totalRead + " samples" : ""));
+                break;
+            }
+            totalRead += n;
+            if (System.nanoTime() - t0 > 500_000_000L) {
+                attempt.put("readTimeout", true);
+                break;
+            }
+        }
+        long elapsedMs = detailed ? (System.nanoTime() - t0) / 1_000_000L : 0L;
+        attempt.put("samplesRead", totalRead);
+        if (detailed) attempt.put("readElapsedMs", elapsedMs);
+        return totalRead;
     }
 
     /**
@@ -1082,49 +1077,10 @@ public class AudioApiHandler {
 
                 // Capture ~100 ms = 4800 samples mono
                 short[] samples = new short[4800];
-                long t0 = System.nanoTime();
-                int totalRead = 0;
-                while (totalRead < samples.length) {
-                    int n = rec.read(samples, totalRead, samples.length - totalRead);
-                    if (n <= 0) {
-                        attempt.put("readError", "read returned " + n + " after " + totalRead + " samples");
-                        break;
-                    }
-                    totalRead += n;
-                    if (System.nanoTime() - t0 > 500_000_000L) {  // 500 ms timeout
-                        attempt.put("readTimeout", true);
-                        break;
-                    }
-                }
-                long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
-                attempt.put("samplesRead", totalRead);
-                attempt.put("readElapsedMs", elapsedMs);
-
+                int totalRead = readProbeSamples(rec, samples, attempt, true);
                 if (totalRead > 0) {
-                    double sumSq = 0.0;
-                    int peak = 0;
-                    int nonZero = 0;
-                    for (int s = 0; s < totalRead; s++) {
-                        int v = samples[s];
-                        if (v != 0) nonZero++;
-                        int abs = v < 0 ? -v : v;
-                        if (abs > peak) peak = abs;
-                        sumSq += (double) v * v;
-                    }
-                    double rms = Math.sqrt(sumSq / totalRead);
-                    double rmsDb = rms > 0 ? 20.0 * Math.log10(rms / 32768.0) : Double.NEGATIVE_INFINITY;
-                    attempt.put("nonZeroSamples", nonZero);
-                    attempt.put("peakAmplitude", peak);
-                    attempt.put("rms", rms);
-                    attempt.put("rmsDb", Double.isInfinite(rmsDb) ? "-inf"
-                        : String.format(java.util.Locale.US, "%.2f", rmsDb));
-
-                    // -70 dBFS is roughly the floor of usable speech capture.
-                    // Below that we're either policy-muted or in a silent room
-                    // with a working mic — without a known stimulus we can't
-                    // distinguish, so flag both as worth a follow-up listen.
-                    boolean usable = !Double.isInfinite(rmsDb) && rmsDb > -70.0;
-                    attempt.put("usable", usable);
+                    double rmsDb = MicProbeLevels.append(samples, totalRead, attempt, false);
+                    boolean usable = MicProbeLevels.isUsable(rmsDb);
 
                     // Pick the strongest source. A usable source always beats
                     // a non-usable one; among same-tier candidates the higher

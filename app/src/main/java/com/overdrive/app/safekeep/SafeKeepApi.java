@@ -9,6 +9,7 @@ import com.overdrive.app.safekeep.dest.Destination;
 import com.overdrive.app.safekeep.net.HttpFactory;
 import com.overdrive.app.safekeep.util.QrPng;
 import com.overdrive.app.server.HttpResponse;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.trips.TripDatabase;
 import com.overdrive.app.trips.TripRecord;
 
@@ -42,6 +43,8 @@ public final class SafeKeepApi {
     private static final long TRIP_ROW_MAX_BYTES = 4L * 1024 * 1024;
     private static final long SETTINGS_MAX_BYTES = 8L * 1024 * 1024;
     private static final long SETTINGS_INFLATED_MAX_BYTES = 16L * 1024 * 1024;
+    /** lock-clips: one event's 360 clip and its dashcam clips. */
+    private static final int MAX_LOCK_CLIPS = 8;
 
     private SafeKeepApi() {}
 
@@ -67,7 +70,7 @@ public final class SafeKeepApi {
 
             Engine e = SafeKeep.engine();
             if (e == null) {
-                HttpResponse.sendJson(out, 409, err("disabled", "Turn SafeKeep on first").toString());
+                HttpResponse.sendJson(out, 409, err("disabled", Messages.get("errors.safekeep_disabled")).toString());
                 return true;
             }
             switch (op) {
@@ -87,7 +90,7 @@ public final class SafeKeepApi {
                     if (!post) return false;
                     if (!e.links.cancel(new JSONObject(safe(body)).optString("id"))) {
                         HttpResponse.sendJson(out, 409, err("link_commit_started",
-                                "Sign-in is already being saved; check its status").toString());
+                                Messages.get("errors.safekeep_link_commit_started")).toString());
                         return true;
                     }
                     return json(out, ok());
@@ -126,6 +129,8 @@ public final class SafeKeepApi {
                     return post && uploadNow(e, body, out);
                 case "lock":
                     return post && lock(e, body, out);
+                case "lock-clips":
+                    return post && lockClips(e, body, out);
                 case "clips":
                     return post && clips(e, body, out);
                 case "backfill/trips":
@@ -137,6 +142,9 @@ public final class SafeKeepApi {
                 case "restore/trips":
                     return post && restoreTrips(e, body, out);
                 case "restore/settings":
+                    if (post && restoreAppliesSettings(body)
+                            && !com.overdrive.app.server.StepUpGate.requireBundle(
+                                    "config", com.overdrive.app.server.Messages.get("stepup.restore_a_backup"), out)) return true;
                     return post && restoreSettings(e, body, out);
                 case "keys/check":
                     return post && checkKey(body, out);
@@ -146,11 +154,11 @@ public final class SafeKeepApi {
                     return false;
             }
         } catch (IllegalStateException ise) {
-            HttpResponse.sendJson(out, 400, err(ise.getMessage(), ise.getMessage()).toString());
+            HttpResponse.sendJson(out, 400, err(ise.getMessage(), codeMessage(ise.getMessage())).toString());
             return true;
         } catch (org.json.JSONException je) {
             // org.json messages quote the input, which may hold passwords or keys: never log or echo them.
-            HttpResponse.sendJson(out, 400, err("bad_json", "Malformed request").toString());
+            HttpResponse.sendJson(out, 400, err("bad_json", Messages.get("errors.safekeep_malformed_request")).toString());
             return true;
         } catch (DestError de) {
             logger.warn("SafeKeep API " + op + " failed: " + de.kind);
@@ -158,7 +166,7 @@ public final class SafeKeepApi {
             return true;
         } catch (Exception ex) {
             logger.warn("SafeKeep API " + op + " failed: " + ex.getClass().getSimpleName());
-            HttpResponse.sendJson(out, 500, err("internal", "Internal error").toString());
+            HttpResponse.sendJson(out, 500, err("internal", Messages.get("errors.safekeep_internal_error")).toString());
             return true;
         }
     }
@@ -181,6 +189,14 @@ public final class SafeKeepApi {
         } catch (Exception ignored) {
         }
         return o;
+    }
+
+    /** errors.safekeep_<code> in the app language; the code itself when it has no text. */
+    static String codeMessage(String code) {
+        if (code == null) return null;
+        String key = "errors.safekeep_" + code;
+        String text = Messages.get(key);
+        return key.equals(text) ? code : text;
     }
 
     private static String safe(String body) {
@@ -535,15 +551,28 @@ public final class SafeKeepApi {
     private static boolean uploadNow(Engine e, String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String error = e.enqueuer.uploadNow(j.optString("file"), j.optBoolean("mobileOk", false));
-        if (error != null) return json(out, err(error, error));
+        if (error != null) return json(out, err(error, codeMessage(error)));
         return json(out, ok());
     }
 
     private static boolean lock(Engine e, String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String error = e.enqueuer.lock(j.optString("file"), j.optBoolean("locked", true));
-        if (error != null) return json(out, err(error, error));
+        if (error != null) return json(out, err(error, codeMessage(error)));
         return json(out, ok());
+    }
+
+    /** An event's clips (1 to 8 names, the 360 clip first) locked together, all or none, or unlocked. */
+    private static boolean lockClips(Engine e, String body, OutputStream out) throws Exception {
+        JSONObject j = new JSONObject(safe(body));
+        JSONArray files = j.optJSONArray("files");
+        if (files == null || files.length() == 0) throw new IllegalStateException("file_required");
+        if (files.length() > MAX_LOCK_CLIPS) throw new IllegalStateException("too_many_files");
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < files.length(); i++) names.add(files.optString(i));
+        JSONObject r = e.enqueuer.lockFiles(new ArrayList<>(names), j.optBoolean("locked", true));
+        if (!r.optBoolean("success")) r.put("message", codeMessage(r.optString("error")));
+        return json(out, r);
     }
 
     private static boolean clips(Engine e, String body, OutputStream out) throws Exception {
@@ -578,7 +607,7 @@ public final class SafeKeepApi {
             if (url == null) url = e.webLink(it);
             if (url != null) return json(out, new JSONObject().put("success", true).put("url", url));
         }
-        return json(out, err("no_link", "No shareable copy yet"));
+        return json(out, err("no_link", Messages.get("errors.safekeep_no_shareable_copy")));
     }
 
     // ── restore ──────────────────────────────────────────────────────────────
@@ -693,8 +722,16 @@ public final class SafeKeepApi {
     /** The identity is returned once for the recovery kit and never stored on the car. */
     private static boolean generateKey(OutputStream out) throws Exception {
         AgeCodec.KeyPair kp = AgeCodec.generate();
-        return json(out, new JSONObject().put("success", true).put("identity", kp.identity)
-                .put("recipient", kp.recipient));
+        JSONObject r = new JSONObject().put("success", true).put("identity", kp.identity)
+                .put("recipient", kp.recipient);
+        try {
+            // A scannable copy, so the in-car kit never has to be written to storage.
+            r.put("qr", "data:image/png;base64,"
+                    + java.util.Base64.getEncoder().encodeToString(QrPng.render(kp.identity, 8)));
+        } catch (Exception ignored) {
+            // The text and Copy button still carry the key.
+        }
+        return json(out, r);
     }
 
     private static boolean checkKey(String body, OutputStream out) throws Exception {
@@ -778,5 +815,13 @@ public final class SafeKeepApi {
         HttpResponse.sendBinaryNoStore(out, "text/csv; charset=utf-8",
                 TripExporter.csv(all).getBytes(StandardCharsets.UTF_8), h);
         return true;
+    }
+
+    private static boolean restoreAppliesSettings(String body) {
+        try {
+            return body != null && new org.json.JSONObject(body).optBoolean("apply", false);
+        } catch (Exception e) {
+            return true;
+        }
     }
 }

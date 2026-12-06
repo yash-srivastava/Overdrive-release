@@ -106,10 +106,6 @@ public final class Dilink5SdkInjector {
         return injectIntoLoader(selfLoader, effectiveContext);
     }
 
-    public static boolean isLoadable() {
-        return coreLoadable(Dilink5SdkInjector.class.getClassLoader());
-    }
-
     private static boolean injectIntoLoader(ClassLoader loader, Context context) {
         if (loader == null) return false;
         boolean lostInjection = false;

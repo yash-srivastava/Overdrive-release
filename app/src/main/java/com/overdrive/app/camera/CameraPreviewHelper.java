@@ -128,33 +128,13 @@ public final class CameraPreviewHelper {
         return captureWithSize(cameraId, preferredWidth, preferredHeight, fps, timeoutMs);
     }
 
-    public static byte[] captureDirectPreviewJpegExact(int cameraId, int width, int height,
-                                                       int fps, int timeoutMs) {
-        if (width <= 0 || height <= 0) return null;
-        if (isCameraHeldByPipeline(cameraId)) {
-            logger.info("Refusing direct preview for cam=" + cameraId
-                    + " — surveillance pipeline already holds this camera id");
-            return null;
-        }
-        return captureWithSize(cameraId, width, height, fps, timeoutMs);
-    }
-
     /**
      * Crop the panoramic mosaic JPEG into the slice quadrant. Single-flight,
      * zero camera open.
      *
-     * <p>Two sources of the mosaic JPEG, in order of preference:
-     * <ol>
-     *   <li>Surveillance engine's pre-encoded {@code latestMosaicJpeg} —
-     *       published every 15 frames in {@code processFrame}, but ONLY when
-     *       sentry is active. Free read.</li>
-     *   <li>Sync GL readback from {@code PanoramicCameraGpu.getLatestJpegFrame(0)}
-     *       — works whenever the camera pipeline is running, regardless of
-     *       sentry state. Costs ~150 ms (FBO render + glReadPixels + JPEG).
-     *       This is the fallback path for proximity-guard mode where
-     *       surveillance is idle but the camera is still streaming.</li>
-     * </ol>
-     * Returns null when neither source can produce a frame (pipeline cold).
+     * <p>Prefer a full-resolution GL slice from the live pipeline. If that
+     * is unavailable, crop the engine's pre-encoded mosaic while it is current.
+     * Returns null when neither source can produce a frame.
      */
     public static byte[] capturePanoramicSliceJpeg(PanoramicSlice slice) {
         if (slice == null) return null;
@@ -171,11 +151,48 @@ public final class CameraPreviewHelper {
         byte[] mosaicJpeg = engineMosaicJpeg();
         if (mosaicJpeg == null || mosaicJpeg.length == 0) return null;
         if (CameraConfigResolver.isPassiveApaModeEnabled()) return mosaicJpeg;
-        java.util.EnumMap<CameraRole, CameraSourceRef> tileOrder = nonLegacyTileOrder();
-        if (tileOrder != null) {
-            return cropMosaicJpegToSlice(mosaicJpeg, mosaicQuadrant(slice, tileOrder));
+        if (com.overdrive.app.camera.camera2.Camera2Platform.isSelected()) {
+            return cropMosaicJpegToSlice(mosaicJpeg, camera2MosaicQuadrant(slice));
+        }
+        java.util.EnumMap<CameraRole, CameraSourceRef> diLink100Order = diLink100TileOrder();
+        if (diLink100Order != null) {
+            return cropMosaicJpegToSlice(mosaicJpeg, diLink100MosaicQuadrant(slice, diLink100Order));
         }
         return cropMosaicJpegToSlice(mosaicJpeg, slice);
+    }
+
+    /**
+     * BYD100F DiLink 100 with the Auto profile: tiles run front, right, left, rear, so views map
+     * through the active profile like camera2. Null when the legacy fixed order applies.
+     */
+    private static java.util.EnumMap<CameraRole, CameraSourceRef> diLink100TileOrder() {
+        if (AvmSurfaceTexturePlatform.isSelected()) return AvmSurfaceTexturePlatform.byd100fTileOrder();
+        if (!DiLink100Platform.isAvmPathActive()) return null;
+        try {
+            CameraProfile profile = CameraConfigResolver.resolve().getProfile();
+            if (profile != null && CameraProfiles.PROFILE_DILINK100_AVM.equals(profile.getId())) {
+                return profile.getDefaultRoleMappings();
+            }
+        } catch (Throwable t) {
+            logger.warn("DiLink 100 tile order lookup failed: " + t.getMessage());
+        }
+        return null;
+    }
+
+    /** The mosaic quadrant (front TL, right TR, rear BL, left BR) of a DiLink 100 slice. */
+    private static PanoramicSlice diLink100MosaicQuadrant(PanoramicSlice slice,
+            java.util.EnumMap<CameraRole, CameraSourceRef> mappings) {
+        for (java.util.Map.Entry<CameraRole, CameraSourceRef> entry : mappings.entrySet()) {
+            if (entry.getValue().getPanoramicSlice() != slice) continue;
+            switch (entry.getKey()) {
+                case PANO_FRONT: return PanoramicSlice.SLICE_4;
+                case PANO_RIGHT: return PanoramicSlice.SLICE_3;
+                case PANO_REAR: return PanoramicSlice.SLICE_1;
+                case PANO_LEFT: return PanoramicSlice.SLICE_2;
+                default: return slice;
+            }
+        }
+        return slice;
     }
 
     private static boolean isDiLink5IdleSourceUnavailable() {
@@ -190,35 +207,13 @@ public final class CameraPreviewHelper {
     }
 
     /**
-     * Role → physical slice for super-frames whose tile order is not the legacy
-     * one (Camera2 360, and DiLink 100 AVMCamera where tiles run front, right,
-     * left, rear). Null means the legacy fixed order applies.
-     */
-    private static java.util.EnumMap<CameraRole, CameraSourceRef> nonLegacyTileOrder() {
-        if (com.overdrive.app.camera.camera2.Camera2Platform.isSelected()) {
-            return CameraProfiles.camera2Avm(
-                    com.overdrive.app.camera.camera2.Camera2AvmBackend.cachedSliceRoles())
-                    .getDefaultRoleMappings();
-        }
-        if (DiLink100Platform.isDiLink100()) {
-            try {
-                CameraProfile profile = CameraConfigResolver.resolve().getProfile();
-                if (profile != null && CameraProfiles.PROFILE_DILINK100_AVM.equals(profile.getId())) {
-                    return profile.getDefaultRoleMappings();
-                }
-            } catch (Throwable t) {
-                logger.warn("DiLink 100 tile order lookup failed: " + t.getMessage());
-            }
-        }
-        return null;
-    }
-
-    /**
-     * The mosaic places views by role (front TL, right TR, rear BL, left BR); these
+     * The mosaic places views by role (front TL, right TR, rear BL, left BR); camera2
      * slices carry other roles, so map to the legacy slice that owns that quadrant.
      */
-    private static PanoramicSlice mosaicQuadrant(PanoramicSlice slice,
-            java.util.EnumMap<CameraRole, CameraSourceRef> mappings) {
+    private static PanoramicSlice camera2MosaicQuadrant(PanoramicSlice slice) {
+        java.util.EnumMap<CameraRole, CameraSourceRef> mappings = CameraProfiles.camera2Avm(
+                com.overdrive.app.camera.camera2.Camera2AvmBackend.cachedSliceRoles())
+                .getDefaultRoleMappings();
         for (java.util.Map.Entry<CameraRole, CameraSourceRef> entry : mappings.entrySet()) {
             if (entry.getValue().getPanoramicSlice() != slice) continue;
             switch (entry.getKey()) {
@@ -302,15 +297,18 @@ public final class CameraPreviewHelper {
      */
     public static byte[] capturePanoramicViewJpeg(CameraVirtualView view) {
         if (view == null) return null;
-        java.util.EnumMap<CameraRole, CameraSourceRef> tileOrder = nonLegacyTileOrder();
-        if (tileOrder != null) {
-            return capturePanoramicSliceJpeg(sliceForView(view, tileOrder));
+        if (com.overdrive.app.camera.camera2.Camera2Platform.isSelected()) {
+            return capturePanoramicSliceJpeg(camera2SliceForView(view));
+        }
+        java.util.EnumMap<CameraRole, CameraSourceRef> diLink100Order = diLink100TileOrder();
+        if (diLink100Order != null) {
+            return capturePanoramicSliceJpeg(diLink100SliceForView(view, diLink100Order));
         }
         return capturePanoramicSliceJpeg(PanoramicSlice.fromLegacyView(view));
     }
 
-    /** The physical slice that holds this view under a non-legacy tile order. */
-    private static PanoramicSlice sliceForView(CameraVirtualView view,
+    /** DiLink 100: the physical slice that holds this view under the profile's tile order. */
+    private static PanoramicSlice diLink100SliceForView(CameraVirtualView view,
             java.util.EnumMap<CameraRole, CameraSourceRef> tileOrder) {
         CameraRole role;
         switch (view) {
@@ -321,6 +319,23 @@ public final class CameraPreviewHelper {
             default: role = CameraRole.PANO_FRONT; break;
         }
         CameraSourceRef ref = tileOrder.get(role);
+        PanoramicSlice slice = ref != null ? ref.getPanoramicSlice() : null;
+        return slice != null ? slice : PanoramicSlice.fromLegacyView(view);
+    }
+
+    /** camera2: the physical slice that holds this view under the run's tile order. */
+    private static PanoramicSlice camera2SliceForView(CameraVirtualView view) {
+        CameraRole role;
+        switch (view) {
+            case RIGHT: role = CameraRole.PANO_RIGHT; break;
+            case REAR: role = CameraRole.PANO_REAR; break;
+            case LEFT: role = CameraRole.PANO_LEFT; break;
+            case FRONT:
+            default: role = CameraRole.PANO_FRONT; break;
+        }
+        CameraSourceRef ref = CameraProfiles.camera2Avm(
+                com.overdrive.app.camera.camera2.Camera2AvmBackend.cachedSliceRoles())
+                .getDefaultRoleMappings().get(role);
         PanoramicSlice slice = ref != null ? ref.getPanoramicSlice() : null;
         return slice != null ? slice : PanoramicSlice.fromLegacyView(view);
     }
@@ -341,26 +356,6 @@ public final class CameraPreviewHelper {
             if (engine == null) return null;
             return engine.getLatestMosaicJpeg();
         } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * Fallback when the engine isn't running (proximity-guard mode): post a
-     * sync GL readback to the camera's glHandler, encode JPEG. Costs ~150 ms
-     * but works whenever the camera pipeline is alive.
-     */
-    private static byte[] liveDownscalerMosaicJpeg() {
-        try {
-            com.overdrive.app.surveillance.GpuSurveillancePipeline p =
-                com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
-            if (p == null) return null;
-            com.overdrive.app.camera.PanoramicCameraGpu cam = p.getCamera();
-            if (cam == null) return null;
-            // cameraId=0 is the "full mosaic" code path in getLatestJpegFrame.
-            return cam.getLatestJpegFrame(0);
-        } catch (Exception e) {
-            logger.warn("liveDownscalerMosaicJpeg failed: " + e.getMessage());
             return null;
         }
     }
@@ -722,23 +717,29 @@ public final class CameraPreviewHelper {
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             HardwareBuffer hwb = null;
+            Bitmap bmp = null;
+            Bitmap copy = null;
             try {
                 hwb = image.getHardwareBuffer();
                 if (hwb == null) return null;
-                Bitmap bmp = Bitmap.wrapHardwareBuffer(hwb,
+                bmp = Bitmap.wrapHardwareBuffer(hwb,
                         android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB));
                 if (bmp == null) return null;
-                Bitmap copy = bmp.copy(Bitmap.Config.ARGB_8888, false);
-                bmp.recycle();
+                copy = bmp.copy(Bitmap.Config.ARGB_8888, false);
                 if (copy == null) return null;
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                copy.compress(Bitmap.CompressFormat.JPEG, quality, out);
-                copy.recycle();
+                if (!copy.compress(Bitmap.CompressFormat.JPEG, quality, out)) return null;
                 return out.toByteArray();
             } catch (Throwable t) {
                 logger.debug("PRIVATE → JPEG conversion failed: " + t.getMessage());
                 return null;
             } finally {
+                if (copy != null) {
+                    try { copy.recycle(); } catch (Throwable ignored) {}
+                }
+                if (bmp != null) {
+                    try { bmp.recycle(); } catch (Throwable ignored) {}
+                }
                 if (hwb != null) {
                     try { hwb.close(); } catch (Throwable ignored) {}
                 }
@@ -795,7 +796,9 @@ public final class CameraPreviewHelper {
         byte[] nv21 = yuv420888ToNv21(image);
         YuvImage yuvImage = new YuvImage(nv21, ImageFormat.NV21, image.getWidth(), image.getHeight(), null);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        yuvImage.compressToJpeg(new Rect(0, 0, image.getWidth(), image.getHeight()), quality, out);
+        if (!yuvImage.compressToJpeg(new Rect(0, 0, image.getWidth(), image.getHeight()), quality, out)) {
+            return null;
+        }
         return out.toByteArray();
     }
 
@@ -859,10 +862,22 @@ public final class CameraPreviewHelper {
         ByteBuffer yBuffer = planes[0].getBuffer();
         int yRowStride = planes[0].getRowStride();
         int yPixelStride = planes[0].getPixelStride();
-        for (int row = 0; row < height; row++) {
-            int rowOffset = row * yRowStride;
-            for (int col = 0; col < width; col++) {
-                out[dst++] = yBuffer.get(rowOffset + col * yPixelStride);
+        // Most YUV_420_888 producers expose contiguous luma. Copy those rows
+        // in bulk rather than issuing one ByteBuffer.get per pixel. Keep the
+        // strided fallback for HALs with padded or interleaved Y planes.
+        if (yPixelStride == 1) {
+            ByteBuffer rowBuffer = yBuffer.duplicate();
+            for (int row = 0; row < height; row++) {
+                rowBuffer.position(row * yRowStride);
+                rowBuffer.get(out, dst, width);
+                dst += width;
+            }
+        } else {
+            for (int row = 0; row < height; row++) {
+                int rowOffset = row * yRowStride;
+                for (int col = 0; col < width; col++) {
+                    out[dst++] = yBuffer.get(rowOffset + col * yPixelStride);
+                }
             }
         }
 

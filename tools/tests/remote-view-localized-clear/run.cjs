@@ -48,7 +48,11 @@ async function scenario(translated) {
   const sendFrame = socket => socket.onmessage({data: new Blob(['dummy-frame'])});
   sendFrame(sockets[0]); loaders[0].onload();
   check(drawn, 1); check(nodes.remoteFrame.style.display, 'block');
-  sockets[0].onmessage({data: JSON.stringify({type: 'frame', success: false, pixelCopyResult: 'LOCKED'})});
+  sockets[0].onmessage({data: JSON.stringify({type: 'frame', success: false, pixelCopyResult: 'LOCKED',
+    detail: 'Unlock the physical Overdrive UI before using Remote Dev View'})});
+  // The server detail stays English for logs; the message line uses the page catalog.
+  check(nodes.message.textContent, translated ? 'Translated:remote_dev.unlock_resume'
+    : 'Unlock the physical Overdrive UI to resume.');
   check(nodes.remoteFrame.style.display, 'none');
   check(nodes.framePlaceholder.style.display, 'block');
   check(nodes.framePlaceholder.textContent, translated ? 'Translated:remote_dev.unlock_resume'

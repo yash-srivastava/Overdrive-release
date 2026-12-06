@@ -46,131 +46,66 @@ public class PerformanceApiHandler {
         if ((path.equals("/api/performance/top")
                 || path.startsWith("/api/performance/top?"))
                 && method.equals("GET")) {
-            return handleTopSnapshot(path, out);
+            handleTopSnapshot(path, out);
+        } else if (path.equals("/api/performance") && method.equals("GET")) {
+            handleGetCurrent(out);
+        } else if (path.equals("/api/performance/history") && method.equals("GET")) {
+            handleGetHistory(out);
+        } else if (path.equals("/api/performance/full") && method.equals("GET")) {
+            handleGetFull(out);
+        } else if (path.equals("/api/performance/connect") && method.equals("POST")) {
+            handleConnect(body, out);
+        } else if (path.equals("/api/performance/disconnect") && method.equals("POST")) {
+            handleDisconnect(body, out);
+        } else if (path.equals("/api/performance/heartbeat") && method.equals("POST")) {
+            handleHeartbeat(body, out);
+        } else if (path.equals("/api/performance/start") && method.equals("POST")) {
+            handleStart(out);
+        } else if (path.equals("/api/performance/stop") && method.equals("POST")) {
+            handleStop(out);
+        } else if (path.equals("/api/performance/status") && method.equals("GET")) {
+            handleStatus(out);
+        } else if (path.equals("/api/performance/discover") && method.equals("GET")) {
+            handleDiscover(out);
+        } else if (path.startsWith("/api/performance/parking-delta") && method.equals("GET")) {
+            handleParkingDelta(path, out);
+        } else if (path.startsWith("/api/performance/last-charge") && method.equals("GET")) {
+            handleLastCharge(path, out);
+        } else if (path.startsWith("/api/performance/soc") && method.equals("GET")) {
+            handleSocHistory(path, out);
+        } else if ((path.equals("/api/performance/hv-cells") || path.startsWith("/api/performance/hv-cells?"))
+                && method.equals("GET")) {
+            HttpResponse.sendJson(out, hvCellsJson().toString());
+        } else if (path.startsWith("/api/performance/battery") && method.equals("GET")) {
+            handleBatteryHealth(path, out);
+        } else if (path.equals("/api/performance/soh") && method.equals("GET")) {
+            handleSohStatus(out);
+        } else if (path.equals("/api/performance/soh/reset") && method.equals("POST")) {
+            handleSohReset(out);
+        } else if (path.equals("/api/performance/soh/nominal") && method.equals("GET")) {
+            handleSohGetNominal(out);
+        } else if (path.equals("/api/performance/soh/nominal") && method.equals("POST")) {
+            handleSohSetNominal(body, out);
+        } else if (path.equals("/api/performance/reset") && method.equals("POST")) {
+            handleResetCategories(body, out);
+        } else if (path.startsWith("/api/performance/data-usage") && method.equals("GET")) {
+            handleDataUsageGet(path, out);
+        } else if (path.equals("/api/performance/data-usage/toggle") && method.equals("POST")) {
+            handleDataUsageToggle(body, out);
+        } else if (path.equals("/api/performance/data-usage/reset") && method.equals("POST")) {
+            handleDataUsageReset(out);
+        } else {
+            return false;
         }
-        
-        // GET /api/performance - Current snapshot
-        if (path.equals("/api/performance") && method.equals("GET")) {
-            return handleGetCurrent(out);
-        }
-        
-        // GET /api/performance/history - Historical data
-        if (path.equals("/api/performance/history") && method.equals("GET")) {
-            return handleGetHistory(out);
-        }
-        
-        // GET /api/performance/full - Full report
-        if (path.equals("/api/performance/full") && method.equals("GET")) {
-            return handleGetFull(out);
-        }
-        
-        // POST /api/performance/connect - Client connection (SOTA on-demand)
-        if (path.equals("/api/performance/connect") && method.equals("POST")) {
-            return handleConnect(body, out);
-        }
-        
-        // POST /api/performance/disconnect - Client disconnection (SOTA on-demand)
-        if (path.equals("/api/performance/disconnect") && method.equals("POST")) {
-            return handleDisconnect(body, out);
-        }
-        
-        // POST /api/performance/heartbeat - Keep connection alive (SOTA on-demand)
-        if (path.equals("/api/performance/heartbeat") && method.equals("POST")) {
-            return handleHeartbeat(body, out);
-        }
-        
-        // POST /api/performance/start - Start monitoring (legacy)
-        if (path.equals("/api/performance/start") && method.equals("POST")) {
-            return handleStart(out);
-        }
-        
-        // POST /api/performance/stop - Stop monitoring (legacy)
-        if (path.equals("/api/performance/stop") && method.equals("POST")) {
-            return handleStop(out);
-        }
-        
-        // GET /api/performance/status - Monitoring status
-        if (path.equals("/api/performance/status") && method.equals("GET")) {
-            return handleStatus(out);
-        }
-        
-        // GET /api/performance/discover - Discover available system paths (diagnostic)
-        if (path.equals("/api/performance/discover") && method.equals("GET")) {
-            return handleDiscover(out);
-        }
-        
-        // GET /api/performance/parking-delta - Most recent completed park-and-return cycle.
-        // Routed BEFORE the /soc prefix match below since both share the /soc-adjacent
-        // SocHistoryDatabase, but this endpoint is a single-row JSON, not history.
-        if (path.startsWith("/api/performance/parking-delta") && method.equals("GET")) {
-            return handleParkingDelta(path, out);
-        }
-
-        // GET /api/performance/last-charge - Most recent completed charging session.
-        if (path.startsWith("/api/performance/last-charge") && method.equals("GET")) {
-            return handleLastCharge(path, out);
-        }
-
-        // GET /api/performance/soc - SOC history
-        if (path.startsWith("/api/performance/soc") && method.equals("GET")) {
-            return handleSocHistory(path, out);
-        }
-        
-        // GET /api/performance/battery - Battery health report
-        if (path.startsWith("/api/performance/battery") && method.equals("GET")) {
-            return handleBatteryHealth(path, out);
-        }
-        
-        // GET /api/performance/soh - SOH detailed status
-        if (path.equals("/api/performance/soh") && method.equals("GET")) {
-            return handleSohStatus(out);
-        }
-        
-        // POST /api/performance/soh/reset - Reset SOH estimation
-        if (path.equals("/api/performance/soh/reset") && method.equals("POST")) {
-            return handleSohReset(out);
-        }
-        
-        // GET /api/performance/soh/nominal - Get current nominal capacity + source
-        if (path.equals("/api/performance/soh/nominal") && method.equals("GET")) {
-            return handleSohGetNominal(out);
-        }
-
-        // POST /api/performance/soh/nominal - Set or clear user nominal capacity
-        if (path.equals("/api/performance/soh/nominal") && method.equals("POST")) {
-            return handleSohSetNominal(body, out);
-        }
-
-        // POST /api/performance/reset - Bulk reset of selected categories
-        if (path.equals("/api/performance/reset") && method.equals("POST")) {
-            return handleResetCategories(body, out);
-        }
-
-        // GET /api/performance/data-usage?days=30 - per-day WiFi/mobile + app/system
-        if (path.startsWith("/api/performance/data-usage") && method.equals("GET")) {
-            return handleDataUsageGet(path, out);
-        }
-
-        // POST /api/performance/data-usage/toggle {enabled:bool} - arm/disarm sampler
-        if (path.equals("/api/performance/data-usage/toggle") && method.equals("POST")) {
-            return handleDataUsageToggle(body, out);
-        }
-
-        // POST /api/performance/data-usage/reset - clear recorded history
-        if (path.equals("/api/performance/data-usage/reset") && method.equals("POST")) {
-            return handleDataUsageReset(out);
-        }
-
-        return false;
+        return true;
     }
 
-    private static boolean handleTopSnapshot(String path, OutputStream out) throws Exception {
+    private static void handleTopSnapshot(String path, OutputStream out) throws Exception {
         try {
             int limit = parseIntQueryParam(path, "limit", 12);
             JSONObject snapshot =
                 com.overdrive.app.monitor.TopSnapshotCollector.capture(limit);
             HttpResponse.sendJson(out, snapshot.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to capture top snapshot", e);
             JSONObject error = new JSONObject();
@@ -179,23 +114,20 @@ public class PerformanceApiHandler {
                     ? e.getClass().getSimpleName()
                     : e.getMessage());
             HttpResponse.sendJson(out, error.toString());
-            return true;
         }
     }
 
     /** GET the last N days of data usage (default 30). See DataUsageMonitor.getUsage. */
-    private static boolean handleDataUsageGet(String path, OutputStream out) throws Exception {
+    private static void handleDataUsageGet(String path, OutputStream out) throws Exception {
         try {
             int days = parseIntQueryParam(path, "days", 30);
             if (days < 1) days = 1;
             if (days > 90) days = 90;   // sane cap; retention is 30d raw anyway
             JSONObject usage = com.overdrive.app.monitor.DataUsageMonitor.getInstance().getUsage(days);
             HttpResponse.sendJson(out, usage.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get data usage", e);
             HttpResponse.sendJson(out, "{\"enabled\":false,\"available\":false,\"days\":[],\"total\":0}");
-            return true;
         }
     }
 
@@ -206,7 +138,7 @@ public class PerformanceApiHandler {
      * sampler thread (zero overhead when off). App-UID callers reach this over
      * the daemon's HTTP server, so the persist + arm both happen daemon-side.
      */
-    private static boolean handleDataUsageToggle(String body, OutputStream out) throws Exception {
+    private static void handleDataUsageToggle(String body, OutputStream out) throws Exception {
         try {
             JSONObject json = (body == null || body.trim().isEmpty())
                     ? new JSONObject() : new JSONObject(body);
@@ -228,28 +160,24 @@ public class PerformanceApiHandler {
             r.put("success", ok);
             r.put("enabled", enabled);
             HttpResponse.sendJson(out, r.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to toggle data usage", e);
             HttpResponse.sendJson(out, "{\"success\":false,\"error\":\"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 
     /** Clear all recorded data-usage history (daily rows + delta baseline). */
-    private static boolean handleDataUsageReset(OutputStream out) throws Exception {
+    private static void handleDataUsageReset(OutputStream out) throws Exception {
         try {
             boolean ok = com.overdrive.app.monitor.DataUsageMonitor.getInstance().resetHistory();
             HttpResponse.sendJson(out, "{\"success\":" + ok + "}");
-            return true;
         } catch (Exception e) {
             logger.error("Failed to reset data usage", e);
             HttpResponse.sendJson(out, "{\"success\":false,\"error\":\"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
-    private static boolean handleGetCurrent(OutputStream out) throws Exception {
+    private static void handleGetCurrent(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             JSONObject data = monitor.getLatestAsJson();
@@ -264,37 +192,31 @@ public class PerformanceApiHandler {
             } else {
                 HttpResponse.sendJson(out, data.toString());
             }
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get current performance data", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
-    private static boolean handleGetHistory(OutputStream out) throws Exception {
+    private static void handleGetHistory(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             String history = monitor.getHistoryAsJson().toString();
             HttpResponse.sendJson(out, history);
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get performance history", e);
             HttpResponse.sendJson(out, "[]");
-            return true;
         }
     }
     
-    private static boolean handleGetFull(OutputStream out) throws Exception {
+    private static void handleGetFull(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             JSONObject report = monitor.getFullReport();
             HttpResponse.sendJson(out, report.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get full performance report", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
@@ -304,18 +226,12 @@ public class PerformanceApiHandler {
      * Handle client connection request.
      * Registers the client and starts monitoring if this is the first client.
      */
-    private static boolean handleConnect(String body, OutputStream out) throws Exception {
+    private static void handleConnect(String body, OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             
             // Parse client ID from body (optional)
-            String clientId = null;
-            if (body != null && !body.isEmpty()) {
-                try {
-                    JSONObject json = new JSONObject(body);
-                    clientId = json.optString("clientId", null);
-                } catch (Exception ignored) {}
-            }
+            String clientId = parseClientId(body);
             
             // Generate client ID if not provided
             if (clientId == null || clientId.isEmpty()) {
@@ -324,18 +240,10 @@ public class PerformanceApiHandler {
             
             monitor.clientConnected(clientId);
             
-            JSONObject response = new JSONObject();
-            response.put("status", "ok");
-            response.put("clientId", clientId);
-            response.put("monitoring", monitor.isRunning());
-            response.put("activeClients", monitor.getActiveClientCount());
-            response.put("heartbeatIntervalMs", 5000);  // Client should heartbeat every 5s
-            HttpResponse.sendJson(out, response.toString());
-            return true;
+            HttpResponse.sendJson(out, clientStatus(monitor, clientId).toString());
         } catch (Exception e) {
             logger.error("Failed to handle client connect", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
@@ -343,32 +251,20 @@ public class PerformanceApiHandler {
      * Handle client disconnection request.
      * Unregisters the client and stops monitoring if this was the last client.
      */
-    private static boolean handleDisconnect(String body, OutputStream out) throws Exception {
+    private static void handleDisconnect(String body, OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             
-            String clientId = null;
-            if (body != null && !body.isEmpty()) {
-                try {
-                    JSONObject json = new JSONObject(body);
-                    clientId = json.optString("clientId", null);
-                } catch (Exception ignored) {}
-            }
+            String clientId = parseClientId(body);
             
             if (clientId != null) {
                 monitor.clientDisconnected(clientId);
             }
             
-            JSONObject response = new JSONObject();
-            response.put("status", "ok");
-            response.put("monitoring", monitor.isRunning());
-            response.put("activeClients", monitor.getActiveClientCount());
-            HttpResponse.sendJson(out, response.toString());
-            return true;
+            HttpResponse.sendJson(out, clientStatus(monitor, null).toString());
         } catch (Exception e) {
             logger.error("Failed to handle client disconnect", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
@@ -376,38 +272,46 @@ public class PerformanceApiHandler {
      * Handle client heartbeat request.
      * Updates the client's last-seen timestamp to prevent timeout.
      */
-    private static boolean handleHeartbeat(String body, OutputStream out) throws Exception {
+    private static void handleHeartbeat(String body, OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             
-            String clientId = null;
-            if (body != null && !body.isEmpty()) {
-                try {
-                    JSONObject json = new JSONObject(body);
-                    clientId = json.optString("clientId", null);
-                } catch (Exception ignored) {}
-            }
+            String clientId = parseClientId(body);
             
             if (clientId != null) {
                 monitor.clientHeartbeat(clientId);
             }
             
-            JSONObject response = new JSONObject();
-            response.put("status", "ok");
-            response.put("monitoring", monitor.isRunning());
-            response.put("activeClients", monitor.getActiveClientCount());
-            HttpResponse.sendJson(out, response.toString());
-            return true;
+            HttpResponse.sendJson(out, clientStatus(monitor, null).toString());
         } catch (Exception e) {
             logger.error("Failed to handle heartbeat", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
+    static String parseClientId(String body) {
+        if (body != null && !body.isEmpty()) {
+            try {
+                return new JSONObject(body).optString("clientId", null);
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    /** Only a connect response includes the assigned client ID and heartbeat interval. */
+    private static JSONObject clientStatus(PerformanceMonitor monitor, String connectedId) throws Exception {
+        JSONObject response = new JSONObject();
+        response.put("status", "ok");
+        if (connectedId != null) response.put("clientId", connectedId);
+        response.put("monitoring", monitor.isRunning());
+        response.put("activeClients", monitor.getActiveClientCount());
+        if (connectedId != null) response.put("heartbeatIntervalMs", 5000);
+        return response;
+    }
+
     // ==================== LEGACY MANUAL CONTROL ====================
     
-    private static boolean handleStart(OutputStream out) throws Exception {
+    private static void handleStart(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             monitor.start();
@@ -417,15 +321,13 @@ public class PerformanceApiHandler {
             response.put("message", Messages.get("messages.performance_monitoring_started"));
             response.put("monitoring", true);
             HttpResponse.sendJson(out, response.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to start performance monitoring", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
-    private static boolean handleStop(OutputStream out) throws Exception {
+    private static void handleStop(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             monitor.stop();
@@ -435,26 +337,22 @@ public class PerformanceApiHandler {
             response.put("message", Messages.get("messages.performance_monitoring_stopped"));
             response.put("monitoring", false);
             HttpResponse.sendJson(out, response.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to stop performance monitoring", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
-    private static boolean handleStatus(OutputStream out) throws Exception {
+    private static void handleStatus(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             
             JSONObject response = new JSONObject();
             response.put("monitoring", monitor.isRunning());
             HttpResponse.sendJson(out, response.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get monitoring status", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
@@ -462,16 +360,14 @@ public class PerformanceApiHandler {
      * Handle system path discovery request.
      * Returns available thermal zones and GPU paths for diagnostics.
      */
-    private static boolean handleDiscover(OutputStream out) throws Exception {
+    private static void handleDiscover(OutputStream out) throws Exception {
         try {
             PerformanceMonitor monitor = PerformanceMonitor.getInstance();
             JSONObject discovery = monitor.discoverSystemPaths();
             HttpResponse.sendJson(out, discovery.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to discover system paths", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
@@ -480,14 +376,14 @@ public class PerformanceApiHandler {
      *
      * Proxies SocHistoryDatabase.getLastParkingDelta() to UI-process callers
      * (DashboardInsightProvider) which can't open the H2 file themselves —
-     * the daemon's FILE_LOCK=SOCKET excludes other JVMs, and the UI-side
+     * the daemon's FILE_LOCK=FS kernel lock excludes other JVMs, and the UI-side
      * singleton is never init()'d anyway because init() only runs in
      * CameraDaemon.main().
      *
      * Response: the JSON object returned by getLastParkingDelta(), or
      *           {"available": false} when the DB is offline / no qualifying cycle.
      */
-    private static boolean handleParkingDelta(String path, OutputStream out) throws Exception {
+    private static void handleParkingDelta(String path, OutputStream out) throws Exception {
         try {
             int maxAgeHours = parseIntQueryParam(path, "maxAgeHours", 72);
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
@@ -497,11 +393,9 @@ public class PerformanceApiHandler {
             } else {
                 HttpResponse.sendJson(out, delta.toString());
             }
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get parking delta", e);
             HttpResponse.sendJson(out, "{\"available\": false, \"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 
@@ -511,7 +405,7 @@ public class PerformanceApiHandler {
      * Proxies SocHistoryDatabase.getMostRecentCompletedChargingSession() for the
      * same cross-process reason as parking-delta above.
      */
-    private static boolean handleLastCharge(String path, OutputStream out) throws Exception {
+    private static void handleLastCharge(String path, OutputStream out) throws Exception {
         try {
             int hoursBack = parseIntQueryParam(path, "hoursBack", 24);
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
@@ -521,11 +415,9 @@ public class PerformanceApiHandler {
             } else {
                 HttpResponse.sendJson(out, session.toString());
             }
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get last charge", e);
             HttpResponse.sendJson(out, "{\"available\": false, \"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 
@@ -552,7 +444,7 @@ public class PerformanceApiHandler {
      * - GET /api/performance/soc/sessions?days=7 - Get charging sessions
      * - GET /api/performance/soc/full?hours=72&points=300 - Full report
      */
-    private static boolean handleSocHistory(String path, OutputStream out) throws Exception {
+    private static void handleSocHistory(String path, OutputStream out) throws Exception {
         try {
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
             
@@ -588,21 +480,44 @@ public class PerformanceApiHandler {
                 HttpResponse.sendJson(out, socDb.getSocHistory(hours, points).toString());
             }
             
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get SOC history", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
     
+    /** Live pack readings, each only when the car reports a plausible value (same bands as MQTT). */
+    static JSONObject hvCellsJson() {
+        JSONObject r = new JSONObject();
+        try {
+            r.put("success", true);
+            com.overdrive.app.byd.BydDataCollector collector =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            com.overdrive.app.byd.BydVehicleData vd =
+                    collector != null && collector.isInitialized() ? collector.getData() : null;
+            if (vd == null) return r;
+            putInRange(r, "cellVoltMin", vd.lowCellVoltage, 2.0, 4.5);
+            putInRange(r, "cellVoltMax", vd.highCellVoltage, 2.0, 4.5);
+            putInRange(r, "packVolt", vd.hvPackVoltage, 100, 1000);
+            putInRange(r, "tempAvg", vd.avgCellTempC, -40, 80);
+            if (vd.timestamp > 0) r.put("ageMs", Math.max(0L, System.currentTimeMillis() - vd.timestamp));
+        } catch (Exception ignored) {
+            // Best effort: an empty reply hides the card.
+        }
+        return r;
+    }
+
+    private static void putInRange(JSONObject o, String key, double v, double min, double max) throws Exception {
+        if (!Double.isNaN(v) && !Double.isInfinite(v) && v >= min && v <= max) o.put(key, v);
+    }
+
     /**
      * Handle battery health requests.
      * GET /api/performance/battery?hours=72&points=200 - Full battery health report
      * GET /api/performance/battery/voltage?hours=24&points=200 - 12V voltage history
      * GET /api/performance/battery/thermal?hours=24&points=200 - HV thermal history
      */
-    private static boolean handleBatteryHealth(String path, OutputStream out) throws Exception {
+    private static void handleBatteryHealth(String path, OutputStream out) throws Exception {
         try {
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
             
@@ -633,11 +548,9 @@ public class PerformanceApiHandler {
                 HttpResponse.sendJson(out, socDb.getBatteryHealthReport(hours, points).toString());
             }
             
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get battery health", e);
             HttpResponse.sendJson(out, "{\"error\": \"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 
@@ -646,7 +559,7 @@ public class PerformanceApiHandler {
     /**
      * GET /api/performance/soh - Detailed SOH status with source, confidence, capacity info.
      */
-    private static boolean handleSohStatus(OutputStream out) throws Exception {
+    private static void handleSohStatus(OutputStream out) throws Exception {
         try {
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
             com.overdrive.app.abrp.SohEstimator sohEst = socDb != null ? socDb.getSohEstimator() : null;
@@ -673,11 +586,9 @@ public class PerformanceApiHandler {
                 }
                 HttpResponse.sendJson(out, response.toString());
             }
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get SOH status", e);
             HttpResponse.sendJson(out, "{\"success\":false,\"error\":\"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 
@@ -687,7 +598,7 @@ public class PerformanceApiHandler {
      * Re-runs capacity detection and initial seeding immediately so the user
      * doesn't need to restart the daemon.
      */
-    private static boolean handleSohReset(OutputStream out) throws Exception {
+    private static void handleSohReset(OutputStream out) throws Exception {
         try {
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
             com.overdrive.app.abrp.SohEstimator sohEst = socDb != null ? socDb.getSohEstimator() : null;
@@ -721,11 +632,14 @@ public class PerformanceApiHandler {
                 response.put("error", Messages.get("errors.soh_not_initialized"));
                 HttpResponse.sendJson(out, response.toString());
             }
-            return true;
         } catch (Exception e) {
             logger.error("Failed to reset SOH", e);
-            HttpResponse.sendJson(out, "{\"success\":false,\"error\":\"" + e.getMessage() + "\"}");
-            return true;
+            // Built with JSONObject: the message can carry quotes, and a hand-joined body the
+            // app cannot parse would hide the reason behind a bare HTTP status.
+            JSONObject failure = new JSONObject();
+            failure.put("success", false);
+            failure.put("error", failureText(e));
+            HttpResponse.sendJson(out, failure.toString());
         }
     }
 
@@ -740,7 +654,7 @@ public class PerformanceApiHandler {
      * does not abort the others. Response includes per-category result so the
      * UI can show which wipes succeeded.
      */
-    private static boolean handleResetCategories(String body, OutputStream out) throws Exception {
+    private static void handleResetCategories(String body, OutputStream out) throws Exception {
         JSONObject response = new JSONObject();
         JSONObject results = new JSONObject();
         try {
@@ -752,7 +666,7 @@ public class PerformanceApiHandler {
                 response.put("success", false);
                 response.put("error", Messages.get("errors.reset_no_categories"));
                 HttpResponse.sendJson(out, response.toString());
-                return true;
+                return;
             }
 
             for (int i = 0; i < cats.length(); i++) {
@@ -787,9 +701,15 @@ public class PerformanceApiHandler {
                             break;
                         }
                         case "socHistory": {
-                            long n = SocHistoryDatabase.getInstance().resetAll();
-                            r.put("success", n >= 0);
-                            r.put("rowsDeleted", n);
+                            SocHistoryDatabase.ResetOutcome outcome =
+                                SocHistoryDatabase.getInstance().resetAllWithReason();
+                            r.put("success", outcome.rowsDeleted >= 0);
+                            r.put("rowsDeleted", outcome.rowsDeleted);
+                            if (outcome.errorKey != null) {
+                                r.put("error", outcome.errorDetail != null
+                                    ? Messages.get(outcome.errorKey, outcome.errorDetail)
+                                    : Messages.get(outcome.errorKey));
+                            }
                             break;
                         }
                         case "soh": {
@@ -884,8 +804,8 @@ public class PerformanceApiHandler {
                     }
                 } catch (Exception inner) {
                     r.put("success", false);
-                    r.put("error", inner.getMessage());
-                    logger.warn("Reset category " + cat + " failed: " + inner.getMessage());
+                    r.put("error", failureText(inner));
+                    logger.warn("Reset category " + cat + " failed: " + failureText(inner));
                 }
                 results.put(cat, r);
             }
@@ -896,10 +816,15 @@ public class PerformanceApiHandler {
         } catch (Exception e) {
             logger.error("Reset request failed", e);
             response.put("success", false);
-            response.put("error", e.getMessage());
+            response.put("error", failureText(e));
             HttpResponse.sendJson(out, response.toString());
         }
-        return true;
+    }
+
+    /** A null message would drop "error" from the reply and leave the user a bare "failed". */
+    private static String failureText(Exception e) {
+        String message = e.getMessage();
+        return message != null && !message.trim().isEmpty() ? message : e.getClass().getSimpleName();
     }
 
     /**
@@ -931,7 +856,7 @@ public class PerformanceApiHandler {
     /**
      * GET /api/performance/soh/nominal - Returns current nominal kWh, source.
      */
-    private static boolean handleSohGetNominal(OutputStream out) throws Exception {
+    private static void handleSohGetNominal(OutputStream out) throws Exception {
         try {
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
             com.overdrive.app.abrp.SohEstimator sohEst = socDb != null ? socDb.getSohEstimator() : null;
@@ -942,14 +867,12 @@ public class PerformanceApiHandler {
                 // Not "unset": the answer is unknown until the estimator is up.
                 // Clients retry instead of showing the vehicle as unconfigured.
                 HttpResponse.sendError(out, 503, "Service Unavailable");
-                return true;
+                return;
             }
             HttpResponse.sendJson(out, response.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to get SOH nominal", e);
             HttpResponse.sendJson(out, "{\"error\":\"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 
@@ -960,7 +883,7 @@ public class PerformanceApiHandler {
      * Validates the outer 5-120 kWh range; SohEstimator enforces the
      * drivetrain-specific 5 kWh PHEV / 15 kWh BEV floor.
      */
-    private static boolean handleSohSetNominal(String body, OutputStream out) throws Exception {
+    private static void handleSohSetNominal(String body, OutputStream out) throws Exception {
         try {
             SocHistoryDatabase socDb = SocHistoryDatabase.getInstance();
             com.overdrive.app.abrp.SohEstimator sohEst = socDb != null ? socDb.getSohEstimator() : null;
@@ -970,16 +893,14 @@ public class PerformanceApiHandler {
                 err.put("success", false);
                 err.put("error", Messages.get("errors.soh_not_initialized"));
                 HttpResponse.sendJson(out, err.toString());
-                return true;
+                return;
             }
 
             JSONObject req = (body == null || body.isEmpty())
                 ? new JSONObject() : new JSONObject(body);
 
             // null clears the override; otherwise validate & set.
-            boolean changed;
             if (req.isNull("nominalKwh") || !req.has("nominalKwh")) {
-                changed = true;
                 sohEst.clearUserNominal();
             } else {
                 double kwh = req.getDouble("nominalKwh");
@@ -990,19 +911,18 @@ public class PerformanceApiHandler {
                 if (!Double.isFinite(kwh) || kwh < 5.0 || kwh > 120.0) {
                     JSONObject err = new JSONObject();
                     err.put("success", false);
-                    err.put("error", "nominalKwh must be between 5 and 120");
+                    err.put("error", Messages.get("errors.performance_nominal_kwh_range"));
                     HttpResponse.sendJson(out, err.toString());
-                    return true;
+                    return;
                 }
-                changed = true;
                 if (!sohEst.setNominalCapacityKwhFromUser(kwh)) {
                     JSONObject err = new JSONObject();
                     err.put("success", false);
                     err.put("error", kwh < 15.0
-                        ? "nominalKwh below 15 requires a confirmed PHEV"
-                        : "nominalKwh rejected — outside drivetrain-specific plausible range");
+                        ? Messages.get("errors.performance_nominal_kwh_requires_phev")
+                        : Messages.get("errors.performance_nominal_kwh_implausible"));
                     HttpResponse.sendJson(out, err.toString());
-                    return true;
+                    return;
                 }
             }
 
@@ -1013,22 +933,18 @@ public class PerformanceApiHandler {
             // sees an SOH that reflects their current pack assumption.
             // setNominalCapacityKwhFromUser() inside reset() will be
             // re-applied automatically because it persists to UnifiedConfig.
-            if (changed) {
-                sohEst.reset();
-                android.content.Context appCtx =
-                    com.overdrive.app.daemon.CameraDaemon.getAppContext();
-                sohEst.autoDetectCarModel(appCtx);
-                sohEst.seedInitialEstimate();
-            }
+            sohEst.reset();
+            android.content.Context appCtx =
+                com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            sohEst.autoDetectCarModel(appCtx);
+            sohEst.seedInitialEstimate();
 
             JSONObject response = sohEst.getStatus();
             response.put("success", true);
             HttpResponse.sendJson(out, response.toString());
-            return true;
         } catch (Exception e) {
             logger.error("Failed to set SOH nominal", e);
             HttpResponse.sendJson(out, "{\"success\":false,\"error\":\"" + e.getMessage() + "\"}");
-            return true;
         }
     }
 }

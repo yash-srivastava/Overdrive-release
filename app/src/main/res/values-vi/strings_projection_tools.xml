@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">DPI của ứng dụng</string>
+    <string name="projection_app_keyboard">Bàn phím</string>
+    <string name="projection_app_guidance">Công cụ ứng dụng</string>
+    <string name="projection_tools_select_app">Chọn ứng dụng để trình chiếu trước.</string>
+    <string name="projection_tools_daemon_unavailable">Dịch vụ nền của cụm đồng hồ không khả dụng. Thử lại khi đã kết nối.</string>
+    <string name="projection_tools_save">Lưu</string>
+    <string name="projection_tools_save_failed">Không thể lưu cài đặt. Vui lòng thử lại.</string>
+    <string name="projection_density_description">Mật độ hiển thị của %1$s ở lần trình chiếu tiếp theo. Dùng 0 để giữ nguyên mật độ hiển thị hoặc 96–480 DPI.\n\nMật độ ảnh hưởng đến mọi bản đồ và lớp phủ trên màn hình đó khi trình chiếu. Sau khi dừng, cài đặt ghi đè trước đó sẽ được khôi phục khi màn hình có thể sử dụng an toàn.</string>
+    <string name="projection_density_range">Nhập 0 hoặc số nguyên từ 96 đến 480.</string>
+    <string name="projection_density_saved">Đã lưu. Dừng và trình chiếu lại ứng dụng để áp dụng mật độ hiển thị.</string>
+    <string name="projection_density_not_applied">Lần trình chiếu trước không thể áp dụng mật độ này: %1$s</string>
+    <string name="projection_guidance_di3">Dải chỉ dẫn trên cụm đồng hồ DI3 và kính lái (cần kiểm tra trên xe)</string>
+    <string name="projection_guidance_di5">Dải chỉ dẫn thử nghiệm trên cụm đồng hồ DI5</string>
+    <string name="projection_guidance_notifications">Quyền truy cập thông báo bản đồ</string>
+    <string name="projection_guidance_setup">Lưu rồi bắt đầu dẫn đường trong RoadSense. Google Maps hoặc Waze cũng cần quyền truy cập thông báo bản đồ.\n\nGiữ HUD DI3 bật và dừng mọi tính năng dẫn đường tích hợp. Nếu xe có cài đặt nội dung dẫn đường trên HUD, hãy bật; không phải mẫu xe nào cũng có. Công tắc này không bật nguồn HUD và vẫn cần kiểm tra khả năng hiển thị mũi tên trên xe.</string>
+    <string name="projection_guidance_setup_di5">Lưu rồi bắt đầu dẫn đường trong RoadSense. Google Maps hoặc Waze cũng cần quyền truy cập thông báo bản đồ.\n\nDải chỉ dẫn trên cụm đồng hồ DI5 đang thử nghiệm. Dừng trình chiếu hoặc bản đồ toàn màn hình cụm đồng hồ trước khi thử nghiệm. Chỉ dẫn trên kính lái không khả dụng trên DI5.</string>
+    <string name="projection_keyboard_auto">Tự động mở bàn phím DI5 khi chọn trường văn bản trên cụm đồng hồ</string>
+    <string name="projection_guidance_saved">Đã lưu. Chỉ dẫn trên kính lái chỉ hỗ trợ DI3; vẫn cần kiểm tra khả năng hiển thị dải chỉ dẫn DI5 trên xe.</string>
+    <string name="projection_tools_dialog_title">Công cụ trình chiếu</string>
+    <string name="projection_tools_description">Thiết lập dẫn đường, kích thước ứng dụng và nhập văn bản cho cụm đồng hồ.</string>
+    <string name="projection_tools_navigation">Chỉ dẫn đường</string>
+    <string name="projection_tools_navigation_description">Chọn nơi hiển thị chỉ dẫn từ RoadSense hoặc thông báo bản đồ.</string>
+    <string name="projection_tools_density">Kích thước hiển thị ứng dụng</string>
+    <string name="projection_tools_density_description">Điều chỉnh mật độ hiển thị của ứng dụng đã chọn ở lần trình chiếu tiếp theo.</string>
+    <string name="projection_tools_keyboard_description">Nhập văn bản vào ứng dụng đang trình chiếu và quản lý lời nhắc tự động. Chỉ hỗ trợ DI5.</string>
+    <string name="projection_tools_density_value">Mật độ hiển thị (DPI)</string>
+    <string name="projection_tools_density_default">0 giữ nguyên mật độ hiển thị · 96–480 đặt kích thước tùy chỉnh</string>
+    <string name="projection_tools_di3_title">HUD và cụm đồng hồ DI3</string>
+    <string name="projection_tools_di3_description">Gửi chỉ dẫn đến HUD trên kính lái và dải chỉ dẫn trên cụm đồng hồ. Xác nhận khả năng hiển thị mũi tên trên xe.</string>
+    <string name="projection_tools_di3_only">Khả dụng ở chế độ DI3.</string>
+    <string name="projection_tools_di5_title">Dải chỉ dẫn trên cụm đồng hồ DI5</string>
+    <string name="projection_tools_di5_description">Chỉ dẫn thử nghiệm trên dải hiển thị của cụm đồng hồ. Chỉ dẫn trên kính lái không khả dụng trên DI5.</string>
+    <string name="projection_tools_di5_only">Khả dụng ở chế độ DI5.</string>
+    <string name="projection_tools_setup">Bắt đầu</string>
+</resources>

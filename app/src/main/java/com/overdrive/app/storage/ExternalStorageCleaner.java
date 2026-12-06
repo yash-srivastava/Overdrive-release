@@ -1,16 +1,17 @@
 package com.overdrive.app.storage;
 
-import android.os.StatFs;
+import com.overdrive.app.server.Messages;
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+import com.overdrive.app.util.RecordingSizeFormatter;
+
 import android.util.Log;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileFilter;
 import java.io.FileReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -108,20 +109,15 @@ public class ExternalStorageCleaner {
         "Recorder/Normal",    // BYD built-in dashcam - normal recordings
         "Recorder",           // BYD built-in dashcam - root
         "Recorder/Video",
-        "DCIM",
-        "DCIM/Camera",
-        "DCIM/100MEDIA",
         "DVR",
         "CDR",
         "行车记录仪",
-        "Video",
         "Video/DVR",
-        "Movies",
         "Movies/DVR",
         "Record",
         "CarRecord",
-        "DashCam",
-        "Camera"
+        "DashCam"
+        // Never generic media folders (DCIM, Movies, Video, Camera): cleanup deletes.
     };
     
     // Video file extensions to clean
@@ -142,6 +138,8 @@ public class ExternalStorageCleaner {
     // ==================== State ====================
     
     private boolean enabled = false;
+    // The owner switched cleanup off: switching storage to SD never turns it back on.
+    private boolean userTurnedOff = false;
     private long reservedSpaceMb = DEFAULT_RESERVED_SPACE_MB;
     private int protectedHours = DEFAULT_PROTECTED_HOURS;
     private int minFilesKeep = DEFAULT_MIN_FILES_KEEP;
@@ -151,8 +149,9 @@ public class ExternalStorageCleaner {
     private boolean sdCardAvailable = false;
     
     // Background monitor
-    private ScheduledExecutorService monitorScheduler;
+    private volatile ScheduledExecutorService monitorScheduler;
     private final AtomicBoolean monitoringActive = new AtomicBoolean(false);
+    private final AtomicBoolean sdFormatPaused = new AtomicBoolean(false);
     private final Object cleanupLock = new Object();
     
     // Statistics
@@ -164,6 +163,11 @@ public class ExternalStorageCleaner {
     private static ExternalStorageCleaner instance;
     
     private ExternalStorageCleaner() {
+        this(false);
+    }
+
+    // A read-only UI scan must never arm the deletion monitor.
+    private ExternalStorageCleaner(boolean readOnly) {
         discoverPaths();
         loadConfig();
 
@@ -180,16 +184,219 @@ public class ExternalStorageCleaner {
         // external-storage web page. The monitor tick now self-discovers (re-runs
         // discoverPaths() while sdCardPath==null), so arming it before the SD is
         // mounted is safe: it idles until vold mounts the card, then converges.
-        if (enabled) {
+        if (!readOnly && enabled) {
             startMonitoring();
         }
     }
-    
+
     public static synchronized ExternalStorageCleaner getInstance() {
         if (instance == null) {
             instance = new ExternalStorageCleaner();
         }
         return instance;
+    }
+
+    // ==================== Read-only factory dashcam browsing ====================
+
+    private static final int FACTORY_SCAN_MAX_DEPTH = 5;
+    private static final int FACTORY_SCAN_MAX_DIRS = 400;
+    private static final int FACTORY_SCAN_MAX_ENTRIES = 20_000;
+    public static final int FACTORY_SCAN_MAX_SHOWN = 500;
+    // Dashcam-only names from CDR_SUBDIRS (no DCIM/Movies/Video/Camera).
+    private static final String[] FACTORY_DVR_FOLDERS = {
+        "Recorder", "DVR", "CDR", "行车记录仪", "Record", "CarRecord", "DashCam"
+    };
+
+    /**
+     * Newest-first clips in the factory dashcam folder. Read-only and bounded; never touches the
+     * singleton, the monitor or any delete path. Blocking file I/O: call off the UI thread.
+     */
+    public static FactoryVideoSnapshot scanFactoryVideosReadOnly() {
+        return scanFactoryVideosReadOnly(false);
+    }
+
+    /** {@code dashcamFoldersOnly} (web access): never browse a discovered non-dashcam folder such as DCIM. */
+    public static FactoryVideoSnapshot scanFactoryVideosReadOnly(boolean dashcamFoldersOnly) {
+        ExternalStorageCleaner reader = new ExternalStorageCleaner(true);
+        if (reader.sdCardPath == null) {
+            return FactoryVideoSnapshot.failed(FactoryVideoSnapshot.Status.NO_CARD, null);
+        }
+        String cdr = dashcamFoldersOnly && !isFactoryDvrFolder(reader.sdCardPath, reader.cdrPath)
+                ? null : reader.cdrPath;
+        // Discovery needs clips directly in a folder; a dashcam that nests them is found by name.
+        for (int i = 0; cdr == null && i < FACTORY_DVR_FOLDERS.length; i++) {
+            File named = new File(reader.sdCardPath, FACTORY_DVR_FOLDERS[i]);
+            if (RemovableStorageFs.isDirectory(named)) cdr = named.getPath();
+        }
+        if (cdr == null) {
+            return FactoryVideoSnapshot.failed(FactoryVideoSnapshot.Status.NOT_FOUND, null);
+        }
+        File root;
+        try {
+            File sd = new File(reader.sdCardPath).getCanonicalFile();
+            root = new File(cdr).getCanonicalFile();
+            String sdPrefix = sd.getPath() + File.separator;
+            // A saved cleanup-path override must not turn this into a browser for any folder.
+            if (!root.getPath().startsWith(sdPrefix)) {
+                return FactoryVideoSnapshot.failed(FactoryVideoSnapshot.Status.NOT_FOUND, null);
+            }
+            // Cleanup can target Recorder/Normal; browsing also lists its sibling folders.
+            File parent = root.getParentFile();
+            if (parent != null && "Recorder".equalsIgnoreCase(parent.getName())
+                    && ("Normal".equalsIgnoreCase(root.getName())
+                        || "Video".equalsIgnoreCase(root.getName()))
+                    && parent.getPath().startsWith(sdPrefix)) {
+                root = parent;
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            return FactoryVideoSnapshot.failed(FactoryVideoSnapshot.Status.UNREADABLE, cdr);
+        }
+        return walkFactoryVideos(root, FACTORY_SCAN_MAX_SHOWN);
+    }
+
+    /** True for an SD-root folder named in FACTORY_DVR_FOLDERS, or a folder inside SD/Recorder. */
+    private static boolean isFactoryDvrFolder(String sdCardPath, String path) {
+        if (path == null) return false;
+        try {
+            File sd = new File(sdCardPath).getCanonicalFile();
+            File dir = new File(path).getCanonicalFile();
+            File parent = dir.getParentFile();
+            if (parent == null) return false;
+            if ("Recorder".equalsIgnoreCase(parent.getName()) && sd.equals(parent.getParentFile())) {
+                return true;
+            }
+            if (!sd.equals(parent)) return false;
+            for (String name : FACTORY_DVR_FOLDERS) {
+                if (name.equalsIgnoreCase(dir.getName())) return true;
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
+    }
+
+    static FactoryVideoSnapshot walkFactoryVideos(File root, int maxShown) {
+        if (!RemovableStorageFs.isDirectory(root)) {
+            return FactoryVideoSnapshot.failed(FactoryVideoSnapshot.Status.UNREADABLE, root.getPath());
+        }
+        String rootPrefix = root.getPath() + File.separator;
+        java.util.ArrayDeque<File> dirs = new java.util.ArrayDeque<>();
+        java.util.ArrayDeque<Integer> depths = new java.util.ArrayDeque<>();
+        dirs.add(root);
+        depths.add(0);
+        java.util.PriorityQueue<FactoryVideo> newest =
+            new java.util.PriorityQueue<>(maxShown + 1, FactoryVideo.NEWEST_FIRST.reversed());
+        int queuedDirs = 1;
+        int examined = 0;
+        int found = 0;
+        boolean partial = false;
+        while (!dirs.isEmpty() && examined <= FACTORY_SCAN_MAX_ENTRIES) {
+            File dir = dirs.removeFirst();
+            int depth = depths.removeFirst();
+            File[] entries = RemovableStorageFs.listFiles(dir);
+            if (entries == null) {
+                if (depth == 0) {
+                    return FactoryVideoSnapshot.failed(
+                        FactoryVideoSnapshot.Status.UNREADABLE, root.getPath());
+                }
+                partial = true;
+                continue;
+            }
+            for (File entry : entries) {
+                if (++examined > FACTORY_SCAN_MAX_ENTRIES) {
+                    partial = true;
+                    break;
+                }
+                boolean isDir, isRegular;
+                long size, modifiedMs;
+                if (RemovableStorageFs.isRouted(entry)) {
+                    // Reached through the app (exFAT has no symlinks); the listing carries the metadata.
+                    isDir = RemovableStorageFs.isDirectory(entry);
+                    isRegular = !isDir && RemovableStorageFs.exists(entry);
+                    size = RemovableStorageFs.length(entry);
+                    modifiedMs = RemovableStorageFs.lastModified(entry);
+                } else {
+                    java.nio.file.attribute.BasicFileAttributes attrs;
+                    try {
+                        // NOFOLLOW_LINKS: a link can never take the walk or a listed clip outside root.
+                        attrs = java.nio.file.Files.readAttributes(entry.toPath(),
+                            java.nio.file.attribute.BasicFileAttributes.class,
+                            java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                    } catch (java.io.IOException | RuntimeException e) {
+                        continue;
+                    }
+                    isDir = attrs.isDirectory();
+                    isRegular = attrs.isRegularFile();
+                    size = attrs.size();
+                    modifiedMs = attrs.lastModifiedTime().toMillis();
+                }
+                if (isDir) {
+                    if (depth >= FACTORY_SCAN_MAX_DEPTH || queuedDirs >= FACTORY_SCAN_MAX_DIRS) {
+                        partial = true;
+                    } else {
+                        dirs.add(entry);
+                        depths.add(depth + 1);
+                        queuedDirs++;
+                    }
+                } else if (isRegular && isVideoFile(entry)) {
+                    found++;
+                    newest.add(new FactoryVideo(entry,
+                        entry.getPath().substring(rootPrefix.length()),
+                        size, modifiedMs));
+                    if (newest.size() > maxShown) newest.poll();
+                }
+            }
+        }
+        List<FactoryVideo> videos = new ArrayList<>(newest);
+        videos.sort(FactoryVideo.NEWEST_FIRST);
+        return new FactoryVideoSnapshot(FactoryVideoSnapshot.Status.OK, root.getPath(),
+            java.util.Collections.unmodifiableList(videos), found, partial);
+    }
+
+    public static final class FactoryVideo {
+        static final Comparator<FactoryVideo> NEWEST_FIRST = (a, b) -> {
+            int byTime = Long.compare(b.modifiedMs, a.modifiedMs);
+            return byTime != 0 ? byTime : a.relativePath.compareTo(b.relativePath);
+        };
+
+        public final File file;
+        public final String relativePath;
+        public final long sizeBytes;
+        public final long modifiedMs;
+
+        FactoryVideo(File file, String relativePath, long sizeBytes, long modifiedMs) {
+            this.file = file;
+            this.relativePath = relativePath;
+            this.sizeBytes = sizeBytes;
+            this.modifiedMs = modifiedMs;
+        }
+    }
+
+    public static final class FactoryVideoSnapshot {
+        public enum Status { OK, NO_CARD, NOT_FOUND, UNREADABLE }
+
+        public final Status status;
+        /** Scanned folder; null when none was found. */
+        public final String directory;
+        public final List<FactoryVideo> videos;
+        /** Clips found, including the older ones beyond the shown list. */
+        public final int totalFound;
+        /** A folder could not be read or a depth/size bound stopped the walk. */
+        public final boolean partial;
+
+        FactoryVideoSnapshot(Status status, String directory, List<FactoryVideo> videos,
+                             int totalFound, boolean partial) {
+            this.status = status;
+            this.directory = directory;
+            this.videos = videos;
+            this.totalFound = totalFound;
+            this.partial = partial;
+        }
+
+        static FactoryVideoSnapshot failed(Status status, String directory) {
+            return new FactoryVideoSnapshot(status, directory,
+                java.util.Collections.emptyList(), 0, false);
+        }
     }
     
     // ==================== Path Discovery ====================
@@ -225,7 +432,7 @@ public class ExternalStorageCleaner {
             if ("true".equalsIgnoreCase(sdExists) && !sdUuid.isEmpty()) {
                 String uuidPath = "/storage/" + sdUuid;
                 File uuidDir = new File(uuidPath);
-                if (uuidDir.exists() && uuidDir.isDirectory()) {
+                if (RemovableStorageFs.exists(uuidDir) && RemovableStorageFs.isDirectory(uuidDir)) {
                     sdCardPath = uuidPath;
                     logInfo("Found SD card via UUID: " + sdCardPath);
                 }
@@ -243,7 +450,7 @@ public class ExternalStorageCleaner {
         for (String subdir : CDR_SUBDIRS) {
             String fullPath = sdCardPath + "/" + subdir;
             File cdrDir = new File(fullPath);
-            if (cdrDir.exists() && cdrDir.isDirectory() && containsVideoFiles(cdrDir)) {
+            if (RemovableStorageFs.exists(cdrDir) && RemovableStorageFs.isDirectory(cdrDir) && containsVideoFiles(cdrDir)) {
                 cdrPath = fullPath;
                 logInfo("Found CDR directory: " + cdrPath);
                 break;
@@ -251,59 +458,9 @@ public class ExternalStorageCleaner {
         }
         
         if (cdrPath == null) {
+            // No guessing from video counts: a wrong folder here gets deleted.
             logInfo("No CDR directory found on SD card");
-            // Try to find any directory with video files
-            cdrPath = findLargestVideoDirectory(new File(sdCardPath));
-            if (cdrPath != null) {
-                logInfo("Found video directory via scan: " + cdrPath);
-            }
         }
-    }
-    
-    /**
-     * Scan SD card root to find the directory with the most video files.
-     * Fallback when known CDR paths don't exist.
-     */
-    private String findLargestVideoDirectory(File root) {
-        if (root == null || !root.exists()) return null;
-        
-        File[] dirs = root.listFiles(File::isDirectory);
-        if (dirs == null) return null;
-        
-        String bestPath = null;
-        int maxFiles = 0;
-        
-        for (File dir : dirs) {
-            // Skip Android system directories
-            String name = dir.getName();
-            if (name.equals("Android") || name.equals(".") || name.equals("..") || 
-                name.startsWith(".") || name.equals("Overdrive")) {
-                continue;
-            }
-            
-            int videoCount = countVideoFiles(dir);
-            if (videoCount > maxFiles) {
-                maxFiles = videoCount;
-                bestPath = dir.getAbsolutePath();
-            }
-        }
-        
-        // Only return if we found at least 5 video files
-        return maxFiles >= 5 ? bestPath : null;
-    }
-    
-    /**
-     * Count video files in a directory (non-recursive, just top level).
-     */
-    private int countVideoFiles(File dir) {
-        if (dir == null || !dir.exists()) return 0;
-        
-        File[] files = dir.listFiles(file -> {
-            if (!file.isFile()) return false;
-            return isVideoFile(file);
-        });
-        
-        return files != null ? files.length : 0;
     }
     
     /**
@@ -352,9 +509,9 @@ public class ExternalStorageCleaner {
      * Check if directory contains video files.
      */
     private boolean containsVideoFiles(File dir) {
-        if (dir == null || !dir.exists()) return false;
+        if (dir == null || !RemovableStorageFs.exists(dir)) return false;
         
-        File[] files = dir.listFiles(file -> file.isFile() && isVideoFile(file));
+        File[] files = RemovableStorageFs.listFiles(dir, file -> RemovableStorageFs.isFile(file) && isVideoFile(file));
         
         return files != null && files.length > 0;
     }
@@ -367,7 +524,7 @@ public class ExternalStorageCleaner {
     public void loadConfig() {
         try {
             File configFile = new File(CONFIG_FILE);
-            if (!configFile.exists()) return;
+            if (!RemovableStorageFs.exists(configFile)) return;
             
             BufferedReader reader = new BufferedReader(new FileReader(configFile));
             StringBuilder sb = new StringBuilder();
@@ -386,12 +543,15 @@ public class ExternalStorageCleaner {
                 protectedHours = extCleanup.optInt("protectedHours", DEFAULT_PROTECTED_HOURS);
                 minFilesKeep = extCleanup.optInt("minFilesKeep", DEFAULT_MIN_FILES_KEEP);
                 
-                // Override discovered CDR path if configured
+                userTurnedOff = extCleanup.optBoolean("userTurnedOff", false);
+                // A saved path is honoured only if it is one of the known dashcam folders.
                 String configuredCdrPath = extCleanup.optString("cdrPath", "");
                 if (!configuredCdrPath.isEmpty()) {
-                    File cdrDir = new File(configuredCdrPath);
-                    if (cdrDir.exists() && cdrDir.isDirectory()) {
+                    if (isKnownDashcamFolder(configuredCdrPath)) {
                         cdrPath = configuredCdrPath;
+                    } else {
+                        logWarn("Ignoring saved cleanup folder outside the known dashcam folders: "
+                                + configuredCdrPath);
                     }
                 }
                 
@@ -430,6 +590,7 @@ public class ExternalStorageCleaner {
             extCleanup.put("reservedSpaceMb", reservedSpaceMb);
             extCleanup.put("protectedHours", protectedHours);
             extCleanup.put("minFilesKeep", minFilesKeep);
+            extCleanup.put("userTurnedOff", userTurnedOff);
             if (cdrPath != null) {
                 extCleanup.put("cdrPath", cdrPath);
             }
@@ -451,6 +612,26 @@ public class ExternalStorageCleaner {
     // ==================== Getters/Setters ====================
     
     public boolean isEnabled() { return enabled; }
+
+    public boolean wasTurnedOffByUser() { return userTurnedOff; }
+
+    /** Record an explicit owner choice (Settings toggle); persisted by the next saveConfig(). */
+    public void noteUserChoice(boolean enabled) { this.userTurnedOff = !enabled; }
+
+    /** True when path is one of CDR_SUBDIRS under the detected SD card. */
+    private boolean isKnownDashcamFolder(String path) {
+        String sd = sdCardPath;
+        if (sd == null || path == null) return false;
+        try {
+            File dir = new File(path).getCanonicalFile();
+            for (String subdir : CDR_SUBDIRS) {
+                if (dir.equals(new File(sd, subdir).getCanonicalFile())) return RemovableStorageFs.isDirectory(dir);
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
+    }
     public void setEnabled(boolean enabled) {
         setEnabledNoSave(enabled);
         saveConfig();
@@ -486,19 +667,11 @@ public class ExternalStorageCleaner {
     }
 
     public int getProtectedHours() { return protectedHours; }
-    public void setProtectedHours(int hours) {
-        setProtectedHoursNoSave(hours);
-        saveConfig();
-    }
     public void setProtectedHoursNoSave(int hours) {
         this.protectedHours = Math.max(0, Math.min(168, hours)); // 0-7 days
     }
 
     public int getMinFilesKeep() { return minFilesKeep; }
-    public void setMinFilesKeep(int count) {
-        setMinFilesKeepNoSave(count);
-        saveConfig();
-    }
     public void setMinFilesKeepNoSave(int count) {
         this.minFilesKeep = Math.max(0, Math.min(100, count));
     }
@@ -521,11 +694,10 @@ public class ExternalStorageCleaner {
         try {
             // Verify path exists before using StatFs
             File sdDir = new File(sdCardPath);
-            if (!sdDir.exists() || !sdDir.isDirectory()) {
+            if (!RemovableStorageFs.exists(sdDir) || !RemovableStorageFs.isDirectory(sdDir)) {
                 return 0;
             }
-            StatFs stat = new StatFs(sdCardPath);
-            return stat.getAvailableBytes();
+            return RemovableStorageFs.statFsAvailableBytes(sdCardPath);
         } catch (Exception e) {
             logWarn("Could not get SD card free space: " + e.getMessage());
             return 0;
@@ -540,11 +712,10 @@ public class ExternalStorageCleaner {
         try {
             // Verify path exists before using StatFs
             File sdDir = new File(sdCardPath);
-            if (!sdDir.exists() || !sdDir.isDirectory()) {
+            if (!RemovableStorageFs.exists(sdDir) || !RemovableStorageFs.isDirectory(sdDir)) {
                 return 0;
             }
-            StatFs stat = new StatFs(sdCardPath);
-            return stat.getTotalBytes();
+            return RemovableStorageFs.statFsTotalBytes(sdCardPath);
         } catch (Exception e) {
             return 0;
         }
@@ -589,11 +760,11 @@ public class ExternalStorageCleaner {
         long usage = 0, prot = 0, del = 0;
         int n = files.size();
         // Sort newest-first for the deletable computation.
-        files.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        sortByMtime(files, true);
         for (int i = 0; i < n; i++) {
             File f = files.get(i);
-            long sz = f.length();
-            long m = f.lastModified();
+            long sz = RemovableStorageFs.length(f);
+            long m = RemovableStorageFs.lastModified(f);
             usage += sz;
             if (m > protCutoff) {
                 prot += sz;
@@ -642,23 +813,6 @@ public class ExternalStorageCleaner {
         return cachedDeletable;
     }
     
-    private long getDirectorySize(File dir) {
-        if (dir == null || !dir.exists()) return 0;
-        
-        long size = 0;
-        File[] files = dir.listFiles();
-        if (files != null) {
-            for (File file : files) {
-                if (file.isFile()) {
-                    size += file.length();
-                } else if (file.isDirectory()) {
-                    size += getDirectorySize(file);
-                }
-            }
-        }
-        return size;
-    }
-    
     /**
      * Get all CDR video files, including subdirectories.
      */
@@ -671,9 +825,9 @@ public class ExternalStorageCleaner {
     }
     
     private void collectVideoFiles(File dir, List<File> result) {
-        if (dir == null || !dir.exists()) return;
+        if (dir == null || !RemovableStorageFs.exists(dir)) return;
         
-        File[] files = dir.listFiles();
+        File[] files = RemovableStorageFs.listFiles(dir);
         if (files == null) {
             // Try shell fallback for permission issues
             files = listFilesViaShell(dir);
@@ -681,7 +835,7 @@ public class ExternalStorageCleaner {
         
         if (files != null) {
             for (File file : files) {
-                if (file.isDirectory()) {
+                if (RemovableStorageFs.isDirectory(file)) {
                     collectVideoFiles(file, result);
                 } else if (isVideoFile(file)) {
                     result.add(file);
@@ -690,7 +844,7 @@ public class ExternalStorageCleaner {
         }
     }
     
-    private boolean isVideoFile(File file) {
+    private static boolean isVideoFile(File file) {
         String name = file.getName().toLowerCase();
         for (String ext : VIDEO_EXTENSIONS) {
             if (name.endsWith(ext)) return true;
@@ -716,6 +870,11 @@ public class ExternalStorageCleaner {
      * short list can't cause a wrong deletion.
      */
     private File[] listFilesViaShell(File dir) {
+        // Routed volumes are only reachable through the app.
+        if (RemovableStorageFs.isRouted(dir)) {
+            File[] listed = RemovableStorageFs.listFiles(dir);
+            return listed != null ? listed : new File[0];
+        }
         Process p = null;
         try {
             p = Runtime.getRuntime().exec(new String[]{"ls", "-1", dir.getAbsolutePath()});
@@ -793,17 +952,20 @@ public class ExternalStorageCleaner {
      */
     public CleanupResult ensureReservedSpace() {
         synchronized (cleanupLock) {
+            if (sdFormatPaused.get()) {
+                return new CleanupResult(Messages.get("errors.external_storage_cleanup_paused_sd_format"));
+            }
             if (!enabled) {
-                return new CleanupResult("Cleanup not enabled");
+                return new CleanupResult(Messages.get("errors.external_storage_cleanup_not_enabled"));
             }
             
             if (sdCardPath == null || cdrPath == null) {
                 discoverPaths();
                 if (sdCardPath == null) {
-                    return new CleanupResult("No SD card found");
+                    return new CleanupResult(Messages.get("errors.external_storage_no_sd_card"));
                 }
                 if (cdrPath == null) {
-                    return new CleanupResult("No CDR directory found");
+                    return new CleanupResult(Messages.get("errors.external_storage_no_cdr_directory"));
                 }
             }
             
@@ -838,14 +1000,17 @@ public class ExternalStorageCleaner {
      */
     public CleanupResult forceCleanup(long bytesToFree) {
         synchronized (cleanupLock) {
+            if (sdFormatPaused.get()) {
+                return new CleanupResult(Messages.get("errors.external_storage_cleanup_paused_sd_format"));
+            }
             if (!enabled) {
-                return new CleanupResult("External storage cleanup is disabled");
+                return new CleanupResult(Messages.get("errors.external_storage_force_cleanup_disabled"));
             }
 
             if (sdCardPath == null || cdrPath == null) {
                 discoverPaths();
                 if (cdrPath == null) {
-                    return new CleanupResult("No CDR directory found");
+                    return new CleanupResult(Messages.get("errors.external_storage_no_cdr_directory"));
                 }
             }
 
@@ -853,6 +1018,14 @@ public class ExternalStorageCleaner {
         }
     }
     
+    /** Each file's mtime is read once: on the card a stat is a MediaStore call. */
+    private static void sortByMtime(List<File> files, boolean newestFirst) {
+        java.util.Map<File, Long> mtime = new java.util.HashMap<>(files.size() * 2);
+        for (File f : files) mtime.put(f, RemovableStorageFs.lastModified(f));
+        files.sort(newestFirst ? (a, b) -> Long.compare(mtime.get(b), mtime.get(a))
+                : (a, b) -> Long.compare(mtime.get(a), mtime.get(b)));
+    }
+
     /**
      * Perform the actual cleanup operation.
      */
@@ -860,11 +1033,11 @@ public class ExternalStorageCleaner {
         List<File> files = getCdrVideoFiles();
         
         if (files.isEmpty()) {
-            return new CleanupResult("No CDR files found");
+            return new CleanupResult(Messages.get("errors.external_storage_no_cdr_files"));
         }
         
         // Sort oldest first
-        files.sort(Comparator.comparingLong(File::lastModified));
+        sortByMtime(files, false);
         
         // Calculate protection cutoff
         long protectionCutoff = System.currentTimeMillis() - (protectedHours * 3600L * 1000L);
@@ -880,13 +1053,13 @@ public class ExternalStorageCleaner {
             File file = files.get(i);
             
             // Skip protected files
-            if (file.lastModified() > protectionCutoff) {
+            if (RemovableStorageFs.lastModified(file) > protectionCutoff) {
                 logDebug("Skipping protected file: " + file.getName() + 
                     " (age: " + getFileAge(file) + ")");
                 continue;
             }
             
-            long fileSize = file.length();
+            long fileSize = RemovableStorageFs.length(file);
             String fileName = file.getName();
             
             if (deleteFile(file)) {
@@ -920,10 +1093,13 @@ public class ExternalStorageCleaner {
      */
     private boolean deleteFile(File file) {
         // Try Java delete
-        if (file.delete()) {
+        if (RemovableStorageFs.delete(file)) {
             return true;
         }
         
+        // Routed volumes are only reachable through the app: a shell rm cannot help.
+        if (RemovableStorageFs.isRouted(file)) return false;
+
         // Try shell rm
         Process p = null;
         try {
@@ -935,9 +1111,9 @@ public class ExternalStorageCleaner {
                 // the filesystem instead of reporting a false failure — the caller
                 // sums freed bytes from this return, so a wrong `false` makes it
                 // keep deleting while reporting "0 files deleted".
-                return !file.exists();
+                return !RemovableStorageFs.exists(file);
             }
-            return exitCode == 0 && !file.exists();
+            return exitCode == 0 && !RemovableStorageFs.exists(file);
         } catch (Exception e) {
             logWarn("Shell delete failed: " + e.getMessage());
             return false;
@@ -952,7 +1128,7 @@ public class ExternalStorageCleaner {
     }
     
     private String getFileAge(File file) {
-        long ageMs = System.currentTimeMillis() - file.lastModified();
+        long ageMs = System.currentTimeMillis() - RemovableStorageFs.lastModified(file);
         long hours = ageMs / (3600 * 1000);
         if (hours < 24) {
             return hours + "h";
@@ -966,7 +1142,8 @@ public class ExternalStorageCleaner {
      * Start periodic monitoring of SD card space.
      * Automatically triggers cleanup when space runs low.
      */
-    public void startMonitoring() {
+    public synchronized void startMonitoring() {
+        if (sdFormatPaused.get()) return;
         // Gate only on `enabled` — the tick self-discovers the SD card, so the
         // monitor may be armed before vold mounts it (boot-race) and will
         // converge once the card appears. Requiring sdCardAvailable here would
@@ -979,12 +1156,8 @@ public class ExternalStorageCleaner {
         
         monitoringActive.set(true);
         
-        monitorScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "ExternalStorageMonitor");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        monitorScheduler = Executors.newSingleThreadScheduledExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("ExternalStorageMonitor", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
         
         monitorScheduler.scheduleAtFixedRate(() -> {
             try {
@@ -1018,7 +1191,7 @@ public class ExternalStorageCleaner {
     /**
      * Stop periodic monitoring.
      */
-    public void stopMonitoring() {
+    public synchronized void stopMonitoring() {
         monitoringActive.set(false);
         
         if (monitorScheduler != null) {
@@ -1035,6 +1208,25 @@ public class ExternalStorageCleaner {
         }
     }
     
+    /**
+     * Exclude periodic AND manual CDR cleanup while vold modifies the SD.
+     * Wait for an in-flight cleanup to leave its lock before permitting format.
+     * A failed pause must be followed by resumeAfterSdFormat().
+     */
+    public boolean pauseForSdFormat() {
+        if (!sdFormatPaused.compareAndSet(false, true)) return false;
+        ScheduledExecutorService previous = monitorScheduler;
+        stopMonitoring();
+        synchronized (cleanupLock) { /* wait for any active CDR cleanup */ }
+        return previous == null || previous.isTerminated();
+    }
+
+    public void resumeAfterSdFormat() {
+        sdFormatPaused.set(false);
+        refresh();
+        startMonitoring();
+    }
+
     /**
      * Check if monitoring is active.
      */
@@ -1060,7 +1252,7 @@ public class ExternalStorageCleaner {
         }
         
         List<File> files = getCdrVideoFiles();
-        files.sort(Comparator.comparingLong(File::lastModified));
+        sortByMtime(files, false);
         
         long protectionCutoff = System.currentTimeMillis() - (protectedHours * 3600L * 1000L);
         int deletableCount = Math.max(0, files.size() - minFilesKeep);
@@ -1070,17 +1262,17 @@ public class ExternalStorageCleaner {
         for (int i = 0; i < deletableCount && wouldFree < bytesToFree; i++) {
             File file = files.get(i);
             
-            if (file.lastModified() > protectionCutoff) {
+            if (RemovableStorageFs.lastModified(file) > protectionCutoff) {
                 continue; // Would be skipped
             }
             
             preview.add(new FileInfo(
                 file.getName(),
-                file.length(),
-                file.lastModified(),
+                RemovableStorageFs.length(file),
+                RemovableStorageFs.lastModified(file),
                 file.getAbsolutePath()
             ));
-            wouldFree += file.length();
+            wouldFree += RemovableStorageFs.length(file);
         }
         
         return preview;
@@ -1105,21 +1297,16 @@ public class ExternalStorageCleaner {
     
     // ==================== Utility ====================
     
+    /** Format a byte count using the current formatting locale. */
     public static String formatSize(long bytes) {
-        if (bytes >= 1_000_000_000) {
-            return String.format("%.1f GB", bytes / 1_000_000_000.0);
-        } else if (bytes >= 1_000_000) {
-            return String.format("%.1f MB", bytes / 1_000_000.0);
-        } else if (bytes >= 1_000) {
-            return String.format("%.1f KB", bytes / 1_000.0);
-        }
-        return bytes + " B";
+        return RecordingSizeFormatter.format(bytes);
     }
     
     /**
      * Refresh paths (call when SD card is mounted/unmounted).
      */
     public void refresh() {
+        if (sdFormatPaused.get()) return;
         discoverPaths();
         if (enabled && sdCardAvailable && !monitoringActive.get()) {
             startMonitoring();

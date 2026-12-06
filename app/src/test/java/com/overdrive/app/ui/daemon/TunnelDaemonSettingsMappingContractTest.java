@@ -46,6 +46,19 @@ public class TunnelDaemonSettingsMappingContractTest {
     }
 
     @Test
+    public void wireGuardStatusPollingDoesNotQueueWhileAReadIsPending() throws IOException {
+        String dialog = read("app/src/main/java/com/overdrive/app/ui/daemon/WireGuardSettingsDialog.kt");
+        int start = dialog.indexOf("private fun refreshStatus() {");
+        int end = dialog.indexOf("fun dismiss()", start);
+        assertTrue(start >= 0 && end > start);
+        String refresh = dialog.substring(start, end);
+        assertTrue(refresh.contains("if (closed || statusPending) return"));
+        assertTrue(refresh.indexOf("statusPending = true") < refresh.indexOf("io.execute"));
+        assertTrue(refresh.contains("main.post {\n                statusPending = false"));
+        assertTrue(refresh.contains("if (!closed) renderStatus(reply?.second)"));
+    }
+
+    @Test
     public void daemonCardPassesTheBoundTypeToConfigureActions() throws IOException {
         String adapter = read(
                 "app/src/main/java/com/overdrive/app/ui/adapter/DaemonAdapter.kt");
@@ -86,7 +99,16 @@ public class TunnelDaemonSettingsMappingContractTest {
                 "app/src/main/java/com/overdrive/app/ui/fragment/settings/"
                         + "SettingsDaemonsFragment.kt");
 
-        assertTrue(settingsHost.contains("replace(HOST_ID, DaemonsFragment()"));
+        assertTrue(settingsHost.contains("InlinePaneFragment("));
+        assertTrue(settingsHost.contains("0x0F100003, \"settings_daemons_inner\""));
+        assertTrue(settingsHost.contains("override fun createChildFragment() = DaemonsFragment()"));
+
+        String sharedHost = read(
+                "app/src/main/java/com/overdrive/app/ui/fragment/InlinePaneFragment.kt");
+        assertTrue(sharedHost.contains("if (childFragmentManager.findFragmentById(hostId) != null) return"));
+        assertTrue(sharedHost.contains("val child = createChildFragment()"));
+        assertTrue(sharedHost.contains("childFragmentManager.commitNow"));
+        assertTrue(sharedHost.contains("replace(hostId, child, childTag)"));
     }
 
     private static void assertControllerType(String file, String type)

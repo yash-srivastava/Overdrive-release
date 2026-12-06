@@ -19,6 +19,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -56,14 +57,17 @@ public final class HighResPreviewSampler {
     // uTexMatrix already includes Android's producer Y-flip — combined,
     // we'd double-flip and the dialog preview would be upside-down.
     // Counter-flip via uApplyInverseFlip for SurfaceTexture layouts 1 and 3.
-    private static final String VERTEX_SHADER =
+    // Package-visible for the offscreen GLES orientation regression test.
+    static final String VERTEX_SHADER =
             "attribute vec4 aPosition;\n" +
             "attribute vec2 aTexCoord;\n" +
             "uniform mat4 uTexMatrix;\n" +
             "uniform float uApplyInverseYFlip;\n" +
             "varying vec2 vTexCoord;\n" +
             "void main() {\n" +
-            "    gl_Position = aPosition;\n" +
+            // Reflect the destination, not the camera UV transform: glReadPixels
+            // now returns the rows in bitmap order, without a CPU row swap.
+            "    gl_Position = vec4(aPosition.x, -aPosition.y, aPosition.z, aPosition.w);\n" +
             "    vec2 src = aTexCoord;\n" +
             "    if (uApplyInverseYFlip > 0.5) src.y = 1.0 - src.y;\n" +
             "    vTexCoord = (uTexMatrix * vec4(src, 0.0, 1.0)).xy;\n" +
@@ -82,7 +86,7 @@ public final class HighResPreviewSampler {
             : "uniform samplerExternalOES uCameraTex;\n";
         return String.format(Locale.US,
                 extension +
-                "precision mediump float;\n" +
+                "precision highp float;\n" +
                 cameraSampler +
                 "uniform float uApaMode;\n" +
                 "uniform float uRedMaskStrength;\n" +
@@ -113,7 +117,7 @@ public final class HighResPreviewSampler {
                 "    }\n" +
                 "    vec4 src = texture2D(uCameraTex, samplePos);\n" +
                 com.overdrive.app.camera.GlUtil.RED_MASK_GLSL +
-                "    gl_FragColor = src;\n" +
+                "    gl_FragColor = vec4(src.rgb, 1.0);\n" +
                 "}\n",
                 offsets[0], offsets[1], offsets[2], offsets[3]);
     }
@@ -131,7 +135,7 @@ public final class HighResPreviewSampler {
             ? "uniform sampler2D uCameraTex;\n"
             : "uniform samplerExternalOES uCameraTex;\n";
         return extension +
-            "precision mediump float;\n" +
+            "precision highp float;\n" +
             cameraSampler +
             "uniform float uStripOffsetX;\n" +
             "uniform vec2 uCorner;\n" +
@@ -156,7 +160,7 @@ public final class HighResPreviewSampler {
             "    }\n" +
             "    vec4 src = texture2D(uCameraTex, samplePos);\n" +
             com.overdrive.app.camera.GlUtil.RED_MASK_GLSL +
-            "    gl_FragColor = src;\n" +
+            "    gl_FragColor = vec4(src.rgb, 1.0);\n" +
             "}\n";
     }
 
@@ -181,7 +185,9 @@ public final class HighResPreviewSampler {
     private EGLDisplay eglDisplay = EGL14.EGL_NO_DISPLAY;
     private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
     private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
-    private boolean glReady = false;
+    // Startup is asynchronous; preview workers await completion, not a polling loop.
+    private volatile boolean glReady = false;
+    private final java.util.concurrent.CountDownLatch glInitComplete = new java.util.concurrent.CountDownLatch(1);
 
     private int mosaicProgram = 0;
     private int mosaicAPos = -1, mosaicATex = -1, mosaicUTex = -1;
@@ -205,8 +211,8 @@ public final class HighResPreviewSampler {
 
     // SurfaceTexture transform matrix + layout selector. Cross-thread
     // (HTTP worker writes via setTextureMatrix → sampler thread reads
-    // inside renderAndEncode), so the writer holds the lock and the
-    // reader snapshots into a local before uploading.
+    // inside renderAndRead), so the writer holds the lock and the
+    // reader snapshots into renderTexMatrix before uploading.
     private final float[] currentTexMatrix = {
         1f, 0f, 0f, 0f,
         0f, 1f, 0f, 0f,
@@ -225,8 +231,6 @@ public final class HighResPreviewSampler {
     private FloatBuffer vertexBuffer;
     private FloatBuffer texCoordBuffer;
     private ByteBuffer readBuffer;
-    private byte[] scratchRgba;
-    private int[] argbPixels;
     // Sampler-thread-owned; reused until the FBO dimensions change.
     private Bitmap jpegBitmap;
     private final boolean isTexture2D;
@@ -259,9 +263,10 @@ public final class HighResPreviewSampler {
         this.thread = new HandlerThread("HighResPreviewSampler");
         this.thread.start();
         this.handler = new Handler(thread.getLooper());
-        // Initialize EGL on the sampler thread. Posted async — sample calls
-        // will block on glReady internally.
-        handler.post(this::initGl);
+        // Initialization can fail; still wake any preview worker promptly.
+        if (!handler.post(this::initGl)) {
+            glInitComplete.countDown();
+        }
     }
 
     public void setSourceGuard(Object lock, SourceGuard guard) {
@@ -324,12 +329,17 @@ public final class HighResPreviewSampler {
                 logger.warn("eglMakeCurrent failed");
                 return;
             }
+            // The reflected destination reverses triangle winding. This dedicated
+            // context draws a two-sided fullscreen strip.
+            GLES20.glDisable(GLES20.GL_CULL_FACE);
             vertexBuffer = GlUtil.createFloatBuffer(VERTEX_COORDS);
             texCoordBuffer = GlUtil.createFloatBuffer(TEX_COORDS);
             glReady = true;
             logger.info("HighResPreviewSampler GL initialized on dedicated thread");
         } catch (Throwable t) {
             logger.warn("initGl failed: " + t.getMessage());
+        } finally {
+            glInitComplete.countDown();
         }
     }
 
@@ -362,8 +372,6 @@ public final class HighResPreviewSampler {
             int rgbaBytes = width * height * 4;
             readBuffer = ByteBuffer.allocateDirect(rgbaBytes);
             readBuffer.order(ByteOrder.nativeOrder());
-            scratchRgba = new byte[rgbaBytes];
-            argbPixels = new int[width * height];
             jpegBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             fboWidth = width;
             fboHeight = height;
@@ -438,7 +446,7 @@ public final class HighResPreviewSampler {
         return runOnSamplerThread(textureId, () -> {
             ensureFbo(outW, outH);
             if (fbo < 0 || !ensureMosaicProgram(offsets)) return null;
-            return renderAndEncode(textureId, mosaicProgram, mosaicAPos, mosaicATex, mosaicUTex,
+            return renderAndRead(textureId, mosaicProgram, mosaicAPos, mosaicATex, mosaicUTex,
                     -1, 0f, mosaicUTexMatrix, mosaicUApaMode, outW, outH);
         });
     }
@@ -499,58 +507,82 @@ public final class HighResPreviewSampler {
         return runOnSamplerThread(textureId, () -> {
             ensureFbo(finalW, finalH);
             if (fbo < 0 || !ensureQuadrantProgram()) return null;
-            // Upload corner + flip uniforms if the program has them (silent
-            // no-op otherwise). uApaMode picks which branch the shader takes.
-            if (quadUCorner >= 0) {
+            // Bind once for both corner and flip uniforms. Each location may
+            // be optimized out by the driver; renderAndRead still binds the
+            // program for the draw, including when both are absent.
+            if (quadUCorner >= 0 || quadUFlip >= 0) {
                 GLES20.glUseProgram(quadProgram);
+            }
+            if (quadUCorner >= 0) {
                 GLES20.glUniform2f(quadUCorner, cx, cy);
             }
             if (quadUFlip >= 0) {
-                GLES20.glUseProgram(quadProgram);
                 GLES20.glUniform2f(quadUFlip, fx, fy);
             }
-            // renderAndEncode handles uApaMode upload via the location arg.
-            return renderAndEncode(textureId, quadProgram, quadAPos, quadATex, quadUTex,
+            // renderAndRead handles uApaMode upload via the location arg.
+            return renderAndRead(textureId, quadProgram, quadAPos, quadATex, quadUTex,
                     quadUOffset, stripOffsetX, quadUTexMatrix,
                     quadUApaMode, finalW, finalH, apaMode);
         });
     }
 
+    /** Draws and reads back one frame; the pixels stay in the sampler's own buffers. */
     private interface GlJob {
-        byte[] run();
+        Readback run();
+    }
+
+    /** Dimensions of the frame left in {@code readBuffer} by {@link #renderAndRead}. */
+    private static final class Readback {
+        final int width;
+        final int height;
+
+        Readback(int width, int height) {
+            this.width = width;
+            this.height = height;
+        }
     }
 
     private byte[] runOnSamplerThread(int textureId, GlJob job) {
         if (!glReady) {
-            // GL might still be initializing — give it a brief moment.
-            for (int i = 0; i < 20 && !glReady; i++) {
-                try { Thread.sleep(50); } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
+            // Wait at most as long as the prior 20 x 50 ms polls, but wake
+            // immediately on success or failure instead of checking every 50 ms.
+            try {
+                if (!glInitComplete.await(1, java.util.concurrent.TimeUnit.SECONDS) || !glReady) {
+                    logger.warn("Sampler GL initialization unavailable");
                     return null;
                 }
-            }
-            if (!glReady) {
-                logger.warn("GL not ready after 1s wait");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
                 return null;
             }
         }
         final Object lock = new Object();
         final AtomicReference<byte[]> result = new AtomicReference<>();
+        final AtomicBoolean abandoned = new AtomicBoolean(false);
         final boolean[] completed = {false};
-        boolean accepted = handler.post(() -> {
+        // An HTTP request may time out while another GPU readback is queued.
+        // Skip preview work that its caller can no longer consume.
+        final Runnable previewTask = () -> {
             try {
+                if (abandoned.get()) return;
                 Object activeSourceLock = sourceLock;
                 SourceGuard activeSourceGuard = sourceGuard;
+                Readback readback = null;
                 if (activeSourceLock != null) {
                     synchronized (activeSourceLock) {
-                        if (activeSourceGuard == null
-                                || activeSourceGuard.isSourceValid(textureId)) {
-                            result.set(job.run());
+                        if (!abandoned.get() && (activeSourceGuard == null
+                                || activeSourceGuard.isSourceValid(textureId))) {
+                            readback = job.run();
                         }
                     }
-                } else if (activeSourceGuard == null
-                        || activeSourceGuard.isSourceValid(textureId)) {
-                    result.set(job.run());
+                } else if (!abandoned.get() && (activeSourceGuard == null
+                        || activeSourceGuard.isSourceValid(textureId))) {
+                    readback = job.run();
+                }
+                // The camera texture is no longer read: convert and compress outside its lock.
+                // Jobs and release() run serially on this thread, so the buffers stay ours.
+                if (readback != null && !abandoned.get()) {
+                    result.set(encodeReadback(readback.width, readback.height));
                 }
             } catch (Throwable t) {
                 logger.warn("GL job failed: " + t.getMessage());
@@ -560,8 +592,8 @@ public final class HighResPreviewSampler {
                     lock.notifyAll();
                 }
             }
-        });
-        if (!accepted) {
+        };
+        if (!handler.post(previewTask)) {
             logger.warn("Sampler GL thread rejected preview job");
             return null;
         }
@@ -573,12 +605,16 @@ public final class HighResPreviewSampler {
             while (!completed[0]) {
                 long remaining = deadline - android.os.SystemClock.elapsedRealtime();
                 if (remaining <= 0) {
+                    abandoned.set(true);
+                    handler.removeCallbacks(previewTask);
                     logger.warn("Sampler GL job timed out");
                     return null;
                 }
                 try {
                     lock.wait(remaining);
                 } catch (InterruptedException ignored) {
+                    abandoned.set(true);
+                    handler.removeCallbacks(previewTask);
                     Thread.currentThread().interrupt();
                     return null;
                 }
@@ -588,13 +624,13 @@ public final class HighResPreviewSampler {
     }
 
     /** Caller has bound the FBO + program; we render, read, encode. */
-    private byte[] renderAndEncode(int textureId, int program,
+    private Readback renderAndRead(int textureId, int program,
                                    int aPosLoc, int aTexLoc, int uTexLoc,
                                    int uOffsetLoc, float offsetValue,
                                    int uTexMatrixLoc, int uApaModeLoc,
                                    int width, int height) {
         // Default apaMode = persisted cameraLayout (used by mosaic sampler).
-        return renderAndEncode(textureId, program, aPosLoc, aTexLoc, uTexLoc,
+        return renderAndRead(textureId, program, aPosLoc, aTexLoc, uTexLoc,
             uOffsetLoc, offsetValue, uTexMatrixLoc, uApaModeLoc,
             width, height, cameraLayout);
     }
@@ -602,7 +638,7 @@ public final class HighResPreviewSampler {
     /** Variant that accepts an explicit apaMode override (per-call, e.g.
      *  per-quadrant sampler decides 0 vs 3 based on whether corner offsets
      *  were supplied, regardless of the persisted layout). */
-    private byte[] renderAndEncode(int textureId, int program,
+    private Readback renderAndRead(int textureId, int program,
                                    int aPosLoc, int aTexLoc, int uTexLoc,
                                    int uOffsetLoc, float offsetValue,
                                    int uTexMatrixLoc, int uApaModeLoc,
@@ -635,7 +671,8 @@ public final class HighResPreviewSampler {
             // On dilink4 the SurfaceTexture matrix already Y-flips; combined
             // with the legacy pre-flipped TEX_COORDS we'd double-flip.
             // Counter-flip in the vertex shader so the dialog preview comes
-            // out the right way up.
+            // out the right way up. The independent destination reflection
+            // in VERTEX_SHADER only changes framebuffer row order.
             int inverseFlipLoc = (program == mosaicProgram)
                 ? mosaicUApplyInverseYFlip
                 : (program == quadProgram ? quadUApplyInverseYFlip : -1);
@@ -675,39 +712,32 @@ public final class HighResPreviewSampler {
             readBuffer.clear();
             GLES20.glReadPixels(0, 0, width, height,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, readBuffer);
+            return new Readback(width, height);
+        } catch (Throwable t) {
+            logger.warn("renderAndRead failed " + width + "x" + height
+                    + ": " + t.getMessage());
+            return null;
+        } finally {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        }
+    }
 
-            int rgbaBytes = width * height * 4;
-            readBuffer.rewind();
-            readBuffer.get(scratchRgba, 0, rgbaBytes);
-
-            byte[] src = scratchRgba;
-            int rowRgbaBytes = width * 4;
-            int dstIdx = 0;
-            for (int y = height - 1; y >= 0; y--) {
-                int srcRow = y * rowRgbaBytes;
-                for (int x = 0; x < width; x++) {
-                    int s = srcRow + (x << 2);
-                    int r = src[s] & 0xFF;
-                    int g = src[s + 1] & 0xFF;
-                    int b = src[s + 2] & 0xFF;
-                    argbPixels[dstIdx++] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                }
-            }
-
-            // Reuse the mutable bitmap instead of allocating one per preview.
-            // All renderAndEncode calls run serially on the sampler thread.
-            jpegBitmap.setPixels(argbPixels, 0, width, 0, 0, width, height);
+    /** Copies the already top-first readback into the reusable bitmap and encodes it. */
+    private byte[] encodeReadback(int width, int height) {
+        try {
+            // The shaders write opaque alpha. On little-endian Android RGBA
+            // matches native ARGB_8888 storage. The vertex shader already
+            // puts the image in bitmap row order, so only the raw copy remains.
+            PreviewBitmapPixels.copyOpaqueRgba(readBuffer, jpegBitmap);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             if (!jpegBitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) {
                 return null;
             }
             return out.toByteArray();
         } catch (Throwable t) {
-            logger.warn("renderAndEncode failed " + width + "x" + height
+            logger.warn("encodeReadback failed " + width + "x" + height
                     + ": " + t.getMessage());
             return null;
-        } finally {
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
         }
     }
 
@@ -720,12 +750,9 @@ public final class HighResPreviewSampler {
             try { GLES20.glDeleteTextures(1, new int[]{fboTexture}, 0); } catch (Throwable ignored) {}
             fboTexture = -1;
         }
-        // Drop the readback scratch (~3.6 MB at 1280×720). Lazy ensureFbo
-        // re-creates these on the next sample; without this they survive
-        // every camera re-init for the daemon's lifetime.
+        // Release the direct readback storage when dimensions change or
+        // the sampler shuts down.
         readBuffer = null;
-        scratchRgba = null;
-        argbPixels = null;
         if (jpegBitmap != null) {
             jpegBitmap.recycle();
             jpegBitmap = null;

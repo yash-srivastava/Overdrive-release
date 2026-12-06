@@ -83,6 +83,10 @@ public class Actions {
         addAction(new ApiAction(
                 new Label("powerOff", "automation.power_off"), "automation.power_off_description",
                 "POST", "/api/vehicle/power-off", ""));
+        // Seal D50F (#1252): driver monitoring off now, as a fallback to the ignition opt-in.
+        addAction(new ApiAction(
+                new Label("dmsOff", "automation.dms_off"), "automation.dms_off_description",
+                "POST", "/api/vehicle/dms-off", ""));
         addAction(new VehicleControlAction(
                 new Label("adas_slw", "automation.set_slw"), "automation.set_slw_description",
                 new EnumType(new Label("payload", "automation.action"), new Label("off", "automation.off"), new Label("on", "automation.on"))));
@@ -273,6 +277,55 @@ public class Actions {
                 new EnumType(new Label("mode", "automation.air_intake"),
                         new Label("on", "automation.recirculate"),
                         new Label("off", "automation.fresh_air"))));
+        // Air outlets: the SDK wind-mode axis, one fixed pattern per action.
+        addAction(new ApiAction(
+                new Label("airflow", "automation.set_airflow"),
+                "automation.set_airflow_description",
+                "POST",
+                "/api/vehicle/climate",
+                "{\"action\":\"set_airflow\",\"mode\":${mode}}",
+                new EnumType(new Label("mode", "automation.airflow"),
+                        new Label("1", "automation.airflow_face"),
+                        new Label("2", "automation.airflow_face_feet"),
+                        new Label("3", "automation.airflow_feet"),
+                        new Label("4", "automation.airflow_feet_windscreen"),
+                        new Label("5", "automation.airflow_windscreen"),
+                        new Label("6", "automation.airflow_face_feet_windscreen"),
+                        new Label("7", "automation.airflow_face_windscreen"))));
+        // Front electric vent mode, per side (issue #1482: remote pre-heat from the BYD app turns
+        // swing on for both sides; a "power on" rule can now turn it off for the driver only).
+        // Same vent_mode command as the climate page; cars without electric vents refuse it.
+        addAction(new ApiAction(
+                new Label("ventMode", "automation.set_vent_mode"),
+                "automation.set_vent_mode_description",
+                "POST",
+                "/api/vehicle/climate",
+                "{\"action\":\"vent_mode\",\"side\":\"${side}\",\"mode\":\"${mode}\"}",
+                new EnumType(new Label("side", "automation.area"),
+                        new Label("driver", "automation.driver"),
+                        new Label("passenger", "automation.passenger")),
+                new EnumType(new Label("mode", "automation.vent_mode"),
+                        new Label("swing", "automation.vent_mode_swing"),
+                        new Label("free", "automation.vent_mode_free"),
+                        new Label("focus", "automation.vent_mode_focus"),
+                        new Label("avoid", "automation.vent_mode_avoid"),
+                        new Label("off", "automation.vent_mode_off"))));
+        // One front vent's direction (#1482 follow-up): degrees from straight ahead, + right/up,
+        // clamped to that vent's real range by the same vent_direction command as the API.
+        // The car applies it in Free mode, so pair it with Set Front Vent Mode → Free.
+        addAction(new ApiAction(
+                new Label("ventDirection", "automation.set_vent_direction"),
+                "automation.set_vent_direction_description",
+                "POST",
+                "/api/vehicle/climate",
+                "{\"action\":\"vent_direction\",\"vent\":\"${vent}\",\"h\":${h},\"v\":${v}}",
+                new EnumType(new Label("vent", "automation.vent"),
+                        new Label("driver_left", "automation.vent_driver_left"),
+                        new Label("driver_right", "automation.vent_driver_right"),
+                        new Label("passenger_left", "automation.vent_passenger_left"),
+                        new Label("passenger_right", "automation.vent_passenger_right")),
+                new IntType(new Label("h", "automation.vent_horizontal"), -40, 40),
+                new IntType(new Label("v", "automation.vent_vertical"), -40, 40)));
         // ── Lighting breadth: welcome / reading / ambient-music (on/off), headlight level ──
         // Lights use target + enable(bool); the enum value maps to true/false in the body.
         addAction(new ApiAction(
@@ -707,6 +760,14 @@ public class Actions {
                 // Absolute step 0-40 (car's own volume scale), clamped to the chosen
                 // channel's real stream max daemon-side.
                 new DynamicIntType(new Label("level", "automation.volume_level"), 0, 40)));
+        // Exterior engine-sound simulator on/off (same endpoint as Vehicle Control); the preset is kept.
+        addAction(new ApiAction(
+                new Label("engineSound", "automation.set_engine_sound"),
+                "automation.set_engine_sound_description",
+                "POST",
+                "/api/audio/engine-sound",
+                "{\"on\":${action}}",
+                new EnumType(new Label("action", "automation.action"), new Label("false", "automation.off"), new Label("true", "automation.on"))));
         // Brake feel (comfort vs sport/strong) — BYDAutoADASDevice brake foot-sense.
         // Catalog key "brake_feel" must match the VehicleControlCatalog entity.
         addAction(new VehicleControlAction(
@@ -786,7 +847,7 @@ public class Actions {
                 "automation.play_audio_description",
                 "POST",
                 "/api/vehicle/play-audio",
-                "{\"name\":\"${name}\",\"channel\":\"${channel}\",\"display\":\"speakers\",\"loop\":${loop}}",
+                "{\"name\":\"${name}\",\"channel\":\"${channel}\",\"display\":\"speakers\",\"loop\":${loop},\"ifPlaying\":\"${ifPlaying}\"}",
                 new AudioType(new Label("name", "automation.audio_file")),
                 new EnumType(
                         new Label("channel", "automation.audio_channel"),
@@ -799,7 +860,8 @@ public class Actions {
                 new EnumType(
                         new Label("loop", "automation.audio_loop"),
                         new Label("false", "automation.audio_loop_off"),
-                        new Label("true", "automation.audio_loop_on"))));
+                        new Label("true", "automation.audio_loop_on")),
+                audioIfPlayingType()));
         // Play an uploaded VIDEO (MP4) with its picture shown on the head-unit screen.
         // Video audio is deliberately fixed to Media: this TextureView player must retain
         // the default media attributes or this DiLink build can play audio without video
@@ -831,14 +893,15 @@ public class Actions {
                 "automation.speak_description",
                 "POST",
                 "/api/vehicle/speak",
-                "{\"text\":\"${text}\",\"channel\":\"${channel}\"}",
+                "{\"text\":\"${text}\",\"channel\":\"${channel}\",\"ifPlaying\":\"${ifPlaying}\"}",
                 new StringType(new Label("text", "automation.speak_text"), 200),
                 new EnumType(
                         new Label("channel", "automation.audio_channel"),
                         new Label("voice", "automation.channel_voice"),
                         new Label("media", "automation.channel_media"),
                         new Label("navigation", "automation.channel_navigation"),
-                        new Label("alarm", "automation.channel_alarm"))));
+                        new Label("alarm", "automation.channel_alarm")),
+                audioIfPlayingType()));
         // Show a brief on-screen TOAST (auto-dismissing pill). Renders as an app-process
         // overlay that floats over the current app WITHOUT stealing focus (safe while
         // driving). User sets the message, how long it shows, where, and a severity tint.
@@ -926,7 +989,7 @@ public class Actions {
         addAction(new VehicleControlAction(
                 new Label("target_soc", "automation.set_target_soc"),
                 "automation.set_target_soc_description",
-                new IntType(new Label("payload", "automation.percent"),
+                new DynamicIntType(new Label("payload", "automation.percent"),
                         com.overdrive.app.byd.BydDataCollector.SOC_TARGET_MIN,
                         com.overdrive.app.byd.BydDataCollector.SOC_TARGET_MAX)));
         addAction(new VehicleControlAction(
@@ -1461,6 +1524,15 @@ public class Actions {
      * pre-zoning behaviour. The stored value is the zone token the daemon maps to a BYD IAL area
      * (front=1 / rear=2 / both=3); a fresh EnumType per action keeps each schema independent.
      */
+    // Play Audio / Speak: "replace" (stop the current sound) or "queue" (play after it).
+    // "replace" stays first; saved actions without the field load as "replace".
+    private static EnumType audioIfPlayingType() {
+        return new EnumType(
+                new Label("ifPlaying", "automation.audio_if_playing"),
+                new Label("replace", "automation.audio_if_playing_replace"),
+                new Label("queue", "automation.audio_if_playing_queue"));
+    }
+
     private static EnumType ambientZoneType() {
         return new EnumType(
                 new Label("zone", "automation.area"),
@@ -1496,7 +1568,7 @@ public class Actions {
      * @return A JSON representation of the Actions schema
      */
     public JSONObject toJson() {
-        return sectionJson("actions", "Then", "automation.actions_description", 1);
+        return sectionJson("actions", "automation.section_actions", "automation.actions_description", 1);
     }
 
     /**
@@ -1509,7 +1581,7 @@ public class Actions {
      * @return A JSON representation of the else-actions schema
      */
     public JSONObject elseToJson() {
-        return sectionJson("elseActions", "Else", "automation.else_actions_description", 0);
+        return sectionJson("elseActions", "automation.section_else_actions", "automation.else_actions_description", 0);
     }
 
     /**
@@ -1517,8 +1589,8 @@ public class Actions {
      * sharing the single action catalog. Extracted so the primary and else sections
      * cannot drift in their option set.
      */
-    private JSONObject sectionJson(String id, String fallbackLabel, String descriptionKey, int required) {
-        JSONObject section = new Label(id, fallbackLabel).toJson();
+    private JSONObject sectionJson(String id, String labelKey, String descriptionKey, int required) {
+        JSONObject section = new Label(id, labelKey).toJson();
 
         try {
             section.put("description", Messages.get(descriptionKey));

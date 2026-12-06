@@ -17,7 +17,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.overdrive.app.R
 import com.overdrive.app.ui.model.DaemonStatus
 import com.overdrive.app.ui.vehicle.VehicleArt
-import com.overdrive.app.util.ScratchRoot
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -300,6 +299,7 @@ class VehicleSetupCard(private val fragment: Fragment) {
             "dilink4" -> R.string.vehicle_setup_mode_dilink4
             "dilink5" -> R.string.vehicle_setup_mode_dilink5
             "camera2" -> R.string.vehicle_setup_mode_camera2
+            com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE -> R.string.camera_mode_option_surfacetexture
             else -> R.string.vehicle_setup_mode_default
         }
     )

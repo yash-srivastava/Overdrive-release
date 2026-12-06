@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.logging.LogManager
 
 /**
@@ -18,6 +19,9 @@ class ServiceLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "ServiceLauncher"
         private const val PACKAGE_NAME = "com.overdrive.app"
@@ -52,7 +56,7 @@ class ServiceLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Activity start failed: $error")
-                    callback.onError("Service start failed: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_service_start_failed, error))
                 }
             }
         )
@@ -68,16 +72,16 @@ class ServiceLauncher(
         
         val commands = listOf(
             // Grant runtime permissions via pm grant (requires shell/root)
-            "pm grant $PACKAGE_NAME android.permission.ACCESS_FINE_LOCATION",
-            "pm grant $PACKAGE_NAME android.permission.ACCESS_COARSE_LOCATION",
-            "pm grant $PACKAGE_NAME android.permission.ACCESS_BACKGROUND_LOCATION",
+            "pm grant ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME android.permission.ACCESS_FINE_LOCATION",
+            "pm grant ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME android.permission.ACCESS_COARSE_LOCATION",
+            "pm grant ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME android.permission.ACCESS_BACKGROUND_LOCATION",
             // Grant location permissions via appops
-            "appops set $PACKAGE_NAME ACCESS_FINE_LOCATION allow",
-            "appops set $PACKAGE_NAME ACCESS_COARSE_LOCATION allow",
-            "appops set $PACKAGE_NAME ACCESS_BACKGROUND_LOCATION allow",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME ACCESS_FINE_LOCATION allow",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME ACCESS_COARSE_LOCATION allow",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME ACCESS_BACKGROUND_LOCATION allow",
             // Additional permissions for background operation
-            "appops set $PACKAGE_NAME RUN_IN_BACKGROUND allow",
-            "appops set $PACKAGE_NAME RUN_ANY_IN_BACKGROUND allow",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME RUN_IN_BACKGROUND allow",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $PACKAGE_NAME RUN_ANY_IN_BACKGROUND allow",
             "dumpsys deviceidle whitelist +$PACKAGE_NAME"
         )
 
@@ -150,26 +154,6 @@ class ServiceLauncher(
     }
     
     /**
-     * Send wake-up broadcasts to keep system active.
-     */
-    fun sendWakeUpBroadcasts(callback: LaunchCallback? = null) {
-        logManager.debug(TAG, "Sending wake-up broadcasts...")
-        
-        val commands = listOf(
-            "am broadcast -a com.byd.action.KEEP_ALIVE 2>/dev/null",
-            "input keyevent 224 2>/dev/null" // KEYCODE_WAKEUP
-        )
-        
-        executeCommandSequence(commands, 0, callback ?: object : LaunchCallback {
-            override fun onLog(message: String) {}
-            override fun onLaunched() {}
-            override fun onError(error: String) {}
-        }) {
-            callback?.onLaunched()
-        }
-    }
-    
-    /**
      * Turn screen off to reduce power consumption.
      */
     fun turnScreenOff(callback: LaunchCallback? = null) {
@@ -210,9 +194,9 @@ class ServiceLauncher(
             "service call accmodemanager 2 s16 '$packageName' 2>/dev/null",
             "service call accmodemanager 3 s16 '$packageName' 2>/dev/null",
             // Method 3: appops
-            "appops set $packageName RUN_IN_BACKGROUND allow 2>/dev/null",
-            "appops set $packageName RUN_ANY_IN_BACKGROUND allow 2>/dev/null",
-            "appops set $packageName WAKE_LOCK allow 2>/dev/null",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName RUN_IN_BACKGROUND allow 2>/dev/null",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName RUN_ANY_IN_BACKGROUND allow 2>/dev/null",
+            "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName WAKE_LOCK allow 2>/dev/null",
             // Method 4: Disable battery optimization
             "dumpsys deviceidle whitelist +$packageName 2>/dev/null",
             // Method 5: BYD Start Control whitelist — APPEND (merge), never
@@ -224,8 +208,8 @@ class ServiceLauncher(
             "CUR=\$(settings get secure ssc_whitelist 2>/dev/null); [ \"\$CUR\" = null ] && CUR=; case \",\$CUR,\" in *,$packageName,*) ;; *) settings put secure ssc_whitelist \"\${CUR:+\$CUR,}$packageName\" 2>/dev/null;; esac",
             // Method 6: BYD app startup manager
             "content call --uri content://com.byd.appstartup/whitelist --method add --arg '$packageName' 2>/dev/null",
-            "cmd appops set $packageName AUTO_START allow 2>/dev/null",
-            "cmd appops set $packageName BOOT_COMPLETED allow 2>/dev/null"
+            "cmd appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName AUTO_START allow 2>/dev/null",
+            "cmd appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName BOOT_COMPLETED allow 2>/dev/null"
         )
 
         executeCommandSequence(withoutDiLink5DeadCommands(commands), 0, callback) {
@@ -294,7 +278,7 @@ class ServiceLauncher(
                     callback.onLog("Service start result: ${output.trim()}")
                     
                     if (output.contains("Error") || output.contains("Exception")) {
-                        callback.onError("Service start failed: ${output.trim()}")
+                        callback.onError(strings.getString(R.string.daemon_err_service_start_failed, output.trim()))
                     } else {
                         callback.onLaunched()
                     }
@@ -302,50 +286,7 @@ class ServiceLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "LocationSidecarService start failed: $error")
-                    callback.onError("Service start failed: $error")
-                }
-            }
-        )
-    }
-    
-    /**
-     * Stop the LocationSidecarService via ADB shell.
-     */
-    fun stopLocationSidecarService(callback: LaunchCallback) {
-        logManager.info(TAG, "Stopping LocationSidecarService via shell...")
-        callback.onLog("Stopping LocationSidecarService via shell...")
-        
-        val cmd = "am stopservice -n $PACKAGE_NAME/.services.LocationSidecarService 2>&1"
-        
-        adbShellExecutor.execute(
-            command = cmd,
-            callback = object : AdbShellExecutor.ShellCallback {
-                override fun onSuccess(output: String) {
-                    logManager.info(TAG, "LocationSidecarService stop result: ${output.trim()}")
-                    callback.onLog("Service stop result: ${output.trim()}")
-                    callback.onLaunched()
-                }
-                
-                override fun onError(error: String) {
-                    logManager.error(TAG, "LocationSidecarService stop failed: $error")
-                    callback.onError("Service stop failed: $error")
-                }
-            }
-        )
-    }
-    
-    /**
-     * Check if LocationSidecarService is running.
-     */
-    fun isLocationSidecarRunning(callback: (Boolean) -> Unit) {
-        adbShellExecutor.execute(
-            command = "dumpsys activity services $PACKAGE_NAME/.services.LocationSidecarService | grep -i 'ServiceRecord'",
-            callback = object : AdbShellExecutor.ShellCallback {
-                override fun onSuccess(output: String) {
-                    callback(output.trim().isNotEmpty() && !output.contains("app=null"))
-                }
-                override fun onError(error: String) {
-                    callback(false)
+                    callback.onError(strings.getString(R.string.daemon_err_service_start_failed, error))
                 }
             }
         )

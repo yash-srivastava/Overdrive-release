@@ -1,5 +1,7 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.daemon.CameraDaemon;
 
 import org.json.JSONArray;
@@ -16,7 +18,7 @@ import java.net.Socket;
 import java.util.Map;
 
 /**
- * TCP Command Server - handles JSON commands from DaemonClient.
+ * TCP Command Server - handles JSON commands from CameraDaemonClient.
  * Listens on localhost:19876 for security.
  */
 public class TcpCommandServer {
@@ -24,6 +26,7 @@ public class TcpCommandServer {
     private final int port;
     private ServerSocket serverSocket;
     private volatile boolean running = true;
+    private volatile Thread acceptThread;
 
     /** Consecutive bind failures, reset on a successful bind. */
     private int bindFailures;
@@ -33,6 +36,7 @@ public class TcpCommandServer {
     }
 
     public void start() {
+        acceptThread = Thread.currentThread();
         CameraDaemon.log("TCP server starting on port " + port);
         
         while (running && CameraDaemon.isRunning()) {
@@ -61,9 +65,9 @@ public class TcpCommandServer {
                     }
                 }
                 
-                if (running) {
+                if (running && !interrupted()) {
                     CameraDaemon.log("TCP server restarting...");
-                    Thread.sleep(2000);
+                    sleepQuietly(2000);
                 }
                 
             } catch (java.net.BindException e) {
@@ -73,11 +77,12 @@ public class TcpCommandServer {
                     CameraDaemon.log("ERROR: TCP port " + port + " held by "
                             + PortOwner.describe(port));
                 }
-                try { Thread.sleep(5000); } catch (InterruptedException ie) {}
+                if (interrupted()) break;
+                sleepQuietly(5000);
             } catch (Exception e) {
                 CameraDaemon.log("ERROR: TCP server error: " + e.getMessage());
-                if (running) {
-                    try { Thread.sleep(3000); } catch (InterruptedException ie) {}
+                if (running && !interrupted()) {
+                    sleepQuietly(3000);
                 }
             }
         }
@@ -90,6 +95,26 @@ public class TcpCommandServer {
         try {
             if (serverSocket != null) serverSocket.close();
         } catch (Exception e) {}
+        Thread t = acceptThread;
+        if (t != null) {
+            t.interrupt();
+        }
+    }
+
+    private static boolean interrupted() {
+        if (Thread.currentThread().isInterrupted()) {
+            Thread.currentThread().interrupt();
+            return true;
+        }
+        return false;
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void handleClient(Socket client) {
@@ -358,7 +383,7 @@ public class TcpCommandServer {
             
             case "setBitrate":
                 // Set recording bitrate: LOW (2Mbps), MEDIUM (3Mbps), HIGH (6Mbps)
-                String bitrateValue = cmd.optString("value", "").toUpperCase();
+                String bitrateValue = cmd.optString("value", "").toUpperCase(java.util.Locale.ROOT);
                 if (bitrateValue.equals("LOW") || bitrateValue.equals("MEDIUM") || bitrateValue.equals("HIGH")) {
                     CameraDaemon.setRecordingBitrate(bitrateValue);
                     HttpServer.setRecordingBitrate(bitrateValue);
@@ -373,7 +398,7 @@ public class TcpCommandServer {
 
             case "setCodec":
                 // Set recording codec: H264 or H265
-                String codecValue = cmd.optString("value", "").toUpperCase();
+                String codecValue = cmd.optString("value", "").toUpperCase(java.util.Locale.ROOT);
                 if (codecValue.equals("H264") || codecValue.equals("H265")) {
                     CameraDaemon.setRecordingCodec(codecValue);
                     HttpServer.setRecordingCodec(codecValue);
@@ -388,7 +413,7 @@ public class TcpCommandServer {
 
             case "setRecordingsStorageType":
                 // Set recordings storage type: INTERNAL, SD_CARD, or USB
-                String recStorageTypeValue = cmd.optString("value", "").toUpperCase();
+                String recStorageTypeValue = cmd.optString("value", "").toUpperCase(java.util.Locale.ROOT);
                 com.overdrive.app.storage.StorageManager.StorageType recType = null;
                 switch (recStorageTypeValue) {
                     case "INTERNAL": recType = com.overdrive.app.storage.StorageManager.StorageType.INTERNAL; break;
@@ -443,7 +468,7 @@ public class TcpCommandServer {
                 String codec = "H264";
                 try {
                     java.io.File unifiedFile = new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_config.json"));
-                    if (unifiedFile.exists()) {
+                    if (RemovableStorageFs.exists(unifiedFile)) {
                         java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(unifiedFile));
                         StringBuilder sb = new StringBuilder();
                         String line;

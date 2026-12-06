@@ -43,6 +43,13 @@ public final class VehicleActuatorBridge {
     public static final String DILINK5_SPEED_KMH = "bridge_speed_kmh";
     public static final String DILINK5_DYNAMICS_AT = "bridge_dynamics_at";
     public static final String DILINK5_RESULT_DETAIL = "detail";
+    public static final String DILINK5_NATIVE_WRITE_BINDER = "native_write_binder";
+    public static final String DILINK5_NATIVE_WRITE_KIND = "native_write_kind";
+    public static final String DILINK5_NATIVE_WRITE_HAS_STATUS = "native_write_has_status";
+    public static final String DILINK5_NATIVE_WRITE_STATUS = "native_write_status";
+    public static final String DILINK5_NATIVE_WRITE_HAS_OPTIONAL = "native_write_has_optional";
+    public static final String DILINK5_NATIVE_WRITE_OPTIONAL = "native_write_optional";
+    private static final ThreadLocal<NativeWriteOutcome> LAST_NATIVE_WRITE = new ThreadLocal<>();
     /** App → daemon: the CPD write found no cabin-camera switch on this trim. */
     public static final String DILINK5_RESULT_CPD_CABIN_ABSENT = "cpdCabinAbsent";
     /** App → daemon: the {@code DiLink5DoorLockControl.Result.Outcome} name of a DI5 lock/unlock. */
@@ -54,7 +61,6 @@ public final class VehicleActuatorBridge {
     public static final int DILINK5_CANCELLATION_REGISTERED = 2;
     private static final ThreadLocal<LocalActuationCancellation> REMOTE_KEY_CANCELLATION =
             new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> SHELL_START_UNCERTAIN = new ThreadLocal<>();
     /** Daemon side, per dispatching thread: the app's lock outcome of the last DI5 dispatch. */
     private static final ThreadLocal<String> LAST_DILINK5_LOCK_OUTCOME = new ThreadLocal<>();
     /** Same freshness the daemon applies to bridged DI5 dynamics. */
@@ -62,6 +68,7 @@ public final class VehicleActuatorBridge {
             CarSvcTelemetry.DUMP_TTL_MS + 1_000L;
     public static final String DILINK5_VEHICLE_COMMAND = "vehicle_command";
     public static final String DILINK5_POSITION_READ = "position_read";
+    public static final String DILINK5_POSITION_PROBE = "position_probe";
     public static final String DILINK5_POSITION_APPLY = "position_apply";
     public static final String DILINK5_POSITION_WRITE = "position_write";
     public static final String DILINK5_POSITION_OVERRIDES = "position_overrides";
@@ -78,7 +85,9 @@ public final class VehicleActuatorBridge {
     private static final long DILINK5_AMBIENT_PALETTE_PROBE_RELOG_MS = 30L * 60_000L;
     public static final String DILINK5_AMBIENT_STATE = "ambient_state";
     public static final String DILINK5_AC_CHARGE_LIMIT_READ = "ac_charge_limit_read";
+    public static final String DILINK5_AC_CHARGE_LIMIT_CONFIG = "ac_charge_limit_config";
     public static final String DILINK5_CALIBRATION_READ = "calibration_read";
+    public static final String DILINK5_V2L_READ = "v2l_read";
     // The shell-identity start is this daemon's normal path; log it once, and again after a failure.
     private static volatile boolean diLink5ShellStartLogged;
     public static final String DILINK5_RESULT_SETPOINT = "result_setpoint";
@@ -175,6 +184,17 @@ public final class VehicleActuatorBridge {
             int gear, double speedKmh, long dynamicsAtElapsedMs,
             com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope proximity,
             Callable<T> action) throws Exception {
+        return runDiLink5Request(
+                deadlineElapsedMs, modeGeneration, accAuthoritative, accOn,
+                gear, speedKmh, dynamicsAtElapsedMs, proximity, null, action);
+    }
+
+    public static <T> T runDiLink5Request(
+            long deadlineElapsedMs, String modeGeneration, boolean accAuthoritative, boolean accOn,
+            int gear, double speedKmh, long dynamicsAtElapsedMs,
+            com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope proximity,
+            String motionSafetyGuard,
+            Callable<T> action) throws Exception {
         DiLink5RequestScope previous = DILINK5_REQUEST_SCOPE.get();
         DILINK5_REQUEST_SCOPE.set(
                 new DiLink5RequestScope(
@@ -184,7 +204,9 @@ public final class VehicleActuatorBridge {
                         accOn,
                         gear,
                         speedKmh,
-                        dynamicsAtElapsedMs, proximity));
+                        dynamicsAtElapsedMs,
+                        proximity,
+                        motionSafetyGuard));
         try {
             if (isDiLink5RequestExpired()) {
                 throw new IllegalStateException("vehicle mode changed or request expired");
@@ -224,6 +246,11 @@ public final class VehicleActuatorBridge {
         return ticket != null && ticket.isCancelled();
     }
 
+    /** Current app-process cancellation owner for a nested native Binder request. */
+    public static LocalActuationCancellation currentDiLink5Cancellation() {
+        return REMOTE_KEY_CANCELLATION.get();
+    }
+
     public static <T> T withRemoteKeyRequestCancellation(
             LocalActuationCancellation ticket, Callable<T> request) throws Exception {
         LocalActuationCancellation previous = REMOTE_KEY_CANCELLATION.get();
@@ -234,6 +261,21 @@ public final class VehicleActuatorBridge {
             if (previous == null) REMOTE_KEY_CANCELLATION.remove();
             else REMOTE_KEY_CANCELLATION.set(previous);
         }
+    }
+
+    /** Links caller and app-process cancellation ownership, including cancellation before reply. */
+    public static boolean registerDiLink5CancellationOwner(
+            LocalActuationCancellation caller, Runnable cancelRemote) {
+        if (caller == null || cancelRemote == null) return false;
+        caller.onRemoteCancellation(cancelRemote);
+        return true;
+    }
+
+    /** Makes the final SDK setter atomic with cancellation delivered to this worker. */
+    public static <T> T dispatchWhileRemoteKeyRequestActive(
+            Callable<T> request, T cancelledResult) throws Exception {
+        LocalActuationCancellation ticket = REMOTE_KEY_CANCELLATION.get();
+        return ticket == null ? request.call() : ticket.callIfActive(request, cancelledResult);
     }
 
     /** The daemon binds only automated proximity dispatches; manual control is unchanged. */
@@ -270,6 +312,30 @@ public final class VehicleActuatorBridge {
         else LAST_DILINK5_LOCK_OUTCOME.set(outcome);
     }
 
+    public static final class NativeWriteOutcome {
+        public final com.overdrive.app.byd.dilink5.NativeVehicleWriteBoundary.Kind kind;
+        public final boolean hasStatus;
+        public final int status;
+        public final boolean hasOptionalWord;
+        public final int optionalWord;
+
+        NativeWriteOutcome(
+                com.overdrive.app.byd.dilink5.NativeVehicleWriteBoundary.Kind kind,
+                boolean hasStatus, int status, boolean hasOptionalWord, int optionalWord) {
+            this.kind = kind;
+            this.hasStatus = hasStatus;
+            this.status = status;
+            this.hasOptionalWord = hasOptionalWord;
+            this.optionalWord = optionalWord;
+        }
+    }
+
+    public static NativeWriteOutcome takeLastNativeWriteOutcome() {
+        NativeWriteOutcome outcome = LAST_NATIVE_WRITE.get();
+        LAST_NATIVE_WRITE.remove();
+        return outcome;
+    }
+
     public static boolean confirmProximityBeforeDiLink5Write() {
         DiLink5RequestScope scope = DILINK5_REQUEST_SCOPE.get();
         return scope == null || scope.proximity == null
@@ -277,6 +343,56 @@ public final class VehicleActuatorBridge {
                     && com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard
                             .confirmBeforeWrite(scope.proximity)
                     && !isDiLink5RequestExpired());
+    }
+
+    public static boolean isDiLink5WriteRequestCurrent() {
+        return !Thread.currentThread().isInterrupted()
+                && !isRemoteKeyRequestCancelled()
+                && !isDiLink5RequestExpired();
+    }
+
+    /** Rechecks movement and proximity at the final app-process SDK write boundary. */
+    public static boolean confirmDiLink5WriteSafety() {
+        if (!isDiLink5WriteRequestCurrent()) {
+            noteDiLink5WriteRequestAbort("vehicle request expired or was cancelled");
+            return false;
+        }
+        DiLink5RequestScope scope = DILINK5_REQUEST_SCOPE.get();
+        String guard = scope != null ? scope.motionSafetyGuard : null;
+        String blockReason = guard != null
+                ? com.overdrive.app.byd.routing.DrivingSafetyGuard
+                        .getActionBlockReason(guard)
+                : null;
+        if (blockReason != null) {
+            RemoteKeyControl.noteAbort(new LocalActuationAbort(
+                    LocalActuationAbort.Kind.BLOCKED_DRIVING,
+                    "not confirmed parked (" + blockReason + ")"));
+            return false;
+        }
+        if (!confirmProximityBeforeDiLink5Write()
+                || !isDiLink5WriteRequestCurrent()) {
+            noteDiLink5WriteRequestAbort("proximity or request state changed before write");
+            return false;
+        }
+        blockReason = guard != null
+                ? com.overdrive.app.byd.routing.DrivingSafetyGuard
+                        .getActionBlockReason(guard)
+                : null;
+        if (blockReason != null) {
+            RemoteKeyControl.noteAbort(new LocalActuationAbort(
+                    LocalActuationAbort.Kind.BLOCKED_DRIVING,
+                    "not confirmed parked (" + blockReason + ")"));
+            return false;
+        }
+        return true;
+    }
+
+    public static void noteDiLink5WriteRequestAbort(String reason) {
+        LocalActuationAbort.Kind kind = isRemoteKeyRequestCancelled()
+                        || Thread.currentThread().isInterrupted()
+                ? LocalActuationAbort.Kind.CANCELLED
+                : LocalActuationAbort.Kind.REQUEST_EXPIRED;
+        RemoteKeyControl.noteAbort(new LocalActuationAbort(kind, reason));
     }
 
     public static boolean isDiLink5RequestExpired(long deadlineElapsedMs) {
@@ -322,6 +438,7 @@ public final class VehicleActuatorBridge {
         final double speedKmh;
         final long dynamicsAtElapsedMs;
         final com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope proximity;
+        final String motionSafetyGuard;
 
         DiLink5RequestScope(
                 long deadlineElapsedMs,
@@ -331,7 +448,8 @@ public final class VehicleActuatorBridge {
                 int gear,
                 double speedKmh,
                 long dynamicsAtElapsedMs,
-                com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope proximity) {
+                com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope proximity,
+                String motionSafetyGuard) {
             this.deadlineElapsedMs = deadlineElapsedMs;
             this.modeGeneration = modeGeneration;
             this.accAuthoritative = accAuthoritative;
@@ -340,6 +458,7 @@ public final class VehicleActuatorBridge {
             this.speedKmh = speedKmh;
             this.dynamicsAtElapsedMs = dynamicsAtElapsedMs;
             this.proximity = proximity;
+            this.motionSafetyGuard = motionSafetyGuard;
         }
 
         boolean hasFreshDynamics() {
@@ -353,9 +472,20 @@ public final class VehicleActuatorBridge {
             android.content.Context context,
             com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand command) {
         RemoteKeyControl.takeLastAbort();
+        LAST_NATIVE_WRITE.remove();
         if (command == null) return false;
         android.content.Intent intent = newDiLink5BridgeIntent(DILINK5_VEHICLE_COMMAND);
         intent.putExtra(DILINK5_VEHICLE_COMMAND, command);
+        if (command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.NativeVehicleCommand) {
+            android.os.IBinder nativeBinder =
+                    com.overdrive.app.byd.dilink5.NativeVehicleWriteClient.acquireBinder(
+                            context, 500L);
+            if (nativeBinder != null) {
+                android.os.Bundle binderExtra = new android.os.Bundle();
+                binderExtra.putBinder(DILINK5_NATIVE_WRITE_BINDER, nativeBinder);
+                intent.putExtras(binderExtra);
+            }
+        }
         com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope proximity =
                 PROXIMITY_COMMAND_SCOPE.get();
         if (proximity != null) {
@@ -364,18 +494,30 @@ public final class VehicleActuatorBridge {
                         proximity.toJson().toString());
             } catch (Exception malformed) { return false; }
         }
+        boolean cancellationManaged = usesDiLink5Cancellation(command);
         android.os.Bundle result = dispatchDiLink5Request(
                 context, intent,
                 command.motionSafety()
                         == com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand
                                 .MotionSafety.BLOCK_WHILE_MOVING,
-                !isDiLink5CabinLightCommand(command),
-                usesGenericRemoteKeyFrame(command));
+                usesDiLink5AccLease(command),
+                cancellationManaged);
         if (command
                 instanceof com.overdrive.app.byd.routing.VehicleCommandRouter
                         .AcChargeCurrentLimitCommand) {
-            // Even a timed-out request may still apply in the app process.
-            BydDataCollector.getInstance().invalidateDiLink5AcChargingLimit();
+            int confirmedState = result != null && result.getBoolean("success", false)
+                    ? result.getInt(DILINK5_AC_CHARGE_LIMIT_READ, BydVehicleData.UNAVAILABLE)
+                    : BydVehicleData.UNAVAILABLE;
+            int configState = result != null
+                    ? result.getInt(DILINK5_AC_CHARGE_LIMIT_CONFIG, BydVehicleData.UNAVAILABLE)
+                    : BydVehicleData.UNAVAILABLE;
+            if (BydDataCollector.isValidAcChargingCurrentLimitState(confirmedState)) {
+                BydDataCollector.getInstance().updateDiLink5AcChargingLimitCache(
+                        confirmedState, configState);
+            } else {
+                // Even a timed-out request may still apply in the app process.
+                BydDataCollector.getInstance().invalidateDiLink5AcChargingLimit();
+            }
         }
         if (result != null) {
             applyDiLink5CommandResult(
@@ -383,6 +525,22 @@ public final class VehicleActuatorBridge {
                     result.getInt(
                             DILINK5_RESULT_SETPOINT,
                             com.overdrive.app.byd.BydVehicleData.UNAVAILABLE));
+        }
+        if (result != null && command instanceof com.overdrive.app.byd.routing
+                .VehicleCommandRouter.NativeVehicleCommand) {
+            String kind = result.getString(DILINK5_NATIVE_WRITE_KIND);
+            try {
+                LAST_NATIVE_WRITE.set(new NativeWriteOutcome(
+                        com.overdrive.app.byd.dilink5.NativeVehicleWriteBoundary.Kind.valueOf(kind),
+                        result.getBoolean(DILINK5_NATIVE_WRITE_HAS_STATUS, false),
+                        result.getInt(DILINK5_NATIVE_WRITE_STATUS, 0),
+                        result.getBoolean(DILINK5_NATIVE_WRITE_HAS_OPTIONAL, false),
+                        result.getInt(DILINK5_NATIVE_WRITE_OPTIONAL, 0)));
+            } catch (Throwable malformed) {
+                LAST_NATIVE_WRITE.set(new NativeWriteOutcome(
+                        com.overdrive.app.byd.dilink5.NativeVehicleWriteBoundary.Kind.TRANSPORT_ERROR,
+                        false, 0, false, 0));
+            }
         }
         boolean success = result != null && result.getBoolean("success", false);
         if (result != null) {
@@ -430,6 +588,12 @@ public final class VehicleActuatorBridge {
         }
         if (command
                 instanceof com.overdrive.app.byd.routing.VehicleCommandRouter
+                        .ClimateStepFanCommand) {
+            ((com.overdrive.app.byd.routing.VehicleCommandRouter.ClimateStepFanCommand) command)
+                    .resultLevel = resultSetpoint;
+        }
+        if (command
+                instanceof com.overdrive.app.byd.routing.VehicleCommandRouter
                         .AmbientColourCommand) {
             ((com.overdrive.app.byd.routing.VehicleCommandRouter.AmbientColourCommand) command)
                     .resultColour = resultSetpoint;
@@ -439,6 +603,19 @@ public final class VehicleActuatorBridge {
     public static org.json.JSONObject readDiLink5Position(android.content.Context context) {
         return dispatchDiLink5Json(
                 context, newDiLink5BridgeIntent(DILINK5_POSITION_READ), false);
+    }
+
+    public static org.json.JSONObject readDiLink5Position(
+            android.content.Context context, boolean geometryReadOnly) {
+        if (!geometryReadOnly) return readDiLink5Position(context);
+        // The Sealion 7 getter path does not use ACC, like the adapter probe.
+        return dispatchDiLink5Json(
+                context, newDiLink5BridgeIntent(DILINK5_POSITION_READ), false, false);
+    }
+
+    public static org.json.JSONObject probeDiLink5Position(android.content.Context context) {
+        return dispatchDiLink5Json(
+                context, newDiLink5BridgeIntent(DILINK5_POSITION_PROBE), false, false);
     }
 
     public static org.json.JSONObject applyDiLink5Position(
@@ -492,11 +669,6 @@ public final class VehicleActuatorBridge {
                 : 31;
     }
 
-    /** The car's ambient colour count, or {@link BydVehicleData#UNAVAILABLE} when not known yet. */
-    public static int readDiLink5AmbientColourCount(android.content.Context context) {
-        return readDiLink5AmbientColours(context).count;
-    }
-
     /** The car's ambient colour count and, when it reports one, its own palette. */
     public static final class DiLink5AmbientColours {
         public final int count;
@@ -540,12 +712,36 @@ public final class VehicleActuatorBridge {
                 ? result.getString(DILINK5_CALIBRATION_READ) : null;
     }
 
-    public static int readDiLink5AcChargeLimit(android.content.Context context) {
+    /** V2L state, adapter and time left, read in the app process where the charging device answers. */
+    public static org.json.JSONObject readDiLink5V2l(android.content.Context context) {
+        // A status read uses no ACC, so a lease about to expire must not reject it.
+        return dispatchDiLink5Json(
+                context, newDiLink5BridgeIntent(DILINK5_V2L_READ), false, false);
+    }
+
+    public static final class DiLink5AcChargeLimitSample {
+        public final int state;
+        public final int configState;
+
+        public DiLink5AcChargeLimitSample(int state, int configState) {
+            this.state = state;
+            this.configState = configState;
+        }
+    }
+
+    public static DiLink5AcChargeLimitSample readDiLink5AcChargeLimitSample(
+            android.content.Context context) {
+        // AC current-limit reads never inspect ACC and run while parked/charging: do not cap their
+        // deadline to the ACC safety lease.
         android.os.Bundle result = dispatchDiLink5Request(
-                context, newDiLink5BridgeIntent(DILINK5_AC_CHARGE_LIMIT_READ), false);
-        return result != null && result.getBoolean("success", false)
-                ? result.getInt(DILINK5_AC_CHARGE_LIMIT_READ, BydVehicleData.UNAVAILABLE)
-                : BydVehicleData.UNAVAILABLE;
+                context, newDiLink5BridgeIntent(DILINK5_AC_CHARGE_LIMIT_READ), false, false);
+        if (result == null || !result.getBoolean("success", false)) {
+            return new DiLink5AcChargeLimitSample(
+                    BydVehicleData.UNAVAILABLE, BydVehicleData.UNAVAILABLE);
+        }
+        return new DiLink5AcChargeLimitSample(
+                result.getInt(DILINK5_AC_CHARGE_LIMIT_READ, BydVehicleData.UNAVAILABLE),
+                result.getInt(DILINK5_AC_CHARGE_LIMIT_CONFIG, BydVehicleData.UNAVAILABLE));
     }
 
     private static android.content.Intent newDiLink5BridgeIntent(String operation) {
@@ -600,6 +796,18 @@ public final class VehicleActuatorBridge {
                 || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.CabinLightProbeCommand;
     }
 
+    /**
+     * Whether a DiLink 5 command must have its bridge deadline capped by the daemon's ACC safety
+     * lease. Cabin lights and AC charging current limit writes never inspect ACC and execute
+     * multi-step adapter-bind + readback loops while parked.
+     */
+    public static boolean usesDiLink5AccLease(
+            com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand command) {
+        return !isDiLink5CabinLightCommand(command)
+                && !(command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter
+                        .AcChargeCurrentLimitCommand);
+    }
+
     /** Di5 lock/unlock use their existing typed rails; these commands use generic frames. */
     public static boolean usesGenericRemoteKeyFrame(
             com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand command) {
@@ -607,6 +815,22 @@ public final class VehicleActuatorBridge {
                 || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.VehiclePowerOffCommand
                 || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.FindCarCommand
                 || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.FlashLightsCommand;
+    }
+
+    /** Commands whose one-shot SDK write must remain cancellable after the app owns it. */
+    public static boolean usesDiLink5Cancellation(
+            com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand command) {
+        return usesGenericRemoteKeyFrame(command)
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.ClimateOnCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.ClimateOffCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.SunroofCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.SunshadeCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.HazardCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.NativeVehicleCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.TrunkOpenCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.TrunkOpenSdkCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.TrunkCloseCommand
+                || command instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.TrunkStopCommand;
     }
 
     private static android.os.Bundle dispatchDiLink5Request(
@@ -624,14 +848,18 @@ public final class VehicleActuatorBridge {
     private static android.os.Bundle dispatchDiLink5Request(
             android.content.Context context, android.content.Intent intent,
             boolean withDynamics, boolean withAccLease, boolean genericFrameCommand) {
+        LocalActuationCancellation inheritedCancellation = REMOTE_KEY_CANCELLATION.get();
         final LocalActuationCancellation cancellation = genericFrameCommand
-                ? new LocalActuationCancellation() : null;
+                ? (inheritedCancellation != null
+                        ? inheritedCancellation : new LocalActuationCancellation())
+                : null;
         final java.util.concurrent.atomic.AtomicBoolean serviceMayOwnRequest =
                 new java.util.concurrent.atomic.AtomicBoolean();
         final java.util.concurrent.atomic.AtomicReference<LocalActuationAbort> invalidReply =
                 new java.util.concurrent.atomic.AtomicReference<>();
         if (genericFrameCommand) intent.putExtra(DILINK5_FRAME_CANCELLATION_OPT_IN, true);
-        if (genericFrameCommand && Thread.currentThread().isInterrupted()) {
+        if (genericFrameCommand && (Thread.currentThread().isInterrupted()
+                || cancellation.isCancelled())) {
             RemoteKeyControl.noteAbort(new LocalActuationAbort(
                     LocalActuationAbort.Kind.CANCELLED, "vehicle request cancelled"));
             return null;
@@ -707,7 +935,10 @@ public final class VehicleActuatorBridge {
                                 ? resultData.getParcelable(DILINK5_CANCELLATION_RECEIVER) : null;
                         if (cancelRemote == null) throw new IllegalStateException("missing cancellation owner");
                         serviceMayOwnRequest.set(true);
-                        cancellation.onRemoteCancellation(() -> cancelRemote.send(0, null));
+                        if (!registerDiLink5CancellationOwner(
+                                cancellation, () -> cancelRemote.send(0, null))) {
+                            throw new IllegalStateException("missing cancellation caller");
+                        }
                     } catch (Throwable malformed) {
                         invalidReply.compareAndSet(null, new LocalActuationAbort(
                                 LocalActuationAbort.Kind.REQUEST_EXPIRED,
@@ -764,9 +995,7 @@ public final class VehicleActuatorBridge {
                 // call so the live ResultReceiver and Parcelable extras stay
                 // intact (they cannot be marshalled through `am` string
                 // extras). UID-2000 only; a real app process never takes it.
-                started = startDiLink5ServiceAsShell(startContext, intent);
-                if (Boolean.TRUE.equals(SHELL_START_UNCERTAIN.get())) serviceMayOwnRequest.set(true);
-                SHELL_START_UNCERTAIN.remove();
+                started = startDiLink5ServiceAsShell(startContext, intent, true, serviceMayOwnRequest);
                 if (started != null) serviceMayOwnRequest.set(true);
                 if (started != null) {
                     if (!diLink5ShellStartLogged) {
@@ -824,9 +1053,21 @@ public final class VehicleActuatorBridge {
     }
 
     private static boolean isDefiniteServiceStartRejection(Throwable failure) {
+        // Binder rethrows system_server's exception with a "Remote stack trace"
+        // RemoteException as its cause, so the thrown type is checked first.
+        if (failure instanceof SecurityException || failure instanceof IllegalArgumentException
+                || failure instanceof IllegalStateException || failure instanceof NoSuchMethodException) {
+            return true;
+        }
         Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
         return cause instanceof SecurityException || cause instanceof IllegalArgumentException
                 || cause instanceof IllegalStateException || cause instanceof NoSuchMethodException;
+    }
+
+    /** Start an ordinary app service from the shell daemon with the original callback extras. */
+    public static android.content.ComponentName startDiLink5BackgroundServiceAsShell(
+            android.content.Context context, android.content.Intent intent) {
+        return startDiLink5ServiceAsShell(context, intent, false, null);
     }
 
     /**
@@ -845,8 +1086,8 @@ public final class VehicleActuatorBridge {
      * and the caller degrades exactly as before this fallback existed.
      */
     private static android.content.ComponentName startDiLink5ServiceAsShell(
-            android.content.Context context, android.content.Intent intent) {
-        SHELL_START_UNCERTAIN.remove();
+            android.content.Context context, android.content.Intent intent, boolean requireForeground,
+            java.util.concurrent.atomic.AtomicBoolean serviceMayOwnRequest) {
         if (android.os.Process.myUid() != ANDROID_SHELL_UID) return null;
         boolean serviceStartInvoked = false;
         try {
@@ -876,7 +1117,7 @@ public final class VehicleActuatorBridge {
                         && parameters[6] == int.class) {
                     // Android 11 / API 30: startService(caller, intent, resolvedType,
                     // requireForeground, callingPackage, callingFeatureId, userId)
-                    arguments = new Object[]{null, intent, resolvedType, Boolean.TRUE,
+                    arguments = new Object[]{null, intent, resolvedType, requireForeground,
                             "com.android.shell", null, userId};
                 } else if (parameters.length == 6
                         && parameters[1] == android.content.Intent.class
@@ -886,7 +1127,7 @@ public final class VehicleActuatorBridge {
                         && parameters[5] == int.class) {
                     // Android 8-10: startService(caller, intent, resolvedType,
                     // requireForeground, callingPackage, userId)
-                    arguments = new Object[]{null, intent, resolvedType, Boolean.TRUE,
+                    arguments = new Object[]{null, intent, resolvedType, requireForeground,
                             "com.android.shell", userId};
                 } else {
                     continue;
@@ -902,16 +1143,18 @@ public final class VehicleActuatorBridge {
         } catch (java.lang.reflect.InvocationTargetException invocation) {
             Throwable cause = invocation.getCause() != null
                     ? invocation.getCause() : invocation;
-            if (serviceStartInvoked && !isDefiniteServiceStartRejection(cause)) {
-                SHELL_START_UNCERTAIN.set(true);
+            if (serviceMayOwnRequest != null && serviceStartInvoked && !isDefiniteServiceStartRejection(cause)) {
+                serviceMayOwnRequest.set(true);
             }
-            logger.warn("DI5 shell-identity start rejected: " + cause.getMessage());
+            logger.warn("DI5 shell-identity start rejected: " + (requireForeground
+                    ? cause.getMessage() : cause.getClass().getSimpleName()));
             return null;
         } catch (Throwable failed) {
-            if (serviceStartInvoked && !isDefiniteServiceStartRejection(failed)) {
-                SHELL_START_UNCERTAIN.set(true);
+            if (serviceMayOwnRequest != null && serviceStartInvoked && !isDefiniteServiceStartRejection(failed)) {
+                serviceMayOwnRequest.set(true);
             }
-            logger.warn("DI5 shell-identity start failed: " + failed.getMessage());
+            logger.warn("DI5 shell-identity start failed: " + (requireForeground
+                    ? failed.getMessage() : failed.getClass().getSimpleName()));
             return null;
         }
     }
@@ -1477,13 +1720,6 @@ public final class VehicleActuatorBridge {
                 && !marker.pending
                 && marker.mode == mode
                 && marker.generation == generation;
-    }
-
-    /** Compatibility view for callers that only consume a valid marker. */
-    public static PublishedEnergyRequest readPublishedEnergyRequest(
-            android.content.Context context) {
-        PublishedEnergyRead read = readPublishedEnergyState(context);
-        return read.status == EnergyReadStatus.VALID ? read.request : null;
     }
 
     /** Fail-closed cross-process authority check used at every external invocation gate. */
@@ -4392,14 +4628,6 @@ public final class VehicleActuatorBridge {
 
         synchronized boolean isCancelled() {
             return cancelled;
-        }
-
-        synchronized boolean completeUnlessCancelled(Object value) {
-            if (cancelled || completed) return false;
-            completed = true;
-            result = value;
-            done.countDown();
-            return true;
         }
 
         synchronized boolean isCompleted() {

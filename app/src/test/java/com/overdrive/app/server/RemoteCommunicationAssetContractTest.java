@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.junit.Test;
 
 /** Source-level ownership and lifecycle guards for the Communicate feature. */
@@ -54,11 +56,12 @@ public class RemoteCommunicationAssetContractTest {
         assertTrue(script.contains("window.addEventListener('pageshow'"));
         assertTrue(script.contains("window.addEventListener('beforeunload'"));
         assertTrue(script.contains("self.stopTalk('Navigation', true)"));
-        assertTrue(script.contains("self.stopTalk(self.tt('communicate.limit_30s',"
-                + " '30 second limit reached'))"));
-        assertTrue(script.contains(
-                "self.stopTalk(self.tt('communicate.mic_inactive',"
-                        + " 'Microphone stream became inactive'))"));
+        // Stop reasons are protocol: the 30 s limit must reach the server in the exact text
+        // RemoteCommunicationWebSocket.isGracefulStopReason matches, in every UI language.
+        assertTrue(script.contains("self.stopTalk('30 second limit reached')"));
+        assertTrue(readRepositoryFile("app/src/main/java/com/overdrive/app/server/RemoteCommunicationWebSocket.java")
+                .contains("\"30 second limit reached\".equals(reason)"));
+        assertTrue(script.contains("self.stopTalk('Microphone stream became inactive')"));
         assertTrue(script.contains("MAX_SESSION_MS: 30000"));
         assertTrue(script.contains("AUDIO_INACTIVITY_MS: 3000"));
         assertTrue(script.contains("now - this.lastMeterAt >= 100"));
@@ -193,8 +196,12 @@ public class RemoteCommunicationAssetContractTest {
         assertTrue(websocket.contains("PTT network stats: frames="));
         assertTrue(websocket.contains("NETWORK_GAP_WARN_MS"));
         assertTrue(websocket.contains("catch (IdleReadTimeout timeout)"));
-        assertTrue(websocket.contains(
+        String frames = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/WebSocketFrames.java");
+        assertTrue(frames.contains(
                 "class IdleReadTimeout extends SocketTimeoutException"));
+        assertTrue(websocket.contains("WebSocketFrames.readFrame("));
+        assertTrue(websocket.contains("input, RemoteCommunicationPolicy.MAX_PCM_FRAME_BYTES)"));
         assertFalse(browser.contains("MediaRecorder"));
         assertFalse(browser.contains("Blob("));
     }
@@ -318,6 +325,34 @@ public class RemoteCommunicationAssetContractTest {
         assertTrue(receiver.contains("buffer.close()"));
         assertTrue(receiver.contains("track.pause()"));
         assertTrue(receiver.contains("track.flush()"));
+    }
+
+    @Test
+    public void receiverRefusalCodesHaveServerCatalogText()
+            throws IOException, JSONException {
+        JSONObject communicate = new JSONObject(readRepositoryFile(
+                "app/src/main/assets/server-i18n/en.json")).getJSONObject("communicate");
+        String receiver = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/services/RemoteVoiceService.java");
+        String bridge = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/communication/RemoteVoiceBridge.java");
+
+        // RemoteCommunicationWebSocket.rejectedReason looks these codes up; a missing key
+        // would show the English detail in the browser.
+        for (String code : new String[] {
+                "emergency_disabled", "voice_disabled", "overlay_permission"}) {
+            assertTrue(code, receiver.contains("failure = \"" + code + "\""));
+            assertTrue(code, communicate.getJSONObject("availability").has(code + "_reason"));
+        }
+        for (String code : new String[] {"overlay_failed", "audio_output_failed"}) {
+            assertTrue(code, receiver.contains("failure = \"" + code + "\""));
+            assertTrue(code, communicate.has("talk_" + code));
+        }
+        for (String code : new String[] {"receiver_not_started", "receiver_unavailable"}) {
+            assertTrue(code, bridge.contains("\"" + code + "\""));
+            assertTrue(code, communicate.has("talk_" + code));
+        }
+        assertTrue(communicate.has("talk_receiver_disconnected"));
     }
 
     @Test

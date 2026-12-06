@@ -108,6 +108,10 @@ window.KM = (function () {
         { id: 'recirculation',   i18n: 'keymap.act_recirculation',    kind: 'api',
           method: 'POST', path: '/api/vehicle/climate', body: '{"action":"recirculate_${v}"}',
           payloads: [ { v: 'on', i18n: 'keymap.recirculate' }, { v: 'off', i18n: 'keymap.fresh_air' } ] },
+        // AC air outlets — a button binds ONE fixed pattern (SDK wind mode 1-7). ${v} carries it.
+        { id: 'ac_airflow',      i18n: 'keymap.act_ac_airflow',       kind: 'api',
+          method: 'POST', path: '/api/vehicle/climate', body: '{"action":"set_airflow","mode":${v}}',
+          payloads: [ { v: '1', i18n: 'keymap.airflow_face' }, { v: '2', i18n: 'keymap.airflow_face_feet' }, { v: '3', i18n: 'keymap.airflow_feet' }, { v: '4', i18n: 'keymap.airflow_feet_windscreen' }, { v: '5', i18n: 'keymap.airflow_windscreen' }, { v: '6', i18n: 'keymap.airflow_face_feet_windscreen' }, { v: '7', i18n: 'keymap.airflow_face_windscreen' } ] },
         { id: 'max_cool',        i18n: 'keymap.act_max_cool',         kind: 'api',
           method: 'POST', path: '/api/vehicle/climate', body: '{"action":"max_cool_${v}"}',
           payloads: [ { v: 'on', i18n: 'keymap.on' }, { v: 'off', i18n: 'keymap.off' } ] },
@@ -324,6 +328,10 @@ window.KM = (function () {
         { id: 'screen_brightness', i18n: 'keymap.act_screen_brightness', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"brightness","value":${v}}',
           payloads: [ { v: '0', i18n: 'keymap.level_0' }, { v: '25', i18n: 'keymap.level_25' }, { v: '50', i18n: 'keymap.level_50' }, { v: '75', i18n: 'keymap.level_75' }, { v: '100', i18n: 'keymap.level_100' } ] },
+        // #1687: Sealion 7 — take the HDMI cluster back from CarPlay's map (which can stay
+        //    stuck after a route ends). Re-presents an active cast only.
+        { id: 'cluster_reclaim', i18n: 'keymap.act_cluster_reclaim', kind: 'api',
+          method: 'POST', path: '/api/cluster/reclaim', body: '' },
         { id: 'cluster_brightness', i18n: 'keymap.act_cluster_brightness', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"cluster_brightness","value":${v}}',
           payloads: [ { v: '0', i18n: 'keymap.level_0' }, { v: '25', i18n: 'keymap.level_25' }, { v: '50', i18n: 'keymap.level_50' }, { v: '75', i18n: 'keymap.level_75' }, { v: '100', i18n: 'keymap.level_100' } ] },
@@ -549,6 +557,7 @@ window.KM = (function () {
         climate: 'climate', ac_fan: 'climate', ac_fan_step: 'climate', ac_temp_step: 'climate',
         ac_temp_step_driver: 'climate', ac_temp_step_passenger: 'climate',
         ac_auto: 'climate', fan_only: 'climate', steering_heat: 'climate', recirculation: 'climate',
+        ac_airflow: 'climate',
         max_cool: 'climate', air_purify: 'climate', rain_close_windows: 'windows_body',
         defrost_front: 'climate', defrost_rear: 'climate',
         seat_heat_driver: 'climate', seat_heat_passenger: 'climate',
@@ -646,7 +655,14 @@ window.KM = (function () {
     // parallel action, so the stock function may still fire alongside the mapped one.
     // We surface a warning for these; the double-press + block-single-click binding is
     // the best available suppression. 293 = Mute, 313 = Phone/Bluetooth.
-    var NATIVE_SIDE_EFFECT_CODES = { 293: 1, 313: 1 };
+    // Voice: DiLink 3 starts Hi BYD from 304 before key filters run, and a press arrives
+    // as 327 then 304, so either mapping still opens it (#532/#540).
+    var NATIVE_SIDE_EFFECT_CODES = {
+        293: 'keymap.native_side_effect_warn',
+        313: 'keymap.native_side_effect_warn',
+        304: 'keymap.native_side_effect_voice_warn',
+        327: 'keymap.native_side_effect_voice_warn'
+    };
 
     var state = {
         enabled: false,
@@ -706,11 +722,43 @@ window.KM = (function () {
     var a11yRecheckPending = false;
     var a11yRechecksLeft = 0;
     var A11Y_RECHECK_BUDGET = 8;
+    // The bindings / quick controls on screen came from the car. A save sends the whole list, so until then
+    // nothing may change or save: it would replace the car's list with this empty one.
+    var configLoaded = false, qcLoaded = false;
+    // Reads of a list: a success applies unless a newer success did, a failure only if nothing newer applied.
+    var loadSeq = 0, loadOk = 0, loadLast = 0, qcSeq = 0, qcOk = 0, qcLast = 0;
+    // Bumped when a quick-control save starts and ends: a read begun before that never applies after it.
+    var qcSaveVersion = 0, qcSaves = 0;
+
+    function notLoadedToast(key, fallback) {
+        var text = tr(key);
+        toast(text && text !== key ? text : fallback, 'error');
+    }
+    function blocked() {
+        if (configLoaded) return false;
+        notLoadedToast('keymap.not_loaded', 'Could not read the saved key mappings — reload the page before changing them.');
+        return true;
+    }
+    function qcBlocked() {
+        if (qcSaves) {
+            toast(tr('keymap.qc_saving'), 'info');
+            return true;
+        }
+        if (qcLoaded) return false;
+        notLoadedToast('keymap.qc_not_loaded', 'Could not read the saved quick controls — reload the page before changing them.');
+        return true;
+    }
 
     function load() {
+        var seq = ++loadSeq;
         fetch('/api/keymap/config', { cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (s) {
+                // An error reply is not the car's list; it must not replace the one on screen.
+                if (!s || s.success !== true) throw new Error('keymap read failed');
+                if (seq < loadOk) return;
+                loadOk = seq;
+                if (seq > loadLast) loadLast = seq;
                 state.enabled = !!s.enabled;
                 state.allowAdvanced = !!s.allowAdvanced;
                 if (typeof s.doubleTapWindowMs === 'number') state.doubleTapWindowMs = s.doubleTapWindowMs;
@@ -725,15 +773,20 @@ window.KM = (function () {
                 }
                 state.restartRequired = !!s.restartRequired;
                 paint();
+                configLoaded = true;
                 // Fresh foreground load — refill the recheck budget so the
                 // heal-window poll runs, but stays bounded (see scheduleA11yRecheck).
                 a11yRechecksLeft = A11Y_RECHECK_BUDGET;
                 scheduleA11yRecheck();
             })
-            .catch(function () { toast(tr('keymap.load_failed'), 'error'); });
+            .catch(function () {
+                if (seq < loadLast) return;
+                loadLast = seq;
+                toast(tr('keymap.load_failed'), 'error');
+            });
         // Independent section, independent fetch: a quick-control list failure must not
         // stop the key bindings from painting (and vice-versa).
-        loadQuickControls();
+        if (!qcSaves) loadQuickControls();
     }
 
     // Client-side half of the daemon's load-time self-heal
@@ -862,6 +915,25 @@ window.KM = (function () {
         if (card) card.style.display = state.restartRequired ? '' : 'none';
     }
 
+    // Live automation names by id, from the same endpoint as the picker. A binding stores the name
+    // shown when it was saved, which can be stale or in another language.
+    var automationNames = {};
+    function loadAutomationNames() {
+        fetch('/api/automations/picker', { cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (j) {
+                if (!Array.isArray(j)) return;
+                var next = {};
+                for (var i = 0; i < j.length; i++) {
+                    if (j[i] && j[i].id && j[i].name) next[j[i].id] = j[i].name;
+                }
+                automationNames = next;
+                if (configLoaded) renderList();
+                if (qcLoaded) renderQuickControls();
+            })
+            .catch(function () {});
+    }
+
     function renderList() {
         var list = $('kmList');
         var empty = $('kmEmpty');
@@ -948,6 +1020,7 @@ window.KM = (function () {
 
     function toggleBinding(index, enabled) {
         if (index < 0 || index >= state.bindings.length) return;
+        if (blocked()) { renderList(); return; }
         // Capture the binding OBJECT, not the integer index: persist() is async, and
         // the user can delete/replace another binding (removeBinding's doDelete splices,
         // addBinding's dedup splices) while this POST is in flight — reindexing the
@@ -985,6 +1058,21 @@ window.KM = (function () {
         return tr('keymap.clip_summary_after', { after: afterSeconds });
     }
 
+    // A stored payload as its picker label ('OPEN' → "Open"); a value the list doesn't have stays as stored.
+    function payloadLabel(c, v) {
+        var list = (c && c.payloads) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (String(list[i].v) === String(v)) return tr(list[i].i18n) || String(v);
+        }
+        return v;
+    }
+
+    // "Label: value" with the language's spacing before the colon.
+    function labelValue(label, value) {
+        var v = tr('common.label_value', { label: label, value: value });
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    }
+
     // Human summary of a fire-payload, used when a binding has no stored label.
     function describeAction(a) {
         if (!a) return '';
@@ -1001,9 +1089,10 @@ window.KM = (function () {
         if (a.kind === 'catalog') {
             var c = curatedById(a.key);
             var name = c ? tr(c.i18n) : a.key;
-            return a.payload ? (name + ' — ' + a.payload) : name;
+            return a.payload ? (name + ' — ' + payloadLabel(c, a.payload)) : name;
         }
         if (a.kind === 'api') {
+            if (a.id === 'climate_preset') return tr('keymap.climate_preset_action');
             var ca = curatedById(a.id);
             var nm = ca ? tr(ca.i18n) : (a.path || a.id || 'api');
             // Surface the chosen value so e.g. "Surveillance — enable" reads clearly.
@@ -1033,7 +1122,7 @@ window.KM = (function () {
                 }
             } else if (a.body && a.body.indexOf('"mode"') >= 0) {
                 var m = a.body.match(/"mode"\s*:\s*"([^"]*)"/);
-                if (m) v = m[1];
+                if (m) v = payloadLabel(ca, m[1]);
             } else if (a.body && a.body.indexOf('"position"') >= 0) {
                 // Seat recall/save: the slot lives in the body as "position":N, and
                 // the path is the constant /api/vehicle/seat — surface the slot so
@@ -1065,12 +1154,12 @@ window.KM = (function () {
             return v ? (nm + ' — ' + v) : nm;
         }
         if (a.kind === 'automation') {
-            // Prefer the saved name; fall back to the id so a nameless/older target
-            // still reads. (The daemon always resolves by id, not this label.)
-            return tr('keymap.act_run_automation') + ': ' + (a.name || a.id || '');
+            // Prefer the live picker name (current, in the app language), then the name saved with
+            // the binding, then the id. The daemon always resolves by id, not this label.
+            return labelValue(tr('keymap.act_run_automation'), automationNames[a.id] || a.name || a.id || '');
         }
         if (a.kind === 'actionGroup') {
-            return tr('keymap.act_run_action_group') + ': ' + (a.name || a.id || '');
+            return labelValue(tr('keymap.act_run_action_group'), a.name || a.id || '');
         }
         if (a.kind === 'radio') {
             var rc = matchCuratedByRadio(a.radio);
@@ -1081,9 +1170,10 @@ window.KM = (function () {
         if (a.kind === 'openApp') {
             var appName = a.label || a['package'] || '';
             var suffix = a.split ? ' (' + tr('keymap.split_screen') + ')' : '';
-            return tr('keymap.kind_open_app') + ': ' + appName + suffix;
+            return labelValue(tr('keymap.kind_open_app'), appName + suffix);
         }
-        if (a.kind === 'shell') return tr('keymap.kind_shell') + ': ' + (a.cmd || '');
+        // kind_shell already holds a colon ("Advanced: shell"), so the command follows a dash like the other kinds.
+        if (a.kind === 'shell') return tr('keymap.kind_shell') + ' — ' + (a.cmd || '');
         if (a.kind === 'sequence') {
             var steps = a.steps || [];
             var parts = [];
@@ -1096,6 +1186,7 @@ window.KM = (function () {
     // ───────────────────────── Config toggles ─────────────────────────
 
     function saveConfig() {
+        if (blocked()) { paint(); return; }
         state.enabled = $('kmEnable').checked;
         state.allowAdvanced = $('kmAllowAdvanced').checked;
         persist(function (ok, d) {
@@ -1143,11 +1234,13 @@ window.KM = (function () {
     function onDoubleTapWindowInput() {
         var r = $('kmDoubleTapWindow');
         if (!r) return;
+        if (!configLoaded) { r.value = state.doubleTapWindowMs; return; }
         state.doubleTapWindowMs = parseInt(r.value, 10) || 450;
         var dtVal = $('kmDoubleTapWindowVal');
         if (dtVal) dtVal.textContent = (state.doubleTapWindowMs / 1000).toFixed(1) + BYD.units.secondSuffix(true);
     }
     function onDoubleTapWindowChange() {
+        if (blocked()) { paint(); return; }
         onDoubleTapWindowInput();
         persist(function (ok) {
             if (!ok) toast(tr('keymap.save_failed'), 'error');
@@ -1155,6 +1248,7 @@ window.KM = (function () {
     }
 
     function persist(cb) {
+        if (!configLoaded) { if (cb) cb(false, null); return; }
         fetch('/api/keymap/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1614,7 +1708,12 @@ window.KM = (function () {
     function syncNativeSideEffectWarn(code) {
         var w = $('kmNativeSideEffectWarn');
         if (!w) return;
-        w.style.display = (code != null && NATIVE_SIDE_EFFECT_CODES[code]) ? '' : 'none';
+        var key = code != null ? NATIVE_SIDE_EFFECT_CODES[code] : null;
+        if (key) {
+            w.setAttribute('data-i18n', key);
+            w.textContent = tr(key);
+        }
+        w.style.display = key ? '' : 'none';
     }
 
     function onKnownButtonChange() {
@@ -1855,12 +1954,29 @@ window.KM = (function () {
     // The daemon fires both through one executor, so a button can never do more than a key.
 
     var qcButtons = [];
+    var climateEditId = null;
 
     function loadQuickControls() {
-        fetch('/api/quick-controls').then(function (r) { return r.json(); }).then(function (j) {
-            qcButtons = (j && j.success && j.buttons) ? j.buttons : [];
+        var seq = ++qcSeq, saves = qcSaveVersion, copied = false;
+        fetch('/api/quick-controls').then(function (r) {
+            copied = !!(r && r.headers && typeof r.headers.get === 'function' && r.headers.get('X-OverDrive-Offline') !== null);
+            return r.json();
+        }).then(function (j) {
+            if (!j || !j.success) throw new Error('quick controls read failed');
+            // The phone's saved copy shows only until the car answered; it never replaces the car's list.
+            if (copied && qcLoaded) return;
+            if (seq < qcOk || saves !== qcSaveVersion) return;
+            qcOk = seq;
+            if (seq > qcLast) qcLast = seq;
+            qcButtons = j.buttons || [];
+            // Saving over a copy waits for a read from the car (on reconnect).
+            if (!copied) qcLoaded = true;
             renderQuickControls();
-        }).catch(function () { renderQuickControls(); });
+        }).catch(function () {
+            if (seq < qcLast || saves !== qcSaveVersion) return;
+            qcLast = seq;
+            renderQuickControls();
+        });
     }
 
     function renderQuickControls() {
@@ -1878,6 +1994,17 @@ window.KM = (function () {
             // textContent, never innerHTML — the label is user-authored free text.
             label.textContent = (b.label || b.id) + ' — ' + describeAction(b.action);
             row.appendChild(label);
+            if (isClimatePreset(b.action)) {
+                var edit = document.createElement('button');
+                edit.className = 'btn btn-secondary btn-sm';
+                edit.type = 'button';
+                edit.textContent = tr('common.edit');
+                edit.setAttribute('data-qc-id', b.id);
+                edit.addEventListener('click', function () {
+                    editClimatePreset(this.getAttribute('data-qc-id'));
+                });
+                row.appendChild(edit);
+            }
             var del = document.createElement('button');
             del.className = 'btn btn-danger btn-sm';
             del.type = 'button';
@@ -1897,6 +2024,7 @@ window.KM = (function () {
     // Save the composed action as a dashboard button. Uses the in-progress sequence when
     // one exists (same precedence addBinding uses), else the current single selection.
     function saveQuickControl() {
+        if (qcBlocked()) return;
         var labelEl = $('kmQcLabel');
         var label = labelEl ? labelEl.value.trim() : '';
         if (!label) { toast(tr('keymap.qc_need_label'), 'error'); return; }
@@ -1932,10 +2060,7 @@ window.KM = (function () {
             toast(tr('keymap.voice_assistant_direct_only'), 'warning');
             return;
         }
-        // id is generated, never user-supplied — it is what the fire endpoint resolves.
-        var id = 'qc' + Date.now() + Math.floor(Math.random() * 1000);
-        qcButtons.push({ id: id, label: label, action: action });
-        persistQuickControls(function () {
+        saveQuickControlAction(label, action, function () {
             if (labelEl) labelEl.value = '';
             // BOTH, in this order. resetForm() ends any half-finished KEY binding session —
             // without it editIndex and the captured keycode stay armed, so the next "Save"
@@ -1943,6 +2068,152 @@ window.KM = (function () {
             // not touch the action selects, which clearActionForm() then resets.
             resetForm();
             clearActionForm();
+        });
+    }
+
+    // Shared persistence path for the regular action builder and the climate preset form.
+    function saveQuickControlAction(label, action, onOk) {
+        var id = 'qc' + Date.now() + Math.floor(Math.random() * 1000);
+        qcButtons.push({ id: id, label: label, action: action });
+        persistQuickControls(onOk);
+    }
+
+    function isClimatePreset(action) {
+        return action && action.kind === 'api' && action.id === 'climate_preset'
+            && action.method === 'POST' && action.path === '/api/vehicle/climate-preset';
+    }
+
+    function climatePresetIndex(id) {
+        for (var i = 0; i < qcButtons.length; i++) {
+            if (qcButtons[i] && qcButtons[i].id === id && isClimatePreset(qcButtons[i].action)) return i;
+        }
+        return -1;
+    }
+
+    function setClimatePresetMode() {
+        var editing = climateEditId !== null;
+        var title = $('kmClimatePresetTitle');
+        var label = $('kmClimatePresetSaveLabel');
+        var titleKey = editing ? 'keymap.climate_preset_edit' : 'keymap.climate_preset_title';
+        var saveKey = editing ? 'keymap.save_changes' : 'keymap.climate_preset_save';
+        title.setAttribute('data-i18n', titleKey);
+        title.textContent = tr(titleKey);
+        label.setAttribute('data-i18n', saveKey);
+        label.textContent = tr(saveKey);
+        $('kmClimatePresetCancelBtn').style.display = editing ? '' : 'none';
+    }
+
+    function editClimatePreset(id) {
+        if (qcBlocked()) return;
+        var index = climatePresetIndex(id);
+        if (index < 0) return;
+        var button = qcButtons[index];
+        var body;
+        try {
+            body = JSON.parse(button.action.body);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid preset');
+        } catch (e) {
+            toast(tr('keymap.climate_preset_edit_invalid'), 'error');
+            return;
+        }
+        climateEditId = id;
+        $('kmClimatePresetName').value = button.label || '';
+        $('kmClimatePresetTemp').value = body.temp == null ? '' : String(body.temp);
+        $('kmClimatePresetDuration').value = String(body.durationMinutes);
+        $('kmClimatePresetAirflow').value = body.airflowMode == null ? 'keep' : String(body.airflowMode);
+        $('kmClimatePresetFanSpeed').value = body.fanLevel == null ? 'keep' : String(body.fanLevel);
+        $('kmClimatePresetDriverHeat').value = body.driverHeat == null ? 'keep' : body.driverHeat;
+        $('kmClimatePresetPassengerHeat').value = body.passengerHeat == null ? 'keep' : body.passengerHeat;
+        setClimatePresetMode();
+        $('kmClimatePresetTitle').scrollIntoView();
+    }
+
+    function resetClimatePresetEditor() {
+        climateEditId = null;
+        $('kmClimatePresetName').value = '';
+        $('kmClimatePresetTemp').value = '22';
+        $('kmClimatePresetDuration').value = '20';
+        $('kmClimatePresetAirflow').value = '2';
+        $('kmClimatePresetFanSpeed').value = 'keep';
+        $('kmClimatePresetDriverHeat').value = 'keep';
+        $('kmClimatePresetPassengerHeat').value = 'keep';
+        setClimatePresetMode();
+    }
+
+    function cancelClimatePresetEdit() {
+        if (!qcSaves) resetClimatePresetEditor();
+    }
+
+    function saveClimatePreset() {
+        if (qcBlocked()) return;
+        var nameEl = $('kmClimatePresetName');
+        var label = nameEl ? nameEl.value.trim() : '';
+        if (!label) { toast(tr('keymap.climate_preset_need_name'), 'error'); return; }
+
+        var tempText = $('kmClimatePresetTemp').value.trim();
+        var temp = Number(tempText);
+        if (!tempText || !isFinite(temp) || Math.floor(temp) !== temp || temp < 17 || temp > 31) {
+            toast(tr('keymap.climate_preset_invalid_temp'), 'error');
+            return;
+        }
+        var duration = parseInt($('kmClimatePresetDuration').value, 10);
+        if ([10, 15, 20, 25, 30].indexOf(duration) < 0) {
+            toast(tr('keymap.climate_preset_invalid_duration'), 'error');
+            return;
+        }
+        var airflow = $('kmClimatePresetAirflow').value;
+        var fanSpeed = $('kmClimatePresetFanSpeed').value;
+        var driverHeat = $('kmClimatePresetDriverHeat').value;
+        var passengerHeat = $('kmClimatePresetPassengerHeat').value;
+        if (['keep', 'off', 'low', 'high'].indexOf(driverHeat) < 0
+                || ['keep', 'off', 'low', 'high'].indexOf(passengerHeat) < 0) {
+            toast(tr('keymap.climate_preset_invalid_seat_heat'), 'error');
+            return;
+        }
+        var presetBody = {
+            temp: temp,
+            durationMinutes: duration,
+            driverHeat: driverHeat,
+            passengerHeat: passengerHeat
+        };
+        if (airflow !== 'keep') {
+            var mode = parseInt(airflow, 10);
+            if (mode < 1 || mode > 7 || isNaN(mode)) {
+                toast(tr('keymap.climate_preset_invalid_airflow'), 'error');
+                return;
+            }
+            presetBody.airflowMode = mode;
+        }
+        if (fanSpeed !== 'keep') {
+            var fanLevel = parseInt(fanSpeed, 10);
+            if (fanLevel < 1 || fanLevel > 7 || isNaN(fanLevel)) {
+                toast(tr('keymap.climate_preset_invalid_fan_speed'), 'error');
+                return;
+            }
+            presetBody.fanLevel = fanLevel;
+        }
+        var action = {
+            kind: 'api',
+            id: 'climate_preset',
+            method: 'POST',
+            path: '/api/vehicle/climate-preset',
+            body: JSON.stringify(presetBody)
+        };
+        if (climateEditId !== null) {
+            var index = climatePresetIndex(climateEditId);
+            if (index < 0) {
+                toast(tr('keymap.climate_preset_edit_missing'), 'error');
+                return;
+            }
+            // Keep the ID, position and icon; do not change the working list until the save succeeds.
+            var buttons = qcButtons.slice();
+            var updated = Object.assign({}, buttons[index], { label: label, action: action });
+            buttons[index] = updated;
+            persistQuickControls(resetClimatePresetEditor, buttons);
+            return;
+        }
+        saveQuickControlAction(label, action, function () {
+            if (nameEl) nameEl.value = '';
         });
     }
 
@@ -1963,13 +2234,14 @@ window.KM = (function () {
     }
 
     function removeQuickControl(id) {
-        if (!id) return;
+        if (!id || qcBlocked()) return;
         var index = -1;
         for (var i = 0; i < qcButtons.length; i++) {
             if (qcButtons[i] && qcButtons[i].id === id) { index = i; break; }
         }
         if (index < 0) return;
         function doDelete() {
+            if (qcBlocked()) return;
             // Re-resolve by id: the confirm modal is async, so the array may have changed
             // (another delete landed, or the daemon echo re-rendered) since it opened.
             for (var j = 0; j < qcButtons.length; j++) {
@@ -2000,22 +2272,34 @@ window.KM = (function () {
     // Wholesale replace, mirroring the keymap section: a removed button must actually
     // disappear rather than linger from a key-merge. Re-render from the daemon's echo so
     // the list always shows what was really persisted (labels are clamped server-side).
-    function persistQuickControls(onOk) {
+    function persistQuickControls(onOk, buttons) {
+        if (qcBlocked()) return;
+        qcSaveVersion++;
+        qcSaves++;
+        var done = false;
+        function settled() {
+            if (done) return;
+            done = true;
+            qcSaves--;
+            qcSaveVersion++;
+        }
         fetch('/api/quick-controls', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ buttons: qcButtons })
+            body: JSON.stringify({ buttons: buttons || qcButtons })
         }).then(function (r) { return r.json(); }).then(function (j) {
+            settled();
             if (!j || !j.success) {
                 toast((j && j.error) || tr('keymap.qc_save_failed'), 'error');
                 loadQuickControls();
                 return;
             }
-            qcButtons = j.buttons || qcButtons;
+            qcButtons = j.buttons || buttons || qcButtons;
             renderQuickControls();
             toast(tr('keymap.qc_saved'), 'success');
             if (onOk) onOk();
         }).catch(function () {
+            settled();
             toast(tr('keymap.qc_save_failed'), 'error');
             loadQuickControls();
         });
@@ -2091,6 +2375,7 @@ window.KM = (function () {
     }
 
     function addBinding() {
+        if (blocked()) return;
         var keycode = parseInt($('kmManualKeycode').value, 10);
         if (!keycode && captured) keycode = captured;
         if (!keycode || keycode <= 0) { toast(tr('keymap.need_keycode'), 'error'); return; }
@@ -2456,6 +2741,7 @@ window.KM = (function () {
     }
 
     function removeBinding(index) {
+        if (blocked()) return;
         // Do the actual delete once confirmed.
         function doDelete() {
             state.bindings.splice(index, 1);
@@ -2538,9 +2824,11 @@ window.KM = (function () {
         updateClipWindowLabels();
         renderList();
         renderQuickControls();
+        setClimatePresetMode();
         renderSteps();
         setFormMode(editIndex >= 0);
         formDirty = wasDirty;
+        loadAutomationNames();
     }
 
     function init() {
@@ -2600,6 +2888,29 @@ window.KM = (function () {
         // effect of programmatic setup; the form is pristine at rest, so clear it.
         formDirty = false;
         load();
+        loadAutomationNames();
+        if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            BYD.offline.onReconnect(onReconnect);
+        }
+    }
+
+    // A loaded binding list is the user's working copy; only one that never loaded is read again. Quick
+    // controls read again unless a save is on its way. While hidden: on the next return to the page, once.
+    var reconnectDeferred = false;
+    function onReconnect() {
+        if (document.hidden) {
+            if (reconnectDeferred) return;
+            reconnectDeferred = true;
+            document.addEventListener('visibilitychange', function shown() {
+                if (document.hidden) return;
+                document.removeEventListener('visibilitychange', shown);
+                reconnectDeferred = false;
+                onReconnect();
+            });
+            return;
+        }
+        if (!configLoaded) load();
+        else if (!qcSaves) loadQuickControls();
     }
 
     // Flag the form dirty on any user edit of the given input.
@@ -2629,6 +2940,8 @@ window.KM = (function () {
         addBinding: addBinding,
         loadQuickControls: loadQuickControls,
         saveQuickControl: saveQuickControl,
+        saveClimatePreset: saveClimatePreset,
+        cancelClimatePresetEdit: cancelClimatePresetEdit,
         toggleBinding: toggleBinding,
         goAdd: goAdd,
         openA11ySettings: openA11ySettings

@@ -5,21 +5,19 @@ import android.os.SystemClock
 import android.util.Log
 import com.overdrive.app.navmap.nav.CongestionSpan
 import com.overdrive.app.navmap.nav.GeoPoint
+import com.overdrive.app.navmap.nav.NavGeometry
 import com.overdrive.app.navmap.nav.NavRoute
 import com.overdrive.app.navmap.nav.NavRouting
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -69,8 +67,7 @@ class TrafficRefreshController(private val host: Host) {
         private const val PROJECT_RADIUS_M = 40.0
         // Grid cell ≥ query radius + half the indexing step, so a 3×3 cell lookup is exhaustive.
         private const val CELL_M = 100.0
-        private const val EARTH_RADIUS_M = 6_371_000.0
-        private const val M_PER_DEG = EARTH_RADIUS_M * PI / 180.0
+        private const val M_PER_DEG = NavGeometry.METERS_PER_DEGREE
     }
 
     private class Request(
@@ -353,13 +350,7 @@ class TrafficRefreshController(private val host: Host) {
         if (!(traveledM > 0.0)) return 0
         var acc = 0.0
         for (i in 1 until points.size) {
-            val a = points[i - 1]
-            val b = points[i]
-            val dLat = Math.toRadians(b.lat - a.lat)
-            val dLng = Math.toRadians(b.lng - a.lng)
-            val h = sin(dLat / 2) * sin(dLat / 2) +
-                cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLng / 2) * sin(dLng / 2)
-            acc += EARTH_RADIUS_M * 2 * atan2(sqrt(h), sqrt(1 - h))
+            acc += NavGeometry.haversineMeters(points[i - 1], points[i])
             if (acc > traveledM) return i - 1
         }
         return max(0, points.size - 2)

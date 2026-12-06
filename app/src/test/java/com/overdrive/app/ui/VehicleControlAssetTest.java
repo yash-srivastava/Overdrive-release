@@ -58,7 +58,7 @@ public class VehicleControlAssetTest {
         String html = readRepositoryFile("app/src/main/assets/web/local/vehicle-control.html");
         String css = readRepositoryFile("app/src/main/assets/web/shared/vehicle-control.css");
 
-        assertTrue(html.contains("vehicle-control.css?v=51"));
+        assertTrue(html.contains("vehicle-control.css?v=58"));
         assertTrue(css.contains("order: 3;"));
         assertTrue(css.contains("flex: 0 0 100%;"));
         assertTrue(css.contains(".vc-bar { left: 0; right: 0; bottom: 0; }"));
@@ -440,7 +440,8 @@ public class VehicleControlAssetTest {
         assertTrue(script.replace("\r", "").contains(
                 "// the vendor download. _startImmersiveScene rebuilds it from scratch.\n"
                         + "        this.initColorPicker();"));
-        assertTrue(script.contains("if (!this.baseColor) return;"));
+        // An early pick is saved and painted once the scene exists.
+        assertTrue(script.contains("if (this.baseColor) this.applyColor(hex, false);"));
         assertTrue(script.contains("_teardownImmersiveScene: function()"));
 
         // The toggle loads the vendor stack from the page's own list rather
@@ -636,8 +637,10 @@ public class VehicleControlAssetTest {
                 + count(html, "data-state=\"3\" disabled")
                 + count(html, "data-state=\"4\" disabled")
                 + count(html, "data-state=\"5\" disabled"));
-        assertTrue(html.contains("vehicle-control.js?v=vclite38"));
+        assertTrue(html.contains("vehicle-control.js?v=vclite60"));
         assertTrue(script.contains("fetch('/api/vehicle/ac-charge-current-limit')"));
+        assertTrue(script.contains("fetch('/api/vehicle/v2l')"));
+        assertTrue(script.contains("self.apiPost('/api/vehicle/v2l'"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/ac-charge-current-limit'"));
         assertTrue(script.contains("startAcChargeCurrentSync: function()"));
         assertTrue(script.contains("}, 15 * 1000);"));

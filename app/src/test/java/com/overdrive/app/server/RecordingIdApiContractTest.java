@@ -20,14 +20,17 @@ public class RecordingIdApiContractTest {
         String handle = methodBody(source, "public static boolean handle(");
         String range = methodBody(source, "public static boolean handleWithRange(");
 
-        assertBefore(handle, "path.startsWith(\"/thumb/id/\")",
+        assertTrue(handle.contains("return handleWithRange(method, path, body, null, null, out);"));
+        assertBefore(range, "path.startsWith(\"/thumb/id/\")",
                 "path.startsWith(\"/thumb/\")");
-        assertBefore(handle, "path.startsWith(\"/video/id/\")",
-                "path.startsWith(\"/video/\")");
-        assertBefore(handle, "path.startsWith(\"/api/recordings/id/\")",
+        assertBefore(range, "path.startsWith(\"/api/recordings/id/\")",
                 "path.startsWith(\"/api/recordings/\")");
+        assertBefore(range, "path.startsWith(\"/api/events/id/\")",
+                "path.startsWith(\"/api/events/\")");
         assertBefore(range, "path.startsWith(\"/video/id/\")",
                 "path.startsWith(\"/video/\")");
+        assertTrue(range.contains("streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);"));
+        assertTrue(range.contains("streamVideo(out, filename, mediaRequestedPath(path), rangeHeader, ifNoneMatchHeader);"));
         assertTrue(source.contains("RecordingsIndex.getInstance().resolveById(recordingId)"));
         assertTrue(methodBody(source, "private static void serveThumbnailById")
                 .contains("File hero = findRequestedMediaFile("));
@@ -46,7 +49,8 @@ public class RecordingIdApiContractTest {
                 .contains("removeByPath(absMp4Path)"));
         assertFalse(methodBody(api, "private static void deleteSidecars")
                 .contains("remove(filename)"));
-        assertTrue(watcher.contains("removeByPath(new File(dir, path).getAbsolutePath())"));
+        assertTrue(watcher.contains("removeByPath(mp4Path)"));
+        assertTrue(watcher.contains("queue.submit(new File(dir, path).getAbsolutePath()"));
         assertFalse(storage.contains("remove(file.getName())"));
         assertTrue(methodBody(api, "private static void deleteSidecars")
                 .contains("RecordingIdentity.fromPath(mp4File.getAbsolutePath()).recordingId"));
@@ -56,6 +60,15 @@ public class RecordingIdApiContractTest {
                 .contains("int batchSize = idCount + filenameCount"));
         assertTrue(methodBody(api, "private static void serveEventTimeline")
                 .contains("filename.substring(0, filename.length() - \".mp4\".length())"));
+    }
+
+    @Test
+    public void watchedAcknowledgementSyncsBeforeReturningSuccess() throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/RecordingsIndex.java");
+        String mark = methodBody(source, "public synchronized boolean markWatched(");
+        assertBefore(mark, "save.executeUpdate()", "sync.execute(\"CHECKPOINT SYNC\")");
+        assertBefore(mark, "sync.execute(\"CHECKPOINT SYNC\")", "return Boolean.TRUE");
     }
 
     private static void assertBefore(String source, String first, String second) {

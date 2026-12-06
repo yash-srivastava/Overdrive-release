@@ -1,6 +1,7 @@
 package com.overdrive.app.byd;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.Messages;
 
 import java.io.DataInputStream;
 import java.net.InetAddress;
@@ -167,7 +168,7 @@ public final class MessageOverlayController {
                 String reason = input.readUTF();
                 if (!token.equals(receivedToken)) {
                     return DisplayResult.failed(
-                            "Message acknowledgement was rejected");
+                            Messages.get("communicate.message_ack_rejected"));
                 }
                 boolean displayed = "DISPLAYED".equals(status);
                 boolean reasonGiven = reason != null && !reason.trim().isEmpty();
@@ -179,15 +180,17 @@ public final class MessageOverlayController {
                             ? DisplayResult.degraded(reason.trim())
                             : DisplayResult.displayed();
                 }
-                return DisplayResult.failed(
-                        reasonGiven ? reason : "The car could not display the message");
+                // The app process reports English detail: keep it in the log and return the
+                // catalog text, which the Communicate page shows.
+                if (reasonGiven) logger.warn("Message not displayed: " + reason.trim());
+                return DisplayResult.failed(Messages.get("communicate.message_display_failed"));
             } catch (SocketTimeoutException timeout) {
                 return DisplayResult.failed(
-                        "The car did not acknowledge the message");
+                        Messages.get("communicate.message_no_ack"));
             }
         } catch (Throwable error) {
             logger.warn("Message acknowledgement failed: " + error.getMessage());
-            return DisplayResult.failed("The car message service is unavailable");
+            return DisplayResult.failed(Messages.get("communicate.message_service_unavailable"));
         }
     }
 

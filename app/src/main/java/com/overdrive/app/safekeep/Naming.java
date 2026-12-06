@@ -1,5 +1,7 @@
 package com.overdrive.app.safekeep;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -77,7 +79,7 @@ public final class Naming {
             } catch (Exception ignored) {
             }
         }
-        return f.lastModified();
+        return RemovableStorageFs.lastModified(f);
     }
 
     /** Base name without extension; strips the sidecar suffixes too. */
@@ -180,10 +182,6 @@ public final class Naming {
 
     public static String tripsDir(SafeKeepConfig cfg, SafeKeepConfig.Destination d) {
         return root(cfg, d) + (d.humanLayout ? "/.overdrive" : "") + "/trips";
-    }
-
-    public static String telemetryDir(SafeKeepConfig cfg, SafeKeepConfig.Destination d) {
-        return root(cfg, d) + (d.humanLayout ? "/.overdrive" : "") + "/telemetry";
     }
 
     public static String settingsDir(SafeKeepConfig cfg, SafeKeepConfig.Destination d) {

@@ -765,7 +765,6 @@
          greeting) — pairs with the OVERDRIVE overline above and the live
          status row of chips below. Locale catalogs auto-translate. -->
     <string name="dashboard_hero_headline">Na zegarku</string>
-    <string name="dashboard_modern_vehicle_status">Stan pojazdu</string>
     <string name="dashboard_subtitle_all_systems">Wszystkie systemy online</string>
     <string name="dashboard_subtitle_some_offline">%1$d of %2$d services online</string>
     <string name="dashboard_subtitle_no_tunnel">Dostęp zdalny offline</string>
@@ -862,7 +861,6 @@
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Bezpieczeństwo</string>
     <string name="settings_security_subtitle">Zablokuj aplikację OverDrive, aby pasażerowie i valety nie mogli otworzyć jej bez twojego kodu PIN.</string>
-    <string name="settings_security_stance_title">Tylko blokada interfejsu użytkownika</string>
     <string name="settings_security_stance_body">Nadzór, nagrywanie, odstraszanie, alarmy i usługi w tle są nadal uruchomione, gdy aplikacja jest zablokowana. PIN bramuje interfejs OverDrive, nic innego.</string>
     <string name="settings_security_overline_lock">Blokada aplikacji</string>
     <string name="settings_security_overline_recovery">Pominięcie kodu PIN</string>

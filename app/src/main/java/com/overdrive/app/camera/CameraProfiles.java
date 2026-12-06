@@ -1,5 +1,8 @@
 package com.overdrive.app.camera;
 
+import com.overdrive.app.setup.VehicleSetupPlan;
+import com.overdrive.app.surveillance.RecordingEngine;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -25,6 +28,7 @@ public final class CameraProfiles {
     public static final String PROFILE_DILINK5_SEALION7 = "dilink5_sealion7";
     public static final String PROFILE_CAMERA2_AVM = "camera2_avm";
     public static final String PROFILE_DILINK100_AVM = "dilink100_avm";
+    public static final String PROFILE_SEAL_U_DMI_DILINK3 = "seal_u_dmi_dilink3";
 
     /** Role shown in each super-frame slice (slice1..slice4) when the HAL names no order. */
     public static final CameraRole[] CAMERA2_DEFAULT_SLICE_ROLES = {
@@ -55,6 +59,20 @@ public final class CameraProfiles {
         legacyMappings.put(CameraRole.PANO_RIGHT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_3));
         legacyMappings.put(CameraRole.PANO_REAR, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_1));
         legacyMappings.put(CameraRole.PANO_LEFT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_2));
+
+        // On the tested DiLink 3.0 unit, slot 1 opens without delivering frames;
+        // slot 0 supplies the legacy strip in the same rear/left/right/front order.
+        register(new CameraProfile(
+                PROFILE_SEAL_U_DMI_DILINK3,
+                "BYD Seal U DM-i (DiLink 3.0)",
+                0,
+                5120,
+                960,
+                0,
+                1280,
+                960,
+                legacyMappings,
+                FOV_DEG_DEFAULT));
 
         register(new CameraProfile(
                 PROFILE_LEGACY_SEAL_ATTO,
@@ -106,27 +124,6 @@ public final class CameraProfiles {
                 FOV_DEG_DEFAULT,
                 1920,
                 1080));
-
-        // Field-verified on a DiLink 100 New E2 GS X (Android 14): BYD's
-        // AVMCamera opens pano_h camera 0 at 5120x960 through bmmcameraserver.
-        // Slices left to right are front, right, left, rear (the same order the
-        // Camera2 360 HAL default names).
-        EnumMap<CameraRole, CameraSourceRef> dilink100Mappings = new EnumMap<>(CameraRole.class);
-        dilink100Mappings.put(CameraRole.PANO_FRONT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_1));
-        dilink100Mappings.put(CameraRole.PANO_RIGHT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_2));
-        dilink100Mappings.put(CameraRole.PANO_LEFT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_3));
-        dilink100Mappings.put(CameraRole.PANO_REAR, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_4));
-        register(new CameraProfile(
-                PROFILE_DILINK100_AVM,
-                "BYD DiLink 100 (AVMCamera, field verified)",
-                DiLink100Platform.PANO_CAMERA_ID,
-                5120,
-                960,
-                0,
-                1280,
-                960,
-                dilink100Mappings,
-                FOV_DEG_DEFAULT));
 
         EnumMap<CameraRole, CameraSourceRef> tangMappings = new EnumMap<>(legacyMappings);
         tangMappings.put(CameraRole.WINDSHIELD, CameraSourceRef.direct(0));
@@ -189,6 +186,30 @@ public final class CameraProfiles {
                 FOV_DEG_DEFAULT);
     }
 
+    /**
+     * BYD100F DiLink 100 in Default mode: BYD's AVMCamera camera 0 (pano_h) at 5120x960, slices
+     * front, right, left, rear (field verified on a New E2, #741). Not in {@link #PROFILES} for the
+     * same reason as {@link #camera2Avm}: only the head unit selects it.
+     */
+    public static CameraProfile dilink100Avm() {
+        EnumMap<CameraRole, CameraSourceRef> mappings = new EnumMap<>(CameraRole.class);
+        PanoramicSlice[] slices = PanoramicSlice.values();
+        for (int i = 0; i < 4; i++) {
+            mappings.put(CAMERA2_DEFAULT_SLICE_ROLES[i], CameraSourceRef.panoramicSlice(slices[i]));
+        }
+        return new CameraProfile(
+                PROFILE_DILINK100_AVM,
+                "BYD DiLink 100 (AVMCamera, field verified)",
+                DiLink100Platform.PANO_CAMERA_ID,
+                5120,
+                960,
+                0,
+                1280,
+                960,
+                mappings,
+                FOV_DEG_DEFAULT);
+    }
+
     static boolean isPanoRolePermutation(CameraRole[] roles) {
         if (roles == null || roles.length != 4) return false;
         java.util.EnumSet<CameraRole> seen = java.util.EnumSet.noneOf(CameraRole.class);
@@ -203,6 +224,11 @@ public final class CameraProfiles {
     }
 
     public static CameraProfile infer(String vehicleModel) {
+        return infer(vehicleModel, null, null, null);
+    }
+
+    static CameraProfile infer(String vehicleModel, String cameraMode,
+            String buildProduct, String buildDevice) {
         if (vehicleModel != null) {
             String normalized = vehicleModel.toLowerCase(Locale.US)
                     .replace("-", "")
@@ -210,6 +236,11 @@ public final class CameraProfiles {
                     .replace(" ", "");
             if (normalized.contains("atto3") || normalized.contains("yuanplus")) {
                 return get(PROFILE_ATTO_3);
+            }
+            if (("sealudmi".equals(normalized) || "bydsealudmi".equals(normalized))
+                    && VehicleSetupPlan.MODE_DEFAULT.equals(cameraMode)
+                    && RecordingEngine.isDiLink3HeadUnit(buildProduct, buildDevice)) {
+                return get(PROFILE_SEAL_U_DMI_DILINK3);
             }
         }
 

@@ -45,48 +45,6 @@ public class PanoramicCameraGpu {
     private static final int PHYSICAL_CAMERA_ID = 1;
     private static final int MAX_CAMERA_ID = 5;     // Probe camera IDs 0-5
 
-    /** Sentry-restart straddle token. The CameraDaemon dilink4 ACC-OFF
-     *  handler acquires this BEFORE calling gpuPipeline.stop(), so the
-     *  BydApaViewpointHelper observer set never goes empty during the
-     *  close+gate+reopen window. Releases automatically on ACC ON or after
-     *  the new pipeline registers its own per-instance token (whichever
-     *  comes first). Mirrors oem's behaviour where the FlameoutService
-     *  keeps no observer of its own but the new C5319i registers its
-     *  fresh C5920a into C6498a.observerSet during the reopen, BEFORE the
-     *  caller's own MainService-side C5320a was released — so the set
-     *  stays non-empty across the whole flow.
-     *
-     *  We approximate that by acquiring the bridge token explicitly at
-     *  ACC-OFF (before stop) and releasing it explicitly after start
-     *  completes. Use a static singleton — there's only ever one ACC-OFF
-     *  in flight per process. */
-    private static final Object SENTRY_BRIDGE_TOKEN = new Object() {
-        @Override public String toString() { return "sentry-bridge"; }
-    };
-    private static volatile boolean sentryBridgeHeld = false;
-
-    /** Called by CameraDaemon at ACC-OFF, BEFORE gpuPipeline.stop().
-     *  Idempotent. */
-    public static void acquireSentryBridgeViewpoint() {
-        if (sentryBridgeHeld) {
-            logger.info("sentry-bridge token already held");
-            return;
-        }
-        BydApaViewpointHelper.acquire(SENTRY_BRIDGE_TOKEN);
-        sentryBridgeHeld = true;
-        logger.info("sentry-bridge viewpoint token acquired (straddling stop+reopen)");
-    }
-
-    /** Called by CameraDaemon AFTER gpuPipeline.start() returns successfully
-     *  (the new pipeline instance has acquired its own per-instance token).
-     *  Also called on ACC ON as a safety net. Idempotent. */
-    public static void releaseSentryBridgeViewpoint() {
-        if (!sentryBridgeHeld) return;
-        BydApaViewpointHelper.release(SENTRY_BRIDGE_TOKEN);
-        sentryBridgeHeld = false;
-        logger.info("sentry-bridge viewpoint token released");
-    }
-
     // AVMCamera surface mode — 0 works on Seal, Atto 1 may need different value
     // Set via setCameraSurfaceMode() before start() for per-model override.
     // On the oem SurfaceTexture path this same value is the previewIndex
@@ -94,7 +52,7 @@ public class PanoramicCameraGpu {
     // output, 1-4=individual viewpoints.
     private int cameraSurfaceMode = 0;
 
-    // Frame-ingestion path selector. Three modes, persisted in unified
+    // Frame-ingestion path selector, persisted in unified
     // config under camera.cameraMode:
     //   "default" → legacy ImageReader + 4-strip → 2x2 rearrangement.
     //   "dilink4" → oem SurfaceTexture (addTexture + setTexture +
@@ -103,6 +61,8 @@ public class PanoramicCameraGpu {
     //               preview port 0 unchanged.
     //   "dilink5" → fast_cam_capture DMA-BUFs composited into a persistent
     //               GL_TEXTURE_2D, with a CPU upload fallback.
+    //   "surfacetexture" → opt-in Surface(SurfaceTexture) preview consumer,
+    //                      with the existing legacy strip layout and mapping.
     //
     // Resolved at construction. 0=legacy strip, 1=full-frame passthrough,
     // 3=DiLink 4 remapped 2x2 mosaic.
@@ -112,10 +72,27 @@ public class PanoramicCameraGpu {
     // session on the AVM super-frame camera instead of AVMCamera.
     private final boolean USE_CAMERA2_AVM_PATH =
         com.overdrive.app.camera.camera2.Camera2Platform.isSelected();
+    private final boolean USE_AVM_SURFACE_TEXTURE_PATH =
+        AvmSurfaceTexturePlatform.isSelected();
     private final int CAMERA_LAYOUT_MODE = resolveCameraLayoutModeFromConfig();
     private final boolean USE_OEM_SURFACE_TEXTURE_PATH = CAMERA_LAYOUT_MODE != 0;
     private final boolean USE_DILINK4_AVM_PATH =
         USE_OEM_SURFACE_TEXTURE_PATH && !USE_DILINK5_QCARCAM_PATH;
+    private final boolean USE_SURFACE_TEXTURE_CONSUMER =
+        USE_OEM_SURFACE_TEXTURE_PATH || USE_AVM_SURFACE_TEXTURE_PATH;
+    // Legacy strip path only: Camera2 paces at acquisition and DiLink 4/5 own their rate.
+    private final boolean PACE_LEGACY_RECORDER =
+        !USE_DILINK5_QCARCAM_PATH && !USE_CAMERA2_AVM_PATH && !USE_OEM_SURFACE_TEXTURE_PATH;
+    private final RecorderFramePacer recorderPacer = new RecorderFramePacer();
+    // DiLink 3 reader: the HAL stays at its native rate and frames are picked by
+    // capture time (BYD's own limiter spaces them unevenly). Kill switch:
+    // camera.evenCadence=false.
+    private final boolean EVEN_CADENCE = PACE_LEGACY_RECORDER && !USE_SURFACE_TEXTURE_CONSUMER
+        && com.overdrive.app.surveillance.RecordingEngine.defaultIsCpu()
+        && resolveEvenCadenceFromConfig();
+    private final CaptureCadenceGate cadenceGate = new CaptureCadenceGate();  // GL thread
+    private final FrameCadenceStats cadenceStats = new FrameCadenceStats();   // GL thread
+    private final FrameCadenceStats halCadenceStats = new FrameCadenceStats(); // GL thread
     // DiLink 4-only compatibility path: leave the OEM panorama output untouched
     // and consume preview port 0 exactly as supplied by the HAL.
     private final boolean USE_PASSIVE_APA_MODE =
@@ -135,7 +112,8 @@ public class PanoramicCameraGpu {
     // the native AVM losing its reverse-gear feed while we keep recording.
     //
     // Opt-in per vehicle via camera.decoupledEncoderLane (default false =
-    // shipped zero-copy behaviour, bit-identical). Applied at pipeline
+    // shipped zero-copy behaviour, bit-identical), except BYD100F where an
+    // unset flag defaults on (DecoupledEncoderLanePolicy, #1001). Applied at pipeline
     // construction like every other USE_* path selector — never hot-swapped.
     // Legacy path only: DiLink 5 already publishes app-owned 2D textures
     // (native DMA compositor) and DiLink 4's SurfaceTexture path has a
@@ -144,13 +122,17 @@ public class PanoramicCameraGpu {
         !USE_OEM_SURFACE_TEXTURE_PATH
         && !USE_DILINK5_QCARCAM_PATH
         && !USE_CAMERA2_AVM_PATH
+        && !USE_AVM_SURFACE_TEXTURE_PATH
+        // The CPU recording engine never waits on the encoder: no lane needed.
+        && !com.overdrive.app.surveillance.RecordingEngine.isCpuEngineEnabled()
         && resolveDecoupledEncoderLaneFromConfig();
 
     private static boolean resolveDecoupledEncoderLaneFromConfig() {
         try {
             org.json.JSONObject cam = com.overdrive.app.config.UnifiedConfigManager
                 .loadConfig().optJSONObject("camera");
-            return cam != null && cam.optBoolean("decoupledEncoderLane", false);
+            // Unset = platform default (on for BYD100F, off elsewhere): DecoupledEncoderLanePolicy.
+            return DecoupledEncoderLanePolicy.resolve(cam);
         } catch (Throwable t) {
             return false;
         }
@@ -161,6 +143,77 @@ public class PanoramicCameraGpu {
      *  camera sampler variant rides the existing {@link #isTexture2D()}. */
     public boolean isDecoupledEncoderLane() {
         return USE_DECOUPLED_ENCODER_LANE;
+    }
+
+    // CPU recording engine: the legacy/Camera2 ImageReader can hand the same
+    // frame to the GPU and the CPU. Requested before start(); applies to every
+    // reader created afterwards.
+    private volatile boolean cpuRecordingFramesRequested;
+    private volatile boolean cpuFrameReaderActive;
+    private boolean cpuReaderCreated;       // GL thread
+    private volatile boolean cpuReaderFramesSeen;
+
+    /** Ask for CPU-readable camera frames (CPU recording engine). Call before start(). */
+    public void setCpuRecordingFrames(boolean enabled) {
+        cpuRecordingFramesRequested = enabled;
+    }
+
+    /** True when the active camera reader delivers CPU-readable YUV frames. */
+    public boolean isCpuFrameReader() {
+        return cpuFrameReaderActive;
+    }
+
+    /** Why this instance's camera path can't feed the CPU engine (RecordingEngine.WHY_*), or null. */
+    public String cpuFrameBlocker() {
+        if (USE_DILINK5_QCARCAM_PATH || USE_SURFACE_TEXTURE_CONSUMER) {
+            return com.overdrive.app.surveillance.RecordingEngine.WHY_CAMERA_MODE;
+        }
+        if (USE_DECOUPLED_ENCODER_LANE) {
+            return com.overdrive.app.surveillance.RecordingEngine.WHY_DECOUPLED_LANE;
+        }
+        return null;
+    }
+
+    /** True when config asks for the decoupled lane on this camera path (ignores the CPU engine). */
+    public static boolean decoupledLaneConfigured() {
+        try {
+            return !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                && resolveCameraLayoutModeFromConfig() == 0
+                && !com.overdrive.app.camera.camera2.Camera2Platform.isSelected()
+                && !AvmSurfaceTexturePlatform.isSelected()
+                && resolveDecoupledEncoderLaneFromConfig();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Same check from config, before a camera instance exists. */
+    public static String cpuRecordingFrameBlocker() {
+        try {
+            if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                    || resolveCameraLayoutModeFromConfig() != 0
+                    || AvmSurfaceTexturePlatform.isSelected()) {
+                return com.overdrive.app.surveillance.RecordingEngine.WHY_CAMERA_MODE;
+            }
+            return null;
+        } catch (Throwable t) {
+            return com.overdrive.app.surveillance.RecordingEngine.WHY_CAMERA_MODE;
+        }
+    }
+
+    private static boolean resolveEvenCadenceFromConfig() {
+        try {
+            org.json.JSONObject cam = com.overdrive.app.config.UnifiedConfigManager
+                .loadConfig().optJSONObject("camera");
+            return cam == null || cam.optBoolean("evenCadence", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Rate to ask the HAL for: its native rate when {@link CaptureCadenceGate} paces instead. */
+    private int halFpsFor(int fps) {
+        return EVEN_CADENCE && CaptureCadenceGate.handles(fps) ? CaptureCadenceGate.NATIVE_FPS : fps;
     }
 
     private static int resolveCameraLayoutModeFromConfig() {
@@ -189,6 +242,12 @@ public class PanoramicCameraGpu {
      *  3 = DiLink 4 four-corner remap. */
     public int getCameraLayoutMode() {
         return CAMERA_LAYOUT_MODE;
+    }
+
+    /** Legacy AVMCamera strip path (not DiLink 4/5 or Camera2). */
+    public boolean isLegacyAvmPath() {
+        return !USE_OEM_SURFACE_TEXTURE_PATH && !USE_DILINK5_QCARCAM_PATH
+            && !USE_CAMERA2_AVM_PATH;
     }
     
     // Camera ID override — set via setCameraId() before start()
@@ -268,6 +327,10 @@ public class PanoramicCameraGpu {
     // by createCameraSurfaceTexture(), freed by releaseCameraConsumer().
     // Bound directly to cameraTextureId — no separate gralloc handoff.
     private volatile SurfaceTexture cameraSurfaceTexture;
+    // Only the opt-in mode populates this map. Each adapter retains its exact
+    // Surface binding so a late close cannot detach a replacement consumer.
+    private final java.util.Map<Object, AvmSurfaceTextureBackend> surfaceTextureBackends =
+        new java.util.IdentityHashMap<>();
 
     // DiLink 4 SurfaceTexture callbacks MUST NOT run on glHandler. The render
     // runnable blocks that looper in frameSync.wait(), so a callback posted to
@@ -312,6 +375,7 @@ public class PanoramicCameraGpu {
     private boolean windshieldFrameReady = false;
     private Image windshieldBoundImage;
     private HardwareBuffer windshieldBoundHwBuffer;
+    private com.overdrive.app.surveillance.CpuFrameSource windshieldBoundCpuSource;  // GL thread
     private long windshieldFrameCount = 0;
     // GL-thread-confined: fps last pushed to the legacy windshield HAL; 0 = untracked path.
     private int windshieldAppliedFps = 0;
@@ -445,9 +509,6 @@ public class PanoramicCameraGpu {
     // requested (HAL clamp; e.g. user requests 30, HAL emits ~26).
     private volatile float measuredFps = 0f;
     private long lastFrameTime = 0;
-    // Monotonic timestamp of an actual newly bound camera frame. Keep this
-    // separate from lastFrameTime, which also has watchdog/open-path writes.
-    private volatile long lastCameraFrameElapsedMs = 0L;
     private volatile long lastCameraStartTime = 0;
     // DiLink 4: track last error-restart so we can throttle tight reopen
     // loops when the HAL keeps emitting event=8. oem-parity: 60 s, not 30 s.
@@ -688,7 +749,10 @@ public class PanoramicCameraGpu {
         }
         return cameraYielded
                 || (cameraCoordinator != null
-                        && cameraCoordinator.isCameraYielded());
+                        && cameraCoordinator.isCameraYielded())
+                // BYD100F (#1911): a stood-down camera is reopened only by its trigger, so a
+                // reacquire neither opens it nor counts a failure towards the daemon restart.
+                || (byd100fRecovery && Byd100fCameraRecovery.isStoodDown());
     }
 
     private void beginDiLink5Reacquire(String reason) {
@@ -839,7 +903,6 @@ public class PanoramicCameraGpu {
                     cameraObj = null;
                     if (cameraCoordinator != null) {
                         cameraCoordinator.resetEventCallbackState();
-                        cameraCoordinator.notifyPosCloseCamera();
                     }
                 }
                 attemptReacquireOnGlThread();
@@ -909,7 +972,6 @@ public class PanoramicCameraGpu {
                 cameraObj = null;
                 if (cameraCoordinator != null) {
                     cameraCoordinator.resetEventCallbackState();
-                    cameraCoordinator.notifyPosCloseCamera();
                 }
                 lastRealFrameTimeSt = 0L;
                 lastFrameTime = 0L;
@@ -1076,6 +1138,8 @@ public class PanoramicCameraGpu {
     // Snapshot of frameCounter at the start of the current open. If frameCounter
     // hasn't advanced past this by the next restart, that open delivered nothing.
     private volatile long frameCounterAtOpen = 0;
+    // Bumped on every successful open; a queued legacy restart is stale once it changes.
+    private volatile long cameraOpenSeq = 0;
     // Set true while an escalation is in flight so the watchdog stops posting
     // bare restartCameraAfterError() until the full rebuild completes (and
     // resets it via notePipelineRestarted()).
@@ -1280,6 +1344,17 @@ public class PanoramicCameraGpu {
     // compareAndSet(false,true)==false and returns; only the winner runs the
     // close/open sequence and is responsible for clearing the flag.
     private final AtomicBoolean restartInProgress = new AtomicBoolean(false);
+    // Bumped each time a restart claims restartInProgress, so the recording manager can tell one
+    // restart episode from the next (#1001).
+    private final java.util.concurrent.atomic.AtomicLong restartEpisode =
+        new java.util.concurrent.atomic.AtomicLong();
+
+    /** Claims restartInProgress and starts a new restart episode; false if one already runs. */
+    private boolean claimRestart() {
+        if (!restartInProgress.compareAndSet(false, true)) return false;
+        restartEpisode.incrementAndGet();
+        return true;
+    }
     // Exact ownership fences for legacy startup/open work. AVMCamera.open() is
     // an uninterruptible vendor Binder call and publishes cameraObj before all
     // attach/start steps finish. stop() must not close that partial object or
@@ -1307,10 +1382,6 @@ public class PanoramicCameraGpu {
     }
     private CameraYieldListener yieldListener;
     
-    // CPU usage monitoring
-    private long lastCpuCheckTime = 0;
-    private static final long CPU_CHECK_INTERVAL_MS = 10000;  // Every 10 seconds
-    
     // Stats logging (time-based, not frame-based)
     private long lastStatsTime = 0;
     private int lastStatsFrameCount = 0;
@@ -1327,26 +1398,18 @@ public class PanoramicCameraGpu {
     private long stageWorstAcquireNs = 0;
     private long stageWorstMosaicNs = 0;
     private int stageWindowFrames = 0;
-
-    // AI readback throttle — frame-counter modulo, NOT wall-clock.
-    // Wall-clock throttling is fragile when readback duration approaches the
-    // interval: the GL thread spends ~117ms per frame (mosaic+swap+readback),
-    // which guarantees `now - lastReadback >= 95ms` on every loop, so 100% of
-    // frames trigger readback and the pipeline collapses to ~8 fps.
-    // Frame-modulo couples AI rate directly to HAL emission rate. With HAL
-    // emitting at ~26 fps (ImageReader path), every 3rd frame is ~8.6 AI fps,
-    // matching V2 motion's 10 fps internal cadence. If HAL rate changes, AI
-    // rate scales proportionally and the GL thread budget stays balanced.
-    private static final int AI_READBACK_FRAME_MODULO = 3;
+    // Worst per window on their own (not of the worst-total frame): texture bind
+    // incl. lock wait, and capture-to-pickup lag (capture clock only).
+    private long stageWorstBindNs = 0;
+    private long stageWorstLagNs = 0;
 
     private int targetFps = 15;  // Desired frame rate for camera
 
     // Cached AI-lane readback pacing (parked-idle throttle). The AiLaneGl is
     // created/torn down lazily on the GL thread and is null while disarmed, so a
     // control-thread setter caches the value here and re-applies it at bring-up
-    // (ensureAiLaneStarted) — mirroring how sentry.setCameraTargetFps is
-    // re-asserted. Default 0 = disabled ⇒ AiLaneGl uses its compiled modulo=3,
-    // byte-identical to today.
+    // (ensureAiLaneStarted). Default 0 = disabled ⇒ AiLaneGl uses its
+    // compiled modulo=3, byte-identical to today.
     private volatile long aiReadbackMinIntervalMs = 0L;
 
     // Recorder draw stride. The render loop draws into the RECORDING encoder's
@@ -1578,18 +1641,10 @@ public class PanoramicCameraGpu {
         this.downscaler = downscaler;
         this.sentry = sentry;
 
-        // Build the AI lane worker once consumers are wired. Recycler points
-        // back to the downscaler's buffer pool so dropped frames are returned
-        // immediately (no leak under sustained submit-while-busy).
+        // Build the AI lane worker once consumers are wired. The downscaler
+        // owns its reusable readback arrays; no separate recycler is needed.
         if (this.aiLaneWorker == null) {
-            this.aiLaneWorker = new com.overdrive.app.camera.AiLaneWorker(frame -> {
-                GpuDownscaler ds = this.downscaler;
-                if (ds != null && frame != null) {
-                    try {
-                        ds.recycleBuffer(frame);
-                    } catch (Throwable ignored) {}
-                }
-            });
+            this.aiLaneWorker = new com.overdrive.app.camera.AiLaneWorker();
         }
         this.aiLaneWorker.setSentry(sentry);
         // Sentry's foveated crops now run on the AiLaneGl thread, so we
@@ -1598,7 +1653,6 @@ public class PanoramicCameraGpu {
         // loop for handler slots. With AiLaneGl, the crop runs inline on
         // its own GL context.
         if (sentry != null) {
-            sentry.setCameraTargetFps(targetFps);
             // Frozen-feed detector (parked): the HAL can keep queuing buffers
             // whose content never changes (camera/ISP rail down while the AVM
             // SoC re-emits its last frame — DI5 field log 2026-09-21). The
@@ -1689,6 +1743,7 @@ public class PanoramicCameraGpu {
         logger.info("Camera ingestion mode: "
             + (USE_DILINK5_QCARCAM_PATH ? "DiLink 5 (fast_cam_capture DMA bridge)"
                 : USE_DILINK4_AVM_PATH ? "DiLink 4 (SurfaceTexture passthrough)"
+                : USE_AVM_SURFACE_TEXTURE_PATH ? "SurfaceTexture (vendor preview Surface)"
                 : "Default (ImageReader + 2x2 rearrangement)"));
         if (USE_CAMERA2_AVM_PATH) {
             logger.info("Camera source: Camera2 360 super-frame (NDK camera2, no AVMCamera)");
@@ -1769,12 +1824,19 @@ public class PanoramicCameraGpu {
                 }
 
                 @Override
+                public void onCarViewTookStream() {
+                    noteCarViewTookStream();
+                }
+
+                @Override
                 public void onCameraError(int eventType) {
                     // Camera HAL error — but only restart if frames have actually stopped.
                     // On DiLink5.0, event 8 fires immediately after camera open (after event 1004)
                     // as a benign HAL lifecycle notification. Restarting on it causes an infinite loop.
                     // Guard: ignore error events within 3 seconds of camera start — the HAL is still
                     // settling. If it's a real error, the frame stall watchdog will catch it.
+                    // Read before lastCameraStartTime: startCamera writes them in the other order.
+                    final long errorOpenSeq = cameraOpenSeq;
                     long timeSinceStart = System.currentTimeMillis() - lastCameraStartTime;
                     if (timeSinceStart < 3000) {
                         logger.warn("CAMERA ERROR: event=" + eventType + " — IGNORED (camera started " +
@@ -1804,10 +1866,14 @@ public class PanoramicCameraGpu {
                                 "FastCam camera error event " + eventType);
                         return;
                     }
-                    logger.error("CAMERA ERROR: event=" + eventType + " — restarting camera");
-                    if (glHandler != null) {
-                        glHandler.post(() -> restartCameraAfterError());
+                    if (byd100fRecovery) {
+                        logger.error("CAMERA ERROR: event=" + eventType
+                            + " — checking for frames before restarting (BYD100F)");
+                        postByd100fErrorCheck(errorOpenSeq);
+                        return;
                     }
+                    logger.error("CAMERA ERROR: event=" + eventType + " — restarting camera");
+                    postLegacyErrorRestart(errorOpenSeq);
                 }
             });
             if (USE_CAMERA2_AVM_PATH) {
@@ -1845,8 +1911,8 @@ public class PanoramicCameraGpu {
         // SurfaceFlinger runs at -9, so at -4 we stay strictly below the
         // compositor and cannot starve system UI. This is the highest tier that
         // is still safely under SF.
-        glThread = new HandlerThread("GL-RenderLoop",
-                android.os.Process.THREAD_PRIORITY_DISPLAY);
+        glThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("GL-RenderLoop",
+                com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
         glThread.start();
         glHandler = new Handler(glThread.getLooper());
 
@@ -1865,14 +1931,11 @@ public class PanoramicCameraGpu {
                         || diLink5SafetyDisabled
                         || diLink5CloseInProgress
                         || cameraObj == null
-                        || restartInProgress.get());
+                        || restartInProgress.get()
+                        || (gpuBindOptional && cameraTextureDetached));
             }
             @Override public Object cameraTextureLock() { return cameraTextureLock; }
         };
-
-        if (sentry != null) {
-            sentry.setCameraTargetFps(targetFps);
-        }
 
         // Initialize on GL thread.
         //
@@ -1982,9 +2045,6 @@ public class PanoramicCameraGpu {
                             Object toClose = cameraObj;
                             cameraObj = null;
                             closeCameraForPath(toClose);
-                            if (cameraCoordinator != null) {
-                                cameraCoordinator.notifyPosCloseCamera();
-                            }
                         }
                     } catch (Throwable t) {
                         logger.warn("start: late camera close errored: " + t.getMessage());
@@ -2239,16 +2299,12 @@ public class PanoramicCameraGpu {
             }
         }
 
-        // Build the camera consumer. Default = oem-style SurfaceTexture
-        // path (addTexture/setTexture/rmTexture + previewIndex). Falls back
-        // to the ImageReader path only when USE_OEM_SURFACE_TEXTURE_PATH is
-        // disabled — kept around for FPS-ceiling investigations on Seal
-        // (verified ~26 fps by AvmImageReaderFpsProbe vs SurfaceFlinger's
-        // ~8.5 fps clamp on legacy SurfaceTexture wiring).
+        // Choose the consumer independently of geometry. The opt-in
+        // SurfaceTexture mode retains the default strip layout.
         if (USE_DILINK5_QCARCAM_PATH) {
             cameraSurfaceTexture = null;
             cameraSurface = null;
-        } else if (USE_OEM_SURFACE_TEXTURE_PATH) {
+        } else if (USE_SURFACE_TEXTURE_CONSUMER) {
             createCameraSurfaceTexture();
         } else {
             createCameraImageReader();
@@ -2383,6 +2439,7 @@ public class PanoramicCameraGpu {
                 logger.debug("Downscaler initialized (probe path on its own thread)");
             }
         }
+        publishRoadFrameSource();
 
         if (USE_PASSIVE_APA_MODE) {
             // Port 0 is an opaque full-frame layout on these variants. Do not
@@ -2396,7 +2453,8 @@ public class PanoramicCameraGpu {
             // GL thread. Allocating its FBOs + shader on the encoder thread
             // would serialize readback against encoder eglSwapBuffers.
             foveatedCropper = new FoveatedCropper(width, height,
-                quadrantStripOffsetX, quadrantCornerOffsetsXY, isTexture2D());
+                quadrantStripOffsetX, quadrantCornerOffsetsXY, isTexture2D(),
+                USE_AVM_SURFACE_TEXTURE_PATH);
             foveatedCropper.setCameraLayout(getCameraLayoutMode());
 
             // DiLink 4: override the canonical corner map with the known
@@ -2510,29 +2568,6 @@ public class PanoramicCameraGpu {
     }
     
     /**
-     * Initializes the stream scaler on the GL thread.
-     * 
-     * @param streamScaler GPU stream scaler to initialize
-     * @param streamEncoder Hardware encoder for streaming
-     */
-    public void initStreamScalerOnGlThread(com.overdrive.app.streaming.GpuStreamScaler streamScaler,
-                                          HardwareEventRecorderGpu streamEncoder) {
-        if (glHandler == null) {
-            logger.error("GL thread not started");
-            return;
-        }
-        
-        glHandler.post(() -> {
-            try {
-                streamScaler.init(eglCore, streamEncoder);
-                logger.info("Stream scaler initialized on GL thread");
-            } catch (Exception e) {
-                logger.error("Failed to initialize stream scaler on GL thread", e);
-            }
-        });
-    }
-    
-    /**
      * Gets the EGL core for initializing GPU components.
      * 
      * @return EGLCore instance (only valid after start() is called)
@@ -2551,18 +2586,19 @@ public class PanoramicCameraGpu {
      */
     private void recreateCameraSurface() {
         logger.info("Recreating "
-            + (USE_OEM_SURFACE_TEXTURE_PATH ? "SurfaceTexture" : "ImageReader")
+            + (USE_SURFACE_TEXTURE_CONSUMER ? "SurfaceTexture" : "ImageReader")
             + " consumer for camera switch...");
         releaseCameraConsumer();
-        if (USE_OEM_SURFACE_TEXTURE_PATH) {
+        if (USE_SURFACE_TEXTURE_CONSUMER) {
             createCameraSurfaceTexture();
         } else {
             createCameraImageReader();
         }
+        publishRoadFrameSource();
         logger.info("Camera consumer recreated for camera switch");
     }
 
-    /** Build a SurfaceTexture-backed consumer (oem path).
+    /** Build a SurfaceTexture-backed consumer.
      *  Frame handling:
      *    HAL → SurfaceTexture producer (BufferQueue)
      *      → setOnFrameAvailableListener fires on diLink4FrameCallbackHandler
@@ -2591,6 +2627,7 @@ public class PanoramicCameraGpu {
         }
         Handler callbackHandler = ensureDiLink4FrameCallbackHandler();
         SurfaceTexture created = new SurfaceTexture(cameraTextureId);
+        Surface createdSurface = null;
         final int consumerEpoch;
         synchronized (diLink4SurfaceTextureStateLock) {
             consumerEpoch = ++diLink4SurfaceTextureEpoch;
@@ -2600,6 +2637,10 @@ public class PanoramicCameraGpu {
             stLastConsumedArrivalSeq = 0L;
         }
         try {
+            if (USE_AVM_SURFACE_TEXTURE_PATH) {
+                created.setDefaultBufferSize(width, height);
+                createdSurface = new Surface(created);
+            }
             created.setOnFrameAvailableListener(
                 st -> onDiLink4SurfaceTextureFrameAvailable(st, consumerEpoch),
                 callbackHandler);
@@ -2611,17 +2652,20 @@ public class PanoramicCameraGpu {
                     cameraSurfaceTexture = null;
                 }
             }
+            if (createdSurface != null) {
+                try { createdSurface.release(); } catch (Throwable ignored) {}
+            }
             try { created.release(); } catch (Throwable ignored) {}
             throw registrationFailure;
         }
-        cameraSurface = null;
+        cameraSurface = createdSurface;
     }
 
     /** Create the DI4 callback looper lazily and retain it across soft rebinds. */
     private Handler ensureDiLink4FrameCallbackHandler() {
-        if (!USE_DILINK4_AVM_PATH) {
+        if (!USE_DILINK4_AVM_PATH && !USE_AVM_SURFACE_TEXTURE_PATH) {
             throw new IllegalStateException(
-                "SurfaceTexture callback thread requested outside DiLink 4");
+                "SurfaceTexture callback thread requested outside a SurfaceTexture mode");
         }
         HandlerThread currentThread = diLink4FrameCallbackThread;
         Handler currentHandler = diLink4FrameCallbackHandler;
@@ -2632,7 +2676,9 @@ public class PanoramicCameraGpu {
         if (currentThread != null) {
             try { currentThread.quit(); } catch (Throwable ignored) {}
         }
-        HandlerThread replacement = new HandlerThread("Di4-FrameCallback");
+        HandlerThread replacement = USE_AVM_SURFACE_TEXTURE_PATH
+            ? new HandlerThread("AvmST-FrameCallback")
+            : new HandlerThread("Di4-FrameCallback");
         replacement.start();
         Handler replacementHandler = new Handler(replacement.getLooper());
         if (glHandler != null
@@ -2648,7 +2694,7 @@ public class PanoramicCameraGpu {
 
     /** Full-pipeline teardown only; soft SurfaceTexture rebinds reuse the looper. */
     private void shutdownDiLink4FrameCallbackThread() {
-        if (USE_DILINK4_AVM_PATH) {
+        if (USE_DILINK4_AVM_PATH || USE_AVM_SURFACE_TEXTURE_PATH) {
             // Fence callbacks even if the preceding consumer teardown was
             // partial or threw before it could retire the active identity.
             // cameraTornDown is normally already true, but the epoch is the
@@ -2700,10 +2746,10 @@ public class PanoramicCameraGpu {
      */
     private void onDiLink4SurfaceTextureFrameAvailable(
             SurfaceTexture callbackSurface, int callbackEpoch) {
-        boolean softRecoverySucceeded;
-        boolean deferredReopenCancelled;
-        int recoveryCycles;
-        String demandReason;
+        boolean softRecoverySucceeded = false;
+        boolean deferredReopenCancelled = false;
+        int recoveryCycles = 0;
+        String demandReason = null;
         synchronized (diLink4SurfaceTextureStateLock) {
             if (!shouldAcceptDiLink4SurfaceTextureCallback(
                     callbackEpoch,
@@ -2712,20 +2758,22 @@ public class PanoramicCameraGpu {
                     cameraTornDown)) {
                 return;
             }
-            dilink4LastGenuineFrameArrivalMs = System.currentTimeMillis();
-            softRecoverySucceeded =
-                dilink4SoftRecoveryInFlight.getAndSet(false);
-            if (softRecoverySucceeded) {
-                dilink4SoftRecoveryEpoch.incrementAndGet();
+            if (USE_DILINK4_AVM_PATH) {
+                dilink4LastGenuineFrameArrivalMs = System.currentTimeMillis();
+                softRecoverySucceeded =
+                    dilink4SoftRecoveryInFlight.getAndSet(false);
+                if (softRecoverySucceeded) {
+                    dilink4SoftRecoveryEpoch.incrementAndGet();
+                }
+                deferredReopenCancelled =
+                    dilink4DeferredReopenPending.getAndSet(false);
+                if (deferredReopenCancelled) {
+                    dilink4DeferredReopenEpoch.incrementAndGet();
+                }
+                recoveryCycles = dilink4SoftRecoveryCycles;
+                demandReason = dilink4FrameDemandReason;
+                dilink4SoftRecoveryCycles = 0;
             }
-            deferredReopenCancelled =
-                dilink4DeferredReopenPending.getAndSet(false);
-            if (deferredReopenCancelled) {
-                dilink4DeferredReopenEpoch.incrementAndGet();
-            }
-            recoveryCycles = dilink4SoftRecoveryCycles;
-            demandReason = dilink4FrameDemandReason;
-            dilink4SoftRecoveryCycles = 0;
 
             // stFrameArrivalSeq is the ONLY genuine "the HAL queued a new
             // buffer" signal on this path. Publish it before notifying the GL
@@ -4155,7 +4203,7 @@ public class PanoramicCameraGpu {
             logger.info("DiLink 4 " + why + ": frames still arriving — keeping the camera");
             return;
         }
-        if (!restartInProgress.compareAndSet(false, true)) {
+        if (!claimRestart()) {
             logger.info("DiLink 4 " + why + ": a restart already owns the close/reopen");
             return;
         }
@@ -4188,7 +4236,6 @@ public class PanoramicCameraGpu {
             cameraObj = null;
             if (cameraCoordinator != null) {
                 cameraCoordinator.resetEventCallbackState();
-                cameraCoordinator.notifyPosCloseCamera();
             }
             dilink4SoftRecoveryEpoch.incrementAndGet();
             dilink4SoftRecoveryInFlight.set(false);
@@ -4512,8 +4559,6 @@ public class PanoramicCameraGpu {
      *  the geometry mismatch can be surfaced rather than silently assumed. */
     private volatile int halBytePathWidth = -1;
     private volatile int halBytePathHeight = -1;
-    public int getHalBytePathWidth() { return halBytePathWidth; }
-    public int getHalBytePathHeight() { return halBytePathHeight; }
 
     /** Dump the four AVM-related SystemProperties. INFORMATIONAL ONLY — see the
      *  call site in {@link #attachSurfaceTextureToCamera} for why the old
@@ -4702,6 +4747,30 @@ public class PanoramicCameraGpu {
             }
             return clean;
         }
+        if (USE_AVM_SURFACE_TEXTURE_PATH) {
+            AvmSurfaceTextureBackend backend;
+            synchronized (surfaceTextureBackends) {
+                backend = surfaceTextureBackends.get(cam);
+            }
+            // All handles in this mode are registered before publication.
+            // An absent handle was already retired by an earlier close.
+            if (backend == null) return true;
+            if (cameraCoordinator != null) {
+                cameraCoordinator.retireSurfaceTextureEventCallback(cam);
+            }
+            boolean clean = backend.close();
+            if (clean) {
+                synchronized (surfaceTextureBackends) {
+                    surfaceTextureBackends.remove(cam);
+                }
+            } else {
+                stopVerdictWedged = true;
+                logger.error("SurfaceTexture vendor camera did not close cleanly");
+                CameraDaemon.requestUrgentCameraReleaseRestart(
+                    "SurfaceTexture camera ownership release incomplete");
+            }
+            return clean;
+        }
         if (USE_DILINK4_AVM_PATH) {
             // Step 1 — release our viewpoint token. Mirrors oem C5920a.m26747m
             // (gl/C5920a.java:323 — C6498a.f26622a.m28933k(this)). Observer-set
@@ -4829,7 +4898,7 @@ public class PanoramicCameraGpu {
      *  frames the way we observed at boot (Stats: 0 frames). */
     private void createCameraImageReader() {
         if (imageReaderThread == null) {
-            imageReaderThread = new HandlerThread("CamImageReaderCb");
+            imageReaderThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("CamImageReaderCb", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             imageReaderThread.start();
             imageReaderHandler = new Handler(imageReaderThread.getLooper());
         }
@@ -4844,21 +4913,56 @@ public class PanoramicCameraGpu {
         // USAGE_GPU_SAMPLED_IMAGE tells the gralloc allocator we want a
         // GPU-friendly memory layout.
         final int poolSize = 6;
-        try {
-            long usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE;
-            cameraImageReader = ImageReader.newInstance(
-                width, height,
-                ImageFormat.PRIVATE,
-                poolSize,
-                usage);
-        } catch (Throwable t) {
-            // Some BYD HAL builds may reject PRIVATE — fall back to YUV_420_888.
-            logger.warn("ImageReader PRIVATE init failed: " + t.getMessage()
-                + " — falling back to YUV_420_888");
-            cameraImageReader = ImageReader.newInstance(
-                width, height,
-                ImageFormat.YUV_420_888,
-                poolSize);
+        boolean cpuReader = false;
+        if (cpuRecordingFramesRequested && cpuReaderCreated && !cpuReaderFramesSeen) {
+            // The HAL may not feed this format; recording then falls back to the GPU engine.
+            cpuRecordingFramesRequested = false;
+            logger.warn("CPU-readable camera reader delivered no frames — using the GPU-only reader");
+        }
+        if (cpuRecordingFramesRequested && cpuFrameBlocker() == null) {
+            // CPU recording engine: one linear YUV buffer the GPU samples and
+            // the CPU copies into the encoder (no extra copy for either).
+            try {
+                // The CPU recording thread holds up to CPU_LANE_DEPTH + 1 frames (the
+                // old one-slot lane held 2), so the pool grows by the difference.
+                cameraImageReader = ImageReader.newInstance(
+                    width, height,
+                    ImageFormat.YUV_420_888,
+                    poolSize + com.overdrive.app.surveillance.GpuMosaicRecorder.CPU_LANE_DEPTH - 1,
+                    HardwareBuffer.USAGE_CPU_READ_OFTEN
+                        | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+                cpuReader = true;
+                cpuReaderCreated = true;
+                cpuReaderFramesSeen = false;
+                logger.info("Camera reader: YUV with CPU+GPU access (CPU recording engine)");
+            } catch (Throwable t) {
+                logger.warn("CPU-readable camera reader refused (" + t.getMessage()
+                    + ") — using the GPU-only reader");
+            }
+        }
+        cpuFrameReaderActive = cpuReader;
+        // Every DiLink 3 reader: the clock checks each stamp and keeps pickup time
+        // for a reader whose stamps aren't capture times.
+        captureClockEligible = com.overdrive.app.surveillance.RecordingEngine.defaultIsCpu();
+        captureClockResetPending = true;
+        gpuBindOptional = cpuReader && captureClockEligible && !USE_CAMERA2_AVM_PATH;
+        if (!cpuReader) {
+            try {
+                long usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE;
+                cameraImageReader = ImageReader.newInstance(
+                    width, height,
+                    ImageFormat.PRIVATE,
+                    poolSize,
+                    usage);
+            } catch (Throwable t) {
+                // Some BYD HAL builds may reject PRIVATE — fall back to YUV_420_888.
+                logger.warn("ImageReader PRIVATE init failed: " + t.getMessage()
+                    + " — falling back to YUV_420_888");
+                cameraImageReader = ImageReader.newInstance(
+                    width, height,
+                    ImageFormat.YUV_420_888,
+                    poolSize);
+            }
         }
         cameraImageReader.setOnImageAvailableListener(
             this::onHalImageAvailable, imageReaderHandler);
@@ -4867,6 +4971,8 @@ public class PanoramicCameraGpu {
 
     /** Idempotent teardown of whichever consumer is active. */
     private void releaseCameraConsumer() {
+        // CPU recording thread first: it may still be copying from this reader.
+        boolean cpuFramesIdle = awaitCpuFramesIdle(currentBoundCpuSource, parkedCpuFrames, "camera");
         // Crash-fix (gap-closer): this runs on the GL render thread via
         // recreateCameraSurface during live reacquire/auto-probe/restart while the
         // AI lane is STILL alive — freeing the bound gralloc / releasing the
@@ -4882,14 +4988,18 @@ public class PanoramicCameraGpu {
         // Release the held Image + HardwareBuffer FIRST so the gralloc slots
         // go back to the ImageReader pool before we close the reader.
         releasePreviousBoundImage();
+        closeIdleCpuFrames(parkedCpuFrames);
         if (cameraSurface != null) {
             try { cameraSurface.release(); } catch (Throwable ignored) {}
             cameraSurface = null;
         }
         if (cameraImageReader != null) {
-            try { cameraImageReader.close(); } catch (Throwable ignored) {}
+            if (cpuFramesIdle) {
+                try { cameraImageReader.close(); } catch (Throwable ignored) {}
+            }
             cameraImageReader = null;
         }
+        if (!cpuFramesIdle) parkedCpuFrames.clear();  // closed with their reader by the finalizer
         if (cameraSurfaceTexture != null) {
             SurfaceTexture retired = retireCameraSurfaceTextureConsumer();
             if (retired != null) {
@@ -4972,11 +5082,28 @@ public class PanoramicCameraGpu {
 
     private void createWindshieldImageReader() {
         if (imageReaderThread == null) {
-            imageReaderThread = new HandlerThread("CamImageReaderCb");
+            imageReaderThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("CamImageReaderCb", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             imageReaderThread.start();
             imageReaderHandler = new Handler(imageReaderThread.getLooper());
         }
-        try {
+        windshieldImageReader = null;
+        if (cpuFrameReaderActive) {
+            // CPU recording engine draws the dashcam top band from this frame too;
+            // sized like the camera reader for the CPU recording queue.
+            try {
+                windshieldImageReader = ImageReader.newInstance(
+                    1920, 1080,
+                    ImageFormat.YUV_420_888,
+                    4 + com.overdrive.app.surveillance.GpuMosaicRecorder.CPU_LANE_DEPTH - 1,
+                    HardwareBuffer.USAGE_CPU_READ_OFTEN
+                        | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+            } catch (Throwable t) {
+                logger.warn("CPU-readable windshield reader refused (" + t.getMessage()
+                    + ") — using the GPU-only reader");
+                windshieldImageReader = null;
+            }
+        }
+        if (windshieldImageReader == null) try {
             windshieldImageReader = ImageReader.newInstance(
                 1920, 1080,
                 ImageFormat.PRIVATE,
@@ -5383,15 +5510,21 @@ public class PanoramicCameraGpu {
             }
             windshieldCameraObj = null;
         }
+        boolean cpuFramesIdle = awaitCpuFramesIdle(
+            windshieldBoundCpuSource, parkedCpuWindshieldFrames, "windshield");
         releasePreviousBoundWindshieldImage();
+        closeIdleCpuFrames(parkedCpuWindshieldFrames);
         if (windshieldSurface != null) {
             try { windshieldSurface.release(); } catch (Throwable ignored) {}
             windshieldSurface = null;
         }
         if (windshieldImageReader != null) {
-            try { windshieldImageReader.close(); } catch (Throwable ignored) {}
+            if (cpuFramesIdle) {
+                try { windshieldImageReader.close(); } catch (Throwable ignored) {}
+            }
             windshieldImageReader = null;
         }
+        if (!cpuFramesIdle) parkedCpuWindshieldFrames.clear();  // closed with their reader by the finalizer
         if (windshieldStarted || windshieldFrameReady) {
             logger.info("Windshield camera stopped (frames=" + windshieldFrameCount + ")");
         }
@@ -5472,10 +5605,20 @@ public class PanoramicCameraGpu {
             return;
         }
 
-        // A new handle must prove that it has delivered a frame of its own;
-        // never let a timestamp from the previous camera session satisfy the
-        // live-secondary fast path during a later ACC transition.
-        lastCameraFrameElapsedMs = 0L;
+        // BYD100F (#1911): a stood-down camera stays closed, before the AVC warmup, until a
+        // fresh trigger. A trigger already seen makes this open the one attempt; otherwise the
+        // watchdog runs it once the trigger comes.
+        if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {
+            String resumed = Byd100fCameraRecovery.pollStandDownResume(
+                android.os.SystemClock.elapsedRealtime());
+            if (resumed == null) {
+                logger.info("Camera open skipped — dead camera stood down until ACC ON, a gear"
+                    + " change or an unlock (BYD100F)");
+                return;
+            }
+            logger.info("Camera stand-down over (" + resumed
+                + ") — one normal camera open (BYD100F)");
+        }
 
         // Cold-open invariant: every path that creates the primary AVMCamera
         // handle (initial start, ACC reopen, HAL-error restart, yield
@@ -5580,13 +5723,11 @@ public class PanoramicCameraGpu {
             // Snapshot the frame counter at this open so the next restart can tell
             // whether THIS open ever delivered a frame (zero-frame-reopen escalation).
             frameCounterAtOpen = frameCounter;
+            cameraOpenSeq++;
+            // The DiLink 100 open can resolve a different id than requested (cameraIdOverride).
             logger.info("Camera started (" + width + "x" + height +
-                ", id=" + cameraId + ", surfaceMode=" + cameraSurfaceMode + ")");
-
-            // Update coordinator with actual camera ID
-            if (cameraCoordinator != null) {
-                cameraCoordinator.setActiveCameraId(cameraId);
-            }
+                ", id=" + (cameraIdOverride >= 0 ? cameraIdOverride : cameraId)
+                + ", surfaceMode=" + cameraSurfaceMode + ")");
         } finally {
             if (legacyOpen) {
                 legacyCameraOpenInFlight.set(false);
@@ -5595,39 +5736,69 @@ public class PanoramicCameraGpu {
     }
 
     /**
-     * DiLink 100: opens the pano_h AVMCamera without the static factory's
-     * BmmCameraInfo id validation (see {@link DiLink100Platform}). Uses
-     * {@code new AVMCamera(id, camDevType=0)} plus the instance {@code open()},
-     * which is exactly what the static factory does after validation.
+     * BYD100F DiLink 100: opens the 360 (pano_h) AVMCamera without the static factory's
+     * BmmCameraInfo id check (see {@link DiLink100Platform}), using
+     * {@code new AVMCamera(id, camDevType=0)} plus the instance {@code open()}, which is what the
+     * factory does after that check.
      *
-     * @return the open AVMCamera, or null when bmmcameraserver refused it
+     * <p>The pano id differs per car (New E2: pano_h:0; Atto 3 EVO: oms:0, dms:1, pano_h:2), so the
+     * first open in a process tries ids 0..5 and keeps the first one that opens with a 360
+     * super-frame strip; later opens in that process reopen only the id found. Anything else, such
+     * as the 1920x1080 cabin camera, is closed right after open(), before any preview is started,
+     * so no frames are ever taken from it.
+     *
+     * @return the open 360 AVMCamera, or null when none was found
      */
     private Object openDiLink100Camera(Class<?> avmClass) {
-        final int id = DiLink100Platform.PANO_CAMERA_ID;
-        Object candidate = null;
-        try {
-            Constructor<?> constructor =
-                    avmClass.getDeclaredConstructor(int.class, int.class);
-            constructor.setAccessible(true);
-            candidate = constructor.newInstance(id, 0);
-            Method mOpen = avmClass.getDeclaredMethod("open");
-            mOpen.setAccessible(true);
-            if ((boolean) mOpen.invoke(candidate)) {
-                logger.info("DiLink 100 camera opened via AVMCamera(int,int) + open() (id="
-                        + id + ")");
-                return candidate;
-            }
-            logger.warn("DiLink 100 AVMCamera(" + id + ", 0).open() returned false");
-        } catch (Throwable t) {
-            logger.warn("DiLink 100 AVMCamera(int,int) open failed: " + t);
+        java.util.LinkedHashSet<Integer> ids = new java.util.LinkedHashSet<>();
+        int known = DiLink100Platform.resolvedPanoCameraId();
+        if (known >= 0) {
+            // Found earlier in this process: reopen only that id, so an ACC ON or recovery reopen
+            // never opens the cabin or driver-monitoring cameras.
+            ids.add(known);
+        } else {
+            for (int id = 0; id <= DiLink100Platform.MAX_PANO_SEARCH_ID; id++) ids.add(id);
         }
-        if (candidate != null) {
+
+        for (int id : ids) {
+            Object candidate = null;
+            boolean keep = false;
             try {
-                avmClass.getMethod("close").invoke(candidate);
-            } catch (Throwable ignored) {
-                // Never opened; nothing more to release.
+                Constructor<?> constructor = avmClass.getDeclaredConstructor(int.class, int.class);
+                constructor.setAccessible(true);
+                candidate = constructor.newInstance(id, 0);
+                Method mOpen = avmClass.getDeclaredMethod("open");
+                mOpen.setAccessible(true);
+                if (!(boolean) mOpen.invoke(candidate)) {
+                    logger.info("DiLink 100 AVMCamera(" + id + ", 0).open() returned false");
+                    continue;
+                }
+                int width = (Integer) avmClass.getMethod("getPreviewWidth").invoke(candidate);
+                int height = (Integer) avmClass.getMethod("getPreviewHeight").invoke(candidate);
+                if (!DiLink100Platform.isPanoSuperFrame(width, height)) {
+                    logger.info("DiLink 100 AVMCamera id=" + id + " is " + width + "x" + height
+                            + ", not the 360 super-frame; closing it");
+                    continue;
+                }
+                keep = true;
+                DiLink100Platform.setResolvedPanoCameraId(id);
+                logger.info("DiLink 100 camera opened via AVMCamera(int,int) + open() (id="
+                        + id + ", " + width + "x" + height + ")");
+                return candidate;
+            } catch (Throwable t) {
+                logger.warn("DiLink 100 AVMCamera(" + id + ", 0) open failed: " + t);
+            } finally {
+                if (!keep && candidate != null) {
+                    try {
+                        avmClass.getMethod("close").invoke(candidate);
+                    } catch (Throwable ignored) {
+                        // Never opened or already closed; nothing more to release.
+                    }
+                }
             }
         }
+        logger.warn("DiLink 100: no AVMCamera id 0-" + DiLink100Platform.MAX_PANO_SEARCH_ID
+                + " delivered a 360 super-frame");
         return null;
     }
 
@@ -5644,18 +5815,12 @@ public class PanoramicCameraGpu {
      * See CAMERA_FPS_INVESTIGATION.md for the full rationale.
      *
      * After either path succeeds, addPreviewSurface + startPreview are called.
-     *
-     * Calls the coordinator's pre-open hook before acquisition.
      */
     private void startCameraViaAvmReflection(int cameraId) throws Exception {
         requireCurrentStartEpoch(activeStartEpoch, "AVM acquisition");
         // The cold-open warmup gate is centralized in startCamera(), before
         // any caller can reach this reflection boundary.
 
-        // Notify camera service we're about to open
-        if (cameraCoordinator != null) {
-            cameraCoordinator.notifyPreOpenCamera();
-        }
         requireCurrentStartEpoch(activeStartEpoch, "AVM pre-open");
 
         // oem-parity: tell the BYDAutoManager Panorama device (1031) to switch
@@ -5670,18 +5835,7 @@ public class PanoramicCameraGpu {
         // anyway (no panorama device exposed), but skipping the call also
         // skips a binder round-trip per camera open.
         if (USE_DILINK4_AVM_PATH) {
-            // Acquire our viewpoint token. Mirrors oem C5920a.mo26750v
-            // (gl/C5920a.java:387 — C6498a.f26622a.m28930h(this)). If
-            // we're the only holder this writes viewpoint=2012 and registers
-            // the listener; if a sentry-restart caller is already holding a
-            // token, this just re-issues the viewpoint write idempotently
-            // (matches oem's "size>1 already, no enableDevice/listener" branch).
             BydApaViewpointHelper.acquire(viewpointToken);
-
-            // Release the static sentry-bridge token NOW (set transitions
-            // bridge+pano → pano on the same lock acquire as our add — no
-            // empty-set window). Idempotent + harmless if no bridge was held.
-            releaseSentryBridgeViewpoint();
         }
 
         // DiLink 5.0 (Snapdragon SA8155P): uses fast_cam_capture DMA-FD IPC.
@@ -5752,6 +5906,10 @@ public class PanoramicCameraGpu {
 
         if (USE_CAMERA2_AVM_PATH) {
             openCamera2Source(cameraId);
+            return;
+        }
+        if (USE_AVM_SURFACE_TEXTURE_PATH) {
+            startCameraViaSurfaceTexture(cameraId);
             return;
         }
 
@@ -5829,16 +5987,15 @@ public class PanoramicCameraGpu {
                             }
                         }
                     }
-                    if (cameraObj == null && DiLink100Platform.isDiLink100()) {
-                        // === ATTEMPT 3 (DiLink 100): AVMCamera(int,int) + open() ===
-                        // The static factory validates ids through BmmCameraInfo,
-                        // which reads a vendor property the shell daemon cannot
-                        // see, so every id looks invalid. The constructor plus
-                        // the instance open() skip that check. Only pano_h
-                        // (camera 0) is tried: unvalidated ids are never probed.
+                    if (cameraObj == null && (cameraId == DiLink100Platform.PANO_CAMERA_ID
+                                    || cameraId == DiLink100Platform.resolvedPanoCameraId())
+                            && isLegacyAvmPath() && DiLink100Platform.isAvmPathActive()) {
+                        // === ATTEMPT 3 (BYD100F DiLink 100): AVMCamera(int,int) + open() ===
+                        // Searches ids 0..5 for the 360 super-frame (pano_h is 0 on the New E2,
+                        // 2 on the Atto 3 EVO); other cameras are closed before any preview.
                         cameraObj = openDiLink100Camera(avmClass);
                         if (cameraObj != null) {
-                            cameraIdOverride = DiLink100Platform.PANO_CAMERA_ID;
+                            cameraIdOverride = DiLink100Platform.resolvedPanoCameraId();
                         }
                     }
                     if (cameraObj == null) {
@@ -5857,7 +6014,7 @@ public class PanoramicCameraGpu {
         // HAL rejects setCameraFps once a consumer is bound — even before
         // startPreview. Order matches both oem's AVMCameraRecorder and the
         // legacy ImageReader path: open → setCameraFps → attach → start.
-        AvmCameraHelper.setCameraFps(cameraObj, targetFps);
+        AvmCameraHelper.setCameraFps(cameraObj, halFpsFor(targetFps));
 
         // oem-parity: register the AVMCamera IEventCallback BEFORE the
         // consumer attach so the 1003 first-frame event and any pre-frame
@@ -5890,7 +6047,46 @@ public class PanoramicCameraGpu {
             Method mStart = avmClass.getDeclaredMethod("startPreview");
             mStart.setAccessible(true);
             mStart.invoke(cameraObj);
-            logger.info("Camera started (id=" + cameraId + ", targetFps=" + targetFps + ")");
+            logger.info("Camera started (id=" + (cameraIdOverride >= 0 ? cameraIdOverride : cameraId)
+                + ", targetFps=" + targetFps + ")");
+        }
+    }
+
+    /** The opt-in transport keeps default geometry and camera-sharing policy. */
+    private void startCameraViaSurfaceTexture(int cameraId) throws Exception {
+        Surface surface = cameraSurface;
+        if (surface == null || !surface.isValid() || cameraSurfaceTexture == null) {
+            throw new IllegalStateException("SurfaceTexture preview consumer is unavailable");
+        }
+        synchronized (surfaceTextureBackends) {
+            if (!surfaceTextureBackends.isEmpty()) {
+                throw new IllegalStateException("Previous SurfaceTexture camera is still owned");
+            }
+        }
+        AvmSurfaceTextureBackend backend = AvmSurfaceTextureBackend.open(cameraId);
+        Object opened = backend.getCamera();
+        synchronized (surfaceTextureBackends) {
+            surfaceTextureBackends.put(opened, backend);
+        }
+        cameraObj = opened;
+        if (backend.getCameraId() != cameraId) cameraIdOverride = backend.getCameraId();
+        try {
+            requireCurrentStartEpoch(activeStartEpoch, "SurfaceTexture camera acquired");
+            logger.info("SurfaceTexture vendor camera: " + backend.describe());
+            logger.info("SurfaceTexture preview setup: "
+                + backend.configurePreview(targetFps, width, height));
+            if (cameraCoordinator != null) {
+                cameraCoordinator.setupEventCallback(opened);
+            }
+            requireCurrentStartEpoch(activeStartEpoch, "SurfaceTexture preview attach");
+            backend.attachAndStart(surface, Surface.class, cameraSurfaceMode);
+            requireCurrentStartEpoch(activeStartEpoch, "SurfaceTexture preview started");
+            logger.info("SurfaceTexture preview accepted; awaiting a genuine frame");
+        } catch (Exception | Error failure) {
+            if (cameraObj == opened) cameraObj = null;
+            closeCameraForPath(opened);
+            if (cameraCoordinator != null) cameraCoordinator.resetEventCallbackState();
+            throw failure;
         }
     }
     
@@ -5948,6 +6144,14 @@ public class PanoramicCameraGpu {
     // these from another thread will leak the gralloc slot and stall the HAL.
     private Image currentBoundImage;             // @GuardedBy(GL thread)
     private HardwareBuffer currentBoundHwBuffer; // @GuardedBy(GL thread)
+    // CPU recording engine: the bound image as lent to the CPU recording thread, and
+    // images that thread still reads after the camera moved on (closed once it's done).
+    private com.overdrive.app.surveillance.CpuFrameSource currentBoundCpuSource;  // GL thread
+    private final java.util.ArrayList<com.overdrive.app.surveillance.CpuFrameSource>
+        parkedCpuFrames = new java.util.ArrayList<>();                            // GL thread
+    private final java.util.ArrayList<com.overdrive.app.surveillance.CpuFrameSource>
+        parkedCpuWindshieldFrames = new java.util.ArrayList<>();                  // GL thread
+    private static final long CPU_FRAME_DRAIN_TIMEOUT_MS = 1000L;
     // HAL-provided sensor timestamp (ns) of the currently bound image,
     // captured from Image.getTimestamp() inside consumeLatestImageAndBind.
     // Fed to eglPresentationTimeANDROID so MediaCodec produces honest PTS.
@@ -5969,12 +6173,32 @@ public class PanoramicCameraGpu {
     // MediaCodec's strictly-increasing PTS contract within that one domain.
     private long currentFrameTimestampNs = 0;     // @GuardedBy(GL thread)
     private long lastAcceptedPtsNs = 0;           // @GuardedBy(GL thread)
+    // DiLink 3 CPU-readable reader: a frame no GPU consumer samples is not imported
+    // into cameraTextureId, and the texture is parked on a placeholder meanwhile, so
+    // the HAL never writes a buffer the GPU still holds.
+    private volatile boolean gpuBindOptional;            // set with the reader
+    private volatile boolean cameraTextureDetached;      // texture holds the placeholder
+    private boolean gpuSkipBroken;                       // GL thread: placeholder failed, bind every frame
+    private boolean frameGpuBound = true;                // GL thread: this iteration's frame is in the texture
+    private volatile long gpuFrameDemandUntilMs;         // uptime; on-demand samplers keep frames bound
+    private volatile long lastGpuBindUptimeMs;
+    private int stageWindowGpuBinds;                     // GL thread
+    private static final int GPU_WARMUP_FRAMES = 64;
+    private static final long GPU_DEMAND_HOLD_MS = 3000L;
+    private static final long GPU_DEMAND_WAIT_MS = 600L;
+    private static final long GPU_BIND_FRESH_MS = 150L;
+    // DiLink 3 camera readers: PTS from the camera's capture stamps.
+    private final CaptureClock captureClock = new CaptureClock();  // GL thread
+    private volatile boolean captureClockEligible;   // set with the reader
+    private volatile boolean captureClockResetPending;
+    private int captureClockLoggedState = -1;        // GL thread
     private int  ptsDomain = PTS_DOMAIN_NONE;     // @GuardedBy(GL thread)
     private boolean ptsSourceLogged = false;      // @GuardedBy(GL thread)
     private static final int PTS_DOMAIN_NONE = 0;
     private static final int PTS_DOMAIN_NANO = 2;
 
     private boolean consumeLatestImageAndBind() {
+        closeIdleCpuFrames(parkedCpuFrames);
         ImageReader reader = cameraImageReader;
         if (reader == null) return false;
         Image image = null;
@@ -5987,6 +6211,8 @@ public class PanoramicCameraGpu {
                 return false;
             }
             irAcquireOkCount++;
+            final long pickupNs = System.nanoTime();
+            if (cpuFrameReaderActive) cpuReaderFramesSeen = true;
             // SOTA cross-vehicle sanity: log once per session if HAL-emitted
             // dims differ from the configured strip. Mosaic offsets, foveated
             // crop math, and encoder geometry all assume the configured size.
@@ -6013,6 +6239,18 @@ public class PanoramicCameraGpu {
                 }
                 emittedDimsLogged = true;
             }
+            final long frameNs = nextFrameTimestampNs(image, pickupNs);
+            if (captureClockEligible) halCadenceStats.add(frameNs);
+            if (EVEN_CADENCE && captureClockEligible && !cadenceGate.admit(frameNs, targetFps)) {
+                return false;  // not due: straight back to the HAL (closed below)
+            }
+            if (gpuBindOptional && !gpuSkipBroken && !gpuFrameWanted() && keepFrameUnbound(image)) {
+                frameGpuBound = false;
+                currentFrameTimestampNs = frameNs;
+                transferredOwnership = true;
+                return true;
+            }
+            frameGpuBound = true;
             hwBuffer = image.getHardwareBuffer();
             if (hwBuffer == null) {
                 logger.warn("Image.getHardwareBuffer() returned null — dropping frame");
@@ -6030,6 +6268,7 @@ public class PanoramicCameraGpu {
             final int bindTargetTexture = USE_DECOUPLED_ENCODER_LANE
                 ? cameraOesTextureId
                 : cameraTextureId;
+            final long bindStartNs = System.nanoTime();
             synchronized (cameraTextureLock) {
                 boolean bound = HardwareBufferTextureBinder
                     .bindHardwareBufferToTextureNative(hwBuffer, bindTargetTexture);
@@ -6038,6 +6277,7 @@ public class PanoramicCameraGpu {
                     irBindFailCount++;
                     return false;
                 }
+                cameraTextureDetached = false;
                 // Bind succeeded. NOW it's safe to release the previous image —
                 // the texture is no longer pointing at it.
                 releasePreviousBoundImage();
@@ -6045,12 +6285,16 @@ public class PanoramicCameraGpu {
                 currentBoundImage = image;
                 currentBoundHwBuffer = hwBuffer;
             }
-            // Resolve the per-frame PTS. The BYD DiLink HAL on the PRIVATE
-            // ImageReader path returns a stuck, different-epoch value for
-            // Image.getTimestamp(), so nextFrameTimestampNs() ignores it and
-            // stamps System.nanoTime() from frame 0 (single clock domain) —
-            // see that method for the full rationale.
-            currentFrameTimestampNs = nextFrameTimestampNs(image);
+            final long bindNs = System.nanoTime() - bindStartNs;
+            if (bindNs > stageWorstBindNs) stageWorstBindNs = bindNs;
+            if (gpuBindOptional) {
+                stageWindowGpuBinds++;
+                lastGpuBindUptimeMs = android.os.SystemClock.uptimeMillis();
+            }
+            // Resolve the per-frame PTS: the camera's capture stamp on the DiLink 3
+            // CPU reader, else System.nanoTime() (the PRIVATE-reader HAL stamp is
+            // stuck / different-epoch) — see nextFrameTimestampNs().
+            currentFrameTimestampNs = frameNs;
             transferredOwnership = true;
             // Bump the per-bind seq counter so the AI-lane GL thread can
             // detect a fresh frame is ready. Bumped AFTER the bind succeeds
@@ -6221,19 +6465,31 @@ public class PanoramicCameraGpu {
             currentTexMatrix[9]  = -currentTexMatrix[9];
             currentTexMatrix[13] =  1.0f - currentTexMatrix[13];
         }
+        // Layout-0 consumers flip Y before applying the matrix (and the cropper/sampler pass
+        // top-origin UVs), so the strip transport needs M·FlipY, which samples like the ImageReader.
+        if (USE_AVM_SURFACE_TEXTURE_PATH) {
+            for (int i = 4; i < 8; i++) {
+                currentTexMatrix[i + 8] += currentTexMatrix[i];
+                currentTexMatrix[i] = -currentTexMatrix[i];
+            }
+        }
         // Publish to the downscaler too. The probe shader runs on a
         // separate thread (AI-lane GL or probe GL), but the downscaler
         // instance is shared and copies the matrix internally.
-        if (USE_OEM_SURFACE_TEXTURE_PATH) {
+        if (USE_SURFACE_TEXTURE_CONSUMER) {
             GpuDownscaler ds = downscaler;
             if (ds != null) ds.setTextureMatrix(currentTexMatrix);
-            // FoveatedCropper does not consume the matrix — its samples are
-            // already in producer-space UV via the role's corner+flip remap.
+            // DiLink 4 foveated crops stay in producer-space UV. Only the new
+            // strip transport opts into the SurfaceTexture matrix.
             // HighResPreviewSampler is lazy-allocated; only push when present.
             // The dialog endpoint is rare so freshness within a few frames
             // is fine, but per-frame upload is cheap (memcpy under lock).
             HighResPreviewSampler hr = highResSampler;
             if (hr != null) hr.setTextureMatrix(currentTexMatrix);
+            if (USE_AVM_SURFACE_TEXTURE_PATH) {
+                FoveatedCropper cropper = foveatedCropper;
+                if (cropper != null) cropper.setTextureMatrix(currentTexMatrix);
+            }
         }
         // Record what we consumed and short-circuit when no genuine buffer
         // arrived. Everything below (PTS mint, cameraFrameSeq bump, probe)
@@ -6546,15 +6802,6 @@ public class PanoramicCameraGpu {
      *  the scale will be < 1.0 on one or both axes and that surfaces here
      *  before we waste cycles wondering why the recorded mosaic looks
      *  squashed. Cheap — one float[16] read per cold attach. */
-    /** Effective HAL-emit dims derived from the SurfaceTexture transform
-     *  matrix on the first frame after each (re)attach. {@code -1} until
-     *  the first frame arrives. Volatile because the GL thread writes and
-     *  HTTP / pipeline threads can read for diagnostics. */
-    private volatile int halEffectiveWidth = -1;
-    private volatile int halEffectiveHeight = -1;
-    public int getHalEffectiveWidth() { return halEffectiveWidth; }
-    public int getHalEffectiveHeight() { return halEffectiveHeight; }
-
     private void logFirstFrameDims(SurfaceTexture st) {
         try {
             float[] m = new float[16];
@@ -6570,8 +6817,6 @@ public class PanoramicCameraGpu {
             // the surface, offset by (tx, ty). Scale 1.0 = full surface.
             float effW = Math.abs(sx) * (float) width;
             float effH = Math.abs(sy) * (float) height;
-            halEffectiveWidth = Math.round(effW);
-            halEffectiveHeight = Math.round(effH);
             logger.info(String.format(java.util.Locale.US,
                 "First frame transform: sx=%.4f sy=%.4f tx=%.4f ty=%.4f → "
                 + "crop covers %.0f%%x%.0f%% of the producer buffer"
@@ -6635,9 +6880,15 @@ public class PanoramicCameraGpu {
      * The {@code image} argument is used only for a one-shot diagnostic log of
      * the (unused) HAL timestamp on the first frame.
      *
+     * Exception, DiLink 3 readers: the CPU reader's stamps are capture times on this
+     * same clock, so {@link CaptureClock} keeps them (pickup delays no longer shift
+     * frames). It checks every stamp and only emits values within 2 s of pickup time,
+     * so the domain stays single; a reader whose stamps don't fit keeps pickup time.
+     *
      * MUST be called from the GL thread (renderLoop).
      */
-    private long nextFrameTimestampNs(Image image) {
+    private long nextFrameTimestampNs(Image image, long pickupNs) {
+        if (captureClockEligible) return captureFrameTimestampNs(image, pickupNs);
         // SINGLE CLOCK DOMAIN — System.nanoTime() from frame 0, unconditionally.
         //
         // History: this path used to trust Image.getTimestamp() (HW sensor
@@ -6654,10 +6905,9 @@ public class PanoramicCameraGpu {
         //
         // The latch machine ALWAYS ended at System.nanoTime() anyway — the BYD
         // PRIVATE-ImageReader HAL never honors the timestamp contract on this
-        // fleet. The sibling oem SurfaceTexture path (renderLoop, search
-        // "oem-parity") already stamps System.nanoTime() from frame 0 and its
-        // comment documents that nanoTime "is the right answer either way."
-        // Using it from the first frame here too eliminates the domain
+        // fleet. (The OEM dashcam SurfaceTexture path instead matches its HAL
+        // stamps with CaptureClock, which stays on the nanoTime clock.)
+        // Using nanoTime from the first frame here eliminates the domain
         // transition entirely — there is exactly one clock domain for the whole
         // session, so no rebase can ever see a cross-epoch jump. The muxer-level
         // re-anchor guard in HardwareEventRecorderGpu.writeRebased remains as a
@@ -6684,18 +6934,239 @@ public class PanoramicCameraGpu {
         return candidate;
     }
 
+    /** DiLink 3 CPU reader: capture-time PTS, pickup time for a stamp that doesn't fit. GL thread. */
+    private long captureFrameTimestampNs(Image image, long pickupNs) {
+        if (captureClockResetPending) {
+            captureClockResetPending = false;
+            captureClock.reset();
+            captureClockLoggedState = -1;
+        }
+        long raw = 0;
+        try { raw = image.getTimestamp(); } catch (Throwable ignored) {}
+        if (!ptsSourceLogged) {
+            logger.info("PTS source: camera capture stamps (DiLink 3 " + (cpuFrameReaderActive ? "CPU" : "GPU")
+                + " reader), pickup time as fallback."
+                + " First stamp=" + raw);
+            ptsSourceLogged = true;
+            ptsDomain = PTS_DOMAIN_NANO;
+        }
+        long candidate = captureClock.frameTimeNs(raw, pickupNs);
+        long lagNs = pickupNs - candidate;
+        if (lagNs > stageWorstLagNs) stageWorstLagNs = lagNs;
+        int state = captureClock.state();
+        if (state != captureClockLoggedState && state != CaptureClock.UNDECIDED) {
+            captureClockLoggedState = state;
+            if (state == CaptureClock.ON) {
+                logger.info("Capture clock on: camera stamps in " + unitName(captureClock.unitNs())
+                    + ", lag " + (lagNs / 1_000_000) + " ms");
+            } else {
+                logger.warn("Capture clock off: camera stamps don't fit pickup time (fitted="
+                    + captureClock.fitted() + " missed=" + captureClock.missed()
+                    + ", stamp=" + raw + ") — frames use pickup time");
+            }
+        }
+        if (candidate <= lastAcceptedPtsNs) {
+            candidate = lastAcceptedPtsNs + 1_000L;
+        }
+        lastAcceptedPtsNs = candidate;
+        return candidate;
+    }
+
+    private static String unitName(long unitNs) {
+        return unitNs == 1_000_000L ? "ms" : unitNs == 1_000L ? "us" : "ns";
+    }
+
+    /** GL thread, before the bind: true when a GPU consumer samples this frame. */
+    private boolean gpuFrameWanted() {
+        if (USE_DECOUPLED_ENCODER_LANE || !probeComplete || autoProbeCameras
+                || deadSlotWalkActive || frameCounter < GPU_WARMUP_FRAMES) {
+            return true;
+        }
+        GpuMosaicRecorder rec = recorder;
+        if (rec != null && !rec.isCpuEngine() && (recorderLaneEnabled || rec.isRecording())) return true;
+        if (streamScaler != null && streamEncoder != null && streamClientProbe.getAsBoolean()) return true;
+        if (bsStreamScaler != null && bsLayerVisible) return true;
+        SurveillanceEngineGpu s = sentry;
+        if (aiLaneGl != null || (s != null && s.isActive() && !s.isContinuousMode())) return true;
+        return android.os.SystemClock.uptimeMillis() < gpuFrameDemandUntilMs;
+    }
+
+    /**
+     * GL thread: makes {@code image} the current frame without importing it into
+     * cameraTextureId. False when the texture can't be parked; the caller binds instead.
+     */
+    private boolean keepFrameUnbound(Image image) {
+        synchronized (cameraTextureLock) {
+            if (!cameraTextureDetached) {
+                boolean parked;
+                try {
+                    parked = HardwareBufferTextureBinder.bindPlaceholderNative(cameraTextureId);
+                } catch (Throwable t) {
+                    parked = false;
+                }
+                if (!parked) {
+                    gpuSkipBroken = true;
+                    logger.warn("Camera texture placeholder unavailable — binding every frame");
+                    return false;
+                }
+                cameraTextureDetached = true;
+            }
+            releasePreviousBoundImage();
+            currentBoundImage = image;
+        }
+        return true;
+    }
+
+    /**
+     * On-demand samplers on the DiLink 3 CPU reader: keeps frames bound for a few
+     * seconds and waits for one. False when no camera frame is in the texture.
+     */
+    private boolean awaitGpuFrameForSample() {
+        if (!gpuBindOptional) return true;
+        long now = android.os.SystemClock.uptimeMillis();
+        gpuFrameDemandUntilMs = now + GPU_DEMAND_HOLD_MS;
+        if (!cameraTextureDetached && now - lastGpuBindUptimeMs < GPU_BIND_FRESH_MS) return true;
+        long seq = cameraFrameSeq.get();
+        long deadline = now + GPU_DEMAND_WAIT_MS;
+        while (cameraFrameSeq.get() == seq && android.os.SystemClock.uptimeMillis() < deadline) {
+            try {
+                Thread.sleep(10L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return !cameraTextureDetached;
+    }
+
     private void releasePreviousBoundImage() {
         if (currentBoundHwBuffer != null) {
             try { currentBoundHwBuffer.close(); } catch (Throwable ignored) {}
             currentBoundHwBuffer = null;
         }
-        if (currentBoundImage != null) {
-            try { currentBoundImage.close(); } catch (Throwable ignored) {}
-            currentBoundImage = null;
+        Image image = currentBoundImage;
+        com.overdrive.app.surveillance.CpuFrameSource source = currentBoundCpuSource;
+        currentBoundImage = null;
+        currentBoundCpuSource = null;
+        if (image != null) {
+            if (source != null && source.inUse()) {
+                parkedCpuFrames.add(source);  // the CPU recording thread still reads it
+            } else {
+                try { image.close(); } catch (Throwable ignored) {}
+            }
         }
     }
 
+    /** The bound camera frame, lent to the CPU recording thread (one source per image). */
+    private com.overdrive.app.surveillance.CpuFrameSource boundCpuFrame() {
+        if (currentBoundImage == null) return null;
+        if (currentBoundCpuSource == null) {
+            currentBoundCpuSource = new com.overdrive.app.surveillance.CpuFrameSource(currentBoundImage);
+        }
+        return currentBoundCpuSource;
+    }
+
+    /**
+     * Custom Layouts road model: tells it once per camera consumer whether a front frame can reach it, so it
+     * never loads a model on a camera that cannot feed one (same rules as offerRoadFrame and postRoadFrame).
+     */
+    private void publishRoadFrameSource() {
+        boolean strip = CAMERA_LAYOUT_MODE == 0 && !USE_DILINK5_QCARCAM_PATH;
+        GpuDownscaler ds = downscaler;
+        // A SurfaceTexture consumer always carries a non-identity matrix, which the road view refuses.
+        boolean gpuView = strip && !USE_SURFACE_TEXTURE_CONSUMER && ds != null && ds.isInitialized();
+        com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.noteSource(
+            strip, cpuFrameReaderActive, gpuView, width / 4, height);
+    }
+
+    /**
+     * Custom Layouts road model, GL thread: answers its frame request. A CPU-readable frame is lent like the
+     * CPU recorder's (no GPU work); otherwise the downscaler renders the road view on its own thread.
+     */
+    private void offerRoadFrame() {
+        if (!com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.wanted()) return;
+        if (CAMERA_LAYOUT_MODE != 0) {
+            com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.noteUnsupported();
+            return;
+        }
+        float frontX0 = quadrantStripOffsetX != null ? quadrantStripOffsetX[0] : 0.75f;
+        if (cpuFrameReaderActive && currentBoundImage != null) {
+            com.overdrive.app.surveillance.CpuFrameSource source = boundCpuFrame();
+            if (source != null) {
+                com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.offerCpuFrame(source, frontX0, width, height);
+            }
+            return;
+        }
+        GpuDownscaler ds = downscaler;
+        AiLaneGl.CameraState cs = aiCameraStateRef;
+        float[] spec = com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.gpuSpec();
+        if (ds == null || !ds.isInitialized() || cs == null || spec == null || cameraTextureId <= 0) return;
+        if (!com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.claim()) return;
+        android.opengl.GLES20.glFlush();
+        ds.postRoadFrame(cameraTextureId, cs, spec,
+            com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.INSTANCE);
+    }
+
+    /** The bound windshield frame, lent to the CPU recording thread. */
+    private com.overdrive.app.surveillance.CpuFrameSource boundCpuWindshieldFrame() {
+        if (windshieldBoundImage == null) return null;
+        if (windshieldBoundCpuSource == null) {
+            windshieldBoundCpuSource =
+                new com.overdrive.app.surveillance.CpuFrameSource(windshieldBoundImage);
+        }
+        return windshieldBoundCpuSource;
+    }
+
+    /** Closes parked images the CPU recording thread has finished with. GL thread only. */
+    private static void closeIdleCpuFrames(
+            java.util.ArrayList<com.overdrive.app.surveillance.CpuFrameSource> parked) {
+        for (int i = parked.size() - 1; i >= 0; i--) {
+            com.overdrive.app.surveillance.CpuFrameSource source = parked.get(i);
+            if (!source.inUse()) {
+                parked.remove(i);
+                try { source.image().close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /**
+     * Before a reader closes: drops a frame still waiting for the CPU recording
+     * thread and waits for the one it is copying. False if a copy still reads
+     * this reader's images; the reader must then be left to its finalizer, which
+     * runs only after that thread lets go.
+     */
+    private boolean awaitCpuFramesIdle(com.overdrive.app.surveillance.CpuFrameSource bound,
+            java.util.ArrayList<com.overdrive.app.surveillance.CpuFrameSource> parked, String which) {
+        if ((bound == null || !bound.inUse()) && !anyCpuFrameInUse(parked)) return true;
+        GpuMosaicRecorder r = recorder;
+        if (r != null) r.dropPendingCpuFrame();
+        long deadline = android.os.SystemClock.uptimeMillis() + CPU_FRAME_DRAIN_TIMEOUT_MS;
+        while ((bound != null && bound.inUse()) || anyCpuFrameInUse(parked)) {
+            if (android.os.SystemClock.uptimeMillis() >= deadline) {
+                logger.error("CPU recording thread still reading " + which + " frames after "
+                    + CPU_FRAME_DRAIN_TIMEOUT_MS + " ms; leaving that reader unclosed");
+                return false;
+            }
+            try {
+                Thread.sleep(2);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean anyCpuFrameInUse(
+            java.util.ArrayList<com.overdrive.app.surveillance.CpuFrameSource> parked) {
+        for (int i = 0; i < parked.size(); i++) {
+            if (parked.get(i).inUse()) return true;
+        }
+        return false;
+    }
+
     private boolean consumeLatestWindshieldImageAndBind() {
+        closeIdleCpuFrames(parkedCpuWindshieldFrames);
         ImageReader reader = windshieldImageReader;
         if (reader == null || windshieldTextureId == 0) return false;
         Image image = null;
@@ -6737,9 +7208,16 @@ public class PanoramicCameraGpu {
             try { windshieldBoundHwBuffer.close(); } catch (Throwable ignored) {}
             windshieldBoundHwBuffer = null;
         }
-        if (windshieldBoundImage != null) {
-            try { windshieldBoundImage.close(); } catch (Throwable ignored) {}
-            windshieldBoundImage = null;
+        Image image = windshieldBoundImage;
+        com.overdrive.app.surveillance.CpuFrameSource source = windshieldBoundCpuSource;
+        windshieldBoundImage = null;
+        windshieldBoundCpuSource = null;
+        if (image != null) {
+            if (source != null && source.inUse()) {
+                parkedCpuWindshieldFrames.add(source);  // the CPU recording thread still reads it
+            } else {
+                try { image.close(); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -6871,7 +7349,7 @@ public class PanoramicCameraGpu {
             }
         }
 
-        if (recorderGateOpen) {
+        if (recorderGateOpen && (recorderFrameStride > 1 || admitRecorderFrame())) {
             EncoderLane lane = encoderLane;
             if (lane != null) {
                 boolean wsUsable = windshieldStarted && windshieldFrameReady
@@ -6883,7 +7361,6 @@ public class PanoramicCameraGpu {
                     camRing.generationOf(camSlot),
                     wsUsable ? decoupledLastWsSlot : -1,
                     wsUsable ? decoupledWsRing.textureOf(decoupledLastWsSlot) : 0,
-                    wsUsable ? decoupledWsRing.generationOf(decoupledLastWsSlot) : -1,
                     wsUsable,
                     currentFrameTimestampNs,
                     cameraFrameSeq.get()));
@@ -6908,6 +7385,7 @@ public class PanoramicCameraGpu {
             try { currentBoundImage.close(); } catch (Throwable ignored) { }
             currentBoundImage = null;
         }
+        currentBoundCpuSource = null;  // never lent here: the CPU engine runs without this lane
         if (wsCopiedThisFrame) {
             if (windshieldBoundHwBuffer != null) {
                 try { windshieldBoundHwBuffer.close(); } catch (Throwable ignored) { }
@@ -6917,6 +7395,7 @@ public class PanoramicCameraGpu {
                 try { windshieldBoundImage.close(); } catch (Throwable ignored) { }
                 windshieldBoundImage = null;
             }
+            windshieldBoundCpuSource = null;
         }
     }
 
@@ -7088,7 +7567,7 @@ public class PanoramicCameraGpu {
                 if (!consumeDiLink5Frame()) {
                     return;
                 }
-            } else if (USE_OEM_SURFACE_TEXTURE_PATH) {
+            } else if (USE_SURFACE_TEXTURE_CONSUMER) {
                 if (cameraSurfaceTexture == null) {
                     return;
                 }
@@ -7108,11 +7587,22 @@ public class PanoramicCameraGpu {
             }
             long stageAfterAcquireNs = System.nanoTime();
             frameCounter++;
+            if (captureClockEligible) cadenceStats.add(currentFrameTimestampNs);
+            if (byd100fRecovery) Byd100fCameraRecovery.PROCESS_BUDGET.onGenuineFrame();
+            if (carViewStream.pendingWithoutFrames()) noteFrameAfterCarView();
             lastFrameTime = System.currentTimeMillis();
-            lastCameraFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
+            if (USE_AVM_SURFACE_TEXTURE_PATH && !firstFrameReceived) {
+                logger.info("SurfaceTexture: first genuine preview frame consumed"
+                    + " (id=" + (cameraIdOverride >= 0
+                        ? cameraIdOverride : PHYSICAL_CAMERA_ID)
+                    + ", layout=" + CAMERA_LAYOUT_MODE + ")");
+            }
             firstFrameReceived = true;
             consecutiveContentionStalls = 0;  // Frames flowing — clear stall counter
             consecutiveZeroFrameRestarts = 0; // Real frame arrived — reopen succeeded; clear escalation counter
+            if (isLegacyAvmPath()) {
+                AvcHalWarmup.cancelRecoveryLaunch();
+            }
             if (deadSlotResumePending) {
                 deadSlotResumePending = false;
                 postDeadSlotResume();
@@ -7304,6 +7794,8 @@ public class PanoramicCameraGpu {
             GpuMosaicRecorder localRecorder = recorder;
             HardwareEventRecorderGpu localEncoder = encoder;
             long stageBeforeMosaicNs = System.nanoTime();
+            // CPU recording engine: set in PASS 1A, copied after PASS 1B/1C (below).
+            GpuMosaicRecorder deferredCpuRecorder = null;
             // DECOUPLED LANE (camera.decoupledEncoderLane): PASS 1A is replaced
             // by copy-into-ring + EncoderLane submit — the encoder-blocking
             // makeCurrent/draw/eglSwap now happen on the lane thread, so this
@@ -7340,7 +7832,7 @@ public class PanoramicCameraGpu {
                 // Publish per-frame transform matrix to recorder before draw.
                 // Cheap (16-float arraycopy); matches oem's per-frame
                 // getTransformMatrix → uTexMatrix flow.
-                if (USE_OEM_SURFACE_TEXTURE_PATH) {
+                if (USE_SURFACE_TEXTURE_CONSUMER) {
                     localRecorder.setTextureMatrix(currentTexMatrix);
                 }
                 // Pass the HAL-provided sensor timestamp straight through to
@@ -7414,11 +7906,19 @@ public class PanoramicCameraGpu {
                 // skipped frames MediaCodec gets no input, lowering the effective
                 // recording rate. Stride 1 = every frame (default).
                 int stride = recorderFrameStride;
-                boolean drawThisFrame = stride <= 1 || (recorderStrideCounter % stride) == 0;
+                boolean drawThisFrame = stride <= 1
+                        ? admitRecorderFrame()
+                        : (recorderStrideCounter % stride) == 0;
                 recorderStrideCounter++;
                 if (drawThisFrame) {
-                    localRecorder.drawFrame(cameraTextureId, windshieldTextureId,
-                        windshieldStarted && windshieldFrameReady, currentFrameTimestampNs);
+                    if (localRecorder.isCpuEngine()) {
+                        // Handed to the CPU recording thread after the stream and blind-spot
+                        // views are queued on the GPU (below).
+                        deferredCpuRecorder = localRecorder;
+                    } else if (frameGpuBound) {
+                        localRecorder.drawFrame(cameraTextureId, windshieldTextureId,
+                            windshieldStarted && windshieldFrameReady, currentFrameTimestampNs);
+                    }
                 }
                 // NOTE: encoder draining now runs on HardwareEventRecorderGpu's
                 // dedicated drainer thread; the old inline drainEncoder() calls
@@ -7432,6 +7932,7 @@ public class PanoramicCameraGpu {
                 // this.recorder/this.encoder concurrently; re-reading the fields
                 // here would NPE.
                 if (localRecorder.needsReinit() && localEncoder != null) {
+                    deferredCpuRecorder = null;  // no copy into the codec being rebuilt
                     logger.warn("Encoder surface lost - reinitializing encoder...");
                     // Extend the GL watchdog window: encoder.release() joins
                     // the drainer (up to 2s) plus MediaCodec stop/release —
@@ -7439,7 +7940,7 @@ public class PanoramicCameraGpu {
                     // P1 #11: CAS so a concurrent reopenCamera (daemon thread)
                     // can't race; if another restart is already in flight,
                     // skip — it'll re-fire on the next frame.
-                    if (!restartInProgress.compareAndSet(false, true)) {
+                    if (!claimRestart()) {
                         return;
                     }
                     try {
@@ -7508,7 +8009,7 @@ public class PanoramicCameraGpu {
             // Capture local refs to avoid NPE from concurrent pipeline shutdown
             com.overdrive.app.streaming.GpuStreamScaler localStreamScaler = streamScaler;
             HardwareEventRecorderGpu localStreamEncoder = streamEncoder;
-            if (localStreamScaler != null && localStreamEncoder != null) {
+            if (localStreamScaler != null && localStreamEncoder != null && frameGpuBound) {
                 // Client-presence gate: with no viewer connected the encoded bytes
                 // are dropped downstream, so skip the raster + encode entirely.
                 boolean streamActive = streamClientProbe.getAsBoolean();
@@ -7528,9 +8029,9 @@ public class PanoramicCameraGpu {
                     boolean drawStreamFrame = sStride <= 1 || (streamStrideCounter % sStride) == 0;
                     streamStrideCounter++;
                     if (drawStreamFrame) {
-                        if (USE_OEM_SURFACE_TEXTURE_PATH) {
+                        if (USE_SURFACE_TEXTURE_CONSUMER) {
                             localStreamScaler.setTextureMatrix(currentTexMatrix);
-                            // Stamp the presentation time on dilink4 ONLY.
+                            // Stamp presentation time on SurfaceTexture modes.
                             //
                             // This HAL emits at its own fixed rate (~4.5 fps
                             // observed) and refuses setCameraFps outright — it
@@ -7581,8 +8082,8 @@ public class PanoramicCameraGpu {
             // the turn trigger sets bsLayerVisible=true picks up rendering (~66ms
             // worst-case latency, imperceptible).
             com.overdrive.app.streaming.GpuStreamScaler localBsScaler = bsStreamScaler;
-            if (localBsScaler != null && bsLayerVisible) {
-                if (USE_OEM_SURFACE_TEXTURE_PATH && localBsScaler == bsStreamScaler) {
+            if (localBsScaler != null && bsLayerVisible && frameGpuBound) {
+                if (USE_SURFACE_TEXTURE_CONSUMER && localBsScaler == bsStreamScaler) {
                     localBsScaler.setTextureMatrix(currentTexMatrix);
                 }
                 localBsScaler.drawFrame(cameraTextureId);
@@ -7607,12 +8108,18 @@ public class PanoramicCameraGpu {
                         && (bsDiagFrames > 0 || bsDiagSkipScaler > 0 || bsDiagSkipHidden > 0)) {
                     boolean odReady = false;
                     try { odReady = com.overdrive.app.od.Od.INSTANCE.isReady(); } catch (Throwable ignored) {}
-                    logger.info("BS render diag: drawn=" + bsDiagFrames
+                    String bsDiag = "BS render diag: drawn=" + bsDiagFrames
                             + " skipNoScaler=" + bsDiagSkipScaler
                             + " skipHidden=" + bsDiagSkipHidden
                             + " camTex=" + cameraTextureId
                             + " bsVisible=" + bsLayerVisible
-                            + " odReady=" + odReady);
+                            + " odReady=" + odReady;
+                    // Healthy windows are DEBUG; any black-card cause above stays INFO.
+                    if (bsDiagSkipScaler == 0 && cameraTextureId != 0 && odReady) {
+                        logger.debug(bsDiag);
+                    } else {
+                        logger.info(bsDiag);
+                    }
                     bsDiagLastLogMs = nowDiagMs;
                     bsDiagFrames = 0; bsDiagSkipScaler = 0; bsDiagSkipHidden = 0;
                 }
@@ -7671,9 +8178,22 @@ public class PanoramicCameraGpu {
                 releaseAiLaneOnGlThread();
             }
             AiLaneGl localAiLane = aiLaneGl;
-            if (localAiLane != null && localAiLane.isRunning() && aiLaneNeeded) {
+            if (localAiLane != null && localAiLane.isRunning() && aiLaneNeeded && frameGpuBound) {
                 android.opengl.GLES20.glFlush();
                 localAiLane.notifyFrame(cameraFrameSeq.get());
+            }
+
+            // Custom Layouts road model: one front frame on request (~4 s). Before the CPU
+            // recorder so this thread creates the image's planes first.
+            if (com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.active) {
+                offerRoadFrame();
+            }
+
+            // CPU recording, last: the frame goes to the CPU recording thread, which
+            // copies it into the encoder while the GPU draws the views queued above.
+            if (deferredCpuRecorder != null) {
+                deferredCpuRecorder.submitCpuFrame(boundCpuFrame(), boundCpuWindshieldFrame(),
+                    windshieldStarted && windshieldFrameReady, currentFrameTimestampNs);
             }
 
             // Per-stage timing roll-up. Track only the worst frame per 30 s
@@ -7685,7 +8205,12 @@ public class PanoramicCameraGpu {
             long stageTotalNs   = stageEndNs - stageT0;
             long stageAcquireNs = stageAfterAcquireNs - stageT0;
             long stageMosaicNs  = stageEndNs - stageBeforeMosaicNs;
+            if (com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.active) {
+                com.overdrive.app.customlayouts.daemon.road.RoadFrameTap.noteFrame(stageTotalNs,
+                    localRecorder != null ? localRecorder.cpuPressureTotal() : 0L, aiLaneNeeded);
+            }
             stageWindowFrames++;
+            com.overdrive.app.surveillance.CameraLoadProbe.noteStage(stageTotalNs);
             if (stageTotalNs > stageWorstTotalNs) {
                 stageWorstTotalNs   = stageTotalNs;
                 stageWorstAcquireNs = stageAcquireNs;
@@ -7695,16 +8220,29 @@ public class PanoramicCameraGpu {
             if (stageTimingWindowStartMs == 0) {
                 stageTimingWindowStartMs = nowMs;
             } else if (nowMs - stageTimingWindowStartMs >= STAGE_TIMING_LOG_INTERVAL_MS) {
-                logger.info(String.format(
+                String stageLine = String.format(
                         "Stage(worst/30s, encoder-thread): total=%dms acq=%dms mosaic+swap=%dms (frames=%d)",
                         stageWorstTotalNs / 1_000_000,
                         stageWorstAcquireNs / 1_000_000,
                         stageWorstMosaicNs / 1_000_000,
-                        stageWindowFrames));
+                        stageWindowFrames);
+                if (captureClockEligible) {
+                    stageLine += String.format(" bind=%dms lag=%dms clock=%s",
+                        stageWorstBindNs / 1_000_000, stageWorstLagNs / 1_000_000,
+                        captureClock.state() == CaptureClock.ON ? "capture" : "pickup");
+                    if (gpuBindOptional) {
+                        stageLine += " gpuBinds=" + stageWindowGpuBinds + "/" + stageWindowFrames
+                            + (gpuSkipBroken ? " skip=off" : "");
+                    }
+                }
+                logger.info(stageLine);
                 stageWorstTotalNs = 0;
                 stageWorstAcquireNs = 0;
                 stageWorstMosaicNs = 0;
                 stageWindowFrames = 0;
+                stageWorstBindNs = 0;
+                stageWorstLagNs = 0;
+                stageWindowGpuBinds = 0;
                 stageTimingWindowStartMs = nowMs;
             }
 
@@ -7728,6 +8266,28 @@ public class PanoramicCameraGpu {
                 if (aiLaneWorker != null) {
                     aiLaneWorker.resetCounters();
                 }
+                if (PACE_LEGACY_RECORDER) {
+                    long[] paced = recorderPacer.drainCounts();
+                    if (paced[0] < paced[1]) {
+                        logger.info("Recorder pacing: drew " + paced[0] + " of " + paced[1]
+                            + " camera frames (target=" + targetFps + ")");
+                    }
+                }
+                String cadence = cadenceStats.drainSummary();
+                String halCadence = halCadenceStats.drainSummary();
+                if (cadence != null) {
+                    logger.info("Frame cadence (target=" + targetFps + ", HAL=" + halFpsFor(targetFps)
+                        + ", even=" + EVEN_CADENCE + "): used " + cadence
+                        + (halCadence != null ? " | delivered " + halCadence : ""));
+                }
+                if (EVEN_CADENCE) {
+                    long[] cad = cadenceGate.drainCounts();
+                    if (cad[1] > 0) {
+                        logger.info("Even cadence: used " + cad[0] + ", returned " + cad[1]
+                            + " camera frames (target=" + targetFps + ", HAL="
+                            + halFpsFor(targetFps) + ")");
+                    }
+                }
 
                 lastStatsTime = now;
                 lastStatsFrameCount = frameCounter;
@@ -7750,71 +8310,6 @@ public class PanoramicCameraGpu {
         }
     }
     
-    /**
-     * Verifies that the camera is producing a real panoramic strip (4 distinct views)
-     * rather than a single camera stretched or AVM bird's-eye view.
-     *
-     * A real panoramic strip has 4 cameras stitched side by side. Each quadrant shows
-     * a different scene. We verify by reading pixel samples from each quadrant and
-     * checking that they have significantly different luma values.
-     *
-     * Uses the downscaler's 8x8 readback. Columns 0-1=Q0, 2-3=Q1, 4-5=Q2, 6-7=Q3.
-     */
-    private boolean verifyPanoramicStrip(byte[] probe8x8) {
-        if (probe8x8 == null || probe8x8.length < 192) return false;
-        int[] qLuma = new int[4];
-        int[] qCnt = new int[4];
-        int[] qMin = {255, 255, 255, 255};
-        int[] qMax = {0, 0, 0, 0};
-        int totalNonBlack = 0;
-        for (int y = 0; y < 8; y++) {
-            for (int x = 0; x < 8; x++) {
-                int idx = (y * 8 + x) * 3;
-                int r = probe8x8[idx] & 0xFF, g = probe8x8[idx+1] & 0xFF, b = probe8x8[idx+2] & 0xFF;
-                int luma = (r + g*2 + b) / 4;
-                int q = x / 2;
-                qLuma[q] += luma; qCnt[q]++;
-                if (luma < qMin[q]) qMin[q] = luma;
-                if (luma > qMax[q]) qMax[q] = luma;
-                if (luma > 10) totalNonBlack++;
-            }
-        }
-        for (int q = 0; q < 4; q++) { if (qCnt[q] > 0) qLuma[q] /= qCnt[q]; }
-        
-        // Primary check: luma difference between quadrant pairs.
-        // A real panoramic strip has 4 cameras showing different scenes.
-        int diffPairs = 0;
-        for (int i = 0; i < 4; i++) for (int j = i+1; j < 4; j++) if (Math.abs(qLuma[i]-qLuma[j]) > 15) diffPairs++;
-        boolean isStrip = diffPairs >= 2;
-        
-        // Secondary check: if all quadrants have real (non-black) data with internal
-        // variance, this is a real camera feed even if the scenes look similar.
-        // This handles the common case of a parked car in a garage/at night where
-        // all 4 cameras see similar dark scenes (low inter-quadrant difference)
-        // but each quadrant still has texture/detail (intra-quadrant variance).
-        if (!isStrip && totalNonBlack >= 48) {  // At least 75% of pixels are non-black
-            int quadrantsWithVariance = 0;
-            for (int q = 0; q < 4; q++) {
-                // Each quadrant has internal texture (not a flat solid color)
-                if (qMax[q] - qMin[q] >= 3) quadrantsWithVariance++;
-            }
-            // Accept if all quadrants have real data (non-black) and at least 3 have
-            // internal variance. This distinguishes a real 4-camera feed from a
-            // synthetic AVM bird's-eye view (which would have large inter-quadrant
-            // differences) or a single stretched camera (which would have identical
-            // min/max patterns across all quadrants).
-            if (quadrantsWithVariance >= 3) {
-                isStrip = true;
-                logger.info("Strip accepted via secondary check: " + quadrantsWithVariance + 
-                    " quadrants with variance, " + totalNonBlack + "/64 non-black pixels");
-            }
-        }
-        
-        logger.info("Strip check: Q0=" + qLuma[0] + " Q1=" + qLuma[1] + " Q2=" + qLuma[2] + " Q3=" + qLuma[3] +
-                " diffPairs=" + diffPairs + " → " + (isStrip ? "STRIP" : "NOT_STRIP"));
-        return isStrip;
-    }
-
     /**
      * SOTA: Advance to the next camera ID during probe.
      * Surface mode 0 is confirmed working on all tested models — only probe camera IDs 0-5.
@@ -7955,11 +8450,28 @@ public class PanoramicCameraGpu {
         firstFrameReceived = false;
         
         watchdogThread = new Thread(() -> {
+            long lastTickWallMs = System.currentTimeMillis();
+            long lastTickUptimeMs = android.os.SystemClock.uptimeMillis();
             while (running) {
                 try {
                     Thread.sleep(1000);  // Check every second
                     
                     long now = System.currentTimeMillis();
+                    // BYD100F: a tick that spanned a device sleep (wall clock ran, uptime
+                    // did not) says nothing about the GL thread, which was frozen with it.
+                    // Re-arm from now instead of killing the daemon on every wake; a real
+                    // hang still trips one timeout later.
+                    long uptimeNow = android.os.SystemClock.uptimeMillis();
+                    boolean crossedSleep = byd100fRecovery
+                        && Byd100fCameraRecovery.crossedSleep(
+                            now - lastTickWallMs, uptimeNow - lastTickUptimeMs);
+                    lastTickWallMs = now;
+                    lastTickUptimeMs = uptimeNow;
+                    if (crossedSleep) {
+                        lastGlThreadHeartbeat = now;
+                        logger.info("GL watchdog: device slept — heartbeat re-armed");
+                        continue;
+                    }
                     long timeSinceHeartbeat = now - lastGlThreadHeartbeat;
                     
                     // Use extended timeout until the first camera frame arrives.
@@ -8073,6 +8585,10 @@ public class PanoramicCameraGpu {
                     boolean nativeAppHoldsHal = cameraCoordinator != null
                             && cameraCoordinator.isNativeAppActive();
                     long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                    // BYD100F (#1911): a stood-down camera gets no dead-slot walk, retry or
+                    // stall restart; this tick only looks for the trigger that ends it.
+                    final boolean byd100fStoodDown = byd100fRecovery
+                            && byd100fStandDownTick(nowElapsed);
                     if (nativeAppHoldsHal
                             && !USE_OEM_SURFACE_TEXTURE_PATH
                             && !USE_CAMERA2_AVM_PATH
@@ -8089,6 +8605,7 @@ public class PanoramicCameraGpu {
                             && !firstFrameReceived
                             && !isCameraFrameConsumptionPaused()
                             && !nativeAppHoldsHal
+                            && !byd100fStoodDown
                             && (cameraObj != null || deadSlotWalkActive)
                             && !restartInProgress.get()
                             && !halRecoveryEscalated
@@ -8118,6 +8635,7 @@ public class PanoramicCameraGpu {
                                 || now - lastCameraStartTime > FIRST_FRAME_DEAD_SLOT_MS)
                             && !isCameraFrameConsumptionPaused()
                             && !nativeAppHoldsHal
+                            && !byd100fStoodDown
                             && !restartInProgress.get()
                             && !halRecoveryEscalated
                             && glHandler != null) {
@@ -8143,6 +8661,8 @@ public class PanoramicCameraGpu {
                     // lastFrameTime a true arrival signal there.
                     boolean usesRealArrivalStallClock =
                             USE_DILINK4_AVM_PATH || USE_DILINK5_QCARCAM_PATH;
+                    // Read before the frame/start clocks: startCamera writes them first.
+                    final long stallOpenSeq = cameraOpenSeq;
                     long stallClock = usesRealArrivalStallClock
                         ? lastRealFrameTimeSt : lastFrameTime;
                     // dilink4: releaseCameraConsumer() zeroes lastRealFrameTimeSt on
@@ -8185,6 +8705,7 @@ public class PanoramicCameraGpu {
                                 DILINK5_IDLE_RESUME_MAX_MS);
                     }
                     if (!isCameraFrameConsumptionPaused()
+                        && !byd100fStoodDown
                         && !USE_CAMERA2_AVM_PATH
                         && !diLink5SafetyDisabled
                         && !diLink5ReacquireStallSuppressed
@@ -8340,15 +8861,14 @@ public class PanoramicCameraGpu {
                                 } else {
                                     // No native app — this is a HAL issue, restart camera
                                     consecutiveContentionStalls = 0;
-                                    logger.info("Frame stall is HAL issue — restarting camera");
-                                    if (glHandler != null) {
-                                        glHandler.post(() -> restartCameraAfterError());
+                                    if (!holdStallRestartForReverseView()) {
+                                        postLegacyStallRestart(stallOpenSeq);
                                     }
                                 }
                             } else {
                                 // No coordinator — just restart
-                                if (glHandler != null) {
-                                    glHandler.post(() -> restartCameraAfterError());
+                                if (!holdStallRestartForReverseView()) {
+                                    postLegacyStallRestart(stallOpenSeq);
                                 }
                             }
                         } else if (nativeActive && timeSinceFrame < 500) {
@@ -8474,6 +8994,9 @@ public class PanoramicCameraGpu {
         if (isNativeAppHoldingCameraNow()) {
             return;
         }
+        if (byd100fRecovery && holdReopenForReverseView("dead-slot camera switch")) {
+            return;
+        }
 
         int currentId = cameraIdOverride >= 0 ? cameraIdOverride : PHYSICAL_CAMERA_ID;
         int nextId = PanoCameraFallbackOrder.next(
@@ -8553,6 +9076,9 @@ public class PanoramicCameraGpu {
         if (isNativeAppHoldingCameraNow()) {
             return;
         }
+        if (byd100fRecovery && holdReopenForReverseView("dead-slot camera retry")) {
+            return;
+        }
         int originId = deadSlotWalkOriginId >= 0 ? deadSlotWalkOriginId
             : (cameraIdOverride >= 0 ? cameraIdOverride : PHYSICAL_CAMERA_ID);
         cameraIdOverride = originId;
@@ -8621,7 +9147,7 @@ public class PanoramicCameraGpu {
             }
             // Same gate as the restart it replaces: 10 s watchdog budget, no overlapping reopen.
             deadSlotResumeInFlight = true;
-            if (!restartInProgress.compareAndSet(false, true)) {
+            if (!claimRestart()) {
                 deadSlotResumeInFlight = false;
                 deadSlotResumePending = true;   // the next frame re-posts it
                 return;
@@ -8651,7 +9177,7 @@ public class PanoramicCameraGpu {
                 return false;
             }
         }
-        return !deadSlotResumeInFlight && restartInProgress.compareAndSet(false, true);
+        return !deadSlotResumeInFlight && claimRestart();
     }
 
     /** Live query (the coordinator's flag is a cache that can be stale while never-streamed). */
@@ -8702,7 +9228,7 @@ public class PanoramicCameraGpu {
      * then does a clean camera close.
      * 
      * The GL render loop continues running but skips frame processing while yielded.
-     * Camera is re-acquired when onCloseCamera fires from IBYDCameraService.
+     * Camera is re-acquired when the polling coordinator detects release.
      */
     private void yieldCameraInternal() {
         yieldCameraInternal(false);
@@ -8796,9 +9322,8 @@ public class PanoramicCameraGpu {
             cameraObj = null;
             if (cameraCoordinator != null) {
                 cameraCoordinator.resetEventCallbackState();
-                cameraCoordinator.notifyPosCloseCamera();
             }
-            logger.info("Camera yielded — GL pipeline idle, waiting for onCloseCamera");
+            logger.info("Camera yielded — GL pipeline idle, waiting for native camera release");
         }
         if (!cameraClosed) return false;
         
@@ -9307,6 +9832,11 @@ public class PanoramicCameraGpu {
         return backoffMs;
     }
 
+    /** GL thread: recorder admission at stride 1; true everywhere except a legacy HAL that overshoots targetFps. */
+    private boolean admitRecorderFrame() {
+        return !PACE_LEGACY_RECORDER || recorderPacer.admit(System.nanoTime(), targetFps);
+    }
+
     /** GL thread: paces frames to targetFps; an early frame goes straight back to the HAL. */
     private boolean camera2FrameDue() {
         long now = System.nanoTime();
@@ -9444,7 +9974,7 @@ public class PanoramicCameraGpu {
      */
     private void restartCamera2Source(String reason) {
         if (!running || sCamera2DisabledReason != null) return;
-        if (!restartInProgress.compareAndSet(false, true)) {
+        if (!claimRestart()) {
             logger.info("camera2: restart already in progress (" + reason + ")");
             return;
         }
@@ -9507,6 +10037,312 @@ public class PanoramicCameraGpu {
     }
 
     /**
+     * Legacy stall restart: none while a restart runs, and none once the camera has
+     * reopened since {@code openSeq} (read when the stall was observed).
+     */
+    // BYD100F only (#1001): a stall restart in R closes and reopens our camera
+    // while the car's own reverse view is opening on the same camera service.
+    // Watchdog-thread state. The stall clock was just reset, so a held restart
+    // retries on the next stall tick; the hold lapses after MAX_HOLD_MS in R.
+    private final ReverseViewCameraGate.Hold reverseStallHold =
+        new ReverseViewCameraGate.Hold(ReverseViewCameraGate.appliesHere());
+
+    // BYD100F only (#1001): AVMCamera event 1008 marks the car's own camera view taking the
+    // stream. Written by the event callback (and the GL thread when frames come back), read by
+    // the watchdog. 0 = no event pending.
+    private final CarViewStreamState carViewStream = new CarViewStreamState();
+    private boolean carViewHoldLogged;
+    private boolean carViewFactoryHoldLogged;
+    private long carViewErrorHoldLoggedOpenSeq = -1L;
+
+    private void noteCarViewTookStream() {
+        if (!byd100fRecovery) return;
+        carViewStream.publishEvent(android.os.SystemClock.elapsedRealtime());
+        logger.info("Car camera view took the stream (event "
+            + CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM
+            + "): a frame stall restart will wait for it (up to "
+            + CarViewStreamHold.CAR_VIEW_MAX_MS + "ms, "
+            + CarViewStreamHold.CAR_VIEW_R_MAX_MS + "ms in R)");
+    }
+
+    /** GL thread, only while an event is pending: a real frame ends the car-view hold. */
+    private void noteFrameAfterCarView() {
+        carViewStream.onFrame(android.os.SystemClock.elapsedRealtime());
+    }
+
+    private static final int CAR_VIEW_NONE = 0;
+    private static final int CAR_VIEW_HOLD = 1;
+    private static final int CAR_VIEW_LAPSED = 2;
+
+    /**
+     * Watchdog thread. {@link #CAR_VIEW_HOLD} to skip this stall restart while the car's own
+     * view has the stream, {@link #CAR_VIEW_LAPSED} when that hold just ran out (restart now,
+     * without the reverse hold on top), {@link #CAR_VIEW_NONE} when no event is pending or our
+     * frames came back after it.
+     */
+    private int carViewStallDecision(long now) {
+        long seen = carViewStream.read();
+        if (seen == 0L) return CAR_VIEW_NONE;
+        long eventMs = CarViewStreamState.eventMs(seen);
+        boolean resumed = CarViewStreamState.resumed(seen);
+        // #1001 follow-up: past the timed hold, keep holding while the car's factory camera view
+        // (com.byd.avc) is still on top; one cached task query per watchdog tick.
+        int decision = CarViewStreamHold.holdDecision(byd100fRecovery, eventMs, resumed,
+                ReverseViewCameraGate.freshGear(), now, FactoryCameraView::isTop);
+        if (CarViewStreamHold.holds(decision)) {
+            if (!carViewHoldLogged) {
+                carViewHoldLogged = true;
+                logger.info("Car camera view took the stream (event "
+                    + CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM + "): holding restart "
+                    + (now - eventMs) + "ms after the event so the car's view is not interrupted");
+            }
+            if (decision == CarViewStreamHold.HOLD_FACTORY_VIEW && !carViewFactoryHoldLogged) {
+                carViewFactoryHoldLogged = true;
+                logger.info("Car camera view hold extended: the factory camera view ("
+                    + FactoryCameraView.PACKAGE + ") is still on top " + (now - eventMs)
+                    + "ms after the event (cap " + CarViewStreamHold.FACTORY_VIEW_CAP_MS + "ms)");
+            }
+            return CAR_VIEW_HOLD;
+        }
+        // Only the event decided on here; a newer event published meanwhile stays pending.
+        carViewStream.clear(seen);
+        if (decision == CarViewStreamHold.CAPPED) {
+            logger.warn("Car camera view hold capped at " + (now - eventMs)
+                + "ms with the factory camera view still on top; restarting our camera");
+        } else if (carViewFactoryHoldLogged) {
+            logger.info("Factory camera view closed " + (now - eventMs)
+                + "ms after the event; releasing the car-view hold");
+        }
+        carViewFactoryHoldLogged = false;
+        if (carViewHoldLogged) {
+            carViewHoldLogged = false;
+            logger.info("Car camera view hold over after " + (now - eventMs)
+                + "ms (framesResumed=" + resumed + ")");
+        }
+        return resumed ? CAR_VIEW_NONE : CAR_VIEW_LAPSED;
+    }
+
+    /**
+     * BYD100F (#1001): true while a car-view hold may still be keeping our camera off (an event is
+     * pending without frames, inside the absolute cap). Recording's wedge recovery defers on it.
+     */
+    public boolean isCarViewHoldActive() {
+        if (!byd100fRecovery) return false;
+        // #1911: a stood-down camera is closed on purpose; recording recovery waits for its trigger.
+        if (Byd100fCameraRecovery.isStoodDown()) return true;
+        long seen = carViewStream.read();
+        if (seen == 0L || CarViewStreamState.resumed(seen)) return false;
+        long age = android.os.SystemClock.elapsedRealtime() - CarViewStreamState.eventMs(seen);
+        return age >= 0L && age < CarViewStreamHold.FACTORY_VIEW_CAP_MS;
+    }
+
+    private boolean holdStallRestartForReverseView() {
+        // Monotonic, like the gate's cap; the watchdog's own clock is wall time.
+        long now = android.os.SystemClock.elapsedRealtime();
+        int carView = carViewStallDecision(now);
+        if (carView == CAR_VIEW_HOLD) return true;
+        if (carView == CAR_VIEW_LAPSED) return false;
+        if (!reverseStallHold.holdNow(ReverseViewCameraGate.freshGear(), now)) return false;
+        logger.info("Frame stall in R: restart held " + reverseStallHold.heldMs(now)
+            + "ms (max " + ReverseViewCameraGate.MAX_HOLD_MS
+            + "ms) so the car's reverse view is not interrupted");
+        return true;
+    }
+
+    private void postLegacyStallRestart(final long openSeq) {
+        Handler handler = glHandler;
+        if (handler == null) return;
+        if (restartInProgress.get()) {
+            logger.info("Frame stall during a camera restart — not queueing another");
+            return;
+        }
+        logger.info("Frame stall is HAL issue — restarting camera");
+        handler.post(() -> {
+            if (cameraOpenSeq != openSeq) {
+                logger.info("Skipping queued stall restart — the camera reopened since");
+                return;
+            }
+            // BYD100F: a proven-dead camera stands down (#1911) instead of reopening.
+            if (byd100fRecovery && standDownIfProvenDead("stall restart")) return;
+            // BYD100F: the stall clock was reset, so a spaced-out restart retries on a later tick.
+            if (byd100fRecovery && deferZeroFrameReopen("stall restart") > 0L) return;
+            restartCameraAfterError();
+        });
+    }
+
+    /** Legacy HAL-error restart; dropped if the camera reopened after {@code openSeq}. */
+    private void postLegacyErrorRestart(final long openSeq) {
+        Handler handler = glHandler;
+        if (handler == null) return;
+        handler.post(() -> {
+            if (cameraOpenSeq != openSeq) {
+                logger.info("Skipping queued error restart — the camera reopened since");
+                return;
+            }
+            restartCameraAfterError();
+        });
+    }
+
+    // BYD100F only (#1001): the car's own 360/reverse view opens the same AVMCamera service.
+    // HAL event 8 used to reopen our camera at once, every ~7 s for as long as the HAL kept
+    // refusing it, and in R as well. GL-thread state; one hold is shared by the error restart
+    // and the dead-slot reopens, so a reverse manoeuvre waits at most MAX_HOLD_MS in total.
+    private final boolean byd100fRecovery = Byd100fCameraRecovery.appliesHere();
+    private final ReverseViewCameraGate.Hold reverseReopenHold =
+        new ReverseViewCameraGate.Hold(byd100fRecovery);
+    private boolean reverseReopenHoldLogged;
+    private long byd100fErrorCheckOpenSeq = -1L;
+    private long byd100fSpacingLoggedOpenSeq = -1L;
+
+    /** GL thread. True to skip this reopen now because the car is in R (bounded). */
+    private boolean holdReopenForReverseView(String what) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!reverseReopenHold.holdNow(ReverseViewCameraGate.freshGear(), now)) {
+            reverseReopenHoldLogged = false;
+            return false;
+        }
+        if (!reverseReopenHoldLogged) {
+            reverseReopenHoldLogged = true;
+            logger.info("Car is in R: " + what + " held (up to "
+                + ReverseViewCameraGate.MAX_HOLD_MS
+                + "ms) so the car's reverse view is not interrupted");
+        }
+        return true;
+    }
+
+    /**
+     * GL thread. Ms to wait before reopening a camera that keeps delivering zero frames, or 0
+     * to reopen now. A camera that streamed since its open is never delayed.
+     */
+    private long deferZeroFrameReopen(String what) {
+        long wait = Byd100fCameraRecovery.PROCESS_BUDGET.delayBeforeReopen(
+            frameCounter == frameCounterAtOpen, android.os.SystemClock.elapsedRealtime());
+        if (wait > 0L && byd100fSpacingLoggedOpenSeq != cameraOpenSeq) {
+            byd100fSpacingLoggedOpenSeq = cameraOpenSeq;
+            logger.warn("Camera still delivers no frames after "
+                + Byd100fCameraRecovery.PROCESS_BUDGET.zeroFrameReopens()
+                + " reopens — next " + what + " in " + (wait / 1000L)
+                + "s, so the car's own camera view is not disturbed");
+        }
+        return wait;
+    }
+
+    /**
+     * GL thread, BYD100F only (#1911). When the current open delivered nothing either and the
+     * zero-frame reopens and the rebuild already failed, close the camera and leave it closed:
+     * no reopen, rebuild or com.byd.avc launch until ACC ON, a gear change or an unlock.
+     *
+     * @return true when the camera is stood down (the caller must not reopen)
+     */
+    private boolean standDownIfProvenDead(String what) {
+        if (!Byd100fCameraRecovery.PROCESS_BUDGET.provenDead(frameCounter == frameCounterAtOpen)) {
+            return false;
+        }
+        if (Byd100fCameraRecovery.enterStandDown(android.os.SystemClock.elapsedRealtime())) {
+            logger.warn("Camera stand-down (BYD100F): still no frames after "
+                + Byd100fCameraRecovery.PROCESS_BUDGET.zeroFrameReopens()
+                + " zero-frame reopens and a rebuild (" + what + ") — closing the camera and"
+                + " leaving it closed (no reopen, rebuild or " + FactoryCameraView.PACKAGE
+                + " launch) until ACC ON, a gear change or an unlock");
+        }
+        AvcHalWarmup.cancelRecoveryLaunch();
+        if (cameraObj != null) {
+            // Same bare close as the ACC ON reopen: the recorder and stream stay attached and
+            // the restart that ends the stand-down rebuilds the consumer.
+            Object dead = cameraObj;
+            cameraObj = null;
+            closeCameraForPath(dead);
+            if (cameraCoordinator != null) {
+                cameraCoordinator.resetEventCallbackState();
+            }
+            logger.info("Camera closed for the stand-down");
+        }
+        return true;
+    }
+
+    /**
+     * Watchdog thread, BYD100F only. Ends the stand-down on a fresh trigger and queues its one
+     * open. @return true while the camera stays stood down
+     */
+    private boolean byd100fStandDownTick(long nowElapsed) {
+        if (!Byd100fCameraRecovery.isStoodDown()) return false;
+        String reason = Byd100fCameraRecovery.pollStandDownResume(nowElapsed);
+        if (reason == null) return true;
+        logger.info("Camera stand-down over (" + reason + ") — one normal camera open (BYD100F)");
+        postStandDownResume(STAND_DOWN_RESUME_WAITS);
+        return false;
+    }
+
+    // An ACC ON reopen may already own the restart gate; its open is then the one attempt.
+    private static final int STAND_DOWN_RESUME_WAITS = 30;
+
+    /** GL thread: the one open after a stand-down, unless another path opened meanwhile. */
+    private void postStandDownResume(final int waitsLeft) {
+        final Handler handler = glHandler;
+        if (handler == null) return;
+        handler.post(() -> {
+            if (!running || cameraObj != null || Byd100fCameraRecovery.isStoodDown()) return;
+            if (restartInProgress.get() || legacyCameraOpenInFlight.get()
+                    || legacyCameraInitializationInFlight.get()) {
+                if (waitsLeft > 0) {
+                    handler.postDelayed(() -> postStandDownResume(waitsLeft - 1), 1_000L);
+                }
+                return;
+            }
+            // Not a reopen loop: the rebuild escalation must not count resumes towards itself.
+            consecutiveZeroFrameRestarts = 0;
+            restartCameraAfterError();
+        });
+    }
+
+    /** BYD100F HAL event 8: reopen only if frames stopped, and never while held for R. */
+    private void postByd100fErrorCheck(final long openSeq) {
+        final Handler handler = glHandler;
+        if (handler == null) return;
+        handler.post(() -> {
+            if (cameraOpenSeq != openSeq || byd100fErrorCheckOpenSeq == openSeq) return;
+            byd100fErrorCheckOpenSeq = openSeq;
+            final int framesAtError = frameCounter;
+            handler.postDelayed(() -> runByd100fErrorCheck(openSeq, framesAtError),
+                Byd100fCameraRecovery.ERROR_VERIFY_MS);
+        });
+    }
+
+    private void runByd100fErrorCheck(final long openSeq, final int framesAtError) {
+        if (byd100fErrorCheckOpenSeq == openSeq) byd100fErrorCheckOpenSeq = -1L;
+        final Handler handler = glHandler;
+        if (!running || handler == null || cameraOpenSeq != openSeq) return;
+        if (frameCounter != framesAtError) {
+            logger.info("HAL event 8: frames still arriving — keeping the camera");
+            return;
+        }
+        if (CarViewStreamHold.errorRestartHeld(byd100fRecovery, carViewStream.read(),
+                ReverseViewCameraGate.freshGear(), android.os.SystemClock.elapsedRealtime(),
+                FactoryCameraView::isTop)) {
+            // The car's own view has the stream: no reopen from here. The frame-stall watchdog
+            // owns recovery and restarts once the car-view hold is over.
+            if (carViewErrorHoldLoggedOpenSeq != openSeq) {
+                carViewErrorHoldLoggedOpenSeq = openSeq;
+                logger.info("HAL error while the car's camera view has the stream (event "
+                    + CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM
+                    + "): no restart; the frame-stall watchdog recovers after the hold");
+            }
+            return;
+        }
+        // Before the R hold: closing a dead camera is what the car's own reverse view needs.
+        if (standDownIfProvenDead("camera restart after HAL error")) return;
+        long delay = holdReopenForReverseView("camera restart after HAL error")
+            ? Byd100fCameraRecovery.REVERSE_RECHECK_MS
+            : deferZeroFrameReopen("camera restart after HAL error");
+        if (delay > 0L) {
+            byd100fErrorCheckOpenSeq = openSeq;
+            handler.postDelayed(() -> runByd100fErrorCheck(openSeq, framesAtError), delay);
+            return;
+        }
+        restartCameraAfterError();
+    }
+
+    /**
      * SOTA: Restarts the camera after a HAL error event or frame stall.
      *
      * Called on GL thread. Does a full close→reopen cycle with proper cleanup.
@@ -9542,10 +10378,15 @@ public class PanoramicCameraGpu {
                 + " is still in flight");
             return;
         }
+        // BYD100F (#1911): no restart and no rebuild escalation while stood down.
+        if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {
+            logger.info("Restart skipped — dead camera stood down (BYD100F)");
+            return;
+        }
         // P1 #11: CAS — only one restart can be in flight. If reopenCamera
         // (daemon thread) is already restarting, return without touching the
         // flag so its finally{set(false)} doesn't get clobbered.
-        if (!restartInProgress.compareAndSet(false, true)) {
+        if (!claimRestart()) {
             logger.info("Restart already in progress — skipping restartCameraAfterError");
             return;
         }
@@ -9590,6 +10431,9 @@ public class PanoramicCameraGpu {
             logger.error("Frame-stall restart loop: " + consecutiveZeroFrameRestarts
                 + " consecutive reopens delivered ZERO frames — bare reopen cannot "
                 + "recover the AVM producer. Escalating to a full camera/GL rebuild.");
+            if (isLegacyAvmPath()) {
+                AvcHalWarmup.requestRecoveryLaunch("zero-frame reopens");
+            }
             // Release the CAS so the full-rebuild restart (which does its own
             // close/open) isn't blocked by our in-flight flag, then hand off.
             restartInProgress.set(false);
@@ -9711,13 +10555,12 @@ public class PanoramicCameraGpu {
                 return;
             }
 
-            // Close with proper cleanup + notify service
+            // Close with proper cleanup
             if (cameraObj != null) {
                 closeCameraForPath(cameraObj);
                 cameraObj = null;
                 if (cameraCoordinator != null) {
                     cameraCoordinator.resetEventCallbackState();
-                    cameraCoordinator.notifyPosCloseCamera();
                 }
             }
 
@@ -10200,19 +11043,13 @@ public class PanoramicCameraGpu {
         
         boolean stopClean = true;
 
-        // Close camera with proper cleanup + notify service
+        // Close camera with proper cleanup
         if (cameraObj != null) {
             stopClean = closeCameraForPath(cameraObj);
             cameraObj = null;
-            if (cameraCoordinator != null) {
-                cameraCoordinator.notifyPosCloseCamera();
-            }
         }
         
-        // Unregister from IBYDCameraService AFTER notifying posCloseCamera.
-        // Must keep the service proxy alive until the close notification is sent,
-        // otherwise the native camera app never receives the "camera released" signal
-        // and hangs waiting for it.
+        // Clear the legacy polling coordinator after closing the camera.
         if (cameraCoordinator != null) {
             cameraCoordinator.unregister();
         }
@@ -10305,34 +11142,6 @@ public class PanoramicCameraGpu {
     // Sticky stop verdict — see stop(). Never cleared; only a process restart
     // (which replaces the instance) lifts it.
     private volatile boolean stopVerdictWedged = false;
-
-    /**
-     * Returns true only when the OEM camera service reports another camera
-     * owner AND this instance is still receiving recent frames as a secondary
-     * consumer. In that state, releasing the handle again would unnecessarily
-     * interrupt a working feed and repeat the ACC-ON handover.
-     */
-    public boolean hasLiveNativeSharedCamera() {
-        if (!running || cameraObj == null || cameraCoordinator == null) {
-            return false;
-        }
-
-        long frameTimeMs = lastCameraFrameElapsedMs;
-        long frameAgeMs = android.os.SystemClock.elapsedRealtime() - frameTimeMs;
-        if (frameTimeMs <= 0L || frameAgeMs < 0L || frameAgeMs > 2000L) {
-            return false;
-        }
-
-        String nativeCameraUser = cameraCoordinator.queryCurrentCameraUser();
-        if (nativeCameraUser == null) {
-            return false;
-        }
-
-        logger.info("Live shared AVM feed confirmed (native owner="
-                + nativeCameraUser + ", frameAge=" + frameAgeMs + "ms)");
-        return true;
-    }
-
     /**
      * Releases and reopens the AVMCamera without tearing down the GL pipeline.
      *
@@ -10368,7 +11177,7 @@ public class PanoramicCameraGpu {
         // P1 #11: CAS — only one restart can be in flight. If
         // restartCameraAfterError (GL thread) already owns the flag, return
         // without clobbering its finally{set(false)}.
-        if (!restartInProgress.compareAndSet(false, true)
+        if (!claimRestart()
                 && !awaitDeadSlotResumeThenClaimGate()) {
             logger.warn("Restart already in progress — skipping reopenCamera");
             noteDeadSlotReopenSkipped();
@@ -10433,37 +11242,21 @@ public class PanoramicCameraGpu {
                 logger.info("Started AVC HAL warmup alongside camera handoff");
             }
 
-            // registerCameraUser is DISABLED — the event-driven branch below is
-            // dead. Kept for reference; do NOT re-enable without re-validating
-            // the IBYDCameraUser yield/reacquire path end-to-end.
-            // if (cameraCoordinator != null && cameraCoordinator.isRegisteredAsUser()) {
-            //     logger.info("Registered as camera user — waiting for onCloseCamera callback");
-            //     Thread.sleep(3000);
-            //     if (!cameraCoordinator.isCameraYielded()) {
-            //         startCamera();
-            //         if (cameraCoordinator != null && cameraObj != null) {
-            //             cameraCoordinator.setupEventCallback(cameraObj);
-            //         }
-            //     }
-            //     return;
-            // }
-
             // Polling path — the only live path. Wait long enough for the BYD
             // native AVM app to claim the primary camera slot, then reopen as
             // secondary consumer. Sleeps in 500ms chunks so we can refresh the
             // GL watchdog heartbeat — otherwise a long single sleep on this
             // (daemon) thread can race the GL thread mid-updateTexImage and
             // make timeSinceHeartbeat exceed the threshold.
-            // Do not spend a fixed three seconds before the first ownership
-            // probe. Poll immediately; retain the full bounded wait for devices
-            // whose native camera startup is slower or whose service is absent.
-            logger.info("Polling fallback immediately (maxWait=" + maxWaitMs + "ms)");
+            logger.info("Polling fallback (maxWait=" + maxWaitMs + "ms)");
+            final long minWaitMs = 3000;
+            sleepWithHeartbeat(minWaitMs);
 
             if (cameraCoordinator != null && cameraCoordinator.isRegistered()) {
                 long deadline = (legacyOpenAttempt
                         ? android.os.SystemClock.elapsedRealtime()
                         : System.currentTimeMillis())
-                        + maxWaitMs;
+                        + (maxWaitMs - minWaitMs);
                 boolean nativeAppDetected = false;
 
                 while ((legacyOpenAttempt
@@ -10482,7 +11275,7 @@ public class PanoramicCameraGpu {
                     logger.info("Native app not detected after polling — reopening");
                 }
             } else {
-                long remainingWait = maxWaitMs;
+                long remainingWait = maxWaitMs - minWaitMs;
                 logger.info("No service available — fixed delay (" + remainingWait + "ms)");
                 sleepWithHeartbeat(remainingWait);
             }
@@ -10893,10 +11686,6 @@ public class PanoramicCameraGpu {
         }
     }
 
-    /** Whether PASS 1C is currently drawing the BS lane (the render gate). Used by
-     *  the pipeline to detect a gate/show desync and re-arm. */
-    public boolean isBsLayerVisible() { return bsLayerVisible; }
-
     /**
      * Enables/disables the optional direct windshield camera used by the
      * dashcam recording layout. The actual AVMCamera open/close happens on
@@ -10938,6 +11727,20 @@ public class PanoramicCameraGpu {
     }
     
     /**
+     * True while the camera is being closed and reopened after an error or frame stall. Recording
+     * is finalized for that window and resumes when the restart completes.
+     */
+    public boolean isCameraRestartInProgress() {
+        return restartInProgress.get();
+    }
+
+    /** The running restart's episode number, or 0 when no camera restart is in progress. */
+    public long cameraRestartEpisode() {
+        long episode = restartEpisode.get();
+        return restartInProgress.get() ? Math.max(1L, episode) : 0L;
+    }
+
+    /**
      * Checks if the camera is running.
      * 
      * @return true if running, false otherwise
@@ -10954,16 +11757,6 @@ public class PanoramicCameraGpu {
      */
     public boolean isFirstFrameReceived() {
         return firstFrameReceived;
-    }
-
-    /**
-     * Number of frames the GL thread has consumed from the HAL since
-     * {@code start()}. Combined with {@link #isFirstFrameReceived()} this
-     * lets callers wait for the BYD HAL warmup probe (frames 1–15 are
-     * cold/dim on most builds) before sampling.
-     */
-    public int getFrameCounter() {
-        return frameCounter;
     }
 
     /**
@@ -11029,10 +11822,6 @@ public class PanoramicCameraGpu {
         }
         this.targetFps = fps;
         logger.info("Target FPS set to: " + fps);
-        // Keep the AI-lane GL-hop budget in sync with the new rate.
-        if (sentry != null) {
-            sentry.setCameraTargetFps(fps);
-        }
         // Camera2: re-apply the AE range; renderLoop paces frames to targetFps.
         if (USE_CAMERA2_AVM_PATH) {
             Object source = cameraObj;
@@ -11052,7 +11841,7 @@ public class PanoramicCameraGpu {
                 .setOutputFps(fps);
         } else if (cam != null) {
             try {
-                AvmCameraHelper.setCameraFps(cam, fps);
+                AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));
             } catch (Throwable t) {
                 logger.warn("Live setCameraFps failed: " + t.getMessage());
             }
@@ -11110,13 +11899,6 @@ public class PanoramicCameraGpu {
             logger.info("Recorder frame stride set to " + clamped
                 + " (effective recording rate ≈ cameraFps/" + clamped + ")");
         }
-    }
-
-    /**
-     * Gets the current recorder draw stride (1 = every frame).
-     */
-    public int getRecorderFrameStride() {
-        return recorderFrameStride;
     }
 
     /**
@@ -11228,15 +12010,6 @@ public class PanoramicCameraGpu {
      */
     public void setCameraProbeCallback(CameraProbeCallback callback) {
         this.probeCallback = callback;
-    }
-    
-    /**
-     * Gets the timestamp of the last frame.
-     * 
-     * @return Timestamp in milliseconds
-     */
-    public long getLastFrameTime() {
-        return lastFrameTime;
     }
     
     /**
@@ -11379,6 +12152,10 @@ public class PanoramicCameraGpu {
             logger.warn("sampleFullResMosaicJpeg: no fresh frame after the idle reopen");
             return null;
         }
+        if (!awaitGpuFrameForSample()) {
+            logger.warn("sampleFullResMosaicJpeg: no camera frame bound for sampling");
+            return null;
+        }
         int textureId = cameraTextureId;
         if (!isPreviewTextureAvailableForSampling(textureId)) {
             logger.warn("sampleFullResMosaicJpeg unavailable during camera "
@@ -11448,6 +12225,10 @@ public class PanoramicCameraGpu {
             logger.warn("samplePerQuadrantJpeg: no fresh frame after the idle reopen");
             return null;
         }
+        if (!awaitGpuFrameForSample()) {
+            logger.warn("samplePerQuadrantJpeg: no camera frame bound for sampling");
+            return null;
+        }
         int textureId = cameraTextureId;
         if (!isPreviewTextureAvailableForSampling(textureId)) {
             logger.warn("samplePerQuadrantJpeg unavailable during camera "
@@ -11490,6 +12271,7 @@ public class PanoramicCameraGpu {
         if (expectedTextureId <= 0 || cameraTextureId != expectedTextureId) {
             return false;
         }
+        if (gpuBindOptional && cameraTextureDetached) return false;
         return !USE_DILINK5_QCARCAM_PATH
                 || (running
                         && !isDiLink5SystemAvmHandoffActive()
@@ -11542,6 +12324,8 @@ public class PanoramicCameraGpu {
                 } catch (Throwable t) {
                     logger.warn("Sampler red-mask flag read failed: " + t.getMessage());
                 }
+            } else if (USE_AVM_SURFACE_TEXTURE_PATH) {
+                highResSampler.setTextureMatrix(currentTexMatrix);
             }
             return highResSampler;
         } catch (Throwable t) {
@@ -11580,53 +12364,6 @@ public class PanoramicCameraGpu {
             if (mosaic != null) {
                 try { mosaic.recycle(); } catch (Exception ignored) {}
             }
-        }
-    }
-    
-    /**
-     * Checks CPU usage and logs warning if exceeds threshold.
-     * 
-     * Provides breakdown by component to identify bottlenecks.
-     */
-    private void checkCpuUsage() {
-        long now = System.currentTimeMillis();
-        if (now - lastCpuCheckTime < CPU_CHECK_INTERVAL_MS) {
-            return;
-        }
-        
-        lastCpuCheckTime = now;
-        
-        try {
-            // Read /proc/stat for total CPU time
-            java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.FileReader("/proc/stat"));
-            String line = reader.readLine();
-            reader.close();
-            
-            // Parse CPU times
-            String[] tokens = line.split("\\s+");
-            long totalCpu = 0;
-            for (int i = 1; i < tokens.length; i++) {
-                totalCpu += Long.parseLong(tokens[i]);
-            }
-            
-            // Read /proc/self/stat for process CPU time
-            reader = new java.io.BufferedReader(
-                    new java.io.FileReader("/proc/self/stat"));
-            line = reader.readLine();
-            reader.close();
-            
-            tokens = line.split("\\s+");
-            long processCpu = Long.parseLong(tokens[13]) + Long.parseLong(tokens[14]);
-            
-            // Calculate CPU percentage (simplified)
-            // Note: This is a rough estimate. For accurate measurement, use
-            // Android Profiler or systrace.
-            // Logging disabled to reduce log spam - uncomment for debugging
-            // logger.debug( String.format("CPU check: process=%d, total=%d", processCpu, totalCpu));
-            
-        } catch (Exception e) {
-            // Silent fail - CPU monitoring is optional
         }
     }
 }

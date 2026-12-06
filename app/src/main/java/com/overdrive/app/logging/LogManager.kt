@@ -17,16 +17,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class LogManager private constructor(@Volatile private var config: LogConfig) {
     
-    interface LogListener {
-        fun onLog(tag: String, message: String, level: LogLevel)
-    }
-    
     companion object {
         @Volatile
         private var instance: LogManager? = null
-        
-        @Volatile
-        private var logListener: LogListener? = null
         
         private const val TAG = "LogManager"
         
@@ -35,12 +28,6 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
                 instance ?: LogManager(config).also { instance = it }
             }
         }
-        
-        fun setLogListener(listener: LogListener?) {
-            logListener = listener
-        }
-        
-        fun getLogListener(): LogListener? = logListener
     }
     
     private val writers = ConcurrentHashMap<String, PrintWriter>()
@@ -59,23 +46,11 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
         // logDir all read a single consistent instance even if updateConfig()
         // swaps it on another thread mid-call.
         val cfg = config
-        // Level gate for the EXPENSIVE sinks only (logcat + the synchronously
-        // FLUSHED file append, plus the timestamp format + string build they need).
+        // Level gate for logcat and the synchronously
+        // flushed file append, including timestamp formatting and string building.
         // Background paths call debug() on every adb shell command, so an ungated
         // DEBUG did a flushed disk write under a process-global lock thousands of
         // times a day. Mirrors DaemonLogger's minLevel gate.
-        //
-        // The listener is deliberately OUTSIDE this gate: it feeds the in-app Logs
-        // screen (MainActivity.setupLogListener → LogsViewModel.addLog), which has
-        // its own DEBUG level and does its own filtering. Early-returning before it
-        // would silently empty the DEBUG view — a user-visible regression, not an
-        // optimisation. Notifying a listener is a cheap in-memory call.
-        try {
-            logListener?.onLog(tag, message, level)
-        } catch (e: Exception) {
-            // Ignore listener errors
-        }
-
         if (level.ordinal < cfg.minLevel.ordinal) return
         val timestamp = timestampFormat.get()!!.format(Date())
         val logLine = "[$timestamp] [${level.name}] [$tag] $message"
@@ -115,7 +90,7 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
                 writer.println(logLine)
                 writer.flush()
                 
-                val currentSize = fileSizes.getOrDefault(tag, 0L) + logLine.length + 1
+                val currentSize = fileSizes.getOrDefault(tag, 0L) + utf8LogLineSize(logLine)
                 fileSizes[tag] = currentSize
 
                 // Long arithmetic: maxFileSizeMB is Int, so `maxFileSizeMB *
@@ -157,58 +132,43 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
         }
     }
 
-    /**
-     * Rotate a log file that is found already-oversized at writer-open time,
-     * without going through the writers map (the writer for [tag] does not
-     * exist yet). Shifts .1→.2→.3 (oldest deleted) then moves the live file
-     * to .1, matching [rotateLogFile].
-     */
+    /** Rotate an oversized log before opening its append writer. */
     private fun rotateExisting(tag: String) {
         try {
-            val logFile = File(config.logDir, "${tag.lowercase()}.log")
-            for (i in config.rotationCount downTo 1) {
-                val oldFile = File(config.logDir, "${tag.lowercase()}.log.$i")
-                if (i == config.rotationCount) {
-                    oldFile.delete()
-                } else {
-                    val newFile = File(config.logDir, "${tag.lowercase()}.log.${i + 1}")
-                    if (oldFile.exists()) oldFile.renameTo(newFile)
-                }
-            }
-            File(config.logDir, "${tag.lowercase()}.log.1").let { logFile.renameTo(it) }
-            fileSizes[tag] = 0L
+            rotateArchives(tag, skipMissing = true)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to rotate pre-existing log file: ${e.message}")
         }
     }
-    
+
     private fun rotateLogFile(tag: String) {
         try {
             writers[tag]?.close()
             writers.remove(tag)
-            
-            val logFile = File(config.logDir, "${tag.lowercase()}.log")
-            
-            for (i in config.rotationCount downTo 1) {
-                val oldFile = File(config.logDir, "${tag.lowercase()}.log.$i")
-                if (i == config.rotationCount) {
-                    oldFile.delete()
-                } else {
-                    val newFile = File(config.logDir, "${tag.lowercase()}.log.${i + 1}")
-                    oldFile.renameTo(newFile)
-                }
-            }
-            
-            val rotatedFile = File(config.logDir, "${tag.lowercase()}.log.1")
-            logFile.renameTo(rotatedFile)
-            
-            fileSizes[tag] = 0L
+            rotateArchives(tag, skipMissing = false)
             Log.i(TAG, "Rotated log file: ${tag.lowercase()}.log")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to rotate log file: ${e.message}")
         }
     }
-    
+
+    /** Shift archives oldest-first, then move the live log to .1. */
+    private fun rotateArchives(tag: String, skipMissing: Boolean) {
+        val logFile = File(config.logDir, "${tag.lowercase()}.log")
+        for (i in config.rotationCount downTo 1) {
+            val oldFile = File(config.logDir, "${tag.lowercase()}.log.$i")
+            if (i == config.rotationCount) {
+                oldFile.delete()
+            } else {
+                val newFile = File(config.logDir, "${tag.lowercase()}.log.${i + 1}")
+                if (!skipMissing || oldFile.exists()) oldFile.renameTo(newFile)
+            }
+        }
+        val rotatedFile = File(config.logDir, "${tag.lowercase()}.log.1")
+        logFile.renameTo(rotatedFile)
+        fileSizes[tag] = 0L
+    }
+
     fun debug(tag: String, message: String) = log(tag, message, LogLevel.DEBUG)
     fun info(tag: String, message: String) = log(tag, message, LogLevel.INFO)
     fun warn(tag: String, message: String) = log(tag, message, LogLevel.WARN)
@@ -232,22 +192,6 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
     
     fun getConfig(): LogConfig = config
     
-    // Cleanup stats
-    @Volatile
-    private var cleanupStats = CleanupStats(0, 0, 0)
-    
-    /**
-     * Get cleanup statistics.
-     */
-    fun getCleanupStats(): CleanupStats = cleanupStats
-    
-    /**
-     * Update cleanup statistics (called by LogCleaner).
-     */
-    internal fun updateCleanupStats(stats: CleanupStats) {
-        this.cleanupStats = stats
-    }
-    
     fun stop() {
         synchronized(writeLock) {
             writers.values.forEach { it.close() }
@@ -257,8 +201,8 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
     }
 }
 
-data class CleanupStats(
-    val lastCleanupTime: Long,
-    val filesDeleted: Int,
-    val spaceFreeKB: Long
-)
+private val logLineSeparatorBytes = System.lineSeparator().toByteArray(Charsets.UTF_8).size
+
+/** Byte count of a line written by the UTF-8 PrintWriter, including println's separator. */
+internal fun utf8LogLineSize(line: String): Long =
+    line.toByteArray(Charsets.UTF_8).size.toLong() + logLineSeparatorBytes

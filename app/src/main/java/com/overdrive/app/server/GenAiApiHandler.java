@@ -11,6 +11,7 @@ import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiInsights;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.genai.GenAiRuntime;
+import com.overdrive.app.genai.GenAiText;
 import com.overdrive.app.genai.GenAiVehicleHistory;
 import com.overdrive.app.genai.VoiceActionTokens;
 import com.overdrive.app.voice.daemon.VoiceExecutionPolicy;
@@ -91,6 +92,8 @@ public final class GenAiApiHandler {
                 && "POST".equals(method)) {
             JSONObject input = parseBody(body, out);
             if (input == null) return true;
+            if ("save".equals(input.optString("decision", ""))
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.save_an_automation"), out)) return true;
             JSONObject response = GenAiRoutineLearner.decision(
                     input.optString("suggestionId", ""),
                     input.optString("decision", ""));
@@ -121,9 +124,9 @@ public final class GenAiApiHandler {
                 sendError(out, 500,
                         response.optString(
                                 "error", "routine_reset_failed"),
-                        routineError(response,
-                                "routine_reset_failed",
-                                "Could not reset routine learning."));
+                        // Reset shares the learner's routine_persist_failed code with
+                        // decisions, so its text is keyed here, not by code.
+                        text("routine_reset_failed", "Could not reset routine learning."));
                 return true;
             }
             response.put("message", text("routine_reset_done", "Learned routine patterns reset."));
@@ -151,7 +154,7 @@ public final class GenAiApiHandler {
                                 input.optString("language", ""))
                                 .toString());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -179,7 +182,7 @@ public final class GenAiApiHandler {
                         .put("packs", packs)
                         .toString());
             } catch (GenAiIncidentPacks.PackException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -201,7 +204,7 @@ public final class GenAiApiHandler {
                         created.getJSONObject("metadata"),
                         created.optJSONObject("report")).toString());
             } catch (GenAiIncidentPacks.PackException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -231,7 +234,7 @@ public final class GenAiApiHandler {
                             text("incident_pack_unsupported", "Unsupported incident-pack operation."));
                 }
             } catch (GenAiIncidentPacks.PackException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -374,7 +377,7 @@ public final class GenAiApiHandler {
                         input.optString("language", ""));
                 HttpResponse.sendJsonNoCors(out, response.toString());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -386,7 +389,7 @@ public final class GenAiApiHandler {
                 HttpResponse.sendJsonNoCors(
                         out, runtime.testConnection().toString());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -410,6 +413,7 @@ public final class GenAiApiHandler {
                 && "POST".equals(method)) {
             JSONObject input = parseBody(body, out);
             if (input == null) return true;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.save_an_automation"), out)) return true;
             handleAutomationCommit(input, out);
             return true;
         }
@@ -465,9 +469,9 @@ public final class GenAiApiHandler {
                 HttpResponse.sendJsonNoCors(out, response.toString());
             } catch (GenAiAction.ValidationException e) {
                 sendError(out, 422, "invalid_action_proposal",
-                        e.getMessage());
+                        e.userMessage());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -519,7 +523,7 @@ public final class GenAiApiHandler {
             action = GenAiAction.validateClientAction(
                     input.optJSONObject("action"));
         } catch (GenAiAction.ValidationException e) {
-            sendError(out, 400, "invalid_action", e.getMessage());
+            sendError(out, 400, "invalid_action", e.userMessage());
             return;
         }
 
@@ -543,6 +547,11 @@ public final class GenAiApiHandler {
         String type = action.optString("type", "");
         if ("run_automation".equals(type)) {
             String id = action.optString("automationId", "");
+            if (Automations.isServiceModeDisabled()) {
+                sendError(out, 409, "service_mode_paused", text("automation_paused_service_mode",
+                        "Automations are paused by Service Mode."));
+                return;
+            }
             if (voicePath) {
                 VoiceExecutionPolicy.Verdict policy = VoiceExecutionPolicy.check(
                         Automations.primaryActionsOf(id),
@@ -560,6 +569,7 @@ public final class GenAiApiHandler {
                     return;
                 }
             }
+            if (!StepUpGate.requireBundle("run", Messages.get("stepup.run_an_automation"), out)) return;
             AutomationApiHandler.dispatchExplicitAutomation(id, false);
             JSONObject accepted = new JSONObject()
                     .put("success", true)
@@ -589,6 +599,7 @@ public final class GenAiApiHandler {
                     text("proposal_unsupported", "The proposed action is unsupported."));
             return;
         }
+        if (command.wakeVehicleIfOff() && !StepUpGate.require(StepUpGate.POWER_ON, out)) return;
         CommandResult result =
                 VehicleCommandRouter.getInstance().execute(command);
         if (result.outcome == VehicleCommandRouter.Outcome.SUCCESS) {
@@ -676,7 +687,7 @@ public final class GenAiApiHandler {
             sendError(out, 422, "invalid_automation_draft",
                     e.getMessage());
         } catch (GenAiRuntime.GenAiException e) {
-            sendError(out, e.status, e.code, e.getMessage());
+            sendError(out, e.status, e.code, e.userMessage());
         }
     }
 
@@ -864,7 +875,7 @@ public final class GenAiApiHandler {
                 ? metadata.optString("title", "").trim()
                 : report.optString("title", "").trim();
         if (title.isEmpty()) {
-            title = "OverDrive Incident Evidence Report";
+            title = Messages.get("genai.incident_default_title");
         }
         return new JSONObject()
                 .put("success", true)
@@ -927,20 +938,9 @@ public final class GenAiApiHandler {
         return "";
     }
 
-    /**
-     * Localized user-facing text from server-i18n ({@code genai.<key>}).
-     * Falls back to the English literal when the catalog has no entry (for
-     * example in JVM unit tests), so the English wording is unchanged.
-     */
+    /** Localized user-facing text from server-i18n ({@code genai.<key>}); see {@link GenAiText}. */
     private static String text(String key, String english) {
-        try {
-            String full = "genai." + key;
-            String value = Messages.get(full);
-            return value == null || value.isEmpty() || full.equals(value)
-                    ? english : value;
-        } catch (Throwable ignored) {
-            return english;
-        }
+        return GenAiText.get("genai." + key, english);
     }
 
     /** Localizes a GenAiRoutineLearner error by its stable error code. */

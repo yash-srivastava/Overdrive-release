@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.Test;
 
@@ -61,14 +63,17 @@ public class AutomationSafetySettingsAssetTest {
                 "BydDataCollector.getInstance().readCurrentSpeedKmh();"));
         assertTrue(guard.contains(
                 "SystemClock.elapsedRealtime() - gm.getLastUpdateTime()"));
-        assertTrue(gearMonitor.contains("private volatile long lastUpdateTime"));
-        assertTrue(gearMonitor.contains(
-                "gearObservedAtElapsedRealtimeMs =\n"
-                        + "                                    snap.gearReadElapsedRealtimeMs;"));
-        assertTrue(gearMonitor.contains(
-                "currentGear = gear;\n"
-                        + "                        lastUpdateTime =\n"
-                        + "                                gearObservedAtElapsedRealtimeMs;"));
+        // The guard's freshness clock must come from the same published observation as the gear.
+        assertTrue(gearMonitor.contains("private volatile GearSample observation"));
+        assertTrue(gearMonitor.contains("public final int gear;"));
+        assertTrue(gearMonitor.contains("public final long observedAtElapsedMs;"));
+        assertTrue(Pattern.compile("gearObservedAtElapsedRealtimeMs\\s*=\\s*snap\\.gearReadElapsedRealtimeMs;")
+                .matcher(gearMonitor).find());
+        assertTrue(Pattern.compile("observation\\s*=\\s*new GearSample\\(gear,\\s*"
+                        + "gearObservedAtElapsedRealtimeMs,\\s*CACHED_GEAR_MAX_AGE_MS\\)")
+                .matcher(gearMonitor).find());
+        assertTrue(Pattern.compile("long getLastUpdateTime\\(\\)\\s*\\{\\s*return observation\\.observedAtElapsedMs;")
+                .matcher(gearMonitor).find());
         assertTrue(script.contains("saveSafetySetting(el)"));
         assertTrue(script.contains("data.success !== true"));
         assertTrue(script.contains("controls.hidden = true"));
@@ -161,10 +166,16 @@ public class AutomationSafetySettingsAssetTest {
                         + "                DrivingSafetyGuard.GUARD_DISPLAY_POWER)"));
         assertTrue(cloudClient.contains(
                 "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);"));
-        assertTrue(cloudClient.indexOf(
-                "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);")
-                < cloudClient.indexOf(
-                        "transport.postSecure(\"/control/remoteControl\", env.outer)"));
+        int guardCheck = cloudClient.indexOf(
+                "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);");
+        Matcher remoteDispatch = Pattern.compile(
+                "JSONObject\\s+response\\s*=\\s*transport\\.postSecure\\s*\\("
+                        + "\\s*\"/control/remoteControl\"\\s*,\\s*env\\.outer"
+                        + "\\s*,\\s*0L\\s*,\\s*authority\\s*\\)")
+                .matcher(cloudClient);
+        assertTrue("The guarded dispatch must carry its cancellation authority",
+                remoteDispatch.find());
+        assertTrue(guardCheck < remoteDispatch.start());
         assertTrue(cloudClient.contains(
                 "if (Thread.currentThread().isInterrupted()) {\n"
                         + "            throw new IOException(\"remote command cancelled\");\n"
@@ -176,7 +187,8 @@ public class AutomationSafetySettingsAssetTest {
                 "return DrivingSafetyGuard.GUARD_TRUNK;"));
         assertTrue(positionsScript.contains("!this.positioningBlocked"));
         assertTrue(positionsScript.contains("typeof j.positioningBlocked === 'boolean'"));
-        assertTrue(positionsScript.contains("if (!this.acc || this.positioningBlocked) return;"));
+        assertTrue(positionsScript.contains("this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p)"));
+        assertTrue(positionsScript.contains("if (!this.canApply(p)) return;"));
         assertFalse(positionsScript.contains(
                 "if (!this.acc || this.movementBlocked) return;"));
     }

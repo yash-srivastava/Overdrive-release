@@ -1,0 +1,1800 @@
+package com.overdrive.app.rails.bar;
+
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.RemoteException;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.View;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.rails.host.RailsExtensions;
+import com.overdrive.rails.ProjectionApps;
+import com.overdrive.rails.bar.BarApps;
+import com.overdrive.rails.bar.BarContract;
+import com.overdrive.rails.bar.BarRepair;
+import com.overdrive.rails.bar.BarSpec;
+import com.overdrive.rails.bar.BarState;
+import com.overdrive.rails.bar.IBarCallback;
+import com.overdrive.rails.bar.IRailsBar;
+
+import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Core's system bar, in the camera daemon (shell UID): rails extension {@link BarContract#EXTENSION}.
+ *
+ * <p>Core owns the privileged half: the bar's windows at the bottom of display 0 ({@link BarWindows}), BYD's bar
+ * ({@link BydBar}: journal, hide, restore, repair, the dead-man's switch), key injection, app launches, the task
+ * watcher, and keeping the launcher alive ({@link BarLauncherLink}). The launcher renders every pixel into the
+ * surfaces core hands it and handles the touches core forwards.
+ *
+ * <p>BYD's navigation bar, hidden, is still laid out above the band, and Android 10 slides it in there for a moment on
+ * an upward edge swipe or with the shade pulled down. So once our bar is steadily up over a window that shows the
+ * navigation bar, BYD's bar is parked instead: shown, laid out inside the band, under our opaque bar ({@link BydBar}).
+ * The policy still hides it while our bar is away (auto-hidden) or coming back, and for an app that hides the
+ * navigation bar itself (it keeps the hidden geometry, in which its content ends at our bar).
+ *
+ * <p>The escape hatch, deliberately kept: in those three cases BYD's bar is hidden, not parked, and an upward swipe from
+ * the bottom edge (or the shade pulled down) still slides it in for a moment, as Android 10 does for any immersive app.
+ * Over a fullscreen app that is the way back to a navigation bar even if ours failed to reveal; for an app that hides
+ * the navigation bar itself it is that app's own choice; and the 0.7 s after our bar returns is too short to matter.
+ * Everywhere else (the home, and every app that shows the navigation bar) BYD's bar is parked, and our bar's window,
+ * the band's full height and width, covers its whole frame.
+ *
+ * <p>Never leaves the car without a bar. BYD's bar goes only after our bar's first frame is on screen, and comes back
+ * when the bar is turned off, when core stops cleanly, when the launcher dies or stops answering for
+ * {@link #HANG_MS} ms, when the launcher is disabled or removed, at core start when the journal says a bar was up and
+ * no launcher drew within {@link #GRACE_MS} ms, and through the dead-man's switch when core itself dies.
+ *
+ * <p>Threads: "OverDriveBar" runs the state machine (every field below without a note); "OverDriveBarUi" owns the
+ * windows and forwards input straight to the launcher, one way; "OverDriveBarLink" takes the launcher's keep-alive;
+ * a worker starts apps. Binder threads only check callers and post.
+ */
+public final class BarHost {
+    static final String TAG = "OverDriveBar";
+    private static final DaemonLogger log = DaemonLogger.getInstance(TAG);
+
+    private static final long PING_MS = 2_000L;
+    static final long HANG_MS = 6_000L;
+    static final long GRACE_MS = 20_000L;
+    /** BYD's bar is back before ours goes: no frame without a bar. */
+    private static final long REMOVE_AFTER_RESTORE_MS = 300L;
+    private static final long FIRST_FRAME_TIMEOUT_MS = 8_000L;
+    private static final long VERIFY_MS = 60_000L;
+    private static final long REPAIR_WAIT_MS = 4_000L;
+    /** After the foreground changes, how long its fullscreen flag may still be the previous app's. */
+    private static final long FULLSCREEN_STALE_MS = 1_200L;
+    /**
+     * After a new app comes to the front, when the window manager's policy is read for a window that hides the status
+     * bar by its own flag (the visibility never says): soon, again once it has surely drawn, and once more for an app
+     * that starts slowly. A visibility that arrives reads it again a moment later.
+     */
+    private static final long[] WINDOW_CHECKS_MS = {400L, 1_500L, 4_000L};
+    private static final long WINDOW_CHECK_AFTER_VISIBILITY_MS = 300L;
+    private static final long WINDOW_READ_TIMEOUT_MS = 1_000L;
+    /** While the app in front is fullscreen by its window's flag: how often to look whether it still is. */
+    private static final long WINDOW_POLL_MS = 3_000L;
+    private static final long HIDE_SETTLE_MS = 250L;
+    /** Our bar steady for this long (its slide back in done) before BYD's bar is parked under it. */
+    private static final long PARK_SETTLE_MS = 700L;
+    /** How long a park waits to see the window in front show the navigation bar once the policy no longer hides it. */
+    private static final long PARK_CONFIRM_MS = 600L;
+
+    private static BarHost instance;
+
+    /** Starts the bar host with the daemon (after the rails). Returns at once and never throws. */
+    public static synchronized void start() {
+        if (instance != null) return;
+        try {
+            Context c = com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            if (c == null) {
+                log.warn("Bar host not started: no context");
+                return;
+            }
+            BarHost h = new BarHost(c);
+            h.begin();
+            instance = h;
+        } catch (Throwable t) {
+            log.warn("Bar host unavailable: " + t);
+        }
+    }
+
+    /**
+     * lv2-optin: the launcher package was added, removed, turned on or off (core's bundle hears it, as events or from
+     * its own requests; the daemon can't register a receiver of its own). Its bar comes down when it is off, and the
+     * keep-alive, which waits rather than polls while the launcher is off, tries again. Any thread; returns at once.
+     */
+    public static void onLauncherPackageChanged() {
+        BarHost h = instance;
+        if (h == null || h.ended || h.state == null) return;
+        h.state.post(() -> h.launcherPackageChanged(false, "launcher package changed"));
+    }
+
+    /** Stops it at daemon shutdown: BYD's bar back, our windows gone. Bounded (a few seconds at most). */
+    public static synchronized void stop(String why) {
+        BarHost h = instance;
+        instance = null;
+        if (h == null) return;
+        try {
+            h.end(why);
+        } catch (Throwable t) {
+            log.warn("Bar host stop failed: " + t);
+        }
+    }
+
+    private final Context context;
+    private final HandlerThread stateThread = new HandlerThread("OverDriveBar");
+    private final HandlerThread uiThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OverDriveBarUi",
+            com.overdrive.app.daemon.DaemonThreads.Work.ON_SCREEN);
+    private final ExecutorService work = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "OverDriveBarWork");
+        t.setDaemon(true);
+        return t;
+    });
+    private Handler state;
+    private Handler ui;
+    private volatile boolean ended;
+
+    private final BarJournal journal = new BarJournal();
+    private final BarDeadman deadman = new BarDeadman();
+    private final BarStub stub = new BarStub();
+    private BydBar byd;
+    private BarTasks tasks;
+    /** The Screen off key: BYD's backlight off, and the watch that brings it back. */
+    private BarScreenOff screenOff;
+    private BarLauncherLink link;
+    /** Window thread only. */
+    private BarWindows windows;
+    private Display display;
+    private BroadcastReceiver packages;
+    private DisplayManager.DisplayListener displayListener;
+    /** Android's system server, watched for a restart under us (a soft reboot); then this host stays down. */
+    private IBinder systemBinder;
+    private IBinder.DeathRecipient systemDeath;
+    private boolean systemDied;
+
+    // ── State thread ─────────────────────────────────────────────────────────────────────────────────────────────
+    private int phase = BarContract.PHASE_OFF;
+    private int platform = BarContract.PLATFORM_OK;
+    private final BarSpec spec = new BarSpec();
+    private IBarCallback renderer;
+    private IBinder rendererBinder;
+    private IBinder.DeathRecipient rendererDeath;
+    private boolean autoHidden;
+    private boolean revealed;
+    private boolean expanded;
+    private int sysUiVisibility;
+    /** The foreground app when the last system UI visibility arrived: whose fullscreen flag {@code apps} holds. */
+    @Nullable private String fullscreenFor;
+    /** The last visibility's fullscreen flag: the app in front hides the status bar from a view. */
+    private boolean sysUiFull;
+    /**
+     * The app in front whose own window hides the status bar (FLAG_FULLSCREEN, a fullscreen theme), from the window
+     * manager's policy; null when it doesn't or that wasn't read yet. Only read while auto-hide is on.
+     */
+    @Nullable private String windowFullFor;
+    /** The next of {@link #WINDOW_CHECKS_MS} after the app in front changed. */
+    private int windowCheckRound;
+    private long foregroundAt;
+    private boolean hidePending;
+    /** BYD's navigation bar is parked under our band (wanted; {@link BydBar#parked} has what is in force). */
+    private boolean parked;
+    /** A park is waiting for the window in front to show the navigation bar. */
+    private boolean parkConfirming;
+    /** The app in front that hides the navigation bar itself: it keeps the hidden geometry while it stays in front. */
+    @Nullable private String navHiddenFor;
+    /** Per-app bottom margins (the main app's Settings → Appearance), as offsets from the band. */
+    private final BarMargins margins = new BarMargins();
+    /** The bottom margin last put in force for the app in front (-1: none yet). */
+    private int appliedMargin = -1;
+    /** carplay: the band of the bar window last laid out ({@link #bandFor}); 0 for the edge strip or none yet. */
+    private int windowBand;
+    private final BarApps apps = new BarApps();
+    private BarApps sentApps;
+    private long pingToken;
+    private long lastPongAt;
+    @Nullable private String reason;
+    private long phaseSince = SystemClock.elapsedRealtime();
+    private final Rect originalOverscan = new Rect();
+    private int dispW;
+    private int dispH;
+    private int dpi;
+    private long lastHealAt;
+
+    /** Read by the window thread to forward input with no hop. */
+    private volatile IBarCallback inputTarget;
+
+    private final Object publishedLock = new Object();
+    private final BarState published = new BarState();
+
+    private BarHost(Context context) {
+        this.context = context;
+    }
+
+    // ── Lifecycle ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private void begin() {
+        stateThread.start();
+        uiThread.start();
+        state = new Handler(stateThread.getLooper());
+        ui = new Handler(uiThread.getLooper());
+        link = new BarLauncherLink(log, new BarLauncherLink.Listener() {
+            @Override
+            public void onLauncher(boolean held, String why) {
+                state.post(() -> {
+                    if (!held && spec.enabled && renderer == null) {
+                        reason = why;
+                        publishAndSend();
+                    }
+                });
+            }
+
+            @Override
+            public void onLauncherDied() {
+                state.post(() -> onLauncherProcessDied());
+            }
+        }, this::launcherEnabled);
+        link.start();
+        state.post(this::init);
+    }
+
+    private void init() {
+        DisplayManager dm = context.getSystemService(DisplayManager.class);
+        display = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
+        if (display == null) {
+            platform = BarContract.PLATFORM_NO_WINDOW;
+            log.warn("Bar host: no default display");
+            return;
+        }
+        readDisplay();
+        platform = Build.VERSION.SDK_INT >= 30 || !BarSystem.hasOverscan()
+                ? BarContract.PLATFORM_UNSUPPORTED : BarContract.PLATFORM_OK;
+        journal.load();
+        spec.enabled = journal.spec.enabled;
+        spec.hideByd = journal.spec.hideByd;
+        spec.bandPx = journal.spec.bandPx;
+        spec.autoHide = journal.spec.autoHide;
+        spec.edgePx = journal.spec.edgePx;
+        byd = new BydBar(journal, deadman, log);
+        tasks = new BarTasks(state, this::onTasksChanged, log);
+        screenOff = new BarScreenOff(context, state, tasks, log);
+        ui.post(() -> windows = new BarWindows(context, sink));
+
+        // lv2-optin: BYD's bar is measured (a window dump) once a launcher brings ours up, not at every start.
+        if (journal.held) {
+            if (platform != BarContract.PLATFORM_OK || !spec.enabled || !launcherEnabled()) {
+                byd.restore(spec.enabled && platform == BarContract.PLATFORM_OK ? "start: the launcher is off"
+                        : "start: the bar is off", display);
+            } else {
+                // A bar was up when core last stopped. Keep BYD's bar hidden while the launcher comes back, but not
+                // for longer than the grace period.
+                deadman.arm(journal);
+                state.postDelayed(graceExpired, GRACE_MS);
+                log.info("Bar host: BYD's bar was hidden at the last stop; waiting " + (GRACE_MS / 1000)
+                        + " s for the launcher");
+            }
+        }
+        watchPackages();
+        watchDisplay(dm);
+        watchSystem();
+        RailsExtensions.register(BarContract.EXTENSION, stub);
+        if (spec.enabled && platform == BarContract.PLATFORM_OK) {
+            setPhase(BarContract.PHASE_WAITING, "start");
+            link.hold();
+        }
+        publish();
+        log.info("Bar host up: platform " + platform + ", " + spec + (journal.held ? ", journal held" : ""));
+    }
+
+    private void end(String why) {
+        if (ended) return;
+        ended = true;
+        RailsExtensions.unregister(BarContract.EXTENSION, stub);
+        CountDownLatch done = new CountDownLatch(1);
+        Handler s = state;
+        if (s != null) {
+            s.post(() -> {
+                try {
+                    if (screenOff != null) screenOff.stop("core stopping");
+                    s.removeCallbacksAndMessages(null);
+                    IBarCallback r = renderer;
+                    if (r != null) {
+                        try {
+                            r.onDetached(BarContract.DETACHED_STOPPED);
+                        } catch (RemoteException | RuntimeException ignored) {
+                            // Gone.
+                        }
+                    }
+                    clearRenderer();
+                    if (byd != null) byd.restore("core stopping (" + why + ")", display);
+                    deadman.disarm();
+                    unwatch();
+                } catch (Throwable t) {
+                    log.warn("Bar host stop: " + t);
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                done.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        CountDownLatch gone = new CountDownLatch(1);
+        if (ui != null) {
+            ui.post(() -> {
+                try {
+                    if (windows != null) windows.removeAll();
+                } finally {
+                    gone.countDown();
+                }
+            });
+            try {
+                gone.await(1, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (link != null) link.quit();
+        work.shutdownNow();
+        stateThread.quitSafely();
+        uiThread.quitSafely();
+        log.info("Bar host stopped (" + why + ")");
+    }
+
+    // ── The renderer ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    private void onAttach(IBarCallback cb, BarSpec s, int uid) {
+        if (ended || systemDied) return;
+        IBinder b = cb.asBinder();
+        if (renderer != null && rendererBinder != b) {
+            IBarCallback old = renderer;
+            clearRenderer();
+            if (phase != BarContract.PHASE_OFF) {
+                bringDown("renderer replaced");
+                setPhase(BarContract.PHASE_WAITING, "renderer replaced");
+            }
+            try {
+                old.onDetached(BarContract.DETACHED_REPLACED);
+            } catch (RemoteException | RuntimeException ignored) {
+                // Gone.
+            }
+        }
+        if (renderer == null) {
+            IBinder.DeathRecipient d = () -> state.post(() -> onRendererDied(b));
+            try {
+                b.linkToDeath(d, 0);
+            } catch (RemoteException dead) {
+                return;
+            }
+            detectByd(); // lv2-optin: first needed now
+            renderer = cb;
+            rendererBinder = b;
+            rendererDeath = d;
+            inputTarget = cb;
+            lastPongAt = SystemClock.uptimeMillis();
+            state.removeCallbacks(ping);
+            state.postDelayed(ping, PING_MS);
+            tasks.start();
+            log.info("Bar renderer attached: uid " + uid + ", " + s);
+        }
+        sentApps = null;
+        onTasksChanged();
+        applySpec(s);
+        publishAndSend();
+    }
+
+    private void onDetach(IBinder b) {
+        if (rendererBinder != b) return;
+        clearRenderer();
+        if (phase != BarContract.PHASE_OFF) bringDown("renderer detached");
+        setPhase(spec.enabled && platform == BarContract.PLATFORM_OK ? BarContract.PHASE_WAITING
+                : BarContract.PHASE_OFF, "detached");
+        publishAndSend();
+    }
+
+    private void onRendererDied(IBinder b) {
+        if (rendererBinder != b) return;
+        clearRenderer();
+        if (phase != BarContract.PHASE_OFF) bringDown("launcher died");
+        setPhase(spec.enabled && platform == BarContract.PLATFORM_OK ? BarContract.PHASE_WAITING
+                : BarContract.PHASE_OFF, "launcher died");
+        publish();
+    }
+
+    /** The keep-alive saw the launcher's process die (it may have died before attaching). */
+    private void onLauncherProcessDied() {
+        if (renderer != null && rendererBinder != null && !rendererBinder.isBinderAlive()) onRendererDied(rendererBinder);
+    }
+
+    private void clearRenderer() {
+        IBinder b = rendererBinder;
+        IBinder.DeathRecipient d = rendererDeath;
+        if (b != null && d != null) {
+            try {
+                b.unlinkToDeath(d, 0);
+            } catch (RuntimeException ignored) {
+                // Already dead.
+            }
+        }
+        renderer = null;
+        rendererBinder = null;
+        rendererDeath = null;
+        inputTarget = null;
+        state.removeCallbacks(ping);
+        if (tasks != null) tasks.stop();
+    }
+
+    private final Runnable ping = new Runnable() {
+        @Override
+        public void run() {
+            IBarCallback r = renderer;
+            if (r == null || ended) return;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastPongAt > HANG_MS && (phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING)) {
+                suspend("launcher not answering for " + ((now - lastPongAt) / 1000) + " s");
+            }
+            try {
+                r.onPing(++pingToken);
+            } catch (RemoteException | RuntimeException dead) {
+                // Its death notice follows.
+            }
+            state.postDelayed(this, PING_MS);
+        }
+    };
+
+    private void onPong(IBinder b) {
+        if (rendererBinder != b) return;
+        lastPongAt = SystemClock.uptimeMillis();
+        if (phase == BarContract.PHASE_SUSPENDED && spec.enabled) {
+            log.info("Bar renderer answers again; bringing the bar back");
+            bringUp();
+        }
+    }
+
+    private void suspend(String why) {
+        log.warn("Bar suspended: " + why);
+        bringDown(why);
+        setPhase(BarContract.PHASE_SUSPENDED, why);
+        publishAndSend();
+    }
+
+    // ── Spec and phases ──────────────────────────────────────────────────────────────────────────────────────────
+
+    private void applySpec(BarSpec s) {
+        boolean bandChanged = s.bandPx != spec.bandPx || s.compactBand != spec.compactBand;
+        boolean modeChanged = s.hideByd != spec.hideByd;
+        boolean autoChanged = s.autoHide != spec.autoHide;
+        spec.compactBand = s.compactBand;
+        spec.enabled = s.enabled;
+        spec.hideByd = s.hideByd;
+        spec.bandPx = Math.max(0, Math.min(s.bandPx, dispH / 3));
+        spec.autoHide = s.autoHide;
+        spec.edgePx = Math.max(0, Math.min(s.edgePx, spec.bandPx));
+        spec.homeShowsNavigation = s.homeShowsNavigation;
+        spec.version = s.version;
+        journal.saveSpec(spec);
+
+        if (!spec.enabled || platform != BarContract.PLATFORM_OK || spec.bandPx <= 0) {
+            if (phase != BarContract.PHASE_OFF && phase != BarContract.PHASE_WAITING) {
+                bringDown(spec.enabled ? "not supported here" : "turned off");
+            } else if (journal.held) {
+                byd.restore(spec.enabled ? "not supported here" : "turned off", display);
+            }
+            link.release();
+            state.removeCallbacks(graceExpired);
+            setPhase(spec.enabled && platform != BarContract.PLATFORM_OK ? BarContract.PHASE_FAILED
+                    : BarContract.PHASE_OFF, spec.enabled ? "unsupported" : "off");
+            return;
+        }
+        link.hold();
+        if (renderer == null) {
+            if (phase != BarContract.PHASE_WAITING) setPhase(BarContract.PHASE_WAITING, "no renderer");
+            return;
+        }
+        switch (phase) {
+            case BarContract.PHASE_OFF:
+            case BarContract.PHASE_WAITING:
+            case BarContract.PHASE_FAILED:
+                bringUp();
+                break;
+            case BarContract.PHASE_STARTING:
+                if (bandChanged) layoutBar();
+                break;
+            case BarContract.PHASE_UP:
+                if (bandChanged || modeChanged) {
+                    layoutBar();
+                    applyByd();
+                }
+                if (autoChanged || bandChanged) updateAutoHide();
+                updatePark();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void bringUp() {
+        if (systemDied) return;
+        detectByd();
+        readDisplay();
+        refreshMargins();
+        captureOriginalOverscan();
+        autoHidden = false;
+        revealed = false;
+        expanded = false;
+        setPhase(BarContract.PHASE_STARTING, "starting");
+        firstFrameRetried = false;
+        showFreshBar();
+        publishAndSend();
+    }
+
+    /**
+     * Shows the bar window with a new surface. A window kept from before (a removal still pending, or a renderer that
+     * died) would hold a surface the new renderer never hears of, so it goes first: every bring-up starts clean.
+     */
+    private void showFreshBar() {
+        ui.removeCallbacks(removeWindows);
+        windowBand = bandFor(apps.foreground);
+        Rect frame = barFrame(windowBand);
+        int parentLeft = originalOverscan.left;
+        int parentTop = originalOverscan.top;
+        ui.post(() -> {
+            try {
+                windows.removeAll();
+                windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop);
+            } catch (Throwable t) {
+                state.post(() -> onWindowFailed(t));
+            }
+        });
+        state.removeCallbacks(firstFrameTimeout);
+        state.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS);
+    }
+
+    private boolean firstFrameRetried;
+
+    private void onWindowFailed(Throwable t) {
+        log.warn("Bar window refused: " + BarSystem.describe(t));
+        platform = BarContract.PLATFORM_NO_WINDOW;
+        bringDown("window refused");
+        setPhase(BarContract.PHASE_FAILED, "window refused: " + BarSystem.describe(t));
+        publishAndSend();
+    }
+
+    private final Runnable firstFrameTimeout = new Runnable() {
+        @Override
+        public void run() {
+            if (phase != BarContract.PHASE_STARTING) return;
+            if (!firstFrameRetried) {
+                // Once more with a new surface; then give up and leave BYD's bar.
+                firstFrameRetried = true;
+                log.warn("Bar: no first frame in " + (FIRST_FRAME_TIMEOUT_MS / 1000) + " s; trying a new surface");
+                showFreshBar();
+                return;
+            }
+            log.warn("Bar: still no first frame; BYD's bar stays");
+            bringDown("no first frame");
+            setPhase(BarContract.PHASE_FAILED, "no first frame");
+            publishAndSend();
+        }
+    };
+
+    private final Runnable graceExpired = new Runnable() {
+        @Override
+        public void run() {
+            if (phase != BarContract.PHASE_UP && phase != BarContract.PHASE_STARTING && journal.held) {
+                log.warn("Bar: no launcher within " + (GRACE_MS / 1000) + " s of start; restoring BYD's bar");
+                byd.restore("no launcher after start", display);
+                publishAndSend();
+            }
+        }
+    };
+
+    private void onDrawn(int surface) {
+        if (surface != BarContract.SURFACE_BAR) return;
+        if (phase != BarContract.PHASE_STARTING) return;
+        state.removeCallbacks(firstFrameTimeout);
+        state.removeCallbacks(graceExpired);
+        boolean ok = applyByd();
+        // carplay: the app in front may have changed (to or from a projection app) while the bar came up
+        if (windowBand > 0 && bandFor(apps.foreground) != windowBand) layoutBar();
+        setPhase(BarContract.PHASE_UP, ok ? "up" : "up; BYD's bar not hidden: " + byd.lastError);
+        updateAutoHide();
+        updatePark();
+        publishAndSend();
+        state.removeCallbacks(verify);
+        state.postDelayed(verify, VERIFY_MS);
+    }
+
+    /** BYD's bar hidden or parked, and the band reserved (none while auto-hidden). */
+    private boolean applyByd() {
+        if (systemDied) return false;
+        int band = autoHidden ? 0 : marginFor(apps.foreground);
+        appliedMargin = band;
+        boolean ok = byd.apply(spec, band, parked && !autoHidden, display);
+        if (parked && !byd.parked) {
+            // Not parkable after all (the band changed, the write failed): hidden it is.
+            parked = false;
+            parkConfirming = false;
+            state.removeCallbacks(parkUnconfirmed);
+        }
+        return ok;
+    }
+
+    /**
+     * Brings our bar down: BYD's bar back first, then our windows a moment later, so there is never a frame without a
+     * bar.
+     */
+    private void bringDown(String why) {
+        reason = why;
+        state.removeCallbacks(firstFrameTimeout);
+        state.removeCallbacks(verify);
+        byd.restore(why, display);
+        autoHidden = false;
+        cancelPark();
+        navHiddenFor = null;
+        cancelPendingHide();
+        state.removeCallbacks(autoHideRecheck);
+        revealed = false;
+        expanded = false;
+        ui.removeCallbacks(removeWindows);
+        ui.postDelayed(removeWindows, REMOVE_AFTER_RESTORE_MS);
+    }
+
+    private final Runnable removeWindows = () -> {
+        if (windows != null) windows.removeAll();
+    };
+
+    private void layoutBar() {
+        readDisplay();
+        boolean edge = autoHidden && !revealed;
+        windowBand = edge ? 0 : bandFor(apps.foreground);
+        Rect frame = edge ? edgeFrame() : barFrame(windowBand);
+        int parentLeft = originalOverscan.left;
+        int parentTop = originalOverscan.top;
+        ui.post(() -> {
+            try {
+                if (windows.isShown(BarContract.SURFACE_BAR)) {
+                    windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop);
+                }
+            } catch (Throwable t) {
+                log.warn("Bar relayout failed: " + BarSystem.describe(t));
+            }
+        });
+    }
+
+    /**
+     * The bottom margin apps get while {@code pkg} is in front: the band, plus that app's offset from the main app's
+     * settings (or the default offset). Our own home always gets the band: it sizes itself by it.
+     */
+    private int marginFor(@Nullable String pkg) {
+        if (pkg == null || isLauncher(pkg)) return spec.bandPx;
+        // carplay: a projection app ignores margins (its window lays out under every bar): BYD's bar's strip, as ours is
+        int band = bandFor(pkg);
+        if (band != spec.bandPx) return band;
+        return Math.max(0, Math.min(spec.bandPx + margins.offsetFor(pkg), dispH > 0 ? dispH / 3 : spec.bandPx));
+    }
+
+    /**
+     * carplay: our band while {@code pkg} is in front. A phone projection app draws its picture down to the top of BYD's
+     * bar and leaves only that strip free, whatever the insets say, so over one our band is BYD's bar's own height: it
+     * covers that strip and none of the picture. Only for a launcher that draws a compact bar, over BYD's navigation
+     * bar of a known height; the spec's band everywhere else.
+     */
+    private int bandFor(@Nullable String pkg) {
+        BydBar b = byd;
+        int bydBar = b != null && b.kind == BarContract.BYD_NAVIGATION_BAR ? b.heightPx : 0;
+        return spec.compactBand ? ProjectionApps.bandFor(pkg, spec.bandPx, bydBar) : spec.bandPx;
+    }
+
+    /** Re-reads the margins setting; returns whether it changed. Cheap (one settings call). */
+    private boolean refreshMargins() {
+        try {
+            return margins.set(BarSystem.globalGet(BarMargins.SETTING));
+        } catch (Throwable unreadable) {
+            return false;
+        }
+    }
+
+    /** The band: full display width, spec's height, above the original bottom overscan. */
+    private Rect barFrame(int band) {
+        int bottom = dispH - originalOverscan.bottom;
+        return new Rect(originalOverscan.left, bottom - band, dispW - originalOverscan.right, bottom);
+    }
+
+    private Rect edgeFrame() {
+        int bottom = dispH - originalOverscan.bottom;
+        int edge = Math.max(8, spec.edgePx);
+        return new Rect(originalOverscan.left, bottom - edge, dispW - originalOverscan.right, bottom);
+    }
+
+    private void captureOriginalOverscan() {
+        if (journal.held) {
+            originalOverscan.set(journal.overscanOriginal);
+            return;
+        }
+        try {
+            BarSystem.overscanOf(display, originalOverscan);
+        } catch (Throwable t) {
+            originalOverscan.setEmpty();
+        }
+    }
+
+    private void readDisplay() {
+        if (display == null) return;
+        Point p = new Point();
+        display.getRealSize(p);
+        dispW = p.x;
+        dispH = p.y;
+        DisplayMetrics m = new DisplayMetrics();
+        display.getRealMetrics(m);
+        dpi = m.densityDpi;
+    }
+
+    // ── Auto-hide ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private void updateAutoHide() {
+        state.removeCallbacks(autoHideRecheck);
+        if (phase != BarContract.PHASE_UP) {
+            cancelPendingHide();
+            return;
+        }
+        // The climate panel doesn't count: it opens over a fullscreen app with the bar revealed, so the app keeps the
+        // whole screen and never relayouts behind the panel.
+        boolean eligible = spec.autoHide == BarContract.AUTOHIDE_FULLSCREEN && !apps.foregroundHome
+                && !isLauncher(apps.foreground);
+        boolean want;
+        long now = SystemClock.uptimeMillis();
+        if (!eligible) {
+            want = false;
+        } else if (!Objects.equals(fullscreenFor, apps.foreground)
+                && now - foregroundAt < FULLSCREEN_STALE_MS) {
+            // The flag is still the previous app's (the home's, say): hold the bar as it is until this app's own
+            // visibility arrives, or long enough has passed that it would have (it did not change).
+            want = autoHidden;
+            state.postDelayed(autoHideRecheck, foregroundAt + FULLSCREEN_STALE_MS - now);
+        } else {
+            want = apps.fullscreen;
+        }
+        if (want && !autoHidden) {
+            // A short settle, so an app that flashes fullscreen while it starts doesn't move every app twice.
+            if (!hidePending) {
+                hidePending = true;
+                state.postDelayed(autoHideCommit, HIDE_SETTLE_MS);
+            }
+            return;
+        }
+        cancelPendingHide();
+        if (want == autoHidden) return;
+        setAutoHidden(want);
+    }
+
+    private void cancelPendingHide() {
+        hidePending = false;
+        state.removeCallbacks(autoHideCommit);
+    }
+
+    private final Runnable autoHideRecheck = () -> {
+        // Long enough in front: its fullscreen flag, unchanged, is its own. No visibility came, so its window's flag
+        // is read now too (an app that hides the status bar with its window may change no visibility at all).
+        fullscreenFor = apps.foreground;
+        checkWindowFullscreen();
+        updateAutoHide();
+    };
+
+    /** Whether the app in front draws full screen: by the visibility's flag, or by its own window's. */
+    private boolean fullscreenNow() {
+        return sysUiFull || (windowFullFor != null && windowFullFor.equals(apps.foreground));
+    }
+
+    private final Runnable windowCheck = this::checkWindowFullscreen;
+
+    private void scheduleWindowCheck(long delayMs) {
+        state.removeCallbacks(windowCheck);
+        state.postDelayed(windowCheck, delayMs);
+    }
+
+    /**
+     * Reads from the window manager's policy whether the app in front hides the status bar with its own window
+     * (FLAG_FULLSCREEN, a fullscreen theme): video players, games and cameras often do, and the visibility, which only
+     * carries a view's flags, never says. Only for auto-hide: nothing is read while it is off, at the home, under the
+     * climate panel, or when the visibility already says fullscreen. About 10 ms, on this thread.
+     */
+    private void checkWindowFullscreen() {
+        String fg = apps.foreground;
+        if (phase != BarContract.PHASE_UP || renderer == null || spec.autoHide != BarContract.AUTOHIDE_FULLSCREEN
+                || fg == null || apps.foregroundHome || isLauncher(fg) || expanded || sysUiFull) {
+            return;
+        }
+        BarSystem.TopWindow top = BarSystem.topWindow(display != null ? display.getDisplayId() : 0,
+                WINDOW_READ_TIMEOUT_MS);
+        if (top == null) return;
+        String full = top.fullscreen && fg.equals(top.pkg) ? fg : null;
+        // Not yet: the app may still be starting (its window not the top one yet). Read again later, a few times.
+        if (full == null && Objects.equals(fg, apps.foreground) && windowCheckRound + 1 < WINDOW_CHECKS_MS.length
+                && SystemClock.uptimeMillis() - foregroundAt < WINDOW_CHECKS_MS[WINDOW_CHECKS_MS.length - 1]) {
+            windowCheckRound++;
+            long due = foregroundAt + WINDOW_CHECKS_MS[windowCheckRound] - SystemClock.uptimeMillis();
+            scheduleWindowCheck(Math.max(WINDOW_CHECK_AFTER_VISIBILITY_MS, due));
+        }
+        // Fullscreen by its window: nothing tells when that flag goes, so look again now and then while it lasts (an
+        // app that leaves fullscreen and stays in front gets the bar back within that time).
+        if (full != null) scheduleWindowCheck(WINDOW_POLL_MS);
+        if (Objects.equals(full, windowFullFor)) return;
+        windowFullFor = full;
+        boolean now = fullscreenNow();
+        if (now == apps.fullscreen) return;
+        log.info("Bar: " + fg + (now ? " went fullscreen (its window hides the status bar)"
+                : " left fullscreen (its window shows the status bar)"));
+        apps.fullscreen = now;
+        fullscreenFor = fg;
+        sendApps();
+        updateAutoHide();
+        if (!parked) updatePark();
+    }
+
+    private final Runnable autoHideCommit = () -> {
+        if (!hidePending) return;
+        hidePending = false;
+        if (phase == BarContract.PHASE_UP && !autoHidden) setAutoHidden(true);
+    };
+
+    private void setAutoHidden(boolean want) {
+        log.info("Bar: auto-hide " + (want ? "on" : "off") + " (" + apps.foreground + ")");
+        autoHidden = want;
+        revealed = false;
+        // Our bar slides away: the policy hides BYD's bar for the app's whole screen, and keeps it hidden while ours
+        // comes back; it is parked again once ours is steady.
+        cancelPark();
+        // Apps get the whole screen (or the band back) once: one relayout of the app per change, never per frame.
+        applyByd();
+        if (!want) layoutBar();
+        // Hiding: the launcher slides the bar away, then calls setRevealed(false) and the window shrinks to the edge.
+        publishAndSend();
+        if (!want) updatePark();
+    }
+
+    // ── Parking BYD's bar under ours ─────────────────────────────────────────────────────────────────────────────
+
+    /** Whether BYD's bar should be parked under ours now: our bar steadily up, in hide mode, over a window that shows
+     *  the navigation bar. */
+    private boolean parkWanted() {
+        if (phase != BarContract.PHASE_UP || autoHidden || renderer == null || systemDied || !spec.hideByd) return false;
+        if (!byd.parkable(marginFor(apps.foreground))) return false;
+        String fg = apps.foreground;
+        if (fgKey().equals(navHiddenFor)) return false;
+        // An older launcher's home hides the navigation bar itself while our bar is up.
+        return spec.homeShowsNavigation || !isLauncher(fg);
+    }
+
+    /** Parks BYD's bar once the bar has been steady for a moment; unparks at once when parking is no longer wanted. */
+    private void updatePark() {
+        if (!parkWanted()) {
+            state.removeCallbacks(parkNow);
+            if (parked) {
+                cancelPark();
+                applyByd();
+                publishAndSend();
+            }
+            return;
+        }
+        if (parked) return;
+        state.removeCallbacks(parkNow);
+        state.postDelayed(parkNow, PARK_SETTLE_MS);
+    }
+
+    /** The app in front as {@link #navHiddenFor} names it (never null, so an unknown one is remembered too). */
+    private String fgKey() {
+        return apps.foreground != null ? apps.foreground : "?";
+    }
+
+    private void cancelPark() {
+        parked = false;
+        parkConfirming = false;
+        state.removeCallbacks(parkNow);
+        state.removeCallbacks(parkUnconfirmed);
+    }
+
+    private final Runnable parkNow = new Runnable() {
+        @Override
+        public void run() {
+            if (parked || !parkWanted()) return;
+            if (expanded) {
+                // Nothing moves behind an open climate panel; closing it asks again.
+                return;
+            }
+            parked = true;
+            // Until the window in front shows the navigation bar it may be one that hides it itself.
+            parkConfirming = true;
+            if (!applyByd() || !parked) {
+                cancelPark();
+                return;
+            }
+            state.removeCallbacks(parkUnconfirmed);
+            state.postDelayed(parkUnconfirmed, PARK_CONFIRM_MS);
+            publishAndSend();
+        }
+    };
+
+    private final Runnable parkUnconfirmed = () -> {
+        if (!parked || !parkConfirming) return;
+        // With the policy gone the navigation bar stayed hidden: the app in front hides it itself. It keeps the hidden
+        // geometry, where its content ends at our bar, until it leaves the front.
+        navHiddenFor = fgKey();
+        log.info("Bar: " + navHiddenFor + " hides the navigation bar itself; BYD's bar stays hidden for it");
+        cancelPark();
+        applyByd();
+        publishAndSend();
+    };
+
+    /** The visibility while parked: confirms a park, or sees the app in front hide the navigation bar itself. */
+    private void onParkedVisibility(int visibility) {
+        boolean navHidden = (visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0;
+        if (!navHidden) {
+            if (parkConfirming) {
+                parkConfirming = false;
+                state.removeCallbacks(parkUnconfirmed);
+                log.info("Bar: BYD's bar parked under ours (" + apps.foreground + " shows the navigation bar)");
+            }
+            return;
+        }
+        // While confirming, a visibility with the flag may still be the policy's: the timeout decides.
+        if (parkConfirming) return;
+        // Going fullscreen: auto-hide takes the bar away (and BYD's bar with the policy) in a moment anyway.
+        if (spec.autoHide == BarContract.AUTOHIDE_FULLSCREEN && apps.fullscreen && !apps.foregroundHome
+                && !isLauncher(apps.foreground)) {
+            return;
+        }
+        navHiddenFor = fgKey();
+        log.info("Bar: " + navHiddenFor + " hid the navigation bar itself; BYD's bar goes back to hidden for it");
+        cancelPark();
+        applyByd();
+        publishAndSend();
+    }
+
+    private void onRevealed(boolean show) {
+        if (phase != BarContract.PHASE_UP || !autoHidden || (!show && expanded)) {
+            // (The bar stays out under an open climate panel.)
+            publishAndSend();
+            return;
+        }
+        revealed = show;
+        layoutBar();
+        publishAndSend();
+    }
+
+    // ── Expanded surface ─────────────────────────────────────────────────────────────────────────────────────────
+
+    private void onExpanded(boolean open) {
+        if (open && phase != BarContract.PHASE_UP) {
+            expanded = false;
+            publishAndSend();
+            return;
+        }
+        if (open == expanded) return;
+        expanded = open;
+        if (open) {
+            if (autoHidden && !revealed) {
+                revealed = true;
+                layoutBar();
+            }
+            Rect full = new Rect(0, 0, dispW, dispH);
+            int sysUi = apps.fullscreen ? View.SYSTEM_UI_FLAG_FULLSCREEN : 0;
+            ui.post(() -> {
+                try {
+                    windows.setSystemUi(BarContract.SURFACE_SHEET, sysUi);
+                    windows.show(BarContract.SURFACE_SHEET, full, originalOverscan.left, originalOverscan.top);
+                } catch (Throwable t) {
+                    log.warn("Bar sheet refused: " + BarSystem.describe(t));
+                    state.post(() -> {
+                        expanded = false;
+                        publishAndSend();
+                    });
+                }
+            });
+        } else {
+            ui.post(() -> windows.hide(BarContract.SURFACE_SHEET));
+        }
+        updateAutoHide();
+        if (!open) updatePark();
+        publishAndSend();
+    }
+
+    // ── Renewing a surface ───────────────────────────────────────────────────────────────────────────────────────
+
+    /** At most one renewal per surface in this long, so a confused renderer can't keep recreating our surfaces. */
+    private static final long RENEW_MIN_MS = 5_000L;
+    private final long[] renewedAt = new long[2];
+
+    /**
+     * The renderer can't draw into surface id of generation any more (its renderer dropped the surface and taking it
+     * again failed): the window gets a new surface, and the launcher hears the old one go and the new one come. BYD's
+     * bar, the band and the phase stay as they are.
+     */
+    private void onRenewSurface(int id, int generation) {
+        if (id != BarContract.SURFACE_BAR && id != BarContract.SURFACE_SHEET) return;
+        if (phase != BarContract.PHASE_UP && phase != BarContract.PHASE_STARTING) return;
+        if (id == BarContract.SURFACE_SHEET && !expanded) return;
+        long now = SystemClock.uptimeMillis();
+        if (renewedAt[id] != 0 && now - renewedAt[id] < RENEW_MIN_MS) return;
+        renewedAt[id] = now;
+        log.warn("Bar: the launcher can't draw into surface " + id + " #" + generation + "; giving it a new one");
+        ui.post(() -> {
+            try {
+                if (!windows.renew(id, generation)) {
+                    log.info("Bar: surface " + id + " #" + generation + " is no longer the current one");
+                }
+            } catch (Throwable t) {
+                log.warn("Bar: surface renewal failed: " + BarSystem.describe(t));
+            }
+        });
+    }
+
+    // ── Tasks, display, packages ─────────────────────────────────────────────────────────────────────────────────
+
+    private void onTasksChanged() {
+        if (renderer == null) return;
+        readTasks();
+        // The app that hid the navigation bar itself has left the front: the next one gets parked again.
+        if (navHiddenFor != null && !navHiddenFor.equals(fgKey())) navHiddenFor = null;
+        sendApps();
+        updateAutoHide();
+        if (phase == BarContract.PHASE_UP) {
+            heal(false);
+            // A new app in front may have its own bottom margin (the setting is read again too: it is edited in the
+            // main app, which was in front a moment ago).
+            refreshMargins();
+            if (windowBand > 0 && bandFor(apps.foreground) != windowBand) {
+                // carplay: our bar's own height follows the app in front (BYD's bar's over a projection app). BYD's bar
+                // goes back to hidden for the change, so it never shows above ours while both move, and is parked
+                // again once ours is steady.
+                cancelPark();
+                applyByd();
+                layoutBar();
+                publishAndSend();
+            } else if (!autoHidden && marginFor(apps.foreground) != appliedMargin) {
+                applyByd();
+                publishAndSend();
+            }
+            updatePark();
+        }
+    }
+
+    /** Re-reads the foreground and running apps, keeping the visibility's fullscreen flag (and the window's, for the same app). */
+    private void readTasks() {
+        String before = apps.foreground;
+        tasks.read(context, apps);
+        if (!Objects.equals(before, apps.foreground)) {
+            foregroundAt = SystemClock.uptimeMillis();
+            // A window's flag is read afresh for each app that comes to the front: one that was fullscreen when it
+            // left may not be when it comes back.
+            windowFullFor = null;
+            windowCheckRound = 0;
+            scheduleWindowCheck(WINDOW_CHECKS_MS[0]);
+        }
+        apps.fullscreen = fullscreenNow();
+    }
+
+    private void onSystemUi(int visibility) {
+        sysUiVisibility = visibility;
+        // While the climate panel is open it has the focus, so the visibility is its own, not the app's.
+        if (expanded) return;
+        // The visibility is the focused window's: read who is in front now, so the flag is pinned to that app even
+        // when this arrives before the coalesced task notice.
+        if (renderer != null) readTasks();
+        fullscreenFor = apps.foreground;
+        sysUiFull = (visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0;
+        boolean full = fullscreenNow();
+        if (full != apps.fullscreen) log.info("Bar: " + apps.foreground + (full ? " went fullscreen" : " left fullscreen"));
+        apps.fullscreen = full;
+        // An app's window flag shows in no visibility: read the policy once the change has settled.
+        if (!sysUiFull) scheduleWindowCheck(WINDOW_CHECK_AFTER_VISIBILITY_MS);
+        if (navHiddenFor != null && !navHiddenFor.equals(fgKey())) navHiddenFor = null;
+        sendApps();
+        updateAutoHide();
+        // Only while parked does the flag say what the app wants: otherwise the policy sets it for every window.
+        if (parked && !autoHidden) onParkedVisibility(visibility);
+        else updatePark();
+    }
+
+    private void sendApps() {
+        IBarCallback r = renderer;
+        if (r == null) return;
+        if (sentApps != null && sentApps.sameAs(apps)) return;
+        BarApps copy = new BarApps();
+        copy.foreground = apps.foreground;
+        copy.foregroundHome = apps.foregroundHome;
+        copy.fullscreen = apps.fullscreen;
+        copy.running = apps.running;
+        sentApps = copy;
+        try {
+            r.onApps(copy);
+        } catch (RemoteException | RuntimeException ignored) {
+            // Its death notice follows.
+        }
+    }
+
+    private boolean isLauncher(@Nullable String pkg) {
+        return BarContract.LAUNCHER_PACKAGE.equals(pkg);
+    }
+
+    private final Runnable verify = new Runnable() {
+        @Override
+        public void run() {
+            if (phase != BarContract.PHASE_UP) return;
+            // No package broadcasts reach the daemon, so look: OverDrive removed (the daemon outlives its APK) or the
+            // launcher disabled without a death notice.
+            if (!installed(com.overdrive.rails.RailsContract.CORE_PACKAGE)) {
+                log.warn("Bar: OverDrive was removed; restoring BYD's bar for good");
+                bringDown("OverDrive removed");
+                spec.enabled = false;
+                journal.saveSpec(spec);
+                link.release();
+                setPhase(BarContract.PHASE_OFF, "OverDrive removed");
+                publishAndSend();
+                return;
+            }
+            if (!installed(BarContract.LAUNCHER_PACKAGE) || !launcherEnabled()) {
+                bringDown("launcher removed or disabled");
+                setPhase(BarContract.PHASE_WAITING, "launcher removed or disabled");
+                publishAndSend();
+                return;
+            }
+            heal(true);
+            if (refreshMargins() && !autoHidden && marginFor(apps.foreground) != appliedMargin) {
+                applyByd();
+                updatePark();
+                publishAndSend();
+            }
+            state.postDelayed(this, VERIFY_MS);
+        }
+    };
+
+    private boolean installed(String pkg) {
+        try {
+            context.getPackageManager().getApplicationInfo(pkg, 0);
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+            return false;
+        } catch (Throwable unknown) {
+            return true;
+        }
+    }
+
+    /**
+     * Puts the band back if something else undid it (BYD software rewriting policy_control, an app resetting the
+     * overscan). At most once every 2 s, so it never fights.
+     */
+    private void heal(boolean periodic) {
+        if (systemDied) return;
+        long now = SystemClock.uptimeMillis();
+        if (!journal.held || now - lastHealAt < 2_000L) return;
+        try {
+            String policy = BarSystem.globalGet(BarSystem.POLICY_CONTROL);
+            Rect o = new Rect();
+            BarSystem.overscanOf(display, o);
+            // (Parked, what we applied is the original, which may be unset.)
+            boolean policyOk = !journal.policyTouched || Objects.equals(policy, journal.policyApplied);
+            boolean overscanOk = !journal.overscanTouched || o.equals(journal.overscanApplied);
+            if (policyOk && overscanOk) return;
+            lastHealAt = now;
+            log.warn("Bar: BYD's bar settings changed by someone else (policy_control \"" + policy + "\", overscan "
+                    + o.toShortString() + "); putting the band back" + (periodic ? " (periodic check)" : ""));
+            applyByd();
+            publishAndSend();
+        } catch (Throwable ignored) {
+            // The next check tries again.
+        }
+    }
+
+    private void watchPackages() {
+        packages = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent intent) {
+                String action = intent.getAction();
+                if (Intent.ACTION_SHUTDOWN.equals(action)) {
+                    // Power off: put BYD's bar back for the next boot, before the system goes down.
+                    state.post(() -> {
+                        if (journal.held) byd.restore("shutdown", display);
+                    });
+                    return;
+                }
+                String pkg = intent.getData() != null ? intent.getData().getSchemeSpecificPart() : null;
+                state.post(() -> {
+                    if (tasks != null) tasks.homeChanged();
+                    if (BarContract.LAUNCHER_PACKAGE.equals(pkg)) {
+                        log.info("Bar: launcher package " + action);
+                        launcherPackageChanged(Intent.ACTION_PACKAGE_REMOVED.equals(action), "launcher " + action);
+                    }
+                });
+            }
+        };
+        try {
+            IntentFilter f = new IntentFilter();
+            f.addAction(Intent.ACTION_PACKAGE_ADDED);
+            f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            f.addAction(Intent.ACTION_PACKAGE_CHANGED);
+            f.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            f.addDataScheme("package");
+            context.getApplicationContext().registerReceiver(packages, f, null, state);
+            IntentFilter s = new IntentFilter(Intent.ACTION_SHUTDOWN);
+            context.getApplicationContext().registerReceiver(packages, s, null, state);
+        } catch (Throwable t) {
+            log.warn("Bar: no package watcher (" + BarSystem.describe(t) + ")");
+            packages = null;
+        }
+    }
+
+    /** The launcher package changed: our bar down when it is gone or off, and the keep-alive tries again. State thread. */
+    private void launcherPackageChanged(boolean removed, String why) {
+        if (ended || byd == null) return;
+        if (tasks != null) tasks.homeChanged();
+        if (removed || !launcherEnabled()) {
+            if (renderer != null && phase != BarContract.PHASE_OFF) {
+                bringDown(why);
+            } else if (journal.held) {
+                // Still hidden from before core started, waiting for a launcher that is now off: back at once.
+                state.removeCallbacks(graceExpired);
+                byd.restore(why, display);
+                publish();
+            }
+        }
+        if (link != null) link.poke();
+    }
+
+    /** Whether the launcher is installed and not turned off. Any thread (one package manager call). */
+    private boolean launcherEnabled() {
+        try {
+            int s = context.getPackageManager().getApplicationEnabledSetting(BarContract.LAUNCHER_PACKAGE);
+            return s != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    && s != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** lv2-fixcore: after a density change, before BYD's bar is measured again (the policy follows the display). */
+    private static final long REDETECT_MS = 400L;
+
+    /** lv2-optin: BYD's bar has been measured (a window dump, so only once a launcher wants our bar). */
+    private boolean bydDetected;
+
+    /** lv2-optin: measures BYD's bar the first time it is needed. State thread. */
+    private void detectByd() {
+        if (bydDetected || byd == null || display == null || platform != BarContract.PLATFORM_OK) return;
+        bydDetected = true;
+        byd.detect(display);
+    }
+
+    /** lv2-fixcore: BYD's bar measured again; the band re-applied when its height changed. */
+    private final Runnable redetectByd = () -> {
+        if (byd == null || platform != BarContract.PLATFORM_OK || !bydDetected) return;
+        int before = byd.heightPx;
+        byd.detect(display);
+        if (byd.heightPx == before) return;
+        log.info("Bar: " + dpi + " dpi; BYD's bar " + before + " -> " + byd.heightPx + " px");
+        if (phase == BarContract.PHASE_UP && journal.held) {
+            // Parked if it still fits under the band (else hidden), and parked again once it fits again.
+            applyByd();
+            updatePark();
+            publishAndSend();
+        }
+    };
+
+    private void watchDisplay(@Nullable DisplayManager dm) {
+        if (dm == null) return;
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override
+            public void onDisplayAdded(int displayId) {}
+
+            @Override
+            public void onDisplayRemoved(int displayId) {}
+
+            @Override
+            public void onDisplayChanged(int displayId) {
+                if (displayId != Display.DEFAULT_DISPLAY) return;
+                int w = dispW;
+                int h = dispH;
+                int d = dpi;
+                readDisplay();
+                if ((w != dispW || h != dispH) && phase == BarContract.PHASE_UP) {
+                    log.info("Bar: display now " + dispW + "x" + dispH);
+                    layoutBar();
+                }
+                // lv2-fixcore: BYD's bar is as tall as the density makes it (72 px at 240 dpi, 96 at 320), and a parked
+                // one sits on an overscan of the band less that height: measured again once the window manager has
+                // the new density, or it would stick out above our band.
+                if (d != 0 && d != dpi && platform == BarContract.PLATFORM_OK) {
+                    state.removeCallbacks(redetectByd);
+                    state.postDelayed(redetectByd, REDETECT_MS);
+                    state.postDelayed(redetectByd, REDETECT_MS * 4);
+                }
+                if (phase == BarContract.PHASE_UP) heal(false);
+            }
+        };
+        try {
+            dm.registerDisplayListener(displayListener, state);
+        } catch (Throwable t) {
+            displayListener = null;
+        }
+    }
+
+    /**
+     * A system server restart (a soft reboot) leaves core alive with every system binder dead, and BYD's bar hidden by
+     * settings that outlive it. The switch is a separate process: it writes the originals back to the new system server
+     * as soon as it answers. Our bar stays down until core restarts (its window session died too).
+     */
+    private void watchSystem() {
+        IBinder b = BarSystem.serviceBinder("window");
+        if (b == null) return;
+        IBinder.DeathRecipient d = () -> state.post(this::onSystemDied);
+        try {
+            b.linkToDeath(d, 0);
+            systemBinder = b;
+            systemDeath = d;
+        } catch (RemoteException dead) {
+            state.post(this::onSystemDied);
+        }
+    }
+
+    private void onSystemDied() {
+        if (systemDied || ended) return;
+        systemDied = true;
+        systemBinder = null;
+        systemDeath = null;
+        boolean fired = deadman.fire();
+        log.warn("Bar host: Android's system server restarted; " + (fired
+                ? "the switch hands BYD's bar back as soon as the new one answers"
+                : "no switch was armed") + "; our bar returns when core restarts");
+        state.removeCallbacksAndMessages(null);
+        clearRenderer();
+        if (link != null) link.quit();
+        parked = false;
+        parkConfirming = false;
+        autoHidden = false;
+        revealed = false;
+        expanded = false;
+        reason = "Android restarted";
+        setPhase(BarContract.PHASE_FAILED, "Android restarted");
+        publish();
+    }
+
+    private void unwatch() {
+        try {
+            if (packages != null) context.getApplicationContext().unregisterReceiver(packages);
+        } catch (Throwable ignored) {
+            // Gone with the process.
+        }
+        try {
+            DisplayManager dm = context.getSystemService(DisplayManager.class);
+            if (dm != null && displayListener != null) dm.unregisterDisplayListener(displayListener);
+        } catch (Throwable ignored) {
+            // Gone with the process.
+        }
+    }
+
+    // ── Repair ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private BarRepair repairNow(int flags) {
+        if (platform == BarContract.PLATFORM_UNSUPPORTED) {
+            return BarRepair.of(BarContract.REPAIR_UNSUPPORTED, 0, 0, "not on this head unit");
+        }
+        boolean wasUp = phase == BarContract.PHASE_UP;
+        // Our own band is legitimate: take it down quietly, look for what others left, then put ours back.
+        if (wasUp && journal.held) byd.restore("repair", display);
+        BarRepair r = byd.repair(flags | BarContract.REPAIR_FACTORY, display);
+        byd.detect(display);
+        if (wasUp) {
+            r.found |= BarContract.ITEM_OUR_BAR;
+            r.fixed |= BarContract.ITEM_OUR_BAR;
+            captureOriginalOverscan();
+            layoutBar();
+            // Hidden first (whatever is in front now gets looked at again), parked once steady.
+            cancelPark();
+            navHiddenFor = null;
+            applyByd();
+            updatePark();
+        }
+        publishAndSend();
+        return r;
+    }
+
+    // ── Publishing ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    private void setPhase(int p, String why) {
+        if (phase == p) return;
+        log.info("Bar phase " + BarContract.phaseName(phase) + " -> " + BarContract.phaseName(p) + " (" + why + ")");
+        phase = p;
+        phaseSince = SystemClock.elapsedRealtime();
+        if (p == BarContract.PHASE_UP) reason = null;
+    }
+
+    private void publish() {
+        synchronized (publishedLock) {
+            BarState s = published;
+            s.phase = phase;
+            s.platform = platform;
+            s.bydBar = byd != null ? byd.kind : BarContract.BYD_UNKNOWN;
+            s.bydState = byd != null ? byd.state : BarContract.BYD_SHOWN;
+            s.bydOwner = byd != null ? byd.owner : null;
+            s.bydHeightPx = byd != null ? byd.heightPx : 0;
+            s.bandPx = phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING
+                    ? (autoHidden ? 0 : spec.bandPx) : 0;
+            s.autoHidden = autoHidden;
+            s.revealed = revealed;
+            s.expanded = expanded;
+            s.journalHeld = journal.held;
+            s.displayWidth = dispW;
+            s.displayHeight = dispH;
+            s.densityDpi = dpi;
+            s.reason = reason;
+            s.sinceMs = phaseSince;
+            s.screenOff = screenOff != null ? screenOff.capability() : BarContract.SCREEN_OFF_NONE;
+        }
+    }
+
+    private void publishAndSend() {
+        publish();
+        IBarCallback r = renderer;
+        if (r == null) return;
+        BarState copy;
+        synchronized (publishedLock) {
+            copy = published.copy();
+        }
+        try {
+            r.onState(copy);
+        } catch (RemoteException | RuntimeException ignored) {
+            // Its death notice follows.
+        }
+    }
+
+    // ── Window thread: surfaces and input, straight to the renderer ──────────────────────────────────────────────
+
+    private final BarWindows.Sink sink = new BarWindows.Sink() {
+        @Override
+        public void surface(int id, int generation, @NonNull Surface surface, int width, int height) {
+            IBarCallback r = inputTarget;
+            if (r == null) return;
+            try {
+                r.onSurface(id, generation, surface, width, height, dpi);
+            } catch (RemoteException | RuntimeException ignored) {
+                // Its death notice follows.
+            }
+        }
+
+        @Override
+        public void surfaceGone(int id, int generation) {
+            IBarCallback r = inputTarget;
+            if (r == null) return;
+            try {
+                r.onSurfaceGone(id, generation);
+            } catch (RemoteException | RuntimeException ignored) {
+                // Gone.
+            }
+        }
+
+        @Override
+        public void touch(int id, @NonNull MotionEvent event) {
+            IBarCallback r = inputTarget;
+            if (r == null) return;
+            try {
+                r.onTouch(id, event);
+            } catch (RemoteException | RuntimeException ignored) {
+                // Gone.
+            }
+        }
+
+        @Override
+        public void key(int id, @NonNull KeyEvent event) {
+            IBarCallback r = inputTarget;
+            if (r == null) return;
+            try {
+                r.onKey(id, event);
+            } catch (RemoteException | RuntimeException ignored) {
+                // Gone.
+            }
+        }
+
+        @Override
+        public void systemUi(int visibility) {
+            state.post(() -> onSystemUi(visibility));
+        }
+    };
+
+    // ── The binder ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    private final class BarStub extends IRailsBar.Stub {
+        @Override
+        public int version() {
+            if (!RailsExtensions.callerAllowed("bar.version")) return 0;
+            return BarContract.VERSION;
+        }
+
+        @Override
+        public int attach(IBarCallback callback, BarSpec s) {
+            if (!RailsExtensions.callerAllowed("bar.attach")) return BarContract.STATUS_REFUSED;
+            if (callback == null || s == null) return BarContract.STATUS_INVALID;
+            if (ended) return BarContract.STATUS_UNAVAILABLE;
+            int uid = Binder.getCallingUid();
+            BarSpec copy = s.copy();
+            state.post(() -> onAttach(callback, copy, uid));
+            return platform == BarContract.PLATFORM_UNSUPPORTED && s.enabled ? BarContract.STATUS_UNSUPPORTED
+                    : BarContract.STATUS_OK;
+        }
+
+        @Override
+        public void detach(IBarCallback callback) {
+            if (!RailsExtensions.callerAllowed("bar.detach") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> onDetach(b));
+        }
+
+        @Override
+        public void setSpec(IBarCallback callback, BarSpec s) {
+            if (!RailsExtensions.callerAllowed("bar.setSpec") || callback == null || s == null) return;
+            IBinder b = callback.asBinder();
+            BarSpec copy = s.copy();
+            state.post(() -> {
+                if (rendererBinder == b) {
+                    applySpec(copy);
+                    publishAndSend();
+                }
+            });
+        }
+
+        @Override
+        public void setExpanded(IBarCallback callback, boolean open) {
+            if (!RailsExtensions.callerAllowed("bar.setExpanded") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> {
+                if (rendererBinder == b) onExpanded(open);
+            });
+        }
+
+        @Override
+        public void setRevealed(IBarCallback callback, boolean show) {
+            if (!RailsExtensions.callerAllowed("bar.setRevealed") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> {
+                if (rendererBinder == b) onRevealed(show);
+            });
+        }
+
+        @Override
+        public void drawn(IBarCallback callback, int surface, int generation) {
+            if (!RailsExtensions.callerAllowed("bar.drawn") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> {
+                if (rendererBinder == b) onDrawn(surface);
+            });
+        }
+
+        @Override
+        public void pong(IBarCallback callback, long token) {
+            if (!RailsExtensions.callerAllowed("bar.pong") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> onPong(b));
+        }
+
+        @Override
+        public void key(IBarCallback callback, int key) {
+            if (!RailsExtensions.callerAllowed("bar.key")) return;
+            int code;
+            switch (key) {
+                case BarContract.KEY_BACK: code = KeyEvent.KEYCODE_BACK; break;
+                case BarContract.KEY_HOME: code = KeyEvent.KEYCODE_HOME; break;
+                case BarContract.KEY_RECENTS: code = KeyEvent.KEYCODE_APP_SWITCH; break;
+                case BarContract.KEY_SCREEN_OFF:
+                    // BYD's backlight off, which a touch undoes; never KEYCODE_SLEEP (the head unit asleep, no touch
+                    // woke it).
+                    state.post(() -> {
+                        if (!ended && screenOff != null) screenOff.turnOff();
+                    });
+                    return;
+                default: return;
+            }
+            // Here, on the binder thread: injection is asynchronous and quick, and any hop would add latency.
+            if (!BarSystem.injectKey(code, Display.DEFAULT_DISPLAY)) log.warn("Bar key " + key + " not injected");
+        }
+
+        @Override
+        public void launch(IBarCallback callback, String packageName, int requestId) {
+            if (!RailsExtensions.callerAllowed("bar.launch") || callback == null) return;
+            work.execute(() -> {
+                int status = startPackage(packageName);
+                try {
+                    callback.onLaunchResult(requestId, status);
+                } catch (RemoteException | RuntimeException ignored) {
+                    // Gone.
+                }
+            });
+        }
+
+        @Override
+        public void launchSelf(IBarCallback callback, String what, int requestId) {
+            if (!RailsExtensions.callerAllowed("bar.launchSelf") || callback == null) return;
+            int uid = Binder.getCallingUid();
+            String target = what != null && what.length() <= 32 ? what : BarContract.OPEN_HOME;
+            work.execute(() -> {
+                int status = startSelf(uid, target) ? BarContract.LAUNCH_OK : BarContract.LAUNCH_FAILED;
+                try {
+                    callback.onLaunchResult(requestId, status);
+                } catch (RemoteException | RuntimeException ignored) {
+                    // Gone.
+                }
+            });
+        }
+
+        @Override
+        public void renewSurface(IBarCallback callback, int surface, int generation) {
+            if (!RailsExtensions.callerAllowed("bar.renewSurface") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> {
+                if (rendererBinder == b) onRenewSurface(surface, generation);
+            });
+        }
+
+        @Override
+        public void launchCore(IBarCallback callback, String page, int requestId) {
+            if (!RailsExtensions.callerAllowed("bar.launchCore") || callback == null) return;
+            work.execute(() -> {
+                int status = startCorePage(page);
+                try {
+                    callback.onLaunchResult(requestId, status);
+                } catch (RemoteException | RuntimeException ignored) {
+                    // Gone.
+                }
+            });
+        }
+
+        @Override
+        public BarState state() {
+            if (!RailsExtensions.callerAllowed("bar.state")) return null;
+            synchronized (publishedLock) {
+                return published.copy();
+            }
+        }
+
+        @Override
+        public BarRepair repair(int flags) {
+            if (!RailsExtensions.callerAllowed("bar.repair")) return null;
+            if (ended) return BarRepair.of(BarContract.REPAIR_FAILED, 0, 0, "core stopping");
+            AtomicReference<BarRepair> out = new AtomicReference<>();
+            CountDownLatch done = new CountDownLatch(1);
+            state.post(() -> {
+                try {
+                    out.set(repairNow(flags));
+                } catch (Throwable t) {
+                    out.set(BarRepair.of(BarContract.REPAIR_FAILED, 0, 0, BarSystem.describe(t)));
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                if (!done.await(REPAIR_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                    return BarRepair.of(BarContract.REPAIR_FAILED, 0, 0, "timed out");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return BarRepair.of(BarContract.REPAIR_FAILED, 0, 0, "interrupted");
+            }
+            return out.get();
+        }
+    }
+
+    /** Starts the launcher's own entry with ACTION_OPEN, for a caller in the launcher's package only. */
+    private boolean startSelf(int uid, String what) {
+        try {
+            String[] pkgs = context.getPackageManager().getPackagesForUid(uid);
+            boolean launcher = false;
+            if (pkgs != null) for (String p : pkgs) launcher |= BarContract.LAUNCHER_PACKAGE.equals(p);
+            if (!launcher) return false;
+            Intent i = new Intent(BarContract.ACTION_OPEN)
+                    .setComponent(new ComponentName(BarContract.LAUNCHER_PACKAGE, BarContract.LAUNCHER_ENTRY))
+                    .putExtra(BarContract.EXTRA_OPEN, what)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            int r = BarSystem.startActivity(i, displayZero(), uid / 100000);
+            if (r < 0) log.warn("Bar: launcher open " + what + " refused (" + r + ")");
+            return r >= 0;
+        } catch (Throwable t) {
+            log.warn("Bar: launcher open " + what + " failed: " + BarSystem.describe(t));
+            return false;
+        }
+    }
+
+    /**
+     * Starts pkg's launcher activity on display 0, in process (no shell command): a launcher's start, so an app
+     * already running comes forward as it was. Display 0 also pulls back a task a cluster cast left elsewhere.
+     */
+    private int startPackage(@Nullable String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.length() > 255) return BarContract.LAUNCH_NOT_FOUND;
+        for (int i = 0; i < pkg.length(); i++) {
+            char c = pkg.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_')) {
+                return BarContract.LAUNCH_NOT_FOUND;
+            }
+        }
+        // carplay: a phone projection app the cluster shows comes back here. Its start alone does nothing then: Android
+        // opens its entry in a new task here, and CarPlay's entry closes itself while its screen runs elsewhere. The
+        // cluster's host reads the task leaving its display as the driver taking it back.
+        if (ProjectionApps.isProjection(pkg)) {
+            int[] onCluster = BarSystem.projectionStackOf(context, pkg);
+            if (onCluster != null) {
+                boolean back = BarSystem.moveStack(onCluster[0], Display.DEFAULT_DISPLAY);
+                log.info("Bar: " + pkg + " was on the cluster (display " + onCluster[1] + "); back on the head unit="
+                        + back);
+                if (back) return BarContract.LAUNCH_OK;
+            }
+        }
+        Intent launch;
+        try {
+            launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
+        } catch (Throwable t) {
+            launch = null;
+        }
+        if (launch == null) return BarContract.LAUNCH_NOT_FOUND;
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            int user = BarSystem.currentUser();
+            int r = BarSystem.startActivity(launch, displayZero(), user);
+            return r >= 0 ? BarContract.LAUNCH_OK : BarContract.LAUNCH_FAILED;
+        } catch (Throwable t) {
+            log.warn("Bar: start " + pkg + " failed in process (" + BarSystem.describe(t) + "); trying the shared launcher");
+            return com.overdrive.app.launcher.AppLauncher.launch(pkg) ? BarContract.LAUNCH_OK : BarContract.LAUNCH_FAILED;
+        }
+    }
+
+    /**
+     * The main app's MainActivity at {@code page} (a navigate_to name: lower case letters and '_' only) on display 0. Its
+     * task comes forward and the activity takes the page as a new intent (singleTop, clear-top); a page the main app
+     * doesn't know opens it where it was.
+     */
+    private int startCorePage(@Nullable String page) {
+        if (page == null || page.isEmpty() || page.length() > 32) return BarContract.LAUNCH_NOT_FOUND;
+        for (int i = 0; i < page.length(); i++) {
+            char c = page.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c == '_')) return BarContract.LAUNCH_NOT_FOUND;
+        }
+        Intent i = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(com.overdrive.rails.RailsContract.CORE_PACKAGE, BarContract.CORE_MAIN_ACTIVITY)
+                .putExtra(BarContract.EXTRA_CORE_PAGE, page)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        try {
+            int r = BarSystem.startActivity(i, displayZero(), BarSystem.currentUser());
+            if (r < 0) log.warn("Bar: main app at " + page + " refused (" + r + ")");
+            return r >= 0 ? BarContract.LAUNCH_OK : BarContract.LAUNCH_FAILED;
+        } catch (Throwable t) {
+            log.warn("Bar: main app at " + page + " failed: " + BarSystem.describe(t));
+            return BarContract.LAUNCH_FAILED;
+        }
+    }
+
+    private static android.os.Bundle displayZero() {
+        return android.app.ActivityOptions.makeBasic().setLaunchDisplayId(0).toBundle();
+    }
+}

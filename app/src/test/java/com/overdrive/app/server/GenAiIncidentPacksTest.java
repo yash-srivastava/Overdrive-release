@@ -209,6 +209,18 @@ public class GenAiIncidentPacksTest {
                 "Peak detector confidence was 93%"));
         assertTrue(readme.contains(
                 "Front camera recorded person activity"));
+        // English frame values stay the sidecar codes.
+        assertTrue(readme.contains("Type: sentry\n"));
+        assertTrue(readme.contains("Cameras with detections: front\n"));
+        assertTrue(readme.contains("Peak severity: WARNING\n"));
+        assertTrue(readme.contains("Peak proximity band: MID\n"));
+        assertTrue(readme.contains("Duration: 8.000s\n"));
+        assertTrue(readme.contains("Size: 23 bytes\n"));
+        assertTrue(readme.contains(" · Person detection: Front camera"));
+        // English video offsets keep the dot.
+        assertTrue(readme.contains("Peak time: 00:02.000\n"));
+        assertTrue(readme.contains("- 00:01.200 · Person detection: Front camera"
+                + " recorded person activity through 00:02.600 (1.400s)"));
         assertFalse(readme.contains("12.345678"));
         assertArrayEquals(
                 previewJpeg(),

@@ -1,5 +1,7 @@
 package com.overdrive.app.launcher;
 
+import android.graphics.Rect;
+
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.surveillance.ClusterProjectionController;
 
@@ -48,6 +50,7 @@ public final class ClusterCast {
 
     /** Distinct sustained token so this coexists with the map/blind-spot holders. */
     private static final String TOKEN = "castapp";
+    private static final String WAZE_PACKAGE = "com.waze";
 
     // WINDOWING_MODE_FULLSCREEN — fills the whole fission panel. FREEFORM (5) placed a
     // ~270px floating box (the "small projection" symptom the map hit); fullscreen is
@@ -57,10 +60,27 @@ public final class ClusterCast {
     // app owns its own task affinity, so NEW_TASK is sufficient and correct.
     private static final String LAUNCH_FLAGS = "0x10000000";
 
-    // Poll budget for the fission display to appear after the projection opens
-    // (materialises ~1-3s after the open opcodes). Mirrors ClusterMapProjector.
+    // The open's opcode sequence runs first; the display then gets the car-proven 20 s window,
+    // and a display that arrives within the following minute retries the cast once.
     private static final int READY_POLL_MS = 250;
-    private static final int READY_TIMEOUT_MS = 8000;
+    private static final long OPEN_WAIT_MS = 60_000L;
+    private static final long DISPLAY_WAIT_MS = 20_000L;
+    private static final long LATE_DISPLAY_WATCH_MS = 60_000L;
+    private static final long LATE_DISPLAY_POLL_MS = 2_000L;
+    private static final int DISPLAY_NOT_OPENED = -2;
+    private static final int DISPLAY_TIMED_OUT = -1;
+    // Post-launch guard: apps that relaunch onto the head unit are moved back (500 ms polls,
+    // 30 s guard, +15 s after each move, 90 s cap).
+    private static final long GUARD_POLL_MS = 500L;
+    private static final long GUARD_INITIAL_MS = 30_000L;
+    private static final long GUARD_AFTER_MOVE_MS = 15_000L;
+    private static final long GUARD_MAX_MS = 90_000L;
+    // An app that bounces straight back this many times is fighting the move; stop moving it.
+    private static final int GUARD_MAX_CONSECUTIVE_MOVES = 10;
+    private static final long QUEUED_START_SETTLE_MS = 45_000L;
+    private static final long SESSION_WATCH_POLL_MS = 5_000L;
+    private static final int SESSION_WATCH_MISSES = 3;
+    private static final long BEAT_HOLD_MS = 6_000L;
     // Post-launch resume verify+retry (am start exits on ACCEPT, not RESUMED-on-display).
     private static final int LAUNCH_VERIFY_ATTEMPTS = 3;
     private static final int LAUNCH_VERIFY_POLLS_PER_ATTEMPT = 6;
@@ -124,7 +144,60 @@ public final class ClusterCast {
     // display 0 (stop's CLEAR_AFFINITY / FOREGROUND) or after the boot sweep reparents it.
     private static final String CAST_STRANDED_PKG = "clusterCastStrandedPkg";
 
+    // Legacy outcome of the session accepted by start(): 0 pending, 1 on the cluster, -1 failed.
+    private static final Object OUTCOME_LOCK = new Object();
+    private static long outcomeGeneration;
+    private static int outcomeState;
+    private static volatile String lastLegacyFailure = "";
+    private static final ThreadLocal<Long> ACCEPTED_GENERATION = new ThreadLocal<>();
+    // Bumped by every legacy start()/stop(); a late-display retry fires only if neither happened since.
+    private static volatile long castIntentEpoch;
+
     private ClusterCast() {}
+
+    private static void beginOutcome(long generation) {
+        synchronized (OUTCOME_LOCK) {
+            outcomeGeneration = generation;
+            outcomeState = 0;
+        }
+    }
+
+    private static void resolveOutcome(long generation, boolean onCluster, String reason) {
+        synchronized (OUTCOME_LOCK) {
+            if (generation != outcomeGeneration || outcomeState != 0) return;
+            outcomeState = onCluster ? 1 : -1;
+            if (!onCluster) lastLegacyFailure = reason == null ? "" : reason;
+            OUTCOME_LOCK.notifyAll();
+        }
+    }
+
+    /** 1 when the app reached the cluster, -1 when the cast failed, 0 when still pending. */
+    private static int awaitOutcome(long generation, long timeoutMs) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(0L, timeoutMs);
+        synchronized (OUTCOME_LOCK) {
+            while (generation == outcomeGeneration && outcomeState == 0) {
+                long left = deadline - android.os.SystemClock.elapsedRealtime();
+                if (left <= 0) return 0;
+                try {
+                    OUTCOME_LOCK.wait(left);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return 0;
+                }
+            }
+            return generation == outcomeGeneration ? outcomeState : -1;
+        }
+    }
+
+    private static boolean refuse(String reason) {
+        lastLegacyFailure = reason;
+        return false;
+    }
+
+    /** Failure reason shown to the user, in the app language (server-i18n projection.*). */
+    private static String userReason(String key, Object... args) {
+        return com.overdrive.app.server.Messages.get("projection." + key, args);
+    }
 
     /** True when the freeform-on-cluster resize feature is enabled (UCM
      *  surveillance.clusterFreeformResize, default {@link #FREEFORM_RESIZE_DEFAULT} = ON). Read
@@ -335,8 +408,14 @@ public final class ClusterCast {
      */
     public static ResizeResult resizeWithResult(int l, int t, int r, int b, boolean commit,
                                                 String forPkg) {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
-            return ResizeResult.of(DiLink5ClusterCast.resize(l, t, r, b, commit));
+        return resizeWithResult(l, t, r, b, commit, forPkg, 0L);
+    }
+
+    public static ResizeResult resizeWithResult(int l, int t, int r, int b, boolean commit,
+                                                String forPkg, long expectedGeneration) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
+            return ResizeResult.of(DiLink5ClusterCast.resize(
+                    l, t, r, b, commit, forPkg, expectedGeneration));
         }
         if (!freeformResizeEnabled()) return ResizeResult.of(false);
         if (r - l <= 0 || b - t <= 0) return ResizeResult.of(false);
@@ -359,6 +438,9 @@ public final class ClusterCast {
             // to the head unit.
             if (castPkg == null || castStopInProgress) return ResizeResult.of(false);
             if (forPkg != null && !forPkg.isEmpty() && !forPkg.equals(castPkg)) {
+                return ResizeResult.of(false);
+            }
+            if (expectedGeneration != 0L && expectedGeneration != castSessionGeneration) {
                 return ResizeResult.of(false);
             }
             pkg = castPkg;
@@ -417,43 +499,145 @@ public final class ClusterCast {
                     bounds = new android.graphics.Rect(freeformBounds);
                 }
             }
-            if (displayId < 0) return ResizeResult.retry("cluster display not resolved yet");
-            int[] panel = clusterPanelSizeCached();
-            try {
-                String dockBlocked = "";
-                if (commit && ClusterFreeformWindow.dockingSupported()) {
-                    ClusterFreeformWindow.Placement p = ClusterFreeformWindow.applyDocked(
-                            pkg, bounds, displayId, panel[0], panel[1]);
-                    if (p.status == ClusterFreeformWindow.Placement.APPLIED
-                            || p.status == ClusterFreeformWindow.Placement.RETRY) {
-                        return new ResizeResult(
-                                p.status == ClusterFreeformWindow.Placement.APPLIED, false,
-                                p.status == ClusterFreeformWindow.Placement.RETRY, false,
-                                p.docked() ? "docked" : "fullscreen", p.actual, p.reason);
-                    }
-                    // Docking needs the cluster to itself and an AMS that accepts it. Where it
-                    // cannot run, the freeform ladder still only touches our own task.
-                    if (p.status == ClusterFreeformWindow.Placement.BLOCKED) dockBlocked = p.reason;
-                    logger.info("cluster cast: docking did not place " + pkg + " ("
-                            + p.reason + ") — using freeform");
-                }
-                boolean fullPanel = panel[0] > 1 && panel[1] > 1 && bounds.left <= 0
-                        && bounds.top <= 0 && bounds.right >= panel[0] && bounds.bottom >= panel[1];
-                if (fullPanel) {
-                    ClusterFreeformWindow.restoreFullscreen(pkg, displayId);
-                    return new ResizeResult(true, false, false, false, "fullscreen",
-                            new android.graphics.Rect(0, 0, panel[0], panel[1]), "");
-                }
-                boolean ok = ClusterFreeformWindow.applyBounds(pkg, bounds, commit, displayId);
-                return new ResizeResult(ok, false, false, !ok && !dockBlocked.isEmpty(), "freeform",
-                        ok ? new android.graphics.Rect(bounds) : null,
-                        ok ? "" : (dockBlocked.isEmpty()
-                                ? "the cluster did not accept freeform bounds" : dockBlocked));
-            } catch (Throwable e) {
-                logger.warn("cluster cast: resize failed: " + e.getMessage());
-                return new ResizeResult(false, false, false, false, "", null,
-                        String.valueOf(e.getMessage()));
+            if (displayId <= 0) return ResizeResult.retry("cluster display not resolved yet");
+            if (commit && WAZE_PACKAGE.equals(pkg)) {
+                return placeWaze(bounds, displayId, generation);
             }
+            if (bounds == null) return ResizeResult.of(false);
+            int[] panel = clusterPanelSizeCached();
+            return applyLegacyBounds(pkg, bounds, commit, displayId, panel[0], panel[1]);
+        }
+    }
+
+    /** A resumed task can retain a head-unit or previous split-window rectangle on the cluster.
+     * Read the live display and task together. With no user box a healthy task needs no resize. */
+    private static ResizeResult placeWaze(Rect requested, int displayId, long generation) {
+        ClusterDisplaySnapshot display = ClusterDisplayReader.read(displayId);
+        if (display == null || !display.usableFission()) {
+            if (display != null) {
+                String name = display.name.toLowerCase(Locale.ROOT);
+                if (!name.contains("fission") || name.contains("shared_fission")
+                        || (!display.state.isEmpty() && !"ON".equals(display.state))) {
+                    return ResizeResult.retry("live target is no longer an active fission display");
+                }
+            }
+            if (requested == null) return ResizeResult.retry("live fission display bounds unavailable");
+            // Older firmware can expose a usable window without publishing a full logical-display
+            // descriptor. Keep its explicit sizing support; only automate repairs with firm data.
+            if (display == null || display.width <= 1 || display.height <= 1) {
+                int[] size = clusterPanelSizeCached();
+                if (!currentWazePlacement(displayId, generation)) return ResizeResult.of(false);
+                ResizeResult dispatch = applyLegacyBounds(WAZE_PACKAGE, requested, true, displayId,
+                        size[0], size[1]);
+                return withoutMeasuredBounds(dispatch);
+            }
+        }
+        Rect panel = new Rect(0, 0, display.width, display.height);
+        Rect before = ClusterFreeformWindow.liveTaskBounds(WAZE_PACKAGE, displayId);
+        if (before == null && requested == null) return ResizeResult.retry("live Waze task bounds unavailable");
+        if (requested == null && panel.contains(before)) {
+            return new ResizeResult(true, false, false, false, "", before, "");
+        }
+        // Full is the default when no explicit box was saved. Do not save this automatic repair.
+        Rect target = requested == null ? panel
+                : ClusterFreeformWindow.fitMinimumSize(requested, 0, 0, display.width, display.height);
+        boolean retried = false;
+        while (true) {
+            if (!currentWazePlacement(displayId, generation)) return ResizeResult.of(false);
+            ResizeResult placed = applyLegacyBounds(WAZE_PACKAGE, target, true, displayId,
+                    display.width, display.height);
+            Rect actual = ClusterFreeformWindow.liveTaskBounds(WAZE_PACKAGE, displayId);
+            // The docked result also carries a real AMS readback. Freeform/fullscreen fallbacks
+            // may echo their input, so never publish those bounds as an observation.
+            if (actual == null && before == null && "docked".equals(placed.mode)
+                    && placed.bounds != null && !placed.bounds.isEmpty()) actual = placed.bounds;
+            if (actual == null) {
+                return before == null ? withoutMeasuredBounds(placed)
+                        : ResizeResult.retry("Waze task moved or bounds unavailable");
+            }
+            boolean exact = ClusterFreeformWindow.sameRect(actual, target);
+            boolean dockGrowth = !exact && "docked".equals(placed.mode) && placed.applied
+                    && ClusterFreeformWindow.dockGrewFromRequest(
+                            WAZE_PACKAGE, displayId, target, actual, panel);
+            if (panel.contains(actual)) {
+                if (placed.applied && !exact && !dockGrowth &&
+                        !ClusterFreeformWindow.sameRect(actual, ClusterFreeformWindow.fitTaskMinimum(
+                                WAZE_PACKAGE, displayId, target, panel))) {
+                    return new ResizeResult(false, false, false, false, placed.mode, actual,
+                            "Waze kept a different window size");
+                }
+                return new ResizeResult(placed.applied, false, placed.retryable, placed.blocked,
+                        placed.mode, actual, placed.reason);
+            }
+            logger.warn("cluster cast: Waze task " + actual.toShortString() + " exceeds display "
+                    + displayId + " " + panel.toShortString() + ", target " + target.toShortString());
+            // Retry an explicit placement only at its verified dock size or the task's advertised
+            // minimum. Unrelated stale bounds must not become the user's saved window.
+            Rect fitted = null;
+            if (requested != null && !retried) {
+                fitted = dockGrowth
+                        ? ClusterFreeformWindow.fitMinimumSize(actual, 0, 0, display.width, display.height)
+                        : ClusterFreeformWindow.fitTaskMinimum(WAZE_PACKAGE, displayId, target, panel);
+            }
+            if (fitted != null && !target.equals(fitted)) {
+                retried = true;
+                target = fitted;
+                continue;
+            }
+            return new ResizeResult(false, false, false, placed.blocked, placed.mode, actual,
+                    "Waze task extends outside the cluster display");
+        }
+    }
+
+    /** A legacy firmware accepted the command without sufficient evidence of the final rect.
+     * Leaving bounds absent preserves the user's requested box in both preference stores. */
+    private static ResizeResult withoutMeasuredBounds(ResizeResult dispatch) {
+        return new ResizeResult(dispatch.applied, dispatch.deferred, dispatch.retryable,
+                dispatch.blocked, dispatch.mode, null, dispatch.reason);
+    }
+
+    private static synchronized boolean currentWazePlacement(int displayId, long generation) {
+        return WAZE_PACKAGE.equals(castPkg) && !castStopInProgress && castDisplayId == displayId
+                && castSessionGeneration == generation;
+    }
+
+    /** Called under PLACEMENT_LOCK after revalidating this session and its live display. */
+    private static ResizeResult applyLegacyBounds(String pkg, Rect bounds, boolean commit,
+                                                  int displayId, int panelW, int panelH) {
+        try {
+            String dockBlocked = "";
+            if (commit && ClusterFreeformWindow.dockingSupported()) {
+                ClusterFreeformWindow.Placement p = ClusterFreeformWindow.applyDocked(
+                        pkg, bounds, displayId, panelW, panelH);
+                if (p.status == ClusterFreeformWindow.Placement.APPLIED
+                        || p.status == ClusterFreeformWindow.Placement.RETRY) {
+                    return new ResizeResult(
+                            p.status == ClusterFreeformWindow.Placement.APPLIED, false,
+                            p.status == ClusterFreeformWindow.Placement.RETRY, false,
+                            p.docked() ? "docked" : "fullscreen", p.actual, p.reason);
+                }
+                // Docking needs the cluster to itself and an AMS that accepts it. Where it
+                // cannot run, the freeform ladder still only touches our own task.
+                if (p.status == ClusterFreeformWindow.Placement.BLOCKED) dockBlocked = p.reason;
+                logger.info("cluster cast: docking did not place " + pkg + " ("
+                        + p.reason + ") — using freeform");
+            }
+            boolean fullPanel = panelW > 1 && panelH > 1 && bounds.left <= 0
+                    && bounds.top <= 0 && bounds.right >= panelW && bounds.bottom >= panelH;
+            if (fullPanel) {
+                ClusterFreeformWindow.restoreFullscreen(pkg, displayId);
+                return new ResizeResult(true, false, false, false, "fullscreen",
+                        new android.graphics.Rect(0, 0, panelW, panelH), "");
+            }
+            boolean ok = ClusterFreeformWindow.applyBounds(pkg, bounds, commit, displayId);
+            return new ResizeResult(ok, false, false, !ok && !dockBlocked.isEmpty(), "freeform",
+                    ok ? new android.graphics.Rect(bounds) : null,
+                    ok ? "" : (dockBlocked.isEmpty()
+                            ? "the cluster did not accept freeform bounds" : dockBlocked));
+        } catch (Throwable e) {
+            logger.warn("cluster cast: resize failed: " + e.getMessage());
+            return new ResizeResult(false, false, false, false, "", null,
+                    String.valueOf(e.getMessage()));
         }
     }
 
@@ -506,7 +690,7 @@ public final class ClusterCast {
      * work) so a fullscreen launch there is not squeezed into split-screen-secondary.
      */
     public static void clearStaleClusterDock(int displayId) {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) return;
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) return;
         synchronized (PLACEMENT_LOCK) {
             try {
                 ClusterFreeformWindow.clearDisplayDock(displayId);
@@ -615,7 +799,11 @@ public final class ClusterCast {
      * already on display 0.
     */
     public static void reparentStrandedCastAtBoot() {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.isAaosHdmi()) {
+            DiLink5ClusterCast.recoverAtBoot(false);
+            return;
+        }
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             // DI5 recovery owns the cross-mode fence. Once its compositor
             // ownership is proven clear it must also consume any stranded
             // legacy task/gauge marker before leaving RECOVERING.
@@ -726,20 +914,20 @@ public final class ClusterCast {
     /** The package currently (being) cast onto the cluster, or null if none. Read by the
      *  package-removed watcher to tear down a live cast whose app was just uninstalled. */
     public static synchronized String getCastPackage() {
-        return com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()
+        return com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()
                 ? DiLink5ClusterCast.getCastPackage() : castPkg;
     }
 
     /** Current cast identity for race-safe dependent cleanup, or 0 when no cast is active. */
     public static synchronized long currentSessionGeneration() {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.currentSessionGeneration();
         }
         return castPkg != null ? castSessionGeneration : 0L;
     }
 
     public static synchronized boolean isActive() {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.isActive();
         }
         String pkg = castPkg;
@@ -757,7 +945,11 @@ public final class ClusterCast {
                 // SurfaceFlinger hazard the ACC-off path exists to avoid. The residue dies with the
                 // projection close, and the boot sweep reparents anything left stranded.
                 logger.info("cluster cast: projection dropped our token — reconciling " + pkg);
+                ClusterAppDensity.deferRestoration("legacy:" + castSessionGeneration);
+                resolveOutcome(castSessionGeneration, false, userReason("legacy_projection_closed"));
                 castPkg = null;
+
+                com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
                 launchThread = null;
                 try { ClusterFreeformWindow.invalidateTaskCache(); } catch (Throwable ignored) {}
                 scheduleDockResidueCleanup(castDisplayId);
@@ -777,29 +969,53 @@ public final class ClusterCast {
      * package or an unresolvable component (so the caller can report failure), NOT on
      * the async resume race.
      */
-    public static synchronized boolean start(String pkg) {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
-            return DiLink5ClusterCast.start(pkg);
+    public static boolean start(String pkg) {
+        return start(pkg, true);
+    }
+
+    private static synchronized boolean start(String pkg, boolean explicitSelection) {
+        if (!explicitSelection &&
+                com.overdrive.app.customlayouts.daemon.CustomLayoutsController.claimsAutomaticProjection()) return false;
+        com.overdrive.app.launcher.layout.LayoutModeGate.StandardStart admission =
+                com.overdrive.app.launcher.layout.LayoutModeGate.enterStandard();
+        if (admission == null) {
+            logger.warn("cluster cast: stop Layouts before starting a single app");
+            return refuse(userReason("stop_layouts_first"));
         }
+        try {
+            return startAdmitted(pkg, explicitSelection);
+        } finally {
+            admission.close();
+        }
+    }
+
+    private static boolean startAdmitted(String pkg, boolean explicitSelection) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
+            return DiLink5ClusterCast.start(pkg, explicitSelection);
+        }
+        ACCEPTED_GENERATION.remove();
+        castIntentEpoch++;
         if (ClusterProjectionController
                 .isLegacyProjectionAdmissionBlocked()) {
             logger.warn("cluster cast: legacy projection blocked by "
                     + "unresolved cluster recovery ownership");
-            return false;
+            return refuse(ClusterProjectionController.isLegacyRestoreInFlight()
+                    ? userReason("legacy_restoring_gauges")
+                    : userReason("legacy_command_pending"));
         }
         if (castStopInProgress) {
             logger.warn("cluster cast: start deferred while previous cast is stopping");
-            return false;
+            return refuse(userReason("legacy_previous_stopping"));
         }
         if (pkg == null || pkg.trim().isEmpty() || !AppLauncher.isValidPackageName(pkg.trim())) {
             logger.warn("cluster cast: missing/invalid package");
-            return false;
+            return refuse(userReason("invalid_package"));
         }
         pkg = pkg.trim();
         final String component = AppLauncher.resolveLauncherComponent(pkg);
         if (component == null) {
             logger.warn("cluster cast: could not resolve launcher component for " + pkg);
-            return false;
+            return refuse(userReason("legacy_no_launchable_activity"));
         }
         // REPLACING A LIVE CAST: undo the outgoing app's freeform state FIRST. Without this the old
         // app stays parked on the cluster in FREEFORM at its old box (stop() only ever acts on the
@@ -833,11 +1049,14 @@ public final class ClusterCast {
         logger.info("cluster cast: start " + pkg + " (" + component + ")");
         // Acquire our hold FIRST so the projection is pinned before we touch the map.
         try {
-            if (!ClusterProjectionController.getInstance()
-                    .acquireSustained(TOKEN)) {
+            ClusterProjectionController controller = ClusterProjectionController.getInstance();
+            boolean acquired = explicitSelection ? controller.acquireSustained(TOKEN) : controller.acquireAutomaticCastHold();
+            if (!acquired) {
                 logger.warn("cluster cast: sustained projection was not admitted");
                 castPkg = null;
-                return false;
+
+                com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
+                return refuse(userReason("legacy_busy"));
             }
         } catch (Throwable t) {
             logger.warn("cluster cast: acquireSustained failed: " + t.getMessage());
@@ -849,8 +1068,13 @@ public final class ClusterCast {
             try { ClusterProjectionController.getInstance().releaseSustained(TOKEN); }
             catch (Throwable ignored) {}
             castPkg = null;
-            return false;
+
+            com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
+            return refuse(userReason("legacy_open_failed"));
         }
+        final long generation = castSessionGeneration;
+        beginOutcome(generation);
+        ACCEPTED_GENERATION.set(generation);
         // Now stop any active nav-map projection. ORDER MATTERS: our "castapp" hold is
         // already in place, so the map's releaseSustained("map") sees a remaining holder
         // and leaves the projection OPEN (no close→reopen churn, no new fission id, no
@@ -881,7 +1105,7 @@ public final class ClusterCast {
         final String castComponent = component;
         final String replaced = outgoing != null && !outgoing.equals(pkg) ? outgoing
                 : (!stranded.isEmpty() && !stranded.equals(pkg) ? stranded : null);
-        launchThread = new Thread(() -> waitAndLaunch(castComponent, replaced),
+        launchThread = new Thread(() -> waitAndLaunch(castComponent, replaced, generation),
                 "ClusterCastLaunch");
         launchThread.setDaemon(true);
         launchThread.start();
@@ -894,7 +1118,7 @@ public final class ClusterCast {
      * fire-and-forget callers. Legacy platforms keep their established behavior.
      */
     public static boolean startAndAwait(String pkg, long timeoutMs) {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.startAndAwait(pkg, timeoutMs);
         }
         return start(pkg);
@@ -905,7 +1129,7 @@ public final class ClusterCast {
      * that is still running, so Start right after Stop queues behind it instead of failing.
      */
     public static boolean startAfterSettle(String pkg, long timeoutMs) {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return start(pkg);
         }
         final long startedAt = android.os.SystemClock.elapsedRealtime();
@@ -940,24 +1164,106 @@ public final class ClusterCast {
                     + (android.os.SystemClock.elapsedRealtime() - startedAt) + "ms settle");
         }
         if (Thread.currentThread().isInterrupted()) return false;
+        if (accKnownOff()) return refuse(userReason("legacy_car_off"));
         return start(pkg);
+    }
+
+    private static boolean accKnownOff() {
+        return com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && !com.overdrive.app.monitor.AccMonitor.isAccOn();
+    }
+
+    /** True while a legacy stop is still re-homing the app and holding the projection. */
+    public static boolean isStopping() {
+        synchronized (ClusterCast.class) {
+            return castStopInProgress;
+        }
+    }
+
+    /**
+     * Legacy request/response start: queues behind a running stop or restore, then waits until
+     * the app is on the cluster (true) or the cast failed or is still pending (false).
+     */
+    public static boolean startAfterSettleAndAwait(String pkg, long settleMs, long awaitMs) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
+            return DiLink5ClusterCast.startAndAwait(pkg, settleMs + awaitMs);
+        }
+        lastLegacyFailure = "";
+        ACCEPTED_GENERATION.remove();
+        if (!startAfterSettle(pkg, settleMs)) {
+            if (lastLegacyFailure.isEmpty()) lastLegacyFailure = userReason("legacy_not_accepted");
+            return false;
+        }
+        Long generation = ACCEPTED_GENERATION.get();
+        ACCEPTED_GENERATION.remove();
+        if (generation == null) return false;
+        int outcome = awaitOutcome(generation, awaitMs);
+        if (outcome == 0) {
+            lastLegacyFailure = userReason("legacy_still_trying");
+        } else if (outcome < 0 && lastLegacyFailure.isEmpty()) {
+            lastLegacyFailure = userReason("legacy_replaced");
+        }
+        return outcome > 0;
+    }
+
+    /** Non-blocking start; a stop or gauge restore still running is waited out on its own thread. */
+    public static boolean startWhenSettled(String pkg) {
+        return startWhenSettled(pkg, true);
+    }
+
+    public static boolean startAutomaticallyWhenSettled(String pkg) {
+        return startWhenSettled(pkg, false);
+    }
+
+    private static boolean startWhenSettled(String pkg, boolean explicitSelection) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()
+                || !legacyStartSettling()) {
+            return start(pkg, explicitSelection);
+        }
+        final long intent = castIntentEpoch;
+        try {
+            Thread queued = new Thread(() -> {
+                long deadline = android.os.SystemClock.elapsedRealtime() + QUEUED_START_SETTLE_MS;
+                while (legacyStartSettling()
+                        && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    try {
+                        Thread.sleep(SETTLE_POLL_MS);
+                    } catch (InterruptedException interrupted) {
+                        return;
+                    }
+                }
+                if (castIntentEpoch != intent || accKnownOff()
+                        || com.overdrive.app.navmap.ClusterMapProjector.isActive()
+                        || ClusterLayouts.isActive()) {
+                    logger.info("cluster cast: queued start of " + pkg + " dropped (superseded)");
+                    return;
+                }
+                start(pkg, explicitSelection);
+            }, "ClusterCastQueued");
+            queued.setDaemon(true);
+            queued.start();
+            logger.info("cluster cast: " + pkg + " queued behind the running stop/restore");
+            return true;
+        } catch (Throwable t) {
+            return start(pkg, explicitSelection);
+        }
     }
 
     private static boolean legacyStartSettling() {
         synchronized (ClusterCast.class) {
             if (castStopInProgress) return true;
         }
-        return ClusterProjectionController.isLegacyRestoreInFlight();
+        return ClusterProjectionController.isLegacyRestoreInFlight() || ClusterLayouts.isBusy();
     }
 
     public static String getStartPhase() {
-        return com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()
+        return com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()
                 ? DiLink5ClusterCast.getPhase() : (isActive() ? "active" : "idle");
     }
 
     public static String getLastStartFailure() {
-        return com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()
-                ? DiLink5ClusterCast.getLastFailureReason() : "";
+        return com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()
+                ? DiLink5ClusterCast.getLastFailureReason() : lastLegacyFailure;
     }
 
     /**
@@ -996,6 +1302,17 @@ public final class ClusterCast {
                 || stop(CLEAR_AFFINITY, expectedGeneration);
     }
 
+    /** Bind takeover to the outgoing cast. Re-homing runs outside the start monitor. */
+    public static boolean stopForCustomLayouts(java.util.function.BooleanSupplier stillAcquiring) {
+        final long outgoing;
+        synchronized (ClusterCast.class) {
+            outgoing = currentSessionGeneration();
+            if (!stillAcquiring.getAsBoolean()) return true;
+            castIntentEpoch++; // also invalidate a legacy start still queued behind a restore
+        }
+        return stopIfSession(outgoing);
+    }
+
     /** @param rehomeToHeadUnit true → the explicit "move app back to head unit" foreground
      *   reparent; false → the ACC-off-safe no-rehome path. Retained for the existing
      *   {@code move_display} caller; new call sites should use {@link #stop()} (background
@@ -1005,7 +1322,7 @@ public final class ClusterCast {
     }
 
     private static boolean stop(int rehomeMode, long expectedGeneration) {
-        if (com.overdrive.app.camera.dilink5.ClusterTransport.isDiLink5()) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             if (expectedGeneration > 0L) {
                 return DiLink5ClusterCast.stopIfSession(expectedGeneration);
             } else if (rehomeMode == NO_REHOME) {
@@ -1014,6 +1331,7 @@ public final class ClusterCast {
                 return DiLink5ClusterCast.stop(rehomeMode == FOREGROUND);
             }
         }
+        if (expectedGeneration <= 0L) castIntentEpoch++;
         // Capture + clear state UNDER the lock, but do the slow shell reparent OUTSIDE it:
         // reparentToDisplay0 / launchOnDisplay spawn dumpsys + am (up to several seconds), and
         // holding the ClusterCast monitor that long would block isActive()/getCastPackage()/
@@ -1028,13 +1346,18 @@ public final class ClusterCast {
             }
             pkg = castPkg;
             logger.info("cluster cast: stop " + pkg + " (rehomeMode=" + rehomeMode + ")");
+            castIntentEpoch++;
             castPkg = null;
+
+            com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
             launchThread = null;   // supersede any in-flight verify loop
             freeformBounds = null; // forget the box; next cast starts full-panel unless re-set
             stoppingGeneration = castSessionGeneration;
             castStopGeneration = stoppingGeneration;
             castStopInProgress = true;
+            resolveOutcome(stoppingGeneration, false, userReason("legacy_stopped"));
         }
+        com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
         // Freeform hygiene (feature-gated): if we converted the app to freeform, restore it to
         // FULLSCREEN + clear its freeform bounds BEFORE the reparent, while the task is still on
         // the live cluster display. This leaves the display in a pristine state so the nav-map /
@@ -1057,6 +1380,11 @@ public final class ClusterCast {
             try { ClusterFreeformWindow.invalidateTaskCache(); } catch (Throwable ignored) {}
             scheduleDockResidueCleanup(castDisplayId);
         }
+        // ACC-off deliberately performs no wm/AMS work in the compositor teardown
+        // window. Its durable density lease is retried at boot or before the next launch.
+        if (rehomeMode == NO_REHOME) {
+            ClusterAppDensity.deferRestoration("legacy:" + stoppingGeneration);
+        }
         // Reparent BEFORE releaseSustained so the fission display is still live — reparenting
         // between two LIVE displays is the well-supported AMS case; doing it after the source
         // is torn down would orphan the task. `rehomed` = the app is confirmed off the cluster:
@@ -1075,6 +1403,19 @@ public final class ClusterCast {
             // a failure leaves it possibly on the cluster, so we keep the recovery flag.
             try { rehomed = AppLauncher.reparentToDisplay0(pkg); }
             catch (Throwable t) { rehomed = false; logger.warn("cluster cast: clear affinity failed: " + t.getMessage()); }
+        }
+        boolean densityRestored = rehomeMode == NO_REHOME;
+        if (rehomeMode != NO_REHOME) {
+            if (rehomed) {
+                densityRestored = ClusterAppDensity.restoreForSession(
+                        "legacy:" + stoppingGeneration);
+                if (!densityRestored) {
+                    logger.warn("cluster cast: density restoration remains pending after task rehome");
+                }
+            } else {
+                ClusterAppDensity.deferRestoration("legacy:" + stoppingGeneration);
+                densityRestored = false;
+            }
         }
         // Drop the boot-recovery flag only once the app is confirmed off the cluster. NO_REHOME
         // (ACC-off) intentionally leaves the app on the cluster to avoid the SurfaceFlinger
@@ -1095,13 +1436,12 @@ public final class ClusterCast {
             // map-restart for the cluster foreground. ClusterMapProjector.start is itself
             // non-blocking + idempotent. NO_REHOME (ACC-off) intentionally skips
             // this — the car is powering down and the ACC-off teardown ordering must not be disturbed.
-            if (rehomeMode != NO_REHOME) {
+            if (rehomeMode != NO_REHOME && densityRestored) {
                 try {
                     org.json.JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.forceReload();
                     org.json.JSONObject nav = cfg != null ? cfg.optJSONObject("navMap") : null;
                     if (nav != null && nav.optBoolean("autoProjectCluster", false)) {
-                        logger.info("cluster cast: restoring auto-project map after cast stop");
-                        com.overdrive.app.navmap.ClusterMapProjector.start();
+                        com.overdrive.app.navmap.ClusterMapProjector.restoreAfterLegacyCastStop();
                     }
                 } catch (Throwable t) {
                     logger.warn("cluster cast: map restore after stop failed: " + t.getMessage());
@@ -1127,7 +1467,7 @@ public final class ClusterCast {
                 }
             }
         }
-        return rehomed && projectionReleased;
+        return rehomed && densityRestored && projectionReleased;
     }
 
     /**
@@ -1141,6 +1481,11 @@ public final class ClusterCast {
      * gauges (the fission VirtualDisplay outlives the OEM 18→0 close). When we detect the
      * token is gone, reconcile our own flags so isActive() and a later start() are correct.
      */
+    /** The full-cluster beat: the cast app is on the fission display (session watch polls every 5 s). */
+    private static void holdBeat(Thread self) {
+        if (stillOurs(self)) com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.hold(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST, BEAT_HOLD_MS);
+    }
+
     private static boolean stillOurs(Thread self) {
         if (castPkg == null || launchThread != self) return false;
         boolean held;
@@ -1157,7 +1502,11 @@ public final class ClusterCast {
                     logger.info("cluster cast: projection no longer holds our token "
                             + "(closed via a direct forceClose — relayout / bs-disable / retarget); "
                             + "aborting launch without repaint");
+                    ClusterAppDensity.deferRestoration("legacy:" + castSessionGeneration);
+                    resolveOutcome(castSessionGeneration, false, userReason("legacy_projection_closed"));
                     castPkg = null;
+
+                    com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
                     launchThread = null;
                     // Same reasoning as isActive(): cache-only cleanup, no AMS work in a teardown
                     // window. Prevents a recycled task id from being resized by a later cast.
@@ -1170,20 +1519,13 @@ public final class ClusterCast {
         return true;
     }
 
-    private static void waitAndLaunch(String component, String replaced) {
+    private static void waitAndLaunch(String component, String replaced, long generation) {
         final Thread self = Thread.currentThread();
-        int waited = 0;
-        int displayId = -1;
-        // Wait for a POSITIVE fission displayId (never 0 = built-in head unit). The
-        // VirtualDisplay materialises 1-3s after the open opcodes, so an early resolve
-        // transiently returns -1.
-        while (stillOurs(self) && waited < READY_TIMEOUT_MS) {
-            int id = resolveFissionDisplayId();
-            if (id > 0) { displayId = id; break; }
-            try { Thread.sleep(READY_POLL_MS); } catch (InterruptedException e) { return; }
-            waited += READY_POLL_MS;
+        int displayId = awaitClusterDisplay(self);
+        if (!stillOurs(self)) {
+            resolveOutcome(generation, false, userReason("legacy_stopped"));
+            return;   // stopped / superseded / projection torn down
         }
-        if (!stillOurs(self)) return;   // stopped / superseded / projection torn down
         // Publish the resolved cluster display so resize() can scope its task lookup to it. Set
         // BEFORE the launch so a box-commit racing the launch already scopes correctly.
         synchronized (ClusterCast.class) {
@@ -1191,17 +1533,27 @@ public final class ClusterCast {
             if (displayId > 0) castDisplayId = displayId;
         }
         if (displayId <= 0) {
-            // No fission display materialised — non-fission trim, or display 1 is the
-            // head unit here. Do NOT blind-fall-back to 1 (would clobber infotainment).
-            // Abort + release so the controller restores the gauges.
-            logger.warn("cluster cast: fission display not resolved (>0) in " + READY_TIMEOUT_MS
-                    + "ms — aborting (no clobber of display 0)");
-            stop();
+            // Never fall back to display 1: on some trims it is the head unit.
+            String reason = displayId == DISPLAY_TIMED_OUT
+                    ? "the cluster display did not appear within "
+                            + (DISPLAY_WAIT_MS / 1000) + " s"
+                    : "the cluster projection did not open";
+            logger.warn("cluster cast: " + reason + " — aborting (no clobber of display 0)");
+            resolveOutcome(generation, false, displayId == DISPLAY_TIMED_OUT
+                    ? userReason("legacy_display_timeout", String.valueOf(DISPLAY_WAIT_MS / 1000))
+                    : userReason("legacy_did_not_open"));
+            stopIfSession(generation);
+            if (displayId == DISPLAY_TIMED_OUT) {
+                armLateDisplayRetry(component.substring(0, component.indexOf('/')),
+                        castIntentEpoch);
+            }
             return;
         }
         // The replaced app's task would otherwise stay on the cluster behind the new one, where a
         // docked placement would show it in the space beside the new app.
         // Under PLACEMENT_LOCK so an in-flight placement of the replaced app finishes first.
+        final long densityGeneration = currentSessionGeneration();
+        final boolean densityReady;
         synchronized (PLACEMENT_LOCK) {
             if (!stillOurs(self)) return;
             if (replaced != null && !OWN_PACKAGE.equals(replaced)) {
@@ -1218,45 +1570,243 @@ public final class ClusterCast {
             // A docked cast whose teardown skipped AMS work (ACC-off) would resolve this launch
             // into split-screen-secondary.
             ClusterFreeformWindow.clearDisplayDock(displayId);
+            densityReady = ClusterAppDensity.restoreForDisplay(displayId,
+                    () -> stillOurs(self) && currentSessionGeneration() == densityGeneration);
+            if (densityReady) {
+                ClusterAppDensity.applyForLaunch(component.substring(0, component.indexOf('/')), displayId,
+                        "legacy:" + densityGeneration, () -> stillOurs(self)
+                                && currentSessionGeneration() == densityGeneration);
+            }
         }
-        launchOnDisplay(component, displayId, self);
+        if (!densityReady) {
+            logger.warn("cluster cast: previous density could not be restored; launch aborted");
+            resolveOutcome(generation, false, userReason("density_not_restored"));
+            stopIfSession(densityGeneration);
+            return;
+        }
+        launchOnDisplay(component, displayId, self, generation);
     }
 
-    /** {@code am start --display N} the app, then verify it RESUMED on that display,
-     *  retrying if it lost the resume race (same rationale as ClusterMapProjector). */
-    private static void launchOnDisplay(String component, int displayId, Thread self) {
+    /**
+     * Waits for the open sequence to commit, then for the fission display. Returns its id,
+     * {@link #DISPLAY_TIMED_OUT}, or {@link #DISPLAY_NOT_OPENED} (projection failed or the cast
+     * ended).
+     */
+    private static int awaitClusterDisplay(Thread self) {
+        long openDeadline = android.os.SystemClock.elapsedRealtime() + OPEN_WAIT_MS;
+        while (true) {
+            if (!stillOurs(self)) return DISPLAY_NOT_OPENED;
+            int progress = ClusterProjectionController.legacyOpenProgress();
+            if (progress > 0) break;
+            if (progress < 0 || android.os.SystemClock.elapsedRealtime() >= openDeadline) {
+                return DISPLAY_NOT_OPENED;
+            }
+            if (!sleepWhileActive(READY_POLL_MS, self)) return DISPLAY_NOT_OPENED;
+        }
+        long displayDeadline = android.os.SystemClock.elapsedRealtime() + DISPLAY_WAIT_MS;
+        while (stillOurs(self)) {
+            int id = resolveFissionDisplayId();
+            if (id > 0) return id;
+            if (android.os.SystemClock.elapsedRealtime() >= displayDeadline) return DISPLAY_TIMED_OUT;
+            if (!sleepWhileActive(READY_POLL_MS, self)) break;
+        }
+        return DISPLAY_NOT_OPENED;
+    }
+
+    /** One retry when the fission display shows up after the cast gave up on it. */
+    private static void armLateDisplayRetry(String pkg, long intent) {
+        try {
+            Thread watcher = new Thread(() -> {
+                long deadline = android.os.SystemClock.elapsedRealtime() + LATE_DISPLAY_WATCH_MS;
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    try {
+                        Thread.sleep(LATE_DISPLAY_POLL_MS);
+                    } catch (InterruptedException interrupted) {
+                        return;
+                    }
+                    synchronized (ClusterCast.class) {
+                        if (castPkg != null || castIntentEpoch != intent) return;
+                    }
+                    if (!com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                            || !com.overdrive.app.monitor.AccMonitor.isAccOn()) return;
+                    if (com.overdrive.app.navmap.ClusterMapProjector.isActive()
+                            || ClusterLayouts.isActive() || ClusterLayouts.isBusy()) return;
+                    if (resolveFissionDisplayId() <= 0) continue;
+                    if (pkg.equals(resumedPackageOnDisplay(0))) {
+                        logger.info("cluster cast: cluster display appeared late, but " + pkg
+                                + " is in use on the head unit — not retrying");
+                        return;
+                    }
+                    logger.info("cluster cast: cluster display appeared late — retrying " + pkg);
+                    startAutomaticallyWhenSettled(pkg);
+                    return;
+                }
+            }, "ClusterCastLateDisplay");
+            watcher.setDaemon(true);
+            watcher.start();
+        } catch (Throwable t) {
+            logger.warn("cluster cast: late display watch failed: " + t.getMessage());
+        }
+    }
+
+    /** {@code am start --display N} the app, verify it RESUMED on that display (retries start a
+     *  fresh process), then guard it against relaunching onto the head unit. */
+    private static void launchOnDisplay(String component, int displayId, Thread self,
+                                        long generation) {
+        final boolean ownApp = component.startsWith(OWN_PACKAGE + "/");
+        boolean resumed = false;
         for (int attempt = 1; stillOurs(self) && attempt <= LAUNCH_VERIFY_ATTEMPTS; attempt++) {
-            if (!issueLaunch(component, displayId, attempt, self)) {
-                if (!sleepWhileActive(LAUNCH_VERIFY_POLL_MS, self)) return;
+            // An existing task can stay in its head-unit stack; a fresh process lands on the target.
+            boolean restart = attempt > 1 && !ownApp;
+            if (!issueLaunch(component, displayId, attempt, self, restart)) {
+                if (!sleepWhileActive(LAUNCH_VERIFY_POLL_MS, self)) break;
                 continue;
             }
             for (int poll = 0; stillOurs(self) && poll < LAUNCH_VERIFY_POLLS_PER_ATTEMPT; poll++) {
-                if (!sleepWhileActive(LAUNCH_VERIFY_POLL_MS, self)) return;
+                if (!sleepWhileActive(LAUNCH_VERIFY_POLL_MS, self)) break;
                 if (isResumedOnDisplay(component, displayId)) {
                     logger.info("cluster cast: RESUMED on displayId " + displayId
                             + " (attempt " + attempt + ")");
-                    // Freeform conversion (feature-gated): the app is now RESUMED fullscreen on
-                    // the cluster — the reliable moment to convert it to freeform at the user's
-                    // box bounds (never bare `am start --windowingMode 5`). No-op when the flag
-                    // is off or no bounds were set (full panel = leave it fullscreen). Best-effort;
-                    // a failure just leaves it fullscreen (the pre-existing behaviour).
-                    maybeApplyFreeform(component, self);
-                    return;   // no keep-alive for a foreign app (see class doc)
+                    resumed = true;
+                    break;
                 }
             }
-            logger.warn("cluster cast: NOT resumed on displayId " + displayId
-                    + " after attempt " + attempt + " — re-launching");
+            if (resumed) break;
+            if (stillOurs(self)) {
+                logger.warn("cluster cast: NOT resumed on displayId " + displayId
+                        + " after attempt " + attempt + " — re-launching with a fresh process");
+            }
         }
-        if (stillOurs(self)) {
+        if (!stillOurs(self)) {
+            resolveOutcome(generation, false, userReason("legacy_stopped"));
+            return;
+        }
+        if (resumed) {
+            if (!ownApp) holdBeat(self);
+            resolveOutcome(generation, true, "");
+            // Place a saved box after resume and check Waze for stale, off-panel task bounds.
+            maybeApplyFreeform(component, self);
+        } else {
             logger.warn("cluster cast: failed to confirm resume on displayId " + displayId
                     + " after " + LAUNCH_VERIFY_ATTEMPTS + " attempts (projection stays up; "
                     + "gauges restore on the normal stop / ACC-off path)");
         }
+        if (ownApp) {
+            if (!resumed) {
+                resolveOutcome(generation, false, userReason("legacy_not_in_front"));
+            }
+            return;
+        }
+        guardTask(component, displayId, self, generation, resumed);
     }
 
-    /** After the app resumes fullscreen on the cluster, convert it to freeform at the
-     *  remembered box bounds (feature-gated). No bounds set → leave it fullscreen (full-panel
-     *  default). {@code component} is "pkg/activity"; we resize by package. Guarded.
+    /**
+     * Moves the cast app back while its task lands on another display, until it stays put; then
+     * keeps watching at a slow rate and ends the cast once the app has left the cluster, so the
+     * gauges are never left hidden behind nothing.
+     */
+    private static void guardTask(String component, int displayId, Thread self, long generation,
+                                  boolean resumed) {
+        final String pkg = component.substring(0, component.indexOf('/'));
+        final long started = android.os.SystemClock.elapsedRealtime();
+        final long hardDeadline = started + GUARD_MAX_MS;
+        long completeAt = started + GUARD_INITIAL_MS;
+        boolean confirmed = resumed;
+        boolean lastOnCluster = resumed;
+        int moves = 0, consecutiveMoves = 0, polls = 0, frontRequests = 0;
+        while (stillOurs(self) && android.os.SystemClock.elapsedRealtime() < hardDeadline) {
+            if (!sleepWhileActive((int) GUARD_POLL_MS, self)) return;
+            polls++;
+            ClusterFreeformWindow.TaskLocation where =
+                    ClusterFreeformWindow.findTaskLocation(pkg, displayId);
+            if (!where.known || where.displayId < 0 && where.taskId > 0) continue;
+            if (where.taskId <= 0) {
+                lastOnCluster = false;
+                continue;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (where.displayId == displayId) {
+                consecutiveMoves = 0;
+                lastOnCluster = true;
+                holdBeat(self);
+                if (!confirmed && polls % 4 == 0) {
+                    // Another activity resumed on top means nothing of ours is visible.
+                    String top = resumedPackageOnDisplay(displayId);
+                    if (top == null || pkg.equals(top)) {
+                        confirmed = true;
+                        resolveOutcome(generation, true, "");
+                        if (WAZE_PACKAGE.equals(pkg)) maybeApplyFreeform(component, self);
+                    } else if (frontRequests < 3) {
+                        frontRequests++;
+                        ClusterFreeformWindow.focusTask(where.taskId, displayId);
+                    }
+                }
+                if (confirmed && now >= completeAt) {
+                    logger.info("cluster cast: " + pkg + " stable on displayId " + displayId
+                            + " (moved back " + moves + "x)");
+                    watchSession(pkg, displayId, self, generation);
+                    return;
+                }
+                continue;
+            }
+            lastOnCluster = false;
+            if (consecutiveMoves >= GUARD_MAX_CONSECUTIVE_MOVES) {
+                endCast(generation, "legacy_keeps_leaving", pkg);
+                return;
+            }
+            completeAt = Math.max(completeAt, Math.min(hardDeadline, now + GUARD_AFTER_MOVE_MS));
+            moves++;
+            consecutiveMoves++;
+            boolean moved = false;
+            synchronized (PLACEMENT_LOCK) {
+                // ACC-off forbids task moves during its compositor teardown.
+                if (!stillOurs(self) || accKnownOff()) return;
+                moved = ClusterFreeformWindow.moveTaskToDisplay(where.taskId, displayId);
+            }
+            if (!moved && !accKnownOff()) moved = issueLaunch(component, displayId, 0, self, false);
+            if (moves <= 5 || moves % 20 == 0) {
+                logger.warn("cluster cast: " + pkg + " task " + where.taskId + " moved to displayId "
+                        + where.displayId + " — returned to " + displayId + ": " + moved
+                        + " (" + moves + "x)");
+            }
+            if (moved) maybeApplyFreeform(component, self);
+        }
+        if (!stillOurs(self)) return;
+        if (!confirmed || !lastOnCluster) {
+            endCast(generation, "legacy_not_staying");
+            return;
+        }
+        watchSession(pkg, displayId, self, generation);
+    }
+
+    /** Slow session watch: three straight checks without the app on the cluster end the cast. */
+    private static void watchSession(String pkg, int displayId, Thread self, long generation) {
+        int misses = 0;
+        while (stillOurs(self)) {
+            if (!sleepWhileActive((int) SESSION_WATCH_POLL_MS, self)) return;
+            if (accKnownOff()) return;
+            Boolean onCluster = ClusterFreeformWindow.packageTaskOnDisplay(pkg, displayId);
+            if (onCluster == null) continue;
+            if (onCluster) {
+                misses = 0;
+                holdBeat(self);
+            } else if (++misses >= SESSION_WATCH_MISSES) {
+                endCast(generation, "legacy_left", pkg);
+                return;
+            }
+        }
+    }
+
+    /** Ends this cast (gauges restore) unless a newer cast already replaced it. */
+    private static void endCast(long generation, String key, Object... args) {
+        logger.warn("cluster cast: " + com.overdrive.app.server.Messages.withLocale("en",
+                () -> userReason(key, args)) + " — ending the cast");
+        resolveOutcome(generation, false, userReason(key, args));
+        stopIfSession(generation);
+    }
+
+    /** After the app resumes on the cluster, place its remembered box (feature-gated). With
+     *  no box saved, Waze gets a readback for stale geometry. Other apps keep their launch size.
      *
      *  <p>This is the app's FIRST placement, so it runs as a COMMIT (full escalation ladder +
      *  verification): the task has just resumed fullscreen and its parent stack is still in
@@ -1294,7 +1844,7 @@ public final class ClusterCast {
                 bounds = saved;
             }
         }
-        if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) return;
+        if (bounds == null ? !WAZE_PACKAGE.equals(pkg) : bounds.isEmpty()) return;
         final long generation;
         synchronized (ClusterCast.class) {
             if (!pkg.equals(castPkg) || castStopInProgress) return;
@@ -1307,37 +1857,41 @@ public final class ClusterCast {
             if (result.applied) {
                 logger.info("cluster cast: placed " + pkg + " " + result.mode + " at "
                         + (result.bounds != null ? result.bounds.toShortString()
-                                : bounds.toShortString()) + " (attempt " + attempt + ")");
+                                : String.valueOf(bounds)) + " (attempt " + attempt + ")");
                 return;
             }
             if (!(result.retryable || result.blocked) || attempt == INITIAL_PLACEMENT_ATTEMPTS) {
                 logger.warn("cluster cast: initial placement of " + pkg + " at "
-                        + bounds.toShortString() + " not applied: " + result.reason);
+                        + String.valueOf(bounds) + " not applied: " + result.reason);
                 return;
             }
             if (!sleepWhileActive(INITIAL_PLACEMENT_RETRY_MS, self)) return;
         }
     }
 
-    /** Issue one {@code am start --display N}. Returns true iff it exited 0. */
-    private static boolean issueLaunch(String component, int displayId, int attempt, Thread self) {
+    /** Issue one {@code am start --display N} ({@code -S} restarts the app first). Returns true
+     *  iff it exited 0. */
+    private static boolean issueLaunch(String component, int displayId, int attempt, Thread self,
+                                       boolean restart) {
         try {
             // Final liveness re-check IMMEDIATELY before exec: shrinks the check-then-act
             // window between the loop guard and the launch to microseconds, so a forceClose
             // (relayout / bs-disable / retarget) that landed in between aborts here instead
             // of firing one stray `am start` over the just-restored gauges.
             if (!stillOurs(self)) return false;
-            String[] cmd = {
-                "am", "start",
-                "--user", "0",
+            java.util.List<String> cmd = new java.util.ArrayList<>();
+            java.util.Collections.addAll(cmd, "am", "start");
+            if (restart) cmd.add("-S");
+            int user = com.overdrive.app.util.ShellUser.targetUserId();
+            if (user >= 0) java.util.Collections.addAll(cmd, "--user", String.valueOf(user));
+            java.util.Collections.addAll(cmd,
                 "--display", String.valueOf(displayId),
                 "--windowingMode", WINDOWING_MODE_FULLSCREEN,
                 "-f", LAUNCH_FLAGS,
-                "-n", component
-            };
+                "-n", component);
             logger.info("cluster cast: launching " + component + " onto displayId " + displayId
-                    + " (attempt " + attempt + ")");
-            Process proc = Runtime.getRuntime().exec(cmd);
+                    + " (attempt " + attempt + (restart ? ", fresh process" : "") + ")");
+            Process proc = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
             boolean done = proc.waitFor(5, TimeUnit.SECONDS);
             if (!done) { proc.destroy(); logger.warn("cluster cast: am start did not exit in 5s"); return false; }
             if (proc.exitValue() != 0) { logger.warn("cluster cast: am start exited " + proc.exitValue()); return false; }

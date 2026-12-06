@@ -1,9 +1,16 @@
 package com.overdrive.app.trips;
 
+import static com.overdrive.app.util.AnalyticsQueryParams.parseQueryParams;
+import static com.overdrive.app.util.AnalyticsQueryParams.getIntParam;
+import static com.overdrive.app.util.AnalyticsQueryParams.getLongParam;
+
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import com.overdrive.app.logging.DaemonLogger;
-import com.overdrive.app.monitor.GpsMonitor;
 import com.overdrive.app.monitor.VehicleDataMonitor;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.storage.StorageManager;
+import com.overdrive.app.util.AnalyticsResponses;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -19,29 +26,14 @@ import java.util.regex.Pattern;
  * Standalone handler for /api/trips/* HTTP requests.
  *
  * Processes trip analytics API endpoints and returns JSONObject responses.
- * Called from HttpServer's serve() method when the URI starts with "/api/trips".
- *
- * <p><b>HttpServer wiring note:</b> To integrate this handler, add the following
- * to HttpServer.routeToHandlers():
- * <pre>
- *   // Trip Analytics API
- *   if (path.startsWith("/api/trips")) {
- *       return tripApiHandler.handle(method, path, body, out);
- *   }
- * </pre>
- * where tripApiHandler is an instance created with the TripAnalyticsManager reference.
- * The actual HttpServer modification is done in a separate task.</p>
+ * Called by HttpServer and internal analytics consumers.
  */
 public class TripApiHandler {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("TripApiHandler");
 
-    // URI patterns for extracting trip IDs
-    private static final Pattern TRIP_ID_PATTERN = Pattern.compile("^/api/trips/(\\d+)$");
-    private static final Pattern TRIP_TELEMETRY_PATTERN = Pattern.compile("^/api/trips/(\\d+)/telemetry$");
-    private static final Pattern TRIP_SIMILAR_PATTERN = Pattern.compile("^/api/trips/(\\d+)/similar$");
-    private static final Pattern TRIP_GPS_PATTERN = Pattern.compile("^/api/trips/(\\d+)/gps$");
-    private static final Pattern TRIP_RESCORE_PATTERN = Pattern.compile("^/api/trips/(\\d+)/rescore$");
+    private static final Pattern TRIP_ID_PATTERN =
+            Pattern.compile("^/api/trips/(\\d+)(?:/(telemetry|similar|rescore|gps))?$");
 
     private final TripAnalyticsManager manager;
 
@@ -61,103 +53,55 @@ public class TripApiHandler {
     public JSONObject handleRequest(String uri, String method, Map<String, String> params, String body) {
         try {
             // Strip query string from URI for path matching
-            String path = uri.contains("?") ? uri.substring(0, uri.indexOf("?")) : uri;
+            int queryStart = uri.indexOf('?');
+            String path = queryStart >= 0 ? uri.substring(0, queryStart) : uri;
 
             // Parse query params from URI if not provided externally
             if (params == null) {
                 params = new HashMap<>();
             }
-            if (uri.contains("?")) {
-                parseQueryParams(uri.substring(uri.indexOf("?") + 1), params);
+            if (queryStart >= 0) {
+                parseQueryParams(uri.substring(queryStart + 1), params);
             }
 
-            // Route: GET /api/trips/bootstrap — composite first-paint payload.
-            // Must precede the more general routes so it isn't shadowed.
-            if (path.equals("/api/trips/bootstrap") && "GET".equals(method)) {
-                return handleGetBootstrap(params);
-            }
-
-            // Route: GET /api/trips/summary
-            if (path.equals("/api/trips/summary") && "GET".equals(method)) {
-                return handleGetSummary(params);
-            }
-
-            // Route: GET /api/trips/dna
-            if (path.equals("/api/trips/dna") && "GET".equals(method)) {
-                return handleGetDna(params);
-            }
-
-            // Route: GET /api/trips/range
-            if (path.equals("/api/trips/range") && "GET".equals(method)) {
-                return handleGetRange();
-            }
-
-            // Route: GET/POST /api/trips/config
-            if (path.equals("/api/trips/config")) {
-                if ("GET".equals(method)) return handleGetConfig();
-                if ("POST".equals(method)) return handlePostConfig(body);
-            }
-
-            // Route: GET/POST /api/trips/storage
-            if (path.equals("/api/trips/storage")) {
-                if ("GET".equals(method)) return handleGetStorage();
-                if ("POST".equals(method)) return handlePostStorage(body);
-            }
-
-            // Route: POST /api/trips/recover — rebuild trip rows from surviving
-            // .jsonl.gz telemetry files whose DB row was lost (e.g. the SD-drop
-            // reaper bug). User-triggered from the Trips page, NOT automatic.
-            // Runs on a background thread (the scan can take minutes on a large
-            // FUSE-bridged SD) and returns immediately; the UI polls
-            // GET /api/trips/recover/status for progress/result.
-            if (path.equals("/api/trips/recover") && "POST".equals(method)) {
-                return handleStartRecoverTrips();
-            }
-            if (path.equals("/api/trips/recover/status") && "GET".equals(method)) {
-                return handleRecoverStatus();
-            }
-
-            // Route: GET /api/trips/{id}/telemetry
-            Matcher telemetryMatcher = TRIP_TELEMETRY_PATTERN.matcher(path);
-            if (telemetryMatcher.matches() && "GET".equals(method)) {
-                long tripId = Long.parseLong(telemetryMatcher.group(1));
-                return handleGetTelemetry(tripId);
-            }
-
-            // Route: GET /api/trips/{id}/similar
-            Matcher similarMatcher = TRIP_SIMILAR_PATTERN.matcher(path);
-            if (similarMatcher.matches() && "GET".equals(method)) {
-                long tripId = Long.parseLong(similarMatcher.group(1));
-                return handleGetSimilarTrips(tripId);
-            }
-
-            // Route: POST /api/trips/{id}/rescore — recompute the DNA scores
-            // of a finalized trip from its telemetry file (rows that recovery
-            // closed before it learned to score, or after an engine change).
-            Matcher rescoreMatcher = TRIP_RESCORE_PATTERN.matcher(path);
-            if (rescoreMatcher.matches() && "POST".equals(method)) {
-                long tripId = Long.parseLong(rescoreMatcher.group(1));
-                return handleRescoreTrip(tripId);
-            }
-
-            // Route: GET /api/trips/{id}/gps
-            Matcher gpsMatcher = TRIP_GPS_PATTERN.matcher(path);
-            if (gpsMatcher.matches() && "GET".equals(method)) {
-                long tripId = Long.parseLong(gpsMatcher.group(1));
-                return handleGetGpsTrace(tripId);
-            }
-
-            // Route: GET/DELETE /api/trips/{id}
-            Matcher tripIdMatcher = TRIP_ID_PATTERN.matcher(path);
-            if (tripIdMatcher.matches()) {
-                long tripId = Long.parseLong(tripIdMatcher.group(1));
-                if ("GET".equals(method)) return handleGetTrip(tripId);
-                if ("DELETE".equals(method)) return handleDeleteTrip(tripId);
-            }
-
-            // Route: GET /api/trips (list)
-            if ((path.equals("/api/trips") || path.equals("/api/trips/")) && "GET".equals(method)) {
-                return handleListTrips(params);
+            switch (path) {
+                case "/api/trips/bootstrap":
+                    if ("GET".equals(method)) return handleGetBootstrap();
+                    break;
+                case "/api/trips/summary":
+                    if ("GET".equals(method)) return handleGetSummary(params);
+                    break;
+                case "/api/trips/dna":
+                    if ("GET".equals(method)) return handleGetDna(params);
+                    break;
+                case "/api/trips/range":
+                    if ("GET".equals(method)) return handleGetRange();
+                    break;
+                case "/api/trips/range/calibration":
+                    if ("POST".equals(method)) return handleSetRangeCalibration(body);
+                    if ("DELETE".equals(method)) return handleClearRangeCalibration();
+                    return errorResponse("Method not allowed", 405);
+                case "/api/trips/config":
+                    if ("GET".equals(method)) return handleGetConfig();
+                    if ("POST".equals(method)) return handlePostConfig(body);
+                    break;
+                case "/api/trips/storage":
+                    if ("GET".equals(method)) return handleGetStorage();
+                    if ("POST".equals(method)) return handlePostStorage(body);
+                    break;
+                case "/api/trips/recover":
+                    if ("POST".equals(method)) return handleStartRecoverTrips();
+                    break;
+                case "/api/trips/recover/status":
+                    if ("GET".equals(method)) return handleRecoverStatus();
+                    break;
+                case "/api/trips":
+                case "/api/trips/":
+                    if ("GET".equals(method)) return handleListTrips(params);
+                    break;
+                default:
+                    Matcher matcher = TRIP_ID_PATTERN.matcher(path);
+                    if (matcher.matches()) return handleTripRoute(matcher, method);
             }
 
             // No matching route
@@ -165,7 +109,40 @@ public class TripApiHandler {
 
         } catch (Exception e) {
             logger.error("Error handling request: " + uri, e);
-            return errorResponse("Internal error: " + e.getMessage(), 500);
+            return errorResponse(Messages.get("errors.trips_internal_error_with_detail", String.valueOf(e.getMessage())), 500);
+        }
+    }
+
+    /** Dispatch ID routes after checking the verb, database and trip record. */
+    private JSONObject handleTripRoute(Matcher matcher, String method) {
+        String action = matcher.group(2);
+        if (action != null && !("rescore".equals(action) ? "POST" : "GET").equals(method)) {
+            return errorResponse("Not found", 404);
+        }
+        // The bare ID route historically parses the ID even for an unsupported verb.
+        long tripId = Long.parseLong(matcher.group(1));
+        if (action == null && !"GET".equals(method) && !"DELETE".equals(method)) {
+            return errorResponse("Not found", 404);
+        }
+
+        TripDatabase db = manager.getDatabase();
+        if (db == null) {
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
+        }
+        TripRecord trip = db.getTrip(tripId);
+        if (trip == null) {
+            return errorResponse(Messages.get("errors.trips_not_found"), 404);
+        }
+
+        if (action == null) {
+            return "GET".equals(method) ? tripResponse(trip, "trip detail") : handleDeleteTrip(db, tripId, trip);
+        }
+        switch (action) {
+            case "telemetry": return handleTelemetry(trip, false);
+            case "gps": return handleTelemetry(trip, true);
+            case "similar": return handleGetSimilarTrips(db, tripId, trip);
+            case "rescore": return handleRescoreTrip(db, tripId, trip);
+            default: return errorResponse("Not found", 404);
         }
     }
 
@@ -198,7 +175,7 @@ public class TripApiHandler {
      * {@code days=7} for summary, {@code days=7&limit=20&offset=0} for the
      * trip list (matches {@code TRIPS.pageSize}).
      */
-    private JSONObject handleGetBootstrap(Map<String, String> params) {
+    private JSONObject handleGetBootstrap() {
         JSONObject bootstrap = new JSONObject();
         JSONObject response = new JSONObject();
         try {
@@ -226,40 +203,13 @@ public class TripApiHandler {
         } catch (Exception e) {
             logger.error("Error building bootstrap response", e);
             // Ensure caller still gets a valid envelope even on partial failure.
-            try {
-                if (!response.has("success")) response.put("success", false);
-                if (!response.has("bootstrap")) response.put("bootstrap", bootstrap);
-                response.put("error", e.getMessage() != null ? e.getMessage() : "bootstrap failed");
-            } catch (Exception ignored) {}
+            AnalyticsResponses.completeBootstrapFailure(response, bootstrap, e);
         }
         return response;
     }
 
-    /**
-     * Functional helper for {@link #handleGetBootstrap}. Invokes the given
-     * section handler, removes the {@code success} and {@code _status}
-     * fields, and surfaces handler exceptions as a {@code {error: "..."}}
-     * stub so the bootstrap response always has a value for every section.
-     */
     private JSONObject invokeSectionStripped(java.util.function.Supplier<JSONObject> handler) {
-        JSONObject section;
-        try {
-            section = handler.get();
-        } catch (Exception e) {
-            logger.warn("Bootstrap section failed: " + e.getMessage());
-            JSONObject err = new JSONObject();
-            try { err.put("error", e.getMessage() != null ? e.getMessage() : "section failed"); }
-            catch (Exception ignored) {}
-            return err;
-        }
-        if (section == null) {
-            JSONObject err = new JSONObject();
-            try { err.put("error", "empty section"); } catch (Exception ignored) {}
-            return err;
-        }
-        section.remove("success");
-        section.remove("_status");
-        return section;
+        return AnalyticsResponses.section(handler, logger::warn);
     }
 
     /**
@@ -283,7 +233,7 @@ public class TripApiHandler {
 
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         List<TripRecord> trips = (fromMs > 0 || toMs > 0)
@@ -323,14 +273,14 @@ public class TripApiHandler {
     private JSONObject handleStartRecoverTrips() {
         final TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         final com.overdrive.app.storage.StorageManager sm;
         try {
             sm = com.overdrive.app.storage.StorageManager.getInstance();
         } catch (Throwable e) {
-            return errorResponse("Trips storage not available", 500);
+            return errorResponse(Messages.get("errors.trips_storage_unavailable"), 500);
         }
 
         // Configured trips volume is external but not mounted → can't read the
@@ -346,9 +296,7 @@ public class TripApiHandler {
             }
         } catch (Throwable ignored) {}
         if (configuredExternalButUnmounted) {
-            return errorResponse(
-                "Trip storage isn't available. Your trips are saved on a removable "
-                + "card that isn't detected right now — insert it and try again.", 409);
+            return errorResponse(Messages.get("errors.trips_storage_card_missing"), 409);
         }
 
         final java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
@@ -364,10 +312,10 @@ public class TripApiHandler {
         } catch (Throwable ignored) {}
         boolean haveAnyDir = false;
         if (dirs != null) {
-            for (java.io.File d : dirs) { if (d != null && d.isDirectory()) { haveAnyDir = true; break; } }
+            for (java.io.File d : dirs) { if (d != null && RemovableStorageFs.isDirectory(d)) { haveAnyDir = true; break; } }
         }
         if (!haveAnyDir) {
-            return errorResponse("Trip storage isn't available right now.", 409);
+            return errorResponse(Messages.get("errors.trips_storage_unavailable_now"), 409);
         }
 
         // Single-flight at the handler level too (in addition to TripDatabase's
@@ -375,7 +323,7 @@ public class TripApiHandler {
         if (!recoverRunning.compareAndSet(false, true)) {
             JSONObject busy = new JSONObject();
             try { busy.put("started", false); busy.put("running", true);
-                  busy.put("message", "Recovery is already running…"); } catch (Exception ignored) {}
+                  busy.put("message", Messages.get("errors.trips_recovery_running")); } catch (Exception ignored) {}
             return busy;
         }
         lastRecoverResult = null;
@@ -399,7 +347,7 @@ public class TripApiHandler {
                 logger.error("Trips recovery worker failed", t);
                 JSONObject err = new JSONObject();
                 try { err.put("success", false); err.put("done", true);
-                      err.put("message", "Recovery failed: " + t.getMessage()); } catch (Exception ignored) {}
+                      err.put("message", Messages.get("errors.trips_recovery_failed", String.valueOf(t.getMessage()))); } catch (Exception ignored) {}
                 lastRecoverResult = err;
             } finally {
                 recoverRunning.set(false);
@@ -416,7 +364,7 @@ public class TripApiHandler {
         } catch (Throwable t) {
             recoverRunning.set(false);
             logger.error("Failed to start TripsRecover worker", t);
-            return errorResponse("Could not start recovery — try again.", 500);
+            return errorResponse(Messages.get("errors.trips_recovery_start_failed"), 500);
         }
 
         JSONObject started = new JSONObject();
@@ -458,21 +406,16 @@ public class TripApiHandler {
             response.put("rescored", rescored);
             String msg;
             if (r.recovered > 0) {
-                msg = "Recovered " + r.recovered + " trip"
-                        + (r.recovered == 1 ? "" : "s")
-                        + " from telemetry files. End-of-trip battery, energy and cost "
-                        + "details aren't available for recovered trips.";
+                msg = countMessage("messages.trips_recover_recovered", r.recovered);
                 if (rescored > 0) {
-                    msg += " Driving scores were also filled in for " + rescored
-                            + " earlier trip" + (rescored == 1 ? "" : "s") + ".";
+                    msg += " " + countMessage("messages.trips_recover_also_rescored", rescored);
                 }
             } else if (rescored > 0) {
-                msg = "No missing trips found. Driving scores were filled in for " + rescored
-                        + " trip" + (rescored == 1 ? "" : "s") + " that had none.";
+                msg = countMessage("messages.trips_recover_rescored_only", rescored);
             } else if (r.scanned == 0) {
-                msg = "No telemetry files found in trip storage.";
+                msg = Messages.get("messages.trips_recover_no_files");
             } else {
-                msg = "No missing trips to recover — your history is already complete.";
+                msg = Messages.get("messages.trips_recover_nothing_missing");
             }
             response.put("message", msg);
         } catch (Exception e) {
@@ -481,107 +424,77 @@ public class TripApiHandler {
         return response;
     }
 
+    /** {@code prefix + "_one"} or {@code "_many"}: the catalog has no plural format. */
+    private static String countMessage(String prefix, int count) {
+        return Messages.get(prefix + (count == 1 ? "_one" : "_many"), String.valueOf(count));
+    }
+
     /**
      * POST /api/trips/{id}/rescore — recompute a finalized trip's DNA scores
      * from its telemetry file and return the updated trip. 409 while the trip
      * is still in flight; 410 when there is no readable telemetry for it.
      */
-    private JSONObject handleRescoreTrip(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse("Trip database not available", 500);
-        }
-        TripRecord existing = db.getTrip(tripId);
-        if (existing == null) {
-            return errorResponse("Trip not found", 404);
-        }
+    private JSONObject handleRescoreTrip(TripDatabase db, long tripId, TripRecord existing) {
         TripRecord active = manager.getActiveTrip();
         if (existing.endTime == 0 || (active != null && active.id == tripId)) {
-            return errorResponse("Trip is still in progress", 409);
+            return errorResponse(Messages.get("errors.trips_still_in_progress"), 409);
         }
         if (existing.telemetryFilePath == null || existing.telemetryFilePath.isEmpty()
                 || TripDatabase.isImportedPath(existing.telemetryFilePath)
-                || !new File(existing.telemetryFilePath).isFile()) {
-            return errorResponse("Telemetry data unavailable", 410);
+                || !RemovableStorageFs.isFile(new File(existing.telemetryFilePath))) {
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
         TripRecord updated = db.rescoreTripFromTelemetry(tripId);
         if (updated == null) {
-            return errorResponse("Not enough telemetry to score this trip", 422);
+            return errorResponse(Messages.get("errors.trips_not_enough_telemetry"), 422);
         }
-        enrichTripEnergy(updated);
-        JSONObject response = new JSONObject();
-        try {
-            response.put("success", true);
-            response.put("trip", updated.toJson());
-        } catch (Exception e) {
-            logger.error("Error building rescore response", e);
-        }
-        return response;
+        return tripResponse(updated, "rescore");
     }
 
-    /**
-     * GET /api/trips/{id} — single trip with micro-moments.
-     */
-    private JSONObject handleGetTrip(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse("Trip database not available", 500);
-        }
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) {
-            return errorResponse("Trip not found", 404);
-        }
-
+    private JSONObject tripResponse(TripRecord trip, String label) {
         enrichTripEnergy(trip);
-
         JSONObject response = new JSONObject();
         try {
             response.put("success", true);
             response.put("trip", trip.toJson());
         } catch (Exception e) {
-            logger.error("Error building trip detail response", e);
+            logger.error("Error building " + label + " response", e);
         }
         return response;
     }
 
-    /**
-     * GET /api/trips/{id}/telemetry — decompress + return telemetry array.
-     */
-    private JSONObject handleGetTelemetry(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse("Trip database not available", 500);
-        }
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) {
-            return errorResponse("Trip not found", 404);
-        }
-
-        // Read telemetry file
+    /** GET /api/trips/{id}/telemetry or /gps — full samples or a GPS-only trace. */
+    private JSONObject handleTelemetry(TripRecord trip, boolean gpsOnly) {
         String filePath = trip.telemetryFilePath;
         if (filePath == null || filePath.isEmpty()) {
-            return errorResponse("Telemetry data unavailable", 410);
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
         File telemetryFile = new File(filePath);
-        if (!telemetryFile.exists()) {
-            return errorResponse("Telemetry data unavailable", 410);
+        if (!RemovableStorageFs.exists(telemetryFile)) {
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
-        List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
-        JSONArray telemetryArray = new JSONArray();
-        for (TelemetrySample sample : samples) {
-            telemetryArray.put(sample.toJson());
+        JSONArray data = new JSONArray();
+        for (TelemetrySample sample : TelemetryStore.readFromFile(telemetryFile)) {
+            if (!gpsOnly) {
+                data.put(sample.toJson());
+            } else if (TelemetrySample.hasGpsFix(sample.lat, sample.lon)) {
+                try {
+                    JSONArray point = new JSONArray();
+                    point.put(sample.lat);
+                    point.put(sample.lon);
+                    data.put(point);
+                } catch (Exception ignored) {}
+            }
         }
 
         JSONObject response = new JSONObject();
         try {
             response.put("success", true);
-            response.put("telemetry", telemetryArray);
+            response.put(gpsOnly ? "gps" : "telemetry", data);
         } catch (Exception e) {
-            logger.error("Error building telemetry response", e);
+            logger.error("Error building " + (gpsOnly ? "GPS trace" : "telemetry") + " response", e);
         }
         return response;
     }
@@ -589,17 +502,7 @@ public class TripApiHandler {
     /**
      * DELETE /api/trips/{id} — delete trip record + telemetry file.
      */
-    private JSONObject handleDeleteTrip(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse("Trip database not available", 500);
-        }
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) {
-            return errorResponse("Trip not found", 404);
-        }
-
+    private JSONObject handleDeleteTrip(TripDatabase db, long tripId, TripRecord trip) {
         // Delete the database record FIRST, then the file. This ordering is
         // self-healing across a crash between the two steps: an orphaned FILE
         // (row gone, file left) is reaped by the storage disk-walk reaper, but an
@@ -608,14 +511,14 @@ public class TripApiHandler {
         // previous file-then-row order created exactly that orphan-row window.
         boolean deleted = db.deleteTrip(tripId);
         if (!deleted) {
-            return errorResponse("Failed to delete trip", 500);
+            return errorResponse(Messages.get("errors.trips_delete_failed"), 500);
         }
 
         // Delete telemetry file if it exists
         if (trip.telemetryFilePath != null && !trip.telemetryFilePath.isEmpty()) {
             File telemetryFile = new File(trip.telemetryFilePath);
-            if (telemetryFile.exists()) {
-                if (telemetryFile.delete()) {
+            if (RemovableStorageFs.exists(telemetryFile)) {
+                if (RemovableStorageFs.delete(telemetryFile)) {
                     logger.info("Deleted telemetry file: " + telemetryFile.getName());
                 } else {
                     logger.warn("Failed to delete telemetry file: " + telemetryFile.getName());
@@ -643,7 +546,7 @@ public class TripApiHandler {
 
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         List<WeeklyRollup> rollups = db.getRecentWeeklyRollups(weeks);
@@ -742,7 +645,7 @@ public class TripApiHandler {
 
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         DnaScores scores = db.getAverageDna(days);
@@ -761,9 +664,8 @@ public class TripApiHandler {
     }
 
     /**
-     * GET /api/trips/range — personalized range estimate.
-     * Reads current SoC from VehicleDataMonitor, speed from GpsMonitor,
-     * temp from VehicleDataMonitor, DNA from database.
+     * GET /api/trips/range — personalized range estimate from the current SoC, the outside
+     * temperature and the drive in progress.
      */
     private JSONObject handleGetRange() {
         RangeEstimator estimator = manager.getRangeEstimator();
@@ -782,9 +684,9 @@ public class TripApiHandler {
                 // innocuous empty state and the daemon logged no error.
                 boolean disabled = !manager.isEnabled();
                 response.put("enabled", !disabled);
-                response.put("message", disabled
-                    ? "Trip analytics is disabled"
-                    : "Not enough data");
+                response.put("message", Messages.get(disabled
+                    ? "errors.trips_analytics_disabled"
+                    : "errors.trips_not_enough_data"));
             } catch (Exception e) {
                 logger.error("Error building range response", e);
             }
@@ -792,74 +694,16 @@ public class TripApiHandler {
         }
 
         try {
-            // Read current conditions from existing monitors
-            double currentSoc = 0;
+            double currentSoc = readSocPercent();
+            double tempC = readOutsideTempC();
+            TripRecord liveTrip = null;
             try {
-                com.overdrive.app.monitor.BatterySocData socData =
-                        VehicleDataMonitor.getInstance().getBatterySoc();
-                if (socData != null) {
-                    currentSoc = socData.socPercent;
-                }
+                liveTrip = manager.getLiveTripSnapshot();
             } catch (Exception e) {
-                logger.debug("Could not read SoC: " + e.getMessage());
+                logger.debug("Live trip unavailable: " + e.getMessage());
             }
 
-            double currentSpeed = 0;
-            try {
-                currentSpeed = GpsMonitor.getInstance().getSpeed() * 3.6; // m/s to km/h
-            } catch (Exception e) {
-                logger.debug("Could not read speed: " + e.getMessage());
-            }
-
-            int extTemp = 20; // Default mild temperature
-            boolean extTempFromSnapshot = false;
-            try {
-                // NORMALIZED TELEMETRY FIRST (R25). The previous code linked
-                // android.hardware.bydauto.instrument.BYDAutoInstrumentDevice
-                // as a DIRECT compile-time reference: on firmware without the
-                // class the first execution throws NoClassDefFoundError — an
-                // Error, not an Exception — straight through the old catch and
-                // out of this handler. The snapshot read has no SDK linkage,
-                // and the legacy fallback below is reflection-based so it can
-                // only fail with catchable exceptions.
-                com.overdrive.app.byd.BydDataCollector collector =
-                        com.overdrive.app.byd.BydDataCollector.getInstance();
-                if (collector.isInitialized()) {
-                    com.overdrive.app.byd.BydVehicleData data = collector.getData();
-                    if (data != null && !Double.isNaN(data.outsideTempC)) {
-                        extTemp = (int) Math.round(data.outsideTempC);
-                        extTempFromSnapshot = true;
-                    }
-                }
-            } catch (Throwable t) {
-                logger.debug("Could not read external temp from snapshot: " + t.getMessage());
-            }
-            if (!extTempFromSnapshot) {
-                try {
-                    // Legacy fallback: same source as before, linkage-safe.
-                    Class<?> instrumentClass = Class.forName("android.hardware.bydauto.instrument.BYDAutoInstrumentDevice");
-                    java.lang.reflect.Method getInst = instrumentClass.getMethod("getInstance", android.content.Context.class);
-                    Object instrumentDevice = getInst.invoke(null, (android.content.Context) null);
-                    if (instrumentDevice != null) {
-                        java.lang.reflect.Method getTemp = instrumentClass.getMethod("getOutCarTemperature");
-                        extTemp = (Integer) getTemp.invoke(instrumentDevice);
-                    }
-                } catch (Throwable t) {
-                    logger.debug("Could not read external temp: " + t.getMessage());
-                }
-            }
-
-            int dnaOverall = 50; // Default mid-range
-            try {
-                DnaScores dna = db.getAverageDna(30);
-                if (dna != null) {
-                    dnaOverall = dna.getOverall();
-                }
-            } catch (Exception e) {
-                logger.debug("Could not read DNA scores: " + e.getMessage());
-            }
-
-            RangeEstimate estimate = estimator.estimate(currentSoc, currentSpeed, extTemp, dnaOverall);
+            RangeEstimate estimate = estimator.estimate(currentSoc, tempC, liveTrip);
 
             JSONObject response = new JSONObject();
             response.put("success", true);
@@ -877,15 +721,13 @@ public class TripApiHandler {
                 response.put("range", estimate.toJson());
             } else {
                 response.put("range", JSONObject.NULL);
-                response.put("message", "Not enough data");
+                response.put("message", Messages.get("errors.trips_not_enough_data"));
             }
 
             // PHEV — petrol leg. The LEARNED estimate needs a user-set tank
-            // capacity AND enough fuel-mode trips to seed a bucket, so the
-            // vehicle's own HAL fuel range ships alongside it as an immediate
-            // fallback. Without it a PHEV shows no petrol range at all until
-            // both preconditions are met — same precedence the dashboard uses.
-            // Keys are simply absent on BEVs.
+            // capacity AND enough fuel-mode trips, so the vehicle's own HAL
+            // fuel range ships alongside it as an immediate fallback. Keys are
+            // simply absent on BEVs.
             try {
                 com.overdrive.app.monitor.VehicleDataMonitor vdm =
                         com.overdrive.app.monitor.VehicleDataMonitor.getInstance();
@@ -902,8 +744,7 @@ public class TripApiHandler {
                     if (rangeData != null && rangeData.hasFuelPercent()
                             && cfg != null && cfg.getTankCapacityL() > 0) {
                         fuelEst = estimator.estimateFuelRange(
-                                rangeData.fuelPercent, cfg.getTankCapacityL(),
-                                currentSpeed, extTemp, dnaOverall);
+                                rangeData.fuelPercent, cfg.getTankCapacityL(), tempC);
                         if (fuelEst != null) {
                             fuelEst.builtInRangeKm = rangeData.fuelRangeKm;
                             response.put("fuelRange", fuelEst.toJson());
@@ -932,12 +773,129 @@ public class TripApiHandler {
             try {
                 response.put("success", true);
                 response.put("range", JSONObject.NULL);
-                response.put("message", "Not enough data");
+                response.put("message", Messages.get("errors.trips_not_enough_data"));
             } catch (Exception ex) {
                 // ignore
             }
             return response;
         }
+    }
+
+    /**
+     * POST /api/trips/range/calibration — the driver's pick of their real range, sent as the
+     * consumption it implies ({@code kwhPer100Km}, plus {@code rangeKm} for display). Replies
+     * with the fresh range payload; 409 ({@code reason} out_of_band / no_model) when the pick no
+     * longer fits the trips-only band.
+     */
+    private JSONObject handleSetRangeCalibration(String body) {
+        RangeEstimator estimator = manager.getRangeEstimator();
+        if (estimator == null || manager.getDatabase() == null) {
+            return errorResponse(Messages.get("errors.trips_analytics_disabled"), 503);
+        }
+        JSONObject in;
+        try {
+            in = new JSONObject(body != null && !body.trim().isEmpty() ? body : "{}");
+        } catch (Exception e) {
+            return errorResponse("Invalid JSON", 400);
+        }
+        if (in.optBoolean("clear", false)) return handleClearRangeCalibration();
+        double kwhPer100Km = in.optDouble("kwhPer100Km", Double.NaN);
+        double rangeKm = in.optDouble("rangeKm", Double.NaN);
+        if (!Double.isFinite(kwhPer100Km)) return errorResponse("kwhPer100Km is required", 400);
+
+        RangeEstimator.CalibrationOutcome outcome = estimator.calibrate(
+                kwhPer100Km, rangeKm, readSocPercent(), readOutsideTempC());
+        switch (outcome) {
+            case SAVED: {
+                JSONObject response = handleGetRange();
+                try { response.put("calibrated", true); } catch (Exception ignored) {}
+                return response;
+            }
+            case OUT_OF_BAND:
+                return withReason(errorResponse(Messages.get("errors.trips_range_pick_out_of_band"), 409),
+                        "out_of_band");
+            case NO_MODEL:
+                return withReason(errorResponse(Messages.get("errors.trips_not_enough_data"), 409), "no_model");
+            case INVALID:
+                return errorResponse("kwhPer100Km is out of range", 400);
+            default:
+                return errorResponse(Messages.get("errors.trips_range_calibration_save_failed"), 500);
+        }
+    }
+
+    /** DELETE /api/trips/range/calibration — back to trips alone. */
+    private JSONObject handleClearRangeCalibration() {
+        RangeEstimator estimator = manager.getRangeEstimator();
+        if (estimator == null || manager.getDatabase() == null) {
+            return errorResponse(Messages.get("errors.trips_analytics_disabled"), 503);
+        }
+        if (!estimator.clearCalibration()) {
+            return errorResponse(Messages.get("errors.trips_range_calibration_remove_failed"), 500);
+        }
+        JSONObject response = handleGetRange();
+        try { response.put("cleared", true); } catch (Exception ignored) {}
+        return response;
+    }
+
+    private static JSONObject withReason(JSONObject error, String reason) {
+        try { error.put("reason", reason); } catch (Exception ignored) {}
+        return error;
+    }
+
+    private static double readSocPercent() {
+        try {
+            com.overdrive.app.monitor.BatterySocData socData =
+                    VehicleDataMonitor.getInstance().getBatterySoc();
+            if (socData != null) return socData.socPercent;
+        } catch (Exception e) {
+            logger.debug("Could not read SoC: " + e.getMessage());
+        }
+        return 0;
+    }
+
+    /** Outside temperature in °C, NaN when no source answers. */
+    private static double readOutsideTempC() {
+        int extTemp = 20; // Default mild temperature
+        boolean extTempFromSnapshot = false;
+        boolean extTempKnown = false;
+        try {
+            // NORMALIZED TELEMETRY FIRST (R25). The previous code linked
+            // android.hardware.bydauto.instrument.BYDAutoInstrumentDevice
+            // as a DIRECT compile-time reference: on firmware without the
+            // class the first execution throws NoClassDefFoundError — an
+            // Error, not an Exception — straight through the old catch and
+            // out of this handler. The snapshot read has no SDK linkage,
+            // and the legacy fallback below is reflection-based so it can
+            // only fail with catchable exceptions.
+            com.overdrive.app.byd.BydDataCollector collector =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            if (collector.isInitialized()) {
+                com.overdrive.app.byd.BydVehicleData data = collector.getData();
+                if (data != null && !Double.isNaN(data.outsideTempC)) {
+                    extTemp = (int) Math.round(data.outsideTempC);
+                    extTempFromSnapshot = true;
+                    extTempKnown = extTemp >= -50 && extTemp <= 60;
+                }
+            }
+        } catch (Throwable t) {
+            logger.debug("Could not read external temp from snapshot: " + t.getMessage());
+        }
+        if (!extTempFromSnapshot) {
+            try {
+                // Legacy fallback: same source as before, linkage-safe.
+                Class<?> instrumentClass = Class.forName("android.hardware.bydauto.instrument.BYDAutoInstrumentDevice");
+                java.lang.reflect.Method getInst = instrumentClass.getMethod("getInstance", android.content.Context.class);
+                Object instrumentDevice = getInst.invoke(null, (android.content.Context) null);
+                if (instrumentDevice != null) {
+                    java.lang.reflect.Method getTemp = instrumentClass.getMethod("getOutCarTemperature");
+                    extTemp = (Integer) getTemp.invoke(instrumentDevice);
+                    extTempKnown = extTemp >= -50 && extTemp <= 60;
+                }
+            } catch (Throwable t) {
+                logger.debug("Could not read external temp: " + t.getMessage());
+            }
+        }
+        return extTempKnown ? extTemp : Double.NaN;
     }
 
     /**
@@ -1019,6 +977,25 @@ public class TripApiHandler {
         try {
             JSONObject bodyJson = new JSONObject(body != null ? body : "{}");
 
+            // Reject invalid pricing inputs before any settings change. Zero
+            // explicitly clears a value; the bounds match TripConfig's setters.
+            boolean hasElectricityRate = bodyJson.has("electricityRate");
+            double electricityRate = bodyJson.optDouble("electricityRate", Double.NaN);
+            if (hasElectricityRate && !(electricityRate >= 0 && electricityRate < 100000)) {
+                return errorResponse("electricityRate must be at least 0 and less than 100000", 400);
+            }
+
+            boolean hasTankCapacity = bodyJson.has("tankCapacityL");
+            double tankCapacity = bodyJson.optDouble("tankCapacityL", Double.NaN);
+            if (hasTankCapacity && !(tankCapacity >= 0 && tankCapacity < 200)) {
+                return errorResponse("tankCapacityL must be at least 0 and less than 200", 400);
+            }
+            boolean hasFuelPrice = bodyJson.has("fuelPricePerL");
+            double fuelPrice = bodyJson.optDouble("fuelPricePerL", Double.NaN);
+            if (hasFuelPrice && !(fuelPrice >= 0 && fuelPrice < 100000)) {
+                return errorResponse("fuelPricePerL must be at least 0 and less than 100000", 400);
+            }
+
             if (bodyJson.has("enabled")) {
                 boolean enabled = bodyJson.getBoolean("enabled");
                 manager.onConfigChanged(enabled);
@@ -1027,17 +1004,17 @@ public class TripApiHandler {
             // Electricity rate and currency
             TripConfig config = manager.getConfig();
             if (config != null) {
-                if (bodyJson.has("electricityRate")) {
-                    config.setElectricityRate(bodyJson.getDouble("electricityRate"));
+                if (hasElectricityRate) {
+                    config.setElectricityRate(electricityRate);
                 }
                 if (bodyJson.has("currency")) {
                     config.setCurrency(bodyJson.getString("currency"));
                 }
-                if (bodyJson.has("tankCapacityL")) {
-                    config.setTankCapacityL(bodyJson.getDouble("tankCapacityL"));
+                if (hasTankCapacity) {
+                    config.setTankCapacityL(tankCapacity);
                 }
-                if (bodyJson.has("fuelPricePerL")) {
-                    config.setFuelPricePerL(bodyJson.getDouble("fuelPricePerL"));
+                if (hasFuelPrice) {
+                    config.setFuelPricePerL(fuelPrice);
                 }
                 if (bodyJson.has("fuelUnit")) {
                     config.setFuelUnit(bodyJson.getString("fuelUnit"));
@@ -1063,7 +1040,7 @@ public class TripApiHandler {
 
         } catch (Exception e) {
             logger.error("Error setting config: " + e.getMessage());
-            return errorResponse("Invalid request body: " + e.getMessage(), 400);
+            return errorResponse(Messages.get("errors.invalid_request_body_with_detail", String.valueOf(e.getMessage())), 400);
         }
     }
 
@@ -1213,7 +1190,7 @@ public class TripApiHandler {
 
         } catch (Exception e) {
             logger.error("Error setting storage: " + e.getMessage());
-            return errorResponse("Invalid request body: " + e.getMessage(), 400);
+            return errorResponse(Messages.get("errors.invalid_request_body_with_detail", String.valueOf(e.getMessage())), 400);
         }
     }
 
@@ -1221,21 +1198,14 @@ public class TripApiHandler {
 
     /**
      * GET /api/trips/{id}/similar — find trips on the same route.
-     * Matches: start/end within ~1.1km (0.01°), distance ±25%.
+     * Uses the route index, or falls back to start/end within 0.01°.
      */
-    private JSONObject handleGetSimilarTrips(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) return errorResponse("Trip database not available", 500);
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) return errorResponse("Trip not found", 404);
-
+    private JSONObject handleGetSimilarTrips(TripDatabase db, long tripId, TripRecord trip) {
         double startLat = trip.startLat, startLon = trip.startLon;
         double endLat = trip.endLat, endLon = trip.endLon;
-        double dist = trip.distanceKm;
 
         if (startLat == 0 && startLon == 0) {
-            return errorResponse("Trip has no GPS data", 400);
+            return errorResponse(Messages.get("errors.trips_no_gps_data"), 400);
         }
 
         // Fast path: use route_id index if available
@@ -1321,67 +1291,7 @@ public class TripApiHandler {
         return response;
     }
 
-    /**
-     * GET /api/trips/{id}/gps — lightweight GPS-only trace for map overlay.
-     * Returns [[lat,lon], ...] array — much smaller than full telemetry.
-     */
-    private JSONObject handleGetGpsTrace(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) return errorResponse("Trip database not available", 500);
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) return errorResponse("Trip not found", 404);
-
-        String filePath = trip.telemetryFilePath;
-        if (filePath == null || filePath.isEmpty()) {
-            return errorResponse("Telemetry data unavailable", 410);
-        }
-
-        File telemetryFile = new File(filePath);
-        if (!telemetryFile.exists()) {
-            return errorResponse("Telemetry data unavailable", 410);
-        }
-
-        List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
-        JSONArray gps = new JSONArray();
-        for (TelemetrySample s : samples) {
-            if (s.lat != 0 && s.lon != 0) {
-                try {
-                    JSONArray point = new JSONArray();
-                    point.put(s.lat);
-                    point.put(s.lon);
-                    gps.put(point);
-                } catch (Exception ignored) {}
-            }
-        }
-
-        JSONObject response = new JSONObject();
-        try {
-            response.put("success", true);
-            response.put("gps", gps);
-        } catch (Exception e) {
-            logger.error("Error building GPS trace response", e);
-        }
-        return response;
-    }
-
     // ==================== UTILITY METHODS ====================
-
-    /**
-     * Parse query parameters from a query string (e.g., "days=7&limit=50").
-     */
-    private void parseQueryParams(String queryString, Map<String, String> params) {
-        if (queryString == null || queryString.isEmpty()) return;
-        String[] pairs = queryString.split("&");
-        for (String pair : pairs) {
-            int eq = pair.indexOf('=');
-            if (eq > 0) {
-                String key = pair.substring(0, eq);
-                String value = eq < pair.length() - 1 ? pair.substring(eq + 1) : "";
-                params.put(key, value);
-            }
-        }
-    }
 
     /**
      * Enrich a trip record with estimated energy if BMS kWh data wasn't available.
@@ -1389,7 +1299,11 @@ public class TripApiHandler {
      * This ensures old trips without kWh readings still show cost in the UI.
      */
     private void enrichTripEnergy(TripRecord trip) {
-        TripConfig config = manager.getConfig();
+        enrichTripEnergy(trip, manager.getConfig());
+    }
+
+    /** Display-only backfill for finished rows in both the Trips page and cluster. */
+    public static void enrichTripEnergy(TripRecord trip, TripConfig config) {
         boolean costNeedsRecompute = false;
 
         // Electric leg back-fill: estimate energy from SoC delta when BMS
@@ -1461,16 +1375,7 @@ public class TripApiHandler {
             // accumulator delta first (independent of tank size), then the
             // legacy fuelPct×tank estimate. A reset/rollover (end < start)
             // falls through to the estimate.
-            double litres = 0;
-            if (trip.fuelConStart >= 0 && trip.fuelConEnd >= 0
-                    && trip.fuelConEnd >= trip.fuelConStart) {
-                litres = trip.fuelConEnd - trip.fuelConStart;
-            } else if (trip.fuelPctStart >= 0 && trip.fuelPctEnd >= 0
-                    && trip.fuelPctStart >= trip.fuelPctEnd
-                    && (trip.fuelPctStart - trip.fuelPctEnd) >= 1.0
-                    && config.getTankCapacityL() > 0) {
-                litres = ((trip.fuelPctStart - trip.fuelPctEnd) / 100.0) * config.getTankCapacityL();
-            }
+            double litres = TripPricing.litresUsed(trip, config.getTankCapacityL());
 
             if (litres > 0) {
                 double pricePerL = config.getFuelPricePerL();
@@ -1497,45 +1402,7 @@ public class TripApiHandler {
         }
     }
 
-    /**
-     * Get an integer query parameter with a default value.
-     */
-    private int getIntParam(Map<String, String> params, String key, int defaultValue) {
-        String value = params.get(key);
-        if (value == null || value.isEmpty()) return defaultValue;
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    /**
-     * Get a long query parameter with a default value. Used for epoch-ms
-     * range bounds, which overflow the int range {@link #getIntParam} parses.
-     */
-    private long getLongParam(Map<String, String> params, String key, long defaultValue) {
-        String value = params.get(key);
-        if (value == null || value.isEmpty()) return defaultValue;
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    /**
-     * Build an error response with the given message and HTTP status code.
-     */
     private JSONObject errorResponse(String message, int status) {
-        JSONObject response = new JSONObject();
-        try {
-            response.put("success", false);
-            response.put("error", message);
-            response.put("_status", status);
-        } catch (Exception e) {
-            logger.error("Error building error response", e);
-        }
-        return response;
+        return AnalyticsResponses.error(message, status, logger::error);
     }
 }

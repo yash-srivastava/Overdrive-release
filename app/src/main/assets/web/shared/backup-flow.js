@@ -25,6 +25,11 @@
         }
         return fb;
     }
+    // "Label: value" from the catalog, so each language sets its own spacing.
+    function labelValue(label, value) {
+        var v = window.BYD && BYD.i18n && BYD.i18n.t ? BYD.i18n.t('common.label_value', { label: label, value: value }) : null;
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    }
     function toast(msg, type) {
         if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, type || 'info');
         else console.log('[Backup] ' + msg);
@@ -170,17 +175,18 @@
                 var data;
                 try { data = resp.body ? JSON.parse(resp.body) : null; } catch (e) { data = null; }
                 if (!resp.ok || !data || data.error) {
-                    toast(t('backup.export_failed', 'Export failed') + ': ' +
-                        ((data && data.error) || ('HTTP ' + resp.status)), 'error');
+                    toast(labelValue(t('backup.export_failed', 'Export failed'),
+                        (data && data.error) || ('HTTP ' + resp.status)), 'error');
                     return;
                 }
-                triggerDownload(resp.body, buildFilename(data));
-                toast(t('backup.export_done', 'Backup downloaded'), 'success');
+                if (triggerDownload(resp.body, buildFilename(data))) {
+                    toast(t('backup.export_done', 'Backup downloaded'), 'success');
+                }
             })
             .catch(function (e) {
                 done();
-                toast(t('backup.export_failed', 'Export failed') + ': ' +
-                    ((e && e.message) || t('errors.network', 'network error')), 'error');
+                toast(labelValue(t('backup.export_failed', 'Export failed'),
+                    (e && e.message) || t('errors.network', 'network error')), 'error');
             });
     }
 
@@ -197,27 +203,38 @@
 
     // Blob download — supported on the Chrome 58 head-unit WebView.
     function triggerDownload(text, filename) {
+        var url, a;
+        function cleanup() {
+            try {
+                if (a && a.parentNode) a.parentNode.removeChild(a);
+            } finally {
+                if (url) URL.revokeObjectURL(url);
+            }
+        }
         try {
             var blob = new Blob([text], { type: 'application/json' });
-            var url = URL.createObjectURL(blob);
-            var a = document.createElement('a');
+            url = URL.createObjectURL(blob);
+            a = document.createElement('a');
             a.href = url;
             a.download = filename;
             document.body.appendChild(a);
             a.click();
-            setTimeout(function () {
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
-            }, 1000);
+            setTimeout(cleanup, 1000);
+            return true;
         } catch (e) {
+            cleanup();
             // Fallback: open the JSON in a new tab so the user can save manually.
             try {
                 var w = window.open('', '_blank');
-                if (w) { w.document.title = filename; w.document.body.textContent = text; }
-            } catch (e2) {
-                toast(t('backup.download_unsupported',
-                    'Could not start the download on this browser.'), 'error');
-            }
+                if (w) {
+                    w.document.title = filename;
+                    w.document.body.textContent = text;
+                    return false;
+                }
+            } catch (e2) { /* fallback unavailable */ }
+            toast(t('backup.download_unsupported',
+                'Could not start the download on this browser.'), 'error');
+            return false;
         }
     }
 
@@ -225,12 +242,21 @@
 
     // Trip-history bundles can be much larger than settings-only backups.
     var MAX_IMPORT_BYTES = 32 * 1024 * 1024;   // matches native cap + backup HTTP cap
+    var previewGeneration = 0;
 
     function onFileChosen(ev) {
         var file = ev.target && ev.target.files && ev.target.files[0];
         // Reset the input so re-choosing the same file fires change again.
         if (ev.target) ev.target.value = '';
         if (!file) return;
+        // Replace an unconfirmed preview, but leave an active restore/result alone.
+        if ($('bkModalBg')) {
+            var confirm = $('bkConfirm');
+            if (!confirm || confirm.disabled) return;
+            closeModal();
+        }
+        // Even an invalid new file supersedes a previous pending selection.
+        var generation = ++previewGeneration;
         // Reject oversized files BEFORE readAsText pulls the whole thing into
         // memory (a real bundle is a few KB; a 100MB pick would balloon the
         // Chrome-58 WebView heap on the head unit). file.size is bytes.
@@ -240,21 +266,22 @@
         }
         var reader = new FileReader();
         reader.onload = function () {
+            if (generation !== previewGeneration) return;
             var text = reader.result;
-            var parsed;
-            try { parsed = JSON.parse(text); } catch (e) {
+            try { JSON.parse(text); } catch (e) {
                 toast(t('backup.invalid_file', 'That file is not a valid Overdrive backup.'), 'error');
                 return;
             }
-            previewRestore(text, parsed);
+            previewRestore(text, generation);
         };
         reader.onerror = function () {
+            if (generation !== previewGeneration) return;
             toast(t('backup.read_failed', 'Could not read the file.'), 'error');
         };
         reader.readAsText(file);
     }
 
-    function previewRestore(rawText, parsed) {
+    function previewRestore(rawText, generation) {
         fetch('/api/backup/import/preview', {
             method: 'POST',
             credentials: 'same-origin',
@@ -263,6 +290,7 @@
         })
         .then(function (r) { return r.text().then(function (txt) { return { ok: r.ok, body: txt }; }); })
         .then(function (resp) {
+            if (generation !== previewGeneration) return;
             var res;
             try { res = resp.body ? JSON.parse(resp.body) : null; } catch (e) { res = null; }
             if (!resp.ok || !res) { toast(t('backup.preview_failed', 'Could not validate the backup.'), 'error'); return; }
@@ -273,8 +301,9 @@
             showRestoreConfirm(rawText, res.warnings || []);
         })
         .catch(function (e) {
-            toast(t('backup.preview_failed', 'Could not validate the backup.') + ': ' +
-                ((e && e.message) || ''), 'error');
+            if (generation !== previewGeneration) return;
+            toast(labelValue(t('backup.preview_failed', 'Could not validate the backup.'),
+                (e && e.message) || ''), 'error');
         });
     }
 
@@ -330,8 +359,8 @@
         })
         .catch(function (e) {
             if (btn) { btn.disabled = false; btn.textContent = t('backup.restore_confirm', 'Restore'); }
-            toast(t('backup.restore_failed', 'Restore failed.') + ': ' +
-                ((e && e.message) || t('errors.network', 'network error')), 'error');
+            toast(labelValue(t('backup.restore_failed', 'Restore failed.'),
+                (e && e.message) || t('errors.network', 'network error')), 'error');
         });
     }
 

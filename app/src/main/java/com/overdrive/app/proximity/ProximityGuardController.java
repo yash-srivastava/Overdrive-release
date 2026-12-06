@@ -43,7 +43,6 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
         POST_RECORD    // Countdown after radar safe
     }
     
-    private final Context context;
     private final GpuSurveillancePipeline pipeline;
     private final ProximityRadarMonitor radarMonitor;
     private final ProximityRecordingHandler recordingHandler;
@@ -74,7 +73,6 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
     private volatile boolean redEscalatedThisSession = false;
     
     public ProximityGuardController(Context context, GpuSurveillancePipeline pipeline) {
-        this.context = context;
         this.pipeline = pipeline;
         
         // Load config
@@ -102,7 +100,6 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
      * Transitions from IDLE to MONITORING.
      * 
      * Note: The "enabled" state is controlled by RecordingModeManager's mode selection.
-     * When mode is PROXIMITY_GUARD, this controller should start regardless of config.enabled.
      */
     public synchronized void start() {
         if (closed) {
@@ -116,10 +113,6 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
 
         // Reload config in case it changed (for trigger level, pre/post record settings)
         config = loadConfig();
-
-        // SOTA: Don't check config.isEnabled() here - the mode selection in RecordingModeManager
-        // is the source of truth for whether proximity guard should be active.
-        // The config.enabled flag is deprecated/redundant.
 
         // Push the proximity tab's pre-record duration into the encoder.
         // Without this, the encoder's pre-record window stays at whatever
@@ -164,17 +157,10 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
         if (currentState == State.RECORDING || currentState == State.POST_RECORD) {
             cancelPostRecordTimer();
             recordingHandler.stopRecording();
-            com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStopped();
+            com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStopped();
         }
 
         transitionTo(State.IDLE);
-    }
-    
-    /**
-     * Get current state.
-     */
-    public State getCurrentState() {
-        return currentState;
     }
     
     /**
@@ -279,7 +265,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
                 // Start new recording. (RED-tracking handled at method top.)
                 transitionTo(State.RECORDING);
                 recordingHandler.startRecording(level);
-                com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStarted();
+                com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStarted();
                 break;
 
             case POST_RECORD:
@@ -338,7 +324,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
             case MONITORING:
                 transitionTo(State.RECORDING);
                 recordingHandler.startBlindSpotRecording();
-                com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStarted();
+                com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStarted();
                 break;
 
             case POST_RECORD:
@@ -477,6 +463,11 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
                 // Stay on the event profile — the post-record window is still
                 // capturing event aftermath and should remain full quality.
                 break;
+        }
+        // Tell the OEM DVR (opt-in throttle) whether the low-power monitor is waiting.
+        try {
+            com.overdrive.app.recording.OemDashcamMirror.onProximityMonitorFps(desiredCameraFps());
+        } catch (Throwable ignored) {
         }
     }
 
@@ -682,7 +673,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
                     logger.info("Post-record timer expired (after " + countdownSeconds
                             + "s) - stopping recording");
                     recordingHandler.stopRecording();
-                    com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStopped();
+                    com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStopped();
                     transitionTo(State.MONITORING);
                 }
             }

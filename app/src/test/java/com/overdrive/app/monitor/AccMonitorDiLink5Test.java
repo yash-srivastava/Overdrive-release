@@ -132,6 +132,84 @@ public class AccMonitorDiLink5Test {
         assertTrue(pendingSources.summary().contains("raw={all local power sources unavailable; "));
     }
 
+    private static DiLink5IgnitionEvidence.Sample vehicleSample(int power, int ready, int evReady, long atMs) {
+        return vehicleSample(power, ready, evReady, atMs, "");
+    }
+
+    private static DiLink5IgnitionEvidence.Sample driverReadySample(long atMs) {
+        String brake = "event count:56, lastEvent:Property:0x21403a05,status: 0,timestamp:"
+                + (atMs * 1_000_000L) + ",zone:0x0,floatValues: [],int32Values: [1]\n";
+        return vehicleSample(3, 1, 1, atMs, brake);
+    }
+
+    private static DiLink5IgnitionEvidence.Sample vehicleSample(
+            int power, int ready, int evReady, long atMs, String brake) {
+        String dump = brake;
+        String[] ids = {"0f", "65", "91"};
+        int[] values = {power, ready, evReady};
+        for (int i = 0; i < ids.length; i++) {
+            dump += "event count:1, lastEvent:Property:0x214050" + ids[i]
+                    + ",status: 0,timestamp:" + (atMs * 1_000_000L + i)
+                    + ",zone:0x0,floatValues: [],int32Values: [" + values[i] + "]\n";
+        }
+        return new DiLink5IgnitionEvidence.History().admit(
+                DiLink5IgnitionEvidence.parse(dump, atMs * 1_000_000L + 3, "10=PowerMode Display on"));
+    }
+
+    @Test public void parkedReadySequenceUsesExistingTransitionAdmissionEvenWhenAlreadyOnAtStart() {
+        AccMonitor.IgnitionEdges edges = new AccMonitor.IgnitionEdges();
+        AccMonitor.DiLink5AccObservation awake =
+                AccMonitor.resolveDiLink5AccObservation(-1, false, true, false, "display on");
+        DiLink5IgnitionEvidence.Sample initial = driverReadySample(500);
+        assertEquals(Boolean.TRUE, AccMonitor.admitDiLink5AccObservation(
+                edges.resolveSealion7(awake, initial, false, 10_000, false),
+                false));
+        assertEquals(500L, edges.resolveSealion7(awake, initial, false, 10_000, false).vehicleEventMs);
+        edges.admit(true, 500);
+        assertEquals(Boolean.FALSE, AccMonitor.admitDiLink5AccObservation(
+                edges.resolveSealion7(awake, vehicleSample(1, 0, 0, 15_100), false, 20_000, false), true));
+        long completedOffAt = edges.resolveSealion7(awake, vehicleSample(1, 0, 0, 15_100), false, 20_000, false).vehicleEventMs;
+        edges.admit(false, completedOffAt);
+        // READY completed while the OFF dump and IPC were still in flight.
+        assertEquals(Boolean.TRUE, vehicleSample(3, 1, 1, 15_150)
+                .accOnAfter(edges.opposingEdge(true, false, 20_050)));
+        assertNull(AccMonitor.admitDiLink5AccObservation(edges.resolveSealion7(awake, initial, true, 25_000, false), false));
+
+        DiLink5IgnitionEvidence.Sample delayed = vehicleSample(3, 0, 0, 29_000);
+        AccMonitor.DiLink5AccObservation settling = edges.resolveSealion7(awake, delayed, true, 30_000, false);
+        assertFalse(settling.strong);
+        assertNull(AccMonitor.admitDiLink5AccObservation(settling, false));
+        // An independent, recent ACC_ON broadcast still corroborates the existing weak IVI source.
+        assertEquals(Boolean.TRUE, AccMonitor.admitDiLink5AccObservation(settling, true));
+
+        DiLink5IgnitionEvidence.Sample restarted = driverReadySample(34_000);
+        assertEquals(Boolean.TRUE, AccMonitor.admitDiLink5AccObservation(edges.resolveSealion7(awake, restarted, true, 35_000, false), false));
+        AccMonitor.DiLink5AccObservation stopped =
+                AccMonitor.resolveDiLink5AccObservation(0, false, true, false, "accanim=1");
+        assertEquals(Boolean.FALSE, edges.resolveSealion7(stopped, restarted, false, 35_000, true).accOn);
+        AccMonitor.DiLink5AccObservation conflict =
+                AccMonitor.resolveDiLink5AccObservation(-1, false, true, true, "awake + stopped");
+        assertNull(edges.resolveSealion7(conflict, restarted, false, 35_000, true).accOn);
+    }
+
+    @Test public void originalOffTimeSurvivesIpcReplayAndColdParkMarkerCannotRenewItsOwnAge() {
+        AccMonitor.IgnitionEdges camera = new AccMonitor.IgnitionEdges();
+        // Both processes cold, legacy marker present. Its wall timestamp can jump at ignition.
+        assertEquals(4_000, camera.opposingEdge(true, true, 4_000));
+        assertEquals(4_000, camera.opposingEdge(true, true, 9_000));
+        // A surviving sentry replays the actual earlier OFF. The first READY tuple is
+        // newer than that OFF even if the camera receives the replay after switching on.
+        camera.admit(false, 1_000);
+        assertEquals(1_000, camera.opposingEdge(true, true, 10_000));
+        assertEquals(Boolean.TRUE, vehicleSample(3, 1, 1, 2_000)
+                .accOnAfter(camera.opposingEdge(true, true, 11_000)));
+        camera.admit(false, 12_000);
+        assertEquals(1_000, camera.since(false));
+        camera.admit(true, 13_000);
+        camera.opposingEdge(true, false, 14_000);
+        assertEquals(15_000, camera.opposingEdge(true, true, 15_000));
+    }
+
     @Test
     public void accAnimUsesExistingZeroOnOneOffContract() {
         assertEquals(1, AccMonitor.classifyAccAnim("0"));

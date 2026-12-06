@@ -536,6 +536,7 @@ public final class Di5ParkedPowerHold {
             hardware.log("Di5 keep-alive: 12V CUTOFF — " + voltageGuard.latchReason()
                     + "; releasing every lever and latching off until ACC ON or charging");
             releaseLocked("voltage cutoff", true);
+            try { com.overdrive.app.server.timeline.TimelineJournal.note("power", "stopped", "lv_low", null); } catch (Throwable ignored) { }
             writeStatusLocked();
             return;
         }
@@ -826,6 +827,12 @@ public final class Di5ParkedPowerHold {
                 && (mcuLastWriteRejected || mcuWakeAttempts >= WAKE_FAST_RETRY_ATTEMPTS)) {
             // A rejected write, or exhausted fast wake retries: stay on the
             // re-assert cadence instead of hammering the HAL every tick.
+            return;
+        }
+        // MCU HAL gone for this park (status polling gave up) and the power hold never landed
+        // because the power device itself is absent (rc MIN_VALUE: nothing was written): further
+        // writes are no-ops, so stop instead of logging one every cadence all night (#1588).
+        if (statusGivenUp && !mcuPowerHoldAsserted && mcuPowerHoldLastRc == Integer.MIN_VALUE) {
             return;
         }
         lastMcuAssertAtMs = now;

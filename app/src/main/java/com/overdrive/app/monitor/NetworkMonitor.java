@@ -47,8 +47,8 @@ public class NetworkMonitor {
     /**
      * Placeholder published as the SSID while the unit is on Wi-Fi but the network name is
      * hidden or unreadable. Shared contract: NetworkEvent publishes it unchanged into the
-     * automation state and {@code Policy.ssidKnown} treats it (together with "" and any
-     * value containing "unknown") as "name not known". There is no second placeholder.
+     * automation state and {@code Policy.ssidKnown} treats it (together with "" and exact
+     * Android redaction markers) as "name not known". There is no second placeholder.
      */
     public static final String SSID_UNKNOWN_PLACEHOLDER = "WiFi";
 
@@ -65,7 +65,12 @@ public class NetworkMonitor {
     private static volatile boolean wifiMeteredHintKnown;
     private static volatile String ipAddress = "";
     private static volatile int signalPercent = -1;
-    private static volatile long lastUpdate = 0;
+    // Wi-Fi RSSI in dBm; Integer.MIN_VALUE when not on Wi-Fi or unknown.
+    private static volatile int rssiDbm = Integer.MIN_VALUE;
+    // Cache age must not depend on GPS/NTP wall-clock corrections.
+    private static volatile long lastUpdateElapsed = -1L;
+    // Serialize expensive probes, independently of the auto-update route/metering lock.
+    private static final NetworkRefreshGate REFRESH_GATE = new NetworkRefreshGate();
     private static volatile Context appContext;
     private static volatile boolean shellFallbackLogged = false;
     private static volatile boolean wifiServiceReadLogged = false;
@@ -93,6 +98,10 @@ public class NetworkMonitor {
      * per 10 s. Bounded: every shell command returns within {@link #SHELL_DEADLINE_MS}.
      */
     public static void refresh() {
+        REFRESH_GATE.force(NetworkMonitor::refreshNow);
+    }
+
+    private static void refreshNow() {
         // Try Android APIs first
         if (appContext != null && tryAndroidApis()) {
             return;
@@ -144,19 +153,19 @@ public class NetworkMonitor {
                 networkType = "wifi";
                 ipAddress = ip;
                 readWifiDetailsAndroid();
-                lastUpdate = System.currentTimeMillis();
+                lastUpdateElapsed = SystemClock.elapsedRealtime();
                 return true;
             } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
                 networkType = "cellular";
                 ipAddress = ip;
                 clearWifiDetails();
-                lastUpdate = System.currentTimeMillis();
+                lastUpdateElapsed = SystemClock.elapsedRealtime();
                 return true;
             } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
                 networkType = "ethernet";
                 ipAddress = ip;
                 clearWifiDetails();
-                lastUpdate = System.currentTimeMillis();
+                lastUpdateElapsed = SystemClock.elapsedRealtime();
                 return true;
             }
 
@@ -183,6 +192,8 @@ public class NetworkMonitor {
     private static void readWifiDetailsAndroid() {
         wifiMeteredHint = false; // only the shell probe below can read it
         wifiMeteredHintKnown = false;
+        signalPercent = -1;
+        rssiDbm = Integer.MIN_VALUE;
         try {
             WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
             if (wm == null) {
@@ -206,7 +217,8 @@ public class NetworkMonitor {
                 wifiSsid = ssid;
             }
             int rssi = info.getRssi();
-            signalPercent = Math.max(0, Math.min(100, (rssi + 90) * 100 / 60));
+            signalPercent = signalPercentForRssi(rssi);
+            rssiDbm = usableRssi(rssi);
         } catch (Exception e) {
             CameraDaemon.log("NetworkMonitor: WifiInfo error: " + e.getMessage());
             wifiSsid = SSID_UNKNOWN_PLACEHOLDER;
@@ -217,6 +229,7 @@ public class NetworkMonitor {
     private static void clearWifiDetails() {
         wifiSsid = "";
         signalPercent = -1;
+        rssiDbm = Integer.MIN_VALUE;
         wifiMeteredHint = false;
         wifiMeteredHintKnown = false;
     }
@@ -236,7 +249,7 @@ public class NetworkMonitor {
                 String ssid = shellGetWifiSsid();
                 wifiSsid = (ssid != null && !ssid.isEmpty()) ? ssid : SSID_UNKNOWN_PLACEHOLDER;
                 shellGetWifiSignal();
-                lastUpdate = System.currentTimeMillis();
+                lastUpdateElapsed = SystemClock.elapsedRealtime();
                 return;
             }
 
@@ -247,7 +260,7 @@ public class NetworkMonitor {
                     networkType = "cellular";
                     ipAddress = rmnetIp;
                     clearWifiDetails();
-                    lastUpdate = System.currentTimeMillis();
+                    lastUpdateElapsed = SystemClock.elapsedRealtime();
                     return;
                 }
             }
@@ -257,7 +270,7 @@ public class NetworkMonitor {
                 networkType = "ethernet";
                 ipAddress = ethIp;
                 clearWifiDetails();
-                lastUpdate = System.currentTimeMillis();
+                lastUpdateElapsed = SystemClock.elapsedRealtime();
                 return;
             }
 
@@ -265,7 +278,7 @@ public class NetworkMonitor {
             networkType = "none";
             ipAddress = "";
             clearWifiDetails();
-            lastUpdate = System.currentTimeMillis();
+            lastUpdateElapsed = SystemClock.elapsedRealtime();
         } catch (Exception e) {
             CameraDaemon.log("NetworkMonitor: shell fallback error: " + e.getMessage());
         }
@@ -277,7 +290,7 @@ public class NetworkMonitor {
      * entries; preserve the first valid IPv4 address for each interface.
      */
     private static java.util.Map<String, String> shellInterfaceIpv4Snapshot() {
-        String output = BoundedShell.run("ip addr show", SHELL_DEADLINE_MS).output;
+        String output = BoundedShell.run("ip addr show 2>/dev/null", SHELL_DEADLINE_MS).output;
         java.util.Map<String, String> addresses = new java.util.HashMap<>();
         String currentIface = null;
         for (String line : output.split("\n")) {
@@ -396,7 +409,8 @@ public class NetworkMonitor {
     private static void shellGetWifiSignal() {
         Integer probed = lastShellRssi;
         if (probed != null) {
-            signalPercent = Math.max(0, Math.min(100, (probed + 90) * 100 / 60));
+            signalPercent = signalPercentForRssi(probed);
+            rssiDbm = usableRssi(probed);
             return;
         }
         String wpa = firstLine(BoundedShell.run(
@@ -404,11 +418,25 @@ public class NetworkMonitor {
         if (wpa.startsWith("RSSI=")) {
             try {
                 int rssi = Integer.parseInt(wpa.substring(5).trim());
-                signalPercent = Math.max(0, Math.min(100, (rssi + 90) * 100 / 60));
+                signalPercent = signalPercentForRssi(rssi);
+                rssiDbm = usableRssi(rssi);
                 return;
             } catch (NumberFormatException ignored) {}
         }
         signalPercent = -1;
+        rssiDbm = Integer.MIN_VALUE;
+    }
+
+    // -127 is Android's "no reading"; anything at or above 0 dBm is not a real signal.
+    private static int usableRssi(int rssi) {
+        return rssi > -127 && rssi < 0 ? rssi : Integer.MIN_VALUE;
+    }
+
+    /** Keep unavailable RSSI distinct from a genuine zero-percent signal. */
+    static int signalPercentForRssi(int rssi) {
+        int usable = usableRssi(rssi);
+        return usable == Integer.MIN_VALUE
+                ? -1 : Math.max(0, Math.min(100, (usable + 90) * 100 / 60));
     }
 
     private static String firstLine(String text) {
@@ -421,6 +449,12 @@ public class NetworkMonitor {
 
     // ==================== STATUS API ====================
 
+    /** A missing timestamp or an invalid elapsed age cannot represent a fresh cache. */
+    static boolean needsNetworkRefresh(long lastElapsed, long nowElapsed) {
+        long age = nowElapsed - lastElapsed;
+        return lastElapsed < 0L || age < 0L || age > 10_000L;
+    }
+
     /**
      * Get network info as JSON for the /status endpoint.
      * Auto-refreshes if data is older than 10 seconds.
@@ -430,19 +464,22 @@ public class NetworkMonitor {
      * {@code meteredHintKnown} (whether that flag could be read at all).
      */
     public static JSONObject getNetworkInfo() {
-        if (System.currentTimeMillis() - lastUpdate > 10000) {
-            refresh();
-        }
-        JSONObject net = new JSONObject();
-        try {
-            net.put("type", networkType);
-            net.put("ssid", wifiSsid);
-            net.put("ip", ipAddress);
-            net.put("signal", signalPercent);
-            net.put("meteredHint", wifiMeteredHint);
-            net.put("meteredHintKnown", wifiMeteredHintKnown);
-        } catch (Exception ignored) {}
-        return net;
+        return REFRESH_GATE.read(
+                () -> needsNetworkRefresh(lastUpdateElapsed, SystemClock.elapsedRealtime()),
+                NetworkMonitor::refreshNow, () -> {
+                    JSONObject net = new JSONObject();
+                    try {
+                        net.put("type", networkType);
+                        net.put("ssid", wifiSsid);
+                        net.put("ip", ipAddress);
+                        net.put("signal", signalPercent);
+                        net.put("meteredHint", wifiMeteredHint);
+                        net.put("meteredHintKnown", wifiMeteredHintKnown);
+                        int rssi = rssiDbm;
+                        if ("wifi".equals(networkType) && rssi != Integer.MIN_VALUE) net.put("rssiDbm", rssi);
+                    } catch (Exception ignored) {}
+                    return net;
+                });
     }
 
     /**
@@ -452,6 +489,103 @@ public class NetworkMonitor {
      * (refreshes at most once per 10 s); call that, then read the accessors.
      */
     public static String getNetworkType() { return networkType; }
+
+    /** Auto-update admission: cached Wi-Fi state AND an IPv4 route out of wlan0, probed at most every 10 s. */
+    private static volatile long lastAutoUpdateRouteCheckElapsed = -1L;
+    private static volatile boolean lastAutoUpdateWifiRoute;
+
+    public static synchronized boolean isAutoUpdateWifiRoute() {
+        getNetworkInfo(); // shared 10-second refresh bound, including shell fallback
+        if (!"wifi".equals(networkType)) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (lastAutoUpdateRouteCheckElapsed >= 0
+                && now - lastAutoUpdateRouteCheckElapsed < 10_000L) {
+            return lastAutoUpdateWifiRoute;
+        }
+        // wlan0 can keep its address after traffic fails over to cellular.
+        BoundedShell.Result route = BoundedShell.run(
+                "ip -4 route get 1.1.1.1 2>/dev/null", SHELL_DEADLINE_MS);
+        boolean wifiRoute = route.ok() && java.util.regex.Pattern.compile(
+                "(?:^|\\s)dev\\s+wlan0(?:\\s|$)").matcher(route.output).find();
+        lastAutoUpdateWifiRoute = wifiRoute;
+        lastAutoUpdateRouteCheckElapsed = now;
+        return wifiRoute;
+    }
+
+    /** Effective metering of the connected Wi-Fi (owner setting + hints), cached 10 s; unknown counts as metered. */
+    private static volatile long lastOwnerMeteringCheckElapsed = -1L;
+    private static volatile String lastOwnerMeteringKey = "";
+    private static volatile boolean lastOwnerWifiUnmetered;
+    // Edge-triggered diagnostics, guarded by the class lock.
+    private static boolean lastOwnerBinderEvidenceUnavailable;
+    private static String lastOwnerMeteringVerdict;
+
+    public static synchronized boolean isAutoUpdateWifiOwnerUnmetered(Context context) {
+        if (context == null || !"wifi".equals(networkType)) {
+            // A new Wi-Fi connection is a new evidence-admission episode.
+            lastOwnerBinderEvidenceUnavailable = false;
+            lastOwnerMeteringVerdict = null;
+            return false;
+        }
+        String key = wifiSsid + "|" + ipAddress;
+        long now = SystemClock.elapsedRealtime();
+        if (key.equals(lastOwnerMeteringKey) && lastOwnerMeteringCheckElapsed >= 0
+                && now - lastOwnerMeteringCheckElapsed < 10_000L) {
+            return lastOwnerWifiUnmetered;
+        }
+        boolean result = readEffectiveWifiUnmetered(context);
+        lastOwnerMeteringKey = key;
+        lastOwnerMeteringCheckElapsed = now;
+        lastOwnerWifiUnmetered = result;
+        return result;
+    }
+
+    private static boolean readEffectiveWifiUnmetered(Context context) {
+        if (android.os.Process.myUid() == 2000) {
+            // The daemon Context reports package "android": WifiManager redacts networkId and
+            // DiLink 5 ConnectivityManager rejects the UID. Read id and saved config as shell.
+            WifiConnectionInfoReader.OwnerMetering owner =
+                    WifiConnectionInfoReader.readOwnerMetering(SHELL_DEADLINE_MS);
+            if (owner == null) {
+                if (!lastOwnerBinderEvidenceUnavailable) {
+                    lastOwnerBinderEvidenceUnavailable = true;
+                    CameraDaemon.log("Auto-update Wi-Fi: owner binder evidence unavailable ("
+                            + WifiConnectionInfoReader.lastOwnerFailure() + "); refusing UID 2000");
+                }
+                lastOwnerMeteringVerdict = null;
+                return false;
+            }
+            if (lastOwnerBinderEvidenceUnavailable) {
+                lastOwnerBinderEvidenceUnavailable = false;
+                CameraDaemon.log("Auto-update Wi-Fi: owner binder evidence restored (UID 2000)");
+            }
+            boolean accepted = WifiMeteringPolicy.isUnmetered(owner.ownerOverride,
+                    owner.apMeteredHint, owner.savedMeteredHint);
+            String verdict = (accepted ? "accepted UID 2000 unmetered" : "refused UID 2000 metered")
+                    + " wlan0 (shell binder networkId=" + owner.networkId
+                    + ", ownerOverride=" + owner.ownerOverride
+                    + ", savedHint=" + owner.savedMeteredHint
+                    + ", apHint=" + owner.apMeteredHint + ")";
+            if (!verdict.equals(lastOwnerMeteringVerdict)) {
+                lastOwnerMeteringVerdict = verdict;
+                CameraDaemon.log("Auto-update Wi-Fi: " + verdict);
+            }
+            return accepted;
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    && !cm.isActiveNetworkMetered();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
 
     /** True when the last known network type is WiFi. */
     public static boolean isWifiConnected() { return "wifi".equals(networkType); }

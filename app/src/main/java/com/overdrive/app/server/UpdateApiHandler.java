@@ -42,7 +42,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class UpdateApiHandler {
 
-    private static final String TAG = "UpdateApi";
     private static final String PROGRESS_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json");
 
     // One install at a time. AtomicReference so we don't hold an updater past
@@ -68,13 +67,27 @@ public class UpdateApiHandler {
         // (?value=…) still route here.
         if (path.startsWith("/api/update/channel")) {
             if (method.equals("GET")) { handleGetChannel(out); return true; }
-            if (method.equals("POST")) { handleSetChannel(path, out); return true; }
+            if (method.equals("POST")) {
+                // An older build would not know the lock.
+                if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_the_update_channel"), out)) return true;
+                handleSetChannel(path, out);
+                return true;
+            }
+        }
+        if (path.startsWith("/api/update/auto")) {
+            if (method.equals("GET")) { handleGetAuto(out); return true; }
+            if (method.equals("POST")) {
+                if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automatic_updates"), out)) return true;
+                handleSetAuto(path, out);
+                return true;
+            }
         }
         if (path.startsWith("/api/update/versions") && method.equals("GET")) {
             handleVersions(out);
             return true;
         }
         if (path.startsWith("/api/update/install") && method.equals("POST")) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.install_an_update"), out)) return true;
             handleInstall(path, out);
             return true;
         }
@@ -111,76 +124,22 @@ public class UpdateApiHandler {
             JSONObject r = new JSONObject();
             r.put("available", false);
             r.put("channel", channel);
-            r.put("currentVersion", AppUpdater.getDisplayVersion(ctx));
+            r.put("currentVersion", AppUpdater.getDisplayVersionFromFile());
             r.put("catalogEndpoint", "/api/update/versions");
             HttpResponse.sendJson(out, r.toString());
             return;
         }
 
-        // Run synchronously by blocking on a callback latch. AppUpdater.checkForUpdate
-        // dispatches to its own executor + posts to mainHandler, so we wait here.
-        // Cap wait at 12s so the tunnel timeout (typically 30s) has plenty
-        // of headroom to deliver the response. Public tunnels (zrok, free
-        // Cloudflared) sometimes terminate idle connections aggressively
-        // around the 20-30s mark, leaving the user with the dreaded empty
-        // body. 12s + a couple seconds for the server to format and send
-        // is well inside that window.
-        final Object lock = new Object();
-        final boolean[] done = {false};
-        final JSONObject[] resultRef = {null};
-
-        AppUpdater updater = new AppUpdater(ctx);
-        updater.checkForUpdate(new AppUpdater.UpdateCallback() {
-            @Override public void onUpdateAvailable(String currentVersion, String newVersion, String releaseNotes) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", true);
-                    r.put("channel", channel);
-                    r.put("currentVersion", currentVersion);
-                    r.put("remoteVersion", newVersion);
-                    r.put("releaseNotes", releaseNotes != null ? releaseNotes : "");
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                signal(lock, done);
-            }
-            @Override public void onNoUpdate(String currentVersion) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", false);
-                    r.put("channel", channel);
-                    r.put("currentVersion", currentVersion);
-                    r.put("remoteVersion", currentVersion);
-                    r.put("releaseNotes", "");
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                signal(lock, done);
-            }
-            @Override public void onError(String error) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", false);
-                    r.put("channel", channel);
-                    r.put("error", error != null ? error : "unknown");
-                    r.put("currentVersion", AppUpdater.getDisplayVersion(ctx));
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                signal(lock, done);
-            }
-        });
-
-        synchronized (lock) {
-            if (!done[0]) lock.wait(12_000);
-        }
-        // Release per-instance executor + tunnel-poll scheduler. The
-        // updater is a one-shot for this request — without close() its
-        // AdbDaemonLauncher's executor stays parked for the JVM. Idempotent.
-        try { updater.close(); } catch (Exception ignored) {}
-
-        if (resultRef[0] == null) {
+        JSONObject result = UpdateQueries.check(ctx);
+        if (result == null) {
             HttpResponse.sendJsonError(out, Messages.get("errors.update_check_timed_out"));
             return;
         }
-        HttpResponse.sendJson(out, resultRef[0].toString());
+        result.put("channel", channel);
+        if (!result.has("error") && !result.optBoolean("available")) {
+            result.put("releaseNotes", "");
+        }
+        HttpResponse.sendJson(out, result.toString());
         } catch (Throwable t) {
             // Final safety net: any exception that reaches here means we
             // never sent a response. Log it and emit a JSON error so the
@@ -188,8 +147,8 @@ public class UpdateApiHandler {
             CameraDaemon.log("update/check failed: " + t.getClass().getSimpleName()
                     + ": " + t.getMessage());
             try {
-                HttpResponse.sendJsonError(out,
-                        "Update check failed: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                HttpResponse.sendJsonError(out, Messages.get("errors.update_check_failed_with_detail",
+                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
             } catch (Exception ignored) { /* socket already gone */ }
         }
     }
@@ -205,8 +164,8 @@ public class UpdateApiHandler {
             r.put("channel", channel);
             HttpResponse.sendJson(out, r.toString());
         } catch (Throwable t) {
-            HttpResponse.sendJsonError(out, "Channel read failed: "
-                    + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_channel_read_failed_with_detail",
+                    t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
         }
     }
 
@@ -241,6 +200,37 @@ public class UpdateApiHandler {
         HttpResponse.sendJson(out, r.toString());
     }
 
+    // ================== /api/update/auto ==================
+
+    /** Public-mode can inspect the value, but only the owner can enable it. */
+    private static void handleGetAuto(OutputStream out) throws Exception {
+        com.overdrive.app.config.UnifiedConfigManager.forceReload();
+        JSONObject response = new JSONObject();
+        response.put("enabled", com.overdrive.app.config.UnifiedConfigManager.isAutoUpdateEnabled());
+        response.put("channel", com.overdrive.app.config.UnifiedConfigManager.getUpdateChannel());
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    private static void handleSetAuto(String path, OutputStream out) throws Exception {
+        if (CameraDaemon.isPublicMode()) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_disabled_in_public_mode"));
+            return;
+        }
+        String value = queryParam(path, "enabled");
+        if (!"true".equals(value) && !"false".equals(value)) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_auto_invalid_value"));
+            return;
+        }
+        boolean enabled = "true".equals(value);
+        if (!com.overdrive.app.config.UnifiedConfigManager.setAutoUpdateEnabled(enabled)) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_auto_save_failed"));
+            return;
+        }
+        JSONObject response = new JSONObject();
+        response.put("enabled", enabled);
+        HttpResponse.sendJson(out, response.toString());
+    }
+
     // ================== /api/update/versions ==================
 
     /**
@@ -261,78 +251,32 @@ public class UpdateApiHandler {
             com.overdrive.app.config.UnifiedConfigManager.forceReload();
             final String channel = com.overdrive.app.config.UnifiedConfigManager.getUpdateChannel();
 
-            final Object lock = new Object();
-            final boolean[] done = {false};
-            final JSONObject[] resultRef = {null};
-
-            AppUpdater updater = new AppUpdater(ctx);
-
+            JSONObject result;
             if (AppUpdater.CHANNEL_ALPHA.equals(channel)) {
-                updater.listVersions(new AppUpdater.VersionListCallback() {
-                    @Override public void onResult(java.util.List<AppUpdater.VersionEntry> versions, String currentVersion) {
-                        JSONObject r = new JSONObject();
-                        try {
-                            r.put("channel", channel);
-                            r.put("currentVersion", currentVersion);
-                            JSONArray arr = new JSONArray();
-                            for (AppUpdater.VersionEntry v : versions) arr.put(v.toJson());
-                            r.put("versions", arr);
-                        } catch (Exception ignored) {}
-                        resultRef[0] = r;
-                        signal(lock, done);
-                    }
-                    @Override public void onError(String error) {
-                        JSONObject r = new JSONObject();
-                        try {
-                            r.put("channel", channel);
-                            r.put("error", error != null ? error : "unknown");
-                            r.put("currentVersion", AppUpdater.getDisplayVersion(ctx));
-                        } catch (Exception ignored) {}
-                        resultRef[0] = r;
-                        signal(lock, done);
-                    }
-                });
+                result = UpdateQueries.listVersions(ctx);
             } else {
-                // Braveheart (rolling): one entry derived from the timestamp
-                // check, so the client renders it in the same catalog shape.
-                updater.checkForUpdate(new AppUpdater.UpdateCallback() {
-                    @Override public void onUpdateAvailable(String currentVersion, String newVersion, String releaseNotes) {
-                        resultRef[0] = braveheartCatalog(channel, currentVersion, newVersion, releaseNotes, true);
-                        signal(lock, done);
-                    }
-                    @Override public void onNoUpdate(String currentVersion) {
-                        resultRef[0] = braveheartCatalog(channel, currentVersion, currentVersion, "", false);
-                        signal(lock, done);
-                    }
-                    @Override public void onError(String error) {
-                        JSONObject r = new JSONObject();
-                        try {
-                            r.put("channel", channel);
-                            r.put("error", error != null ? error : "unknown");
-                            r.put("currentVersion", AppUpdater.getDisplayVersion(ctx));
-                        } catch (Exception ignored) {}
-                        resultRef[0] = r;
-                        signal(lock, done);
-                    }
-                });
+                JSONObject check = UpdateQueries.check(ctx);
+                if (check == null || check.has("error")) {
+                    result = check;
+                    if (result != null) result.remove("available");
+                } else {
+                    result = braveheartCatalog(channel, check.optString("currentVersion", null),
+                            check.optString("remoteVersion", null), check.optString("releaseNotes", ""),
+                            check.optBoolean("available"));
+                }
             }
-
-            synchronized (lock) {
-                if (!done[0]) lock.wait(12_000);
-            }
-            try { updater.close(); } catch (Exception ignored) {}
-
-            if (resultRef[0] == null) {
+            if (result == null) {
                 HttpResponse.sendJsonError(out, Messages.get("errors.update_check_timed_out"));
                 return;
             }
-            HttpResponse.sendJson(out, resultRef[0].toString());
+            result.put("channel", channel);
+            HttpResponse.sendJson(out, result.toString());
         } catch (Throwable t) {
             CameraDaemon.log("update/versions failed: " + t.getClass().getSimpleName()
                     + ": " + t.getMessage());
             try {
-                HttpResponse.sendJsonError(out, "Version list failed: "
-                        + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                HttpResponse.sendJsonError(out, Messages.get("errors.update_version_list_failed_with_detail",
+                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
             } catch (Exception ignored) {}
         }
     }
@@ -366,10 +310,9 @@ public class UpdateApiHandler {
      *   - which tunnel is active and whether its URL will change
      *   - the local LAN IP(s) (faster recovery path)
      *   - estimated downtime
-     *   - whether to recommend the in-car app over the webapp (always true:
-     *     BYD wipes the autostart whitelist on every install, and only the
-     *     in-car SetupGuideDialog can deep-link to com.byd.appstartmanagement
-     *     to re-enable it)
+     *   - whether to recommend the in-car app over the webapp (on DiLink 3,
+     *     BYD wipes the autostart whitelist on every install; the in-car setup
+     *     guide can verify it)
      */
     private static void handlePreview(OutputStream out) throws Exception {
         JSONObject r = new JSONObject();
@@ -445,13 +388,18 @@ public class UpdateApiHandler {
         r.put("estimatedDowntimeSeconds", 150);
         r.put("localRecoverySeconds", 60);
 
-        // Always recommend the in-car app: BYD's auto-start whitelist needs
-        // re-checking after every install, and only the in-car SetupGuideDialog
-        // deep-links to com.byd.appstartmanagement.
-        r.put("recommendInApp", true);
-        r.put("recommendInAppReason",
-                "BYD clears the auto-start whitelist on every install. " +
-                "The in-car app prompts you to re-enable it; the webapp can't.");
+        // Recommend the in-car app where BYD's auto-start whitelist needs re-checking
+        // after every install: only the in-car SetupGuideDialog deep-links to
+        // com.byd.appstartmanagement. BYD100F firmware has no such restriction, and
+        // DiLink 5 has no such app: the relaunched app re-grants background access
+        // through the daemon.
+        boolean autoStartRestricted =
+                !com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                        && !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
+        r.put("recommendInApp", autoStartRestricted);
+        if (autoStartRestricted) {
+            r.put("recommendInAppReason", Messages.get("messages.update_recommend_in_app_reason"));
+        }
 
         HttpResponse.sendJson(out, r.toString());
     }
@@ -533,7 +481,8 @@ public class UpdateApiHandler {
                 try { updater.close(); } catch (Exception ignored) {}
                 HttpResponse.sendJsonError(out,
                         Messages.get("errors.update_pre_install_failed_with_detail",
-                                e.getMessage() != null ? e.getMessage() : "resolve failed"));
+                                e.getMessage() != null
+                                        ? AppUpdater.userFacingCheckError(e.getMessage()) : "resolve failed"));
                 return;
             }
         } else {
@@ -581,7 +530,8 @@ public class UpdateApiHandler {
                 // Update check errored — release the gate + per-instance executor.
                 AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
-                HttpResponse.sendJsonError(out, Messages.get("errors.update_pre_install_failed_with_detail", err[0]));
+                HttpResponse.sendJsonError(out, Messages.get("errors.update_pre_install_failed_with_detail",
+                        AppUpdater.userFacingCheckError(err[0])));
                 return;
             }
             if (!available[0]) {
@@ -651,7 +601,7 @@ public class UpdateApiHandler {
                         else if (m.contains("Stopping daemons")) phase = "stopping_daemons";
                         else if (m.contains("Installing")) phase = "installing";
                         else if (m.contains("installed")) phase = "installing";
-                        writeProgress(phase, -1, m, null);
+                        writeProgress(phase, -1, UpdateProgress.stepMessage(phase, m), null);
                     }
                     @Override public void onDownloadProgress(int percent) {
                         // Coalesce: AppUpdater fires this on every percent
@@ -703,73 +653,23 @@ public class UpdateApiHandler {
     // ================== /api/update/progress ==================
 
     private static void handleProgress(OutputStream out) throws Exception {
-        File f = new File(PROGRESS_FILE);
-        if (!f.exists()) {
-            // No install ever started, or the file was cleaned up after a
-            // long-completed install. Return a sentinel "idle".
-            JSONObject r = new JSONObject();
-            r.put("phase", "idle");
-            r.put("percent", -1);
-            r.put("message", "");
-            HttpResponse.sendJson(out, r.toString());
-            return;
-        }
         String json = readTextFile(PROGRESS_FILE);
-        if (json == null || json.isEmpty()) {
-            // Empty/zero-byte read: the non-atomic writeProgress (new FileWriter
-            // truncates-then-writes) leaves a momentary zero-length window a poll
-            // can land in. Return the idle sentinel — same as the malformed-JSON
-            // catch below and the IPC reader (SurveillanceIpcServer
-            // .handleGetUpdateProgress) — rather than {success:false,error} (which
-            // has no phase, so the web renderer drew a blank label / indeterminate
-            // bar for that tick). Keeps the empty-read contract identical on both
-            // surfaces and self-heals on the next write.
-            JSONObject idle = new JSONObject();
-            idle.put("phase", "idle");
-            idle.put("percent", -1);
-            idle.put("message", "");
-            HttpResponse.sendJson(out, idle.toString());
+        if (UpdateProgress.parse(json) == null) {
+            HttpResponse.sendJson(out, UpdateProgress.idle().toString());
             return;
         }
-        // Stale-recovery: if the daemon was killed mid-download (low memory,
-        // crash) the progress file's last writer is gone but the JSON is
-        // frozen at "phase=downloading, percent=42". The webapp would poll
-        // forever showing the wrong state. Detect by comparing ts; anything
-        // older than 5 min in a non-terminal phase is a stuck remnant.
-        // Terminal phases (error, installing@100) are kept as-is since the
-        // user still wants to see the outcome.
+        HttpResponse.sendJson(out, localizeStorageError(json));
+    }
+
+    private static String localizeStorageError(String json) {
         try {
             JSONObject parsed = new JSONObject(json);
-            long ts = parsed.optLong("ts", 0);
-            String phase = parsed.optString("phase", "");
-            boolean terminal = "error".equals(phase) || "idle".equals(phase)
-                    || ("installing".equals(phase) && parsed.optInt("percent", -1) == 100);
-            if (!terminal && ts > 0 && (System.currentTimeMillis() - ts) > 5 * 60 * 1000L) {
-                JSONObject idle = new JSONObject();
-                idle.put("phase", "idle");
-                idle.put("percent", -1);
-                idle.put("message", "");
-                HttpResponse.sendJson(out, idle.toString());
-                return;
-            }
-        } catch (Exception ignored) {
-            // Malformed JSON (torn read from the non-atomic writeProgress
-            // rewrite) → return the idle sentinel, mirroring the IPC reader
-            // (SurveillanceIpcServer.handleGetUpdateProgress). Passing the raw
-            // broken string through made r.json() throw client-side, which
-            // update-flow.js counts as a CONNECTION failure (consecutiveFailures
-            // ++) and nudges the web poller toward false "lost daemon" / give-up
-            // — whereas the same torn read is a harmless keep-polling no-op on
-            // the app/IPC poller. Sentinel-on-malformed keeps both surfaces
-            // self-healing on a single torn read.
-            JSONObject idle = new JSONObject();
-            idle.put("phase", "idle");
-            idle.put("percent", -1);
-            idle.put("message", "");
-            HttpResponse.sendJson(out, idle.toString());
-            return;
+            if (!AppUpdater.isStorageError(parsed.optString("error", null))) return json;
+            parsed.put("error", Messages.get("errors.update_storage_low"));
+            return parsed.toString();
+        } catch (Exception e) {
+            return json;
         }
-        HttpResponse.sendJson(out, json);
     }
 
     // ================== Helpers ==================

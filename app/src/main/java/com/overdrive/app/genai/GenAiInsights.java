@@ -10,15 +10,11 @@ import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.notifications.NotificationBus;
 import com.overdrive.app.notifications.NotificationEvent;
 import com.overdrive.app.server.LocaleManager;
+import com.overdrive.app.server.Messages;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -48,10 +44,13 @@ public final class GenAiInsights {
             DaemonLogger.getInstance("GenAiInsights");
     private static final Object STORE_LOCK = new Object();
     private static final AtomicBoolean GENERATING = new AtomicBoolean(false);
+    private static final int MAX_STORE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_ITEMS = 50;
     private static final int MAX_TEXT_CHARS = 12_000;
     private static final int MAX_TITLE_CHARS = 120;
     private static final int MAX_PROMPT_CHARS = 600;
+    // Provider trouble is often short ("high demand" 503s): a run from an automation tries again instead of losing the day.
+    private static final long[] RETRY_DELAYS_MS = {2 * 60_000L, 10 * 60_000L, 30 * 60_000L};
 
     private static final String INSIGHT_INSTRUCTIONS =
             "Write one concise OverDrive insight for a dashboard inbox. "
@@ -76,8 +75,8 @@ public final class GenAiInsights {
             boolean notify, String source, String language)
             throws GenAiRuntime.GenAiException {
         if (!GENERATING.compareAndSet(false, true)) {
-            throw new GenAiRuntime.GenAiException(
-                    409, "insight_generation_busy",
+            throw failure(409, "insight_generation_busy",
+                    "insight_busy",
                     "Another AI insight is already being generated.");
         }
         try {
@@ -99,14 +98,33 @@ public final class GenAiInsights {
             return false;
         }
         Thread thread = new Thread(() -> {
+            boolean held = true;
             try {
-                generateLocked(
-                        runtime, requestedMode, prompt, notify, source,
-                        LocaleManager.get());
+                for (int attempt = 0; ; attempt++) {
+                    try {
+                        generateLocked(
+                                runtime, requestedMode, prompt, notify, source,
+                                LocaleManager.get());
+                        return;
+                    } catch (GenAiRuntime.GenAiException e) {
+                        if (attempt >= RETRY_DELAYS_MS.length || !retryable(e)) throw e;
+                        logger.warn("Insight generation failed (" + e.code + "): " + e.getMessage()
+                                + "; trying again in " + RETRY_DELAYS_MS[attempt] / 60_000L + " min");
+                    }
+                    // (not held while waiting: an insight asked for by hand meanwhile goes ahead, and stands in)
+                    held = false;
+                    GENERATING.set(false);
+                    Thread.sleep(RETRY_DELAYS_MS[attempt]);
+                    GenAiConfig now = GenAiConfig.fromUnifiedConfig();
+                    if (!now.enabled || !now.isConfigured() || !GENERATING.compareAndSet(false, true)) return;
+                    held = true;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             } catch (Throwable t) {
                 logger.warn("Insight generation failed: " + t.getMessage());
             } finally {
-                GENERATING.set(false);
+                if (held) GENERATING.set(false);
             }
         }, "GenAiInsight");
         thread.setDaemon(true);
@@ -119,23 +137,79 @@ public final class GenAiInsights {
         }
     }
 
+    /** Worth another go later: the provider busy, rate-limited, unreachable, or answering nothing. */
+    static boolean retryable(GenAiRuntime.GenAiException e) {
+        return e.status == 429 || e.status == 503 || "provider_unreachable".equals(e.code)
+                || "empty_provider_response".equals(e.code);
+    }
+
+    /**
+     * The scheduled insight, now, when today's (this week's) time has passed with none made since: the car was asleep
+     * then, or the provider kept failing. For a car start; it runs off the caller's thread.
+     */
+    public static void catchUpAsync() {
+        Thread thread = new Thread(() -> {
+            try {
+                GenAiConfig c = GenAiConfig.fromUnifiedConfig();
+                if (!c.enabled || !c.isConfigured()
+                        || GenAiConfig.INSIGHT_SCHEDULE_OFF.equals(c.insightSchedule)) {
+                    return;
+                }
+                java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
+                if (GenAiConfig.INSIGHT_SCHEDULE_WEEKLY.equals(c.insightSchedule)
+                        && now.getDayOfWeek().getValue() != Math.max(1, Math.min(7, c.insightDay))) {
+                    return;
+                }
+                java.time.ZonedDateTime due = now.toLocalDate()
+                        .atTime(Math.max(0, Math.min(23, c.insightHour)), Math.max(0, Math.min(59, c.insightMinute)))
+                        .atZone(now.getZone());
+                if (now.isBefore(due) || lastScheduledAt() >= due.toInstant().toEpochMilli()) return;
+                if (requestAsync(c.insightMode, "", c.insightNotifications, "schedule")) {
+                    logger.info("Scheduled insight missed at " + due.toLocalTime() + "; making it now");
+                }
+            } catch (Throwable t) {
+                logger.warn("Insight catch-up failed: " + t.getMessage());
+            }
+        }, "GenAiInsightCatchUp");
+        thread.setDaemon(true);
+        try {
+            thread.start();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // When the newest scheduled (or automation-made) insight was made; 0 when none.
+    private static long lastScheduledAt() {
+        synchronized (STORE_LOCK) {
+            ensureLoadedLocked();
+            long newest = 0L;
+            for (JSONObject item : items) {
+                String source = item.optString("source", "");
+                if ("schedule".equals(source) || "automation".equals(source)) {
+                    newest = Math.max(newest, item.optLong("createdAt", 0L));
+                }
+            }
+            return newest;
+        }
+    }
+
     private static JSONObject generateLocked(
             GenAiRuntime runtime, String requestedMode, String prompt,
             boolean notify, String source, String requestedLanguage)
             throws GenAiRuntime.GenAiException {
         GenAiConfig config = GenAiConfig.fromUnifiedConfig();
         if (!config.enabled) {
-            throw new GenAiRuntime.GenAiException(
-                    409, "genai_disabled", "GenAI is disabled.");
+            throw failure(409, "genai_disabled", "disabled",
+                    "GenAI is disabled.");
         }
         if (!config.isConfigured()) {
-            throw new GenAiRuntime.GenAiException(
-                    409, "genai_not_configured",
+            throw failure(409, "genai_not_configured",
+                    "insight_not_configured",
                     "GenAI provider settings are incomplete.");
         }
         if (runtime == null) {
-            throw new GenAiRuntime.GenAiException(
-                    503, "runtime_unavailable",
+            throw failure(503, "runtime_unavailable",
+                    "runtime_not_ready",
                     "GenAI runtime is not ready.");
         }
         try {
@@ -165,13 +239,14 @@ public final class GenAiInsights {
             String generatedText = generated == null
                     ? provider.optString("text", "")
                     : generated.optString("text", "");
+            String fallbackTitle = title(mode, language);
             String generatedTitle = generated == null
-                    ? title(mode)
-                    : generated.optString("title", title(mode));
+                    ? fallbackTitle
+                    : generated.optString("title", fallbackTitle);
             generatedText = bound(generatedText);
             if (generatedText.isEmpty()) {
-                throw new GenAiRuntime.GenAiException(
-                        503, "empty_provider_response",
+                throw failure(503, "empty_provider_response",
+                        "insight_empty",
                         "The provider returned no insight text.");
             }
 
@@ -198,10 +273,17 @@ public final class GenAiInsights {
         } catch (GenAiRuntime.GenAiException e) {
             throw e;
         } catch (Exception e) {
-            throw new GenAiRuntime.GenAiException(
-                    500, "insight_generation_failed",
+            throw failure(500, "insight_generation_failed",
+                    "insight_build_failed",
                     "Could not build the AI insight.");
         }
+    }
+
+    /** English for logs; userMessage() in the app language for the client. */
+    private static GenAiRuntime.GenAiException failure(
+            int status, String code, String key, String english) {
+        return new GenAiRuntime.GenAiException(status, code, english,
+                GenAiText.get("genai." + key, english));
     }
 
     public static JSONObject listJson(int requestedLimit) {
@@ -374,8 +456,8 @@ public final class GenAiInsights {
             throws GenAiRuntime.GenAiException {
         String value = prompt == null ? "" : prompt.trim();
         if (value.length() > MAX_PROMPT_CHARS) {
-            throw new GenAiRuntime.GenAiException(
-                    400, "insight_prompt_too_long",
+            throw failure(400, "insight_prompt_too_long",
+                    "insight_focus_too_long",
                     "Insight focus is too long.");
         }
         return value;
@@ -413,6 +495,14 @@ public final class GenAiInsights {
             return "Summarize current diagnostics and low-risk next checks.";
         }
         return "Create a useful overview of the vehicle, latest trip, recent events, RoadSense, and charging.";
+    }
+
+    /** Title when the provider gives none, in the insight's language. */
+    private static String title(String mode, String language) {
+        String english = title(mode);
+        if (GenAiContext.ROADSENSE.equals(mode)) return english;
+        return Messages.withLocale(language, () -> GenAiText.get(
+                "genai.insight_title_" + mode, english));
     }
 
     private static String title(String mode) {
@@ -460,7 +550,8 @@ public final class GenAiInsights {
                     "genai.insight",
                     NotificationEvent.Severity.INFO,
                     item.optString(
-                            "title", "OverDrive insight"),
+                            "title", com.overdrive.app.server.Messages.get(
+                                    "notifications.genai_insight_default_title")),
                     body,
                     "genai-insight-"
                             + item.optString("source", "manual"),
@@ -485,8 +576,8 @@ public final class GenAiInsights {
                 items.remove(items.size() - 1);
             }
             if (!saveLocked()) {
-                throw new GenAiRuntime.GenAiException(
-                        500, "insight_persist_failed",
+                throw failure(500, "insight_persist_failed",
+                        "insight_persist_failed",
                         "The insight was generated but could not be saved.");
             }
         }
@@ -501,10 +592,11 @@ public final class GenAiInsights {
                     "createdAt", System.currentTimeMillis()));
             out.put("mode", normalizeMode(
                     source.optString("mode", "")));
-            out.put("language", normalizeLanguage(
-                    source.optString("language", "en")));
+            String language = normalizeLanguage(
+                    source.optString("language", "en"));
+            out.put("language", language);
             out.put("title", boundShort(source.optString(
-                    "title", "Vehicle brief"), 120));
+                    "title", title(GenAiContext.OVERVIEW, language)), 120));
             out.put("text", bound(
                     source.optString("text", "")));
             out.put("source", cleanSource(
@@ -521,9 +613,7 @@ public final class GenAiInsights {
     }
 
     private static String bound(String value) {
-        String clean = value == null ? "" : value.trim();
-        return clean.length() <= MAX_TEXT_CHARS
-                ? clean : clean.substring(0, MAX_TEXT_CHARS);
+        return boundShort(value, MAX_TEXT_CHARS);
     }
 
     private static String boundShort(String value, int max) {
@@ -536,11 +626,7 @@ public final class GenAiInsights {
         if (loaded) return;
         loaded = true;
         items.clear();
-        makeOwnerOnly(home(), true);
-        makeOwnerOnly(storeFile(), false);
-        makeOwnerOnly(backupFile(), false);
-        JSONObject root = readStore(storeFile());
-        if (root == null) root = readStore(backupFile());
+        JSONObject root = store().load(MAX_STORE_BYTES);
         JSONArray stored = root == null
                 ? null : root.optJSONArray("items");
         if (stored == null) return;
@@ -554,88 +640,18 @@ public final class GenAiInsights {
         }
     }
 
-    private static JSONObject readStore(File file) {
-        if (!file.isFile() || file.length() <= 0
-                || file.length() > 2 * 1024 * 1024) {
-            return null;
-        }
-        try (FileInputStream in = new FileInputStream(file);
-             ByteArrayOutputStream out = new ByteArrayOutputStream(
-                     (int) file.length())) {
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = in.read(buffer)) >= 0) {
-                if (count > 0) out.write(buffer, 0, count);
-            }
-            return new JSONObject(new String(
-                    out.toByteArray(), StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
     private static boolean saveLocked() {
-        File home = home();
-        if (!home.exists() && !home.mkdirs()) return false;
-        makeOwnerOnly(home, true);
-        File file = storeFile();
-        File tmp = tempFile();
-        File backup = backupFile();
-        try {
+        // Insights historically limit reads, but not serialized writes.
+        return store().save(() -> {
             JSONArray stored = new JSONArray();
             for (JSONObject item : items) stored.put(item);
-            byte[] bytes = new JSONObject()
+            return new JSONObject()
                     .put("version", 1)
-                    .put("items", stored)
-                    .toString()
-                    .getBytes(StandardCharsets.UTF_8);
-            if (tmp.exists() && !tmp.delete()) return false;
-            if (!tmp.createNewFile()) return false;
-            makeOwnerOnly(tmp, false);
-            try (FileOutputStream out =
-                         new FileOutputStream(tmp, false)) {
-                out.write(bytes);
-                out.flush();
-                out.getFD().sync();
-            }
-            if (backup.exists() && !backup.delete()) return false;
-            if (file.exists() && !file.renameTo(backup)) return false;
-            if (!tmp.renameTo(file)) {
-                if (backup.exists()) backup.renameTo(file);
-                return false;
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            if (tmp.exists()) tmp.delete();
-        }
+                    .put("items", stored);
+        }, Integer.MAX_VALUE, false);
     }
 
-    private static void makeOwnerOnly(File file, boolean directory) {
-        if (file == null || !file.exists()) return;
-        file.setReadable(false, false);
-        file.setWritable(false, false);
-        file.setExecutable(false, false);
-        file.setReadable(true, true);
-        file.setWritable(true, true);
-        if (directory) file.setExecutable(true, true);
-    }
-
-    private static File home() {
-        return new File(System.getProperty(
-                HOME_PROPERTY, com.overdrive.app.util.ScratchRoot.path(".genai")));
-    }
-
-    private static File storeFile() {
-        return new File(home(), "insights.json");
-    }
-
-    private static File backupFile() {
-        return new File(home(), "insights.json.bak");
-    }
-
-    private static File tempFile() {
-        return new File(home(), "insights.json.tmp");
+    private static GenAiStoreFiles store() {
+        return GenAiStoreFiles.forName("insights.json");
     }
 }

@@ -29,15 +29,15 @@ import java.util.List;
  *       exported by {@code dev/export_signage_ocr.py}); input NHWC RGB float
  *       with ImageNet normalisation, output a text probability map. Boxes are
  *       recovered with {@link ConnectedComponents} (no OpenCV).</li>
- *   <li><b>Recogniser</b> — a CRNN/SVTR-style CTC model (PP-OCRv4 mobile rec
- *       English); input {@code [1,48,W,3]} normalised to [-1,1], output
+ *   <li><b>Recogniser</b> — a CRNN/SVTR-style CTC model (PP-OCRv4 mobile rec,
+ *       Latin + Chinese); input {@code [1,48,W,3]} normalised to [-1,1], output
  *       {@code [1,T,C]} per-step class distribution decoded greedily by
  *       {@link CtcDecoder} with the dictionary in
  *       {@code signage_charset.txt} (blank at 0).</li>
  * </ol>
  *
  * The models SHIP IN THE APK ({@code assets/models/signage_*}: en_PP-OCRv3
- * mobile detector + recogniser, fp16 weights, ≈5.5 MB together, converted by
+ * mobile detector + PP-OCRv4 mobile recogniser, fp16 weights, ≈6.4 MB together, converted by
  * {@code dev/export_signage_ocr.py}). They are looked up first in
  * {@link #EXTERNAL_MODEL_DIR} (so a user can side-load a newer export on the
  * unit without a rebuild) and then in the APK assets. Only if neither has all
@@ -67,12 +67,16 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
     static final float BOX_MARGIN_FRAC = 0.15f;
     static final int DET_MIN_AREA = 8;
     static final int MAX_BOXES = 12;
+    /** Native-resolution pass: detector tiles per frame, and boxes it may add beyond the whole-frame pass. */
+    static final int MAX_FINE_TILES = 12;
+    static final int MAX_FINE_BOXES = 8;
+    /** A native-resolution box mostly inside a whole-frame box is the same text. */
+    static final float FINE_COVERED_FRAC = 0.5f;
+    /** Lines of one placard ("B2" over "D13") differ in height by less than this. */
+    static final float STACKED_MAX_HEIGHT_RATIO = 2.5f;
     static final int REC_MAX_W = 320;
     static final int REC_MIN_W = 32;
     static final int NUM_THREADS = 2;
-
-    private static final float[] IMAGENET_MEAN = {0.485f, 0.456f, 0.406f};
-    private static final float[] IMAGENET_STD = {0.229f, 0.224f, 0.225f};
 
     /** Minimal logging seam so the daemon logger stays out of this class. */
     public interface Log { void log(String msg); }
@@ -89,8 +93,15 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
     private final int recFixedW;      // <= 0 when the width is dynamic
     private final int recClasses;
 
+    // read() is synchronized; detector and recognizer share one scratch span.
+    private final OcrPixelNormalizer normalizer = new OcrPixelNormalizer();
     private ByteBuffer detInput;
+    private ByteBuffer detOutput;
+    private int[] tilePixels;
+    private float[] detProb;
     private ByteBuffer recInput;
+    private ByteBuffer recOutput;
+    private float[] recFlat;
     private int recInputW = -1;
 
     private TfliteTextOcrBackend(Interpreter det, Interpreter rec, String[] charset, Log log,
@@ -220,23 +231,27 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
             src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, o);
             if (src == null) return out;
             List<int[]> boxes = detect(src);
+            List<int[]> read = new ArrayList<>();
+            List<TextLine> readLines = new ArrayList<>();
             int n = 0;
             for (int[] b : boxes) {
                 if (n++ >= MAX_BOXES) break;
-                int bw = b[2] - b[0] + 1, bh = b[3] - b[1] + 1;
-                if (bw < 8 || bh < 8) continue;
-                Bitmap crop = Bitmap.createBitmap(src, b[0], b[1], bw, bh);
-                try {
-                    CtcDecoder.Decoded d = recognise(crop);
-                    if (d.text != null && !d.text.trim().isEmpty()) {
-                        out.add(new TextLine(d.text.trim(), d.confidence,
-                                (b[0] + bw / 2f) / src.getWidth(), (b[1] + bh / 2f) / src.getHeight(),
-                                (float) bw / src.getWidth(), (float) bh / src.getHeight()));
-                    }
-                } finally {
-                    if (crop != src) crop.recycle();
-                }
+                TextLine l = recogniseBox(src, b, out);
+                if (l != null && l.confidence >= SignageReader.MIN_LINE_CONF) { read.add(b); readLines.add(l); }
             }
+            List<int[]> fine;
+            List<int[]> kept = read;
+            try {
+                List<int[]> single = new ArrayList<>(read);
+                fine = detectFine(src, single);
+                kept = single;
+            } catch (Throwable t) {
+                log.log("Signage OCR fine pass failed: " + t);
+                fine = Collections.emptyList();
+            }
+            // A box the fine pass splits into stacked lines read them merged; those lines replace its read.
+            for (int i = 0; i < read.size(); i++) if (!kept.contains(read.get(i))) out.remove(readLines.get(i));
+            for (int[] b : fine) recogniseBox(src, b, out);
         } catch (Throwable t) {
             log.log("Signage OCR read failed: " + t);
         } finally {
@@ -245,12 +260,35 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
         return out;
     }
 
+    /** The line added to {@code out}, or null when the box read nothing. */
+    private TextLine recogniseBox(Bitmap src, int[] b, List<TextLine> out) {
+        int bw = b[2] - b[0] + 1, bh = b[3] - b[1] + 1;
+        if (bw < 8 || bh < 8) return null;
+        Bitmap crop = Bitmap.createBitmap(src, b[0], b[1], bw, bh);
+        try {
+            CtcDecoder.Decoded d = recognise(crop);
+            if (d.text == null || d.text.trim().isEmpty()) return null;
+            TextLine l = new TextLine(d.text.trim(), d.confidence,
+                    (b[0] + bw / 2f) / src.getWidth(), (b[1] + bh / 2f) / src.getHeight(),
+                    (float) bw / src.getWidth(), (float) bh / src.getHeight());
+            out.add(l);
+            return l;
+        } finally {
+            if (crop != src) crop.recycle();
+        }
+    }
+
     @Override
     public synchronized void close() {
         try { det.close(); } catch (Throwable ignored) {}
         try { rec.close(); } catch (Throwable ignored) {}
         detInput = null;
+        detOutput = null;
+        tilePixels = null;
+        detProb = null;
         recInput = null;
+        recOutput = null;
+        recFlat = null;
     }
 
     // ==================== DETECTION ====================
@@ -259,24 +297,16 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
     private List<int[]> detect(Bitmap src) {
         Bitmap scaled = Bitmap.createScaledBitmap(src, detW, detH, true);
         try {
-            if (detInput == null) {
-                detInput = ByteBuffer.allocateDirect(4 * 3 * detH * detW).order(ByteOrder.nativeOrder());
-            }
-            fillNormalised(scaled, detInput, detNchw, IMAGENET_MEAN, IMAGENET_STD, detW);
             int[] oshape = det.getOutputTensor(0).shape();
             int oh, ow;
             if (oshape.length == 4 && oshape[1] == 1) { oh = oshape[2]; ow = oshape[3]; }        // NCHW
             else if (oshape.length == 4) { oh = oshape[1]; ow = oshape[2]; }                      // NHWC
             else if (oshape.length == 3) { oh = oshape[1]; ow = oshape[2]; }
             else { oh = detH; ow = detW; }
-            ByteBuffer outBuf = ByteBuffer.allocateDirect(4 * oh * ow).order(ByteOrder.nativeOrder());
-            detInput.rewind();
-            det.run(detInput, outBuf);
-            outBuf.rewind();
-            float[] prob = new float[oh * ow];
-            outBuf.asFloatBuffer().get(prob);
+            ensureDetectorScratch(ow, oh);
+            runDetectorTile(scaled, 0, 0, detW, detH);
             List<ConnectedComponents.Component> comps =
-                    ConnectedComponents.label(prob, ow, oh, DET_BIN_THRESH, DET_MIN_AREA);
+                    ConnectedComponents.label(detProb, ow, oh, DET_BIN_THRESH, DET_MIN_AREA);
             float sx = (float) src.getWidth() / ow, sy = (float) src.getHeight() / oh;
             List<int[]> boxes = new ArrayList<>();
             for (ConnectedComponents.Component c : comps) {
@@ -292,7 +322,8 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
                 x1 = clamp(x1 + margin, 0, src.getWidth() - 1);
                 y1 = clamp(y1 + margin, 0, src.getHeight() - 1);
                 if (x1 <= x0 || y1 <= y0) continue;
-                boxes.add(new int[] {x0, y0, x1, y1, c.area});
+                boxes.add(new int[] {x0, y0, x1, y1, c.area, Math.round(c.minX * sx), Math.round(c.minY * sy),
+                        Math.round((c.maxX + 1) * sx) - 1, Math.round((c.maxY + 1) * sy) - 1});
             }
             // Largest text first (signage is big), then reading order.
             Collections.sort(boxes, (a, b) -> Integer.compare(b[4], a[4]));
@@ -305,6 +336,135 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
         } finally {
             if (scaled != src) scaled.recycle();
         }
+    }
+
+    /**
+     * Native-resolution pass for text too small for {@link #detect}'s whole-frame resize (pillar
+     * placards a few pixels tall after it): detector tiles stitched into one map. Boxes inside one
+     * of the {@code coarse} boxes (those read) are dropped. A coarse box holding stacked lines is a
+     * placard squashed into one box: it is removed from {@code coarse} and its lines are returned.
+     */
+    private List<int[]> detectFine(Bitmap src, List<int[]> coarse) {
+        List<int[]> out = new ArrayList<>();
+        int sw = src.getWidth(), sh = src.getHeight();
+        if (sw <= detW && sh <= detH) return out;
+        float s = 1f;
+        while (s > 0.25f && tileCount(Math.round(sw * s), detW) * tileCount(Math.round(sh * s), detH) > MAX_FINE_TILES) {
+            s *= 0.8f;
+        }
+        int fw = Math.max(1, Math.round(sw * s)), fh = Math.max(1, Math.round(sh * s));
+        Bitmap img = s < 1f ? Bitmap.createScaledBitmap(src, fw, fh, true) : src;
+        try {
+            int[] oshape = det.getOutputTensor(0).shape();
+            int oh, ow;
+            if (oshape.length == 4 && oshape[1] == 1) { oh = oshape[2]; ow = oshape[3]; }
+            else if (oshape.length == 4) { oh = oshape[1]; ow = oshape[2]; }
+            else if (oshape.length == 3) { oh = oshape[1]; ow = oshape[2]; }
+            else { oh = detH; ow = detW; }
+            ensureDetectorScratch(ow, oh);
+            float[] map = new float[fw * fh];
+            OcrTileMerger merger = new OcrTileMerger(detW, detH, ow, oh);
+            for (int ty : tileStarts(fh, detH)) {
+                for (int tx : tileStarts(fw, detW)) {
+                    int tw = Math.min(detW, fw - tx), th = Math.min(detH, fh - ty);
+                    runDetectorTile(img, tx, ty, tw, th);
+                    merger.merge(detProb, map, fw, tx, ty, tw, th);
+                }
+            }
+            List<ConnectedComponents.Component> comps =
+                    ConnectedComponents.label(map, fw, fh, DET_BIN_THRESH, DET_MIN_AREA);
+            float inv = 1f / s;
+            List<int[]> found = new ArrayList<>();
+            for (ConnectedComponents.Component c : comps) {
+                if (c.meanScore() < DET_BOX_THRESH) continue;
+                int[] u = ConnectedComponents.unclip(c, DET_UNCLIP_RATIO, fw, fh);
+                int x0 = Math.round(u[0] * inv);
+                int y0 = Math.round(u[1] * inv);
+                int x1 = Math.round((u[2] + 1) * inv) - 1;
+                int y1 = Math.round((u[3] + 1) * inv) - 1;
+                int margin = Math.round((y1 - y0 + 1) * BOX_MARGIN_FRAC);
+                x0 = clamp(x0 - margin, 0, sw - 1);
+                y0 = clamp(y0 - margin, 0, sh - 1);
+                x1 = clamp(x1 + margin, 0, sw - 1);
+                y1 = clamp(y1 + margin, 0, sh - 1);
+                if (x1 <= x0 || y1 <= y0) continue;
+                // 5..8: the detector's text kernel before unclip, which keeps adjacent lines apart.
+                found.add(new int[] {x0, y0, x1, y1, c.area, Math.round(c.minX * inv), Math.round(c.minY * inv),
+                        Math.round((c.maxX + 1) * inv) - 1, Math.round((c.maxY + 1) * inv) - 1});
+            }
+            List<int[]> merged = new ArrayList<>();
+            coarse.removeIf(c -> holdsStackedLines(c, found) && merged.add(c));
+            // The lines of a removed box stand in for its read: they get their own cap.
+            List<int[]> lines = new ArrayList<>();
+            for (int[] box : found) {
+                if (covered(box, coarse)) continue;
+                if (covered(box, merged)) lines.add(box); else out.add(box);
+            }
+            Collections.sort(out, (a, b) -> Integer.compare(b[4], a[4]));
+            if (out.size() > MAX_FINE_BOXES) out = new ArrayList<>(out.subList(0, MAX_FINE_BOXES));
+            Collections.sort(lines, (a, b) -> Integer.compare(b[4], a[4]));
+            out.addAll(lines.subList(0, Math.min(lines.size(), MAX_FINE_BOXES)));
+            Collections.sort(out, (a, b) -> {
+                int rowA = a[1] / 24, rowB = b[1] / 24;
+                return rowA != rowB ? Integer.compare(rowA, rowB) : Integer.compare(a[0], b[0]);
+            });
+            return out;
+        } finally {
+            if (img != src) img.recycle();
+        }
+    }
+
+    static int tileCount(int n, int tile) {
+        return n <= tile ? 1 : (n + tile - 1) / tile;
+    }
+
+    /** Evenly spread tile origins covering {@code n} with the fewest {@code tile}-sized tiles. */
+    static int[] tileStarts(int n, int tile) {
+        int c = tileCount(n, tile);
+        int[] s = new int[c];
+        for (int i = 1; i < c; i++) s[i] = Math.round((float) i * (n - tile) / (c - 1));
+        return s;
+    }
+
+    /** True when most of {@code box} lies inside one of {@code others}. */
+    static boolean covered(int[] box, List<int[]> others) {
+        long area = (long) (box[2] - box[0] + 1) * (box[3] - box[1] + 1);
+        if (area <= 0) return true;
+        for (int[] o : others) {
+            long iw = Math.min(box[2], o[2]) - Math.max(box[0], o[0]) + 1;
+            long ih = Math.min(box[3], o[3]) - Math.max(box[1], o[1]) + 1;
+            if (iw > 0 && ih > 0 && iw * ih >= FINE_COVERED_FRAC * area) return true;
+        }
+        return false;
+    }
+
+    /**
+     * True when two {@code fine} kernels centred on {@code box}'s kernel (indices 5..8, within a quarter of
+     * its height) are lines stacked in one column. Its unclipped box also reaches into neighbouring lines.
+     */
+    static boolean holdsStackedLines(int[] box, List<int[]> fine) {
+        if (box.length < 9) return false;
+        float t = (box[8] - box[6] + 1) / 4f;
+        List<int[]> in = new ArrayList<>();
+        for (int[] f : fine) {
+            if (f.length < 9) continue;
+            float cx = (f[5] + f[7]) / 2f, cy = (f[6] + f[8]) / 2f;
+            if (cx >= box[5] - t && cx <= box[7] + t && cy >= box[6] - t && cy <= box[8] + t) in.add(f);
+        }
+        for (int i = 0; i < in.size(); i++) {
+            for (int j = i + 1; j < in.size(); j++) if (stacked(in.get(i), in.get(j))) return true;
+        }
+        return false;
+    }
+
+    /** Kernels (indices 5..8) on separate rows, of similar height, overlapping by half the narrower width. */
+    static boolean stacked(int[] a, int[] b) {
+        int[] top = a[6] <= b[6] ? a : b, bottom = top == a ? b : a;
+        if (top[8] >= bottom[6]) return false;
+        int ha = a[8] - a[6] + 1, hb = b[8] - b[6] + 1;
+        if (Math.max(ha, hb) > STACKED_MAX_HEIGHT_RATIO * Math.min(ha, hb)) return false;
+        int overlap = Math.min(a[7], b[7]) - Math.max(a[5], b[5]) + 1;
+        return overlap >= 0.5f * Math.min(a[7] - a[5] + 1, b[7] - b[5] + 1);
     }
 
     // ==================== RECOGNITION ====================
@@ -337,11 +497,16 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
             int[] oshape = rec.getOutputTensor(0).shape();
             int steps = oshape.length >= 3 ? oshape[oshape.length - 2] : 1;
             int classes = oshape[oshape.length - 1];
-            ByteBuffer outBuf = ByteBuffer.allocateDirect(4 * steps * classes).order(ByteOrder.nativeOrder());
+            if (recOutput == null || recOutput.capacity() != 4 * steps * classes) {
+                recOutput = ByteBuffer.allocateDirect(4 * steps * classes).order(ByteOrder.nativeOrder());
+                recFlat = new float[steps * classes];
+            }
+            ByteBuffer outBuf = recOutput;
+            outBuf.rewind();
             recInput.rewind();
             rec.run(recInput, outBuf);
             outBuf.rewind();
-            float[] flat = new float[steps * classes];
+            float[] flat = recFlat;
             outBuf.asFloatBuffer().get(flat);
             boolean isProb = true;
             for (float v : flat) { if (v > 1.0001f || v < -0.0001f) { isProb = false; break; } }
@@ -353,59 +518,36 @@ public final class TfliteTextOcrBackend implements TextOcrBackend {
 
     // ==================== PIXEL PLUMBING ====================
 
-    /** (x/255 - mean) / std, RGB, into an NHWC or NCHW float buffer of width {@code bufW}. */
-    private static void fillNormalised(Bitmap bmp, ByteBuffer buf, boolean nchw,
-                                       float[] mean, float[] std, int bufW) {
-        int w = bmp.getWidth(), h = bmp.getHeight();
-        int[] px = new int[w * h];
-        bmp.getPixels(px, 0, w, 0, 0, w, h);
-        buf.rewind();
-        if (!nchw) {
-            for (int i = 0; i < w * h; i++) {
-                int p = px[i];
-                buf.putFloat((((p >> 16) & 0xFF) / 255f - mean[0]) / std[0]);
-                buf.putFloat((((p >> 8) & 0xFF) / 255f - mean[1]) / std[1]);
-                buf.putFloat(((p & 0xFF) / 255f - mean[2]) / std[2]);
-            }
-        } else {
-            for (int c = 0; c < 3; c++) {
-                int shift = c == 0 ? 16 : (c == 1 ? 8 : 0);
-                for (int i = 0; i < w * h; i++) {
-                    buf.putFloat((((px[i] >> shift) & 0xFF) / 255f - mean[c]) / std[c]);
-                }
-            }
+    /** Both detector passes run serially under read(); scratch never escapes the backend. */
+    private void ensureDetectorScratch(int ow, int oh) {
+        if (detInput == null) {
+            detInput = ByteBuffer.allocateDirect(4 * 3 * detH * detW).order(ByteOrder.nativeOrder());
         }
+        int outputPixels = ow * oh;
+        if (detOutput == null || detOutput.capacity() != 4 * outputPixels) {
+            detOutput = ByteBuffer.allocateDirect(4 * outputPixels).order(ByteOrder.nativeOrder());
+        }
+        if (detProb == null || detProb.length != outputPixels) detProb = new float[outputPixels];
+        if (tilePixels == null || tilePixels.length != detW * detH) tilePixels = new int[detW * detH];
+    }
+
+    /** Normalize, infer and copy one tile (including a whole resized coarse frame). */
+    private void runDetectorTile(Bitmap bmp, int x, int y, int w, int h) {
+        bmp.getPixels(tilePixels, 0, detW, x, y, w, h);
+        normalizer.detector(tilePixels, detW, w, h, detInput, detNchw, detW, detH);
+        detInput.rewind();
+        detOutput.rewind();
+        det.run(detInput, detOutput);
+        detOutput.rewind();
+        detOutput.asFloatBuffer().get(detProb);
     }
 
     /** (x/255 - 0.5) / 0.5 with right padding to {@code targetW}. */
-    private static void fillSignedNormalised(Bitmap bmp, ByteBuffer buf, boolean nchw, int targetW) {
+    private void fillSignedNormalised(Bitmap bmp, ByteBuffer buf, boolean nchw, int targetW) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int[] px = new int[w * h];
         bmp.getPixels(px, 0, w, 0, 0, w, h);
-        buf.rewind();
-        if (!nchw) {
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < targetW; x++) {
-                    if (x < w) {
-                        int p = px[y * w + x];
-                        buf.putFloat((((p >> 16) & 0xFF) / 255f - 0.5f) / 0.5f);
-                        buf.putFloat((((p >> 8) & 0xFF) / 255f - 0.5f) / 0.5f);
-                        buf.putFloat(((p & 0xFF) / 255f - 0.5f) / 0.5f);
-                    } else {
-                        buf.putFloat(0f); buf.putFloat(0f); buf.putFloat(0f);
-                    }
-                }
-            }
-        } else {
-            for (int c = 0; c < 3; c++) {
-                int shift = c == 0 ? 16 : (c == 1 ? 8 : 0);
-                for (int y = 0; y < h; y++) {
-                    for (int x = 0; x < targetW; x++) {
-                        buf.putFloat(x < w ? ((((px[y * w + x] >> shift) & 0xFF) / 255f - 0.5f) / 0.5f) : 0f);
-                    }
-                }
-            }
-        }
+        normalizer.recognizer(px, w, h, buf, nchw, targetW);
     }
 
     // ==================== LOADING ====================

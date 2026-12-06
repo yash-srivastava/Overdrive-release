@@ -29,8 +29,6 @@ public class SocHistoryDatabase {
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
     
     // H2 JDBC URL - file-based embedded database
-    // FILE_LOCK=SOCKET uses socket-based locking (more reliable than file locks on Android)
-    // AUTO_SERVER=TRUE allows multiple processes to connect via TCP fallback
     private static final String DB_PATH = com.overdrive.app.util.ScratchRoot.path("overdrive_soc_h2");
     // DB_CLOSE_ON_EXIT=FALSE: we drive shutdown ourselves from CameraDaemon.shutdown().
     // Without it, H2's JVM shutdown hook runs concurrently with our explicit
@@ -41,18 +39,24 @@ public class SocHistoryDatabase {
     // AUTO_SERVER intentionally omitted — H2 throws
     // "AUTO_SERVER=TRUE && DB_CLOSE_ON_EXIT=FALSE is not supported" if both
     // are set. We're single-process anyway (only the camera daemon writes;
-    // HTTP reads happen in the same JVM via NotificationApiHandler). The
-    // FILE_LOCK=SOCKET is the actual cross-process safety net.
+    // HTTP reads happen in the same JVM via NotificationApiHandler).
+    // FILE_LOCK=FS: the kernel lock MVStore takes on the .mv.db (it does so under every
+    // lock mode) is the cross-process guard, released when the process dies. SOCKET only
+    // added a .lock.db, a listening socket on all interfaces and a 1 Hz watchdog thread.
     // AUTO_COMPACT_FILL_RATE=50: idle-CPU tuning shared by all seven H2 stores.
     // The default fill-rate target of 90 keeps the MVStore background thread
     // rewriting chunks while the car idles (FileStore.rewriteChunks /
     // getChunksFillRate showed up in on-device profiles); 50 stops that without
-    // touching durability. WRITE_DELAY is deliberately left at its 500ms default:
-    // a head unit loses power abruptly with the car, and raising the delay widens
-    // the delayed-write loss window on every one of these stores.
-    private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
-        ";FILE_LOCK=SOCKET;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
-        ";AUTO_COMPACT_FILL_RATE=50";
+    // touching durability. WRITE_DELAY stays out of the URL: a head unit loses power
+    // abruptly with the car, so H2CommitPoint raises it at runtime only together with
+    // an explicit commit + fsync per write (the store stays at 500 ms if that fails).
+    private static final String JDBC_URL = jdbcUrlFor(DB_PATH);
+
+    private static String jdbcUrlFor(String dbPath) {
+        return "jdbc:h2:file:" + dbPath +
+            ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+            ";AUTO_COMPACT_FILL_RATE=50";
+    }
     
     // Table names
     private static final String TABLE_SOC = "soc_history";
@@ -130,8 +134,7 @@ public class SocHistoryDatabase {
     private ScheduledExecutorService scheduler;
     private volatile boolean isRunning = false;
     private volatile boolean isInitialized = false;
-    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage =
-            new com.overdrive.app.storage.H2StoreSalvage(DB_PATH, logger);
+    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage;
     
     // Charging session tracking
     private volatile boolean wasCharging = false;
@@ -340,6 +343,8 @@ public class SocHistoryDatabase {
     /** Highest in-memory charging identity allocated, including clear/reset replacement rows. */
     private volatile long lastAllocatedChargingStartMs = 0L;
     private final java.io.File chargingLifecycleJournalFile;
+    private final String dbPath;
+    private final String jdbcUrl;
     private boolean chargingLifecycleJournalLoaded = false;
     /** A journal that could not be decoded or set aside must remain byte-for-byte untouched. */
     private boolean chargingLifecycleJournalReadFailed = false;
@@ -414,12 +419,6 @@ public class SocHistoryDatabase {
         }
     }
 
-    /**
-     * Clear/reset transaction whose commit result could not yet be read back. All writes remain fenced
-     * until either the replacement row or the pre-transaction row is proven durable.
-     */
-    private volatile ActiveChargingReplacement pendingActiveReplacement = null;
-    private volatile long pendingActiveReplacementPreviousStart = 0L;
     /** Durable clear/reset intent; non-null fences all lifecycle writers until H2 is reconciled. */
     private volatile ChargingMaintenanceIntent pendingChargingMaintenanceIntent = null;
     /**
@@ -445,7 +444,23 @@ public class SocHistoryDatabase {
     }
 
     SocHistoryDatabase(java.io.File chargingLifecycleJournalFile) {
+        this(chargingLifecycleJournalFile, DB_PATH, JDBC_URL);
+    }
+
+    /**
+     * Tests open a scratch store; production always uses {@link #DB_PATH}. The URL, salvage and
+     * stale-lock cleanup all follow this path, so a test can never touch the real store.
+     */
+    SocHistoryDatabase(java.io.File chargingLifecycleJournalFile, String dbPath) {
+        this(chargingLifecycleJournalFile, dbPath, jdbcUrlFor(dbPath));
+    }
+
+    private SocHistoryDatabase(java.io.File chargingLifecycleJournalFile, String dbPath,
+                               String jdbcUrl) {
         this.chargingLifecycleJournalFile = chargingLifecycleJournalFile;
+        this.dbPath = dbPath;
+        this.jdbcUrl = jdbcUrl;
+        this.storeSalvage = new com.overdrive.app.storage.H2StoreSalvage(dbPath, logger);
         // Load the H2 JDBC driver (pure Java - always works)
         try {
             Class.forName("org.h2.Driver");
@@ -476,7 +491,7 @@ public class SocHistoryDatabase {
         synchronized (lock) {
             if (isInitialized) return;  // Double-check after acquiring lock
             
-            logger.info("Initializing H2 database at: " + DB_PATH);
+            logger.info("Initializing H2 database at: " + dbPath);
             // The sidecar owns lifecycle durability while H2 is unavailable. Load it before attempting
             // JDBC so a process that cannot open H2 at all can still journal its first physical ON edge.
             loadChargingLifecycleJournal();
@@ -487,12 +502,13 @@ public class SocHistoryDatabase {
             for (int attempt = 1; attempt <= maxRetries; attempt++) {
                 try {
                     // Open H2 connection (pure Java - no native code)
-                    connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                    connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                            DriverManager.getConnection(jdbcUrl, "sa", ""));
                     logger.info("H2 connection established");
                     
                     // Tune H2 for embedded daemon use
                     try (Statement stmt = connection.createStatement()) {
-                        stmt.execute("SET CACHE_SIZE 8192");  // 8MB cache
+                        stmt.execute("SET CACHE_SIZE 2048");  // H2 caches every page it writes, so a store's cache fills to this cap over hours of commits
                     }
                     
                     // Create tables
@@ -501,7 +517,7 @@ public class SocHistoryDatabase {
                     isInitialized = true;
                     reconcileChargingLifecycleJournalWithDatabase();
                     replayPendingChargingPostCommitMetadata();
-                    logger.info("SOC History Database initialized via H2 (Pure Java): " + DB_PATH);
+                    logger.info("SOC History Database initialized via H2 (Pure Java): " + dbPath);
                     return;  // Success - exit
                     
                 } catch (Exception e) {
@@ -539,7 +555,7 @@ public class SocHistoryDatabase {
      */
     private void cleanupStaleLocks() {
         try {
-            java.io.File lockFile = new java.io.File(DB_PATH + ".lock.db");
+            java.io.File lockFile = new java.io.File(dbPath + ".lock.db");
             if (lockFile.exists()) {
                 // Check if the lock file is stale (older than 5 minutes with no active process)
                 long ageMs = System.currentTimeMillis() - lockFile.lastModified();
@@ -551,7 +567,7 @@ public class SocHistoryDatabase {
             }
             
             // Also try to clean up trace files
-            java.io.File traceFile = new java.io.File(DB_PATH + ".trace.db");
+            java.io.File traceFile = new java.io.File(dbPath + ".trace.db");
             if (traceFile.exists()) {
                 traceFile.delete();
             }
@@ -940,8 +956,7 @@ public class SocHistoryDatabase {
         isRunning = true;
         
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "SocHistoryDB");
-            t.setPriority(Thread.MIN_PRIORITY);
+            Thread t = com.overdrive.app.daemon.DaemonThreads.thread("SocHistoryDB", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, false, r);
             // Set uncaught exception handler to prevent silent death
             t.setUncaughtExceptionHandler((thread, ex) -> {
                 logger.error("Uncaught exception in SocHistoryDB thread: " + ex.getMessage(), ex);
@@ -1047,7 +1062,8 @@ public class SocHistoryDatabase {
                     try { connection.close(); } catch (Exception ignored) { /* already dead */ }
                     connection = null;
                 }
-                connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                        DriverManager.getConnection(jdbcUrl, "sa", ""));
                 // Re-assert the schema BEFORE flagging ready. If the store
                 // file was wiped or recreated, H2 hands back a fresh EMPTY
                 // database — flagging initialized without this would leave
@@ -1098,6 +1114,16 @@ public class SocHistoryDatabase {
         // are already failing. Any single success resets it (see noteStatementOk).
         return writeFailures.get() >= MAX_CONSECUTIVE_FAILURES
                 || readFailures.get() >= MAX_CONSECUTIVE_FAILURES;
+    }
+
+    /**
+     * User-initiated maintenance (reset, clear, delete, cost edit) reopens a dead store first, as
+     * the SOC recorder does. A bare {@code connection == null} test failed these silently until the
+     * next 2-minute recording tick reopened the store, and let a closed handle fail outright.
+     */
+    private boolean maintenanceStoreReady() {
+        if (!isInitialized || isConnectionDead()) reconnect();
+        return isInitialized && !isConnectionDead();
     }
 
     /**
@@ -1480,7 +1506,8 @@ public class SocHistoryDatabase {
             
         } catch (Exception e) {
             // Log but don't rethrow - scheduler must continue running
-            logger.error("Failed to record SOC: " + e.getMessage(), e);
+            logger.error("Failed to record SOC: " + e.getMessage()
+                    + com.overdrive.app.storage.H2StoreFaults.detail(e), e);
             // ONLY count it if the DATABASE failed. This try block also spans non-DB work — the
             // VehicleDataMonitor HAL reads above and the SohEstimator/BydDataCollector calls — and a
             // throw from any of those says nothing about the connection. Counting it would blame the
@@ -1503,7 +1530,7 @@ public class SocHistoryDatabase {
     
     private boolean trackChargingSession(boolean isCharging, double soc, double power, long now) {
         if (!isInitialized || connection == null) return false;
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
 
         // Re-enable can happen before a failed disable-time close retries. The old row still belongs
         // only to the enabled segment that ended at optOutBoundaryMs; close that frozen segment before
@@ -3143,7 +3170,7 @@ public class SocHistoryDatabase {
     }
 
     public synchronized boolean capturePendingChargingClose(boolean resumeBlocked) {
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         if (!wasCharging || chargingStartTime <= 0) {
             return !chargingLifecycleJournalDirty || persistChargingLifecycleJournal();
         }
@@ -3351,8 +3378,7 @@ public class SocHistoryDatabase {
 
     /** True when startup must reconcile journal-restored lifecycle work even with no ON/OFF edge. */
     public synchronized boolean hasPendingChargingLifecycle() {
-        return pendingActiveReplacement != null
-                || pendingChargingMaintenanceIntent != null
+        return pendingChargingMaintenanceIntent != null
                 || wasCharging || optOutClosePending || pendingCloseSessionStart > 0L
                 || !deferredPhysicalGenerations.isEmpty();
     }
@@ -3464,7 +3490,7 @@ public class SocHistoryDatabase {
 
     /** Fence the old row and queue a distinct physical charge while its close retries. */
     public synchronized boolean deferPhysicalChargingStart() {
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         if (!wasCharging || chargingStartTime <= 0) return false;
         capturePendingChargingClose();
         DeferredChargingGeneration current = currentDeferredPhysicalGeneration();
@@ -3627,7 +3653,7 @@ public class SocHistoryDatabase {
     }
 
     public synchronized boolean deferPhysicalChargingStop(boolean resumeBlocked) {
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         return endDeferredPhysicalGeneration(currentDeferredPhysicalGeneration(),
                 System.currentTimeMillis(), currentSocForContinuation(), resumeBlocked);
     }
@@ -3801,7 +3827,7 @@ public class SocHistoryDatabase {
                 || !isValidChargingSamplePower(powerKw)) {
             return false;
         }
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         DeferredChargingGeneration generation = currentDeferredPhysicalGeneration();
         if (generation == null) return false;
         if (powerKw > 0 && generation.isEnded() && isAdmittedTaperTail()) {
@@ -3907,12 +3933,6 @@ public class SocHistoryDatabase {
             pendingCloseTempAvg = -999;
         }
         sessionInputsFenced = !deferredPhysicalGenerations.isEmpty();
-        persistChargingLifecycleJournal();
-    }
-
-    private void discardDeferredPhysicalSessions() {
-        deferredPhysicalGenerations.clear();
-        sessionInputsFenced = false;
         persistChargingLifecycleJournal();
     }
 
@@ -5650,7 +5670,7 @@ public class SocHistoryDatabase {
             }
             return journalPhysicalChargingStartWithoutDatabase();
         }
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         if (!isCharging && expectedCloseStart > 0L) {
             expectedCloseStart = resolveChargingCloseTargetStart(expectedCloseStart);
         }
@@ -5801,9 +5821,8 @@ public class SocHistoryDatabase {
         }
         boolean databaseAvailable = isInitialized && connection != null;
         if (databaseAvailable) {
-            if (!reconcilePendingActiveChargingReplacement()) return;
-        } else if (pendingChargingMaintenanceIntent != null
-                || pendingActiveReplacement != null) {
+            if (!reconcilePendingChargingMaintenanceIntent(null)) return;
+        } else if (pendingChargingMaintenanceIntent != null) {
             return;
         }
         // PROVISIONAL vs COMMITTED. An external source may be fed here BEFORE the classifier has ruled,
@@ -6050,7 +6069,7 @@ public class SocHistoryDatabase {
      */
     public synchronized boolean finalizeStaleOpenSessions(boolean forceRecent) {
         if (!isInitialized || connection == null) return false;
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         boolean allCommitted = true;
         try {
             java.util.List<Long> staleStarts = new java.util.ArrayList<>();
@@ -8011,42 +8030,6 @@ public class SocHistoryDatabase {
     }
 
     /**
-     * Electricity rate snapshot. Read-through to the Trips analytics config
-     * section so the per-kWh cost matches the Trips page (single source of
-     * truth — see ChargingConfig). Returns -1 when unset.
-     */
-    private double getElectricityRate() {
-        try {
-            org.json.JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
-            org.json.JSONObject trips = cfg != null ? cfg.optJSONObject("tripAnalytics") : null;
-            if (trips != null) {
-                double r = trips.optDouble("electricityRate", -1);
-                if (r > 0) return r;
-            }
-        } catch (Exception ignored) {}
-        return -1;
-    }
-
-    /**
-     * Optional separate DC-fast tariff (per kWh), read-through to the
-     * {@code chargingAnalytics} config section (its owner — see ChargingConfig).
-     * DC fast-charging is often billed at a higher public rate than home AC, so
-     * a user can set this to price DC sessions correctly. Returns 0 when unset,
-     * which the caller treats as "fall back to the base rate".
-     */
-    private double getDcRate() {
-        try {
-            org.json.JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
-            org.json.JSONObject charging = cfg != null ? cfg.optJSONObject("chargingAnalytics") : null;
-            if (charging != null) {
-                double r = charging.optDouble("dcRate", 0);
-                if (r > 0) return r;
-            }
-        } catch (Exception ignored) {}
-        return 0;
-    }
-
-    /**
      * The tariff + rate + currency that price one session — the SINGLE
      * rate-selection point every cost-writing path shares, so AC/DC and
      * mapped/unmapped sessions can't diverge.
@@ -8120,8 +8103,8 @@ public class SocHistoryDatabase {
     /**
      * Global (non-tariff) pricing resolved from a SINGLE config read.
      *
-     * <p>getElectricityRate/getDcRate/getCurrencySymbol each call loadConfig()
-     * separately, so composing them did up to 3 reads per priced row - and both
+     * <p>The previous separate rate and currency lookups loaded config up to
+     * three times per priced row - and both
      * repriceSessionsForTariff and the live session-list render call the pricing
      * path once PER ROW. Same values, one read.
      *
@@ -8668,18 +8651,6 @@ public class SocHistoryDatabase {
         }
     }
 
-    private String getCurrencySymbol() {
-        try {
-            org.json.JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
-            org.json.JSONObject trips = cfg != null ? cfg.optJSONObject("tripAnalytics") : null;
-            if (trips != null) {
-                String c = trips.optString("currency", "");
-                if (c != null && !c.isEmpty()) return c;
-            }
-        } catch (Exception ignored) {}
-        return "";
-    }
-
     @FunctionalInterface
     private interface SqlTransactionWork {
         void run() throws Exception;
@@ -8757,14 +8728,6 @@ public class SocHistoryDatabase {
             logger.debug("Could not reconcile cleared tables: " + e.getMessage());
             return null;
         }
-    }
-
-    private boolean reconcileClearedTables(Exception failure, String... tableNames) {
-        Boolean durable = areTablesDurablyEmpty(tableNames);
-        if (durable != null) return durable;
-        if (isSqlFailure(failure)) noteWriteFailed();
-        try { reconnect(); } catch (Exception ignored) {}
-        return Boolean.TRUE.equals(areTablesDurablyEmpty(tableNames));
     }
 
     private Boolean isChargingSessionDurablyAbsent(long id) {
@@ -8907,7 +8870,7 @@ public class SocHistoryDatabase {
                                       double soc, double temp, double tempHigh, double tempLow) {
         if (!isInitialized || connection == null || sessionStartTime <= 0) return false;
         if (!isValidChargingSamplePower(powerKw)) return false;
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         if (!chargingAnalyticsEnabled || optOutClosePending) return false;
         // A clear/reset can atomically replace the active row while a sampler is waiting on this
         // monitor with the old start key. Reject that stale write instead of creating an orphan sample.
@@ -9042,7 +9005,7 @@ public class SocHistoryDatabase {
 
     /** Start time of the currently-open charging session, or -1 if none. */
     public synchronized long getOpenChargingSessionStart() {
-        if (!reconcilePendingActiveChargingReplacement()) return -1L;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return -1L;
         return wasCharging ? chargingStartTime : -1;
     }
 
@@ -9056,7 +9019,7 @@ public class SocHistoryDatabase {
      * evidence has not proved either charger type.
      */
     public synchronized int getOpenChargingSessionTypeVerdict() {
-        if (!reconcilePendingActiveChargingReplacement()
+        if (!reconcilePendingChargingMaintenanceIntent(null)
                 || !wasCharging || chargingStartTime <= 0L) {
             return ChargingTypeClassifier.UNKNOWN;
         }
@@ -9065,7 +9028,7 @@ public class SocHistoryDatabase {
 
     /** Durable H2 truth used by manager edge postcondition checks. */
     public synchronized boolean hasOpenChargingSessionRow() throws java.sql.SQLException {
-        if (!reconcilePendingActiveChargingReplacement()) {
+        if (!reconcilePendingChargingMaintenanceIntent(null)) {
             throw new java.sql.SQLException(
                     "active charging replacement identity is unresolved");
         }
@@ -9082,7 +9045,7 @@ public class SocHistoryDatabase {
 
     /** Exact row frozen for the next close retry, or the current open row when not yet frozen. */
     public synchronized long getChargingCloseTargetStart() {
-        if (!reconcilePendingActiveChargingReplacement()) return -1L;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return -1L;
         if (pendingCloseSessionStart > 0L) return pendingCloseSessionStart;
         if (optOutClosePending && chargingStartTime > 0L) return chargingStartTime;
         return wasCharging ? chargingStartTime : -1L;
@@ -9090,7 +9053,7 @@ public class SocHistoryDatabase {
 
     /** Resolve a captured close key through clear/reset replacements of the same physical boundary. */
     public synchronized long remapChargingCloseTargetStart(long capturedStart) {
-        if (!reconcilePendingActiveChargingReplacement()) return -1L;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return -1L;
         return resolveChargingCloseTargetStart(capturedStart);
     }
 
@@ -9124,7 +9087,7 @@ public class SocHistoryDatabase {
      */
     public synchronized boolean isChargingSessionCloseSatisfied(long sessionStart) {
         if (connection == null || sessionStart <= 0L) return false;
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         sessionStart = resolveChargingCloseTargetStart(sessionStart);
         try {
             return durableChargingRowState(sessionStart) != 1;
@@ -9515,74 +9478,7 @@ public class SocHistoryDatabase {
         persistChargingLifecycleJournal();
     }
 
-    private ActiveChargingReplacement reconcileActiveChargingReplacement(
-            ActiveChargingReplacement expected, long previousStart,
-            Exception transactionFailure) {
-        if (expected == null) return null;
-        ActiveChargingReplacement durable = readDurableActiveChargingReplacement(expected);
-        if (durable != null) {
-            pendingActiveReplacement = null;
-            pendingActiveReplacementPreviousStart = 0L;
-            return durable;
-        }
-        Boolean oldStillOpen = isDurablyOpenSession(previousStart);
-        if (Boolean.TRUE.equals(oldStillOpen)) {
-            pendingActiveReplacement = null;
-            pendingActiveReplacementPreviousStart = 0L;
-            return null; // rollback is durable; the pre-transaction in-memory key is still correct
-        }
-        if (isSqlFailure(transactionFailure)) {
-            noteWriteFailed();
-            try { reconnect(); } catch (Exception ignored) {}
-            durable = readDurableActiveChargingReplacement(expected);
-            if (durable != null) {
-                pendingActiveReplacement = null;
-                pendingActiveReplacementPreviousStart = 0L;
-                return durable;
-            }
-            oldStillOpen = isDurablyOpenSession(previousStart);
-            if (Boolean.TRUE.equals(oldStillOpen)) return null;
-        }
-        // Neither postcondition could be proved. Retain the exact identities and fence every writer;
-        // a later healthy call will publish the replacement or confirm rollback before using a key.
-        pendingActiveReplacement = expected;
-        pendingActiveReplacementPreviousStart = previousStart;
-        return null;
-    }
-
-    private boolean reconcilePendingActiveChargingReplacement() {
-        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
-        ActiveChargingReplacement expected = pendingActiveReplacement;
-        if (expected == null) return true;
-        for (int attempt = 0; attempt < 2; attempt++) {
-            ActiveChargingReplacement durable =
-                    readDurableActiveChargingReplacement(expected);
-            if (durable != null) {
-                pendingActiveReplacement = null;
-                pendingActiveReplacementPreviousStart = 0L;
-                publishActiveChargingReplacement(durable);
-                noteWriteOk();
-                return true;
-            }
-            Boolean oldStillOpen =
-                    isDurablyOpenSession(pendingActiveReplacementPreviousStart);
-            if (Boolean.TRUE.equals(oldStillOpen)) {
-                pendingActiveReplacement = null;
-                pendingActiveReplacementPreviousStart = 0L;
-                return true;
-            }
-            if (attempt == 0 && (oldStillOpen == null || connection == null)) {
-                try { reconnect(); } catch (Exception ignored) {}
-            } else {
-                break;
-            }
-        }
-        return false;
-    }
-
     private void publishActiveChargingReplacement(ActiveChargingReplacement state) {
-        pendingActiveReplacement = null;
-        pendingActiveReplacementPreviousStart = 0L;
         if (state.pendingClose && state.previousStartTime > 0L
                 && state.previousStartTime != state.startTime) {
             chargingCloseTargetRemaps.put(
@@ -9719,11 +9615,6 @@ public class SocHistoryDatabase {
         if (persistJournal) persistChargingLifecycleJournal();
     }
 
-    /** SoC% at the start of the currently-open charging session, or -1 if none. */
-    public double getOpenChargingSessionStartSoc() {
-        return wasCharging ? chargingStartSoc : -1;
-    }
-
     /** Quality-preserving live energy snapshot for the currently open charging session. */
     public static final class OpenChargingSessionEnergy {
         public final double energyKwh;
@@ -9806,12 +9697,6 @@ public class SocHistoryDatabase {
         } catch (Exception ignored) {}
         return OpenChargingSessionEnergy.unavailable();
     }
-
-    /** Compatibility accessor for callers that only need the numeric value. */
-    public synchronized double getOpenChargingSessionEnergyKwh() {
-        return getOpenChargingSessionEnergy().energyKwh;
-    }
-
 
     // ==================== DATA RETRIEVAL ====================
 
@@ -10032,11 +9917,6 @@ public class SocHistoryDatabase {
         "hv_temp_high, hv_temp_low, hv_temp_avg, start_lat, start_lng, place_label, start_odometer_km, " +
         "tariff_id, tariff_label, energy_source, energy_soc_kwh, energy_incomplete, " +
         "counter_energy_kwh";
-
-    /** Non-finite -> JSON null; JSON numeric values must be finite. */
-    private static Object jsonNum(double v) {
-        return Double.isFinite(v) ? Double.valueOf(v) : JSONObject.NULL;
-    }
 
     private static Object jsonSoc(double v) {
         return Double.isFinite(v) && v >= 0.0 && v <= 100.0
@@ -10367,34 +10247,6 @@ public class SocHistoryDatabase {
             }
         } catch (Exception ignored) {}
         return 0;
-    }
-
-    /**
-     * Energy added so far (kWh) for a session, by trapezoidal integration of its
-     * recorded power samples: Σ (P_i + P_{i+1})/2 · Δt. Returns 0 when there are
-     * fewer than 2 samples. This is robust for slow charges where SOC hasn't
-     * ticked a whole percent yet (the SOC-delta estimate would read 0).
-     */
-    /**
-     * Timestamp (epoch-ms) of the most recent recorded power sample for the
-     * session, or -1 if none. Used to bucket a force-closed session into the
-     * day it actually ended rather than the wall-clock close moment.
-     */
-    private long getLastChargingSampleTime(long sessionStartTime) {
-        if (!isInitialized || connection == null || sessionStartTime <= 0) return -1;
-        try (PreparedStatement pstmt = connection.prepareStatement(
-                "SELECT MAX(t) FROM " + TABLE_CPS + " WHERE session_start_time = ?;")) {
-            pstmt.setLong(1, sessionStartTime);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    long t = rs.getLong(1);
-                    return rs.wasNull() ? -1 : t;
-                }
-            }
-        } catch (Exception e) {
-            logger.debug("getLastChargingSampleTime failed: " + e.getMessage());
-        }
-        return -1;
     }
 
     /**
@@ -10946,8 +10798,8 @@ public class SocHistoryDatabase {
 
     /** Wipe only the charging-related tables (user "Clear charging history"). Returns rows deleted. */
     public synchronized long clearChargingHistory() {
-        if (!isInitialized || connection == null) return -1;
-        if (!reconcilePendingActiveChargingReplacement()) return -1;
+        if (!maintenanceStoreReady()) return -1;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return -1;
         final long[] deleted = {0L};
         ChargingMaintenanceIntent stagedIntent = null;
         try {
@@ -10989,7 +10841,7 @@ public class SocHistoryDatabase {
      * on success (also true if the row was already gone).
      */
     public synchronized boolean deleteChargingSession(long id) {
-        if (!isInitialized || connection == null) return false;
+        if (!maintenanceStoreReady()) return false;
         try {
             long startTime;
             long endTime;
@@ -11066,10 +10918,10 @@ public class SocHistoryDatabase {
      * rebuild that day's authoritative rollup in the same transaction.
      */
     public synchronized boolean updateChargingSessionCost(long id, double newCost) {
-        if (!isInitialized || connection == null
-                || !Double.isFinite(newCost)
+        if (!Double.isFinite(newCost)
                 || !Float.isFinite((float) newCost)
-                || (newCost < 0 && newCost != -1)) {
+                || (newCost < 0 && newCost != -1)
+                || !maintenanceStoreReady()) {
             return false;
         }
 
@@ -11336,7 +11188,7 @@ public class SocHistoryDatabase {
      * When false, {@link #trackChargingSession} records nothing.
      */
     public synchronized boolean setChargingAnalyticsEnabled(boolean enabled) {
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         boolean wasEnabled = this.chargingAnalyticsEnabled;
         long priorDisabledSinceMs = analyticsDisabledSinceMs;
         long now = System.currentTimeMillis();
@@ -11447,7 +11299,7 @@ public class SocHistoryDatabase {
      * bit from admitting callbacks after opt-out, close, clear, or reset.
      */
     public synchronized boolean isChargingLifecycleHoldActive() {
-        if (!reconcilePendingActiveChargingReplacement()) return false;
+        if (!reconcilePendingChargingMaintenanceIntent(null)) return false;
         return chargingLifecycleHold
                 && chargingAnalyticsEnabled
                 && wasCharging
@@ -12022,6 +11874,58 @@ public class SocHistoryDatabase {
     
     // ==================== MAINTENANCE ====================
 
+    static final String RESET_ERROR_UNAVAILABLE = "errors.reset_soc_history_unavailable";
+    static final String RESET_ERROR_PENDING = "errors.reset_soc_history_pending";
+    static final String RESET_ERROR_FAILED = "errors.reset_soc_history_failed";
+
+    // Why the last resetAll() returned -1. Guarded by this; read through resetAllWithReason().
+    private String resetAllErrorKey;
+    private String resetAllErrorDetail;
+
+    /** Result of {@link #resetAllWithReason()}. */
+    public static final class ResetOutcome {
+        public final long rowsDeleted;
+        /** server-i18n key, null on success. */
+        public final String errorKey;
+        /** Argument for {@link #RESET_ERROR_FAILED}; null for the other keys. */
+        public final String errorDetail;
+
+        ResetOutcome(long rowsDeleted, String errorKey, String errorDetail) {
+            this.rowsDeleted = rowsDeleted;
+            this.errorKey = errorKey;
+            this.errorDetail = errorDetail;
+        }
+    }
+
+    /** {@link #resetAll()} plus why it failed, read under the same lock so no other reset interleaves. */
+    public synchronized ResetOutcome resetAllWithReason() {
+        long rows = resetAll();
+        return rows >= 0
+                ? new ResetOutcome(rows, null, null)
+                : new ResetOutcome(rows, resetAllErrorKey, resetAllErrorDetail);
+    }
+
+    private long failResetAll(String errorKey, String detail) {
+        resetAllErrorKey = errorKey;
+        resetAllErrorDetail = detail;
+        return -1;
+    }
+
+    /** First line of the failure, short enough for the reset dialog. */
+    private static String resetFailureDetail(Exception e) {
+        String message = e.getMessage();
+        if (message == null || message.trim().isEmpty()) return e.getClass().getSimpleName();
+        String line = message.trim();
+        int lineEnd = line.indexOf('\n');
+        if (lineEnd >= 0) line = line.substring(0, lineEnd).trim();
+        // H2 appends "; SQL statement:" and an error code such as "[42102-224]".
+        int statement = line.indexOf("; SQL statement:");
+        if (statement >= 0) line = line.substring(0, statement).trim();
+        line = line.replaceFirst("\\s*\\[\\d+-\\d+]$", "");
+        if (line.isEmpty()) return e.getClass().getSimpleName();
+        return line.length() > 160 ? line.substring(0, 160) + "…" : line;
+    }
+
     /**
      * Wipes every row from soc_history and charging_sessions. Used by the
      * user-initiated "Reset Data" feature to clear SOC graphs and 12V history.
@@ -12029,8 +11933,19 @@ public class SocHistoryDatabase {
      * continue to work.
      */
     public synchronized long resetAll() {
-        if (!isInitialized || connection == null) return -1;
-        if (!reconcilePendingActiveChargingReplacement()) return -1;
+        resetAllErrorKey = null;
+        resetAllErrorDetail = null;
+        if (!maintenanceStoreReady()) {
+            logger.warn("resetAll skipped: the SOC database is not open");
+            return failResetAll(RESET_ERROR_UNAVAILABLE, null);
+        }
+        if (!reconcilePendingChargingMaintenanceIntent(null)) {
+            ChargingMaintenanceIntent pending = pendingChargingMaintenanceIntent;
+            logger.warn("resetAll skipped: an earlier charging maintenance ("
+                    + (pending != null ? pending.operation : "unknown")
+                    + ") is still unresolved");
+            return failResetAll(RESET_ERROR_PENDING, null);
+        }
         final int[] deleted = new int[4];
         ChargingMaintenanceIntent stagedIntent = null;
         try {
@@ -12069,7 +11984,7 @@ public class SocHistoryDatabase {
                 return total;
             }
             logger.error("resetAll failed", e);
-            return -1;
+            return failResetAll(RESET_ERROR_FAILED, resetFailureDetail(e));
         }
     }
 
@@ -12160,18 +12075,6 @@ public class SocHistoryDatabase {
 
         } catch (Exception e) {
             logger.error("Failed to cleanup old data", e);
-        }
-    }
-    
-    /**
-     * Get database file size.
-     */
-    public long getDatabaseSize() {
-        try {
-            java.io.File dbFile = new java.io.File(DB_PATH + ".mv.db");
-            return dbFile.exists() ? dbFile.length() : 0;
-        } catch (Exception e) {
-            return 0;
         }
     }
     
@@ -12283,7 +12186,8 @@ public class SocHistoryDatabase {
                 " kWh=" + (remainingKwh == null ? "null" : remainingKwh));
         } catch (Exception e) {
             // Never propagate — must not break the daemon's ACC state machine.
-            logger.error("recordAccEvent failed: " + e.getMessage(), e);
+            logger.error("recordAccEvent failed: " + e.getMessage()
+                    + com.overdrive.app.storage.H2StoreFaults.detail(e), e);
         }
     }
 

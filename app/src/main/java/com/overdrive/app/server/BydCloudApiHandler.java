@@ -53,6 +53,10 @@ public class BydCloudApiHandler {
             handleTest(out, body);
             return true;
         }
+        if (cleanPath.equals("/api/bydcloud/signin-again") && method.equals("POST")) {
+            handleSignInAgain(out);
+            return true;
+        }
         if (cleanPath.equals("/api/bydcloud/clear") && method.equals("POST")) {
             handleClear(out);
             return true;
@@ -79,6 +83,12 @@ public class BydCloudApiHandler {
         // Never return derived keys to the UI
         status.put("hasLoginKey", !config.loginKey.isEmpty());
         status.put("hasCommandPwd", !config.commandPwd.isEmpty());
+
+        // #1600: another device (the BYD app) took the session; OverDrive waits for the user.
+        status.put("signedOutElsewhere",
+                com.overdrive.app.byd.cloud.CloudSignOutState.isSignedOutElsewhere());
+        status.put("signedOutElsewhereAt",
+                com.overdrive.app.byd.cloud.CloudSignOutState.signedOutAt());
 
         // Cloud push status
         status.put("cloudPush", com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getStatusJson());
@@ -249,6 +259,8 @@ public class BydCloudApiHandler {
 
             // Login
             logger.info("  Step 1/3: Logging in to BYD cloud...");
+            // Setup is the user signing in: it ends a "signed out elsewhere" pause (#1600).
+            com.overdrive.app.byd.cloud.CloudSignOutState.clear();
             client.login();
             logger.info("  Step 1/3: Login succeeded");
 
@@ -265,7 +277,12 @@ public class BydCloudApiHandler {
             } catch (Exception e) {
                 logger.warn("  Step 2/3: FAILED to fetch vehicles: " + e.getMessage());
                 response.put("success", false);
-                response.put("error", Messages.get("errors.bydcloud_login_no_vehicles_with_detail", e.getMessage()));
+                response.put("error", e instanceof BydCloudClient.NoVehicleException
+                        ? Messages.get("errors.bydcloud_login_no_vehicles")
+                        : e instanceof BydCloudClient.ReplyCodeException
+                                && "1009".equals(((BydCloudClient.ReplyCodeException) e).code)
+                        ? Messages.get("errors.bydcloud_temporarily_unavailable")
+                        : Messages.get("errors.bydcloud_vehicle_list_failed"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -278,7 +295,11 @@ public class BydCloudApiHandler {
             } catch (Exception e) {
                 logger.warn("  Step 3/3: FAILED to verify PIN: " + e.getMessage());
                 response.put("success", false);
-                response.put("error", Messages.get("errors.bydcloud_login_pin_verify_failed_with_detail", e.getMessage()));
+                response.put("error", e instanceof BydCloudClient.ReplyCodeException
+                        && !"1009".equals(((BydCloudClient.ReplyCodeException) e).code)
+                        ? Messages.get("errors.bydcloud_login_pin_rejected",
+                                ((BydCloudClient.ReplyCodeException) e).code)
+                        : signInErrorText(e));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -312,10 +333,20 @@ public class BydCloudApiHandler {
         } catch (Exception e) {
             logger.warn("BYD Cloud setup failed: " + e.getMessage());
             response.put("success", false);
-            response.put("error", e.getMessage());
+            response.put("error", signInErrorText(e));
         }
 
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** What the BYD Cloud card shows for a failed sign-in; the English exception text stays in the log. */
+    static String signInErrorText(Exception e) {
+        if (e instanceof BydCloudClient.ReplyCodeException) {
+            String code = ((BydCloudClient.ReplyCodeException) e).code;
+            return "1009".equals(code) ? Messages.get("errors.bydcloud_temporarily_unavailable")
+                    : Messages.get("errors.bydcloud_login_failed", code);
+        }
+        return Messages.get("errors.bydcloud_signin_failed");
     }
 
     /**
@@ -387,8 +418,44 @@ public class BydCloudApiHandler {
     /**
      * POST /api/bydcloud/clear — clear stored credentials.
      */
+    /**
+     * POST /api/bydcloud/signin-again — the user signs OverDrive in again after the BYD app took
+     * the session (#1600). This signs the BYD app out, which is why it is never done automatically.
+     */
+    private static void handleSignInAgain(OutputStream out) throws Exception {
+        JSONObject response = new JSONObject();
+        BydCloudConfig config = BydCloudConfig.fromUnifiedConfig();
+        if (!config.isConfigured()) {
+            response.put("success", false);
+            response.put("error", Messages.get("errors.bydcloud_not_configured_setup_required"));
+            HttpResponse.sendJson(out, response.toString());
+            return;
+        }
+        BydCloudClient client =
+                com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getSharedClient();
+        try {
+            if (client != null) {
+                client.signInAgainByUser();
+            } else {
+                // No shared client yet: clearing the pause lets the next cloud call sign in.
+                com.overdrive.app.byd.cloud.CloudSignOutState.clear();
+            }
+            // Like setup: restart the push subscriber, which stopped while signed out.
+            com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().reset();
+            CameraDaemon.reconcileDi5CloudKeepAliveFromConfig();
+            response.put("success", true);
+            response.put("message", Messages.get("messages.bydcloud_signed_in_again"));
+        } catch (Exception e) {
+            logger.warn("Sign in again failed: " + e.getMessage());
+            response.put("success", false);
+            response.put("error", signInErrorText(e));
+        }
+        HttpResponse.sendJson(out, response.toString());
+    }
+
     private static void handleClear(OutputStream out) throws Exception {
         VehicleCommandRouter.getInstance().clearRemoteClimateSession();
+        com.overdrive.app.byd.cloud.CloudSignOutState.clear();
         BydCloudConfig.clearCredentials();
         BydCloudDeterrent.getInstance().reset();
         // Tear down a live MQTT subscriber too — clearCredentials() flips the

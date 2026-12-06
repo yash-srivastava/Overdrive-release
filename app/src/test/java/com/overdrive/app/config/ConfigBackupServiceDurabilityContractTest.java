@@ -294,7 +294,7 @@ public class ConfigBackupServiceDurabilityContractTest {
         assertTrue(source.contains(
                 "listOf(\"bydCloud\", \"navMap\", \"telegram\", \"genAi\")"));
         assertTrue(source.contains(
-                "\"genAi\"    -> \"GenAI provider API key\""));
+                "\"genAi\"    -> Messages.get(\"messages.backup_credential_genai\")"));
     }
 
     private static void assertOrdered(String source, String... needles) {

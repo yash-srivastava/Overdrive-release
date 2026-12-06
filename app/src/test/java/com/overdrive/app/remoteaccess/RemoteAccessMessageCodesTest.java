@@ -66,6 +66,16 @@ public class RemoteAccessMessageCodesTest {
         assertEquals("phrase_settings_changed", code.argKeys.get("skipped"));
         assertFalse(code.argKeys.containsKey("failure"));
 
+        code = RemoteAccessMessageCodes.classify("Local command failed (timeout); cloud command not sent: no network");
+        assertNotNull(code);
+        assertEquals("phrase_no_network", code.argKeys.get("skipped"));
+
+        code = RemoteAccessMessageCodes.classify(
+                "Shared parked Bluetooth on (collector not started: A trusted phone is no longer paired)");
+        assertNotNull(code);
+        assertEquals("shared_bluetooth_on", code.key);
+        assertEquals("phrase_collector_unpaired", code.argKeys.get("outcome"));
+
         code = RemoteAccessMessageCodes.classify("Local command unconfirmed; cloud command failed: "
                 + DiLink5GateActuationPolicy.CLOUD_LEG_SKIP_LOCAL_AT_TARGET);
         assertNotNull(code);
@@ -85,11 +95,44 @@ public class RemoteAccessMessageCodesTest {
                 "Relock grace: a door must open or 45 s must pass after the proximity unlock");
         assertEquals("relock_grace", relock.getString("messageKey"));
         assertEquals("45", relock.getJSONObject("messageArgs").getString("seconds"));
+        assertFalse(relock.has("messageArgCodes"));
 
         JSONObject unknown = RemoteAccessMessageCodes.annotate(new JSONObject(), "error", "Rate limited, retry in 3 s");
         assertEquals(0, unknown.length());
         assertNull(RemoteAccessMessageCodes.classify(null));
         assertNull(RemoteAccessMessageCodes.annotate(null, "error", "Cooldown active"));
+    }
+
+    @Test
+    public void parkedPositionPauseInsideACloudOutcomeKeepsTheOutcomeCode() throws Exception {
+        String pause = "Automatic action paused because the GPS fix is stale; no parked position (odometer unavailable)";
+        RemoteAccessMessageCodes.Code direct = RemoteAccessMessageCodes.classify(pause);
+        assertEquals("no_parked_position", direct.key);
+        assertEquals("gps_fix_stale", direct.argKeys.get("message"));
+        assertEquals("phrase_parked_odometer_unavailable", direct.argKeys.get("reason"));
+
+        JSONObject outcome = RemoteAccessMessageCodes.annotate(new JSONObject(), "message",
+                "Command accepted; driver-door change could not be confirmed; cloud command not sent: "
+                        + pause + " (path=sdk rail=carsvc)");
+        assertEquals("accepted_unconfirmed_cloud_not_sent", outcome.getString("messageKey"));
+        assertEquals(pause, outcome.getJSONObject("messageArgs").getString("skipped"));
+        assertEquals(" (path=sdk rail=carsvc)", outcome.getJSONObject("messageArgs").getString("detail"));
+        JSONObject skipped = outcome.getJSONObject("messageArgCodes").getJSONObject("skipped");
+        assertEquals("no_parked_position", skipped.getString("key"));
+        assertEquals("odometer unavailable", skipped.getJSONObject("args").getString("reason"));
+        assertEquals("gps_fix_stale", skipped.getJSONObject("argKeys").getString("message"));
+
+        String driven = "Automatic action paused because GPS accuracy is insufficient; "
+                + "no parked position (car has driven 7.3 km since its last GPS fix)";
+        RemoteAccessMessageCodes.Code failed = RemoteAccessMessageCodes.classify(
+                "Local command failed (timeout); cloud command not sent: " + driven + " (path=sdk)");
+        assertEquals("local_failed_cloud_not_sent", failed.key);
+        assertEquals(driven, failed.args.get("skipped"));
+        assertEquals(" (path=sdk)", failed.args.get("detail"));
+        RemoteAccessMessageCodes.Code inner = RemoteAccessMessageCodes.classify(driven);
+        assertEquals("no_parked_position_driven", inner.key);
+        assertEquals("7.3", inner.args.get("km"));
+        assertEquals("gps_accuracy_poor", inner.argKeys.get("message"));
     }
 
     private static String fill(String template) {

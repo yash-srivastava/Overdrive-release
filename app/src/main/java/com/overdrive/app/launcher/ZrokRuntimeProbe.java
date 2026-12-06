@@ -29,6 +29,7 @@ public final class ZrokRuntimeProbe {
     private static final int PROXY_PORT = 8119;
     private static final int PORT_TIMEOUT_MS = 500;
     private static final int HTTP_TIMEOUT_MS = 5_000;
+    private static final int MAX_COMMAND_OUTPUT_BYTES = 65_536;
     private static final Pattern VERSION = Pattern.compile("(?i)(?:^|[^0-9])v?(\\d+)\\.(\\d+)\\.(\\d+)");
     private static final Pattern SHARE_URL =
             Pattern.compile("https://([a-z0-9-]+)\\.share\\.zrok\\.io", Pattern.CASE_INSENSITIVE);
@@ -96,8 +97,11 @@ public final class ZrokRuntimeProbe {
         return status != null && status > 0 && !isStaleStatus(status);
     }
 
-    static int nextEdgeFailureCount(boolean localAvailable, Integer status, int current) {
+    static int nextEdgeFailureCount(boolean localAvailable, Integer status, int current,
+                                    String previousName, String name) {
         if (!localAvailable) return 0;
+        // Strikes from a fallback name must not carry over to a newly reported share.
+        if (!name.equalsIgnoreCase(previousName)) current = 0;
         if (status == null || status <= 0) return current;
         return isStaleStatus(status) ? current + 1 : 0;
     }
@@ -242,6 +246,7 @@ public final class ZrokRuntimeProbe {
         int failures = 0;
         boolean localWasDown = false;
         String lastName = "";
+        String previousProbeName = "";
 
         while (isZrokProcess(zrokPid)) {
             if (sentinel.exists() || parked.exists()) return;
@@ -256,7 +261,7 @@ public final class ZrokRuntimeProbe {
 
             boolean localAvailable = portOpen(BACKEND_PORT, PORT_TIMEOUT_MS);
             if (!localAvailable) {
-                failures = nextEdgeFailureCount(false, null, failures);
+                failures = nextEdgeFailureCount(false, null, failures, previousProbeName, name);
                 if (!localWasDown) {
                     appendLog(logFile, "Local origin 127.0.0.1:8080 is unavailable; preserving zrok session");
                 }
@@ -271,7 +276,8 @@ public final class ZrokRuntimeProbe {
 
             String url = "https://" + name + ".share.zrok.io";
             Integer status = probeStatus(url);
-            int nextFailures = nextEdgeFailureCount(true, status, failures);
+            int nextFailures = nextEdgeFailureCount(true, status, failures, previousProbeName, name);
+            previousProbeName = name;
 
             if (isStaleStatus(status)) {
                 failures = nextFailures;
@@ -315,12 +321,18 @@ public final class ZrokRuntimeProbe {
     }
 
     public static boolean waitForProxy(long waitMs) {
-        long started = System.currentTimeMillis();
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, waitMs));
+        long started = System.nanoTime();
         do {
             if (portOpen(PROXY_PORT, PORT_TIMEOUT_MS)) return true;
             if (!sleep(250L)) return false;
-        } while (System.currentTimeMillis() - started < waitMs);
+        } while (!hasWaitExpired(started, System.nanoTime(), timeoutNanos));
         return portOpen(PROXY_PORT, PORT_TIMEOUT_MS);
+    }
+
+    /** Elapsed-time comparison that remains correct when the monotonic counter wraps. */
+    static boolean hasWaitExpired(long startedNanos, long nowNanos, long timeoutNanos) {
+        return nowNanos - startedNanos >= Math.max(0L, timeoutNanos);
     }
 
     private static boolean portOpen(int port, int timeoutMs) {
@@ -375,14 +387,33 @@ public final class ZrokRuntimeProbe {
     }
 
     public static String extractLastShareName(String text) {
-        if (text == null) return "";
-        String last = "";
+        String name = extractCurrentShareName(text);
+        return name == null ? "" : name;
+    }
+
+    /** Latest logged name, empty after a new start, or null when the log has no evidence. */
+    public static String extractCurrentShareName(String text) {
+        if (text == null) return null;
+        String last = null;
         for (String line : text.split("\r?\n")) {
             if (line.contains("Starting zrok share...")) last = "";
             Matcher matcher = SHARE_URL.matcher(line);
             while (matcher.find()) last = matcher.group(1);
         }
         return last;
+    }
+
+    /** Resolve the dashboard URL without treating a missing log as a new share. */
+    public static String resolveShareUrl(String loggedName, String cachedUrl, String reservedName) {
+        if (loggedName != null && !loggedName.isEmpty()) {
+            return "https://" + loggedName + ".share.zrok.io";
+        }
+        if (cachedUrl == null || cachedUrl.isEmpty()) return null;
+        if (reservedName != null) {
+            String expected = "https://" + reservedName + ".share.zrok.io";
+            return cachedUrl.equalsIgnoreCase(expected) ? cachedUrl : null;
+        }
+        return loggedName == null ? cachedUrl : null;
     }
 
     private static void terminateZrok(int pid) {
@@ -408,30 +439,51 @@ public final class ZrokRuntimeProbe {
             // zrok keeps its environment under $HOME/.zrok: the scratch root.
             builder.environment().put("HOME", com.overdrive.app.util.ScratchRoot.dir());
             com.overdrive.app.util.ScratchRoot.applyEnv(builder);
-            Process process = builder.start();
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            Thread reader = new Thread(() -> copyOutput(process.getInputStream(), output), "zrok-version-reader");
-            reader.setDaemon(true);
-            reader.start();
-            if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                process.waitFor(1, TimeUnit.SECONDS);
-            }
-            reader.join(1_000L);
-            return reader.isAlive() ? "" : output.toString("UTF-8");
+            return readCommandResult(builder.start(), 5_000L);
         } catch (Exception ignored) {
             return "";
         }
     }
 
-    private static void copyOutput(InputStream input, ByteArrayOutputStream output) {
+    // Capability checks must not trust partial output from a failed command.
+    static String readCommandResult(Process process, long timeoutMs) {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        boolean[] complete = {false};
+        try {
+            process.getOutputStream().close();
+            Thread reader = new Thread(() -> complete[0] = copyOutput(process.getInputStream(), output),
+                    "zrok-version-reader");
+            reader.setDaemon(true);
+            reader.start();
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) return "";
+            if (process.exitValue() != 0) return "";
+            reader.join(1_000L);
+            return !reader.isAlive() && complete[0]
+                    ? new String(output.toByteArray(), StandardCharsets.UTF_8) : "";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "";
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private static boolean copyOutput(InputStream input, ByteArrayOutputStream output) {
         byte[] buffer = new byte[1_024];
+        boolean truncated = false;
         try (InputStream stream = input) {
             int read;
-            while (output.size() < 65_536 && (read = stream.read(buffer)) != -1) {
-                output.write(buffer, 0, Math.min(read, 65_536 - output.size()));
+            while ((read = stream.read(buffer)) != -1) {
+                int kept = Math.min(read, MAX_COMMAND_OUTPUT_BYTES - output.size());
+                output.write(buffer, 0, kept);
+                truncated |= kept < read;
             }
-        } catch (Exception ignored) {}
+            return !truncated;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static void appendLog(File file, String message) {

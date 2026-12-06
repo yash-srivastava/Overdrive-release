@@ -1,0 +1,65 @@
+package com.overdrive.rails.widgets;
+
+/** Names and numbers of core's "widgets" rails extension ({@link IRailsWidgets}). */
+public final class WidgetsContract {
+    private WidgetsContract() {}
+
+    /** The extension's RailsExtensions name. */
+    public static final String EXTENSION = "widgets";
+
+    /** This contract's version; sections and actions are only ever added. */
+    public static final int VERSION = 1;
+
+    // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
+    /** The charging screen is up: the session's figures every few seconds. */
+    public static final int INTEREST_CHARGING = 1;
+    /** A trip card is up. */
+    public static final int INTEREST_TRIP = 1 << 1;
+
+    // ── Actions (IRailsWidgets.act) ──────────────────────────────────────────────────────────────────────────────
+    /** Runs automation {@code text} (a shortcut key; {@code arg} its slot). */
+    public static final int ACTION_RUN_SHORTCUT = 1;
+    /** Moves the seat to saved position {@code text}. */
+    public static final int ACTION_APPLY_SEAT = 2;
+    /** Sets the charge limit to {@code arg} percent. */
+    public static final int ACTION_CHARGE_TARGET = 3;
+    /** Battery pre-heating on ({@code arg} 1) or off (0). */
+    public static final int ACTION_BATTERY_WARM = 4;
+    /** Sentry armed ({@code arg} 1) or not (0). */
+    public static final int ACTION_SENTRY = 5;
+    /** Read the departure schedules again now (the owner just changed them elsewhere). */
+    public static final int ACTION_REFRESH = 6;
+    /**
+     * lv2-fixmisc: puts automation {@code text} (its id) in shortcut key {@code arg} (0..2) where the glass widgets keep
+     * their keys; an empty {@code text} clears the key.
+     */
+    public static final int ACTION_SET_SHORTCUT = 7;
+
+    // ── lv2-sentry: the Sentry card's still (IRailsWidgets.sentryStill) ────────────────────────────────────────────
+    /** The width core makes a Sentry still at, at most: about a card's width. */
+    public static final int STILL_MAX_WIDTH = 480;
+
+    /** Whether {@code id} can name a Sentry event: a recording id, 32 lowercase hex characters, never a path. */
+    public static boolean validEventId(String id) {
+        if (id == null || id.length() != 32) return false;
+        for (int i = 0; i < 32; i++) {
+            char c = id.charAt(i);
+            if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return false;
+        }
+        return true;
+    }
+
+    /** A short English name of an ACTION_*, for logs. */
+    public static String actionName(int action) {
+        switch (action) {
+            case ACTION_RUN_SHORTCUT: return "shortcut";
+            case ACTION_APPLY_SEAT: return "seat-position";
+            case ACTION_CHARGE_TARGET: return "charge-target";
+            case ACTION_BATTERY_WARM: return "battery-warm";
+            case ACTION_SENTRY: return "sentry";
+            case ACTION_REFRESH: return "refresh";
+            case ACTION_SET_SHORTCUT: return "set-shortcut";
+            default: return "action-" + action;
+        }
+    }
+}

@@ -1,8 +1,7 @@
 /**
  * BYD Champ - Surveillance Settings Module
  * SOTA: Uses unified config for cross-UID access (app UI + web UI sync)
- * SOTA: Storage limits with auto-cleanup (100MB - 100GB internal/SD card)
- * SOTA: Storage type selection (internal vs SD card)
+ * Storage limits and volume selection live on the Storage page.
  */
 
 window.BYD = window.BYD || {};
@@ -36,7 +35,6 @@ BYD.surveillance = {
         // Server-supplied for UI (filled by load):
         recordingQualityOptions: {},
         activeRecordingEstimate: null,
-        surveillanceLimitMb: 500,
         surveillanceStorageType: 'INTERNAL',
         // V2 Motion Detection
         environmentPreset: 'outdoor',
@@ -76,6 +74,10 @@ BYD.surveillance = {
         // lock state is unreadable, default) | 'power' (arm immediately on
         // power-off, disarm on power-on). Both honor safe locations + schedules.
         armMode: 'lock',
+        // Parked impact watch and its independent BYD Cloud action.
+        impactDetection: false,
+        impactSensitivity: 'medium',
+        impactDeterrentAction: 'silent',
         // Operating mode: 'onAndOff' (default, full behaviour — keep-awake + post-OFF
         // surveillance run after the car is off) | 'onOnly' (let the head unit sleep
         // once parked; only-while-driving features run). Backward-compat: installs that
@@ -109,12 +111,14 @@ BYD.surveillance = {
         // selection (unlike di5CloudKeepAlive above).
         di5ParkedKeepAlive: false,
         // Opt-in DiLink 5 assist-off profile: one toggle per driver-assistance
-        // control (CPD, LDA/LKA mode, ELKA, DMS), all default OFF, each applied at
+        // control (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF, each applied at
         // every ignition. assistOffAvailable comes from the server and is true only
         // in DiLink 5 mode with the model EXPLICITLY confirmed as the Sealion 7; the
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
-        assistOff: { cpd: false, lda: false, elka: false, dms: false },
+        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false },
         assistOffAvailable: false,
+        // D50F head units: only the DMS and SLW rows apply (server flag).
+        assistOffDmsAvailable: false,
         // Low-power-while-parked master toggle (mirrors camera.surveillanceIdleThrottle
         // + oemDashcam.idleThrottleWhenParked, which are driven together). Default
         // false = today's behaviour (full idle frame rate). Hydrated from
@@ -143,41 +147,10 @@ BYD.surveillance = {
         // the dirty-diff baseline is a real number before loadConfig() lands.
         lowSocCutoffPercent: 10
     },
-    storageInfo: {
-        sdCardAvailable: false,
-        sdCardPath: null,
-        sdCardFreeSpace: 0,
-        sdCardTotalSpace: 0,
-        usbAvailable: false,
-        usbPath: null,
-        usbFreeSpace: 0,
-        usbTotalSpace: 0,
-        // Dynamic per-volume ceilings (live StatFs from server)
-        maxLimitMb: 100000,
-        maxLimitMbSdCard: 100000,
-        maxLimitMbUsb: 100000,
-        // Combined-limit advisory (one entry per targeted volume). See
-        // shared/storage-budget.js — rendered, never enforced.
-        storageBudget: []
-    },
-    cdrInfo: null,
-    cdrConfig: {
-        enabled: false,
-        reservedSpaceMb: 2000,
-        protectedHours: 24,
-        minFilesKeep: 10
-    },
     savedConfig: null,
     _hydrated: false,
     _writeQueue: Promise.resolve(),
     _surveillanceTogglePending: false,
-    _cdrReady: false,
-    _cdrWritesPending: 0,
-    _cdrWriteVersion: 0,
-    _cdrTogglePending: false,
-    _cdrCleanupPending: false,
-    _cdrSaveTimer: null,
-    _cdrDirty: {},
     _geocodingWritesPending: 0,
     _geocodingWriteVersion: 0,
     _layoutWritePending: false,
@@ -201,13 +174,25 @@ BYD.surveillance = {
         return next;
     },
 
+    /** POST JSON. With no reply at all, rejects with catalog text instead of the WebView's English error. */
+    async _postRequest(url, body) {
+        try {
+            return await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body || {})
+            });
+        } catch (e) {
+            if (e && e.name === 'AbortError') throw e;
+            console.warn('POST ' + url + ' got no reply:', e);
+            throw new Error(this._survT('offline.car_unreachable',
+                "Can't reach the car. The command may not have been delivered."));
+        }
+    },
+
     async _fetchJson(url, body) {
-        const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body || {})
-        });
-        const data = await resp.json();
+        const resp = await this._postRequest(url, body);
+        const data = await this._readJsonReply(resp);
         if (!resp.ok || !data || data.success !== true) {
             throw new Error(data && data.error
                 ? data.error
@@ -216,10 +201,52 @@ BYD.surveillance = {
         return data;
     },
 
+    /** Parsed JSON body, or null when the reply is not JSON (proxy error page, empty or cut-off body). */
+    async _readJsonReply(resp) {
+        const text = await resp.text();
+        try {
+            return text ? JSON.parse(text) : null;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    /** The car's saved surveillance switch, or null when it can't be read. */
+    async _readSurveillanceEnabled() {
+        try {
+            const resp = await fetch('/api/surveillance/config', { cache: 'no-store' });
+            const data = await this._readJsonReply(resp);
+            const enabled = data && data.success === true && data.config ? data.config.enabled : null;
+            return typeof enabled === 'boolean' ? enabled : null;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    _applySurveillanceToggle(enabled, deferred) {
+        this.config.enabled = enabled;
+        if (this.savedConfig) this.savedConfig.enabled = enabled;
+        this.updateUI();
+        if (BYD.utils && BYD.utils.toast) {
+            // deferred=true → the vehicle is on, so the preference is stored
+            // but nothing is armed yet. Say that instead of a bare "enabled".
+            const msg = deferred
+                ? BYD.i18n.t(enabled ? 'surveillance.enabled_deferred' : 'surveillance.disabled_deferred')
+                : BYD.i18n.t(enabled ? 'surveillance.enabled' : 'surveillance.disabled');
+            BYD.utils.toast(msg, 'success');
+        }
+    },
+
     /** Catalog lookup with an English fallback for when the catalog is not loaded. */
     _survT(key, fallback, vars) {
         const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, vars) : null;
         return (v && v !== key) ? v : fallback;
+    },
+
+    /** The reply's own error text, else catalog text; the HTTP status goes to the log only. */
+    _replyErrorText(resp, data) {
+        if (resp && !resp.ok) console.warn('Surveillance settings save: HTTP ' + resp.status);
+        return (data && data.error) ? data.error : this._survT('surveillance.request_rejected', 'Request rejected');
     },
 
     _writeJson(url, body) {
@@ -317,6 +344,23 @@ BYD.surveillance = {
         street:   { sensitivityLevel: 3, detectionZone: 'normal', loiteringTime: 5, shadowFilter: 3 }
     },
 
+    /** A first load that failed runs init() again once the car answers. Never after a success:
+     *  its clock, poll and listeners would double. */
+    _retryInitOnReconnect() {
+        if (this._initRetryBound || !(window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function')) return;
+        this._initRetryBound = true;
+        BYD.offline.onReconnect(() => this._retryInit());
+    },
+
+    /** While a load is still on its way, its failure retries instead. */
+    _retryInit() {
+        if (this._hydrated) return;
+        if (this._initLoading) { this._reconnectDuringInit = true; return; }
+        if (this._initRetrying) return;
+        this._initRetrying = true;
+        this.init().catch(() => {}).then(() => { this._initRetrying = false; });
+    },
+
     async init() {
         // loadConfig() must land FIRST and alone — every loader below reads or
         // writes this.config, and updateUI() renders from it.
@@ -330,12 +374,20 @@ BYD.surveillance = {
         // this page take seconds to become usable, with Apply disabled, the OEM
         // picker dimmed and the Detection tab inert the whole time.
         // Same fix recording.js already carries (see its init()): ~11 RTTs → ~3.
+        // Before the first read: the car answering again while it's on its way retries a failure at once.
+        this._retryInitOnReconnect();
+        this._initLoading = true;
         const configLoaded = await this.loadConfig();
         if (!configLoaded) {
+            this._initLoading = false;
+            if (this._reconnectDuringInit) {
+                this._reconnectDuringInit = false;
+                setTimeout(() => this._retryInit(), 0);
+            }
             throw new Error('Failed to load surveillance configuration');
         }
         await Promise.all([
-            this.loadStorageStats(),
+            this.loadTodayCount(),
             this.loadCameraFps(),
             this.loadGeocoding(),
             // Sentry's own composition layout (independent of the dashcam layout).
@@ -347,6 +399,8 @@ BYD.surveillance = {
             this.loadOemNativeDvr(),
             // ACC-off surveillance telemetry overlay (own master + field selection).
             this.loadSurvTelemetryOverlay(),
+            // Floating status-pill controls are shared with Android Settings → Overlay.
+            this.loadStatusOverlaySettings(),
         ]);
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
@@ -357,6 +411,8 @@ BYD.surveillance = {
             }, 5000);
         }
         this._hydrated = true;
+        this.setStatusOverlayBusy(false);
+        this._initLoading = false;
         this.updateBluetoothKeepAliveUI();
         this.startClock();
 
@@ -370,11 +426,6 @@ BYD.surveillance = {
             BydCloud.loadStatus();
         }
         
-        // CDR status may recursively scan a slow or unhealthy SD card. Its
-        // controls have their own _cdrReady gate, so load it without holding
-        // the page-wide hydration lock or the master surveillance toggle.
-        this.updateCdrCleanupVisibility();
-        
         // Auto-start heatmap if enabled in config and video display area exists
         if (this.config.motionHeatmap) {
             this.startHeatmap();
@@ -382,9 +433,7 @@ BYD.surveillance = {
         
         // Reload config when page becomes visible (user switches back to tab)
         document.addEventListener('visibilitychange', () => {
-            // reloadConfig self-gates on hasUnsavedChanges (and falls back to the
-            // banner-only refresh when dirty), so no second gate here — returning to a
-            // dirty tab should still pick up a peer page's limit change.
+            // reloadConfig protects unsaved edits and refreshes independent controls.
             if (document.visibilityState === 'visible') {
                 this.reloadConfig();
                 this._refreshStorageType();
@@ -433,10 +482,8 @@ BYD.surveillance = {
     async reloadConfig() {
         // Don't reload if user has unsaved changes
         if (this.hasUnsavedChanges) {
-            // ...but keep the overcommit advisory current: it depends on the OTHER
-            // categories' limits, so a dirty page would otherwise show a stale verdict
-            // indefinitely. Writes no control, so it's safe with edits in flight.
-            this.refreshBudgetOnly();
+            // These controls are independent of the Apply-based surveillance form.
+            await this.loadStatusOverlaySettings();
             // Read the shared Bluetooth key without replacing unrelated edits.
             await this.refreshBluetoothKeepAlive();
             return;
@@ -451,11 +498,8 @@ BYD.surveillance = {
                 // Check if config actually changed (via timestamp)
                 const newTimestamp = data.config.lastModified || 0;
                 if (newTimestamp > this.lastConfigTimestamp) {
-                    // Load storage settings first (its own dirty-guard protects
-                    // the limit/type fields). Done BEFORE any mutation of
-                    // this.config so the mid-flight guard below can bail without
-                    // leaving config half-replaced.
-                    await this.loadStorageSettings();
+                    // Refresh the storage type needed by the USB-power confirmation.
+                    await this.loadStorageType();
 
                     // Re-check hasUnsavedChanges: reloadConfig() is async with
                     // awaits above. The entry guard only covers entry — if the
@@ -482,6 +526,7 @@ BYD.surveillance = {
                         this.config.sensitivity = 3;  // Default
                     }
                     this.lastConfigTimestamp = newTimestamp;
+                    this.refetchQualityOptions();
 
                     this.savedConfig = JSON.parse(JSON.stringify(this.config));
                     this.updateUI();
@@ -594,59 +639,21 @@ BYD.surveillance = {
                 }
             }
         } catch (_) {}
+        await this.loadStatusOverlaySettings();
     },
 
-    async loadStorageSettings() {
+    async loadStorageType() {
         try {
             const resp = await fetch('/api/settings/storage');
             const data = await resp.json();
-            if (data.success) {
-                // Dirty-guard the user-editable picker fields — see the matching
-                // guard in recording.js loadStorageSettings. A reload landing just
-                // after Apply (hasUnsavedChanges already cleared) would otherwise
-                // overwrite the just-saved slider value with a stale server read
-                // and snap the slider back. Display-only storageInfo/ceilings below
-                // always refresh.
-                if (!this.hasUnsavedChanges) {
-                    this.config.surveillanceLimitMb = data.surveillanceLimitMb || 500;
-                    this.config.surveillanceStorageType = data.surveillanceStorageType || 'INTERNAL';
-                }
-                // Active = where surveillance ACTUALLY writes right now. Differs
-                // from the configured type when the chosen external volume isn't
-                // mounted (the SD card is bridged behind the USB power rail, so
-                // cutting USB power unmounts it) or is full — both fall back to
-                // internal. Captured so updateStorageTypeUI can warn the user
-                // their clips are NOT landing on the SD/USB they picked.
-                this.storageInfo.surveillanceStorageTypeActive =
-                    data.surveillanceStorageTypeActive || this.config.surveillanceStorageType;
-
-                // SD card info
-                this.storageInfo.sdCardAvailable = data.sdCardAvailable || false;
-                this.storageInfo.sdCardPath = data.sdCardPath || null;
-                this.storageInfo.sdCardFreeSpace = data.sdCardFreeSpace || 0;
-                this.storageInfo.sdCardTotalSpace = data.sdCardTotalSpace || 0;
-
-                // USB info
-                this.storageInfo.usbAvailable = data.usbAvailable || false;
-                this.storageInfo.usbPath = data.usbPath || null;
-                this.storageInfo.usbFreeSpace = data.usbFreeSpace || 0;
-                this.storageInfo.usbTotalSpace = data.usbTotalSpace || 0;
-
-                // Dynamic ceilings
-                this.storageInfo.maxLimitMb       = data.maxLimitMb       || 100000;
-                this.storageInfo.maxLimitMbSdCard = data.maxLimitMbSdCard || 100000;
-                this.storageInfo.maxLimitMbUsb    = data.maxLimitMbUsb    || 100000;
-                this.storageInfo.surveillancePath = data.surveillancePath || '';
-                this.storageInfo.storageBudget = data.storageBudget || [];
-
-                this.updateStorageLimitUI();
-                this.updateStorageTypeUI();
+            if (data.success && !this.hasUnsavedChanges) {
+                this.config.surveillanceStorageType = data.surveillanceStorageType || 'INTERNAL';
             }
         } catch (e) {
-            console.warn('Failed to load storage settings:', e);
+            console.warn('Failed to load surveillance storage type:', e);
         }
     },
-    
+
     /**
      * The storage type is edited on storage.html now. Re-read it when this page
      * comes back so the keep-USB prompt (toggleKeepUsbPower) sees the current pick.
@@ -655,118 +662,57 @@ BYD.surveillance = {
         const now = Date.now();
         if (now - (this._storageTypeReadAt || 0) < 2000) return;
         this._storageTypeReadAt = now;
-        this.loadStorageSettings();
+        this.loadStorageType();
     },
 
-    async loadStorageStats() {
+    // The Storage page owns capacity and usage; only the sentry count is displayed here.
+    async loadTodayCount() {
         try {
             const resp = await fetch('/api/recordings/stats');
             const data = await resp.json();
-            // Recordings index is down — zeroed counters are not
-            // authoritative, so show "--" instead of claiming zero events.
-            // Flag it so the 10s poller backs off rather than issuing a
-            // permanent 6-req/min 503 stream at the daemon.
+            const today = document.getElementById('eventsToday');
             if (data.indexUnavailable) {
                 this._indexDown = true;
-                var sdIds = ['survStorageUsed', 'survStorageLimit'];
-                for (var si = 0; si < sdIds.length; si++) {
-                    var sel = document.getElementById(sdIds[si]);
-                    if (sel) sel.textContent = '--';
-                }
-                var sFill = document.getElementById('survStorageFill');
-                if (sFill) sFill.style.width = '0%';
-                // Same as recording.js: today's event count is only written in
-                // the success branch and would otherwise keep its "0 →"
-                // default, asserting no events today.
-                var sToday = document.getElementById('eventsToday');
-                if (sToday) sToday.textContent = '--';
+                if (today) today.textContent = '--';
                 return;
             }
             this._indexDown = false;
             if (data.success) {
-                const usedEl = document.getElementById('survStorageUsed');
-                const limitEl = document.getElementById('survStorageLimit');
-                const fillEl = document.getElementById('survStorageFill');
-
-                // Prefer the structured byType block; fall back to legacy
-                // flat fields so a stale daemon still renders correctly.
-                const counts = data.byType ? {
-                    sentry: data.byType.sentry || {}
-                } : {
-                    sentry: {
-                        count: data.sentryCount,
-                        bytes: data.sentrySize,
-                        bytesFormatted: data.sentrySizeFormatted,
-                        todayCount: data.sentryTodayCount
-                    }
-                };
-
-                const sentryBytesFormatted = counts.sentry.bytesFormatted || data.sentrySizeFormatted;
-                if (usedEl) usedEl.textContent = BYD.i18n.t('surveillance.size_used', {size: sentryBytesFormatted});
-
-                const limitMb = this.config.surveillanceLimitMb || 500;
-                if (limitEl) limitEl.textContent = BYD.i18n.t('surveillance.size_limit_mb', {mb: limitMb});
-
-                // Calculate percentage
-                const usedBytes = counts.sentry.bytes || 0;
-                const limitBytes = limitMb * 1024 * 1024;
-                const percent = Math.min(100, Math.round(usedBytes * 100 / limitBytes));
-                if (fillEl) fillEl.style.width = percent + '%';
-
-                // Update Events Today count
-                const eventsTodayEl = document.getElementById('eventsToday');
-                if (eventsTodayEl) {
-                    const todayCount = counts.sentry.todayCount || 0;
-                    // Arrow lives in its own span so [dir="rtl"] .rtl-flip-arrow
-                    // mirrors it for Hebrew without a re-render on locale change.
-                    eventsTodayEl.innerHTML = (parseInt(todayCount, 10) || 0)
+                if (today) {
+                    const count = data.byType ? (data.byType.sentry || {}).todayCount : data.sentryTodayCount;
+                    // Keep the arrow separate for RTL mirroring.
+                    today.innerHTML = (parseInt(count, 10) || 0)
                         + ' <span class="rtl-flip-arrow" aria-hidden="true">\u2192</span>';
                 }
 
-                // Daemon's recording index is still building — surface a
-                // progress line on the storage card so the user doesn't see
-                // a stale 0 MB while H2 catches up. Self-refresh until
-                // indexState disappears from the payload.
-                // Single in-flight timer + exponential backoff (2s → 4s →
-                // 8s → 10s cap). Page revisits / segment switches stack
-                // independent polling chains otherwise — each scheduled
-                // setTimeout fires its own loadStorageStats which schedules
-                // another one, multiplying daemon HTTP load.
+                // Keep one warming retry chain so the count catches up with the index.
                 if (this._warmingPollTimer) {
                     clearTimeout(this._warmingPollTimer);
                     this._warmingPollTimer = null;
                 }
                 if (data.indexState && data.indexState.warming) {
-                    const done = data.indexState.done || 0;
-                    const total = data.indexState.total || 0;
-                    const pct = total > 0 ? Math.round(done * 100 / total) : 0;
-                    const tmpl = BYD.i18n.t('surveillance.storage_indexing', {done: done, total: total, pct: pct});
-                    const text = (tmpl && tmpl !== 'surveillance.storage_indexing')
-                        ? tmpl
-                        : 'Indexing — ' + done + ' / ' + total + ' (' + pct + '%)';
-                    if (usedEl) usedEl.textContent = text;
-                    var self = this;
-                    var attempt = Math.min(this._warmingPollAttempt || 0, 8);
-                    var delay = Math.min(2000 * Math.pow(2, attempt), 10000);
+                    const attempt = Math.min(this._warmingPollAttempt || 0, 8);
+                    const delay = Math.min(2000 * Math.pow(2, attempt), 10000);
                     this._warmingPollAttempt = (this._warmingPollAttempt || 0) + 1;
-                    this._warmingPollTimer = setTimeout(function () {
-                        self._warmingPollTimer = null;
-                        if (self.loadStorageStats) self.loadStorageStats();
+                    this._warmingPollTimer = setTimeout(() => {
+                        this._warmingPollTimer = null;
+                        this.loadTodayCount();
                     }, delay);
                 } else {
                     this._warmingPollAttempt = 0;
                 }
             }
         } catch (e) {
-            console.warn('Failed to load storage stats:', e);
+            console.warn('Failed to load surveillance event count:', e);
         }
     },
-    
+
     async loadCameraFps() {
         try {
             const resp = await fetch('/api/settings/quality');
             const data = await resp.json();
             if (data.success) {
+                this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
                 // Surveillance-specific fps + tier (fall back to the shared
                 // ACC-on value the server sends when the surveillance key is
                 // unset, so a fresh install shows the seeded default).
@@ -774,6 +720,7 @@ BYD.surveillance = {
                     data.surveillanceCameraFps || data.cameraFps || 15;
                 this.config.cameraFpsActual = data.cameraFpsActual || null;
                 this.config.cameraFpsClampNote = data.cameraFpsClampNote || null;
+                this.config.cameraFpsRequested = data.cameraFpsRequested || null;
                 // Pull tier + render data so the picker can show live
                 // size estimates without waiting for the next reload.
                 if (data.surveillanceQuality) {
@@ -812,6 +759,7 @@ BYD.surveillance = {
             const r = await fetch('/api/settings/quality');
             if (!r.ok) return;
             const data = await r.json();
+            if (data && data.success) this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
             const opts = data && (data.surveillanceQualityOptions || data.recordingQualityOptions);
             if (opts) {
                 this.config.recordingQualityOptions = opts;
@@ -821,553 +769,6 @@ BYD.surveillance = {
         } catch (e) { /* best-effort */ }
     },
     
-    effectiveMaxLimitMb() {
-        switch (this.config.surveillanceStorageType) {
-            case 'SD_CARD': return this.storageInfo.maxLimitMbSdCard;
-            case 'USB':     return this.storageInfo.maxLimitMbUsb;
-            default:        return this.storageInfo.maxLimitMb;
-        }
-    },
-
-    updateStorageLimitUI() {
-        const slider = document.getElementById('survLimitSlider');
-        const value = document.getElementById('survLimitValue');
-
-        const maxLimit = this.effectiveMaxLimitMb();
-
-        if (slider) {
-            slider.max = maxLimit;
-            slider.value = Math.min(this.config.surveillanceLimitMb, maxLimit);
-        }
-        if (value) {
-            const mb = this.config.surveillanceLimitMb;
-            value.textContent = mb >= 1000 ? (mb / 1000) + ' GB' : mb + ' MB';
-        }
-
-        const minLabel = document.getElementById('survLimitMin');
-        const maxLabel = document.getElementById('survLimitMax');
-        if (minLabel) minLabel.textContent = BYD.i18n.t('surveillance.limit_min_default');
-        if (maxLabel) maxLabel.textContent = maxLimit >= 1000 ? (maxLimit / 1000) + ' GB' : maxLimit + ' MB';
-
-        this.updateBudgetBanner();
-    },
-
-    /**
-     * Render the combined-limit advisory. Passes the CURRENT (possibly unsaved)
-     * slider value and storage-type pick so the warning tracks the controls live
-     * rather than only after Apply.
-     */
-    updateBudgetBanner() {
-        if (!BYD.storageBudget) return;
-        BYD.storageBudget.render('survBudgetBanner', this.storageInfo.storageBudget,
-            'surveillance', this.config.surveillanceLimitMb, this.config.surveillanceStorageType);
-    },
-
-    /**
-     * Re-read ONLY the storage budget and re-render the advisory — for the dirty-page
-     * case, where the full reloadConfig is (correctly) suppressed to protect unsaved
-     * edits. Writes no control, so it is safe with edits in flight.
-     */
-    async refreshBudgetOnly() {
-        if (!BYD.storageBudget || !document.getElementById('survBudgetBanner')) return;
-        try {
-            const resp = await fetch('/api/settings/storage');
-            const data = await resp.json();
-            if (!data || !data.success || !data.storageBudget) return;
-            this.storageInfo.storageBudget = data.storageBudget;
-            this.updateBudgetBanner();
-        } catch (e) { /* advisory only — keep the last render */ }
-    },
-    
-    updateStorageTypeUI() {
-        document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === this.config.surveillanceStorageType));
-
-        // SD/USB both ride the USB power rail; when "Keep USB powered" is OFF they're
-        // unpowered while parked, so disable both regardless of physical presence.
-        const usbOff = (this.config.keepUsbPowerOnAccOff === false);
-        const usbOffTitle = BYD.i18n && BYD.i18n.t
-            ? (BYD.i18n.t('surveillance.storage_blocked_usb_off') || 'Turn "Keep USB powered" on to use SD/USB while parked')
-            : 'Turn "Keep USB powered" on to use SD/USB while parked';
-
-        const sdCardBtn = document.getElementById('btnSurvSdCard');
-        if (sdCardBtn) {
-            sdCardBtn.disabled = !this.storageInfo.sdCardAvailable || usbOff;
-            sdCardBtn.title = usbOff ? usbOffTitle
-                : (this.storageInfo.sdCardAvailable ? '' : BYD.i18n.t('recording.sd_card_unavailable'));
-        }
-        const usbBtn = document.getElementById('btnSurvUsb');
-        if (usbBtn) {
-            usbBtn.disabled = !this.storageInfo.usbAvailable || usbOff;
-            usbBtn.title = usbOff ? usbOffTitle
-                : (this.storageInfo.usbAvailable ? '' : BYD.i18n.t('recording.usb_unavailable'));
-        }
-
-        // SD card status block
-        const sdStatusEl = document.getElementById('survSdCardStatus');
-        if (sdStatusEl) {
-            sdStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('survSdStatusDot');
-            const textEl = document.getElementById('survSdStatusText');
-            const spaceEl = document.getElementById('survSdSpaceInfo');
-            if (this.storageInfo.sdCardAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    const sdFreeEl = document.getElementById('survSdFree');
-                    const sdTotalEl = document.getElementById('survSdTotal');
-                    if (sdFreeEl) sdFreeEl.textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.sdCardFreeSpace)});
-                    if (sdTotalEl) sdTotalEl.textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.sdCardTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        // USB status block
-        const usbStatusEl = document.getElementById('survUsbStatus');
-        if (usbStatusEl) {
-            usbStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('survUsbStatusDot');
-            const textEl = document.getElementById('survUsbStatusText');
-            const spaceEl = document.getElementById('survUsbSpaceInfo');
-            if (this.storageInfo.usbAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    const usbFreeEl = document.getElementById('survUsbFree');
-                    const usbTotalEl = document.getElementById('survUsbTotal');
-                    if (usbFreeEl) usbFreeEl.textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.usbFreeSpace)});
-                    if (usbTotalEl) usbTotalEl.textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.usbTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        const pathEl = document.getElementById('survStoragePath');
-        if (pathEl && this.storageInfo.surveillancePath) {
-            const shortPath = this.storageInfo.surveillancePath.replace('/storage/emulated/0/', '');
-            pathEl.textContent = BYD.i18n.t('surveillance.events_saved_to', {path: shortPath});
-        }
-
-        // Fallback warning. When the configured external volume isn't the one
-        // we're actually writing to (unmounted SD/USB — typically because USB
-        // power is off and the SD rides that rail — or a full external volume),
-        // surface it so the user knows their clips are silently landing on
-        // internal instead of the SD/USB they selected. Per-clip badges in the
-        // recordings library reinforce this at the file level.
-        const fallbackEl = document.getElementById('survStorageFallbackWarning');
-        if (fallbackEl) {
-            const configured = this.config.surveillanceStorageType || 'INTERNAL';
-            const active = this.storageInfo.surveillanceStorageTypeActive || configured;
-            if (configured !== 'INTERNAL' && active === 'INTERNAL') {
-                const volName = configured === 'SD_CARD'
-                    ? (BYD.i18n.t('events.storage_sd_card') || 'SD card')
-                    : (BYD.i18n.t('events.storage_usb') || 'USB');
-                fallbackEl.textContent = BYD.i18n.t('surveillance.storage_fallback_warning', {volume: volName})
-                    || (volName + ' unavailable — saving to internal storage');
-                fallbackEl.style.display = 'block';
-            } else {
-                fallbackEl.style.display = 'none';
-            }
-        }
-    },
-    
-    formatSize(bytes) {
-        if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(1) + ' GB';
-        if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
-        if (bytes >= 1000) return (bytes / 1000).toFixed(1) + ' KB';
-        return bytes + ' B';
-    },
-    
-    setStorageType(type) {
-        if (type === 'SD_CARD' && !this.storageInfo.sdCardAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.sd_card_unavailable'), 'error');
-            return;
-        }
-        if (type === 'USB' && !this.storageInfo.usbAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.usb_unavailable'), 'error');
-            return;
-        }
-        // SD/USB both ride the USB power rail, which is unpowered while parked when
-        // "Keep USB powered" is OFF. Block the selection and tell the user to turn
-        // USB power back on first, so we never persist a storage target that silently
-        // can't be written to during a parked session.
-        if ((type === 'SD_CARD' || type === 'USB') && this.config.keepUsbPowerOnAccOff === false) {
-            const t = (k, fb) => (BYD.i18n && BYD.i18n.t ? (BYD.i18n.t(k) || fb) : fb);
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(t('surveillance.storage_blocked_usb_off',
-                    'Turn "Keep USB powered" on to use SD/USB while parked'), 'warning');
-            }
-            return;
-        }
-
-        this.config.surveillanceStorageType = type;
-        document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === type));
-
-        // Re-clamp limit to the new volume's effective max so we don't
-        // ship a value larger than the destination volume can hold.
-        const newMax = this.effectiveMaxLimitMb();
-        if (this.config.surveillanceLimitMb > newMax) {
-            this.config.surveillanceLimitMb = newMax;
-        }
-        this.updateStorageLimitUI();
-        this.updateCdrCleanupVisibility();
-        this.markChanged();
-        var _su = document.getElementById('storageUnsaved'); if (_su) _su.classList.add('show');
-    },
-    
-    // ==================== CDR Cleanup ====================
-    
-    async loadCdrConfig() {
-        if (this._cdrWritesPending > 0) return false;
-        const writeVersion = this._cdrWriteVersion;
-        try {
-            const resp = await fetch('/api/storage/external');
-            const data = await resp.json();
-            if (data.success
-                    && this._cdrWritesPending === 0
-                    && writeVersion === this._cdrWriteVersion) {
-                this._cdrReady = true;
-                this.cdrConfig.enabled = !!data.cleanupEnabled;
-                if (typeof data.reservedSpaceMb === 'number') {
-                    this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-                }
-                if (typeof data.protectedHours === 'number') {
-                    this.cdrConfig.protectedHours = data.protectedHours;
-                }
-                if (typeof data.minFilesKeep === 'number') {
-                    this.cdrConfig.minFilesKeep = data.minFilesKeep;
-                }
-                
-                // Store CDR info
-                this.cdrInfo = {
-                    cdrPath: data.cdrPath,
-                    cdrUsage: data.cdrUsageFormatted,
-                    cdrFileCount: data.cdrFileCount,
-                    cdrProtected: data.cdrProtectedFormatted,
-                    cdrDeletable: data.cdrDeletableFormatted,
-                    totalFreed: data.totalBytesFreedFormatted,
-                    totalDeleted: data.totalFilesDeleted,
-                    monitoringActive: !!data.monitoringActive,
-                    lastCleanupTime: data.lastCleanupTime || 0,
-                    recommendAutoCleanup: !!data.recommendAutoCleanup
-                };
-
-                this.updateCdrUI();
-                return true;
-            }
-        } catch (e) {
-            console.warn('Failed to load CDR config:', e);
-        }
-        return false;
-    },
-    
-    async updateCdrCleanupVisibility() {
-        const card = document.getElementById('cdrCleanupCard');
-        if (card) {
-            const wasVisible = card.style.display !== 'none';
-            const showCard = this.config.surveillanceStorageType === 'SD_CARD' && this.storageInfo.sdCardAvailable;
-            card.style.display = showCard ? 'block' : 'none';
-            
-            if (showCard) {
-                if (!wasVisible) this._cdrReady = false;
-                this.updateCdrUI();
-                return this.loadCdrConfig();
-            }
-        }
-        return false;
-    },
-    
-    updateCdrUI() {
-        // Update toggle
-        const toggle = document.getElementById('cdrCleanupEnabled');
-        if (toggle) {
-            if (!this._cdrTogglePending) toggle.checked = this.cdrConfig.enabled;
-            toggle.disabled = !this._cdrReady
-                || this._cdrTogglePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || !!this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0;
-        }
-        const cleanupButton = document.getElementById('cdrCleanupNow');
-        if (cleanupButton) {
-            cleanupButton.disabled = !this._cdrReady || !this.cdrConfig.enabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || !!this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0;
-        }
-        
-        // Update badge
-        const badge = document.getElementById('cdrCleanupBadge');
-        if (badge) {
-            badge.textContent = this.cdrConfig.enabled ? BYD.i18n.t('status.on') : BYD.i18n.t('status.off');
-            badge.className = 'status-badge ' + (this.cdrConfig.enabled ? 'active' : 'inactive');
-        }
-        
-        // Update sliders
-        const reservedSlider = document.getElementById('cdrReservedSlider');
-        const reservedValue = document.getElementById('cdrReservedValue');
-        if (reservedSlider) {
-            reservedSlider.value = this.cdrConfig.reservedSpaceMb;
-            reservedSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (reservedValue) reservedValue.textContent = this.cdrConfig.reservedSpaceMb >= 1000 ? 
-            (this.cdrConfig.reservedSpaceMb / 1000) + ' GB' : this.cdrConfig.reservedSpaceMb + ' MB';
-        
-        const protectedSlider = document.getElementById('cdrProtectedSlider');
-        const protectedValue = document.getElementById('cdrProtectedValue');
-        if (protectedSlider) {
-            protectedSlider.value = this.cdrConfig.protectedHours;
-            protectedSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (protectedValue) protectedValue.textContent = this.cdrConfig.protectedHours + BYD.units.hourSuffix(true);
-        
-        const minKeepSlider = document.getElementById('cdrMinKeepSlider');
-        const minKeepValue = document.getElementById('cdrMinKeepValue');
-        if (minKeepSlider) {
-            minKeepSlider.value = this.cdrConfig.minFilesKeep;
-            minKeepSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (minKeepValue) minKeepValue.textContent = this.cdrConfig.minFilesKeep;
-        
-        // Update info
-        if (this.cdrInfo) {
-            const pathEl = document.getElementById('cdrPath');
-            if (pathEl) pathEl.textContent = this.cdrInfo.cdrPath || BYD.i18n.t('surveillance.not_found');
-
-            const usageEl = document.getElementById('cdrUsage');
-            if (usageEl) usageEl.textContent = this.cdrInfo.cdrUsage || '--';
-
-            const countEl = document.getElementById('cdrFileCount');
-            if (countEl) countEl.textContent = this.cdrInfo.cdrFileCount || '0';
-
-            const protEl = document.getElementById('cdrProtected');
-            if (protEl) protEl.textContent = this.cdrInfo.cdrProtected || '--';
-
-            const deletableEl = document.getElementById('cdrDeletable');
-            if (deletableEl) deletableEl.textContent = this.cdrInfo.cdrDeletable || '--';
-
-            const monEl = document.getElementById('cdrMonitoring');
-            if (monEl) {
-                if (!this.cdrConfig.enabled) {
-                    monEl.textContent = BYD.i18n.t('common.disabled');
-                    monEl.style.color = '';
-                } else if (this.cdrInfo.monitoringActive) {
-                    monEl.textContent = BYD.i18n.t('common.running');
-                    monEl.style.color = '#22c55e';
-                } else {
-                    monEl.textContent = BYD.i18n.t('common.idle');
-                    monEl.style.color = '#94a3b8';
-                }
-            }
-
-            const lastEl = document.getElementById('cdrLastCleanup');
-            if (lastEl) lastEl.textContent = this._formatRelativeTime(this.cdrInfo.lastCleanupTime);
-
-            const banner = document.getElementById('cdrRecommendBanner');
-            if (banner) banner.style.display = this.cdrInfo.recommendAutoCleanup ? 'block' : 'none';
-
-            const freedEl = document.getElementById('cdrTotalFreed');
-            if (freedEl) freedEl.textContent = this.cdrInfo.totalFreed || '0 B';
-
-            const deletedEl = document.getElementById('cdrTotalDeleted');
-            if (deletedEl) deletedEl.textContent = this.cdrInfo.totalDeleted || '0';
-        }
-    },
-
-    _formatRelativeTime(ts) {
-        if (!ts || ts <= 0) return BYD.i18n.t('recording.never');
-        const diffSec = Math.floor((Date.now() - ts) / 1000);
-        if (diffSec < 0) return BYD.i18n.t('recording.just_now');
-        if (diffSec < 60) return BYD.i18n.t('recording.seconds_ago', {n: diffSec});
-        if (diffSec < 3600) return BYD.i18n.t('recording.minutes_ago', {n: Math.floor(diffSec / 60)});
-        if (diffSec < 86400) return BYD.i18n.t('recording.hours_ago', {n: Math.floor(diffSec / 3600)});
-        return BYD.i18n.t('recording.days_ago', {n: Math.floor(diffSec / 86400)});
-    },
-    
-    async toggleCdrCleanup() {
-        const toggle = document.getElementById('cdrCleanupEnabled');
-        if (!toggle || !this._hydrated || !this._cdrReady
-                || this._cdrTogglePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0) return;
-        const enabled = toggle.checked;
-        const previous = this.cdrConfig.enabled;
-        let saved = false;
-        this._cdrTogglePending = true;
-        this._cdrWriteVersion++;
-        this._cdrWritesPending++;
-        this.updateCdrUI();
-        try {
-            const data = await this._postJson('/api/storage/external/config', { enabled });
-            if (!data) {
-                this.cdrConfig.enabled = previous;
-                if (BYD.utils && BYD.utils.toast) {
-                    BYD.utils.toast(BYD.i18n.t('recording.cdr_toggle_failed'), 'error');
-                }
-                return;
-            }
-            saved = true;
-            this.cdrConfig.enabled = data.cleanupEnabled == null
-                ? enabled : !!data.cleanupEnabled;
-            if (typeof data.reservedSpaceMb === 'number') {
-                this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            }
-            if (typeof data.protectedHours === 'number') {
-                this.cdrConfig.protectedHours = data.protectedHours;
-            }
-            if (typeof data.minFilesKeep === 'number') {
-                this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            }
-            this.updateCdrUI();
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(this.cdrConfig.enabled
-                    ? BYD.i18n.t('recording.cdr_enabled')
-                    : BYD.i18n.t('recording.cdr_disabled'), 'success');
-            }
-        } finally {
-            this._cdrWritesPending--;
-            this._cdrTogglePending = false;
-            if (!saved) this._cdrReady = false;
-            this.updateCdrUI();
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrConfig();
-            }
-        }
-    },
-    
-    updateCdrReserved(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.reservedSpaceMb = parseInt(value, 10);
-        this._cdrDirty.reservedSpaceMb = this.cdrConfig.reservedSpaceMb;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrReservedValue');
-        if (el) el.textContent = value >= 1000 ? (value / 1000) + ' GB' : value + ' MB';
-        this.saveCdrConfig();
-    },
-    
-    updateCdrProtected(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.protectedHours = parseInt(value, 10);
-        this._cdrDirty.protectedHours = this.cdrConfig.protectedHours;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrProtectedValue');
-        if (el) el.textContent = value + BYD.units.hourSuffix(true);
-        this.saveCdrConfig();
-    },
-    
-    updateCdrMinKeep(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.minFilesKeep = parseInt(value, 10);
-        this._cdrDirty.minFilesKeep = this.cdrConfig.minFilesKeep;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrMinKeepValue');
-        if (el) el.textContent = value;
-        this.saveCdrConfig();
-    },
-    
-    saveCdrConfig() {
-        if (this._cdrSaveTimer) clearTimeout(this._cdrSaveTimer);
-        this._cdrSaveTimer = setTimeout(() => {
-            this._cdrSaveTimer = null;
-            this._flushCdrConfig();
-        }, 200);
-        this.updateCdrUI();
-    },
-
-    async _flushCdrConfig() {
-        if (!this._hydrated || !this._cdrReady) return;
-        const body = this._cdrDirty;
-        this._cdrDirty = {};
-        if (Object.keys(body).length === 0) return;
-        const writeVersion = this._cdrWriteVersion;
-        this._cdrWritesPending++;
-        this.updateCdrUI();
-        let saved = false;
-        try {
-            const data = await this._postJson('/api/storage/external/config', body);
-            if (!data) return;
-            saved = true;
-            if (writeVersion !== this._cdrWriteVersion) return;
-            if (data.cleanupEnabled != null) {
-                this.cdrConfig.enabled = !!data.cleanupEnabled;
-            }
-            this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            this.cdrConfig.protectedHours = data.protectedHours;
-            this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            this.updateCdrUI();
-        } finally {
-            this._cdrWritesPending--;
-            if (!saved) this._cdrReady = false;
-            this.updateCdrUI();
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrConfig();
-            }
-        }
-    },
-    
-    async triggerCdrCleanup() {
-        const button = document.getElementById('cdrCleanupNow');
-        if (!this._hydrated || !this._cdrReady || !this.cdrConfig.enabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0
-                || (button && button.disabled)) return;
-        this._cdrCleanupPending = true;
-        this.updateCdrUI();
-        try {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.cdr_cleaning'), 'info');
-            
-            const resp = await fetch('/api/storage/external/cleanup', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({})
-            });
-            const data = await resp.json();
-            
-            if (data.success) {
-                const msg = data.filesDeleted > 0
-                    ? BYD.i18n.t('recording.cdr_freed', {size: data.freedFormatted, files: data.filesDeleted})
-                    : BYD.i18n.t('recording.cdr_no_cleanup');
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
-                
-                // Refresh CDR info
-                this.loadCdrConfig();
-            } else {
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(data.error || BYD.i18n.t('recording.cdr_cleanup_failed'), 'error');
-            }
-        } catch (e) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.cdr_trigger_failed'), 'error');
-        } finally {
-            this._cdrCleanupPending = false;
-            this.updateCdrUI();
-        }
-    },
-    
-    updateSurvLimit(value) {
-        this.config.surveillanceLimitMb = parseInt(value);
-        const v = parseInt(value);
-        const valueEl = document.getElementById('survLimitValue');
-        if (valueEl) valueEl.textContent = v >= 1000 ? (v / 1000) + ' GB' : v + ' MB';
-        // Live advisory while dragging — the point at which the user crosses the
-        // volume's capacity is exactly when they need to know.
-        this.updateBudgetBanner();
-        this.markChanged();
-        var _su = document.getElementById('storageUnsaved'); if (_su) _su.classList.add('show');
-    },
-
     startClock() {
         const update = () => {
             const el = document.getElementById('currentTime');
@@ -1384,21 +785,14 @@ BYD.surveillance = {
         
         // Config refresh (every 10s) to catch external changes (Telegram, IPC)
         setInterval(() => {
-            // Unconditional: reloadConfig self-gates on hasUnsavedChanges and, when
-            // dirty, refreshes only the overcommit banner (which writes no control).
-            // Gating here as well would leave a dirty page's banner stale forever.
+            // reloadConfig protects unsaved edits and refreshes independent controls.
             this.reloadConfig();
+            this.refreshCodecAvailability();
             // Back off to every 3rd tick (10s → 30s) while the recordings
             // index is down, same rationale as recording.js.
             this._statsSkip = (this._statsSkip || 0) + 1;
             if (!this._indexDown || this._statsSkip % 3 === 0) {
-                this.loadStorageStats();
-            }
-
-            // Refresh CDR info if SD card is selected (the card now lives on storage.html)
-            if (document.getElementById('cdrCleanupCard')
-                    && this.config.surveillanceStorageType === 'SD_CARD' && this.storageInfo.sdCardAvailable) {
-                this.loadCdrConfig();
+                this.loadTodayCount();
             }
         }, 10000);
     },
@@ -1424,16 +818,8 @@ BYD.surveillance = {
             console.warn('Failed to load config:', e);
         }
 
-        // Storage settings run CONCURRENTLY with the unified read below rather
-        // than serially after it. Both must come after the config spread above
-        // (which wholesale-replaces this.config and would clobber their writes),
-        // but they touch disjoint keys — unified writes rectifyStrength /
-        // segmentDurationMinutes / lowPowerWhileParked, storage writes
-        // surveillanceLimitMb / surveillanceStorageType / storageInfo.* — so
-        // there is no ordering dependency between them. This takes
-        // /api/settings/storage (the expensive one) off the tail of the serial
-        // chain, where it was gating everything downstream of loadConfig().
-        const storageSettingsPromise = this.loadStorageSettings();
+        // Read the storage type for USB-power confirmation alongside unified config.
+        const storageTypePromise = this.loadStorageType();
 
         // Pull rectifyStrength from the unified-config recording section.
         // The surveillance API doesn't surface it (it lives under recording.*
@@ -1464,6 +850,8 @@ BYD.surveillance = {
                     var mode = uData.config.camera && uData.config.camera.cameraMode;
                     var card = document.getElementById('survRectifyCard');
                     if (card) card.style.display = (mode === 'dilink4') ? 'none' : '';
+                    this._cameraMode = mode || null;
+                    this.applyDi5SentryKeepAliveNotice();
                 } catch (_) {}
                 // Treat either persisted flag as ON. They are normally kept in
                 // lockstep; OR makes a legacy/partial mismatch visible and lets one
@@ -1478,9 +866,7 @@ BYD.surveillance = {
             console.warn('Failed to load rectifyStrength: ' + (e && e.message));
         }
 
-        // Join the storage read kicked off above. loadStorageSettings() swallows
-        // its own errors, so this can't reject and reach callers.
-        await storageSettingsPromise;
+        await storageTypePromise;
         return loaded;
     },
 
@@ -1619,8 +1005,6 @@ BYD.surveillance = {
         // Active estimate (per-tier subtitles removed — info is summarised below).
         this.renderActiveEstimate();
 
-        this.updateStorageLimitUI();
-
         // V2 Motion Detection UI
         this.updateV2UI();
 
@@ -1633,7 +1017,6 @@ BYD.surveillance = {
         if (btnApply) btnApply.disabled = true;
         var _du = document.getElementById('detectionUnsaved'); if (_du) _du.classList.remove('show');
         var _ru = document.getElementById('recordingUnsaved'); if (_ru) _ru.classList.remove('show');
-        var _su2 = document.getElementById('storageUnsaved'); if (_su2) _su2.classList.remove('show');
     },
 
     updateCheckboxStyles() {
@@ -1657,32 +1040,44 @@ BYD.surveillance = {
         toggle.disabled = true;
         try {
             const body = await this._enqueueWrite(async () => {
-                const res = await fetch(
-                    enabled ? '/api/surveillance/enable' : '/api/surveillance/disable',
-                    { method: 'POST' });
-                const data = await res.json();
-                if (!res.ok || !data || data.success !== true) {
-                    throw new Error((data && data.error)
-                        || BYD.i18n.t('surveillance.toggle_failed'));
+                let res = null;
+                let data = null;
+                try {
+                    // A sized body keeps tunnels from re-framing an empty POST as chunked.
+                    res = await fetch(
+                        enabled ? '/api/surveillance/enable' : '/api/surveillance/disable',
+                        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                    data = await this._readJsonReply(res);
+                } catch (network) {
+                    data = null;
+                }
+                if (!data) {
+                    // No JSON reply (tunnel error page, dropped connection): the outcome is unknown.
+                    const unconfirmed = new Error(BYD.i18n.t('surveillance.toggle_failed')
+                        + (res && !res.ok ? ' (HTTP ' + res.status + ')' : ''));
+                    unconfirmed.unconfirmed = true;
+                    throw unconfirmed;
+                }
+                if (!res.ok || data.success !== true) {
+                    throw new Error(data.error || BYD.i18n.t('surveillance.toggle_failed'));
                 }
                 return data;
             });
-            this.config.enabled = enabled;
-            if (this.savedConfig) this.savedConfig.enabled = enabled;
-            this.updateUI();
-            if (BYD.utils && BYD.utils.toast) {
-                // deferred=true → the vehicle is on, so the preference is stored
-                // but nothing is armed yet. Say that instead of a bare "enabled".
-                const msg = (body && body.deferred)
-                    ? BYD.i18n.t(enabled ? 'surveillance.enabled_deferred' : 'surveillance.disabled_deferred')
-                    : BYD.i18n.t(enabled ? 'surveillance.enabled' : 'surveillance.disabled');
-                BYD.utils.toast(msg, 'success');
-            }
+            this._applySurveillanceToggle(enabled, !!(body && body.deferred));
         } catch (e) {
-            toggle.checked = !!this.config.enabled;
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast((e && e.message)
-                    || BYD.i18n.t('surveillance.toggle_failed'), 'error');
+            const actual = e && e.unconfirmed ? await this._readSurveillanceEnabled() : null;
+            if (actual === enabled) {
+                this._applySurveillanceToggle(enabled, false);
+            } else {
+                if (actual !== null) {
+                    this.config.enabled = actual;
+                    if (this.savedConfig) this.savedConfig.enabled = actual;
+                }
+                toggle.checked = !!this.config.enabled;
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast((e && e.message)
+                        || BYD.i18n.t('surveillance.toggle_failed'), 'error');
+                }
             }
         } finally {
             this._surveillanceTogglePending = false;
@@ -1776,6 +1171,59 @@ BYD.surveillance = {
         this.markChanged();
     },
 
+    // Capability metadata is advisory and stays outside the editable config.
+    async refreshCodecAvailability() {
+        if (document.hidden || !document.getElementById('codecAvailabilityNote') || this._codecRefreshPending) return;
+        this._codecRefreshPending = true;
+        try {
+            const response = await fetch('/api/settings/quality');
+            if (response.ok) {
+                const data = await response.json();
+                if (data.success) this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
+            }
+        } catch (e) { /* best-effort advisory */ }
+        finally { this._codecRefreshPending = false; }
+    },
+
+    renderCodecAvailability(availability, runtime) {
+        const note = document.getElementById('codecAvailabilityNote');
+        if (!note) return;
+        const translate = (key, fallback) => {
+            const value = BYD.i18n && BYD.i18n.t && BYD.i18n.t(key);
+            return value && value !== key ? value : fallback;
+        };
+        const runtimeNote = document.getElementById('codecRuntimeNote');
+        if (runtimeNote) {
+            const codec = runtime && runtime.codec;
+            const message = codec === 'H264' && runtime.hevcFallback
+                ? translate('recording.codec_runtime_fallback', 'Current encoder output: H.264 (session fallback from H.265).')
+                : codec === 'H264' || codec === 'H265'
+                    ? translate('recording.codec_runtime_output', 'Current encoder output:')
+                        + ' ' + (codec === 'H264' ? 'H.264' : 'H.265')
+                    : '';
+            runtimeNote.hidden = !message;
+            if (runtimeNote.textContent !== message) runtimeNote.textContent = message;
+        }
+        const known = value => value === true || value === false;
+        note.hidden = !availability || (!known(availability.H264) && !known(availability.H265));
+        if (note.hidden) {
+            note.textContent = '';
+            return;
+        }
+        const status = value => value === true
+            ? translate('recording.codec_capability_advertised', 'hardware support advertised')
+            : value === false
+                ? translate('recording.codec_capability_missing', 'preferred encoder does not advertise hardware support')
+                : translate('recording.codec_capability_unknown', 'support unknown');
+        const scope = availability.stale === true
+            ? translate('recording.codec_capability_stale',
+                'Last known GPU recording capabilities (refresh pending; not a recording test):')
+            : translate('recording.codec_capability_scope',
+                'Saved driving and parked GPU recording settings (not a recording test):');
+        const message = scope + ' H.264: ' + status(availability.H264) + '; H.265: ' + status(availability.H265);
+        if (note.textContent !== message) note.textContent = message;
+    },
+
     setCodec(codec) {
         this.config.recordingCodec = codec;
         document.querySelectorAll('#codecBtns .btn-toggle').forEach(btn =>
@@ -1830,9 +1278,11 @@ BYD.surveillance = {
                 row.style.display = 'none';
             } else {
                 row.style.display = '';
-                fpsEl.textContent = this.config.cameraFpsClampNote
-                    ? this.config.cameraFpsClampNote
-                    : (actual + ' fps');
+                const requested = this.config.cameraFpsRequested;
+                fpsEl.textContent = requested
+                    ? this._survT('recording.fps_clamp_note', this.config.cameraFpsClampNote,
+                        { actual: Math.round(actual), requested: requested })
+                    : this._survT('recording.unit_fps', actual + ' fps', { n: actual });
             }
         }
     },
@@ -2194,11 +1644,11 @@ BYD.surveillance = {
                     self.config.keepUsbPowerOnAccOff = true;
                     return;
                 }
-                // Switch surveillance storage to Internal in the UI/config, then
-                // persist USB-off + storage together. Set the flag on config first so
-                // the notice/button-state refresh inside persist reflects USB-off.
+                // Retain the previous type for rollback if the paired write fails.
                 self.config.keepUsbPowerOnAccOff = false;
-                const prevStorageType = self._applyInternalStorageForUsbOff();
+                const prevStorageType = self.config.surveillanceStorageType || 'INTERNAL';
+                self.config.surveillanceStorageType = 'INTERNAL';
+                self.markChanged();
                 self._persistKeepUsbPower(
                     false, el, /*alsoStorage*/ true, prevStorageType, previousOn);
             }).catch(function () {
@@ -2217,28 +1667,6 @@ BYD.surveillance = {
         // Direct persist (ON, or OFF-while-Internal — no consequence to warn about).
         this.config.keepUsbPowerOnAccOff = on;
         this._persistKeepUsbPower(on, el, /*alsoStorage*/ false, null, previousOn);
-    },
-
-    /**
-     * Force surveillance storage to Internal (used when USB power is turned off).
-     * Mirrors the relevant side effects of setStorageType('INTERNAL') without its
-     * availability guards, and refreshes the dependent UI.
-     */
-    _applyInternalStorageForUsbOff() {
-        const prevStorageType = this.config.surveillanceStorageType || 'INTERNAL';
-        this.config.surveillanceStorageType = 'INTERNAL';
-        document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(function (btn) {
-            btn.classList.toggle('active', btn.dataset.value === 'INTERNAL');
-        });
-        const newMax = this.effectiveMaxLimitMb();
-        if (this.config.surveillanceLimitMb > newMax) this.config.surveillanceLimitMb = newMax;
-        this.updateStorageLimitUI();
-        this.updateCdrCleanupVisibility();
-        // Re-run the dirty diff so the Apply button and "unsaved" markers stay
-        // consistent; storage fields belong to no tab here (storage.html owns them).
-        this.markChanged();
-        // Return the prior storage type so the caller can revert if persist fails.
-        return prevStorageType;
     },
 
     /**
@@ -2303,13 +1731,7 @@ BYD.surveillance = {
                       BYD.utils.toast(msg, 'success');
                   }
               }
-              // Refresh storage stats from the daemon so the UI doesn't show stale
-              // free/total/availability after the storage type was switched server-side.
-              if (alsoStorage && typeof self.loadStorageSettings === 'function') {
-                  return Promise.resolve(self.loadStorageSettings())
-                      .then(function () { self.updateUsbPowerStorageNotice(); })
-                      .catch(function () {});
-              }
+              if (alsoStorage) return self.loadStorageType();
           })
           .catch(() => {
               if (!self._isLatestImmediateWrite('keepUsbPowerOnAccOff', writeVersion)) return;
@@ -2319,16 +1741,9 @@ BYD.surveillance = {
                   ? self.savedConfig.keepUsbPowerOnAccOff : previousOn;
               self.config.keepUsbPowerOnAccOff = persisted;
               if (el) el.checked = persisted;
-              // Also revert the storage type if we switched it to INTERNAL before
-              // persisting, so storage doesn't stay changed while the USB flag rolls
-              // back (state desync). Re-sync dependent UI + dirty markers.
-              if (alsoStorage && self.config && prevStorageType) {
+              // Roll back the cached storage type alongside the USB flag.
+              if (alsoStorage && prevStorageType) {
                   self.config.surveillanceStorageType = prevStorageType;
-                  document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(function (btn) {
-                      btn.classList.toggle('active', btn.dataset.value === prevStorageType);
-                  });
-                  if (typeof self.updateStorageLimitUI === 'function') self.updateStorageLimitUI();
-                  if (typeof self.updateCdrCleanupVisibility === 'function') self.updateCdrCleanupVisibility();
               }
               // Recalculate the dirty-diff after reverting config so the Apply button
               // and per-tab "unsaved" markers reflect the rolled-back state. Must run
@@ -2709,11 +2124,37 @@ BYD.surveillance = {
             toggle.checked = enabled;
             toggle.disabled = inert;
         }
+        this.applyDi5SentryKeepAliveNotice();
     },
 
     /**
-     * Opt-in DiLink 5 assist-off profile. Four independent per-control toggles
-     * (cpd / lda / elka / dms), each default OFF and each turning ONE
+     * Recommend the parked keep-alive when it is most likely needed: DiLink 5
+     * camera mode, operating mode On & Off, keep-alive OFF. On these head units
+     * the car suspends ~5 min after switch-off; without the lease the parked
+     * holds end in a hard power cut (cold boot, recording lost). Only the
+     * QCarCam flavour is detectable, so other DiLink 5 units simply see no
+     * note. Cosmetic: never changes a setting by itself.
+     */
+    applyDi5SentryKeepAliveNotice() {
+        const note = document.getElementById('di5SentryKeepAliveNotice');
+        if (!note) return;
+        const show = this._cameraMode === 'dilink5'
+            && (this.config.operatingMode || 'onAndOff') === 'onAndOff'
+            && this.config.di5ParkedKeepAlive !== true;
+        note.style.display = show ? '' : 'none';
+    },
+
+    /** Notice button: same path as switching the keep-alive toggle ON (consent dialog included). */
+    enableDi5ParkedKeepAliveFromNotice() {
+        const el = document.getElementById('survDi5ParkedKeepAlive');
+        if (!el || el.disabled || this.config.di5ParkedKeepAlive === true) return;
+        el.checked = true;
+        this.toggleDi5ParkedKeepAlive();
+    },
+
+    /**
+     * Opt-in DiLink 5 assist-off profile. Five independent per-control toggles
+     * (cpd / lda / elka / dms / slw), each default OFF and each turning ONE
      * driver-assistance feature off at every ignition. Same immediate-save,
      * optimistic/revert contract as the parked keep-alive toggle above: turning
      * ON asks for confirmation (a driver-assistance feature is disabled on every
@@ -2722,7 +2163,7 @@ BYD.surveillance = {
      * POST /api/surveillance/config {assistOff: {<control>: on}}; the app
      * process applies it on the next ACC-ON transition.
      */
-    _assistOffControls: ['cpd', 'lda', 'elka', 'dms'],
+    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],
 
     _assistOffInputId(control) {
         return 'survAssistOff' + control.charAt(0).toUpperCase() + control.slice(1);
@@ -2734,7 +2175,7 @@ BYD.surveillance = {
 
     _setAssistOffLocal(control, on) {
         if (!this.config.assistOff || typeof this.config.assistOff !== 'object') {
-            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false };
+            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false };
         }
         this.config.assistOff[control] = (on === true);
     },
@@ -2861,17 +2302,40 @@ BYD.surveillance = {
      */
     applyAssistOffUI() {
         const available = this.config.assistOffAvailable === true;
+        // D50F: only the DMS and SLW rows are offered; the other rows are hidden.
+        const dmsOnly = !available && this.config.assistOffDmsAvailable === true;
+        const d50fRow = function (control) { return control === 'dms' || control === 'slw'; };
         const self = this;
         this._assistOffControls.forEach(function (control) {
             const toggle = document.getElementById(self._assistOffInputId(control));
             if (!toggle) return;
+            const on = available || (dmsOnly && d50fRow(control));
             toggle.checked = self._assistOffEnabled(control);
-            toggle.disabled = !available;
+            toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
-            if (row) row.style.opacity = available ? '' : '0.6';
+            if (row) {
+                row.style.opacity = on ? '' : '0.6';
+                row.style.display = (dmsOnly && !d50fRow(control)) ? 'none' : '';
+            }
         });
+        this._setAssistOffText('survAssistOffSection', dmsOnly
+            ? 'surveillance.assist_off_section_d50f' : 'surveillance.assist_off_section');
+        const dmsRow = document.getElementById('survAssistOffDmsRow');
+        const dmsDesc = dmsRow ? dmsRow.querySelector('.setting-desc') : null;
+        if (dmsDesc) {
+            this._setAssistOffText(dmsDesc, dmsOnly
+                ? 'surveillance.assist_off_dms_desc_d50f' : 'surveillance.assist_off_dms_desc');
+        }
         const hint = document.getElementById('survAssistOffUnavailableHint');
-        if (hint) hint.style.display = available ? 'none' : 'block';
+        if (hint) hint.style.display = available || dmsOnly ? 'none' : 'block';
+    },
+
+    _setAssistOffText(target, key) {
+        const el = typeof target === 'string' ? document.getElementById(target) : target;
+        if (!el || el.getAttribute('data-i18n') === key) return;
+        el.setAttribute('data-i18n', key);
+        const text = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : '';
+        if (text && text !== key) el.textContent = text;
     },
 
     /**
@@ -2884,8 +2348,6 @@ BYD.surveillance = {
         if (note) {
             note.style.display = (this.config.keepUsbPowerOnAccOff === false) ? 'flex' : 'none';
         }
-        // Keep the SD/USB storage buttons' disabled state in sync with the toggle.
-        try { this.updateStorageTypeUI(); } catch (e) {}
     },
 
     setEnvironmentPreset(preset) {
@@ -4075,7 +3537,12 @@ BYD.surveillance = {
                         if (rejected.indexOf(k) === -1) committed[k] = true;
                     });
                     if (rejected.length) {
-                        throw new Error('Quality fields rejected: ' + rejected.join(', '));
+                        console.warn('Quality fields rejected: ' + rejected.join(', '));
+                        // Name the settings as this page labels them.
+                        const labels = { surveillanceQuality: 'surveillance.recording_quality',
+                            recordingCodec: 'recording.codec', surveillanceCameraFps: 'surveillance.camera_fps',
+                            segmentDurationMinutes: 'recording.clip_duration' };
+                        throw new Error(rejected.map(f => labels[f] ? this._survT(labels[f], f) : f).join(', '));
                     }
                 } catch (e) {
                     firstError = e;
@@ -4145,13 +3612,9 @@ BYD.surveillance = {
                     }
                     partial[key] = this.config[key];
                 }
-                let configResp = await fetch('/api/surveillance/config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(partial)
-                });
-                if (!configResp.ok) throw new Error('Config save failed: ' + configResp.status);
-                let configData = await configResp.json();
+                let configResp = await this._postRequest('/api/surveillance/config', partial);
+                let configData = await this._readJsonReply(configResp);
+                if (!configResp.ok) throw new Error(this._replyErrorText(configResp, configData));
                 // Daemon guard: a save whose RESULT would disable every object
                 // class is rejected with code=all_classes_off (HTTP 200,
                 // success:false). Ask the user to confirm via the themed
@@ -4179,16 +3642,12 @@ BYD.surveillance = {
                         throw new Error(configData.error || 'all object classes would be disabled');
                     }
                     partial.confirmDisableAllClasses = true;
-                    configResp = await fetch('/api/surveillance/config', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(partial)
-                    });
-                    if (!configResp.ok) throw new Error('Config save failed: ' + configResp.status);
-                    configData = await configResp.json();
+                    configResp = await this._postRequest('/api/surveillance/config', partial);
+                    configData = await this._readJsonReply(configResp);
+                    if (!configResp.ok) throw new Error(this._replyErrorText(configResp, configData));
                 }
                 if (!configData || configData.success !== true) {
-                    throw new Error((configData && configData.error) || 'config save rejected');
+                    throw new Error(this._replyErrorText(configResp, configData));
                 }
             }
 
@@ -4205,8 +3664,8 @@ BYD.surveillance = {
             // savedConfig caught up to config.
             this.renderActiveEstimate();
 
-            // Refresh storage stats after save (cleanup may have run)
-            setTimeout(() => this.loadStorageStats(), 1000);
+            // Refresh the sentry event count after saving.
+            setTimeout(() => this.loadTodayCount(), 1000);
 
             const msg = BYD.i18n.t('surveillance.settings_applied');
 
@@ -4382,9 +3841,84 @@ BYD.surveillance = {
             });
     },
 
+    // How close motion must be before the lights/horn fire. 'follow' keeps the detection zone's reach.
+    updateDeterrentZone(value) {
+        if (['follow', 'close', 'normal', 'extended'].indexOf(value) < 0) return;
+        const previous = this.config.deterrentZone || 'follow';
+        const writeVersion = this._nextImmediateWrite('deterrentZone');
+        this.config.deterrentZone = value;
+        this.updateDeterrentUI();
+        this._writeJson('/api/surveillance/config', { deterrentZone: value })
+            .then(() => {
+                if (this.savedConfig) this.savedConfig.deterrentZone = value;
+                if (!this._isLatestImmediateWrite('deterrentZone', writeVersion)) return;
+                this.config.deterrentZone = value;
+                this.updateDeterrentUI();
+            }).catch(e => {
+                if (!this._isLatestImmediateWrite('deterrentZone', writeVersion)) return;
+                this.config.deterrentZone = this.savedConfig
+                        && this.savedConfig.deterrentZone
+                    ? this.savedConfig.deterrentZone : previous;
+                this.updateDeterrentUI();
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast(
+                        (e && e.message) || this._survT('surveillance.deterrent_zone_save_failed',
+                            'Could not save deterrent zone'),
+                        'error');
+                }
+            });
+    },
+
+    // Deterrent hours: minutes since local midnight. Saves immediately, like the trigger.
+    updateDeterrentSchedule() {
+        const toMinutes = (id, fallback) => {
+            const el = document.getElementById(id);
+            const m = el && /^(\d{1,2}):(\d{2})/.exec(el.value || '');
+            if (!m) return fallback;
+            const h = parseInt(m[1], 10), min = parseInt(m[2], 10);
+            return (h >= 0 && h <= 23 && min >= 0 && min <= 59) ? h * 60 + min : fallback;
+        };
+        const toggle = document.getElementById('deterrentScheduleEnabled');
+        const previous = {
+            deterrentScheduleEnabled: this.config.deterrentScheduleEnabled === true,
+            deterrentScheduleStartMin: this.config.deterrentScheduleStartMin,
+            deterrentScheduleEndMin: this.config.deterrentScheduleEndMin
+        };
+        const next = {
+            deterrentScheduleEnabled: !!(toggle && toggle.checked),
+            deterrentScheduleStartMin: toMinutes('deterrentScheduleStart', 1200),
+            deterrentScheduleEndMin: toMinutes('deterrentScheduleEnd', 360)
+        };
+        const writeVersion = this._nextImmediateWrite('deterrentSchedule');
+        Object.keys(next).forEach(k => { this.config[k] = next[k]; });
+        this.updateDeterrentUI();
+        this._writeJson('/api/surveillance/config', next)
+            .then(() => {
+                if (this.savedConfig) Object.keys(next).forEach(k => { this.savedConfig[k] = next[k]; });
+                if (!this._isLatestImmediateWrite('deterrentSchedule', writeVersion)) return;
+                this.updateDeterrentUI();
+            }).catch(e => {
+                if (!this._isLatestImmediateWrite('deterrentSchedule', writeVersion)) return;
+                Object.keys(previous).forEach(k => {
+                    this.config[k] = this.savedConfig && k in this.savedConfig
+                        ? this.savedConfig[k] : previous[k];
+                });
+                this.updateDeterrentUI();
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast(
+                        (e && e.message) || this._survT('surveillance.deterrent_hours_save_failed',
+                            'Could not save deterrent hours'),
+                        'error');
+                }
+            });
+    },
+
     // Parked impact watch (opt-in). Saves immediately, like the deterrent settings.
     updateImpact(field, value) {
-        if (field !== 'impactDetection' && field !== 'impactSensitivity') return;
+        if (field !== 'impactDetection' && field !== 'impactSensitivity'
+                && field !== 'impactDeterrentAction') return;
+        if (field === 'impactDeterrentAction'
+                && ['silent', 'flash_lights', 'find_car'].indexOf(value) < 0) return;
         const previous = this.config[field];
         const writeVersion = this._nextImmediateWrite(field);
         this.config[field] = value;
@@ -4414,16 +3948,21 @@ BYD.surveillance = {
     async refreshImpactSensorStatus() {
         const target = document.getElementById('impactSensorStatus');
         if (!target) return;
+        const disabled = () => this._survT('surveillance.impact_status_disabled', 'Disabled');
         if (this.config.impactDetection !== true) {
-            target.textContent = 'Disabled';
+            target.textContent = disabled();
             return;
         }
         try {
             const response = await fetch('/api/surveillance/impact/status', { cache: 'no-store' });
             const data = await response.json();
             if (!data.success || !data.status) throw new Error('status unavailable');
+            if (this.config.impactDetection !== true) {
+                target.textContent = disabled();
+                return;
+            }
             const status = data.status;
-            const labels = {
+            const fallbacks = {
                 registered: 'Sensor listener registered; waiting for sample confirmation',
                 sampling: 'Receiving accelerometer samples',
                 unavailable: 'No usable accelerometer is available',
@@ -4431,10 +3970,16 @@ BYD.surveillance = {
                 inactive: 'Not active (vehicle is not in the parked sentry watch window)',
                 waiting: 'Waiting for sensor service'
             };
-            const detail = (status.sensor ? ' · ' + status.sensor : '') + (status.samples > 0 ? ' · ' + status.samples + ' samples/15s' : '');
-            target.textContent = (labels[status.state] || 'Status unknown') + detail;
+            const label = fallbacks[status.state]
+                ? this._survT('surveillance.impact_status_' + status.state, fallbacks[status.state])
+                : this._survT('surveillance.impact_status_unknown', 'Status unknown');
+            const samples = status.samples > 0
+                ? ' · ' + this._survT('surveillance.impact_status_samples', status.samples + ' samples/15s', { n: status.samples })
+                : '';
+            target.textContent = label + (status.sensor ? ' · ' + status.sensor : '') + samples;
         } catch (_) {
-            target.textContent = 'Status unavailable — daemon or sensor service not reporting';
+            target.textContent = this._survT('surveillance.impact_status_error',
+                'Status unavailable — the sensor service is not reporting');
         }
     },
 
@@ -4446,6 +3991,16 @@ BYD.surveillance = {
         if (row) row.style.display = enabled ? '' : 'none';
         const select = document.getElementById('impactSensitivity');
         if (select) select.value = this.config.impactSensitivity || 'medium';
+        const action = this.config.impactDeterrentAction || 'silent';
+        const actionRow = document.getElementById('impactDeterrentRow');
+        if (actionRow) actionRow.style.display = enabled ? '' : 'none';
+        const actionSelect = document.getElementById('impactDeterrentAction');
+        if (actionSelect) actionSelect.value = action;
+        const warning = document.getElementById('impactDeterrentWarning');
+        if (warning) {
+            warning.style.display = enabled && action !== 'silent' && !this.config.bydCloudEnabled
+                ? 'block' : 'none';
+        }
         this.refreshImpactSensorStatus();
     },
 
@@ -4458,6 +4013,29 @@ BYD.surveillance = {
         if (triggerRow) triggerRow.style.display = action === 'silent' ? 'none' : '';
         const triggerSelect = document.getElementById('deterrentTrigger');
         if (triggerSelect) triggerSelect.value = this.config.deterrentTrigger || 'any';
+        const zoneRow = document.getElementById('deterrentZoneRow');
+        if (zoneRow) zoneRow.style.display = action === 'silent' ? 'none' : '';
+        const zoneSelect = document.getElementById('deterrentZone');
+        if (zoneSelect) zoneSelect.value = this.config.deterrentZone || 'follow';
+        const scheduleOn = this.config.deterrentScheduleEnabled === true;
+        const scheduleRow = document.getElementById('deterrentScheduleRow');
+        if (scheduleRow) scheduleRow.style.display = action === 'silent' ? 'none' : '';
+        const scheduleTimesRow = document.getElementById('deterrentScheduleTimesRow');
+        if (scheduleTimesRow) scheduleTimesRow.style.display = action !== 'silent' && scheduleOn ? '' : 'none';
+        const scheduleToggle = document.getElementById('deterrentScheduleEnabled');
+        if (scheduleToggle) scheduleToggle.checked = scheduleOn;
+        const hhmm = (minutes, fallback) => {
+            const v = Number.isInteger(minutes) && minutes >= 0 && minutes <= 1439 ? minutes : fallback;
+            return String(Math.floor(v / 60)).padStart(2, '0') + ':' + String(v % 60).padStart(2, '0');
+        };
+        const scheduleStart = document.getElementById('deterrentScheduleStart');
+        if (scheduleStart && document.activeElement !== scheduleStart) {
+            scheduleStart.value = hhmm(this.config.deterrentScheduleStartMin, 1200);
+        }
+        const scheduleEnd = document.getElementById('deterrentScheduleEnd');
+        if (scheduleEnd && document.activeElement !== scheduleEnd) {
+            scheduleEnd.value = hhmm(this.config.deterrentScheduleEndMin, 360);
+        }
 
         const badge = document.getElementById('deterrentBadge');
         if (badge) {
@@ -4800,7 +4378,7 @@ BYD.surveillance = {
             self.updateScreenDeterrentUI();
         }).catch(function(e) {
             console.warn('Failed to clear screen deterrent image:', e);
-            self._uploadToastError(null,
+            self._uploadToastError(e && e.message ? null : 'surveillance.screen_deterrent_remove_failed',
                 e && e.message ? e.message : 'Could not remove the asset');
         });
     },
@@ -4984,7 +4562,7 @@ BYD.surveillance = {
     downloadAndSetTheme: function(url, filename, btn) {
         var origText = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<span data-i18n="surveillance.downloading">Downloading...</span>';
+        btn.textContent = this._survT('surveillance.downloading', 'Downloading...');
 
         var self = this;
         fetch(url)
@@ -4995,7 +4573,7 @@ BYD.surveillance = {
             .then(function(blob) {
                 var file = new File([blob], filename, { type: blob.type || 'image/gif' });
                 self.uploadScreenDeterrentImage(file);
-                btn.innerHTML = '<span data-i18n="surveillance.applied">Applied!</span>';
+                btn.textContent = self._survT('surveillance.applied', 'Applied!');
                 setTimeout(function() {
                     btn.innerHTML = origText;
                     btn.disabled = false;
@@ -5003,7 +4581,7 @@ BYD.surveillance = {
             })
             .catch(function(err) {
                 console.error('[deterrent] theme download failed:', err);
-                btn.innerHTML = '<span data-i18n="surveillance.failed">Failed</span>';
+                btn.textContent = self._survT('surveillance.failed', 'Failed');
                 setTimeout(function() {
                     btn.innerHTML = origText;
                     btn.disabled = false;
@@ -5265,165 +4843,19 @@ BYD.surveillance = {
                 selector.removeAttribute('data-hydrating');
             }
 
-            const statusEl = document.getElementById('oemPipelineStatus');
-            const statusHint = document.getElementById('oemPipelineStatusHint');
-            const badge = document.getElementById('oemPipelineBadge');
-            const off = mode === 'off';
-            const running = !!(sdata && sdata.pipelineRunning);
-            const recording = !!(sdata && sdata.recording);
-            // Off mode masks the error state — see recording.js mirror.
-            // Two distinct error sources: lastStartError (pipeline failed
-            // to come up) and lastWriteError (disk writer aborted mid-clip,
-            // typically SD unmount). Either one paints the badge red so
-            // the user doesn't see "Recording" while the muxer is dead.
-            const startErr = !!(sdata && sdata.lastStartError && !running && !recording && !off);
-            const writeErr = !!(sdata && sdata.lastWriteError && !off);
-            const errored = startErr || writeErr;
-            const errorMsg = (sdata && sdata.lastWriteError) || (sdata && sdata.lastStartError) || '';
-            if (badge) {
-                // Mutually-exclusive class state — see recording.js mirror.
-                const isActive = !off && (running || recording);
-                const isInactive = !errored && !isActive;
-                badge.classList.toggle('errored', errored);
-                badge.classList.toggle('active', isActive);
-                badge.classList.toggle('inactive', isInactive);
-                // Mirror data-i18n to the live key — see recording.js
-                // mirror. Without this, a language switch resets the
-                // badge to whatever static "status_idle" was on the
-                // markup at page-load, regardless of true state.
-                const badgeKey = errored ? 'oem_dashcam.status_error'
-                    : off ? 'oem_dashcam.status_idle'
-                    : recording ? 'oem_dashcam.status_recording'
-                    : running ? 'oem_dashcam.status_armed'
-                    : 'oem_dashcam.status_starting';
-                badge.setAttribute('data-i18n', badgeKey);
-                badge.textContent = BYD.i18n.t(badgeKey);
-                // Reveal post-hydration. Use opacity (not visibility) so
-                // the badge stays in the a11y tree before hydration.
-                badge.style.opacity = '';
-            }
-            if (statusEl) {
-                if (errored) {
-                    // Concatenated string — strip data-i18n so a
-                    // language switch doesn't blow away the appended
-                    // dynamic suffix. See recording.js mirror.
-                    const prefixKey = writeErr
-                        ? 'oem_dashcam.write_error_prefix'
-                        : 'oem_dashcam.start_error_prefix';
-                    statusEl.removeAttribute('data-i18n');
-                    statusEl.textContent = BYD.i18n.t(prefixKey) + errorMsg;
-                    if (errorMsg !== this._lastShownOemError) {
-                        this._lastShownOemError = errorMsg;
-                        if (BYD.utils && BYD.utils.toast) BYD.utils.toast(statusEl.textContent, 'error');
-                    }
-                } else {
-                    this._lastShownOemError = null;
-                    const statusKey = off ? 'oem_dashcam.status_idle'
-                        : recording ? 'oem_dashcam.status_recording'
-                        : running ? 'oem_dashcam.status_armed'
-                        : 'oem_dashcam.status_starting';
-                    statusEl.setAttribute('data-i18n', statusKey);
-                    statusEl.textContent = BYD.i18n.t(statusKey);
-                }
-            }
-            if (statusHint) {
-                const hintKey = off ? 'oem_dashcam.status_hint_off'
-                    : (mode === 'continuous'
-                        ? 'oem_dashcam.status_hint_continuous_surveillance'
-                        : 'oem_dashcam.status_hint_smart_surveillance');
-                statusHint.setAttribute('data-i18n', hintKey);
-                statusHint.textContent = BYD.i18n.t(hintKey);
-            }
-            // See recording.js mirror — mark hydrated so transient
-            // catch-path clobbers can't regress the badge to Idle.
-            this._oemEverHydrated = true;
+            BYD.oemDashcamSettings.renderStatus(this, mode, sdata,
+                'oem_dashcam.status_hint_continuous_surveillance',
+                'oem_dashcam.status_hint_smart_surveillance');
         } catch (e) {
             console.warn('Failed to load OEM surveillance mode:', e);
-            if (this._oemLoadToken === myToken && !this._oemEverHydrated) {
-                const b = document.getElementById('oemPipelineBadge');
-                if (b) {
-                    b.classList.remove('errored', 'active');
-                    b.classList.add('inactive');
-                    // BYD.i18n is guaranteed loaded by init order.
-                    b.textContent = BYD.i18n.t('oem_dashcam.status_idle');
-                }
-            }
+            BYD.oemDashcamSettings.loadFailed(this, myToken);
         } finally {
-            // The dim-clear is unconditional — even a superseded run (token
-            // bumped by a concurrent reload) must lift the busy state on
-            // its way out. Without this, a network blip during init's call
-            // followed by an immediately-superseding visibilitychange call
-            // could leave aria-busy="true" sticky if the second call also
-            // fails. Costs nothing to clear it twice; costs a permanently
-            // un-clickable picker to clear it never.
-            if (selectorForBusy) {
-                selectorForBusy.removeAttribute('aria-busy');
-                selectorForBusy.removeAttribute('data-hydrating');
-            }
-            // Only the winner clears badge state — see recording.js mirror.
-            if (this._oemLoadToken === myToken) {
-                const _b = document.getElementById('oemPipelineBadge');
-                if (_b) {
-                    _b.style.opacity = '';
-                    // Don't resurrect the badge when this run was an
-                    // id-unset early-return, OR when the cached
-                    // id-unset gate fired in any prior run that the
-                    // current call didn't reach (fetch failed before
-                    // updating runIsIdUnset). See recording.js mirror.
-                    if (!runIsIdUnset && this._oemIdUnset !== true) _b.style.display = '';
-                }
-            }
+            BYD.oemDashcamSettings.finishLoad(this, myToken, selectorForBusy, runIsIdUnset);
         }
     },
 
     _pollOemDashcamUntilSettled() {
-        const token = (this._oemPollToken || 0) + 1;
-        this._oemPollToken = token;
-        const delays = [500, 1000, 2000, 3000, 4000, 5000, 5000, 5000];
-        let prevSerialized = null;
-        const tick = async (i) => {
-            if (this._oemPollToken !== token) return;
-            if (i >= delays.length) {
-                // Hard ceiling — see recording.js mirror.
-                try { await this.loadOemDashcam(); } catch (_) {}
-                if (BYD.utils && BYD.utils.toast) {
-                    BYD.utils.toast(BYD.i18n.t('oem_dashcam.start_timeout'), 'warn');
-                }
-                return;
-            }
-            await new Promise(r => setTimeout(r, delays[i]));
-            if (this._oemPollToken !== token) return;
-            try {
-                const r = await fetch('/api/oem-dashcam/config');
-                const d = await r.json();
-                // Post-fetch token check — supersedes prevents a stale
-                // tick's terminal branch overwriting fresh state.
-                if (this._oemPollToken !== token) return;
-                if (!d || !d.success) {
-                    if (d && d.starting === false) {
-                        // Permanent rejection — see recording.js mirror.
-                        await this.loadOemDashcam();
-                        return;
-                    }
-                    return tick(i + 1);
-                }
-                if (d.pipelineRunning || d.lastStartError) {
-                    await this.loadOemDashcam();
-                    return;
-                }
-                // Refresh on snapshot change — see recording.js mirror.
-                const serialized = JSON.stringify(d);
-                if (serialized !== prevSerialized) {
-                    prevSerialized = serialized;
-                    try { await this.loadOemDashcam(); } catch (_) {}
-                    if (this._oemPollToken !== token) return;
-                }
-                return tick(i + 1);
-            } catch (e) {
-                return tick(i + 1);
-            }
-        };
-        tick(0);
+        BYD.oemDashcamSettings.poll(this);
     },
 
     setOemSurveillanceMode(mode) {
@@ -5644,6 +5076,108 @@ BYD.surveillance = {
             if (wsToggle) {
                 wsToggle.disabled = !this._surveillanceWindshieldAvailable;
             }
+        }
+    },
+
+    // ==================== Floating Status Overlay ====================
+    // Same persisted statusOverlay section used by Android Settings → Overlay.
+
+    _statusOverlaySettings: null,
+    _statusOverlayWritePending: false,
+    _statusOverlayReadGeneration: 0,
+
+    async loadStatusOverlaySettings() {
+        if (this._statusOverlayWritePending) return false;
+        const readGeneration = ++this._statusOverlayReadGeneration;
+        try {
+            const resp = await fetch('/api/settings/status-overlay', { cache: 'no-store' });
+            const data = await resp.json();
+            if (!data || data.success !== true || this._statusOverlayWritePending ||
+                    readGeneration !== this._statusOverlayReadGeneration) return false;
+            this._statusOverlaySettings = {
+                cameraVisible: !!data.cameraVisible,
+                replayVisible: !!data.replayVisible,
+                tripVisible: !!data.tripVisible,
+                chipOpacity: data.chipOpacity,
+                iconOpacity: data.iconOpacity,
+                iconSizeDp: data.iconSizeDp
+            };
+            document.getElementById('statusOverlayCamera').checked = this._statusOverlaySettings.cameraVisible;
+            document.getElementById('statusOverlayReplay').checked = this._statusOverlaySettings.replayVisible;
+            document.getElementById('statusOverlayTrip').checked = this._statusOverlaySettings.tripVisible;
+            document.getElementById('statusOverlayChipOpacity').value =
+                Math.floor((100 - this._statusOverlaySettings.chipOpacity) / 5) * 5;
+            document.getElementById('statusOverlayIconOpacity').value =
+                Math.floor((100 - this._statusOverlaySettings.iconOpacity) / 5) * 5;
+            document.getElementById('statusOverlayIconSize').value =
+                12 + Math.floor((this._statusOverlaySettings.iconSizeDp - 12) / 2) * 2;
+            this.previewStatusOverlaySlider('chipOpacity');
+            this.previewStatusOverlaySlider('iconOpacity');
+            this.previewStatusOverlaySlider('iconSizeDp');
+            this.setStatusOverlayBusy(false);
+            return true;
+        } catch (e) {
+            console.warn('Failed to load floating status overlay settings:', e);
+            return false;
+        }
+    },
+
+    setStatusOverlayBusy(busy) {
+        if (busy) this._statusOverlayReadGeneration++;
+        document.querySelectorAll('#statusOverlaySettings .status-overlay-control').forEach(control => {
+            control.disabled = busy || !this._hydrated || !this._statusOverlaySettings;
+        });
+        this._statusOverlayWritePending = busy;
+    },
+
+    previewStatusOverlaySlider(key) {
+        const ids = { chipOpacity: 'statusOverlayChipOpacity', iconOpacity: 'statusOverlayIconOpacity', iconSizeDp: 'statusOverlayIconSize' };
+        const labels = { chipOpacity: 'statusOverlayChipOpacityValue', iconOpacity: 'statusOverlayIconOpacityValue', iconSizeDp: 'statusOverlayIconSizeValue' };
+        const input = document.getElementById(ids[key]);
+        const label = document.getElementById(labels[key]);
+        if (!input || !label) return;
+        label.textContent = key === 'iconSizeDp' ? input.value : (input.value + '%');
+    },
+
+    async toggleStatusOverlay(key) {
+        if (!this._hydrated || this._statusOverlayWritePending ||
+                !['cameraVisible', 'replayVisible', 'tripVisible'].includes(key)) return;
+        const ids = { cameraVisible: 'statusOverlayCamera', replayVisible: 'statusOverlayReplay', tripVisible: 'statusOverlayTrip' };
+        const control = document.getElementById(ids[key]);
+        const desired = control.checked;
+        this.setStatusOverlayBusy(true);
+        const data = await this._postJson('/api/settings/status-overlay', { [key]: desired });
+        if (data && data.success) {
+            this._statusOverlaySettings[key] = !!data[key];
+            control.checked = this._statusOverlaySettings[key];
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_saved', 'Status indicator settings saved'), 'success');
+            this.setStatusOverlayBusy(false);
+        } else {
+            this._statusOverlayWritePending = false;
+            await this.loadStatusOverlaySettings();
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_save_failed', 'Could not save status indicator settings'), 'error');
+        }
+    },
+
+    async saveStatusOverlaySlider(key) {
+        if (!this._hydrated || this._statusOverlayWritePending ||
+                !['chipOpacity', 'iconOpacity', 'iconSizeDp'].includes(key)) return;
+        const ids = { chipOpacity: 'statusOverlayChipOpacity', iconOpacity: 'statusOverlayIconOpacity', iconSizeDp: 'statusOverlayIconSize' };
+        const input = document.getElementById(ids[key]);
+        const desired = key === 'iconSizeDp' ? Number(input.value) : 100 - Number(input.value);
+        const previous = this._statusOverlaySettings[key];
+        this.setStatusOverlayBusy(true);
+        const data = await this._postJson('/api/settings/status-overlay', { [key]: desired });
+        if (data && data.success) {
+            this._statusOverlaySettings[key] = data[key];
+            this.previewStatusOverlaySlider(key);
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_saved', 'Status indicator settings saved'), 'success');
+            this.setStatusOverlayBusy(false);
+        } else {
+            this._statusOverlaySettings[key] = previous;
+            this._statusOverlayWritePending = false;
+            await this.loadStatusOverlaySettings();
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_save_failed', 'Could not save status indicator settings'), 'error');
         }
     },
 
@@ -6131,6 +5665,15 @@ window.BydCloud = {
             if (saveBtn) saveBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> ' + BYD.i18n.t('surveillance.save_credentials');
         }
 
+        // #1600: the BYD app took the session; OverDrive waits for the user to sign in again.
+        const signedOut = !!(status.verified && status.signedOutElsewhere);
+        const signedOutBanner = document.getElementById('bydSignedOutBanner');
+        if (signedOutBanner) signedOutBanner.style.display = signedOut ? '' : 'none';
+        if (signedOut && badge) {
+            badge.textContent = BYD.i18n.t('byd_cloud.badge_signed_out');
+            badge.className = 'status-badge inactive';
+        }
+
         BYD.surveillance.config.bydCloudEnabled = status.verified || false;
         BYD.surveillance.config.di5CloudKeepAliveCloudReady =
             status.verified || false;
@@ -6183,7 +5726,10 @@ window.BydCloud = {
             if (pushLock) {
                 if (cp.lockState && cp.lockState !== 'unknown') {
                     var lockIcon = cp.lockState === 'locked' ? '\uD83D\uDD12' : '\uD83D\uDD13';
-                    pushLock.textContent = lockIcon + ' ' + cp.lockState;
+                    // lockState is a protocol value; show its catalog text.
+                    var lockLabel = cp.lockState === 'locked' ? BYD.i18n.t('vehicle.locked')
+                        : cp.lockState === 'unlocked' ? BYD.i18n.t('vehicle.unlocked') : cp.lockState;
+                    pushLock.textContent = lockIcon + ' ' + lockLabel;
                 } else if (cp.connected && cp.lastMessageAge < 0) {
                     pushLock.textContent = BYD.i18n.t('surveillance.byd_waiting_tbox');
                 } else {
@@ -6276,11 +5822,44 @@ window.BydCloud = {
                 // The server might still be processing — wait and check
                 await new Promise(function(r) { setTimeout(r, 5000); });
             } else {
-                this.showStatus('\u2717 ' + BYD.i18n.t('vehicle.network_error_msg', {message: e.message}), 'error');
+                console.warn('BYD Cloud save failed:', e);
+                this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
             }
         } finally {
             saveBtn.disabled = false;
             if (saveBtnHtml != null) saveBtn.innerHTML = saveBtnHtml;
+            await this.loadStatus();
+        }
+    },
+
+    /** #1600: sign OverDrive in again after the BYD app took the session (signs the app out). */
+    async signInAgain() {
+        const t = (k, fb) => (BYD.i18n && BYD.i18n.t ? (BYD.i18n.t(k) || fb) : fb);
+        const proceed = window.BYD && BYD.utils && BYD.utils.confirmDialog
+            ? await BYD.utils.confirmDialog({
+                title: t('byd_cloud.sign_in_again', 'Sign in again'),
+                body: t('byd_cloud.sign_in_again_confirm',
+                    'BYD allows one login per account. Signing OverDrive in signs the BYD app on your phone out. Continue?'),
+                confirmLabel: t('byd_cloud.sign_in_again', 'Sign in again'),
+                cancelLabel: t('common.cancel', 'Cancel')
+            })
+            : window.confirm(t('byd_cloud.sign_in_again_confirm', 'Sign the BYD app out and sign OverDrive in?'));
+        if (!proceed) return;
+        const btn = document.getElementById('bydSignInAgainBtn');
+        if (btn) btn.disabled = true;
+        try {
+            const resp = await fetch('/api/bydcloud/signin-again', { method: 'POST' });
+            const data = await resp.json();
+            if (data && data.success) {
+                this.showStatus('\u2713 ' + (data.message || ''), 'success');
+            } else {
+                this.showStatus('\u2717 ' + ((data && data.error) || ''), 'error');
+            }
+        } catch (e) {
+            console.warn('BYD Cloud sign-in failed:', e);
+            this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
+        } finally {
+            if (btn) btn.disabled = false;
             await this.loadStatus();
         }
     },
@@ -6312,7 +5891,8 @@ window.BydCloud = {
             if (e.name === 'AbortError') {
                 this.showStatus(BYD.i18n.t('surveillance.byd_test_check_car'), 'info');
             } else {
-                this.showStatus('\u2717 ' + e.message, 'error');
+                console.warn('BYD Cloud test failed:', e);
+                this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
             }
         } finally {
             testBtn.disabled = false;
@@ -6350,7 +5930,8 @@ window.BydCloud = {
             }
             await this.loadStatus();
         } catch (e) {
-            this.showStatus('\u2717 ' + e.message, 'error');
+            console.warn('BYD Cloud clear failed:', e);
+            this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
         }
     },
 
@@ -6396,12 +5977,9 @@ window.BydCloud = {
         this._mergeWritesPending++;
         if (toggle) toggle.disabled = true;
         const run = async () => {
-            const resp = await fetch('/api/bydcloud/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cloudDataMerge: enabled })
-            });
-            const data = await resp.json();
+            // No reply or a non-JSON page: catalog text, not the browser's English error.
+            const resp = await BYD.surveillance._postRequest('/api/bydcloud/settings', { cloudDataMerge: enabled });
+            const data = await BYD.surveillance._readJsonReply(resp);
             if (!resp.ok || !data || data.success !== true) {
                 throw new Error((data && data.error)
                     || BydCloud._bydT('byd_cloud.setting_save_failed', 'Could not save setting'));

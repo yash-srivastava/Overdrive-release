@@ -29,6 +29,7 @@ const WidgetsSettings = {
         { id: 'power', key: 'widgets.w_power', name: 'Vehicle power & tyres', desc: 'widgets.w_power_desc', descFb: 'Power flowing to the motors and back on regen; the wheels show tyre pressure.' },
         { id: 'controls', key: 'widgets.w_controls', name: 'Vehicle controls', desc: 'widgets.w_controls_desc', descFb: 'Lock, climate, boot, lights and all four windows. Works in Park only.' },
         { id: 'shortcuts', key: 'widgets.w_shortcuts', name: 'Automation shortcuts', desc: 'widgets.w_shortcuts_desc', descFb: 'Three keys that each run an automation with one tap. Hold a key to choose or remove its automation.' },
+        { id: 'seats', key: 'widgets.w_seats', name: 'Seat positions', desc: 'widgets.w_seats_desc', descFb: 'Your saved seat positions. Tap one to move the seat; works in Park only.' },
     ],
 
     config: null,
@@ -272,7 +273,7 @@ const WidgetsSettings = {
         const ordered = sel.map((id) => this.CATALOG.find((w) => w.id === id)).filter(Boolean)
             .concat(this.CATALOG.filter((w) => sel.indexOf(w.id) < 0));
         list.innerHTML = '';
-        ordered.forEach((w) => {
+        ordered.forEach((w, rowIndex) => {
             const on = sel.indexOf(w.id) >= 0;
             const idx = sel.indexOf(w.id);
             const row = document.createElement('div');
@@ -280,11 +281,21 @@ const WidgetsSettings = {
             row.innerHTML =
                 '<label class="toggle-switch"><input type="checkbox"' + (on ? ' checked' : '') + '><span class="toggle-slider"></span></label>' +
                 '<div class="setting-info"><div class="setting-name"></div><div class="setting-desc"></div></div>' +
-                '<div class="gw-order"><button type="button" aria-label="Move up">&#8593;</button><button type="button" aria-label="Move down">&#8595;</button></div>';
-            row.querySelector('.setting-name').textContent = this._t(w.key, w.name);
-            row.querySelector('.setting-desc').textContent = this._t(w.desc, w.descFb);
-            row.querySelector('input').addEventListener('change', (e) => this.toggleWidget(w.id, e.target.checked));
+                '<div class="gw-order"><button type="button">&#8593;</button><button type="button">&#8595;</button></div>';
+            const name = row.querySelector('.setting-name');
+            const desc = row.querySelector('.setting-desc');
+            const checkbox = row.querySelector('input');
+            name.id = 'gwWidgetName-' + rowIndex;
+            desc.id = 'gwWidgetDesc-' + rowIndex;
+            name.textContent = this._t(w.key, w.name);
+            desc.textContent = this._t(w.desc, w.descFb);
+            // Reuse the visible translated text as the accessible name and description.
+            checkbox.setAttribute('aria-labelledby', name.id);
+            checkbox.setAttribute('aria-describedby', desc.id);
+            checkbox.addEventListener('change', (e) => this.toggleWidget(w.id, e.target.checked));
             const [up, down] = row.querySelectorAll('.gw-order button');
+            up.setAttribute('aria-label', this._t('widgets.move_up', 'Move up'));
+            down.setAttribute('aria-label', this._t('widgets.move_down', 'Move down'));
             up.disabled = !on || idx === 0;
             down.disabled = !on || idx === sel.length - 1;
             up.addEventListener('click', () => this.move(w.id, -1));

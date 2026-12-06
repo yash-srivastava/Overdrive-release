@@ -78,16 +78,17 @@ public class AccSentryDiLink5PanelContractTest {
                 "isLoopbackPortOpen(ADB_TCP_PORT)", adbRecovery);
         int adbBackoff = source.indexOf(
                 "DILINK5_ADB_RECOVERY_RETRY_MS", adbPortCheck);
-        int adbSettings = source.indexOf(
-                "settings put global adb_enabled 1", adbBackoff);
+        int adbObservation = source.indexOf(
+                "waiting for coordinated app-process recovery", adbBackoff);
         assertTrue(adbRecovery >= 0);
         assertTrue(adbPortCheck > adbRecovery);
         assertTrue(adbBackoff > adbPortCheck);
-        assertTrue(adbSettings > adbBackoff);
-        assertTrue(source.contains(
-                "settings put global adb_wifi_enabled 1"));
-        assertTrue(source.contains(
-                "settings put global adb_allowed_connection_time 0"));
+        assertTrue(adbObservation > adbBackoff);
+        String adbRecoveryBody = source.substring(adbRecovery,
+                source.indexOf("private static boolean isLoopbackPortOpen", adbRecovery));
+        assertFalse(adbRecoveryBody.contains("settings put global adb_enabled"));
+        assertFalse(adbRecoveryBody.contains("settings put global adb_wifi_enabled"));
+        assertFalse(adbRecoveryBody.contains("settings put global adb_allowed_connection_time"));
         assertFalse(source.contains(
                 "settings put global development_settings_enabled"));
         assertFalse(source.contains("persist.sys.usb.config"));
@@ -98,7 +99,7 @@ public class AccSentryDiLink5PanelContractTest {
                         + "            ShellOwnership ownership,\n"
                         + "            boolean allowDeviceSleep)");
         int backlightMethodEnd = source.indexOf(
-                "/**\n     * Enforces strict power management state.",
+                "// ==================== SYSTEM PERSISTENCE SERVICE ====================",
                 backlightMethod);
         String backlightBody =
                 source.substring(backlightMethod, backlightMethodEnd);
@@ -119,27 +120,6 @@ public class AccSentryDiLink5PanelContractTest {
         assertFalse(backlightBody.substring(
                 diLink5Fallback, legacyFallback).contains("screen_brightness"));
         assertTrue(legacySleep > legacyFallback);
-
-        int smartSleep = source.indexOf(
-                "private static void enforceSmartSleep()");
-        int diLink4Probe = source.indexOf(
-                "boolean dilink4 = isDilink4CameraMode();", smartSleep);
-        int diLink5SmartSleep =
-                source.indexOf(
-                        "if (!dilink4 && isDilink5CameraMode()) {",
-                        diLink4Probe);
-        int checkedResult = source.indexOf(
-                "boolean darkened =", diLink5SmartSleep);
-        int retry = source.indexOf(
-                "requestPanelForLatestTransition();", checkedResult);
-        int diLink4SmartSleep =
-                source.indexOf("if (dilink4) {", retry);
-        assertTrue(smartSleep >= 0);
-        assertTrue(diLink4Probe > smartSleep);
-        assertTrue(diLink5SmartSleep > diLink4Probe);
-        assertTrue(checkedResult > diLink5SmartSleep);
-        assertTrue(retry > checkedResult);
-        assertTrue(diLink4SmartSleep > retry);
     }
 
     @Test

@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  lv2-fixcore: "Home didn't start". The OverDrive launcher's recovery screen: what has HOME now, then the ways back,
+  gentlest first: Restore OverDrive home (when something took HOME), Restart launcher, Reset launcher (asks first),
+  Restore BYD home, and Keep the home that took over. HomeRecoveryActivity runs them through core's bundle extension.
+-->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/page_padding_horizontal"
+        android:paddingVertical="@dimen/od_space_24">
+
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Overdrive.Revamp.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvRecoveryTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:text="@string/home_recovery_title"
+                    android:textAppearance="@style/TextAppearance.Overdrive.PageTitle" />
+
+                <TextView
+                    android:id="@+id/tvRecoveryBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_8"
+                    android:text="@string/home_recovery_body"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+                <TextView
+                    android:id="@+id/tvRecoveryHome"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_12"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+
+                <TextView
+                    android:id="@+id/tvRecoveryCore"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_8"
+                    android:text="@string/settings_launcher_core_missing"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta"
+                    android:textColor="?attr/colorTertiary"
+                    android:visibility="gone" />
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/progressRecovery"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_12"
+                    android:indeterminate="true"
+                    android:visibility="gone" />
+
+                <!-- Restore OverDrive home: only while another app (or nobody) has HOME. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecoveryRestoreOurs"
+                    style="@style/Widget.Overdrive.M3.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_16"
+                    android:text="@string/home_notice_restore"
+                    android:visibility="gone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecoveryRestart"
+                    style="@style/Widget.Overdrive.M3.Button.Tonal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_12"
+                    android:text="@string/home_recovery_restart" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/home_recovery_restart_desc"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecoveryReset"
+                    style="@style/Widget.Overdrive.M3.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_12"
+                    android:text="@string/home_recovery_reset" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/home_recovery_reset_desc"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecoveryRestoreByd"
+                    style="@style/Widget.Overdrive.M3.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_12"
+                    android:text="@string/settings_launcher_restore" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/home_recovery_restore_byd_desc"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+                <!-- Keep the home that took over: no more offers to put OverDrive back. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecoveryKeep"
+                    style="@style/Widget.Overdrive.M3.Button.Text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_8"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tvRecoveryResult"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_12"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+</ScrollView>

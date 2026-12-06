@@ -1,5 +1,9 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
+import android.graphics.ImageFormat;
+import android.media.ImageWriter;
 import android.media.MediaCodec;
 import com.overdrive.app.logging.DaemonLogger;
 import android.media.MediaCodecInfo;
@@ -105,8 +109,11 @@ public class HardwareEventRecorderGpu {
     // Configuration
     private final int width;
     private final int height;
-    private int fps;
-    private int bitrate;
+    private volatile int fps;
+    private volatile int bitrate;
+    private volatile String activeOutputMimeType;
+    private volatile String activeEncoderName;
+    private volatile boolean hevcFallback;
     private String codecMimeType = MediaFormat.MIMETYPE_VIDEO_AVC;  // Default H.264
 
     // ── A/B TEST TOGGLE ──────────────────────────────────────────────────
@@ -144,7 +151,44 @@ public class HardwareEventRecorderGpu {
     // as savedFormat.
     private volatile MediaCodec encoder;
     private Surface inputSurface;
-    
+
+    // CPU recording engine: frames go into YUV input buffers, no input surface.
+    // cpuInput is requested before init(); cpuInputOpen is true only while a
+    // started codec accepts frames. cpuInputLock keeps a frame copy from
+    // writing into codec buffers that stop()/release() is freeing.
+    private volatile boolean cpuInput;
+    private volatile boolean cpuInputOpen;
+    private final java.util.concurrent.locks.ReentrantLock cpuInputLock =
+        new java.util.concurrent.locks.ReentrantLock();
+
+    // ImageWriter input (API 29+): the compose writes straight into the encoder's input
+    // surface buffers, which saves media.codec a copy of each frame. That encoder tags its
+    // SPS BT.709, so the drain retags it BT.601 limited, as buffer input. Any failure
+    // falls back to buffer input for the rest of the process (writerInputBlock).
+    private static final int WRITER_IMAGES = 4;
+    private static final long WRITER_STALL_NS = 3_000_000_000L;
+    // The only encoder measured with this input: another one (Codec2, another gralloc) could
+    // range-convert graphic-buffer pixels, and the BT.601-limited retag would then be wrong.
+    private static final String WRITER_ENCODER = "OMX.qcom.video.encoder.hevc";
+    // Parameter sets precede the first slice within a few hundred bytes.
+    private static final int RETAG_WINDOW = 4096;
+    // Test hook, read every 5 s: `setprop debug.overdrive.writer_fail 1` makes the next
+    // image write throw, so the fallback can be checked on a car mid-recording.
+    private static final String WRITER_FAIL_PROPERTY = "debug.overdrive.writer_fail";
+    private static volatile String writerInputBlock;
+    private long writerFaultCheckNs;
+    private ImageWriter imageWriter;
+    private Surface writerSurface;
+    private android.os.HandlerThread writerReleaseThread;
+    private java.util.concurrent.atomic.AtomicInteger writerInFlight;
+    private long writerFullSinceNs;
+    private volatile boolean writerSession;
+    private volatile boolean writerFailed;
+    private boolean writerPlanesLogged;
+    private HevcVuiRewriter vuiRewriter;
+    private ByteBuffer retagBuffer;
+    private byte[] retagScratch;
+
     // Muxer
     // SOTA: All muxer operations (writeSampleData, addTrack, start, stop, release,
     // and reassignment of the `muxer` reference) MUST be performed while holding
@@ -158,6 +202,11 @@ public class HardwareEventRecorderGpu {
     private volatile int trackIndex = -1;
     private volatile int audioTrackIndex = -1;
     private volatile boolean muxerStarted = false;
+    // Recovery journal of the live segment (video-only segments); guarded by muxerLock.
+    // Opened lazily by the disk writer's first write so no other thread does journal I/O.
+    private SegmentJournal activeJournal;
+    private File journalPendingTmp;
+    private MediaFormat journalPendingFormat;
 
     // Audio muxing: enabled at recording-start time when (a) the user has
     // turned audioEnabled on in UnifiedConfigManager, and (b) the app
@@ -202,6 +251,20 @@ public class HardwareEventRecorderGpu {
     // segments are guaranteed to have audio so long as the app keeps
     // pushing packets.
     private volatile long audioPacketCountSinceConfigSet = 0;
+    // One rotation per audio session/recording once cabin audio is flowing into a video-only segment.
+    private volatile boolean audioUpgradeRotationRequested = false;
+    private static final long AUDIO_UPGRADE_MIN_PACKETS = 25;
+    private static final long AUDIO_UPGRADE_MIN_SEGMENT_AGE_MS = 1_500;
+    // A segment's open time is not its playable length: after ACC ON the
+    // camera may take seconds to deliver the first frame. Avoid rotating a
+    // near-empty MP4 simply because cabin AAC became available meanwhile.
+    private static final long AUDIO_UPGRADE_MIN_VIDEO_SPAN_US = 5_000_000L;
+    private static final long AUDIO_UPGRADE_MIN_SPACING_MS = 60_000;
+    private volatile long lastAudioUpgradeElapsedMs = 0L;
+    // Latest ring PTS at the Surveillance -> ACC ON edge: the next start's pre-roll begins after it (one-shot).
+    private volatile long preRecordFencePtsUs = Long.MIN_VALUE;
+    private volatile long preRecordFenceSetAtElapsedMs = 0L;
+    private static final long PRE_RECORD_FENCE_TTL_MS = 120_000L;
     // Audio PTS rebasing. Audio packets share the muxer's monotonic timeline
     // with video — both are rebased against the SAME ptsOriginUs so A/V
     // remain time-aligned in the output mp4. Audio packets that arrive
@@ -311,7 +374,6 @@ public class HardwareEventRecorderGpu {
         this.writerAbortListener = listener;
     }
     public boolean isWriterAborted() { return writerAbortedCorrupt; }
-    public String getWriterAbortedErrorMessage() { return writerAbortedErrorMessage; }
     // Log throttle for the "encoder hasn't published format" spin path.
     // The drainer's 16 ms cadence would spam this same line ~70 Hz on a
     // wedged encoder; throttle to once per 30 s so the log captures the
@@ -340,11 +402,31 @@ public class HardwareEventRecorderGpu {
     // read as stale and cancel an accepted replay. The wall-clock field stays
     // untouched for the RMM wedge ticker's existing consumers.
     private volatile long lastEncodedFrameElapsedMs = 0L;
+    // Legacy ACC ON camera reopen: the next start waits for a frame encoded after this
+    // instant. Opened on the dark camera, a clip sat empty and was then cut to <1 s by
+    // the audio-upgrade rotation the moment video resumed (#543). 0 = no barrier.
+    private final java.util.concurrent.atomic.AtomicLong freshFrameBarrierElapsedMs =
+        new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final long FRESH_FRAME_BARRIER_TTL_MS = 90_000L;
+    // Coded-frame count barrier (0 frames = the time-based rule above).
+    private volatile long codedFrameCount = 0L;
+    // Encoded-fps log window (drain thread only): shows an encoder falling behind its rate.
+    private long fpsWindowStartMs;
+    private long fpsWindowStartCount;
+    private volatile long freshFrameBarrierCodedCount = 0L;
+    private volatile int freshFrameBarrierMinFrames = 0;
+    private final java.util.concurrent.atomic.AtomicReference<FreshFrameListener>
+        freshFrameListener = new java.util.concurrent.atomic.AtomicReference<>();
 
-    // One-shot ACC ON barrier for the next cam_* file. It remains armed until
-    // a coded frame arrives after the surveillance-to-drive transition.
-    private final java.util.concurrent.atomic.AtomicLong driveFrameBarrierMs =
-            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final class FreshFrameListener {
+        final long targetCodedCount;
+        final Runnable action;
+
+        FreshFrameListener(long targetCodedCount, Runnable action) {
+            this.targetCodedCount = targetCodedCount;
+            this.action = action;
+        }
+    }
 
     // FIX (false-GREEN: "REC/MIC green but no video file"): timestamp of the
     // last VIDEO sample actually written to the muxer (disk). Distinct from
@@ -362,7 +444,7 @@ public class HardwareEventRecorderGpu {
 
     // Pre-record ring buffer.
     // SOTA: byte-ring (single contiguous direct ByteBuffer) shared across encoder
-    // instances. Replaces the per-packet slot-pool (H264CircularBuffer) which
+    // instances. Replaces the former per-packet slot pool, which
     // padded every slot to 1 MB regardless of frame size — 80% memory waste +
     // OOM at MAX/30fps. Byte ring packs bytes tightly; same 64 MB budget that
     // held 5s of MAX H.265 in the slot pool now holds ~50s.
@@ -380,6 +462,14 @@ public class HardwareEventRecorderGpu {
     private static H264ByteRingBuffer sharedPreRecordBuffer;
     private static int sharedPreRecordBudgetBytes = 0;  // actual size of allocated ring, 0 if none
     private static final Object bufferLock = new Object();
+    // Encoders attached to sharedPreRecordBuffer, and when the count last reached zero.
+    // Once no encoder has held the ring for SHARED_RING_IDLE_RELEASE_MS it is dropped
+    // (tens of MB of Java heap); the next init() allocates it again on the cold path.
+    // Guarded by bufferLock.
+    private static int sharedRingUsers = 0;
+    private static long sharedRingIdleSinceMs = 0L;
+    static final long SHARED_RING_IDLE_RELEASE_MS = 120_000L;
+    private static java.util.concurrent.ScheduledThreadPoolExecutor sharedRingReleaser;
     // Java-heap headroom that must REMAIN after a shared-ring regrow. On Android
     // a direct ByteBuffer is heap-backed (byte[]), so the old and new arenas are
     // both heap-resident until the next GC reclaims the old one. The margin keeps
@@ -413,6 +503,8 @@ public class HardwareEventRecorderGpu {
      *  KEY_BIT_RATE is informational, the actual encoder bitrate lives in
      *  the app process). */
     private static final int AUDIO_PRE_RECORD_BITRATE_BPS = 64_000;
+    /** Event pre-roll audio never reaches further back than the video span plus this, from the youngest AAC. */
+    private static final long AUDIO_PRE_ROLL_CLOCK_SLACK_US = 2_000_000L;
     private static final AacCircularBuffer aacRing =
         new AacCircularBuffer(AUDIO_PRE_RECORD_SECONDS, AUDIO_PRE_RECORD_BITRATE_BPS);
     // The dense byte ring replaces the old hundreds-of-slots pool that could
@@ -441,6 +533,8 @@ public class HardwareEventRecorderGpu {
     // two-second GOP beyond the user-visible duration so exact 30/60-second
     // requests do not intermittently start at the next keyframe and fail.
     private static final int MANUAL_CLIP_GOP_HEADROOM_SECONDS = 2;
+    // A selected pre-roll this much shorter than requested is logged as a shortfall.
+    private static final long PRE_RECORD_SHORTFALL_TOLERANCE_MS = 2_000L;
 
     // Floor for a start-truncated manual-clip export (see the
     // allowStartTruncation overload of exportManualClip): if adopting the
@@ -469,6 +563,8 @@ public class HardwareEventRecorderGpu {
      * GC); shared references just get unhooked, leaving the static buffer
      * alive for the next encoder. */
     private boolean preRecordBufferIsInstance = false;
+    /** This encoder is counted in sharedRingUsers. */
+    private boolean holdsSharedRing = false;
     // Volatile + accessed only under startStopLock for read-modify-write safety.
     // Concurrent triggerEventRecording calls (e.g., RecordingModeManager + the
     // deferred-format listener thread firing in the same window) used to both
@@ -571,6 +667,11 @@ public class HardwareEventRecorderGpu {
         // stale (recording closed / retriggered while the ticket was in
         // flight). Only meaningful when trackKind == TRACK_KIND_ROTATE.
         long rotateGeneration;
+        // ROTATE only: recordingSessionId at capture; -1 once the frame has
+        // been written (as the new segment's first sample or into the old one).
+        long sessionId = -1;
+        // System.nanoTime()/1000 when the drainer copied the frame; -1 if unknown.
+        long drainUs = -1;
 
         boolean isFlushHistory() {
             return historyCursor != null || historyAudio != null;
@@ -631,6 +732,14 @@ public class HardwareEventRecorderGpu {
     private boolean writeRebased(android.media.MediaMuxer mux, int trackIdx,
                                  java.nio.ByteBuffer data,
                                  android.media.MediaCodec.BufferInfo info) {
+        return writeRebased(mux, trackIdx, data, info, -1L);
+    }
+
+    /** @param drainUs the packet's drain stamp ({@link MuxerPacket#drainUs}); -1 if unknown. */
+    private boolean writeRebased(android.media.MediaMuxer mux, int trackIdx,
+                                 java.nio.ByteBuffer data,
+                                 android.media.MediaCodec.BufferInfo info,
+                                 long drainUs) {
         if (ptsOriginUs < 0) {
             ptsOriginUs = info.presentationTimeUs;
         }
@@ -652,9 +761,11 @@ public class HardwareEventRecorderGpu {
         // frame continues one nominal frame-interval after the last written
         // one. The resulting clip has a small (sub-frame-interval) seam at the
         // transition instead of a 55-min cliff, and stays fully playable.
+        // A long gap that matches the drain clock is real and kept, so video
+        // stays aligned with audio across a delivery pause.
         if (lastSourcePtsUs >= 0) {
             long sourceGap = info.presentationTimeUs - lastSourcePtsUs;
-            if (sourceGap < 0 || sourceGap > MAX_PLAUSIBLE_INTERFRAME_GAP_US) {
+            if (isPtsDiscontinuity(sourceGap, drainUs, lastSourceDrainUs)) {
                 long frameIntervalUs = fps > 0 ? (1_000_000L / fps) : 33_333L;
                 // New origin places info.presentationTimeUs at
                 // (lastRebased + frameInterval): rebasedPts below becomes that
@@ -670,6 +781,7 @@ public class HardwareEventRecorderGpu {
             }
         }
         lastSourcePtsUs = info.presentationTimeUs;
+        lastSourceDrainUs = drainUs;
         long rebasedPts = info.presentationTimeUs - ptsOriginUs;
         // Defensive: a packet with a PTS earlier than origin would produce
         // a negative rebased PTS, which MediaMuxer rejects with
@@ -751,7 +863,40 @@ public class HardwareEventRecorderGpu {
         // is just lastFramePtsUs (since firstFramePtsUs == 0).
         if (firstFramePtsUs < 0) firstFramePtsUs = rebasedPts;
         lastFramePtsUs = rebasedPts;
+        writtenVideoSpanUs = lastFramePtsUs - firstFramePtsUs;
+        if (mux == muxer) {
+            int lens = lensStateAt(absolutePts);
+            if (lens != LENS_OTHER) segLensRawFrames++;
+            else segLensOtherFrames++;
+            if (lens == LENS_STRIP) segLensStripFrames++;
+            SegmentJournal journal = activeJournal;
+            if (journal == null && journalPendingTmp != null) {
+                journal = SegmentJournal.open(journalPendingTmp, journalPendingFormat);
+                activeJournal = journal;
+                journalPendingTmp = null;
+                journalPendingFormat = null;
+            }
+            if (journal != null) journal.append(info.flags, info.size, rebasedPts);
+        }
         return true;
+    }
+
+    /** Caller holds muxerLock. Video-only segments get a recovery journal on their first write. */
+    private void openJournalLocked(File tmp, MediaFormat format) {
+        SegmentJournal previous = activeJournal;
+        activeJournal = null;
+        if (previous != null) previous.abandon();
+        journalPendingTmp = (tmp != null && audioTrackIndex < 0) ? tmp : null;
+        journalPendingFormat = journalPendingTmp != null ? format : null;
+    }
+
+    /** Caller holds muxerLock. Hands the live journal to the caller; no I/O here. */
+    private SegmentJournal takeJournalLocked() {
+        SegmentJournal journal = activeJournal;
+        activeJournal = null;
+        journalPendingTmp = null;
+        journalPendingFormat = null;
+        return journal;
     }
 
     /**
@@ -843,6 +988,10 @@ public class HardwareEventRecorderGpu {
             }
             return false;
         }
+        AudioConfig gapCfg = audioConfig;
+        if (gapCfg != null && AacGapFill.hasGap(lastAudioPtsUs, rebasedPts, gapCfg.sampleRate)) {
+            fillAudioGapLocked(mux, trackIdx, gapCfg, rebasedPts);
+        }
         long absolutePts = info.presentationTimeUs;
         info.presentationTimeUs = rebasedPts;
         try {
@@ -861,6 +1010,45 @@ public class HardwareEventRecorderGpu {
         }
         info.presentationTimeUs = absolutePts;
         return true;
+    }
+
+    /** Longest audio hole refilled at once: every MediaMuxer write (~0.2 ms) runs under muxerLock. */
+    private static final long AUDIO_GAP_FILL_MAX_US = 10_000_000L;
+    private final java.util.concurrent.atomic.AtomicLong audioGapFillCount =
+        new java.util.concurrent.atomic.AtomicLong(0);
+
+    /**
+     * Caller holds muxerLock. Closes the live track's hole before {@code rebasedPts} with AAC the
+     * ring still holds (refused at a gate or by a full queue), then silence. Never throws.
+     */
+    private void fillAudioGapLocked(MediaMuxer mux, int trackIdx, AudioConfig cfg, long rebasedPts) {
+        long last = lastAudioPtsUs;
+        long gapUs = rebasedPts - Math.max(0L, last);
+        long n = audioGapFillCount.incrementAndGet();
+        if (gapUs > AUDIO_GAP_FILL_MAX_US
+                || rebasedPts > Math.max(0L, lastFramePtsUs) + AUDIO_GAP_FILL_MAX_US) {
+            if (n <= 20 || n % 50 == 0) {
+                logger.warn("Audio gap of " + gapUs / 1000 + " ms before " + rebasedPts / 1000
+                    + " ms left open (fill bound " + AUDIO_GAP_FILL_MAX_US / 1000 + " ms, #" + n + ")");
+            }
+            return;
+        }
+        AacGapFill fill = new AacGapFill(mux, trackIdx,
+            AacGapFill.silentFrame(cfg.csd0, cfg.channelCount), cfg.sampleRate, last);
+        try {
+            long fromUs = ptsOriginUs + Math.max(0L, last + 1);
+            for (AacCircularBuffer.Packet p : aacRing.snapshotRange(fromUs, ptsOriginUs + rebasedPts - 1)) {
+                fill.writeRecovered(p.data, p.ptsUs - ptsOriginUs);
+            }
+            fill.fillSilenceBefore(rebasedPts);
+        } catch (Exception e) {
+            logger.warn("Audio gap fill stopped: " + e.getMessage());
+        }
+        lastAudioPtsUs = fill.lastPtsUs;
+        if (n <= 20 || n % 50 == 0) {
+            logger.info("Audio gap of " + gapUs / 1000 + " ms before " + rebasedPts / 1000 + " ms: "
+                + fill.recoveredFrames + " frames recovered, " + fill.silentFrames + " silent (#" + n + ")");
+        }
     }
 
     private final java.util.concurrent.atomic.AtomicLong audioWriteFailureCount =
@@ -944,8 +1132,7 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    // Pooled packets for the muxer write path. Per-packet buffer ceiling
-    // mirrors the H264CircularBuffer's per-bitrate sizing — 1 MB hard cap
+    // Pooled packets for the muxer write path. The 1 MB sizing ceiling
     // covers worst-case 10 Mbps H.265 IDRs at 2560×1920.
     //
     // Pool size is bounded. The previous version had no upper bound, so a
@@ -1038,7 +1225,10 @@ public class HardwareEventRecorderGpu {
         // set trackKind before offer cannot accidentally route a video
         // frame to audio.
         MuxerPacket fresh = new MuxerPacket();
-        int cap = Math.max(requiredSize, Math.min(MUXER_PACKET_CEILING, requiredSize * 2));
+        // A backed-up queue holds every packet on the Java heap: no 2x headroom then.
+        int cap = muxerWriteQueue.size() >= HEAP_GUARD_MIN_QUEUED
+                ? (requiredSize + 4095) & ~4095
+                : Math.max(requiredSize, Math.min(MUXER_PACKET_CEILING, requiredSize * 2));
         fresh.data = ByteBuffer.allocateDirect(cap);
         fresh.trackKind = TRACK_KIND_VIDEO;
         return fresh;
@@ -1061,7 +1251,10 @@ public class HardwareEventRecorderGpu {
     }
 
     private void releaseMuxerPacket(MuxerPacket p) {
-        if (p == null || p.data == null) return;
+        if (p == null) return;
+        p.sessionId = -1;
+        p.drainUs = -1;
+        if (p.data == null) return;
         p.data.clear();
         p.payloadSize = 0;
         p.info.set(0, 0, 0, 0);
@@ -1107,10 +1300,11 @@ public class HardwareEventRecorderGpu {
         dst.data.flip();
         dst.payloadSize = srcInfo.size;
         dst.info.set(0, srcInfo.size, srcInfo.presentationTimeUs, srcInfo.flags);
+        dst.drainUs = System.nanoTime() / 1000L;
     }
 
-    // Use Deque for drop-oldest semantics. Bounded capacity prevents unbounded
-    // growth under SD-card backpressure. take() in the disk writer wakes
+    // Bounded capacity prevents unbounded growth under SD-card backpressure
+    // (drop policy: offerMuxerPacket). take() in the disk writer wakes
     // immediately on push — no 4 ms poll-loop latency.
     private final java.util.concurrent.LinkedBlockingDeque<MuxerPacket> muxerWriteQueue =
         new java.util.concurrent.LinkedBlockingDeque<>(MUXER_WRITE_QUEUE_CAPACITY);
@@ -1140,135 +1334,46 @@ public class HardwareEventRecorderGpu {
     private final Object finalizerJoinLock = new Object();
 
     /**
-     * Add a packet to the muxer write queue. If the queue is full, drop the
-     * oldest non-keyframe packet to make room. If the queue is full and
-     * everything in it is a keyframe (extreme stall), drop the new packet
-     * unless it's also a keyframe (in which case drop the oldest keyframe).
+     * Add a packet to the muxer write queue. On a full queue only audio is
+     * ever removed: queued video is never evicted, because every P-frame
+     * behind an evicted picture would reference a frame the file never got.
+     * Incoming video/control may displace the oldest queued audio packet;
+     * otherwise the incoming packet is refused (released back to the pool)
+     * and the drainer skips video until the next keyframe.
      *
-     * <p>Drop preference: among non-keyframes, prefer evicting VIDEO
-     * P-frames over audio frames. Both are non-keyframe but a P-frame
-     * loss is a single visual hiccup whereas under sustained SD stall
-     * audio (50 pps) dominates the queue versus video (30 pps), so a
-     * naive head-evict would drop audio first. Walk the queue once and
-     * track BOTH the oldest non-keyframe AND the oldest video
-     * non-keyframe; if any video non-keyframe exists, drop that first.
-     * Only fall through to audio drops if no video P-frame is in the
-     * queue.
-     *
-     * <p>Drop counts are split per track-kind ({@link #muxerDropCount}
-     * for video, {@link #audioDropCount} for audio) so chronic SD stall
-     * vs audio-producer-outpaces-consumer can be distinguished in logs.
-     * Logged every 30 drops per kind.
-     *
-     * @return true if the packet entered the queue; false if it was dropped
-     *         (released back to the pool). Most callers may ignore this; the
-     *         initial-live-keyframe gate MUST NOT be cleared on a refused
-     *         IDR, so that call site checks it.
+     * @return true if the packet entered the queue; false if it was dropped.
+     *         The drainer's keyframe gates must not clear on a refusal.
      */
     private boolean offerMuxerPacket(MuxerPacket packet) {
+        if (packet.trackKind == TRACK_KIND_VIDEO && heapGuardRefuses()) {
+            releaseMuxerPacket(packet);
+            return false;
+        }
         if (muxerWriteQueue.offer(packet)) {
             return true;
         }
-        // Queue full. Walk once from the head, tracking:
-        //   - oldestNonKeyframe (any track) — fallback eviction target
-        //   - oldestVideoNonKeyframe — preferred eviction target
-        // Dropped packets are returned to the pool so their direct
-        // buffer is reused immediately by the packet trying to enter
-        // the queue.
-        java.util.Iterator<MuxerPacket> it = muxerWriteQueue.iterator();
-        MuxerPacket oldestNonKf = null;
-        MuxerPacket oldestVideoNonKf = null;
-        while (it.hasNext()) {
-            MuxerPacket head = it.next();
-            if (head.isControl()) {
-                // Non-evictable control entry. A FLUSH_HISTORY job owns the
-                // pinned ring cursor (dropping it silently loses the whole
-                // pre-record window and leaks the pin); a ROTATE ticket owns
-                // the armed rotation (dropping it wedges the segment swap
-                // while rotationInFlight stays latched).
-                continue;
-            }
-            if (!head.isKeyFrame()) {
-                if (oldestNonKf == null) oldestNonKf = head;
-                if (head.trackKind == TRACK_KIND_VIDEO && oldestVideoNonKf == null) {
-                    oldestVideoNonKf = head;
-                    // Found our preferred target — but keep going only
-                    // until we have both anchors. Once oldestVideoNonKf
-                    // is set we have everything we need; the oldestNonKf
-                    // anchor was already captured (it was set before or
-                    // is this same packet).
-                    break;
-                }
-            }
+        if (packet.trackKind != TRACK_KIND_AUDIO && offerByDisplacingAudio(packet)) {
+            return true;
         }
-        MuxerPacket evicted = (oldestVideoNonKf != null) ? oldestVideoNonKf : oldestNonKf;
-        if (evicted != null && !muxerWriteQueue.remove(evicted)) {
-            // OWNERSHIP GATE: the disk writer dequeued this exact packet
-            // between our iterator scan and the remove — the writer owns it
-            // now (possibly mid-writeSampleData on its bytes). Recycling it
-            // here would hand the pool a buffer another producer could
-            // overwrite UNDER the writer's in-flight write. Not ours — and
-            // the writer's dequeue just freed a slot, so try admission
-            // BEFORE falling into the eviction below (otherwise a lost race
-            // needlessly drops a second frame).
-            evicted = null;
+        noteQueueDrop(packet.trackKind);
+        releaseMuxerPacket(packet);
+        return false;
+    }
+
+    /** Evict-then-offer, retried a few times in case the audio thread takes the freed slot. */
+    private boolean offerByDisplacingAudio(MuxerPacket packet) {
+        for (int attempt = 0; attempt < 4 && evictOldestQueuedAudio(); attempt++) {
             if (muxerWriteQueue.offer(packet)) {
                 return true;
             }
         }
-        if (evicted == null) {
-            // All entries are keyframes (or our candidate vanished) — drop
-            // the oldest NON-CONTROL entry (FLUSH_HISTORY jobs and ROTATE
-            // tickets must survive). remove(head) is the same ownership
-            // gate as above. This only happens under multi-second SD
-            // stalls; the recording will have a gap but the daemon stays
-            // alive.
-            java.util.Iterator<MuxerPacket> it2 = muxerWriteQueue.iterator();
-            while (it2.hasNext()) {
-                MuxerPacket head = it2.next();
-                if (!head.isControl() && muxerWriteQueue.remove(head)) {
-                    evicted = head;
-                    break;
-                }
-            }
-        }
-        if (evicted != null) {
-            // Increment the per-kind counter for the evicted packet. Log
-            // every 30 to keep field debugging tractable.
-            if (evicted.trackKind == TRACK_KIND_AUDIO) {
-                long n = audioDropCount.incrementAndGet();
-                if (n % 30 == 1) {
-                    logger.warn("Audio drop count " + n
-                        + " — audio producer outpacing muxer queue (video healthy).");
-                }
-            } else {
-                long n = muxerDropCount.incrementAndGet();
-                if (n % 30 == 1) {
-                    logger.warn("Video drop count " + n
-                        + " — muxer write queue saturated, SD card likely stalled.");
-                }
-            }
-            releaseMuxerPacket(evicted);
-        }
-        // Now there's space (unless the queue is somehow all control jobs —
-        // at most one of each exists in practice; drop the incoming packet
-        // rather than leak its pooled buffer).
-        if (!muxerWriteQueue.offer(packet)) {
-            releaseMuxerPacket(packet);
-            return false;
-        }
-        return true;
+        return false;
     }
 
     /**
-     * Admission for control tickets (ROTATE). Unlike a data packet, a control
-     * ticket must never be silently released on a full queue — the caller
-     * retains ticket + arm and retries on the next video packet. Evicting ONE
-     * ordinary packet is the queue's normal drop-oldest policy applied at
-     * rotation time (preferring the oldest video non-keyframe, mirroring
-     * {@link #offerMuxerPacket}), so a full queue almost never refuses
-     * admission; refusal is only possible if the queue is somehow entirely
-     * control entries or an eviction race refills it.
+     * Admission for control tickets (ROTATE). A full queue admits the ticket
+     * only by displacing the oldest queued audio packet; on refusal the caller
+     * keeps the arm and the splice is retried on a later keyframe.
      *
      * @return true if the ticket entered the queue (ticket ownership
      *         transferred to the queue); false if admission failed (caller
@@ -1278,28 +1383,63 @@ public class HardwareEventRecorderGpu {
         if (muxerWriteQueue.offer(ctrl)) {
             return true;
         }
-        java.util.Iterator<MuxerPacket> it = muxerWriteQueue.iterator();
-        MuxerPacket victim = null;
-        MuxerPacket videoVictim = null;
-        while (it.hasNext()) {
-            MuxerPacket head = it.next();
-            if (head.isControl()) continue;
-            if (victim == null) victim = head;
-            if (head.trackKind == TRACK_KIND_VIDEO && !head.isKeyFrame()) {
-                videoVictim = head;
-                break;
+        return offerByDisplacingAudio(ctrl);
+    }
+
+    /**
+     * Removes the oldest queued audio packet. Returns true when a slot was
+     * freed (also when the disk writer dequeued the candidate first).
+     */
+    private boolean evictOldestQueuedAudio() {
+        for (MuxerPacket queued : muxerWriteQueue) {
+            if (queued.trackKind != TRACK_KIND_AUDIO || queued.isControl()) {
+                continue;
+            }
+            if (muxerWriteQueue.remove(queued)) {
+                noteQueueDrop(TRACK_KIND_AUDIO);
+                releaseMuxerPacket(queued);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void noteQueueDrop(int trackKind) {
+        if (trackKind == TRACK_KIND_AUDIO) {
+            long n = audioDropCount.incrementAndGet();
+            if (n % 30 == 1) {
+                logger.warn("Audio drop count " + n
+                    + " — muxer write queue full; audio dropped ahead of video.");
+            }
+        } else {
+            long n = muxerDropCount.incrementAndGet();
+            if (n % 30 == 1) {
+                logger.warn("Video drop count " + n
+                    + " — muxer write queue saturated, SD card likely stalled.");
             }
         }
-        MuxerPacket evicted = (videoVictim != null) ? videoVictim : victim;
-        if (evicted != null && muxerWriteQueue.remove(evicted)) {
-            if (evicted.trackKind == TRACK_KIND_AUDIO) {
-                audioDropCount.incrementAndGet();
-            } else {
-                muxerDropCount.incrementAndGet();
-            }
-            releaseMuxerPacket(evicted);
+    }
+
+    // Queued packets are direct buffers on the Java heap; a writer that falls behind must not run it out.
+    private static final int HEAP_GUARD_MIN_QUEUED = 60;
+    private static final long HEAP_GUARD_RESERVE_BYTES = 32L * 1024 * 1024;
+    private final java.util.concurrent.atomic.AtomicLong heapGuardDropCount =
+        new java.util.concurrent.atomic.AtomicLong(0);
+
+    /** True when the queue is backed up and the Java heap is within the reserve of its limit. */
+    private boolean heapGuardRefuses() {
+        int queued = muxerWriteQueue.size();
+        if (queued < HEAP_GUARD_MIN_QUEUED) return false;
+        Runtime rt = Runtime.getRuntime();
+        long headroom = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory());
+        if (headroom >= HEAP_GUARD_RESERVE_BYTES) return false;
+        long n = heapGuardDropCount.incrementAndGet();
+        if (n % 30 == 1) {
+            logger.warn("Video drop count " + n + " (heap guard) — " + queued
+                + " packets queued, " + headroom / (1024 * 1024) + " MB heap left of "
+                + rt.maxMemory() / (1024 * 1024) + " MB; storage is not keeping up");
         }
-        return muxerWriteQueue.offer(ctrl);
+        return true;
     }
     private volatile boolean diskWriterRunning = false;
     private Thread diskWriterThread;
@@ -1308,6 +1448,15 @@ public class HardwareEventRecorderGpu {
     private volatile boolean drainerRunning = false;
     private Thread drainerThread;
     private static final int DRAIN_INTERVAL_MS = 16;  // ~60Hz cadence, matches frame arrival rate
+    // Drainer thread: block in the codec for up to 50 ms (under one frame at 15 fps),
+    // so an idle wait is one codec round trip instead of 10 ms polls plus sleeps.
+    // It also bounds how long a stop waits for an idle drainer: the native dequeue
+    // is not interruptible, and camera close stops both drainers in turn.
+    static final long DRAINER_DEQUEUE_TIMEOUT_US = 50_000L;
+    // Synchronous final drain in closeEventRecording keeps its short wait.
+    static final long SYNC_DRAIN_DEQUEUE_TIMEOUT_US = 10_000L;
+    // Set by each drainEncoderInternal pass, read by its caller (same thread).
+    private boolean lastDrainPassWaitedInCodec;
     // Set by release() before its final stopDrainerThread() so any nested
     // close path (closeEventRecording → startDrainerThread) skips the
     // restart. Without this, release() and closeEventRecording fight: close
@@ -1328,7 +1477,7 @@ public class HardwareEventRecorderGpu {
     // interrupt() → NPE that either kills the GL handler thread (escapes
     // yieldCameraInternal) or aborts closeEventRecording before muxer.stop()
     // (leaked muxer + stranded .tmp clip). Lock hold times are bounded (the
-    // longest is stopDrainerThread's join(2000)); the drainer thread itself
+    // longest is stopDrainerThread's drainer + writer joins, 2 s + up to 5 s); the drainer thread itself
     // never takes this lock, so joining while holding it cannot deadlock.
     private final Object drainerLock = new Object();
 
@@ -1341,6 +1490,12 @@ public class HardwareEventRecorderGpu {
     // abort the stop-before-close ordering exists to prevent. Same shape as
     // drainerRestartSuppressed (release()'s permanent-stop latch).
     private volatile boolean drainerSuppressedForCameraClose = false;
+
+    // Set before init() by the pipeline's own encoder. The daemon builds it at
+    // boot whatever the mode, and nothing can feed it before the pipeline starts,
+    // so init() leaves the drainer (and the disk writer it starts) to
+    // startDeferredDrainer() instead of polling an idle codec until then.
+    private volatile boolean deferDrainerStart = false;
 
     // TERMINAL latch (audit follow-up): set when EITHER worker (codec drainer,
     // disk writer) fails its verified stop. A wedged worker cannot be recovered
@@ -1372,6 +1527,11 @@ public class HardwareEventRecorderGpu {
     // from preRecordDurationSeconds: surveillance events must still flush only
     // their configured window while the ring keeps enough history for replay.
     private volatile int manualClipRetentionSeconds = 0;
+    // Highest bitrate the pipeline may switch this encoder to inline (the parked
+    // surveillance tier). init() sizes the history arena for it: a live arena is
+    // never regrown, and one sized for a lower drive tier holds only part of the
+    // configured pre-roll once the surveillance profile is applied.
+    private volatile int preRecordBudgetBitrate = 0;
     
     // Pre-allocated BufferInfo — reused every drain cycle to avoid per-frame allocation
     private final MediaCodec.BufferInfo reusableBufferInfo = new MediaCodec.BufferInfo();
@@ -1420,6 +1580,10 @@ public class HardwareEventRecorderGpu {
     private int recordedFrames = 0;
     private long firstFramePtsUs = -1;   // PTS of first frame written to muxer
     private long lastFramePtsUs = -1;    // PTS of last frame written to muxer
+    // Published only after a successful VIDEO write; read by the AAC ingest
+    // thread without taking muxerLock (which can block on a slow SD card).
+    // -1 means no video has been written in the current segment.
+    private volatile long writtenVideoSpanUs = -1L;
     // Last ABSOLUTE (un-rebased, source-domain) video PTS handed to
     // writeRebased. Used by the clock-domain jump guard to detect a
     // discontinuity (HW→nanoTime transition or an origin re-seeded in one
@@ -1428,6 +1592,8 @@ public class HardwareEventRecorderGpu {
     // time. Reset to -1 wherever ptsOriginUs is reset; (re)seeded on the
     // first write of each segment. See writeRebased + MAX_PLAUSIBLE_INTERFRAME_GAP_US.
     private long lastSourcePtsUs = -1;
+    // drainUs of the packet that set lastSourcePtsUs; -1 when unknown (history).
+    private long lastSourceDrainUs = -1;
     // Count of clock-domain re-anchors performed by writeRebased. Surfaced
     // for field diagnostics; logged every 50 to keep the log tractable.
     private final java.util.concurrent.atomic.AtomicLong ptsReanchorCount =
@@ -1443,6 +1609,16 @@ public class HardwareEventRecorderGpu {
     // 55-min-to-1-hr duration. 10 s is comfortably above any real gap and far
     // below the spurious one, so the guard never trips in normal operation.
     private static final long MAX_PLAUSIBLE_INTERFRAME_GAP_US = 10_000_000L;
+    // A longer gap is still real when the drain clock advanced by the same amount.
+    private static final long REAL_GAP_TOLERANCE_US = 2_000_000L;
+
+    /** True when consecutive video PTS must be re-anchored (backward step or clock-domain jump). */
+    private static boolean isPtsDiscontinuity(long sourceGapUs, long drainUs, long lastDrainUs) {
+        if (sourceGapUs < 0) return true;
+        if (sourceGapUs <= MAX_PLAUSIBLE_INTERFRAME_GAP_US) return false;
+        if (drainUs < 0 || lastDrainUs < 0) return true;
+        return Math.abs((drainUs - lastDrainUs) - sourceGapUs) > REAL_GAP_TOLERANCE_US;
+    }
     // Duration (seconds) of the most recently finalized clip, captured at
     // rename time before the PTS bookkeeping is reset for the next segment.
     // Read by SurveillanceEngineGpu to caption its gated Telegram video send.
@@ -1491,9 +1667,9 @@ public class HardwareEventRecorderGpu {
     // (drainer 2-min tick or forceSegmentRotation HTTP path) is a pure,
     // non-blocking ARM: it CASes rotationInFlight, stamps the arm clock and
     // requests a sync frame — no I/O, no muxerLock. The drainer then packages
-    // the next keyframe (or, past ROTATION_SPLICE_DEADLINE_MS, any video
-    // frame) as a TRACK_KIND_ROTATE control packet carrying the splice
-    // frame's bytes, and the DISK WRITER executes the swap when that ticket
+    // the next keyframe (never a P-frame) as a TRACK_KIND_ROTATE control
+    // packet carrying the splice frame's bytes, and the DISK WRITER executes
+    // the swap when that ticket
     // reaches the queue head. FIFO guarantees every old-segment packet has
     // already been written to the old muxer, so nothing is drained and
     // nothing is dropped at the seam. The old ROTATE_DRAIN_BUDGET_MS backlog
@@ -1518,27 +1694,22 @@ public class HardwareEventRecorderGpu {
     // this window (encoder hiccup / dropped setParameters). Paced by
     // rotationLastSyncReqMs, which resets on every re-request.
     private static final long ROTATION_SYNC_REREQUEST_MS = 5_000L;
-    // Hard deadline, measured from rotationArmedAtMs (which never moves
-    // during an arm): past this, the drainer splices on the NEXT video
-    // packet even if it is not a keyframe. The new segment then starts with
-    // P-frames referencing the previous file (degraded but bounded — an
-    // immediate re-request shortens the window to ~1 GOP) instead of the
-    // segment growing without bound behind an encoder that never honors the
-    // sync-frame request.
-    private static final long ROTATION_SPLICE_DEADLINE_MS = 10_000L;
     // After a failed writer-side rotation (muxer construct/start/first
     // write), push segmentStartTime forward so the drainer tick re-arms in
     // ~5 s instead of on every ~16 ms loop pass (field logs showed
     // back-to-back "Rotating segment 0" retries during an SD stall).
     private static final long ROTATION_RETRY_BACKOFF_MS = 5_000L;
     // Arm state. rotationAwaitingSplice is the drainer's cue to capture a
-    // splice frame; rotationArmedAtMs anchors the ABSOLUTE deadline;
+    // splice frame; rotationArmedAtMs is when the arm was raised;
     // rotationLastSyncReqMs paces sync-frame re-requests. Both timestamps
-    // are SystemClock.elapsedRealtime() (monotonic) — wall-clock corrections
-    // must not stretch the deadline.
+    // are SystemClock.elapsedRealtime() (monotonic).
     private volatile boolean rotationAwaitingSplice = false;
     private volatile long rotationArmedAtMs = 0;
     private volatile long rotationLastSyncReqMs = 0;
+    // Drainer: queue refused a video frame; skip video until a keyframe is admitted.
+    private volatile boolean videoResyncPending = false;
+    private volatile long lastResyncSyncReqMs = 0;
+    private static final long RESYNC_SYNC_REQUEST_INTERVAL_MS = 1_000L;
     // Set by forceSegmentRotation, consumed by the disk writer after a
     // successful swap: the "did the new segment actually get the audio
     // track" verification must read POST-swap state (the old synchronous
@@ -1553,6 +1724,9 @@ public class HardwareEventRecorderGpu {
     // (a blocked writer holding an already-dequeued ticket must not commit
     // a rotation into a closing/successor recording).
     private volatile long recordingGeneration = 0;
+    // Bumped only when a new recording commits (not at close): tells whether a
+    // ROTATE ticket's frame still belongs to the live recording.
+    private volatile long recordingSessionId = 0;
     // Single-owner guard for listenerGeneration during a close: true from
     // close entry until close performs its own post-wait bump (or aborts on
     // a wedged worker, bumping inline). The drainer's writer-abort branch
@@ -1726,12 +1900,6 @@ public class HardwareEventRecorderGpu {
     }
 
     /**
-     * Sets the codec MIME type before initialization.
-     * Must be called before init().
-     *
-     * @param mimeType MIMETYPE_VIDEO_AVC (H.264) or MIMETYPE_VIDEO_HEVC (H.265)
-     */
-    /**
      * Skip KEY_OPERATING_RATE on this encoder. Call before {@link #init()}.
      * Secondary encoders running concurrently with a primary one (e.g. OEM
      * dashcam alongside pano) should disable this so the SDM665 Venus
@@ -1745,15 +1913,6 @@ public class HardwareEventRecorderGpu {
         this.pinOperatingRate = pin;
     }
 
-    public void setCodecMimeType(String mimeType) {
-        if (encoder != null) {
-            logger.warn("Cannot change codec after initialization - restart required");
-            return;
-        }
-        this.codecMimeType = mimeType;
-        logger.info("Codec set to: " + (mimeType.equals(MediaFormat.MIMETYPE_VIDEO_HEVC) ? "H.265/HEVC" : "H.264/AVC"));
-    }
-    
     /**
      * Gets the current codec MIME type.
      */
@@ -1761,6 +1920,21 @@ public class HardwareEventRecorderGpu {
         return codecMimeType;
     }
     
+    /** Last output MIME from the active drainer, not the persisted codec preference. */
+    public String getActiveOutputMimeType() {
+        return drainerRunning && encoder != null ? activeOutputMimeType : null;
+    }
+
+    /** Name captured at codec creation, without a new native call. */
+    public String getActiveEncoderName() {
+        return activeEncoderName;
+    }
+
+    /** True only after the session-local HEVC retry successfully initialized AVC. */
+    public boolean hasHevcFallback() {
+        return hevcFallback;
+    }
+
     /**
      * Checks if using H.265/HEVC codec.
      */
@@ -1783,6 +1957,20 @@ public class HardwareEventRecorderGpu {
                 + "wedged during teardown) — refusing re-init; trip-safe restart pending");
         }
         try {
+            initOnceAfterBackgroundExport();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        } catch (WriterInputRejectedException rejected) {
+            writerInputBlock = rejected.getMessage();
+            logger.warn("ImageWriter input unavailable (" + rejected.getMessage()
+                + ") — CPU engine keeps buffer input");
+            init();
+        } catch (CpuInputRejectedException rejected) {
+            // configure() refused YUV buffer input: this encoder records via the GPU.
+            logger.warn("Encoder refused CPU frames (" + rejected.getMessage()
+                + ") — using the GPU recording engine");
+            cpuInput = false;
             initOnce();
         } catch (Exception hevcFailure) {
             if (!shouldRetryInitWithAvc()) throw hevcFailure;
@@ -1798,8 +1986,10 @@ public class HardwareEventRecorderGpu {
             inputSurface = null;
             try { if (encoder != null) encoder.release(); } catch (Throwable ignored) {}
             encoder = null;
+            releaseWriterInput();
             codecMimeType = MediaFormat.MIMETYPE_VIDEO_AVC;
             initOnce();
+            hevcFallback = true;
             logger.info("DI5 session-local H.264 fallback active after HEVC failure");
         }
     }
@@ -1825,7 +2015,45 @@ public class HardwareEventRecorderGpu {
         }
     }
 
+    /**
+     * {@link #initOnce} with one retry (create + configure + surface + start) after 200 ms, only when
+     * it failed while a background export held hardware codecs within the last second.
+     */
+    /** A codec init stage that did not return within its timeout (message unchanged for logs). */
+    private static final class EncoderInitTimeoutException extends RuntimeException {
+        EncoderInitTimeoutException(String message) {
+            super(message);
+        }
+    }
+
+    private void initOnceAfterBackgroundExport() throws Exception {
+        try {
+            initOnce();
+        } catch (InterruptedException | CpuInputRejectedException | WriterInputRejectedException
+                | EncoderInitTimeoutException e) {
+            // Timeouts are a wedged codec stage, not a busy codec: never retried here.
+            throw e;
+        } catch (Exception first) {
+            if (teardownWedged || !CameraLoadProbe.backgroundCodecsRecentlyHeld()) throw first;
+            logger.warn("Encoder init failed right after a background export ("
+                + first.getMessage() + ") — retrying once");
+            try { if (inputSurface != null) inputSurface.release(); } catch (Throwable ignored) {}
+            inputSurface = null;
+            try { if (encoder != null) encoder.release(); } catch (Throwable ignored) {}
+            encoder = null;
+            releaseWriterInput();
+            Thread.sleep(200L);
+            initOnce();
+        }
+    }
+
     private void initOnce() throws Exception {
+        activeOutputMimeType = null;
+        activeEncoderName = null;
+        // A pending interrupt would make the first join look like a codec timeout.
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("Encoder initialization interrupted before worker start");
+        }
         // Reinit latch reset. release() leaves drainerRestartSuppressed
         // latched (its job: make release's FINAL drainer stop stick across
         // closeEventRecording's restart). This instance is now being
@@ -1846,9 +2074,18 @@ public class HardwareEventRecorderGpu {
         // Create format with Surface input - use configured codec
         MediaFormat format = MediaFormat.createVideoFormat(codecMimeType, width, height);
         
-        // CRITICAL: Use COLOR_FormatSurface for GPU input
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        // CRITICAL: Use COLOR_FormatSurface for GPU input (YUV buffers for the CPU engine)
+        boolean cpuFrames = cpuInput;
+        // HEVC only: the retag below rewrites HEVC SPS.
+        boolean writer = cpuFrames && android.os.Build.VERSION.SDK_INT >= 29
+                && writerInputBlock == null
+                && MediaFormat.MIMETYPE_VIDEO_HEVC.equals(codecMimeType);
+        cpuInputOpen = false;
+        writerFailed = false;
+        resetLensFlips();
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, cpuFrames && !writer
+                ? MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
+                : MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
@@ -1944,13 +2181,23 @@ public class HardwareEventRecorderGpu {
         final MediaFormat finalFormat = format;
         final String finalCodecMimeType = codecMimeType;
         
-        // Create encoder with timeout
+        // Create encoder with timeout. The native call can outlive the join even when interrupted:
+        // the handoff makes exactly one side (caller or late worker) release such an encoder.
         logger.info("Creating MediaCodec encoder...");
-        final MediaCodec[] encoderResult = {null};
+        final LateResourceHandoff<MediaCodec> createHandoff =
+                new LateResourceHandoff<>();
         final Exception[] createError = {null};
         Thread createThread = new Thread(() -> {
             try {
-                encoderResult[0] = MediaCodec.createEncoderByType(finalCodecMimeType);
+                MediaCodec created = MediaCodec.createEncoderByType(finalCodecMimeType);
+                if (!createHandoff.publish(created) && created != null) {
+                    try {
+                        created.release();
+                    } catch (Throwable releaseError) {
+                        logger.warn("Late encoder creation cleanup failed: "
+                                + releaseError.getMessage());
+                    }
+                }
             } catch (Exception e) {
                 createError[0] = e;
             }
@@ -1959,17 +2206,37 @@ public class HardwareEventRecorderGpu {
         try {
             createThread.join(10000);
         } catch (InterruptedException e) {
-            logger.warn("Encoder create interrupted");
+            // Cancellation, not a codec failure (no DiLink 5 AVC retry): clean up as on a timeout.
+            MediaCodec lateEncoder = createHandoff.abandon();
+            if (lateEncoder != null) {
+                try { lateEncoder.release(); } catch (Throwable ignored) {}
+            }
+            createThread.interrupt();
+            Thread.currentThread().interrupt();
+            throw e;
         }
         if (createThread.isAlive()) {
             logger.error("MediaCodec.createEncoderByType TIMEOUT - hardware encoder stuck");
+            MediaCodec lateEncoder = createHandoff.abandon();
+            if (lateEncoder != null) {
+                try {
+                    lateEncoder.release();
+                } catch (Throwable releaseError) {
+                    logger.warn("Timed-out encoder cleanup failed: "
+                            + releaseError.getMessage());
+                }
+            }
             createThread.interrupt();
-            throw new RuntimeException("Encoder create timeout - try restarting mediaserver");
+            throw new EncoderInitTimeoutException("Encoder create timeout - try restarting mediaserver");
         }
         if (createError[0] != null) {
             throw createError[0];
         }
-        encoder = encoderResult[0];
+        encoder = createHandoff.take();
+        if (encoder == null) {
+            throw new IllegalStateException(
+                    "MediaCodec.createEncoderByType returned no encoder");
+        }
         // Confirm the negotiated codec name on this device, not just our intent.
         // If the device-side codec selection silently downgraded HEVC→AVC (rare,
         // but possible if the platform encoder list rejects HEVC for our params),
@@ -1977,12 +2244,34 @@ public class HardwareEventRecorderGpu {
         // file sizes.
         try {
             String negotiatedName = encoder.getName();
+            activeEncoderName = negotiatedName;
             logger.info("MediaCodec encoder created (codec=" + finalCodecMimeType
                     + ", impl=" + negotiatedName + ")");
         } catch (Exception ignored) {
             logger.info("MediaCodec encoder created");
         }
-        
+        if (writer && !WRITER_ENCODER.equals(activeEncoderName)) {
+            logger.info("ImageWriter input is only used with " + WRITER_ENCODER
+                    + "; buffer input for " + activeEncoderName);
+            writer = false;
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        }
+        if (cpuFrames && !writer && !acceptsFlexibleYuv(encoder, finalCodecMimeType)) {
+            logger.warn("Encoder lists no flexible YUV input — using the GPU recording engine");
+            cpuFrames = false;
+            cpuInput = false;
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        }
+        if (cpuFrames) {
+            // YUV input is untagged otherwise; match the GPU path's stream
+            // (BT.601 matrix, limited range) so players show the same colours.
+            format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_PAL);
+            format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+        }
+
         // Configure encoder with timeout
         logger.info("Configuring encoder...");
         final boolean[] configDone = {false};
@@ -1999,7 +2288,11 @@ public class HardwareEventRecorderGpu {
         try {
             configThread.join(10000);
         } catch (InterruptedException e) {
-            logger.warn("Encoder config interrupted");
+            configThread.interrupt();
+            try { encoder.release(); } catch (Exception ignored) {}
+            encoder = null;
+            Thread.currentThread().interrupt();
+            throw e;
         }
         if (!configDone[0]) {
             if (configThread.isAlive()) {
@@ -2007,45 +2300,86 @@ public class HardwareEventRecorderGpu {
                 configThread.interrupt();
                 try { encoder.release(); } catch (Exception e) {}
                 encoder = null;
-                throw new RuntimeException("Encoder configure timeout");
+                throw new EncoderInitTimeoutException("Encoder configure timeout");
             }
             if (configError[0] != null) {
+                if (writer) throw rejectWriterInput(configError[0]);
+                if (cpuFrames) {
+                    try { encoder.release(); } catch (Exception e) {}
+                    encoder = null;
+                    throw new CpuInputRejectedException(configError[0]);
+                }
                 throw configError[0];
             }
         }
         logger.info("Encoder configured");
         
-        // Create input surface with timeout
-        logger.info("Creating input surface...");
-        final Surface[] surfaceResult = {null};
-        final Exception[] surfaceError = {null};
-        Thread surfaceThread = new Thread(() -> {
+        // Create input surface with timeout (the CPU engine queues YUV buffers instead,
+        // or writes into this surface through an ImageWriter)
+        if (cpuFrames && !writer) {
+            inputSurface = null;
+            logger.info("CPU recording engine: YUV buffer input, no input surface");
+        } else {
+            logger.info("Creating input surface...");
+            final MediaCodec surfaceEncoder = encoder;
+            final LateResourceHandoff<Surface> surfaceHandoff =
+                    new LateResourceHandoff<>();
+            final Exception[] surfaceError = {null};
+            Thread surfaceThread = new Thread(() -> {
+                try {
+                    Surface created = surfaceEncoder.createInputSurface();
+                    if (!surfaceHandoff.publish(created) && created != null) {
+                        try {
+                            created.release();
+                        } catch (Throwable releaseError) {
+                            logger.warn("Late input-surface cleanup failed: "
+                                    + releaseError.getMessage());
+                        }
+                    }
+                } catch (Exception e) {
+                    surfaceError[0] = e;
+                }
+            }, "EncoderSurface");
+            surfaceThread.start();
             try {
-                surfaceResult[0] = encoder.createInputSurface();
-            } catch (Exception e) {
-                surfaceError[0] = e;
+                surfaceThread.join(10000);
+            } catch (InterruptedException e) {
+                Surface lateSurface = surfaceHandoff.abandon();
+                if (lateSurface != null) {
+                    try { lateSurface.release(); } catch (Throwable ignored) {}
+                }
+                surfaceThread.interrupt();
+                try { encoder.release(); } catch (Exception ignored) {}
+                encoder = null;
+                Thread.currentThread().interrupt();
+                throw e;
             }
-        }, "EncoderSurface");
-        surfaceThread.start();
-        try {
-            surfaceThread.join(10000);
-        } catch (InterruptedException e) {
-            logger.warn("Surface create interrupted");
-        }
-        if (surfaceResult[0] == null) {
             if (surfaceThread.isAlive()) {
                 logger.error("createInputSurface TIMEOUT - hardware encoder stuck");
+                Surface lateSurface = surfaceHandoff.abandon();
+                if (lateSurface != null) {
+                    try {
+                        lateSurface.release();
+                    } catch (Throwable releaseError) {
+                        logger.warn("Timed-out input-surface cleanup failed: "
+                                + releaseError.getMessage());
+                    }
+                }
                 surfaceThread.interrupt();
                 try { encoder.release(); } catch (Exception e) {}
                 encoder = null;
-                throw new RuntimeException("Surface create timeout");
+                throw new EncoderInitTimeoutException("Surface create timeout");
             }
             if (surfaceError[0] != null) {
+                if (writer) throw rejectWriterInput(surfaceError[0]);
                 throw surfaceError[0];
             }
+            inputSurface = surfaceHandoff.take();
+            if (inputSurface == null) {
+                throw new IllegalStateException("createInputSurface returned no surface");
+            }
+            logger.info("Input surface created");
         }
-        inputSurface = surfaceResult[0];
-        logger.info("Input surface created");
         
         // Start encoder with timeout
         logger.info("Starting encoder...");
@@ -2065,7 +2399,15 @@ public class HardwareEventRecorderGpu {
         try {
             startThread.join(10000); // 10 second timeout
         } catch (InterruptedException e) {
-            logger.warn("Encoder start interrupted");
+            startThread.interrupt();
+            try { encoder.release(); } catch (Exception ignored) {}
+            encoder = null;
+            if (inputSurface != null) {
+                try { inputSurface.release(); } catch (Throwable ignored) {}
+                inputSurface = null;
+            }
+            Thread.currentThread().interrupt();
+            throw e;
         }
         
         if (!startDone[0]) {
@@ -2079,14 +2421,33 @@ public class HardwareEventRecorderGpu {
                     // Ignore
                 }
                 encoder = null;
-                inputSurface = null;
-                throw new RuntimeException("Encoder start timeout - hardware encoder busy or stuck");
+                if (inputSurface != null) {
+                    try {
+                        inputSurface.release();
+                    } catch (Throwable releaseError) {
+                        logger.warn("Input surface cleanup after encoder start timeout failed: "
+                            + releaseError.getMessage());
+                    }
+                    inputSurface = null;
+                }
+                throw new EncoderInitTimeoutException("Encoder start timeout - hardware encoder busy or stuck");
             }
             if (startError[0] != null) {
+                if (writer) throw rejectWriterInput(startError[0]);
                 throw startError[0];
             }
         }
         logger.info("Encoder started");
+        if (writer) {
+            // The surface stays private: getInputSurface() is for EGL producers only.
+            writerSurface = inputSurface;
+            inputSurface = null;
+            try {
+                openImageWriter();
+            } catch (RuntimeException e) {
+                throw rejectWriterInput(e);
+            }
+        }
         
         // SOTA: byte-ring is allocated once (lazy) and shared across encoder
         // instances. The ring's byte arena is bitrate- and fps-agnostic, so
@@ -2096,7 +2457,7 @@ public class HardwareEventRecorderGpu {
         // logic the slot pool needed.
         if (usePreRecordBuffer) {
             int desiredSec = effectivePreRecordRetentionSeconds();
-            int desiredBudget = computePreRecordBudgetBytes(desiredSec, bitrate);
+            int desiredBudget = computePreRecordBudgetBytes(desiredSec, preRecordBudgetBitrate());
             int arenaBudget = computeReplayArenaBytes(
                     desiredBudget, manualClipRetentionSeconds, bitrate);
             if (useInstancePreRecordBuffer) {
@@ -2113,7 +2474,7 @@ public class HardwareEventRecorderGpu {
                     logger.info("Allocated per-instance pre-record byte ring: budget="
                         + (preRecordBuffer.getBudgetBytes() / 1024 / 1024) + "MB, duration="
                         + (preRecordBuffer.getMaxDurationUs() / 1_000_000L)
-                        + "s, bitrate=" + (bitrate / 1_000_000) + "Mbps");
+                        + "s, bitrate=" + (preRecordBudgetBitrate() / 1_000_000) + "Mbps");
                 } else {
                     logger.error("Pre-record fallback allocation failed — running "
                             + "without pre-record. Live recording unaffected.");
@@ -2129,7 +2490,7 @@ public class HardwareEventRecorderGpu {
                     // native-memory spike that the byte-ring design removed.
                     logger.info("Allocating pre-record byte ring: budget="
                         + (arenaBudget / 1024 / 1024) + "MB, duration="
-                        + desiredSec + "s, bitrate=" + (bitrate / 1_000_000) + "Mbps");
+                        + desiredSec + "s, bitrate=" + (preRecordBudgetBitrate() / 1_000_000) + "Mbps");
                     sharedPreRecordBuffer = allocatePreRecordBufferWithFallback(
                             arenaBudget, desiredBudget, desiredSec, "shared");
                     sharedPreRecordBudgetBytes = sharedPreRecordBuffer != null
@@ -2167,7 +2528,7 @@ public class HardwareEventRecorderGpu {
                     if (regrown) {
                         logger.info("Pre-record byte ring regrown to "
                                 + (sharedPreRecordBudgetBytes / 1024 / 1024) + "MB for "
-                                + desiredSec + "s at " + (bitrate / 1_000_000)
+                                + desiredSec + "s at " + (preRecordBudgetBitrate() / 1_000_000)
                                 + "Mbps (encoder re-init, arena was idle)");
                     } else {
                         sharedPreRecordBuffer.setMaxDurationUs(desiredUs);
@@ -2183,6 +2544,10 @@ public class HardwareEventRecorderGpu {
                     }
                 }
                 preRecordBuffer = sharedPreRecordBuffer;
+                if (preRecordBuffer != null && !holdsSharedRing) {
+                    holdsSharedRing = true;
+                    noteSharedRingAttached();
+                }
             }
         } else {
             logger.info("Pre-record buffer disabled (stream-only mode)");
@@ -2190,7 +2555,12 @@ public class HardwareEventRecorderGpu {
         }
 
         // SOTA: Start background drainer thread (moves SD card I/O off GL thread)
-        startDrainerThread();
+        if (deferDrainerStart) {
+            logger.info("Encoder drainer deferred until the pipeline starts");
+        } else {
+            startDrainerThread();
+        }
+        cpuInputOpen = cpuFrames;
 
         logger.info("Encoder initialized successfully"
                 + (usePreRecordBuffer ? " (event pre-record="
@@ -2257,13 +2627,31 @@ public class HardwareEventRecorderGpu {
                 ? manualClipRetentionSeconds + MANUAL_CLIP_GOP_HEADROOM_SECONDS
                 : 0;
         return Math.max(1, Math.min(62,
-                Math.max(preRecordDurationSeconds, manualRetention)));
+                Math.max(eventRetentionSeconds(), manualRetention)));
+    }
+
+    // An event flush starts on the IDR before its window, so the ring keeps that GOP too.
+    private int eventRetentionSeconds() {
+        return Math.min(62, Math.max(1, preRecordDurationSeconds) + MANUAL_CLIP_GOP_HEADROOM_SECONDS);
+    }
+
+    /**
+     * Size the history arena for the highest bitrate this encoder will be switched to
+     * inline, not just its start bitrate. Applies at the next init(); a live arena is
+     * never resized.
+     */
+    public void setPreRecordBudgetBitrate(int bitrateBps) {
+        preRecordBudgetBitrate = Math.max(0, bitrateBps);
+    }
+
+    private int preRecordBudgetBitrate() {
+        return Math.max(bitrate, preRecordBudgetBitrate);
     }
 
     private void applyPreRecordRetentionWindow(int retentionSeconds) {
         final int clamped = Math.max(1, Math.min(62, retentionSeconds));
         final long desiredUs = clamped * 1_000_000L;
-        final int desiredBudget = computePreRecordBudgetBytes(clamped, bitrate);
+        final int desiredBudget = computePreRecordBudgetBytes(clamped, preRecordBudgetBitrate());
 
         // Never replace a LIVE arena under its producer. The drainer thread is
         // appending to it and an event flush may hold a cursor on it, and a
@@ -2347,6 +2735,16 @@ public class HardwareEventRecorderGpu {
         return segmentDurationMs;
     }
 
+    /** Wall-clock start of the clip being written, or 0 while no clip is open. */
+    public long getSegmentStartWallMs() {
+        return isWritingToFile ? segmentStartTime : 0;
+    }
+
+    /** True from the rotation arm until the next clip has taken over. */
+    public boolean isSegmentRotationPending() {
+        return rotationInFlight.get();
+    }
+
     /**
      * Replace the idle shared pre-record arena with a larger one.
      *
@@ -2394,6 +2792,76 @@ public class HardwareEventRecorderGpu {
         }
     }
 
+    /** An encoder attached to the shared ring. Package-visible for tests. */
+    static void noteSharedRingAttached() {
+        synchronized (bufferLock) {
+            sharedRingUsers++;
+        }
+    }
+
+    /**
+     * Bookkeeping for an encoder letting go of the shared ring. Package-visible for tests.
+     *
+     * @return true when no encoder holds the ring any more and the idle release is due.
+     */
+    static boolean noteSharedRingDetached(long nowMs) {
+        synchronized (bufferLock) {
+            if (sharedRingUsers > 0) sharedRingUsers--;
+            if (sharedRingUsers > 0 || sharedPreRecordBuffer == null) return false;
+            sharedRingIdleSinceMs = nowMs;
+            return true;
+        }
+    }
+
+    /** An encoder let go of the shared ring; schedule the idle check when none holds it. */
+    private static void onSharedRingDetached(long nowMs) {
+        if (!noteSharedRingDetached(nowMs)) return;
+        synchronized (bufferLock) {
+            try {
+                if (sharedRingReleaser == null) {
+                    sharedRingReleaser = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+                        Thread t = new Thread(r, "PreRecordRingIdle");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    sharedRingReleaser.setKeepAliveTime(10, java.util.concurrent.TimeUnit.SECONDS);
+                    sharedRingReleaser.allowCoreThreadTimeOut(true);
+                }
+                sharedRingReleaser.schedule(() -> {
+                    // Return the arena now: the cameras have been off for 2 minutes, and an
+                    // uncollected ring would still count against the next init's heap check.
+                    if (releaseIdleSharedRing(android.os.SystemClock.elapsedRealtime())) {
+                        Runtime.getRuntime().gc();
+                    }
+                }, SHARED_RING_IDLE_RELEASE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (RuntimeException e) {
+                logger.warn("Pre-record ring idle release not scheduled: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Drops the shared ring when no encoder has held it for SHARED_RING_IDLE_RELEASE_MS.
+     * Its content is never carried into the next session (init() clears it), and a
+     * running export cursor keeps its own reference. Package-visible for tests.
+     *
+     * @return true when the ring was released.
+     */
+    static boolean releaseIdleSharedRing(long nowMs) {
+        synchronized (bufferLock) {
+            if (sharedRingUsers > 0 || sharedPreRecordBuffer == null
+                    || nowMs - sharedRingIdleSinceMs < SHARED_RING_IDLE_RELEASE_MS) {
+                return false;
+            }
+            logger.info("Releasing idle pre-record byte ring ("
+                    + (sharedPreRecordBudgetBytes / 1024 / 1024) + "MB): no encoder for "
+                    + (SHARED_RING_IDLE_RELEASE_MS / 1000) + "s");
+            sharedPreRecordBuffer = null;
+            sharedPreRecordBudgetBytes = 0;
+            return true;
+        }
+    }
+
     /** Bytes the Java heap can still grow by before hitting its hard limit. */
     private static long availableHeapBytes() {
         Runtime rt = Runtime.getRuntime();
@@ -2410,8 +2878,8 @@ public class HardwareEventRecorderGpu {
      */
     private H264ByteRingBuffer allocatePreRecordBufferWithFallback(
             int arenaBudget, int desiredBudget, int desiredSeconds, String owner) {
-        int eventSeconds = Math.max(1, Math.min(30, preRecordDurationSeconds));
-        int eventBudget = computePreRecordBudgetBytes(eventSeconds, bitrate);
+        int eventSeconds = eventRetentionSeconds();
+        int eventBudget = computePreRecordBudgetBytes(eventSeconds, preRecordBudgetBitrate());
         if (arenaBudget > desiredBudget) {
             long heapAvailable = availableHeapBytes();
             if (heapAvailable < (long) arenaBudget + SHARED_RING_REGROW_HEAP_MARGIN_BYTES) {
@@ -2656,6 +3124,7 @@ public class HardwareEventRecorderGpu {
         // "audio was flowing under the previous config" doesn't bleed
         // into the new config's track-add decision.
         this.audioPacketCountSinceConfigSet = 0;
+        this.audioUpgradeRotationRequested = false;
         logger.info(String.format(
             "Audio config set: %d Hz %d ch, %d kbps, csd0=%d bytes",
             sampleRate, channelCount, bitrate / 1000, csd0.length));
@@ -2749,7 +3218,7 @@ public class HardwareEventRecorderGpu {
         // of silent video. Gate only on audioConfig — when the user has
         // audio disabled there's no point copying bytes into a ring whose
         // drain on event-trigger is also gated on the same field. The ring
-        // owns its own deque + atomic byte counter; no lock taken here.
+        // serializes its bounded byte copies independently of muxer locks.
         if (audioConfig != null) {
             aacRing.add(data, offset, length, ptsUs);
             // Bump the confidence counter every time we receive a valid
@@ -2762,6 +3231,20 @@ public class HardwareEventRecorderGpu {
             // tolerates a transient stale read since the next rotation
             // recovers.
             audioPacketCountSinceConfigSet++;
+            if (!audioUpgradeRotationRequested
+                    && audioPacketCountSinceConfigSet >= AUDIO_UPGRADE_MIN_PACKETS
+                    && isWritingToFile && audioTrackIndex < 0 && !awaitLiveMuxerKeyframe
+                    && !rotationInFlight.get() && segmentStartTime > 0
+                    && System.currentTimeMillis() - segmentStartTime >= AUDIO_UPGRADE_MIN_SEGMENT_AGE_MS
+                    // Wall time alone is insufficient after a camera handover:
+                    // the muxer may have been open for 7s but contain <1s of video.
+                    && writtenVideoSpanUs >= AUDIO_UPGRADE_MIN_VIDEO_SPAN_US
+                    && (lastAudioUpgradeElapsedMs == 0L || android.os.SystemClock.elapsedRealtime()
+                            - lastAudioUpgradeElapsedMs >= AUDIO_UPGRADE_MIN_SPACING_MS)) {
+                audioUpgradeRotationRequested = true;
+                lastAudioUpgradeElapsedMs = android.os.SystemClock.elapsedRealtime();
+                requestAudioUpgradeRotation(recordingGeneration);
+            }
         }
         if (!isWritingToFile || audioConfig == null || audioTrackIndex < 0
                 || awaitLiveMuxerKeyframe) {
@@ -2777,9 +3260,8 @@ public class HardwareEventRecorderGpu {
         pkt.data.flip();
         pkt.payloadSize = length;
         // No flags — AAC frames have no BUFFER_FLAG_KEY_FRAME concept the
-        // muxer cares about, and crucially we want them to be eligible for
-        // drop-oldest-non-keyframe under SD backpressure (audio gap is
-        // tolerable; video gap is not).
+        // muxer cares about. Under SD backpressure audio is the first to be
+        // dropped (audio gap is tolerable; a video gap breaks decoding).
         pkt.info.set(0, length, ptsUs, 0);
         pkt.trackKind = TRACK_KIND_AUDIO;
         // Re-check the gate under muxerLock and only offer if still valid.
@@ -2799,6 +3281,122 @@ public class HardwareEventRecorderGpu {
             offerMuxerPacket(pkt);
         }
         return true;
+    }
+
+    /** The camera was just reopened: hold the next recording start until it encodes a new frame. */
+    public void requireFreshFrameForNextStart() {
+        freshFrameListener.set(null);
+        armFreshFrameBarrier(0, codedFrameCount);
+    }
+
+    /**
+     * Same, but the start waits for {@code minFrames} frames encoded after this call: an
+     * image queued before the reopen is consumed once, so two frames prove a live camera.
+     * {@code onFresh} runs once on the drainer when they are encoded; keep it short.
+     */
+    public void requireFreshFrameForNextStart(int minFrames, Runnable onFresh) {
+        int frames = Math.max(1, minFrames);
+        long base = codedFrameCount;
+        freshFrameListener.set(onFresh != null
+            ? new FreshFrameListener(base + frames, onFresh) : null);
+        armFreshFrameBarrier(frames, base);
+    }
+
+    private void armFreshFrameBarrier(int minFrames, long baseCodedCount) {
+        freshFrameBarrierCodedCount = baseCodedCount;
+        freshFrameBarrierMinFrames = minFrames;
+        freshFrameBarrierElapsedMs.set(android.os.SystemClock.elapsedRealtime());
+        // The first new frame becomes an IDR, so the deferred clip can open on it.
+        requestSyncFrame();
+        logger.info("Next recording start waits for the reopened camera's first frame");
+    }
+
+    /** True while a start must wait for the reopened camera's first encoded frame. */
+    public boolean isAwaitingFreshFrame() {
+        while (true) {
+            long barrier = freshFrameBarrierElapsedMs.get();
+            if (barrier == 0L) return false;
+            int minFrames = freshFrameBarrierMinFrames;
+            boolean fresh = minFrames > 0
+                ? codedFrameCount - freshFrameBarrierCodedCount >= minFrames
+                : lastEncodedFrameElapsedMs > barrier;
+            if (!fresh && android.os.SystemClock.elapsedRealtime() - barrier
+                    <= FRESH_FRAME_BARRIER_TTL_MS) {
+                return true;
+            }
+            // A barrier re-armed meanwhile is judged on its own terms.
+            if (freshFrameBarrierElapsedMs.compareAndSet(barrier, 0L)) return false;
+        }
+    }
+
+    /** Drain thread: logs the encoded frame rate every 30 s. */
+    private void logEncodedFps(long nowMs) {
+        if (fpsWindowStartMs == 0L || nowMs < fpsWindowStartMs) {
+            fpsWindowStartMs = nowMs;
+            fpsWindowStartCount = codedFrameCount;
+            return;
+        }
+        long elapsed = nowMs - fpsWindowStartMs;
+        if (elapsed < 30_000L) return;
+        logger.info(String.format(Locale.US, "Encoded %.1f fps over %d s (%dx%d, %s)",
+                (codedFrameCount - fpsWindowStartCount) * 1000.0 / elapsed, elapsed / 1000,
+                width, height, activeEncoderName != null ? activeEncoderName : codecMimeType));
+        fpsWindowStartMs = nowMs;
+        fpsWindowStartCount = codedFrameCount;
+    }
+
+    /** Drainer, after each coded frame: run a met fresh-frame listener once. */
+    private void dispatchFreshFrameListener() {
+        FreshFrameListener listener = freshFrameListener.get();
+        if (listener == null || codedFrameCount < listener.targetCodedCount
+                || !freshFrameListener.compareAndSet(listener, null)) {
+            return;
+        }
+        try {
+            listener.action.run();
+        } catch (Throwable t) {
+            logger.warn("FreshFrameListener error: " + t.getMessage());
+        }
+    }
+
+    /** Surveillance -> ACC ON: the next recording start must not replay frames encoded before this edge. */
+    public void fencePreRecordAtAccOn() {
+        H264ByteRingBuffer ring = preRecordBuffer;
+        long latest = ring != null ? ring.getLatestPtsUs() : Long.MIN_VALUE;
+        if (latest == Long.MIN_VALUE) return;
+        preRecordFenceSetAtElapsedMs = android.os.SystemClock.elapsedRealtime();
+        preRecordFencePtsUs = latest;
+        logger.info("Pre-record fenced at ACC ON (pts=" + latest + ")");
+    }
+
+    /** Surveillance re-armed: its events keep their full pre-roll. */
+    public void clearPreRecordFence() {
+        preRecordFencePtsUs = Long.MIN_VALUE;
+    }
+
+    private long takePreRecordFence() {
+        long fence = preRecordFencePtsUs;
+        if (fence == Long.MIN_VALUE) return Long.MIN_VALUE;
+        preRecordFencePtsUs = Long.MIN_VALUE;
+        long age = android.os.SystemClock.elapsedRealtime() - preRecordFenceSetAtElapsedMs;
+        return age >= 0 && age <= PRE_RECORD_FENCE_TTL_MS ? fence : Long.MIN_VALUE;
+    }
+
+    // forceSegmentRotation takes startStopLock, which a stop or trigger can hold; never block the ingest thread on it.
+    private void requestAudioUpgradeRotation(long generation) {
+        Thread rotate = new Thread(() -> {
+            try {
+                synchronized (startStopLock) {
+                    if (recordingGeneration != generation || !isWritingToFile || audioTrackIndex >= 0) return;
+                    logger.info("Cabin audio is live but this segment has no audio track — rotating once");
+                    forceSegmentRotation();
+                }
+            } catch (Throwable t) {
+                logger.warn("Audio upgrade rotation failed: " + t.getMessage());
+            }
+        }, "AudioUpgradeRotate");
+        rotate.setDaemon(true);
+        rotate.start();
     }
 
     /**
@@ -3017,6 +3615,443 @@ public class HardwareEventRecorderGpu {
     public Surface getInputSurface() {
         return inputSurface;
     }
+
+    /** Selects YUV buffer input (CPU recording engine); applies at the next init(). */
+    public void setCpuInput(boolean enabled) {
+        cpuInput = enabled;
+    }
+
+    // Recorder-side geometry for the playback lens tag; null = never tag.
+    private volatile java.util.function.Supplier<org.json.JSONObject> lensTagSupplier;
+
+    public void setLensTagSupplier(java.util.function.Supplier<org.json.JSONObject> supplier) {
+        lensTagSupplier = supplier;
+    }
+
+    // Recorder-side grid geometry: arg = segment start wall ms (MIN_VALUE: frames proven grid); null = no tag.
+    private volatile java.util.function.LongFunction<org.json.JSONObject> gridTagSupplier;
+
+    public void setGridTagSupplier(java.util.function.LongFunction<org.json.JSONObject> supplier) {
+        gridTagSupplier = supplier;
+    }
+
+    // Whether the recorder is drawing the dashcam composition; null = unknown (writers use the setting).
+    private volatile java.util.function.BooleanSupplier dashcamTagSupplier;
+
+    public void setDashcamTagSupplier(java.util.function.BooleanSupplier supplier) {
+        dashcamTagSupplier = supplier;
+    }
+
+    // Lens state of a queued CPU frame. STRIP: raw, with the overlay band burned opaque.
+    static final int LENS_OTHER = 0;
+    static final int LENS_RAW = 1;
+    static final int LENS_STRIP = 2;
+    // Lens state of queued CPU frames by source PTS, transitions only (lensFlipLock).
+    // Frames older than every entry use lensBaseState; surface (GPU) frames are never raw.
+    private static final int LENS_FLIPS_MAX = 16;
+    private final Object lensFlipLock = new Object();
+    private final long[] lensFlipPtsUs = new long[LENS_FLIPS_MAX];
+    private final int[] lensFlipState = new int[LENS_FLIPS_MAX];
+    private int lensFlipCount;
+    private int lensBaseState;
+    // Live segment's video frames by lens state (muxerLock); strip frames are also raw frames.
+    private int segLensRawFrames;
+    private int segLensOtherFrames;
+    private int segLensStripFrames;
+    // PTS of a lens state change still waiting for its segment cut; MIN_VALUE = none.
+    private final java.util.concurrent.atomic.AtomicLong lensCutPendingPts =
+        new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
+
+    private void resetLensFlips() {
+        synchronized (lensFlipLock) {
+            lensFlipCount = 0;
+            lensBaseState = LENS_OTHER;
+        }
+    }
+
+    private boolean lensFlipped(int state) {
+        synchronized (lensFlipLock) {
+            return lensFlipCount > 0 && lensFlipState[lensFlipCount - 1] != state;
+        }
+    }
+
+    private void noteLensFrame(long ptsUs, int state) {
+        synchronized (lensFlipLock) {
+            int n = lensFlipCount;
+            if (n > 0 && lensFlipState[n - 1] == state) return;
+            if (n == LENS_FLIPS_MAX) {
+                lensBaseState = lensFlipState[0];
+                System.arraycopy(lensFlipPtsUs, 1, lensFlipPtsUs, 0, n - 1);
+                System.arraycopy(lensFlipState, 1, lensFlipState, 0, n - 1);
+                n--;
+            }
+            lensFlipPtsUs[n] = ptsUs;
+            lensFlipState[n] = state;
+            lensFlipCount = n + 1;
+        }
+    }
+
+    private int lensStateAt(long ptsUs) {
+        synchronized (lensFlipLock) {
+            for (int i = lensFlipCount - 1; i >= 0; i--) {
+                if (lensFlipPtsUs[i] <= ptsUs) return lensFlipState[i];
+            }
+            return lensBaseState;
+        }
+    }
+
+    /** CPU input thread, every frame while a cut is pending; non-blocking arm like the drainer's. */
+    private void rotateForLensChange(int state) {
+        long pending = lensCutPendingPts.get();
+        if (pending == Long.MIN_VALUE) return;
+        if (!isWritingToFile || segmentBasePath == null) {
+            lensCutPendingPts.compareAndSet(pending, Long.MIN_VALUE);
+            return;
+        }
+        if (rotationInFlight.get()) return;
+        long since = segmentStartTime > 0 ? System.currentTimeMillis() - segmentStartTime : Long.MAX_VALUE;
+        if (since < ROTATE_DEBOUNCE_MS) return;
+        logger.info("Lens correction " + (state == LENS_OTHER ? "off"
+                : state == LENS_STRIP ? "on with telemetry strip" : "on") + " — starting a new segment");
+        rotateSegment();
+    }
+
+    /**
+     * Majority of the segment's frames decides; minority frames only occur at a state edge.
+     * The recorder's tag carries the strip height, kept only for strip clips.
+     */
+    private void rememberLensTag(String finalPath, boolean raw, boolean strip, long segStartWallMs) {
+        if (finalPath == null) return;
+        org.json.JSONObject tag = null;
+        java.util.function.Supplier<org.json.JSONObject> s = lensTagSupplier;
+        if (raw && s != null) {
+            try { tag = s.get(); } catch (Throwable ignored) {}
+        }
+        if (tag != null && !strip) tag.remove(LensTag.STRIP);
+        LensTag.remember(new File(finalPath), tag);
+        // Raw frames are grid frames; otherwise the grid must predate the clip (pre-roll margin).
+        org.json.JSONObject grid = null;
+        java.util.function.LongFunction<org.json.JSONObject> g = gridTagSupplier;
+        if (g != null && (!raw || tag != null)) {
+            long since = raw ? Long.MIN_VALUE
+                    : segStartWallMs > 0 ? segStartWallMs - LensTag.GRID_PRE_ROLL_MS : 0L;
+            try { grid = g.apply(since); } catch (Throwable ignored) {}
+            if (grid != null) LensTag.finishGrid(grid, tag);
+        }
+        LensTag.rememberGrid(new File(finalPath), grid);
+        Boolean dashcam = null;
+        java.util.function.BooleanSupplier d = dashcamTagSupplier;
+        if (d != null) {
+            try { dashcam = d.getAsBoolean(); } catch (Throwable ignored) {}
+        }
+        LensTag.rememberDashcam(new File(finalPath), dashcam);
+    }
+
+    /** True when this encoder takes YUV buffers instead of an input surface. */
+    public boolean isCpuInput() {
+        return cpuInput;
+    }
+
+    /** Fills one codec input image; returns false to drop the frame. */
+    public interface CpuFrameWriter {
+        boolean write(android.media.Image input);
+
+        /** After a successful write: whether the frame carries the opaque overlay strip. */
+        default boolean stripDrawn() {
+            return false;
+        }
+    }
+
+    public static final int CPU_FRAME_QUEUED = 0;
+    public static final int CPU_FRAME_NO_BUFFER = 1;
+    public static final int CPU_FRAME_BUSY = 2;
+    public static final int CPU_FRAME_WRITE_FAILED = 3;
+    public static final int CPU_FRAME_CODEC_ERROR = 4;
+    /** ImageWriter input failed: re-init this encoder, which then takes buffer input. */
+    public static final int CPU_FRAME_INPUT_FALLBACK = 5;
+
+    /**
+     * Queues one CPU-built frame. Never waits: no free input buffer, a
+     * concurrent stop/release, or a closed codec drops the frame.
+     * {@code rawLens}: raw grid tiles for a player to dewarp (overlay only as the opaque strip).
+     */
+    public int queueCpuFrame(CpuFrameWriter writer, long ptsUs, boolean rawLens) {
+        if (!cpuInputOpen || !cpuInputLock.tryLock()) return CPU_FRAME_BUSY;
+        try {
+            MediaCodec codec = encoder;
+            if (!cpuInputOpen || codec == null) return CPU_FRAME_BUSY;
+            ImageWriter iw = imageWriter;
+            if (iw != null) return queueWriterFrame(iw, writer, ptsUs, rawLens);
+            int index = codec.dequeueInputBuffer(0);
+            if (index < 0) return CPU_FRAME_NO_BUFFER;
+            ByteBuffer buffer = codec.getInputBuffer(index);
+            int size = buffer != null ? buffer.capacity() : 0;
+            android.media.Image image = size > 0 ? codec.getInputImage(index) : null;
+            boolean written;
+            try {
+                written = image != null && writer.write(image);
+            } catch (RuntimeException e) {
+                logger.warn("CPU frame write failed: " + e);
+                written = false;
+            }
+            // A slot left unqueued is handed back by stop()/release().
+            if (!written) return CPU_FRAME_WRITE_FAILED;
+            noteQueuedLens(writer, ptsUs, rawLens);
+            codec.queueInputBuffer(index, 0, size, ptsUs, 0);
+            return CPU_FRAME_QUEUED;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return CPU_FRAME_CODEC_ERROR;
+        } finally {
+            cpuInputLock.unlock();
+        }
+    }
+
+    private void noteQueuedLens(CpuFrameWriter writer, long ptsUs, boolean rawLens) {
+        int lens = !rawLens ? LENS_OTHER : writer.stripDrawn() ? LENS_STRIP : LENS_RAW;
+        // Arm before queueing so the splice IDR lands on this frame; retried until a cut lands.
+        if (lensFlipped(lens)) lensCutPendingPts.set(ptsUs);
+        rotateForLensChange(lens);
+        noteLensFrame(ptsUs, lens);
+    }
+
+    /**
+     * ImageWriter input. Dequeues only while fewer than WRITER_IMAGES images are with the
+     * encoder (dequeueInputImage would block otherwise), so the frame is dropped instead.
+     */
+    private int queueWriterFrame(ImageWriter iw, CpuFrameWriter writer, long ptsUs, boolean rawLens) {
+        if (writerFailed) return CPU_FRAME_INPUT_FALLBACK;
+        if (writerInFlight.get() >= WRITER_IMAGES) {
+            // Without a drainer the encoder legitimately keeps every image (camera reopen).
+            long now = System.nanoTime();
+            if (!drainerRunning || writerFullSinceNs == 0) {
+                writerFullSinceNs = now;
+            } else if (now - writerFullSinceNs > WRITER_STALL_NS) {
+                failWriterInput("no input image returned for 3 s");
+            }
+            return CPU_FRAME_NO_BUFFER;
+        }
+        writerFullSinceNs = 0;
+        android.media.Image image = null;
+        try {
+            image = iw.dequeueInputImage();
+            writerInFlight.incrementAndGet();
+            if (writerFaultRequested()) throw new IllegalStateException("forced by " + WRITER_FAIL_PROPERTY);
+            if (!writerPlanesLogged) {
+                writerPlanesLogged = true;
+                android.media.Image.Plane[] p = image.getPlanes();
+                logger.info("ImageWriter image " + image.getWidth() + "x" + image.getHeight()
+                        + " format=0x" + Integer.toHexString(image.getFormat())
+                        + " Y row=" + p[0].getRowStride() + " cap=" + p[0].getBuffer().capacity()
+                        + " UV row=" + p[1].getRowStride() + " pix=" + p[1].getPixelStride());
+            }
+            boolean written;
+            try {
+                written = writer.write(image);
+            } catch (RuntimeException e) {
+                logger.warn("CPU frame write failed: " + e);
+                written = false;
+            }
+            if (!written) {
+                android.media.Image unqueued = image;
+                image = null;
+                unqueued.close();  // back to the writer without being queued
+                writerInFlight.decrementAndGet();
+                return CPU_FRAME_WRITE_FAILED;
+            }
+            noteQueuedLens(writer, ptsUs, rawLens);
+            image.setTimestamp(ptsUs * 1000L);
+            iw.queueInputImage(image);
+            image = null;  // the encoder holds it until the release callback
+            return CPU_FRAME_QUEUED;
+        } catch (RuntimeException e) {
+            // ImageWriter's native side throws plain RuntimeException for most errors.
+            if (image != null) {
+                try { image.close(); } catch (RuntimeException ignored) {}
+                writerInFlight.decrementAndGet();
+            }
+            failWriterInput("ImageWriter: " + e);
+            return CPU_FRAME_INPUT_FALLBACK;
+        }
+    }
+
+    /** Whether {@link #WRITER_FAIL_PROPERTY} is "1"; read at most every 5 s. */
+    private boolean writerFaultRequested() {
+        long now = System.nanoTime();
+        if (writerFaultCheckNs != 0 && now - writerFaultCheckNs < 5_000_000_000L) return false;
+        writerFaultCheckNs = now;
+        try {
+            return "1".equals(Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class, String.class)
+                    .invoke(null, WRITER_FAIL_PROPERTY, ""));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Stops using ImageWriter input for this process; the next init() takes buffer input.
+     * Returns false when this encoder is not on ImageWriter input.
+     */
+    public boolean failWriterInput(String why) {
+        if (!writerSession) return false;
+        if (!writerFailed) {
+            writerFailed = true;
+            writerInputBlock = why;
+            logger.warn("ImageWriter input failed (" + why + ") — falling back to buffer input");
+        }
+        return true;
+    }
+
+    @android.annotation.TargetApi(29)
+    private void openImageWriter() {
+        writerInFlight = new java.util.concurrent.atomic.AtomicInteger();
+        writerFullSinceNs = 0;
+        writerPlanesLogged = false;
+        writerReleaseThread = new android.os.HandlerThread("CpuWriterRelease");
+        writerReleaseThread.start();
+        imageWriter = ImageWriter.newInstance(writerSurface, WRITER_IMAGES, ImageFormat.YUV_420_888);
+        final java.util.concurrent.atomic.AtomicInteger inFlight = writerInFlight;
+        imageWriter.setOnImageReleasedListener(w -> inFlight.decrementAndGet(),
+                new android.os.Handler(writerReleaseThread.getLooper()));
+        vuiRewriter = HevcVuiRewriter.bt601Limited();
+        writerSession = true;
+        logger.info("CPU recording engine: ImageWriter input (" + WRITER_IMAGES + " images)");
+    }
+
+    private void releaseWriterInput() {
+        writerSession = false;
+        ImageWriter iw = imageWriter;
+        imageWriter = null;
+        if (iw != null) {
+            try { iw.close(); } catch (Throwable ignored) {}
+        }
+        android.os.HandlerThread t = writerReleaseThread;
+        writerReleaseThread = null;
+        if (t != null) t.quitSafely();
+        Surface s = writerSurface;
+        writerSurface = null;
+        if (s != null) {
+            try { s.release(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Frees a half-built ImageWriter session so init() can retry with buffer input. */
+    private WriterInputRejectedException rejectWriterInput(Exception cause) {
+        releaseWriterInput();
+        if (inputSurface != null) {
+            try { inputSurface.release(); } catch (Throwable ignored) {}
+            inputSurface = null;
+        }
+        if (encoder != null) {
+            try { encoder.release(); } catch (Throwable ignored) {}
+            encoder = null;
+        }
+        return new WriterInputRejectedException(cause);
+    }
+
+    /**
+     * Gives an ImageWriter session's output format the tags of buffer input: csd-0's SPS
+     * and the track colour keys (the MP4 colr box). False, with the fallback started, when
+     * the SPS cannot be retagged; the format must then not be used.
+     */
+    private boolean retagWriterFormat(MediaFormat format) {
+        ByteBuffer csd = format.getByteBuffer("csd-0");
+        byte[] fixed = null;
+        if (csd != null) {
+            byte[] data = new byte[csd.remaining()];
+            csd.duplicate().get(data);
+            fixed = vuiRewriter.rewriteAnnexB(data, data.length);
+            if (!vuiRewriter.sawSps()) fixed = null;  // no HEVC SPS to retag: never pass it as done
+            if (fixed != null && fixed != data) {
+                ByteBuffer copy = ByteBuffer.allocateDirect(fixed.length);
+                copy.put(fixed).flip();
+                format.setByteBuffer("csd-0", copy);
+            }
+        }
+        if (fixed == null) {
+            failWriterInput(csd == null ? "no csd-0" : "unexpected SPS in csd-0");
+            return false;
+        }
+        format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_PAL);
+        format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+        format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+        return true;
+    }
+
+    /**
+     * Keyframe of an ImageWriter session with its in-band SPS retagged: the codec buffer
+     * itself, or a copy in retagBuffer with {@code info} pointed at it. Null drops the frame.
+     */
+    private ByteBuffer retagWriterKeyFrame(ByteBuffer src, MediaCodec.BufferInfo info) {
+        int len = info.size;
+        // Only the bytes before the first slice are copied and rewritten; the slices follow as is.
+        int window = Math.min(len, RETAG_WINDOW);
+        if (retagScratch == null || retagScratch.length < window) retagScratch = new byte[window];
+        ByteBuffer view = src.duplicate();
+        view.limit(info.offset + len).position(info.offset);
+        view.get(retagScratch, 0, window);
+        int prefix = HevcVuiRewriter.firstSliceOffset(retagScratch, window);
+        if (prefix < 0) {  // no slice header within the window: rewrite the whole access unit
+            if (retagScratch.length < len) retagScratch = java.util.Arrays.copyOf(retagScratch, len);
+            view.get(retagScratch, window, len - window);
+            prefix = len;
+        }
+        byte[] out = vuiRewriter.rewriteAnnexB(retagScratch, prefix);
+        if (out == null) {
+            failWriterInput("unexpected in-band SPS");
+            return null;
+        }
+        if (out == retagScratch) return src;
+        int size = out.length + len - prefix;
+        if (retagBuffer == null || retagBuffer.capacity() < size) {
+            retagBuffer = ByteBuffer.allocateDirect(size + 4096);
+        }
+        retagBuffer.clear();
+        retagBuffer.put(out);
+        view.limit(info.offset + len).position(info.offset + prefix);
+        retagBuffer.put(view).flip();
+        info.set(0, size, info.presentationTimeUs, info.flags);
+        return retagBuffer;
+    }
+
+    /** The ImageWriter session could not be set up; init() retries with buffer input. */
+    private static final class WriterInputRejectedException extends Exception {
+        WriterInputRejectedException(Exception cause) {
+            super(String.valueOf(cause.getMessage()), cause);
+        }
+    }
+
+    private void closeCpuInput() {
+        boolean locked = false;
+        try {
+            // A frame copy holds the lock ~10 ms. Waiting past the 3 s GL watchdog means
+            // either the copy finished or the process is already being restarted.
+            locked = cpuInputLock.tryLock(3500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        cpuInputOpen = false;
+        if (locked) cpuInputLock.unlock();
+        else if (cpuInput) logger.warn("CPU input fence timed out; releasing anyway");
+    }
+
+    private static boolean acceptsFlexibleYuv(MediaCodec codec, String mime) {
+        try {
+            int[] formats = codec.getCodecInfo().getCapabilitiesForType(mime).colorFormats;
+            for (int f : formats) {
+                if (f == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** configure() rejected flexible YUV input; init() retries with an input surface. */
+    private static final class CpuInputRejectedException extends Exception {
+        CpuInputRejectedException(Exception cause) {
+            super(String.valueOf(cause.getMessage()), cause);
+        }
+    }
     
     /**
      * Triggers event recording with pre-record buffer flush.
@@ -3040,6 +4075,7 @@ public class HardwareEventRecorderGpu {
      */
     public boolean triggerEventRecording(String outputPath, long postRecordDurationMs,
             VideoUploadPolicy uploadPolicy) {
+        CameraLoadProbe.recordingStarting("recording");
         // Format barrier (LOCK-FREE): refuse to build a muxer until the encoder
         // has published its OUTPUT_FORMAT_CHANGED. Run BEFORE startStopLock
         // entry so a 2-s busy poll doesn't block concurrent stopEventRecording
@@ -3065,6 +4101,10 @@ public class HardwareEventRecorderGpu {
         if (teardownWedged) {
             logger.error("triggerEventRecording REFUSED — encoder teardown wedged "
                 + "(terminal); awaiting trip-safe process restart");
+            return false;
+        }
+        if (isAwaitingFreshFrame()) {
+            logger.info("Recording start deferred — camera reopened, no new frame yet");
             return false;
         }
         if (savedFormat == null) {
@@ -3141,7 +4181,7 @@ public class HardwareEventRecorderGpu {
                     // muxer. A genuine join failure latches teardownWedged —
                     // caught right after, refusing the trigger correctly.
                     synchronized (drainerLock) {
-                        stopDiskWriterThread();
+                        stopDiskWriterThread(WRITER_JOIN_MS);
                     }
                     if (teardownWedged) {
                         logger.error("triggerEventRecording REFUSED — dying "
@@ -3185,14 +4225,6 @@ public class HardwareEventRecorderGpu {
                 return true;
             }
 
-            final long driveBarrier = outputPath != null
-                    && new File(outputPath).getName().startsWith("cam_")
-                    ? driveFrameBarrierMs.get() : 0L;
-            if (driveBarrier > 0L && lastEncodedFrameElapsedMs <= driveBarrier) {
-                logger.info("ACC ON drive muxer deferred: waiting for first fresh encoded frame");
-                return false;
-            }
-
             // A manual replay may already own the ring's single range cursor.
             // Do not cancel it: the event muxer still starts immediately and
             // records live frames, while beginFlushRange below simply skips
@@ -3219,19 +4251,19 @@ public class HardwareEventRecorderGpu {
             
             // Ensure parent directory exists
             File parentDir = tempFile.getParentFile();
-            if (parentDir != null && !parentDir.exists()) {
-                boolean created = parentDir.mkdirs();
-                if (!created && !parentDir.exists()) {
+            if (parentDir != null && !RemovableStorageFs.exists(parentDir)) {
+                boolean created = RemovableStorageFs.mkdirs(parentDir);
+                if (!created && !RemovableStorageFs.exists(parentDir)) {
                     // Retry once after short delay (SD card may need time to be accessible)
                     try { Thread.sleep(100); } catch (InterruptedException ignored) {}
-                    created = parentDir.mkdirs();
+                    created = RemovableStorageFs.mkdirs(parentDir);
                 }
                 if (created) {
                     logger.info("Created parent directory: " + parentDir.getAbsolutePath());
-                    parentDir.setReadable(true, false);
-                    parentDir.setWritable(true, false);
-                    parentDir.setExecutable(true, false);
-                } else if (!parentDir.exists()) {
+                    RemovableStorageFs.setReadable(parentDir, true, false);
+                    RemovableStorageFs.setWritable(parentDir, true, false);
+                    RemovableStorageFs.setExecutable(parentDir, true, false);
+                } else if (!RemovableStorageFs.exists(parentDir)) {
                     logger.error("Failed to create parent directory: " + parentDir.getAbsolutePath());
                     return false;
                 }
@@ -3243,11 +4275,17 @@ public class HardwareEventRecorderGpu {
             // PTS/frame counters from a prior run would mislead the duration
             // computation in closeEventRecording.
             recordedFrames = 0;
+            segLensRawFrames = 0;
+            segLensOtherFrames = 0;
+            segLensStripFrames = 0;
+            lensCutPendingPts.set(Long.MIN_VALUE);
             firstFramePtsUs = -1;
             lastFramePtsUs = -1;
+            writtenVideoSpanUs = -1L;
             actualPreRecordDurationMs = 0L;
             ptsOriginUs = -1;
             lastSourcePtsUs = -1;
+            lastSourceDrainUs = -1;
             lastAudioPtsUs = -1L;
             awaitLiveMuxerKeyframe = false;
             // Seed the disk-write clock at segment open so the wedge ticker's
@@ -3276,7 +4314,7 @@ public class HardwareEventRecorderGpu {
             // torn down during the wait is the real concern; check it.
             if (encoder == null) {
                 logger.warn("triggerEventRecording: encoder torn down during format wait");
-                if (tempFile != null && tempFile.exists()) tempFile.delete();
+                if (tempFile != null && RemovableStorageFs.exists(tempFile)) RemovableStorageFs.delete(tempFile);
                 tempFile = null;
                 return false;
             }
@@ -3287,8 +4325,7 @@ public class HardwareEventRecorderGpu {
             boolean openEnospc = false;
             synchronized (muxerLock) {
                 try {
-                    muxer = new MediaMuxer(tempFile.getAbsolutePath(),
-                            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                    muxer = RemovableStorageFs.newMuxer(new java.io.File(tempFile.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
                     // ISO 6709 location box in the moov atom. Apple Photos,
                     // GoPro Quik, VLC and most map-aware libraries surface
@@ -3316,6 +4353,7 @@ public class HardwareEventRecorderGpu {
                     audioTrackIndex = maybeAddAudioTrack(muxer);
                     muxer.start();
                     muxerStarted = true;
+                    openJournalLocked(tempFile, savedFormat);
                     logger.info("Muxer started with saved format (videoTrack="
                         + trackIndex + ", audioTrack=" + audioTrackIndex + ")");
                     muxerOk = true;
@@ -3333,21 +4371,13 @@ public class HardwareEventRecorderGpu {
             }
             if (!muxerOk) {
                 if (openEnospc) noteFolderEnospc(tempFile);
-                if (tempFile != null && tempFile.exists()) tempFile.delete();
+                if (tempFile != null && RemovableStorageFs.exists(tempFile)) RemovableStorageFs.delete(tempFile);
                 tempFile = null;
                 return false;
             }
 
-            // Consume the one-shot barrier only after a valid muxer exists.
-            // A failed open must leave the barrier armed for the retry path.
-            final boolean firstPostSentryDriveClip = driveBarrier > 0L;
-            if (firstPostSentryDriveClip) {
-                driveFrameBarrierMs.compareAndSet(driveBarrier, 0L);
-                logger.info("First ACC ON drive muxer: starting live-only (no parked pre-roll)");
-            }
-
             boolean videoPreRecordCursorAcquired = false;
-            if (!firstPostSentryDriveClip && !manualClipExportInProgress
+            if (!manualClipExportInProgress
                     && savedFormat != null && preRecordBuffer != null) {
                 // SOTA: streaming flush. beginFlush() takes a seqlock-validated
                 // snapshot and pins the byte-arena read frontier. The drainer
@@ -3363,8 +4393,13 @@ public class HardwareEventRecorderGpu {
                 long requestedStartPtsUs = latestPtsUs == Long.MIN_VALUE
                         ? Long.MIN_VALUE
                         : latestPtsUs - Math.max(1, preRecordDurationSeconds) * 1_000_000L;
+                long fencePtsUs = takePreRecordFence();
+                boolean fenced = fencePtsUs != Long.MIN_VALUE;
                 H264ByteRingBuffer.Cursor cursor = latestPtsUs == Long.MIN_VALUE
+                        || (fenced && latestPtsUs <= fencePtsUs)
                         ? null
+                        : fenced
+                        ? preRecordBuffer.beginFlushRangeAfter(fencePtsUs, requestedStartPtsUs, latestPtsUs)
                         : preRecordBuffer.beginFlushRange(requestedStartPtsUs, latestPtsUs);
                 if (cursor != null) {
                     videoPreRecordCursorAcquired = true;
@@ -3375,6 +4410,21 @@ public class HardwareEventRecorderGpu {
                     logger.info(String.format(
                         "Pre-record flush armed: %d packets (%.1f sec, %.1f MB) — streaming via cursor",
                         cursor.remaining(), preRecordDuration, flushBytes / 1024.0 / 1024.0));
+                    if (actualPreRecordDurationMs + PRE_RECORD_SHORTFALL_TOLERANCE_MS
+                            < Math.max(1, preRecordDurationSeconds) * 1000L) {
+                        long oldestPtsUs = preRecordBuffer.getOldestPtsUs();
+                        double heldSec = oldestPtsUs == Long.MIN_VALUE ? 0.0
+                                : Math.max(0L, latestPtsUs - oldestPtsUs) / 1_000_000.0;
+                        logger.warn(String.format(
+                            "Pre-record shortfall: %.1f s of %d s requested — history held %.1f s "
+                                + "(%d MB arena, encoding at %.1f Mbps%s)",
+                            preRecordDuration, Math.max(1, preRecordDurationSeconds), heldSec,
+                            preRecordBuffer.getBudgetBytes() / 1024 / 1024,
+                            bitrate / 1_000_000.0,
+                            fenced ? ", trimmed at ACC on" : ""));
+                    }
+                } else if (fenced) {
+                    logger.info("Pre-record flush skipped — no keyframe since ACC ON");
                 } else {
                     logger.warn("Pre-record flush skipped — no keyframe in buffer");
                 }
@@ -3403,19 +4453,17 @@ public class HardwareEventRecorderGpu {
                     logger.info("Audio pre-record flush skipped: no matching video cursor "
                         + "(" + audioPackets.size() + " ring packets discarded)");
                 } else if (audioTrackIndex >= 0 && !audioPackets.isEmpty()) {
-                    // Use the youngest ring packet's PTS as the time anchor
-                    // for the pre-record window. This avoids the
-                    // cross-process clock-domain assumption (daemon's
-                    // System.nanoTime() vs app's System.nanoTime() — same
-                    // kernel CLOCK_MONOTONIC backing on Android, but no
-                    // contractual guarantee).
-                    //
-                    // Ring is FIFO insertion order; pushAudioPacket sends
-                    // PTSs monotonically, so the last packet is the
-                    // youngest.
+                    // Audio spans the video pre-roll, which starts at the keyframe before the
+                    // requested window; the youngest packet (ring is FIFO) bounds it if clocks disagree.
                     long anchorPtsUs = audioPackets.get(audioPackets.size() - 1).ptsUs;
                     long minPtsUs = anchorPtsUs
                         - Math.max(1, preRecordDurationSeconds) * 1_000_000L;
+                    if (historyCursor != null) {
+                        long videoStartPtsUs = historyCursor.getStartPtsUs();
+                        long videoSpanUs = Math.max(0L, historyCursor.getEndPtsUs() - videoStartPtsUs);
+                        minPtsUs = Math.max(videoStartPtsUs,
+                            anchorPtsUs - videoSpanUs - AUDIO_PRE_ROLL_CLOCK_SLACK_US);
+                    }
                     java.util.List<AacCircularBuffer.Packet> filteredPackets =
                             new java.util.ArrayList<>(audioPackets.size());
                     int filtered = 0;
@@ -3429,7 +4477,8 @@ public class HardwareEventRecorderGpu {
                     stagedHistoryAudio = filteredPackets;
                     logger.info("Audio pre-record staged: " + filteredPackets.size()
                         + " packets, " + filtered + " filtered as out-of-window"
-                        + " (window=" + preRecordDurationSeconds + "s, anchor="
+                        + " (window=" + preRecordDurationSeconds + "s, from="
+                        + (anchorPtsUs - minPtsUs) / 1000 + "ms before anchor="
                         + anchorPtsUs + "us)");
                 } else if (!audioPackets.isEmpty()) {
                     // Audio enabled but no muxer track — packets discarded.
@@ -3451,12 +4500,14 @@ public class HardwareEventRecorderGpu {
             // second history write (the GL-watchdog crash this fixes).
             // flushInProgress stays true until the writer completes the job;
             // it remains the manual-replay mutual-exclusion signal.
+            boolean tlHistoryQueued = false;
             if (historyCursor != null) {
                 MuxerPacket historyJob = new MuxerPacket();
                 historyJob.historyCursor = historyCursor;
                 historyJob.historyAudio = stagedHistoryAudio;
                 flushInProgress = true;
                 if (muxerWriteQueue.offerFirst(historyJob)) {
+                    tlHistoryQueued = true;
                     // Queue owns the cursor from here (drains close it).
                     historyCursor = null;
                     stagedHistoryAudio = null;
@@ -3475,6 +4526,7 @@ public class HardwareEventRecorderGpu {
             }
             startTimeNs = System.nanoTime();
             segmentStartTime = System.currentTimeMillis();
+            try { com.overdrive.app.server.timeline.RecordingSpanHints.open(outputPath, null, segmentStartTime - (tlHistoryQueued ? actualPreRecordDurationMs : 0L)); } catch (Throwable ignored) { }
             segmentNumber = 0;
             segmentBasePath = outputPath.replaceAll("\\.mp4$", "");
             dropPendingSegmentMove();
@@ -3486,12 +4538,15 @@ public class HardwareEventRecorderGpu {
             // never mutate this one's engine state.
             rotationAwaitingSplice = false;
             pendingForceAudioVerify = false;
+            audioUpgradeRotationRequested = false;
             rotationInFlight.set(false);
             recordingGeneration++;
+            recordingSessionId++;
             synchronized (listenerEpochLock) {
                 listenerGeneration++;
             }
             awaitLiveMuxerKeyframe = true;
+            videoResyncPending = false;
             isWritingToFile = true;
             recording = true;
 
@@ -3542,12 +4597,15 @@ public class HardwareEventRecorderGpu {
                     try { muxer.release(); } catch (Exception ignored) {}
                     muxer = null;
                 }
+                SegmentJournal stale = takeJournalLocked();
+                if (stale != null) stale.abandon();
                 muxerStarted = false;
                 trackIndex = -1;
                 audioTrackIndex = -1;
             }
-            if (tempFile != null && tempFile.exists()) tempFile.delete();
+            if (tempFile != null && RemovableStorageFs.exists(tempFile)) RemovableStorageFs.delete(tempFile);
             tempFile = null;
+            try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
             isWritingToFile = false;
             recording = false;
             return false;
@@ -3792,7 +4850,7 @@ public class HardwareEventRecorderGpu {
         // Step 1: Stop drainer thread BEFORE touching the muxer.
         // The drainer may be in the middle of muxer.writeSampleData() — 
         // calling muxer.stop() concurrently corrupts the MP4 (broken moov atom).
-        if (!stopDrainerThread()) {
+        if (!stopDrainerThread(releaseClosing ? WRITER_JOIN_MS : CLOSE_FINALIZE_WAIT_MS)) {
             // WEDGED worker (audit follow-up): the codec drainer or the disk
             // writer is still alive — possibly inside dequeueOutputBuffer or
             // writeSampleData — which makes every next step of this close unsafe:
@@ -3912,13 +4970,20 @@ public class HardwareEventRecorderGpu {
         synchronized (muxerLock) {
             MuxerPacket packet;
             while ((packet = muxerWriteQueue.poll()) != null) {
+                // An unexecuted ROTATE ticket's frame is the reference for the
+                // leftovers behind it: keep it, in order, as a plain sample.
+                if (packet.trackKind == TRACK_KIND_ROTATE && packet.sessionId >= 0
+                        && packet.sessionId == recordingSessionId) {
+                    packet.trackKind = TRACK_KIND_VIDEO;
+                    packet.sessionId = -1;
+                    seg.leftovers.add(packet);
+                    continue;
+                }
                 // Control entries: a still-queued FLUSH_HISTORY job (instant
                 // stop right after trigger) has its cursor closed safely —
                 // writing multi-seconds of history on this close path is
-                // exactly the stall the job design avoids. An unexecuted
-                // ROTATE ticket is moot (we're closing): recycle it; the arm
-                // flags are cleared below alongside isWritingToFile. Without
-                // this check a ROTATE ticket would be muxed as a sample.
+                // exactly the stall the job design avoids. The arm flags are
+                // cleared below alongside isWritingToFile.
                 if (packet.isControl()) {
                     discardQueuedPacket(packet);
                     continue;
@@ -3934,12 +4999,20 @@ public class HardwareEventRecorderGpu {
             seg.audioTrackIndex = audioTrackIndex;
             seg.tempFile = tempFile;
             seg.outputPath = outputPath;
+            rememberLensTag(outputPath, segLensRawFrames > segLensOtherFrames,
+                    segLensStripFrames * 2 > segLensRawFrames, segmentStartTime);
             seg.segmentNumber = segmentNumber;
             seg.ptsOriginUs = ptsOriginUs;
             seg.lastSourcePtsUs = lastSourcePtsUs;
+            seg.lastSourceDrainUs = lastSourceDrainUs;
             seg.firstFramePtsUs = firstFramePtsUs;
             seg.lastFramePtsUs = lastFramePtsUs;
             seg.lastAudioPtsUs = lastAudioPtsUs;
+            AudioConfig segAudio = audioConfig;
+            if (segAudio != null) {
+                seg.audioSilence = AacGapFill.silentFrame(segAudio.csd0, segAudio.channelCount);
+                seg.audioSampleRate = segAudio.sampleRate;
+            }
             seg.recordedFrames = recordedFrames;
             // SNAPSHOT the abort verdict BEFORE the drainer restart below:
             // startDrainerThread starts a FRESH disk writer, and
@@ -3962,14 +5035,15 @@ public class HardwareEventRecorderGpu {
             // isWritingToFile is cleared under the lock so the format-change
             // handler can't reopen the muxer.
             awaitLiveMuxerKeyframe = false;
+            videoResyncPending = false;
             isWritingToFile = false;
+            try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
 
             // Writer-owned rotation teardown: kill any outstanding arm and
-            // invalidate ROTATE tickets. A ticket still queued was recycled
-            // by the drain above; a ticket the writer already dequeued (and
-            // is blocked holding) fails its generation re-check under this
-            // same lock and abandons. pendingForceAudioVerify dies with the
-            // recording.
+            // invalidate ROTATE tickets. A ticket still queued became a
+            // leftover in the drain above; a ticket the writer already
+            // dequeued fails its generation re-check and abandons.
+            // pendingForceAudioVerify dies with the recording.
             rotationAwaitingSplice = false;
             pendingForceAudioVerify = false;
             rotationInFlight.set(false);
@@ -3978,6 +5052,7 @@ public class HardwareEventRecorderGpu {
             // The muxer now belongs to the finalizer. Nulling the live
             // reference under the lock is what makes it safe to stop() it
             // off-lock later (same contract as the rotation swap).
+            seg.journal = takeJournalLocked();
             muxerStarted = false;
             muxer = null;
             trackIndex = -1;
@@ -3988,10 +5063,16 @@ public class HardwareEventRecorderGpu {
             // the finalizer works on its own copies and a successor trigger
             // may re-seed these fields before it finishes.
             recordedFrames = 0;
+            segLensRawFrames = 0;
+            segLensOtherFrames = 0;
+            segLensStripFrames = 0;
+            lensCutPendingPts.set(Long.MIN_VALUE);
             firstFramePtsUs = -1;
             lastFramePtsUs = -1;
+            writtenVideoSpanUs = -1L;
             ptsOriginUs = -1;
             lastSourcePtsUs = -1;
+            lastSourceDrainUs = -1;
             lastAudioPtsUs = -1L;
             segmentStartTime = 0;
             segmentNumber = 0;
@@ -4038,6 +5119,9 @@ public class HardwareEventRecorderGpu {
      * hostage for the life of the process.
      */
     private static final long CLOSE_FINALIZE_WAIT_MS = 5_000L;
+    // Teardown join; an event close waits CLOSE_FINALIZE_WAIT_MS, since an SD write can stall past 2 s and still return.
+    private static final long WRITER_JOIN_MS = 2_000L;
+    private boolean releaseClosing; // startStopLock
 
     /**
      * Snapshot of the segment being CLOSED, detached from the live instance
@@ -4057,11 +5141,15 @@ public class HardwareEventRecorderGpu {
         final java.util.ArrayList<MuxerPacket> leftovers = new java.util.ArrayList<>();
         long ptsOriginUs = -1;
         long lastSourcePtsUs = -1;
+        long lastSourceDrainUs = -1;
         long firstFramePtsUs = -1;
         long lastFramePtsUs = -1;
         long lastAudioPtsUs = -1L;
+        byte[] audioSilence;   // null = no gap fill
+        int audioSampleRate;
         int recordedFrames;
         boolean aborted;
+        SegmentJournal journal;
         // elapsedRealtime (waitForFinalizers' clock) at which closeEventRecording() stops waiting.
         long joinDeadlineMs;
         com.overdrive.app.geo.GeoSnapshot startGeo;   // null = no start fix
@@ -4086,7 +5174,7 @@ public class HardwareEventRecorderGpu {
         }
         if (seg.lastSourcePtsUs >= 0) {
             long sourceGap = info.presentationTimeUs - seg.lastSourcePtsUs;
-            if (sourceGap < 0 || sourceGap > MAX_PLAUSIBLE_INTERFRAME_GAP_US) {
+            if (isPtsDiscontinuity(sourceGap, packet.drainUs, seg.lastSourceDrainUs)) {
                 long frameIntervalUs = seg.fps > 0 ? (1_000_000L / seg.fps) : 33_333L;
                 long targetRebased = (seg.lastFramePtsUs >= 0 ? seg.lastFramePtsUs : 0)
                         + frameIntervalUs;
@@ -4094,6 +5182,7 @@ public class HardwareEventRecorderGpu {
             }
         }
         seg.lastSourcePtsUs = info.presentationTimeUs;
+        seg.lastSourceDrainUs = packet.drainUs;
         long rebasedPts = info.presentationTimeUs - seg.ptsOriginUs;
         if (rebasedPts < 0) rebasedPts = 0;
         if (seg.firstFramePtsUs >= 0 && rebasedPts <= seg.lastFramePtsUs) {
@@ -4122,6 +5211,19 @@ public class HardwareEventRecorderGpu {
         final MediaCodec.BufferInfo info = packet.info;
         long rebasedPts = info.presentationTimeUs - seg.ptsOriginUs;
         if (rebasedPts < 0 || rebasedPts <= seg.lastAudioPtsUs) return false;
+        if (seg.audioSilence != null
+                && AacGapFill.hasGap(seg.lastAudioPtsUs, rebasedPts, seg.audioSampleRate)
+                && rebasedPts - Math.max(0L, seg.lastAudioPtsUs) <= AUDIO_GAP_FILL_MAX_US
+                && rebasedPts <= Math.max(0L, seg.lastFramePtsUs) + AUDIO_GAP_FILL_MAX_US) {
+            AacGapFill fill = new AacGapFill(seg.muxer, seg.audioTrackIndex, seg.audioSilence,
+                seg.audioSampleRate, seg.lastAudioPtsUs);
+            try {
+                fill.fillSilenceBefore(rebasedPts);
+            } catch (Exception ignored) {
+                // The packet itself is still written below.
+            }
+            seg.lastAudioPtsUs = fill.lastPtsUs;
+        }
         long absolutePts = info.presentationTimeUs;
         info.presentationTimeUs = rebasedPts;
         try {
@@ -4157,10 +5259,6 @@ public class HardwareEventRecorderGpu {
         inFlightFinalizers.incrementAndGet();
         final Runnable work = () -> {
             try {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
                 finalizeClosedSegment(seg);
             } catch (Throwable t) {
                 logger.error("Close finalizer failed unexpectedly: " + t.getMessage(), t);
@@ -4179,9 +5277,9 @@ public class HardwareEventRecorderGpu {
                 }
             }
         };
-        Thread t = new Thread(work, "GpuSegmentFinalizer-close-" + seg.segmentNumber);
-        t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 1);
+        // The recording's own file work: muxer stop, rename, index.
+        Thread t = com.overdrive.app.daemon.DaemonThreads.thread("GpuSegmentFinalizer-close-" + seg.segmentNumber,
+                com.overdrive.app.daemon.DaemonThreads.Work.RECORDING_IO, work);
         try {
             t.start();
         } catch (Throwable startFailure) {
@@ -4238,13 +5336,20 @@ public class HardwareEventRecorderGpu {
     }
 
     private static int renameErrno(File from, File to) {
+        boolean routedFrom = RemovableStorageFs.isRouted(from);
+        if (routedFrom || RemovableStorageFs.isRouted(to)) {
+            if (routedFrom != RemovableStorageFs.isRouted(to)) return android.system.OsConstants.EXDEV;
+            if (RemovableStorageFs.renameTo(from, to)) return 0;
+            return RemovableStorageFs.exists(from)
+                    ? android.system.OsConstants.EIO : android.system.OsConstants.ENOENT;
+        }
         try {
             android.system.Os.rename(from.getAbsolutePath(), to.getAbsolutePath());
             return 0;
         } catch (android.system.ErrnoException e) {
             return e.errno;
         } catch (RuntimeException e) {
-            return from.renameTo(to) ? 0 : -1;  // Os unavailable (JVM test stubs)
+            return RemovableStorageFs.renameTo(from, to) ? 0 : -1;  // Os unavailable (JVM test stubs)
         }
     }
 
@@ -4267,6 +5372,7 @@ public class HardwareEventRecorderGpu {
     }
 
     private void finalizeClosedSegment(final ClosingSegment seg) {
+        if (seg.journal != null) seg.journal.close();
         // 1. Leftover flush — the packets the disk writer had not yet written
         //    when it was stopped, plus the close path's bounded final drain.
         int flushed = 0;
@@ -4324,9 +5430,10 @@ public class HardwareEventRecorderGpu {
         //    "60 MB file that won't play" symptom.
         final File tempFile = seg.tempFile;
         final String outputPath = seg.outputPath;
+        try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
         final boolean recordingBroken = !stopOk || seg.aborted;
-        if (tempFile != null && outputPath != null && tempFile.exists()) {
-            if (!recordingBroken && seg.recordedFrames > 0 && tempFile.length() > 1024) {
+        if (tempFile != null && outputPath != null && RemovableStorageFs.exists(tempFile)) {
+            if (!recordingBroken && seg.recordedFrames > 0 && RemovableStorageFs.length(tempFile) > 1024) {
                 File finalFile = new File(outputPath);
                 int renameErrno = renameWithFolderRelief(tempFile, finalFile,
                         () -> closeReliefWaitMs(seg),
@@ -4340,7 +5447,7 @@ public class HardwareEventRecorderGpu {
                             : seg.recordedFrames / (float) Math.max(1, seg.fps);
                     lastFinalizedDurationSec = Math.max(0, Math.round(durationSec));
                     logger.info(String.format("Event saved: %s (segment %d, %d frames, %.1f sec, %d KB, codec=%s, bitrate=%d Mbps)",
-                            finalFile.getName(), seg.segmentNumber, seg.recordedFrames, durationSec, finalFile.length() / 1024,
+                            finalFile.getName(), seg.segmentNumber, seg.recordedFrames, durationSec, RemovableStorageFs.length(finalFile) / 1024,
                             MediaFormat.MIMETYPE_VIDEO_HEVC.equals(seg.codecMime) ? "H.265" : "H.264",
                             seg.bitrate / 1_000_000));
 
@@ -4384,7 +5491,7 @@ public class HardwareEventRecorderGpu {
 
                     // Geo sidecar for non-sentry flows (cam_*, proximity_*).
                     // Sentry events (event_*.mp4) use the richer path
-                    // through SurveillanceEngineGpu.scheduleSegmentMetadataFlush
+                    // through SurveillanceEngineGpu.scheduleSegmentMetadataFlushWithSnapshot
                     // which produces the v3 sidecar with actors/hero +
                     // geo. Dashcam + proximity recordings have no actor
                     // tracking, so they get a lighter sidecar covering
@@ -4409,26 +5516,26 @@ public class HardwareEventRecorderGpu {
                 } else {
                     logger.error("Failed to rename temp file (" + errnoLabel(renameErrno)
                             + ") — deleting orphan");
-                    tempFile.delete();
+                    RemovableStorageFs.delete(tempFile);
                 }
             } else if (recordingBroken) {
                 // Quarantine: keep evidence under a sidecar extension so the
                 // recordings UI's *.mp4 listing doesn't pick it up. An
                 // operator can still find it on disk for diagnostics.
                 File broken = new File(outputPath + ".broken");
-                if (!tempFile.renameTo(broken)) {
+                if (!RemovableStorageFs.renameTo(tempFile, broken)) {
                     logger.warn("Quarantine rename failed; deleting broken tmp: " + tempFile.getName());
-                    tempFile.delete();
+                    RemovableStorageFs.delete(tempFile);
                 } else {
                     logger.warn("Quarantined broken recording (stopOk=" + stopOk
                             + ", writerAborted=" + seg.aborted
-                            + ", " + (broken.length() / 1024) + " KB): " + broken.getName());
+                            + ", " + (RemovableStorageFs.length(broken) / 1024) + " KB): " + broken.getName());
                 }
             } else {
                 // Empty / sub-1KB recording — drop it silently.
                 logger.warn("Deleting empty/corrupt temp file: " + tempFile.getName() +
-                        " (frames=" + seg.recordedFrames + ", size=" + tempFile.length() + ")");
-                tempFile.delete();
+                        " (frames=" + seg.recordedFrames + ", size=" + RemovableStorageFs.length(tempFile) + ")");
+                RemovableStorageFs.delete(tempFile);
             }
 
             // Every FAILURE branch above unlinks (or renames to .broken) a
@@ -4445,6 +5552,7 @@ public class HardwareEventRecorderGpu {
                 // StorageManager may not be initialised in every process.
             }
         }
+        SegmentJournal.deleteFor(tempFile);
     }
 
     /**
@@ -4602,25 +5710,6 @@ public class HardwareEventRecorderGpu {
         return lastEncodedFrameElapsedMs;
     }
 
-    /** Keep the first drive file closed until coded video arrives after ACC ON. */
-    public void requireFreshFrameForNextDriveClip() {
-        driveFrameBarrierMs.set(android.os.SystemClock.elapsedRealtime());
-        logger.info("ACC ON drive frame barrier armed");
-    }
-
-    /**
-     * Returns true while the first post-ACC cam_* file must wait for a new
-     * encoded frame. The caller can defer the start without reporting a
-     * storage write fault or creating an empty MP4.
-     */
-    public boolean isWaitingForFreshDriveFrame(String outputPath) {
-        long barrier = driveFrameBarrierMs.get();
-        return barrier > 0L
-                && outputPath != null
-                && new File(outputPath).getName().startsWith("cam_")
-                && lastEncodedFrameElapsedMs <= barrier;
-    }
-
     /**
      * @return wall-clock ms (System.currentTimeMillis) of the last VIDEO
      *         sample actually written to the muxer (disk). Seeded at segment
@@ -4700,6 +5789,7 @@ public class HardwareEventRecorderGpu {
      * immediately from live frames.
      */
     public boolean tryReserveManualClip() {
+        CameraLoadProbe.recordingStarting("recording");
         synchronized (startStopLock) {
             if (flushInProgress || manualClipExportInProgress) return false;
             manualClipExportInProgress = true;
@@ -4744,6 +5834,9 @@ public class HardwareEventRecorderGpu {
                                     long startPtsUs, long endPtsUs,
                                     boolean allowStartTruncation) {
         if (outputProvider == null || startPtsUs > endPtsUs) return false;
+        final long tlExportWallMs = System.currentTimeMillis();
+        // Ring's newest PTS and the wall time read with it: anchors the replay's last frame.
+        final long[] tlRingNow = {Long.MIN_VALUE, 0L};
 
         final H264ByteRingBuffer.Cursor cursor;
         final MediaFormat videoFormat;
@@ -4768,6 +5861,10 @@ public class HardwareEventRecorderGpu {
                 if (reservationAcquiredHere) manualClipExportInProgress = false;
                 return false;
             }
+            try {
+                tlRingNow[0] = ring.getLatestPtsUs();
+                tlRingNow[1] = System.currentTimeMillis();
+            } catch (Throwable ignored) { }
 
             cursor = ring.beginStrongFlushRange(startPtsUs, endPtsUs);
             if (cursor == null) {
@@ -4808,8 +5905,8 @@ public class HardwareEventRecorderGpu {
         }
 
         try {
-            // Snapshot immutable AAC packet references immediately after the
-            // video pin. Slow storage resolution must not evict the first audio
+            // Snapshot independent AAC packets immediately after the video pin.
+            // Slow storage resolution must not evict the first audio
             // seconds of a full 60-second replay from its independent ring.
             java.util.List<AacCircularBuffer.Packet> audioPackets =
                     aacRing.snapshotRange(cursor.getStartPtsUs(), cursor.getEndPtsUs());
@@ -4831,6 +5928,9 @@ public class HardwareEventRecorderGpu {
             boolean tempOwned = false;
             boolean stopOk = false;
             int videoFrames = 0;
+            int replayLensRaw = 0;
+            int replayLensOther = 0;
+            int replayLensStrip = 0;
             long firstVideoPtsUs = -1L;
             long lastVideoPtsUs = -1L;
             long lastSourceVideoPtsUs = -1L;
@@ -4838,17 +5938,16 @@ public class HardwareEventRecorderGpu {
 
             try {
                 File parent = temp.getParentFile();
-                if (parent != null && !parent.exists()
-                        && !parent.mkdirs() && !parent.exists()) {
+                if (parent != null && !RemovableStorageFs.exists(parent)
+                        && !RemovableStorageFs.mkdirs(parent) && !RemovableStorageFs.exists(parent)) {
                     return false;
                 }
                 // Never delete an unknown .tmp. Another writer may have won a
                 // path race; replay_* normally makes that impossible, but the
                 // refusal keeps this method non-destructive by construction.
-                if (temp.exists() || outputFile.exists()) return false;
+                if (RemovableStorageFs.exists(temp) || RemovableStorageFs.exists(outputFile)) return false;
 
-                clipMuxer = new MediaMuxer(temp.getAbsolutePath(),
-                        MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                clipMuxer = RemovableStorageFs.newMuxer(new java.io.File(temp.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                 tempOwned = true;
                 int videoTrack = clipMuxer.addTrack(videoFormat);
                 int clipAudioTrack = -1;
@@ -4881,6 +5980,10 @@ public class HardwareEventRecorderGpu {
                     long sourcePtsUs = info.presentationTimeUs;
                     if (firstVideoPtsUs < 0L) firstVideoPtsUs = sourcePtsUs;
                     lastVideoPtsUs = sourcePtsUs;
+                    int lens = lensStateAt(sourcePtsUs);
+                    if (lens != LENS_OTHER) replayLensRaw++;
+                    else replayLensOther++;
+                    if (lens == LENS_STRIP) replayLensStrip++;
                     long muxedPtsUs;
                     if (lastSourceVideoPtsUs < 0L) {
                         muxedPtsUs = 0L;
@@ -4906,11 +6009,22 @@ public class HardwareEventRecorderGpu {
                 if (complete && clipAudioTrack >= 0 && firstVideoPtsUs >= 0L) {
                     MediaCodec.BufferInfo audioInfo = new MediaCodec.BufferInfo();
                     long lastWrittenAudioPtsUs = -1L;
+                    AudioConfig clipAudio = audioConfig;
+                    AacGapFill clipFill = clipAudio == null ? null : new AacGapFill(clipMuxer,
+                        clipAudioTrack, AacGapFill.silentFrame(clipAudio.csd0, clipAudio.channelCount),
+                        clipAudio.sampleRate, -1L);
                     for (AacCircularBuffer.Packet packet : audioPackets) {
                         if (packet.ptsUs < firstVideoPtsUs || packet.ptsUs > lastVideoPtsUs) continue;
                         long rebasedPtsUs = packet.ptsUs - firstVideoPtsUs;
                         if (rebasedPtsUs <= lastWrittenAudioPtsUs) {
                             rebasedPtsUs = lastWrittenAudioPtsUs + 1L;
+                        }
+                        if (clipFill != null
+                                && AacGapFill.hasGap(lastWrittenAudioPtsUs, rebasedPtsUs, clipAudio.sampleRate)
+                                && rebasedPtsUs - Math.max(0L, lastWrittenAudioPtsUs) <= AUDIO_GAP_FILL_MAX_US) {
+                            clipFill.lastPtsUs = lastWrittenAudioPtsUs;
+                            clipFill.fillSilenceBefore(rebasedPtsUs);
+                            lastWrittenAudioPtsUs = clipFill.lastPtsUs;
                         }
                         ByteBuffer audioData = ByteBuffer.wrap(packet.data);
                         audioInfo.set(0, packet.data.length, rebasedPtsUs, 0);
@@ -4937,29 +6051,40 @@ public class HardwareEventRecorderGpu {
                 }
             }
 
-            if (!stopOk || videoFrames <= 0 || !temp.exists() || temp.length() <= 1024L) {
-                if (tempOwned && temp.exists() && !temp.delete()) {
+            if (!stopOk || videoFrames <= 0 || !RemovableStorageFs.exists(temp) || RemovableStorageFs.length(temp) <= 1024L) {
+                if (tempOwned && RemovableStorageFs.exists(temp) && !RemovableStorageFs.delete(temp)) {
                     logger.warn("Could not delete failed manual clip temp: " + temp.getName());
                 }
                 return false;
             }
-            if (outputFile.exists()) {
+            if (RemovableStorageFs.exists(outputFile)) {
                 logger.warn("Could not finalize manual clip: destination appeared during export");
-                if (tempOwned) temp.delete();
+                if (tempOwned) RemovableStorageFs.delete(temp);
                 return false;
             }
-            if (!temp.renameTo(outputFile)) {
+            // Before the rename, so the index's first look at the file already has its start.
+            try {
+                long tlLastWall = tlRingNow[0] != Long.MIN_VALUE && tlRingNow[0] >= lastVideoPtsUs
+                        ? tlRingNow[1] - (tlRingNow[0] - lastVideoPtsUs) / 1000L : tlExportWallMs;
+                com.overdrive.app.server.timeline.RecordingSpanHints.record(outputFile.getName(), "replay", tlLastWall - (lastVideoPtsUs - firstVideoPtsUs) / 1000L);
+            } catch (Throwable ignored) { }
+            if (!RemovableStorageFs.renameTo(temp, outputFile)) {
                 logger.warn("Could not finalize manual clip: " + outputFile.getAbsolutePath());
-                if (tempOwned) temp.delete();
+                if (tempOwned) RemovableStorageFs.delete(temp);
                 return false;
             }
 
+            // No sidecar writer runs for replays: the tag goes on disk here.
+            boolean replayRaw = replayLensRaw > replayLensOther;
+            rememberLensTag(outputFile.getAbsolutePath(), replayRaw, replayLensStrip * 2 > replayLensRaw,
+                    tlExportWallMs - Math.max(0L, lastVideoPtsUs - firstVideoPtsUs) / 1000L);
+            if (replayRaw) LensTag.writeSidecarIfAbsent(outputFile);
             double durationSec = lastMuxedVideoPtsUs > 0L
                     ? lastMuxedVideoPtsUs / 1_000_000.0 : 0.0;
             logger.info(String.format(Locale.US,
                     "Manual clip exported: %s (%d frames, %.1fs, %.1fMB)",
                     outputFile.getName(), videoFrames, durationSec,
-                    outputFile.length() / 1024.0 / 1024.0));
+                    RemovableStorageFs.length(outputFile) / 1024.0 / 1024.0));
             return true;
         } finally {
             cursor.close();
@@ -4977,15 +6102,6 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    /**
-     * Gets the number of recorded frames.
-     * 
-     * @return Frame count
-     */
-    public int getRecordedFrames() {
-        return recordedFrames;
-    }
-    
     /**
      * Get the actual duration of the pre-record buffer that was flushed.
      * This may be longer than the configured preRecordMs because the H.264
@@ -5055,12 +6171,19 @@ public class HardwareEventRecorderGpu {
         //      first so any in-flight close path observes it.
         //   4. encoder.stop() + release().
         if (recording) {
-            stopRecording();
+            releaseClosing = true;
+            try {
+                stopRecording();
+            } finally {
+                releaseClosing = false;
+            }
         }
         // Suppress further drainer restarts — closeEventRecording already
         // restarted it; we want the FINAL stop to stick.
         drainerRestartSuppressed = true;
-        boolean drainerExited = stopDrainerThread();
+        boolean drainerExited = stopDrainerThread(WRITER_JOIN_MS);
+        // No CPU frame may write into codec buffers past this point.
+        closeCpuInput();
         // Combined verdict: this stop's result AND the terminal latch. release()
         // can be the FIRST discovery of a wedge (nothing was recording, so the
         // recording-close escalation never ran) — escalate HERE rather than
@@ -5139,6 +6262,7 @@ public class HardwareEventRecorderGpu {
             inputSurface.release();
             inputSurface = null;
         }
+        releaseWriterInput();
 
         // Drop our reference to the byte ring. Two paths:
         //
@@ -5157,6 +6281,10 @@ public class HardwareEventRecorderGpu {
         //       to read from it.
         preRecordBuffer = null;
         preRecordBufferIsInstance = false;
+        if (holdsSharedRing) {
+            holdsSharedRing = false;
+            onSharedRingDetached(android.os.SystemClock.elapsedRealtime());
+        }
 
         // Drain the per-instance muxer packet pools. Without this drain,
         // a bitrate-only reinit (release → new encoder) leaves the old
@@ -5221,17 +6349,9 @@ public class HardwareEventRecorderGpu {
         drainerThread = new Thread(() -> {
             // Audit-driven: drainer is on the realtime-critical path. If it
             // gets scheduled out for >50ms, the encoder's output pool fills
-            // and eglSwap on the GL thread backpressures. Bump Linux nice
-            // priority to match the disk writer (FOREGROUND, -2). Without
-            // this, drainer ran at default nice 0 and could be preempted by
-            // any other normal-priority work.
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_FOREGROUND);
-                logger.debug("Drainer thread nice set to FOREGROUND");
-            } catch (Throwable t) {
-                logger.warn("Drainer thread priority bump failed: " + t.getMessage());
-            }
+            // and eglSwap on the GL thread backpressures. So it runs on the
+            // camera's tier with the GL thread it feeds and the disk writer.
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             logger.info("Encoder drainer thread started");
             // SOTA Tier-A: replace poll+sleep with the encoder's native
             // blocking dequeue. Previously we did dequeueOutputBuffer(timeout=0)
@@ -5245,9 +6365,9 @@ public class HardwareEventRecorderGpu {
             // drainEncoderInternal() now wakes us the instant a packet is
             // ready — no idle time, no polling.
             //
-            // FIX H1: adaptive empty-drain backoff. The 10 ms blocking
-            // dequeue inside drainEncoderInternal() ALREADY paces idle
-            // ticks; an unconditional 4 ms sleep on top of it just stacks
+            // FIX H1: adaptive empty-drain backoff. The blocking dequeue
+            // inside drainEncoderInternal() (DRAINER_DEQUEUE_TIMEOUT_US) paces
+            // idle ticks; an unconditional 4 ms sleep on top of it just stacks
             // wakeups (~250 wakeups/s when the encoder is idle, e.g. when
             // recording is paused but the pipeline is still running). When
             // frames flow we want zero added sleep so the next iteration's
@@ -5256,21 +6376,28 @@ public class HardwareEventRecorderGpu {
             // to 16 ms — at idle we converge to ~50 wakeups/s instead of
             // ~250, halving CPU at idle while preserving sub-frame
             // responsiveness when the encoder restarts producing.
+            //
+            // The first dequeue now blocks up to DRAINER_DEQUEUE_TIMEOUT_US,
+            // so a pass that waited that long in the codec needs no sleep on
+            // top. The backoff stays for passes that returned without waiting
+            // (no encoder, codec error, writer abort, format change) so those
+            // cannot hot-spin.
             long emptyDrainSleepMs = 4L;
             final long minEmptySleepMs = 4L;
             final long maxEmptySleepMs = 16L;
             while (drainerRunning) {
                 try {
-                    int drained = drainEncoderInternal();
+                    int drained = drainEncoderInternal(DRAINER_DEQUEUE_TIMEOUT_US);
                     if (drained > 0) {
                         // Real work flowed — reset backoff and skip sleep.
-                        // Next iteration's 10 ms blocking dequeue paces us.
+                        // Next iteration's blocking dequeue paces us.
+                        emptyDrainSleepMs = minEmptySleepMs;
+                    } else if (lastDrainPassWaitedInCodec) {
+                        // The codec wait was the idle pacing; go straight back.
                         emptyDrainSleepMs = minEmptySleepMs;
                     } else {
-                        // No frames — back off. The 10 ms blocking dequeue
-                        // already absorbed up to 10 ms idle, so adding
-                        // (4..16) ms here keeps the upper-bound responsiveness
-                        // at ≈26 ms — well under one frame at 30 fps.
+                        // Returned without waiting in the codec — back off
+                        // (4..16) ms so this path cannot spin.
                         Thread.sleep(emptyDrainSleepMs);
                         emptyDrainSleepMs = Math.min(maxEmptySleepMs,
                                 emptyDrainSleepMs * 2L);
@@ -5307,7 +6434,6 @@ public class HardwareEventRecorderGpu {
             logger.info("Encoder drainer thread stopped");
         }, "GpuEncoderDrainer");
 
-        drainerThread.setPriority(Thread.NORM_PRIORITY);
         drainerThread.start();
 
         // Start disk writer thread (handles muxer I/O separately from encoder dequeue)
@@ -5332,7 +6458,7 @@ public class HardwareEventRecorderGpu {
      *         still alive after the full deadline — the caller MUST NOT drain
      *         synchronously, stop the muxer, or restart the drainer.
      */
-    private boolean stopDrainerThread() {
+    private boolean stopDrainerThread(long writerJoinMs) {
         synchronized (drainerLock) {
             drainerRunning = false;
             boolean exited = true;
@@ -5373,7 +6499,7 @@ public class HardwareEventRecorderGpu {
             // is COMBINED — a wedged disk writer (possibly inside writeSampleData,
             // holding muxerLock) makes the subsequent muxer stop exactly as unsafe
             // as a wedged drainer does.
-            boolean writerExited = stopDiskWriterThread();
+            boolean writerExited = stopDiskWriterThread(writerJoinMs);
             return exited && writerExited;
         }
     }
@@ -5484,6 +6610,24 @@ public class HardwareEventRecorderGpu {
             logger.info("Drainer restarted after camera reopen");
         }
     }
+
+    /** Before init(): leave the drainer to {@link #startDeferredDrainer()}. */
+    public void setDeferDrainerStart(boolean defer) {
+        deferDrainerStart = defer;
+    }
+
+    /**
+     * Pipeline start: starts the drainer init() deferred. A no-op when it is
+     * already running. Unlike restartDrainerAfterCameraClose() it keeps the
+     * release latch, so it can never revive a released encoder.
+     */
+    public void startDeferredDrainer() {
+        if (!deferDrainerStart) return;
+        deferDrainerStart = false;
+        if (!drainerRunning) {
+            startDrainerThread();
+        }
+    }
     
     // ==================== SOTA: Disk Writer Thread ====================
     
@@ -5527,20 +6671,10 @@ public class HardwareEventRecorderGpu {
             // behind, the muxer write queue saturates and eglSwap stalls
             // the GL thread → freeze+skip in the encoded MP4.
             //
-            // Audit P2: THREAD_PRIORITY_DISPLAY (-4) is @hide and SecurityException
-            // for non-system apps on most Android builds. THREAD_PRIORITY_FOREGROUND
-            // (-2) is the public, non-restricted equivalent that nudges the
-            // scheduler in our favor without requiring system-app status. The
-            // achieved gap vs. cleanup threads (background, +10) is still ~12
-            // nice points, which is what actually matters.
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_FOREGROUND);
-                logger.debug("Disk writer thread nice set to FOREGROUND");
-            } catch (Throwable t) {
-                logger.warn("Disk writer thread priority bump failed: " + t.getMessage()
-                    + " (continuing at default)");
-            }
+            // The camera's tier, with the drainer and GL thread: the daemon (shell UID)
+            // may set -4, unlike an app, and the gap to background work (+10) is
+            // what keeps the encoder's output moving under load.
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             logger.info("Disk writer thread started");
             // SOTA: take(50ms) instead of poll()+sleep(4ms). The blocking take
             // wakes the writer the instant the drainer pushes a packet, so the
@@ -5604,7 +6738,7 @@ public class HardwareEventRecorderGpu {
                                 // mux them.
                             } else {
                                 writeRebased(muxer, trackIndex,
-                                    packet.data, packet.info);
+                                    packet.data, packet.info, packet.drainUs);
                                 // PTS tracking handled inside writeRebased.
                                 recordedFrames++;
                                 // FIX (false-GREEN): a VIDEO sample actually
@@ -5683,19 +6817,13 @@ public class HardwareEventRecorderGpu {
             logger.info("Disk writer thread stopped");
         }, "GpuDiskWriter");
         
-        // Java-level priority: NORM so the JVM thread scheduler doesn't deprioritize
-        // the writer relative to other normal-priority threads. The Linux-level
-        // nice value (set inside the Runnable above via Process.setThreadPriority)
-        // is what actually controls I/O scheduling on Android — the Java priority
-        // is mostly advisory.
-        diskWriterThread.setPriority(Thread.NORM_PRIORITY);
         diskWriterThread.start();
     }
     
     /**
      * Stops the disk writer thread, flushing any remaining packets.
      */
-    private boolean stopDiskWriterThread() {
+    private boolean stopDiskWriterThread(long joinMs) {
         diskWriterRunning = false;
         if (diskWriterThread != null) {
             // STICKY, same contract as stopDrainerThread (audit follow-up: this
@@ -5712,7 +6840,7 @@ public class HardwareEventRecorderGpu {
             boolean exited;
             try {
                 exited = com.overdrive.app.util.ThreadJoins
-                    .joinFullDeadline(deadWriter, 2000, interrupted);
+                    .joinFullDeadline(deadWriter, joinMs, interrupted);
             } finally {
                 if (interrupted[0]) {
                     Thread.currentThread().interrupt();
@@ -5721,7 +6849,7 @@ public class HardwareEventRecorderGpu {
             if (!exited) {
                 teardownWedged = true;
                 logger.error("stopDiskWriterThread: disk writer still alive after its "
-                    + "full 2s deadline — reference retained (sticky); muxer stop is "
+                    + "full " + joinMs + "ms deadline — reference retained (sticky); muxer stop is "
                     + "NOT safe and this encoder instance is terminal");
                 return false;
             }
@@ -5927,6 +7055,23 @@ public class HardwareEventRecorderGpu {
      *         not new frames produced by the encoder this tick).
      */
     private int drainEncoderInternal() {
+        return drainEncoderInternal(SYNC_DRAIN_DEQUEUE_TIMEOUT_US);
+    }
+
+    /**
+     * True when a pass's first, blocking dequeue really waited in the codec:
+     * it timed out with nothing to hand back after most of its timeout. A codec
+     * that answers "try again" early does not count, so the drainer keeps its
+     * backoff sleep instead of spinning on it.
+     */
+    static boolean drainPassWaitedInCodec(int firstResult, long timeoutUs, long waitedNs) {
+        return firstResult == MediaCodec.INFO_TRY_AGAIN_LATER
+            && timeoutUs > 0
+            && waitedNs >= timeoutUs * 1000L / 2L;
+    }
+
+    private int drainEncoderInternal(long firstDequeueTimeoutUs) {
+        lastDrainPassWaitedInCodec = false;
         if (encoder == null) {
             return 0;
         }
@@ -5951,6 +7096,7 @@ public class HardwareEventRecorderGpu {
         if (writerAbortedCorrupt && isWritingToFile) {
             logger.warn("Writer aborted — stopping recording, no rotation");
             awaitLiveMuxerKeyframe = false;
+            videoResyncPending = false;
             // Kill any outstanding rotation arm: the writer that would have
             // executed the ROTATE ticket is dead (a queued ticket is recycled
             // by the writer's own abort drain via discardQueuedPacket).
@@ -5979,6 +7125,7 @@ public class HardwareEventRecorderGpu {
                 }
             }
             isWritingToFile = false;
+            try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
             recording = false;
             dropPendingSegmentMove();  // this abort bypasses close, which would drop it
             // FIX (audit R2): also propagate the abort up to the wrapper so
@@ -6005,16 +7152,23 @@ public class HardwareEventRecorderGpu {
         }
         // Two-phase rotation liveness: an arm is outstanding but the splice
         // keyframe hasn't arrived (encoder hiccup / dropped setParameters).
-        // Re-request on a ROTATION_SYNC_REREQUEST_MS cadence. The ABSOLUTE
-        // deadline that downgrades the splice to any-video-packet is checked
-        // at capture time against rotationArmedAtMs, which never moves
-        // during an arm.
+        // Re-request on a ROTATION_SYNC_REREQUEST_MS cadence; the current
+        // segment keeps recording until a keyframe arrives.
         if (rotationAwaitingSplice && isWritingToFile
                 && rotationClockMs() - rotationLastSyncReqMs
                     > ROTATION_SYNC_REREQUEST_MS) {
             rotationLastSyncReqMs = rotationClockMs();
-            logger.warn("Rotation splice keyframe not seen in "
-                + ROTATION_SYNC_REREQUEST_MS + "ms — re-requesting sync frame");
+            logger.warn("Rotation splice keyframe not seen "
+                + (rotationLastSyncReqMs - rotationArmedAtMs)
+                + "ms after arming — re-requesting sync frame");
+            requestSyncFrame();
+        }
+        // Video resync after a refused frame: one paced sync request once the
+        // queue has room again, instead of waiting out the natural GOP.
+        if (videoResyncPending && isWritingToFile
+                && muxerWriteQueue.remainingCapacity() * 4 >= MUXER_WRITE_QUEUE_CAPACITY
+                && rotationClockMs() - lastResyncSyncReqMs >= RESYNC_SYNC_REQUEST_INTERVAL_MS) {
+            lastResyncSyncReqMs = rotationClockMs();
             requestSyncFrame();
         }
         // Natural rotation tick. Gated on !rotationInFlight so an armed /
@@ -6071,8 +7225,13 @@ public class HardwareEventRecorderGpu {
         while (true) {
             int outputBufferIndex;
             try {
-                long dequeueTimeoutUs = firstDequeue ? 10_000L : 0L;
+                long dequeueTimeoutUs = firstDequeue ? firstDequeueTimeoutUs : 0L;
+                long waitStartNs = firstDequeue ? System.nanoTime() : 0L;
                 outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, dequeueTimeoutUs);
+                if (firstDequeue) {
+                    lastDrainPassWaitedInCodec = drainPassWaitedInCodec(outputBufferIndex,
+                        dequeueTimeoutUs, System.nanoTime() - waitStartNs);
+                }
                 firstDequeue = false;
             } catch (Exception e) {
                 // Encoder may have been released
@@ -6084,13 +7243,16 @@ public class HardwareEventRecorderGpu {
             } else if (outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 // Format changed - add track to muxer and send SPS/PPS to stream
                 MediaFormat format = encoder.getOutputFormat();
-                
+                activeOutputMimeType = format.getString(MediaFormat.KEY_MIME);
+                // ImageWriter input: retag before any muxer, journal or saved format sees it.
+                if (writerSession && !retagWriterFormat(format)) continue;
+
                 // Save format for reuse in subsequent recordings
                 if (savedFormat == null) {
                     savedFormat = format;
                     String mime = format.getString(MediaFormat.KEY_MIME);
                     logger.info("Saved encoder format for reuse (codec=" +
-                        (mime != null && mime.contains("hevc") ? "H.265" : "H.264") + ")");
+                        (mime != null && mime.contains("hevc") ? "H.265" : "H.264") + ", " + width + "x" + height + ", sps level_idc=" + spsLevelIdc(format, mime) + ")");
 
                     // Notify any waiter (one-shot). This is the canonical
                     // moment isFormatAvailable() flips false→true.
@@ -6109,6 +7271,7 @@ public class HardwareEventRecorderGpu {
                             audioTrackIndex = maybeAddAudioTrack(muxer);
                             muxer.start();
                             muxerStarted = true;
+                            openJournalLocked(tempFile, format);
                             logger.info("Muxer started (videoTrack=" + trackIndex
                                 + ", audioTrack=" + audioTrackIndex + ")");
                         }
@@ -6157,6 +7320,15 @@ public class HardwareEventRecorderGpu {
                         && (bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                     continue;  // finally releases the buffer
                 }
+                // ImageWriter input: the in-band SPS before each IDR gets the same retag
+                // before the ring or any sink copies it. Nothing is written once it failed.
+                if (writerSession && outputBuffer != null) {
+                    if (writerFailed) continue;
+                    if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                        outputBuffer = retagWriterKeyFrame(outputBuffer, bufferInfo);
+                        if (outputBuffer == null) continue;
+                    }
+                }
 
                 if (outputBuffer != null && bufferInfo.size > 0) {
                     // FIX H1: a real coded frame — count it for adaptive backoff.
@@ -6166,6 +7338,9 @@ public class HardwareEventRecorderGpu {
                     // already filtered above).
                     lastEncodedFrameMs = System.currentTimeMillis();
                     lastEncodedFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    codedFrameCount++;
+                    logEncodedFps(lastEncodedFrameElapsedMs);
+                    dispatchFreshFrameListener();
                     // ALWAYS add to circular buffer (for pre-record) - unless stream-only mode
                     if (usePreRecordBuffer && preRecordBuffer != null) {
                         preRecordBuffer.add(outputBuffer, bufferInfo);
@@ -6203,67 +7378,64 @@ public class HardwareEventRecorderGpu {
                         boolean isKeyFrame = (bufferInfo.flags
                                 & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                         // WRITER-OWNED ROTATION splice capture: an armed
-                        // rotation consumes this frame as the ROTATE ticket's
-                        // payload (swap command + the new segment's first
-                        // sample in ONE queue entry) instead of enqueueing it
-                        // as an ordinary packet. Keyframe preferred; past the
-                        // hard deadline ANY video frame is accepted so an
-                        // encoder that ignores sync-frame requests cannot
-                        // grow the segment without bound. Gated on
+                        // rotation consumes the next KEYFRAME as the ROTATE
+                        // ticket's payload (swap command + the new segment's
+                        // first sample in ONE queue entry) instead of
+                        // enqueueing it as an ordinary packet. Gated on
                         // diskWriterRunning: closeEventRecording runs this
                         // drain loop on the CLOSE thread after the writer
-                        // stopped — a ticket queued then would never execute
-                        // and would just be discarded by close's final flush.
+                        // stopped — a ticket queued then would never execute.
                         boolean spliceCaptured = false;
-                        if (rotationAwaitingSplice && !awaitLiveMuxerKeyframe
+                        if (rotationAwaitingSplice && isKeyFrame && !awaitLiveMuxerKeyframe
                                 && diskWriterRunning) {
-                            boolean deadlineHit = rotationClockMs()
-                                - rotationArmedAtMs > ROTATION_SPLICE_DEADLINE_MS;
-                            if (isKeyFrame || deadlineHit) {
-                                MuxerPacket rot = acquireMuxerPacket(bufferInfo.size);
-                                fillMuxerPacket(rot, outputBuffer, bufferInfo);
-                                rot.trackKind = TRACK_KIND_ROTATE;
-                                rot.rotateGeneration = recordingGeneration;
-                                if (offerControlToQueue(rot)) {
-                                    // Ownership of the arm transfers to the
-                                    // queued ticket; the disk writer (or a
-                                    // teardown drain) settles the gate.
-                                    rotationAwaitingSplice = false;
-                                    spliceCaptured = true;
-                                    if (!isKeyFrame) {
-                                        logger.warn("Rotation splice deadline ("
-                                            + ROTATION_SPLICE_DEADLINE_MS + "ms) hit"
-                                            + " without a keyframe — splicing on a"
-                                            + " P-frame (degraded start); re-requesting"
-                                            + " sync frame to bound the window");
-                                        requestSyncFrame();
-                                    }
-                                } else {
-                                    // Admission failed even with eviction
-                                    // (all-control queue — practically
-                                    // unreachable). Keep the arm; the next
-                                    // video packet retries.
-                                    releaseMuxerPacket(rot);
-                                }
+                            MuxerPacket rot = acquireMuxerPacket(bufferInfo.size);
+                            fillMuxerPacket(rot, outputBuffer, bufferInfo);
+                            rot.trackKind = TRACK_KIND_ROTATE;
+                            rot.rotateGeneration = recordingGeneration;
+                            rot.sessionId = recordingSessionId;
+                            if (offerControlToQueue(rot)) {
+                                // Ownership of the arm transfers to the
+                                // queued ticket; the disk writer (or a
+                                // teardown drain) settles the gate.
+                                rotationAwaitingSplice = false;
+                                spliceCaptured = true;
+                                videoResyncPending = false;
+                            } else {
+                                // Full queue with no audio to displace: keep
+                                // the arm; the frame is offered as an
+                                // ordinary packet below.
+                                releaseMuxerPacket(rot);
                             }
                         }
-                        if (!spliceCaptured && (!awaitLiveMuxerKeyframe || isKeyFrame)) {
+                        boolean videoGated = awaitLiveMuxerKeyframe || videoResyncPending;
+                        if (!spliceCaptured && (!videoGated || isKeyFrame)) {
                             MuxerPacket mp = acquireMuxerPacket(bufferInfo.size);
                             fillMuxerPacket(mp, outputBuffer, bufferInfo);
                             boolean admitted = offerMuxerPacket(mp);
-                            if (awaitLiveMuxerKeyframe && admitted) {
-                                // Enqueue FIRST, then clear the gate — NO
-                                // muxerLock (pre-record/slow-SD fix): taking
-                                // muxerLock here parked the codec-drain loop
-                                // behind the writer's blocking writeSampleData
-                                // on slow SD cards. FIFO ordering makes the
-                                // lock unnecessary: any audio admitted after
-                                // this gate-clear lands BEHIND the IDR already
-                                // in the queue; audio racing the clear still
-                                // observes the gate and is dropped (same as
-                                // before).
-                                awaitLiveMuxerKeyframe = false;
+                            if (admitted) {
+                                if (awaitLiveMuxerKeyframe) {
+                                    // Enqueue FIRST, then clear the gate — NO
+                                    // muxerLock (pre-record/slow-SD fix): taking
+                                    // muxerLock here parked the codec-drain loop
+                                    // behind the writer's blocking writeSampleData
+                                    // on slow SD cards. FIFO ordering makes the
+                                    // lock unnecessary: any audio admitted after
+                                    // this gate-clear lands BEHIND the IDR already
+                                    // in the queue; audio racing the clear still
+                                    // observes the gate and is dropped (same as
+                                    // before).
+                                    awaitLiveMuxerKeyframe = false;
+                                }
+                                if (isKeyFrame) {
+                                    videoResyncPending = false;
+                                }
+                            } else if (!awaitLiveMuxerKeyframe) {
+                                // Later P-frames reference the refused frame:
+                                // skip video until a keyframe is admitted.
+                                videoResyncPending = true;
                             }
+                        } else if (!spliceCaptured && videoResyncPending) {
+                            noteQueueDrop(TRACK_KIND_VIDEO);
                         }
                     }
                     
@@ -6317,7 +7489,7 @@ public class HardwareEventRecorderGpu {
     }
 
     /**
-     * Monotonic clock for the rotation arm/deadline timers. Package-private
+     * Monotonic clock for the rotation arm and sync re-request timers. Package-private
      * seam so unit tests can override it (the android.jar stub for
      * SystemClock throws in the JVM harness). Production behavior is exactly
      * {@code SystemClock.elapsedRealtime()}.
@@ -6359,7 +7531,7 @@ public class HardwareEventRecorderGpu {
         }
         // MONOTONIC clock (elapsedRealtime), not wall time: a GPS/NTP clock
         // correction stepping the wall clock backward must not postpone the
-        // splice deadline or the re-request cadence.
+        // re-request cadence.
         long now = rotationClockMs();
         rotationArmedAtMs = now;
         rotationLastSyncReqMs = now;
@@ -6387,7 +7559,9 @@ public class HardwareEventRecorderGpu {
      * as) the active write target and the drainer tick re-arms after
      * {@link #ROTATION_RETRY_BACKOFF_MS}.
      *
-     * <p>Always consumes the ticket (payload back to the pool). Clears
+     * <p>Always consumes the ticket (payload back to the pool). A ticket
+     * whose swap does not commit has its frame written to the segment it was
+     * cut from, which stays the target of the frames queued behind it. Clears
      * {@link #rotationInFlight} on every path except a stale-generation
      * ticket, where the arm flags are left untouched because they belong to
      * the successor recording (close already cleared the stale arm).
@@ -6402,8 +7576,9 @@ public class HardwareEventRecorderGpu {
             // gate latched forever.
             logger.error("Writer-side rotation failed unexpectedly: " + t.getMessage(), t);
             rotationInFlight.set(false);
-            try { releaseMuxerPacket(ticket); } catch (Throwable ignored) {}
         } finally {
+            try { writeTicketToItsSegment(ticket); } catch (Throwable ignored) {}
+            try { releaseMuxerPacket(ticket); } catch (Throwable ignored) {}
             SegmentMove move = takenSegmentMove;
             if (move != null) {
                 takenSegmentMove = null;
@@ -6412,15 +7587,40 @@ public class HardwareEventRecorderGpu {
         }
     }
 
+    /**
+     * Writes an unspliced ticket's frame into the live muxer, where the frames
+     * queued behind it go, as long as that is still the ticket's recording.
+     */
+    private void writeTicketToItsSegment(MuxerPacket ticket) {
+        if (ticket.sessionId < 0) return;
+        synchronized (muxerLock) {
+            if (ticket.sessionId != recordingSessionId || !muxerStarted || muxer == null
+                    || !isWritingToFile || trackIndex < 0 || ticket.data == null) {
+                ticket.sessionId = -1;
+                return;
+            }
+            try {
+                ticket.rewindForWrite();
+                writeRebased(muxer, trackIndex, ticket.data, ticket.info, ticket.drainUs);
+                recordedFrames++;
+                lastDiskWrittenMs = System.currentTimeMillis();
+            } catch (Exception e) {
+                logger.warn("Splice frame write to the continuing segment failed: "
+                    + e.getMessage());
+            } finally {
+                ticket.sessionId = -1;
+            }
+        }
+    }
+
     private void handleWriterRotatePacketInner(MuxerPacket ticket) {
         // Stale ticket from a previous recording (close + retrigger while the
-        // writer was blocked with this ticket already dequeued): drop the
-        // payload and DO NOT touch the arm flags — any current arm state
-        // belongs to the successor recording.
+        // writer was blocked with this ticket already dequeued): DO NOT touch
+        // the arm flags — any current arm state belongs to the successor
+        // recording.
         if (ticket.rotateGeneration != recordingGeneration) {
             logger.warn("Stale ROTATE ticket discarded (gen " + ticket.rotateGeneration
                 + " != live " + recordingGeneration + ")");
-            releaseMuxerPacket(ticket);
             return;
         }
         if (!isWritingToFile) {
@@ -6428,7 +7628,6 @@ public class HardwareEventRecorderGpu {
             // Same generation ⇒ this ticket's own arm is the one being
             // abandoned, so clearing the gate is safe.
             rotationInFlight.set(false);
-            releaseMuxerPacket(ticket);
             return;
         }
 
@@ -6463,8 +7662,7 @@ public class HardwareEventRecorderGpu {
         int newAudioTrackIndex = -1;
 
         try {
-            newMuxer = new MediaMuxer(newTempFile.getAbsolutePath(),
-                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            newMuxer = RemovableStorageFs.newMuxer(new java.io.File(newTempFile.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             if (savedFormat != null) {
                 newTrackIndex = newMuxer.addTrack(savedFormat);
                 // Re-evaluate audio for the new segment so a mid-recording
@@ -6474,7 +7672,7 @@ public class HardwareEventRecorderGpu {
             } else {
                 logger.error("Cannot rotate: savedFormat is null (encoder hasn't published format)");
                 try { newMuxer.release(); } catch (Exception ignored) {}
-                abortRotationKeepOldSegment(ticket, newTempFile, move == null);
+                abortRotationKeepOldSegment(newTempFile, move == null);
                 return;
             }
         } catch (Exception e) {
@@ -6493,7 +7691,7 @@ public class HardwareEventRecorderGpu {
                     // StorageManager may not be initialised in every process.
                 }
             }
-            abortRotationKeepOldSegment(ticket, newTempFile, move == null);
+            abortRotationKeepOldSegment(newTempFile, move == null);
             return;
         }
 
@@ -6505,12 +7703,18 @@ public class HardwareEventRecorderGpu {
         // muxer. Nothing is dropped at the seam.
         final MediaMuxer oldMuxer;
         final int oldRecordedFrames;
+        final int oldLensRawFrames;
+        final int oldLensOtherFrames;
+        final int oldLensStripFrames;
         final long oldFirstPtsUs;
         final long oldLastPtsUs;
+        final long oldSegStartWallMs;
         final long listenerGenAtCommit;
         final SegmentListener listenerAtCommit;
         final com.overdrive.app.geo.GeoSnapshot closedGeoAtCommit;
-        final boolean spliceWasKeyframe = ticket.isKeyFrame();
+        SegmentJournal retiredJournal;
+        File retiredPendingTmp;
+        MediaFormat retiredPendingFormat;
         synchronized (muxerLock) {
             // COMMIT-POINT CAPTURE for the finalizer's callback fencing —
             // taken BEFORE the liveness re-check below, deliberately. The
@@ -6551,7 +7755,7 @@ public class HardwareEventRecorderGpu {
                     + " superseded (ticket gen " + ticket.rotateGeneration
                     + ", live gen " + recordingGeneration + ")");
                 try { newMuxer.release(); } catch (Exception ignored) {}
-                if (newTempFile.exists()) newTempFile.delete();
+                if (RemovableStorageFs.exists(newTempFile)) RemovableStorageFs.delete(newTempFile);
                 if (move != null) move.outcome = SegmentMove.NOT_TAKEN;  // the recording ended, not the card
                 // No segmentNumber back-out: the bump only happens below,
                 // after this re-check passes.
@@ -6560,7 +7764,6 @@ public class HardwareEventRecorderGpu {
                     // abandoned; a stale ticket's flags belong to a successor.
                     rotationInFlight.set(false);
                 }
-                releaseMuxerPacket(ticket);
                 return;
             }
 
@@ -6571,14 +7774,19 @@ public class HardwareEventRecorderGpu {
             // new segment.
             oldMuxer = muxer;
             oldRecordedFrames = recordedFrames;
+            oldLensRawFrames = segLensRawFrames;
+            oldLensOtherFrames = segLensOtherFrames;
+            oldLensStripFrames = segLensStripFrames;
             oldFirstPtsUs = firstFramePtsUs;
             oldLastPtsUs = lastFramePtsUs;
             final int oldTrackIndexStash = trackIndex;
             final int oldAudioTrackIndexStash = audioTrackIndex;
             final long oldPtsOriginUs = ptsOriginUs;
             final long oldLastSourcePtsUs = lastSourcePtsUs;
+            final long oldLastSourceDrainUs = lastSourceDrainUs;
             final long oldLastAudioPtsUs = lastAudioPtsUs;
             final long oldSegmentStartTime = segmentStartTime;
+            oldSegStartWallMs = oldSegmentStartTime;
             final long oldLastDiskWrittenMs = lastDiskWrittenMs;
             final double prevStartGeoLat = startGeoLat;
             final double prevStartGeoLng = startGeoLng;
@@ -6645,7 +7853,7 @@ public class HardwareEventRecorderGpu {
                 closedStartGeoAgeMs = prevClosedGeoAgeMs;
                 closedStartGeoCapturedAtMs = prevClosedGeoCapturedAtMs;
                 try { newMuxer.release(); } catch (Exception ignored) {}
-                abortRotationKeepOldSegment(ticket, newTempFile, move == null);
+                abortRotationKeepOldSegment(newTempFile, move == null);
                 return;
             }
 
@@ -6661,15 +7869,26 @@ public class HardwareEventRecorderGpu {
             outputPath = newPath;
             segmentNumber++;  // committed with the swap; rollback decrements
             recordedFrames = 0;
+            segLensRawFrames = 0;
+            segLensOtherFrames = 0;
+            segLensStripFrames = 0;
             firstFramePtsUs = -1;
             lastFramePtsUs = -1;
+            writtenVideoSpanUs = -1L;
             ptsOriginUs = -1;
             lastSourcePtsUs = -1;
+            lastSourceDrainUs = -1;
             lastAudioPtsUs = -1L;
             // Re-seed the disk-write clock on rotation so the new segment
             // gets a fresh grace window (mirrors the trigger-open seed).
             lastDiskWrittenMs = System.currentTimeMillis();
             segmentStartTime = System.currentTimeMillis();
+            retiredJournal = activeJournal;
+            retiredPendingTmp = journalPendingTmp;
+            retiredPendingFormat = journalPendingFormat;
+            activeJournal = null;
+            journalPendingTmp = newAudioTrackIndex < 0 ? newTempFile : null;
+            journalPendingFormat = journalPendingTmp != null ? savedFormat : null;
 
             // First write: the carried splice frame becomes the new file's
             // first sample. writeRebased THROWS on failure — roll the entire
@@ -6677,7 +7896,12 @@ public class HardwareEventRecorderGpu {
             // still un-stopped) and the old segment continues.
             try {
                 ticket.rewindForWrite();
-                writeRebased(muxer, trackIndex, ticket.data, ticket.info);
+                writeRebased(muxer, trackIndex, ticket.data, ticket.info, ticket.drainUs);
+                long lensCut = lensCutPendingPts.get();
+                if (lensCut != Long.MIN_VALUE && ticket.info.presentationTimeUs >= lensCut) {
+                    lensCutPendingPts.compareAndSet(lensCut, Long.MIN_VALUE);
+                }
+                ticket.sessionId = -1;  // spliced: the frame now belongs to the new segment
                 recordedFrames = 1;
                 lastDiskWrittenMs = System.currentTimeMillis();
                 if (movedBasePath != null) {
@@ -6695,10 +7919,16 @@ public class HardwareEventRecorderGpu {
                 outputPath = oldOutputPath;
                 segmentNumber--;  // back out the swap-committed bump
                 recordedFrames = oldRecordedFrames;
+                segLensRawFrames = oldLensRawFrames;
+                segLensOtherFrames = oldLensOtherFrames;
+                segLensStripFrames = oldLensStripFrames;
                 firstFramePtsUs = oldFirstPtsUs;
                 lastFramePtsUs = oldLastPtsUs;
+                writtenVideoSpanUs = oldFirstPtsUs >= 0 && oldLastPtsUs >= oldFirstPtsUs
+                        ? oldLastPtsUs - oldFirstPtsUs : -1L;
                 ptsOriginUs = oldPtsOriginUs;
                 lastSourcePtsUs = oldLastSourcePtsUs;
+                lastSourceDrainUs = oldLastSourceDrainUs;
                 lastAudioPtsUs = oldLastAudioPtsUs;
                 segmentStartTime = oldSegmentStartTime;
                 lastDiskWrittenMs = oldLastDiskWrittenMs;
@@ -6712,20 +7942,29 @@ public class HardwareEventRecorderGpu {
                 closedStartGeoAccuracy = prevClosedGeoAccuracy;
                 closedStartGeoAgeMs = prevClosedGeoAgeMs;
                 closedStartGeoCapturedAtMs = prevClosedGeoCapturedAtMs;
+                if (activeJournal != null) activeJournal.abandon();
+                activeJournal = retiredJournal;
+                journalPendingTmp = retiredPendingTmp;
+                journalPendingFormat = retiredPendingFormat;
                 try { newMuxer.stop(); } catch (Exception ignored) {}
                 try { newMuxer.release(); } catch (Exception ignored) {}
-                abortRotationKeepOldSegment(ticket, newTempFile, move == null);
+                abortRotationKeepOldSegment(newTempFile, move == null);
                 return;
             }
         }
+        if (retiredJournal != null) retiredJournal.close();
 
         // Swap committed. Release the gate BEFORE the housekeeping below so
         // an exception in finalize/verify can never latch rotation shut.
         rotationInFlight.set(false);
-        releaseMuxerPacket(ticket);
+        // Splice frame's capture time: the writer runs behind by any SD backlog.
+        try {
+            com.overdrive.app.server.timeline.RecordingSpanHints.close(oldOutputPath);
+            long tlBacklogMs = ticket.drainUs > 0 ? Math.max(0L, System.nanoTime() / 1000L - ticket.drainUs) / 1000L : 0L;
+            com.overdrive.app.server.timeline.RecordingSpanHints.open(newPath, null, System.currentTimeMillis() - tlBacklogMs);
+        } catch (Throwable ignored) { }
         logger.info("Segment " + segmentNumber + " started: " + newTempFile.getName()
-            + (spliceWasKeyframe ? " (keyframe splice)"
-                                 : " (deadline splice — P-frame lead)"));
+            + " (keyframe splice)");
         if (move != null) {
             logger.info("Segment " + segmentNumber + " moved to " + newTempFile.getParent());
         }
@@ -6737,6 +7976,8 @@ public class HardwareEventRecorderGpu {
         // Snapshot writerAbortedCorrupt at rotation time (audit Finding R2:
         // the live volatile is shared across all in-flight finalizers; a
         // later transient hiccup must not poison this fine segment).
+        rememberLensTag(oldOutputPath, oldLensRawFrames > oldLensOtherFrames,
+                oldLensStripFrames * 2 > oldLensRawFrames, oldSegStartWallMs);
         finalizeOldSegmentAsync(oldMuxer, oldTemp, oldOutputPath,
                 oldSegmentNumber, oldRecordedFrames, oldFirstPtsUs, oldLastPtsUs,
                 writerAbortedCorrupt, new File(newPath),
@@ -6759,25 +8000,24 @@ public class HardwareEventRecorderGpu {
     /**
      * Common cleanup for a failed writer-side rotation where the OLD segment
      * remains (or was restored as) the active write target. Deletes the
-     * orphan tmp, releases the ticket payload to the pool, clears the
-     * rotation gate, and (optionally) pushes the drainer's re-arm out by
+     * orphan tmp, clears the rotation gate (the ticket's frame goes to the
+     * old segment via handleWriterRotatePacket), and (optionally) pushes the
+     * drainer's re-arm out by
      * {@link #ROTATION_RETRY_BACKOFF_MS} — field logs showed rotation
      * retries spinning at drainer-tick cadence during an SD stall without
      * this. segmentNumber is NOT touched here: the bump commits with the
      * swap, and only the first-write rollback (which restores the pre-swap
      * state inline) backs it out.
      */
-    private void abortRotationKeepOldSegment(MuxerPacket ticket, File newTempFile,
-                                             boolean applyBackoff) {
-        if (newTempFile != null && newTempFile.exists()) {
-            try { newTempFile.delete(); } catch (Throwable ignored) {}
+    private void abortRotationKeepOldSegment(File newTempFile, boolean applyBackoff) {
+        if (newTempFile != null && RemovableStorageFs.exists(newTempFile)) {
+            try { RemovableStorageFs.delete(newTempFile); } catch (Throwable ignored) {}
         }
         if (applyBackoff) {
             segmentStartTime = System.currentTimeMillis() - segmentDurationMs
                 + ROTATION_RETRY_BACKOFF_MS;
         }
         rotationInFlight.set(false);
-        releaseMuxerPacket(ticket);
     }
 
     /**
@@ -6875,11 +8115,6 @@ public class HardwareEventRecorderGpu {
         inFlightFinalizers.incrementAndGet();
         Thread t = new Thread(() -> {
           try {
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {}
-
             boolean stopOk = false;
             try {
                 if (oldMuxer != null) {
@@ -6900,9 +8135,10 @@ public class HardwareEventRecorderGpu {
             // during this finalizer's stop() would also poison the next
             // finalizer's perfectly-fine segment. (Audit Finding R2.)
             boolean segmentBroken = !stopOk || wasAbortedAtRotation;
+            try { com.overdrive.app.server.timeline.RecordingSpanHints.close(oldOutputPath); } catch (Throwable ignored) { }
             File finalisedSegment = null;
-            if (oldTemp != null && oldTemp.exists()) {
-                if (!segmentBroken && oldRecordedFrames > 0 && oldTemp.length() > 1024) {
+            if (oldTemp != null && RemovableStorageFs.exists(oldTemp)) {
+                if (!segmentBroken && oldRecordedFrames > 0 && RemovableStorageFs.length(oldTemp) > 1024) {
                     File finalFile = new File(oldOutputPath);
                     // Retried only while this recording still owns the segment callback.
                     int renameErrno = renameWithFolderRelief(oldTemp, finalFile,
@@ -6915,7 +8151,7 @@ public class HardwareEventRecorderGpu {
                                 : oldRecordedFrames / (float) fps;
                         logger.info(String.format("Segment %d saved: %s (%d frames, %.1f sec, %d KB)",
                                 oldSegmentNumber, finalFile.getName(), oldRecordedFrames,
-                                durationSec, finalFile.length() / 1024));
+                                durationSec, RemovableStorageFs.length(finalFile) / 1024));
                         try {
                             com.overdrive.app.storage.StorageManager.getInstance().onFileSaved(finalFile);
                         } catch (Exception e) {
@@ -6962,21 +8198,21 @@ public class HardwareEventRecorderGpu {
                     } else {
                         logger.error("Failed to rename segment " + oldSegmentNumber + " ("
                                 + errnoLabel(renameErrno) + ") — deleting orphan");
-                        oldTemp.delete();
+                        RemovableStorageFs.delete(oldTemp);
                     }
                 } else if (segmentBroken) {
                     File broken = new File(oldOutputPath + ".broken");
-                    if (!oldTemp.renameTo(broken)) {
+                    if (!RemovableStorageFs.renameTo(oldTemp, broken)) {
                         logger.warn("Quarantine rename failed; deleting broken tmp: " + oldTemp.getName());
-                        oldTemp.delete();
+                        RemovableStorageFs.delete(oldTemp);
                     } else {
                         logger.warn("Quarantined broken segment " + oldSegmentNumber
                                 + " (stopOk=" + stopOk + ", writerAborted=" + wasAbortedAtRotation
-                                + ", " + (broken.length() / 1024) + " KB): " + broken.getName());
+                                + ", " + (RemovableStorageFs.length(broken) / 1024) + " KB): " + broken.getName());
                     }
                 } else {
                     logger.warn("Deleting empty segment " + oldSegmentNumber + " tmp file");
-                    oldTemp.delete();
+                    RemovableStorageFs.delete(oldTemp);
                 }
 
                 // Same reason as closeEventRecording: the failure branches unlink a
@@ -6990,6 +8226,7 @@ public class HardwareEventRecorderGpu {
                     // StorageManager may not be initialised in every process.
                 }
             }
+            SegmentJournal.deleteFor(oldTemp);
 
             // Notify the engine after the rename so consumers can read the
             // finalised file. COMMIT-POINT listener + OWNERSHIP FENCE +
@@ -7011,7 +8248,9 @@ public class HardwareEventRecorderGpu {
           }
         }, "GpuSegmentFinalizer-" + oldSegmentNumber);
         t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 1);
+        // The recording's own file work: muxer stop, rename, index.
+        com.overdrive.app.daemon.DaemonThreads.prepare(t,
+                com.overdrive.app.daemon.DaemonThreads.Work.RECORDING_IO);
         t.start();
     }
 
@@ -7180,6 +8419,9 @@ public class HardwareEventRecorderGpu {
                 logger.warn("Purged " + purged + " stale queued packet(s) from "
                     + "the aborted recording before starting the successor");
             }
+            SegmentJournal abandoned = takeJournalLocked();
+            if (abandoned != null) abandoned.abandon();
+            try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
             if (muxer == null) {
                 return;
             }
@@ -7200,15 +8442,15 @@ public class HardwareEventRecorderGpu {
             muxerStarted = false;
             trackIndex = -1;
             audioTrackIndex = -1;
-            if (tempFile != null && tempFile.exists()) {
+            if (tempFile != null && RemovableStorageFs.exists(tempFile)) {
                 File broken = new File(outputPath + ".broken");
-                if (tempFile.renameTo(broken)) {
+                if (RemovableStorageFs.renameTo(tempFile, broken)) {
                     logger.warn("Quarantined writer-aborted segment: "
                         + broken.getName());
                 } else {
                     logger.warn("Quarantine rename failed; deleting aborted tmp: "
                         + tempFile.getName());
-                    tempFile.delete();
+                    RemovableStorageFs.delete(tempFile);
                 }
             }
             tempFile = null;
@@ -7304,9 +8546,6 @@ public class HardwareEventRecorderGpu {
         }
     }
     
-    // Track the current output file path for cleanup protection
-    private static volatile String currentlyWritingPath = null;
-    
     /**
      * Gets the path of the file currently being written to.
      * Used by cleanup to avoid deleting active files.
@@ -7345,7 +8584,7 @@ public class HardwareEventRecorderGpu {
                     String candidate = dir + prefix + "_" + fresh + ".mp4";
                     // Same-second rotation (or pre-existing file) — disambiguate
                     // with a short suffix rather than overwriting.
-                    if (new java.io.File(candidate).exists()
+                    if (RemovableStorageFs.exists(new java.io.File(candidate))
                             || candidate.equals(outputPath)) {
                         // Underscore (not dash) so the UI regexes in
                         // RecordingsApiHandler — CAM_PATTERN / EVENT_PATTERN /
@@ -7387,10 +8626,11 @@ public class HardwareEventRecorderGpu {
      * 5 minutes are removed.
      */
     public static void cleanupOrphanedTmpFiles(File directory) {
-        if (!directory.exists() || !directory.isDirectory()) return;
+        if (!RemovableStorageFs.exists(directory) || !RemovableStorageFs.isDirectory(directory)) return;
 
-        File[] orphans = directory.listFiles((dir, name) ->
-                name.endsWith(".tmp") || name.endsWith(".broken"));
+        File[] orphans = RemovableStorageFs.listFiles(directory, (dir, name) ->
+                name.endsWith(".tmp") || name.endsWith(".broken")
+                        || name.endsWith(SegmentJournal.SUFFIX));
         if (orphans == null) {
             // FUSE-bridged SD/USB returns null under daemon UID 2000. Without this
             // fallback the external dir is skipped and .tmp/.broken partials pile up
@@ -7403,6 +8643,8 @@ public class HardwareEventRecorderGpu {
                 java.util.List<File> merged = new java.util.ArrayList<>();
                 java.util.Collections.addAll(merged, sm.listFilesWithFallback(directory, ".tmp"));
                 java.util.Collections.addAll(merged, sm.listFilesWithFallback(directory, ".broken"));
+                java.util.Collections.addAll(merged,
+                        sm.listFilesWithFallback(directory, SegmentJournal.SUFFIX));
                 orphans = merged.toArray(new File[0]);
             } catch (Throwable t) {
                 logger.warn("cleanupOrphanedTmpFiles: shell fallback failed for "
@@ -7423,15 +8665,25 @@ public class HardwareEventRecorderGpu {
         for (File f : orphans) {
             // A clip may wait under a FAT32 relief name (OD??????.TMP); StorageManager removes those itself.
             if (relief != null && relief.isFolderReliefHopFile(f)) continue;
-            long age = now - f.lastModified();
+            String name = f.getName();
+            if (SegmentRecovery.isPending(f)) continue;
+            if (name.endsWith(SegmentJournal.SUFFIX)
+                    && RemovableStorageFs.exists(new File(f.getPath().substring(0,
+                            f.getPath().length() - SegmentJournal.SUFFIX.length())))) {
+                continue;  // goes with its .mp4.tmp
+            }
+            long age = now - RemovableStorageFs.lastModified(f);
             if (age > 5 * 60 * 1000) { // Older than 5 minutes
-                long size = f.length();
-                boolean ok = f.delete();
+                long size = RemovableStorageFs.length(f);
+                boolean ok = RemovableStorageFs.delete(f);
                 if (!ok) {
                     // Java delete fails on the SD FUSE mount under UID 2000 the same
                     // way listFiles() does — fall back to a shell rm so the partial
                     // is actually freed.
                     ok = deleteViaShell(f);
+                }
+                if (ok && name.endsWith(".mp4.tmp")) {
+                    SegmentJournal.deleteFor(f);
                 }
                 if (ok) {
                     anyDeleted = true;
@@ -7461,6 +8713,8 @@ public class HardwareEventRecorderGpu {
      *  (SD/USB FUSE mount owned by a different UID). Bounded so a stuck FUSE volume
      *  can't pin the sweep. Returns true on exit code 0. */
     private static boolean deleteViaShell(File file) {
+        // Routed volumes are only reachable through MediaStore: a shell rm cannot help.
+        if (RemovableStorageFs.isRouted(file)) return RemovableStorageFs.delete(file);
         Process p = null;
         try {
             p = Runtime.getRuntime().exec(new String[]{"rm", file.getAbsolutePath()});
@@ -7488,11 +8742,11 @@ public class HardwareEventRecorderGpu {
      * @param activeRecorder Optional recorder to check for active file (null = no protection)
      */
     public static void cleanupOldSegments(File directory, long maxSizeBytes, HardwareEventRecorderGpu activeRecorder) {
-        if (!directory.exists() || !directory.isDirectory()) {
+        if (!RemovableStorageFs.exists(directory) || !RemovableStorageFs.isDirectory(directory)) {
             return;
         }
         
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".mp4"));
+        File[] files = RemovableStorageFs.listFiles(directory, (dir, name) -> name.endsWith(".mp4"));
         if (files == null || files.length == 0) {
             return;
         }
@@ -7521,7 +8775,7 @@ public class HardwareEventRecorderGpu {
                 logger.debug("Skipping temp file in size calculation: " + file.getName());
                 continue;
             }
-            totalSize += file.length();
+            totalSize += RemovableStorageFs.length(file);
         }
         
         // Delete oldest files if over limit
@@ -7529,7 +8783,7 @@ public class HardwareEventRecorderGpu {
         if (totalSize > maxSizeBytes) {
             // Sort by last modified (oldest first)
             java.util.Arrays.sort(files, (f1, f2) -> 
-                Long.compare(f1.lastModified(), f2.lastModified()));
+                Long.compare(RemovableStorageFs.lastModified(f1), RemovableStorageFs.lastModified(f2)));
             
             for (File file : files) {
                 if (totalSize <= maxSizeBytes) {
@@ -7551,14 +8805,14 @@ public class HardwareEventRecorderGpu {
                 }
                 
                 // Skip very recent files (less than 5 seconds old) - may still be finalizing
-                long fileAge = System.currentTimeMillis() - file.lastModified();
+                long fileAge = System.currentTimeMillis() - RemovableStorageFs.lastModified(file);
                 if (fileAge < 5000) {
                     logger.warn("Skipping deletion of recent file (age=" + fileAge + "ms): " + file.getName());
                     continue;
                 }
                 
-                long fileSize = file.length();
-                if (file.delete()) {
+                long fileSize = RemovableStorageFs.length(file);
+                if (RemovableStorageFs.delete(file)) {
                     totalSize -= fileSize;
                     anyDeleted = true;
                     long sidecarBytes = deleteSegmentSidecars(file);
@@ -7611,27 +8865,63 @@ public class HardwareEventRecorderGpu {
         long freed = 0L;
 
         File jsonFile = new File(parent, base + ".json");
-        if (jsonFile.exists()) {
-            long s = jsonFile.length();
-            if (jsonFile.delete()) freed += s;
+        if (RemovableStorageFs.exists(jsonFile)) {
+            long s = RemovableStorageFs.length(jsonFile);
+            if (RemovableStorageFs.delete(jsonFile)) freed += s;
         }
         File heroFile = new File(parent, base + ".jpg");
-        if (heroFile.exists()) {
-            long s = heroFile.length();
-            if (heroFile.delete()) freed += s;
+        if (RemovableStorageFs.exists(heroFile)) {
+            long s = RemovableStorageFs.length(heroFile);
+            if (RemovableStorageFs.delete(heroFile)) freed += s;
         }
         // Anchor with "_a" so sibling segment thumbs (e.g. <base>_2's actor
         // thumbs at "thumb_<base>_2_a*.jpg") aren't swept when this segment
         // is rotated out. ThumbnailBuffer always writes "thumb_<base>_a<id>...".
         final String perActorPrefix = "thumb_" + base + "_a";
-        File[] perActor = parent.listFiles((d, name) ->
+        File[] perActor = RemovableStorageFs.listFiles(parent, (d, name) ->
                 name.startsWith(perActorPrefix) && name.endsWith(".jpg"));
         if (perActor != null) {
             for (File f : perActor) {
-                long s = f.length();
-                if (f.delete()) freed += s;
+                long s = RemovableStorageFs.length(f);
+                if (RemovableStorageFs.delete(f)) freed += s;
             }
         }
         return freed;
+    }
+
+    /** level_idc the encoder wrote into its SPS (AVC 10×level, HEVC 30×level); -1 if unreadable. */
+    private static int spsLevelIdc(MediaFormat format, String mime) {
+        try {
+            ByteBuffer csd = format.getByteBuffer("csd-0");
+            return csd == null ? -1 : parseSpsLevelIdc(csd, mime != null && mime.contains("hevc"));
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    static int parseSpsLevelIdc(ByteBuffer csd, boolean hevc) {
+        ByteBuffer b = csd.duplicate();
+        byte[] a = new byte[b.remaining()];
+        b.get(a);
+        int n = a.length;
+        for (int i = 0; i + 3 < n; i++) {
+            if (a[i] != 0 || a[i + 1] != 0 || a[i + 2] != 1) continue;
+            int h = i + 3;
+            int type = hevc ? (a[h] >> 1) & 0x3F : a[h] & 0x1F;
+            if (type != (hevc ? 33 : 7)) continue;
+            // level_idc byte index in the unescaped NAL: AVC 3; HEVC 14 (2-byte header + 12 PTL bytes).
+            int want = hevc ? 14 : 3;
+            int zeros = 0;
+            int k = 0;
+            for (int j = h; j < n; j++) {
+                int v = a[j] & 0xFF;
+                if (zeros >= 2 && v == 3) { zeros = 0; continue; }
+                if (k == want) return v;
+                zeros = v == 0 ? zeros + 1 : 0;
+                k++;
+            }
+            return -1;
+        }
+        return -1;
     }
 }

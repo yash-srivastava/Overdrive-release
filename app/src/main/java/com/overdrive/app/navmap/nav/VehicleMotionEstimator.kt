@@ -1,10 +1,8 @@
 package com.overdrive.app.navmap.nav
 
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Smooth, continuous vehicle motion from SPARSE, jittery GPS fixes.
@@ -203,15 +201,15 @@ class VehicleMotionEstimator {
         // Blend against the state predicted to this fix's instant, so the weights judge the
         // prediction error rather than the distance driven since the previous fix.
         val pred = estimate(tsMs, tsMs) ?: cur
-        val moved = haversine(pred.lat, pred.lng, lat, lng)
+        val moved = NavGeometry.haversineMeters(pred.lat, pred.lng, lat, lng)
 
         // --- Bearing source: prefer position-delta when clearly moving (stabler than
         //     raw GPS bearing); else raw when fast; else hold the last filtered. ---
         val bearing: Double = when {
             speedMps > 2.2 && rawBearingDeg != null -> rawBearingDeg
             speedMps > 1.2 && prev != null &&
-                haversine(prev.lat, prev.lng, lat, lng) > 3.0 ->
-                bearingBetween(prev.lat, prev.lng, lat, lng)
+                NavGeometry.haversineMeters(prev.lat, prev.lng, lat, lng) > 3.0 ->
+                NavGeometry.bearing(prev.lat, prev.lng, lat, lng)
             else -> cur.bearingDeg
         }
 
@@ -245,7 +243,7 @@ class VehicleMotionEstimator {
         }
         // Bearing alpha: snap on a big heading change (turn), ease otherwise.
         val bearingAlpha = when {
-            abs(shortestArc(cur.bearingDeg, bearing)) > 80.0 -> 0.10
+            abs(NavGeometry.shortestArc(cur.bearingDeg, bearing)) > 80.0 -> 0.10
             speedMps < 3.0 -> 0.08
             else -> 0.22
         }
@@ -253,7 +251,7 @@ class VehicleMotionEstimator {
         val (nlat, nlng) = interpolate(pred.lat, pred.lng, lat, lng, posAlpha)
         var nspeed = cur.speedMps + (speedMps - cur.speedMps) * speedAlpha
         if (speedMps < STATIONARY_SPEED_MPS && nspeed < STATIONARY_SPEED_MPS) nspeed = 0.0
-        val nbearing = normalize(cur.bearingDeg + shortestArc(cur.bearingDeg, bearing) * bearingAlpha)
+        val nbearing = normalize(cur.bearingDeg + NavGeometry.shortestArc(cur.bearingDeg, bearing) * bearingAlpha)
 
         // ── (C) Complementary gyro-heading correction + health latch ──────────────
         // Only assess the gyro when we have a TRUSTWORTHY absolute reference: a decent
@@ -265,7 +263,7 @@ class VehicleMotionEstimator {
             if (goodAcc && speedMps > GYRO_AGREE_MIN_SPEED_MPS) gyroHeadingDeg = bearing
         } else {
             if (goodAcc && speedMps > GYRO_AGREE_MIN_SPEED_MPS) {
-                val disagreeDeg = abs(shortestArc(gyroHeadingDeg, bearing))
+                val disagreeDeg = abs(NavGeometry.shortestArc(gyroHeadingDeg, bearing))
                 if (disagreeDeg <= GYRO_AGREE_TOLERANCE_DEG) {
                     if (gyroAgreeStreak < GYRO_AGREE_FIXES) gyroAgreeStreak++
                     if (gyroAgreeStreak >= GYRO_AGREE_FIXES) gyroHealthy = true
@@ -281,7 +279,7 @@ class VehicleMotionEstimator {
             // re-earns trust it's already aligned. Light correction so it doesn't undo
             // the very lead the gyro provides through the turn.
             gyroHeadingDeg = normalize(
-                gyroHeadingDeg + shortestArc(gyroHeadingDeg, bearing) * GYRO_GPS_CORRECT_ALPHA
+                gyroHeadingDeg + NavGeometry.shortestArc(gyroHeadingDeg, bearing) * GYRO_GPS_CORRECT_ALPHA
             )
         }
         // Snapshot the (post-correction) integrated heading AT THIS FIX, so estimate()'s
@@ -380,7 +378,7 @@ class VehicleMotionEstimator {
         // mid-frame), so the arc geometry and the painted end-heading derive from the
         // SAME value — the "endHeading == arc endpoint" identity then holds exactly.
         val gyroHeadingNow = gyroHeadingDeg
-        val dThetaDeg = if (gyroLive) shortestArc(gyroHeadingAtFixDeg, gyroHeadingNow) else 0.0
+        val dThetaDeg = if (gyroLive) NavGeometry.shortestArc(gyroHeadingAtFixDeg, gyroHeadingNow) else 0.0
         val plat: Double; val plng: Double; val endHeading: Double
         if (gyroLive && abs(dThetaDeg) > MIN_ARC_SWEEP_DEG && dist > 0.5) {
             val th0 = Math.toRadians(gyroHeadingAtFixDeg)
@@ -389,12 +387,12 @@ class VehicleMotionEstimator {
             val k = dist / dTheta                            // = arc radius (signed)
             val north = k * (sin(th1) - sin(th0))
             val east = k * (cos(th0) - cos(th1))
-            val dLat = north / 111320.0
-            val dLng = east / (111320.0 * cos(Math.toRadians(m.lat)).coerceAtLeast(0.01))
+            val dLat = north / NavGeometry.GUIDANCE_METERS_PER_DEGREE
+            val dLng = east / (NavGeometry.GUIDANCE_METERS_PER_DEGREE * cos(Math.toRadians(m.lat)).coerceAtLeast(0.01))
             plat = m.lat + dLat; plng = m.lng + dLng
             // Heading at the END of the arc = the snapshotted live integrated heading
             // (what the puck/camera show mid-turn). Exactly th1 by construction, since
-            // th1 = gyroHeadingAtFixDeg + shortestArc(gyroHeadingAtFixDeg, gyroHeadingNow).
+            // th1 = gyroHeadingAtFixDeg + NavGeometry.shortestArc(gyroHeadingAtFixDeg, gyroHeadingNow).
             endHeading = gyroHeadingNow
         } else {
             // Straight line: gyro-integrated heading when trusted (real-time turn lead,
@@ -407,42 +405,13 @@ class VehicleMotionEstimator {
         return m.copy(lat = plat, lng = plng, bearingDeg = endHeading, timestampMs = nowMs)
     }
 
-    // ── geo helpers (self-contained; degrees in, meters where noted) ──────────────
-
-    private fun haversine(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val r = 6371000.0
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLng = Math.toRadians(lng2 - lng1)
-        val a = sin(dLat / 2) * sin(dLat / 2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
-        return r * 2 * atan2(sqrt(a), sqrt(1 - a))
-    }
-
-    private fun bearingBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val p1 = Math.toRadians(lat1); val p2 = Math.toRadians(lat2)
-        val dLng = Math.toRadians(lng2 - lng1)
-        val y = sin(dLng) * cos(p2)
-        val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dLng)
-        return normalize(Math.toDegrees(atan2(y, x)))
-    }
-
     /** Point [distM] meters from (lat,lng) along [bearingDeg]. Returns (lat,lng). */
-    private fun destinationPoint(lat: Double, lng: Double, bearingDeg: Double, distM: Double): Pair<Double, Double> {
-        val r = 6371000.0
-        val d = distM / r
-        val br = Math.toRadians(bearingDeg)
-        val p1 = Math.toRadians(lat); val l1 = Math.toRadians(lng)
-        val p2 = Math.asin(sin(p1) * cos(d) + cos(p1) * sin(d) * cos(br))
-        val l2 = l1 + atan2(sin(br) * sin(d) * cos(p1), cos(d) - sin(p1) * sin(p2))
-        return Math.toDegrees(p2) to Math.toDegrees(l2)
-    }
+    private fun destinationPoint(lat: Double, lng: Double, bearingDeg: Double, distM: Double): Pair<Double, Double> =
+        NavGeometry.destination(lat, lng, bearingDeg, distM) { destLat, destLng -> destLat to destLng }
 
     /** Linear interpolation between two coords by [t] (0=a, 1=b). Fine at these distances. */
     private fun interpolate(lat1: Double, lng1: Double, lat2: Double, lng2: Double, t: Double): Pair<Double, Double> =
         (lat1 + (lat2 - lat1) * t) to (lng1 + (lng2 - lng1) * t)
-
-    /** Shortest signed angular delta from→to, in -180..180. */
-    private fun shortestArc(from: Double, to: Double): Double = ((to - from + 540.0) % 360.0) - 180.0
 
     private fun normalize(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
 

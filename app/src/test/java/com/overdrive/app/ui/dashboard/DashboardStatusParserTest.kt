@@ -54,6 +54,18 @@ class DashboardStatusParserTest {
     }
 
     @Test
+    fun parsesSharedRangePriorityAndDefaultsToPersonalized() {
+        val base = """{"status":"ok","soc":{"percent":70},"range":{"totalRangeKm":378}}"""
+        val default = DashboardStatusParser.parse(base) as DashboardStatusResult.Available
+        assertTrue(default.snapshot.personalizedRangeFirst)
+        val vehicleFirst = DashboardStatusParser.parse(
+            """{"status":"ok","soc":{"percent":70},"range":{"totalRangeKm":378},"personalizedRangeFirst":false}"""
+        ) as DashboardStatusResult.Available
+        assertFalse(vehicleFirst.snapshot.personalizedRangeFirst)
+        assertEquals(378, vehicleFirst.snapshot.range?.value)
+    }
+
+    @Test
     fun personalizedRangeHeadlinesWhenTheEstimatorHasData() {
         val result = DashboardStatusParser.parse(
             """
@@ -303,7 +315,7 @@ class DashboardStatusParserTest {
               "charging": {
                 "charging": false,
                 "plugged": true,
-                "stateName": "Ready",
+                "status": "READY",
                 "powerKw": -4,
                 "timeToFullMin": -1,
                 "sessionKwh": 0
@@ -315,7 +327,7 @@ class DashboardStatusParserTest {
         val charging = result.snapshot.charging!!
         assertFalse(charging.charging)
         assertTrue(charging.plugged)
-        assertEquals("Ready", charging.stateName)
+        assertEquals("READY", charging.chargeStatus)
         assertNull(charging.powerKw)
         assertNull(charging.timeToFullMinutes)
         assertNull(charging.sessionKwh)
@@ -421,6 +433,60 @@ class DashboardStatusParserTest {
         assertEquals(2.1, charging.sessionKwh!!, 0.0)
         assertTrue(charging.sessionEnergyEstimated)
         assertNull(charging.sessionEnergySource)
+    }
+
+    @Test
+    fun malformedOptionalStatusStringsAreIgnoredWithoutLosingMeasurements() {
+        for (value in listOf("null", "true", "123", "{}", "[]")) {
+            val result = DashboardStatusParser.parse(
+                """
+                {
+                  "status": "ok",
+                  "soc": {"percent": 43},
+                  "recordingStatus": {"gear": $value},
+                  "charging": {
+                    "plugged": true,
+                    "status": $value,
+                    "sessionEnergySource": $value,
+                    "sessionKwh": 2.1
+                  }
+                }
+                """.trimIndent()
+            ) as DashboardStatusResult.Available
+
+            assertNull("gear: $value", result.snapshot.gear)
+            assertEquals(43.0, result.snapshot.socPercent!!, 0.0)
+            val charging = result.snapshot.charging!!
+            assertTrue(charging.plugged)
+            assertNull("status: $value", charging.chargeStatus)
+            assertNull("sessionEnergySource: $value", charging.sessionEnergySource)
+            assertEquals(2.1, charging.sessionKwh!!, 0.0)
+            assertTrue(charging.sessionEnergyEstimated)
+        }
+    }
+
+    @Test
+    fun validOptionalStatusStringsRetainTheirExistingMeaning() {
+        val result = DashboardStatusParser.parse(
+            """
+            {
+              "status": "ok",
+              "recordingStatus": {"gear": "P"},
+              "charging": {
+                "plugged": true,
+                "status": " SCHEDULED ",
+                "sessionEnergySource": " metered_counter ",
+                "sessionKwh": 2.1
+              }
+            }
+            """.trimIndent()
+        ) as DashboardStatusResult.Available
+
+        assertEquals("P", result.snapshot.gear)
+        val charging = result.snapshot.charging!!
+        assertEquals("SCHEDULED", charging.chargeStatus)
+        assertEquals("metered_counter", charging.sessionEnergySource)
+        assertFalse(charging.sessionEnergyEstimated)
     }
 
     @Test

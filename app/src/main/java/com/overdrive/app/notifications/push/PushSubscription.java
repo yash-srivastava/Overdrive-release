@@ -4,6 +4,7 @@ import com.overdrive.app.notifications.CategoryRegistry;
 import com.overdrive.app.notifications.NotificationEvent;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.HashSet;
@@ -95,40 +96,63 @@ public final class PushSubscription {
         return quietHours != null && quietHours.contains(now);
     }
 
+    /** Disk representation; includes the delivery credentials. */
     public JSONObject toJson() {
         JSONObject j = new JSONObject();
         try {
             j.put("id", id);
             j.put("endpoint", endpoint);
-            j.put("p256dh", android.util.Base64.encodeToString(p256dh,
-                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP));
-            j.put("auth", android.util.Base64.encodeToString(auth,
-                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP));
-            if (label != null) j.put("label", label);
-            j.put("createdAt", createdAt);
-            j.put("lastSeenAt", lastSeenAt);
-
-            JSONArray muted = new JSONArray();
-            for (String c : mutedCategories) muted.put(c);
-            j.put("mutedCategories", muted);
-            j.put("minSeverity", minSeverity.name().toLowerCase(java.util.Locale.US));
-
-            if (quietHours != null) {
-                JSONObject qh = new JSONObject();
-                qh.put("startMin", quietHours.startMin);
-                qh.put("endMin", quietHours.endMin);
-                qh.put("allowCritical", quietHours.allowCritical);
-                j.put("quietHours", qh);
-            }
+            j.put("p256dh", B64Url.enc(p256dh));
+            j.put("auth", B64Url.enc(auth));
+            putMetadata(j, label);
         } catch (Exception ignored) {}
         return j;
     }
 
+    /** API representation: deliberately excludes endpoint and delivery credentials. */
+    public JSONObject toPublicJson() throws JSONException {
+        JSONObject j = new JSONObject().put("id", id);
+        putMetadata(j, label == null ? "" : label);
+        return j;
+    }
+
+    private void putMetadata(JSONObject j, String jsonLabel) throws JSONException {
+        if (jsonLabel != null) j.put("label", jsonLabel);
+        j.put("createdAt", createdAt);
+        j.put("lastSeenAt", lastSeenAt);
+        JSONArray muted = new JSONArray();
+        for (String c : mutedCategories) muted.put(c);
+        j.put("mutedCategories", muted);
+        j.put("minSeverity", minSeverity.name().toLowerCase(java.util.Locale.US));
+        QuietHours hours = quietHours;
+        if (hours != null) j.put("quietHours", hours.toJson());
+    }
+
+    /** Apply only the preference fields present in an API request. */
+    public void applyPreferences(JSONObject j) throws JSONException {
+        if (j.has("mutedCategories")) replaceMuted(j.getJSONArray("mutedCategories"));
+        if (j.has("minSeverity")) {
+            try { minSeverity = parseSeverity(j.getString("minSeverity")); }
+            catch (Exception ignored) {}
+        }
+        if (j.has("quietHours")) {
+            Object raw = j.get("quietHours");
+            quietHours = raw == JSONObject.NULL ? null : QuietHours.fromJson((JSONObject) raw);
+        }
+    }
+
+    private void replaceMuted(JSONArray muted) throws JSONException {
+        mutedCategories.clear();
+        for (int i = 0; i < muted.length(); i++) mutedCategories.add(muted.getString(i));
+    }
+
+    private static NotificationEvent.Severity parseSeverity(String severity) {
+        return NotificationEvent.Severity.valueOf(severity.toUpperCase(java.util.Locale.US));
+    }
+
     public static PushSubscription fromJson(JSONObject j) throws Exception {
-        byte[] p256dh = android.util.Base64.decode(j.getString("p256dh"),
-                android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
-        byte[] auth = android.util.Base64.decode(j.getString("auth"),
-                android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+        byte[] p256dh = B64Url.dec(j.getString("p256dh"));
+        byte[] auth = B64Url.dec(j.getString("auth"));
 
         PushSubscription s = new PushSubscription(
                 j.getString("id"),
@@ -141,25 +165,17 @@ public final class PushSubscription {
         s.lastSeenAt = j.optLong("lastSeenAt", s.createdAt);
 
         JSONArray muted = j.optJSONArray("mutedCategories");
-        if (muted != null) {
-            for (int i = 0; i < muted.length(); i++) s.mutedCategories.add(muted.getString(i));
-        }
+        if (muted != null) s.replaceMuted(muted);
 
         String sev = j.optString("minSeverity", "info");
         try {
-            s.minSeverity = NotificationEvent.Severity.valueOf(sev.toUpperCase(java.util.Locale.US));
+            s.minSeverity = parseSeverity(sev);
         } catch (Exception ignored) {
             s.minSeverity = NotificationEvent.Severity.INFO;
         }
 
         JSONObject qh = j.optJSONObject("quietHours");
-        if (qh != null) {
-            s.quietHours = new QuietHours(
-                    qh.getInt("startMin"),
-                    qh.getInt("endMin"),
-                    qh.optBoolean("allowCritical", true)
-            );
-        }
+        if (qh != null) s.quietHours = QuietHours.fromJson(qh);
 
         return s;
     }
@@ -173,6 +189,16 @@ public final class PushSubscription {
             this.startMin = startMin;
             this.endMin = endMin;
             this.allowCritical = allowCritical;
+        }
+
+        private JSONObject toJson() throws JSONException {
+            return new JSONObject().put("startMin", startMin).put("endMin", endMin)
+                    .put("allowCritical", allowCritical);
+        }
+
+        private static QuietHours fromJson(JSONObject j) throws JSONException {
+            return new QuietHours(j.getInt("startMin"), j.getInt("endMin"),
+                    j.optBoolean("allowCritical", true));
         }
 
         public boolean contains(long epochMillis) {

@@ -28,6 +28,7 @@ BYD.storagePage = {
     _loaded: { settings: false, trips: false },
     volumes: {
         sdCardAvailable: false,
+        sdCardPath: '',
         sdCardFreeSpace: 0,
         sdCardTotalSpace: 0,
         usbAvailable: false,
@@ -81,6 +82,13 @@ BYD.storagePage = {
     _pollTimer: null,
     _lastResume: 0,
     _recoverRunning: false,
+    _sdFormatPollTimer: null,
+    _sdFormatPolling: false,
+    _sdFormatEligible: false,
+    _sdFormatChecking: false,
+    _sdFormatCheckedKey: null,
+    _sdFormatEligibilitySeq: 0,
+    _sdFormatRetryable: false,
 
     // ==================== Helpers ====================
 
@@ -111,16 +119,33 @@ BYD.storagePage = {
     },
 
     formatSize(bytes) {
-        if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(1) + ' GB';
-        if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
-        if (bytes >= 1000) return (bytes / 1000).toFixed(1) + ' KB';
-        return bytes + ' B';
+        if (bytes >= 1000000000) return this._sizeUnit('GB', bytes / 1000000000);
+        if (bytes >= 1000000) return this._sizeUnit('MB', bytes / 1000000);
+        if (bytes >= 1000) return this._sizeUnit('KB', bytes / 1000);
+        return this._tr('storage.unit_b', { n: bytes }, bytes + ' B');
+    },
+
+    /** One-decimal size with the catalog unit and the app language's decimal ("12,3 Go"). */
+    _sizeUnit(unit, value) {
+        let n;
+        try {
+            n = value.toLocaleString(BYD.i18n.getLang(),
+                { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
+        } catch (e) {
+            n = value.toFixed(1);
+        }
+        return this._tr('storage.unit_' + unit.toLowerCase(), { n: n }, n + ' ' + unit);
     },
 
     _fmtMb(mb) {
-        return mb >= 1000
-            ? this._tr('recording.unit_gb', { n: mb / 1000 })
-            : this._tr('recording.unit_mb', { n: mb });
+        if (!(mb >= 1000)) return this._tr('recording.unit_mb', { n: mb });
+        let n;
+        try {
+            n = (mb / 1000).toLocaleString(BYD.i18n.getLang(), { maximumFractionDigits: 1, useGrouping: false });
+        } catch (e) {
+            n = String(Math.round(mb / 100) / 10);
+        }
+        return this._tr('recording.unit_gb', { n: n });
     },
 
     _enqueueWrite(task) {
@@ -246,7 +271,18 @@ BYD.storagePage = {
     // ==================== Init + refresh ====================
 
     async init() {
+        // Each Storage page opening gets one fresh eligibility check.
+        this._sdFormatCheckedKey = null;
+        this._sdFormatEligible = false;
+        this._sdFormatChecking = false;
+        this._sdFormatRetryable = false;
+        this._sdFormatEligibilitySeq++;
         this.renderAll();
+        // Before the reads below: a page with a handler is refreshed in place, never reloaded.
+        if (!this._reconnectBound && window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            this._reconnectBound = true;
+            BYD.offline.onReconnect(() => this._refreshAfterReconnect());
+        }
         // Usage figures can lag while the recordings index warms up; they paint
         // when they land and don't hold the editable controls.
         this.loadStorageStats();
@@ -264,6 +300,12 @@ BYD.storagePage = {
         // their own _cdrReady gate, so it loads after hydration.
         if (this._cdrVisible()) this.loadCdrConfig();
         this._startPolling();
+        this._resumeSdFormat();
+        // A reconnect while the reads above were on their way: read again now (a banner that shows again gets its own).
+        if (this._reconnectDuringInit) {
+            this._reconnectDuringInit = false;
+            if (!(BYD.offline && typeof BYD.offline.isActive === 'function' && BYD.offline.isActive())) this._refreshAfterReconnect();
+        }
         // hydrate() rewrites [data-i18n] text on a language switch; repaint live values.
         if (BYD.i18n && typeof BYD.i18n.onChange === 'function') {
             BYD.i18n.onChange(() => {
@@ -291,6 +333,15 @@ BYD.storagePage = {
         document.addEventListener('visibilitychange', resume);
         window.addEventListener('focus', resume);
         window.addEventListener('overdrive:resume', resume);
+        this._resume = resume;
+    },
+
+    /** Every card reads again, and a format job the first load couldn't see takes over its controls again.
+     *  While init reads: when it's done. */
+    _refreshAfterReconnect() {
+        if (!this._resume) { this._reconnectDuringInit = true; return; }
+        this._resume();
+        this._resumeSdFormat();
     },
 
     _tick() {
@@ -310,15 +361,13 @@ BYD.storagePage = {
 
     _applySettingsPayload(data, version) {
         if (!data || !data.success) return false;
-        if (this._canAdopt('surveillance', version)) {
-            this.config.surveillanceLimitMb = typeof data.surveillanceLimitMb === 'number' ? data.surveillanceLimitMb : 500;
-            this.config.surveillanceStorageType = data.surveillanceStorageType || 'INTERNAL';
-            this._commit('surveillance');
-        }
-        if (this._canAdopt('recordings', version)) {
-            this.config.recordingsLimitMb = typeof data.recordingsLimitMb === 'number' ? data.recordingsLimitMb : 500;
-            this.config.recordingsStorageType = data.recordingsStorageType || 'INTERNAL';
-            this._commit('recordings');
+        for (const section of ['surveillance', 'recordings']) {
+            if (this._canAdopt(section, version)) {
+                const [typeKey, limitKey] = this._fields[section];
+                this.config[typeKey] = data[typeKey] || 'INTERNAL';
+                this.config[limitKey] = typeof data[limitKey] === 'number' ? data[limitKey] : 500;
+                this._commit(section);
+            }
         }
         this._loaded.settings = true;
         // Active = where clips land right now: internal while the picked SD/USB
@@ -331,6 +380,7 @@ BYD.storagePage = {
 
         const v = this.volumes;
         v.sdCardAvailable = data.sdCardAvailable || false;
+        v.sdCardPath = data.sdCardPath || '';
         v.sdCardFreeSpace = data.sdCardFreeSpace || 0;
         v.sdCardTotalSpace = data.sdCardTotalSpace || 0;
         v.usbAvailable = data.usbAvailable || false;
@@ -403,14 +453,20 @@ BYD.storagePage = {
         // and let the poller back off.
         if (data.indexUnavailable) {
             this._indexDown = true;
+            // Stop the obsolete warming retry; the regular tick handles recovery.
+            if (this._warmingPollTimer) {
+                clearTimeout(this._warmingPollTimer);
+                this._warmingPollTimer = null;
+            }
+            this._warmingPollAttempt = 0;
             this.stats = null;
             ['survStorageUsed', 'survStorageLimit', 'storageUsed', 'storageLimit'].forEach(id => this._setText(id, '--'));
             this._setFill('survStorageFill', 0);
             this._setFill('storageFill', 0);
             return true;
         }
-        this._indexDown = false;
         if (!data.success) return false;
+        this._indexDown = false;
         // Structured byType first; legacy flat fields for an older daemon.
         const t = data.byType;
         const sentry = t ? (t.sentry || {}) : { bytes: data.sentrySize, bytesFormatted: data.sentrySizeFormatted };
@@ -420,7 +476,9 @@ BYD.storagePage = {
         const sentryBytes = sentry.bytes || 0;
         this.stats = {
             sentryBytes: sentryBytes,
-            sentryFormatted: sentry.bytesFormatted || data.sentrySizeFormatted || this.formatSize(sentryBytes),
+            // Formatted here so the unit follows the app language; the server's text only for older payloads.
+            sentryFormatted: sentry.bytes != null ? this.formatSize(sentryBytes)
+                : (sentry.bytesFormatted || data.sentrySizeFormatted || this.formatSize(0)),
             // The recordings quota holds cam_*/dvr_* + replay_* + proximity_*,
             // matching the server-side reaper.
             recBytes: (normal.bytes || 0) + (replay.bytes || 0) + (proximity.bytes || 0),
@@ -464,6 +522,34 @@ BYD.storagePage = {
         const known = this._loaded.settings || this._loaded.trips;
         // Internal figures only come with /api/settings/storage.
         this._paintVolume('Int', this._loaded.settings, true, v.internalFreeSpace, v.internalTotalSpace, null);
+        const formatCard = this._el('sdFormatCard');
+        // Show the refusal even without a mounted card (including DiLink 100).
+        if (formatCard) formatCard.style.display = known ? '' : 'none';
+        const formatButton = this._el('sdFormatButton');
+        // Only card discovery/path/capacity changes trigger a new preview.
+        // The 10-second page poll must not call /format/target repeatedly.
+        const key = v.sdCardAvailable
+            ? 'present:' + v.sdCardPath + ':' + v.sdCardTotalSpace
+            : 'absent';
+        if (known && key !== this._sdFormatCheckedKey && !this._sdFormatPolling) {
+            // Retire an in-flight preview if card identity changes beneath it.
+            this._sdFormatEligibilitySeq++;
+            this._sdFormatEligible = false;
+            this._sdFormatChecking = false;
+            this._sdFormatRetryable = false;
+            this._sdFormatCheckedKey = key;
+            this._checkSdFormatEligibility();
+        }
+        const retry = this._el('sdFormatRetryButton');
+        if (retry) {
+            retry.style.display = this._sdFormatRetryable && !this._sdFormatChecking
+                && !this._sdFormatPolling ? '' : 'none';
+            retry.disabled = this._sdFormatChecking || this._sdFormatPolling;
+        }
+        const formatLocked = !this._sdFormatEligible || this._sdFormatChecking || this._sdFormatPolling;
+        if (formatButton) formatButton.disabled = formatLocked;
+        const stopDvr = this._el('sdFormatStopDvr');
+        if (stopDvr) stopDvr.disabled = formatLocked;
         this._paintVolume('Sd', known, v.sdCardAvailable, v.sdCardFreeSpace, v.sdCardTotalSpace,
             !known ? 'recording.sd_checking'
                 : (v.sdCardAvailable ? 'recording.sd_card_available' : 'recording.sd_card_not_detected'));
@@ -684,10 +770,11 @@ BYD.storagePage = {
             fill.style.width = Math.min(100, Math.max(pct, u.count > 0 ? 0.5 : 0)) + '%';
         }
         let used;
+        const lim = ' / ' + this._tr('storage.unit_mb', { n: limitMb }, limitMb + ' MB');
         if (limitMb === 0) used = this.formatSize(u.unit === 'KB' ? u.usedMb * 1024 : u.usedMb * 1024 * 1024) + ' / ' + this._tr('storage.no_limit', null, 'No Limit');
-        else if (u.unit === 'KB') used = u.usedMb + ' KB / ' + limitMb + ' MB';
-        else if (u.usedMb === 0 && u.count > 0) used = '< 1 MB / ' + limitMb + ' MB';
-        else used = u.usedMb.toFixed(1) + ' MB / ' + limitMb + ' MB';
+        else if (u.unit === 'KB') used = this._sizeUnit('KB', u.usedMb) + lim;
+        else if (u.usedMb === 0 && u.count > 0) used = '< ' + this._tr('storage.unit_mb', { n: 1 }, '1 MB') + lim;
+        else used = this._sizeUnit('MB', u.usedMb) + lim;
         this._setText('storageUsedText', used);
         if (BYD.i18n && BYD.i18n.plural) this._setText('storageTripsCount', BYD.i18n.plural('trip.stored', u.count));
     },
@@ -712,7 +799,20 @@ BYD.storagePage = {
     // ==================== Edits (staged until Apply) ====================
 
     setSurvStorageType(type) {
-        if (!this._editable('settings')) return;
+        this._setStorageType('surveillance', type);
+    },
+
+    setRecStorageType(type) {
+        this._setStorageType('recordings', type);
+    },
+
+    setTripStorageType(type) {
+        this._setStorageType('trips', type);
+    },
+
+    _setStorageType(section, type) {
+        const trips = section === 'trips';
+        if (!this._editable(trips ? 'trips' : 'settings')) return;
         if (type === 'SD_CARD' && !this.volumes.sdCardAvailable) {
             this._toast(this._tr('recording.sd_card_unavailable'), 'error');
             return;
@@ -721,33 +821,42 @@ BYD.storagePage = {
             this._toast(this._tr('recording.usb_unavailable'), 'error');
             return;
         }
-        // Never stage a target a parked session can't write to.
-        if ((type === 'SD_CARD' || type === 'USB') && this.keepUsbPowerOnAccOff === false) {
+        // Only surveillance must be able to write to the selected volume while parked.
+        if (section === 'surveillance' && (type === 'SD_CARD' || type === 'USB')
+                && this.keepUsbPowerOnAccOff === false) {
             this._toast(this._usbOffTitle(), 'warning');
             return;
         }
-        this.config.surveillanceStorageType = type;
-        // Re-clamp to the destination volume's ceiling.
-        const max = this._maxFor(type);
-        if (this.config.surveillanceLimitMb > max) this.config.surveillanceLimitMb = max;
-        this.renderSurveillance();
-        this.renderUsage();
+        const [typeKey, limitKey] = this._fields[section];
+        this.config[typeKey] = type;
+        const max = trips ? this._tripMaxFor(type) : this._maxFor(type);
+        if (this.config[limitKey] > max) this.config[limitKey] = max;
+        this._renderSection(section);
+        if (!trips) this.renderUsage();
         this.updateCdrVisibility();
         this.markChanged();
+    },
+
+    _renderSection(section) {
+        if (section === 'surveillance') this.renderSurveillance();
+        else if (section === 'recordings') this.renderRecordings();
+        else this.renderTrips();
     },
 
     setNoLimit(section, enabled) {
         if ((section === 'surveillance' || section === 'recordings') && !this._editable('settings')) return;
         if (section === 'trips' && !this._editable('trips')) return;
-        const key = section === 'surveillance' ? 'surveillanceLimitMb'
-            : (section === 'recordings' ? 'recordingsLimitMb' : 'tripsLimitMb');
+        const [typeKey, key] = this._fields[section];
         const previous = this.config[key];
-        const ceiling = section === 'trips' ? this._tripMaxFor(this.config.tripsStorageType)
-            : this._maxFor(section === 'surveillance' ? this.config.surveillanceStorageType : this.config.recordingsStorageType);
-        this.config[key] = enabled ? 0 : Math.max(100, Math.min(500, ceiling));
-        if (section === 'surveillance') this.renderSurveillance();
-        else if (section === 'recordings') this.renderRecordings();
-        else this.renderTrips();
+        const ceiling = section === 'trips' ? this._tripMaxFor(this.config[typeKey])
+            : this._maxFor(this.config[typeKey]);
+        // Turning No Limit off must never shrink the cap below what was kept: back to the
+        // last finite value, else the volume maximum (a low default would reap on Apply).
+        this._lastFiniteMb = this._lastFiniteMb || {};
+        if (enabled && previous > 0) this._lastFiniteMb[section] = previous;
+        const restore = this._lastFiniteMb[section] || ceiling;
+        this.config[key] = enabled ? 0 : Math.max(100, Math.min(restore, ceiling));
+        this._renderSection(section);
         if (previous !== this.config[key]) {
             this.renderUsage();
             this.markChanged();
@@ -755,73 +864,27 @@ BYD.storagePage = {
     },
 
     updateSurvLimit(value) {
-        if (!this._editable('settings')) return;
-        const v = parseInt(value, 10);
-        if (isNaN(v)) return;
-        this.config.surveillanceLimitMb = v;
-        this._setText('survLimitValue', this._fmtMb(v));
-        // Live advisory while dragging.
-        this.renderBudget('surveillance');
-        this.renderUsage();
-        this.markChanged();
-    },
-
-    setRecStorageType(type) {
-        if (!this._editable('settings')) return;
-        if (type === 'SD_CARD' && !this.volumes.sdCardAvailable) {
-            this._toast(this._tr('recording.sd_card_unavailable'), 'error');
-            return;
-        }
-        if (type === 'USB' && !this.volumes.usbAvailable) {
-            this._toast(this._tr('recording.usb_unavailable'), 'error');
-            return;
-        }
-        this.config.recordingsStorageType = type;
-        const max = this._maxFor(type);
-        if (this.config.recordingsLimitMb > max) this.config.recordingsLimitMb = max;
-        this.renderRecordings();
-        this.renderUsage();
-        this.updateCdrVisibility();
-        this.markChanged();
+        this._updateLimit('surveillance', 'survLimitValue', value);
     },
 
     updateRecLimit(value) {
-        if (!this._editable('settings')) return;
-        const v = parseInt(value, 10);
-        if (isNaN(v)) return;
-        this.config.recordingsLimitMb = v;
-        this._setText('recLimitValue', this._fmtMb(v));
-        this.renderBudget('recordings');
-        this.renderUsage();
-        this.markChanged();
-    },
-
-    setTripStorageType(type) {
-        if (!this._editable('trips')) return;
-        if (type === 'SD_CARD' && !this.volumes.sdCardAvailable) {
-            this._toast(this._tr('recording.sd_card_unavailable'), 'error');
-            return;
-        }
-        if (type === 'USB' && !this.volumes.usbAvailable) {
-            this._toast(this._tr('recording.usb_unavailable'), 'error');
-            return;
-        }
-        this.config.tripsStorageType = type;
-        const max = this._tripMaxFor(type);
-        if (this.config.tripsLimitMb > max) this.config.tripsLimitMb = max;
-        this.renderTrips();
-        this.updateCdrVisibility();
-        this.markChanged();
+        this._updateLimit('recordings', 'recLimitValue', value);
     },
 
     updateTripLimit(value) {
-        if (!this._editable('trips')) return;
+        this._updateLimit('trips', 'storageLimitValue', value);
+    },
+
+    _updateLimit(section, valueId, value) {
+        const trips = section === 'trips';
+        if (!this._editable(trips ? 'trips' : 'settings')) return;
         const v = parseInt(value, 10);
         if (isNaN(v)) return;
-        this.config.tripsLimitMb = v;
-        this._setText('storageLimitValue', this._fmtMb(v));
-        this.renderBudget('trips');
-        this.renderTripUsage();
+        this.config[this._fields[section][1]] = v;
+        this._setText(valueId, this._fmtMb(v));
+        this.renderBudget(section);
+        if (trips) this.renderTripUsage();
+        else this.renderUsage();
         this.markChanged();
     },
 
@@ -891,7 +954,8 @@ BYD.storagePage = {
             this._toast(msg, 'error');
             if (btn) btn.innerHTML = origHtml;
         } else if (rejected) {
-            const fields = rejected.map(r => r.field).join(', ');
+            const labels = { storageType: 'trip.settings.storage_location', storageLimitMb: 'trip.settings.storage_limit' };
+            const fields = rejected.map(r => labels[r.field] ? this._tr(labels[r.field], null, r.field) : r.field).join(', ');
             this._toast(this._tr('trip.values_rejected', { fields: fields }, 'Some values rejected: ' + fields), 'warning');
             if (btn) btn.innerHTML = origHtml;
         } else {
@@ -925,19 +989,7 @@ BYD.storagePage = {
             }
         }
 
-        const resp = await fetch('/api/settings/storage', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-        let data = null;
-        try { data = await resp.json(); } catch (e) { data = null; }
-        // {success:false} = a rejected storage TYPE; the server checks types
-        // before limits, so nothing was committed: back to the baseline.
-        if (!resp.ok || !data || data.success !== true) {
-            this._revert(section);
-            throw new Error((data && data.error) || ('Storage save failed: ' + resp.status));
-        }
+        const data = await this._postStorageSection(section, '/api/settings/storage', body, 'Storage save failed: ');
         // Baseline off the committed (possibly clamped) values.
         if (typeof data[limitKey] === 'number') this.config[limitKey] = data[limitKey];
         if (data[typeKey]) this.config[typeKey] = data[typeKey];
@@ -954,23 +1006,39 @@ BYD.storagePage = {
         const body = {};
         if (this.config.tripsStorageType !== this.saved.tripsStorageType) body.storageType = this.config.tripsStorageType;
         if (this.config.tripsLimitMb !== this.saved.tripsLimitMb) body.storageLimitMb = this.config.tripsLimitMb;
-        const resp = await fetch('/api/trips/storage', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-        let data = null;
-        try { data = await resp.json(); } catch (e) { data = null; }
-        if (!resp.ok || !data || data.success !== true) {
-            this._revert('trips');
-            throw new Error((data && data.error) || ('Trip storage save failed: ' + resp.status));
-        }
+        const data = await this._postStorageSection('trips', '/api/trips/storage', body, 'Trip storage save failed: ');
         // An unavailable volume keeps the old type and a limit may be clamped:
         // adopt what the server kept.
         if (data.appliedType) this.config.tripsStorageType = data.appliedType;
         if (typeof data.appliedLimitMb === 'number') this.config.tripsLimitMb = data.appliedLimitMb;
         this._commit('trips');
         return (data.rejected && data.rejected.length) ? data.rejected : null;
+    },
+
+    /** Already inside the Apply queue; don't enqueue a second write here. */
+    async _postStorageSection(section, url, body, errorPrefix) {
+        let resp;
+        try {
+            resp = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+        } catch (e) {
+            // No reply: the WebView's error text is English, show catalog text instead.
+            console.warn('[Storage] ' + url + ' got no reply:', e);
+            throw new Error(this._tr('offline.car_unreachable', null,
+                "Can't reach the car. The command may not have been delivered."));
+        }
+        let data = null;
+        try { data = await resp.json(); } catch (e) { data = null; }
+        // A rejected storage type commits nothing: restore the baseline.
+        if (!resp.ok || !data || data.success !== true) {
+            this._revert(section);
+            if (!(data && data.error)) console.warn('[Storage] ' + errorPrefix + resp.status);
+            throw new Error((data && data.error) || this._tr('errors.generic', null, 'Something went wrong'));
+        }
+        return data;
     },
 
     // ==================== Factory dashcam (DVR) clean-up ====================
@@ -1022,15 +1090,7 @@ BYD.storagePage = {
                     && writeVersion === this._cdrWriteVersion) {
                 this._cdrReady = true;
                 this.cdrConfig.enabled = !!data.cleanupEnabled;
-                if (typeof data.reservedSpaceMb === 'number') {
-                    this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-                }
-                if (typeof data.protectedHours === 'number') {
-                    this.cdrConfig.protectedHours = data.protectedHours;
-                }
-                if (typeof data.minFilesKeep === 'number') {
-                    this.cdrConfig.minFilesKeep = data.minFilesKeep;
-                }
+                this._adoptCdrLimits(data);
                 this.cdrInfo = {
                     cdrPath: data.cdrPath,
                     cdrUsage: data.cdrUsageFormatted,
@@ -1050,6 +1110,12 @@ BYD.storagePage = {
             console.warn('Failed to load CDR config:', e);
         }
         return false;
+    },
+
+    _adoptCdrLimits(data) {
+        if (typeof data.reservedSpaceMb === 'number') this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
+        if (typeof data.protectedHours === 'number') this.cdrConfig.protectedHours = data.protectedHours;
+        if (typeof data.minFilesKeep === 'number') this.cdrConfig.minFilesKeep = data.minFilesKeep;
     },
 
     updateCdrUI() {
@@ -1076,26 +1142,9 @@ BYD.storagePage = {
 
         const slidersLocked = !this._cdrReady || this._cdrCleanupPending
             || this._cdrTogglePending || this._cdrWritesPending > 0;
-        const reservedSlider = this._el('cdrReservedSlider');
-        if (reservedSlider) {
-            reservedSlider.value = this.cdrConfig.reservedSpaceMb;
-            reservedSlider.disabled = slidersLocked;
-        }
-        this._setText('cdrReservedValue', this._fmtMb(this.cdrConfig.reservedSpaceMb));
-
-        const protectedSlider = this._el('cdrProtectedSlider');
-        if (protectedSlider) {
-            protectedSlider.value = this.cdrConfig.protectedHours;
-            protectedSlider.disabled = slidersLocked;
-        }
-        this._setText('cdrProtectedValue', this._tr('recording.unit_hours', { n: this.cdrConfig.protectedHours }));
-
-        const minKeepSlider = this._el('cdrMinKeepSlider');
-        if (minKeepSlider) {
-            minKeepSlider.value = this.cdrConfig.minFilesKeep;
-            minKeepSlider.disabled = slidersLocked;
-        }
-        this._setText('cdrMinKeepValue', this.cdrConfig.minFilesKeep);
+        this._paintCdrSlider('reservedSpaceMb', 'cdrReserved', slidersLocked);
+        this._paintCdrSlider('protectedHours', 'cdrProtected', slidersLocked);
+        this._paintCdrSlider('minFilesKeep', 'cdrMinKeep', slidersLocked);
 
         const info = this.cdrInfo;
         if (!info) return;
@@ -1126,6 +1175,22 @@ BYD.storagePage = {
 
         this._setText('cdrTotalFreed', info.totalFreed || '0 B');
         this._setText('cdrTotalDeleted', info.totalDeleted == null ? '--' : info.totalDeleted);
+    },
+
+    _cdrValueText(key, value) {
+        if (key === 'reservedSpaceMb') return this._fmtMb(value);
+        if (key === 'protectedHours') return this._tr('recording.unit_hours', { n: value });
+        return value;
+    },
+
+    _paintCdrSlider(key, prefix, locked) {
+        const value = this.cdrConfig[key];
+        const slider = this._el(prefix + 'Slider');
+        if (slider) {
+            slider.value = value;
+            slider.disabled = locked;
+        }
+        this._setText(prefix + 'Value', this._cdrValueText(key, value));
     },
 
     _formatRelativeTime(ts) {
@@ -1160,15 +1225,7 @@ BYD.storagePage = {
             }
             saved = true;
             this.cdrConfig.enabled = data.cleanupEnabled == null ? enabled : !!data.cleanupEnabled;
-            if (typeof data.reservedSpaceMb === 'number') {
-                this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            }
-            if (typeof data.protectedHours === 'number') {
-                this.cdrConfig.protectedHours = data.protectedHours;
-            }
-            if (typeof data.minFilesKeep === 'number') {
-                this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            }
+            this._adoptCdrLimits(data);
             this.updateCdrUI();
             this._toast(this.cdrConfig.enabled
                 ? this._tr('recording.cdr_enabled')
@@ -1190,32 +1247,24 @@ BYD.storagePage = {
     },
 
     updateCdrReserved(value) {
-        if (this._cdrSlidersLocked()) return;
-        const v = parseInt(value, 10);
-        this.cdrConfig.reservedSpaceMb = v;
-        this._cdrDirty.reservedSpaceMb = v;
-        this._cdrWriteVersion++;
-        this._setText('cdrReservedValue', this._fmtMb(v));
-        this.saveCdrConfig();
+        this._updateCdrLimit('reservedSpaceMb', 'cdrReservedValue', value);
     },
 
     updateCdrProtected(value) {
-        if (this._cdrSlidersLocked()) return;
-        const v = parseInt(value, 10);
-        this.cdrConfig.protectedHours = v;
-        this._cdrDirty.protectedHours = v;
-        this._cdrWriteVersion++;
-        this._setText('cdrProtectedValue', this._tr('recording.unit_hours', { n: v }));
-        this.saveCdrConfig();
+        this._updateCdrLimit('protectedHours', 'cdrProtectedValue', value);
     },
 
     updateCdrMinKeep(value) {
+        this._updateCdrLimit('minFilesKeep', 'cdrMinKeepValue', value);
+    },
+
+    _updateCdrLimit(key, valueId, value) {
         if (this._cdrSlidersLocked()) return;
         const v = parseInt(value, 10);
-        this.cdrConfig.minFilesKeep = v;
-        this._cdrDirty.minFilesKeep = v;
+        this.cdrConfig[key] = v;
+        this._cdrDirty[key] = v;
         this._cdrWriteVersion++;
-        this._setText('cdrMinKeepValue', v);
+        this._setText(valueId, this._cdrValueText(key, v));
         this.saveCdrConfig();
     },
 
@@ -1246,9 +1295,7 @@ BYD.storagePage = {
             if (data.cleanupEnabled != null) {
                 this.cdrConfig.enabled = !!data.cleanupEnabled;
             }
-            if (typeof data.reservedSpaceMb === 'number') this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            if (typeof data.protectedHours === 'number') this.cdrConfig.protectedHours = data.protectedHours;
-            if (typeof data.minFilesKeep === 'number') this.cdrConfig.minFilesKeep = data.minFilesKeep;
+            this._adoptCdrLimits(data);
             this.updateCdrUI();
         } finally {
             this._cdrWritesPending--;
@@ -1311,6 +1358,209 @@ BYD.storagePage = {
         } finally {
             this._cdrCleanupPending = false;
             this.updateCdrUI();
+        }
+    },
+
+    // ==================== SD card formatting ====================
+
+    retrySdFormatEligibility() {
+        // A transient busy/error does not change the card key. A manual retry
+        // must bypass the once-per-card poll gate but never bypass POST checks.
+        if (this._sdFormatPolling || this._sdFormatChecking) return;
+        this._checkSdFormatEligibility();
+    },
+
+    /** Show an actionable format control only after a read-only identity check.
+     * In particular, DiLink 100 and USB-bridged slots with no proven identity
+     * get a translated reason without a clickable format operation.
+     */
+    async _checkSdFormatEligibility() {
+        if (this._sdFormatChecking || this._sdFormatPolling) return;
+        this._sdFormatChecking = true;
+        this._sdFormatEligible = false;
+        this._sdFormatRetryable = false;
+        const seq = ++this._sdFormatEligibilitySeq;
+        const button = this._el('sdFormatButton');
+        const stopDvr = this._el('sdFormatStopDvr');
+        const retry = this._el('sdFormatRetryButton');
+        if (button) button.disabled = true;
+        if (stopDvr) stopDvr.disabled = true;
+        if (retry) { retry.style.display = 'none'; retry.disabled = true; }
+        this._setText('sdFormatEligibility', this._tr('storage.sd_format_checking'));
+        try {
+            const reply = await this._sdFormatReadJson('/api/storage/external/format/target', { cache: 'no-store' });
+            if (seq !== this._sdFormatEligibilitySeq) return;
+            const target = reply.data;
+            this._sdFormatEligible = !!(this.volumes.sdCardAvailable && reply.ok
+                && target && target.success === true && target.identityVerifiable === true
+                && target.uuid && target.identityToken && target.capacityBytes > 0);
+            this._sdFormatRetryable = !this._sdFormatEligible && (!target
+                || target.reasonCode === 'storage_busy' || !target.reasonCode
+                || target.reasonCode === 'generic' || target.reasonCode === 'changed');
+            this._setText('sdFormatEligibility', this._sdFormatEligible ? ''
+                : (target ? this._sdFormatReason(target) : this._tr('storage.sd_format_preview_failed')));
+        } catch (ignored) {
+            if (seq === this._sdFormatEligibilitySeq) {
+                this._sdFormatRetryable = true;
+                this._setText('sdFormatEligibility', this._tr('storage.sd_format_preview_failed'));
+            }
+        } finally {
+            // An older request must not re-enable controls for a replacement card.
+            if (seq !== this._sdFormatEligibilitySeq) return;
+            this._sdFormatChecking = false;
+            const locked = !this._sdFormatEligible || this._sdFormatPolling;
+            if (button) button.disabled = locked;
+            if (stopDvr) stopDvr.disabled = locked;
+            if (retry) {
+                retry.style.display = this._sdFormatRetryable && !this._sdFormatPolling ? '' : 'none';
+                retry.disabled = !this._sdFormatRetryable || this._sdFormatPolling;
+            }
+        }
+    },
+
+    /** Daemon messages are diagnostic; display a translated reason, not English raw text. */
+    _sdFormatReason(data) {
+        const code = data && data.reasonCode ? data.reasonCode : 'generic';
+        return this._tr('storage.sd_format_reason_' + code, null,
+            this._tr('storage.sd_format_failed'));
+    },
+
+    async _sdFormatReadJson(url, options) {
+        const resp = await fetch(url, options || { cache: 'no-store' });
+        // A native bridge/proxy can return non-JSON on transient unavailability.
+        let data = null;
+        try { data = await resp.json(); } catch (ignored) { /* retry by caller */ }
+        return { ok: resp.ok, status: resp.status, data: data };
+    },
+
+    async _pollSdFormat(jobId) {
+        if (this._sdFormatPolling) return;
+        this._sdFormatPolling = true;
+        this._sdFormatRetryable = false;
+        const retry = this._el('sdFormatRetryButton');
+        if (retry) { retry.style.display = 'none'; retry.disabled = true; }
+        const button = this._el('sdFormatButton');
+        const status = this._el('sdFormatStatus');
+        const t = k => this._tr('storage.' + k);
+        if (button) button.disabled = true;
+        let failures = 0;
+        try {
+            // Do not impose a browser-side deadline on a still-running vold job.
+            // A 900s sm command + 300s mount poll can exceed the old 140s window.
+            while (true) {
+                await new Promise(resolve => { this._sdFormatPollTimer = setTimeout(resolve, 2000); });
+                this._sdFormatPollTimer = null;
+                let result;
+                try {
+                    result = await this._sdFormatReadJson('/api/storage/external/format/status', { cache: 'no-store' });
+                } catch (ignored) { result = null; }
+                const job = result && result.data;
+                if (!result || !result.ok || !job || !job.success || job.jobId !== jobId) {
+                    failures++;
+                    // A daemon restart loses its in-memory job ID. Do not claim
+                    // success/failure of the old job based on a different job.
+                    if (result && result.ok && job && job.success === true
+                            && job.jobId !== jobId) {
+                        if (status) status.textContent = t('sd_format_reason_unverified');
+                        return;
+                    }
+                    if (status && failures >= 3) status.textContent = t('sd_format_poll_retry');
+                    continue;
+                }
+                failures = 0;
+                if (job.state === 'running' || job.state === 'recovering') {
+                    if (status) status.textContent = t('sd_format_progress');
+                    continue;
+                }
+                const ok = job.state === 'succeeded';
+                const message = ok ? t('sd_format_success') : this._sdFormatReason(job);
+                if (status) status.textContent = message;
+                this._toast(message, ok ? 'success' : 'error');
+                if (ok) {
+                    this.loadCdrConfig();
+                    this.loadStorageStats();
+                    this.loadStorageSettings();
+                }
+                return;
+            }
+        } finally {
+            this._sdFormatPolling = false;
+            // A format can change the card UUID and eligibility. Fail closed
+            // until a new preview proves it is still the internal slot's card.
+            this._sdFormatEligible = false;
+            this._sdFormatCheckedKey = null;
+            if (button) button.disabled = true;
+            this.renderVolumes();
+        }
+    },
+
+    async _resumeSdFormat() {
+        if (this._sdFormatPolling) return;
+        try {
+            const response = await this._sdFormatReadJson('/api/storage/external/format/status', { cache: 'no-store' });
+            const job = response.data;
+            if (response.ok && job && job.success && job.state === 'running' && job.jobId) {
+                this._pollSdFormat(job.jobId);
+            } else if (response.ok && job && job.state === 'recovering') {
+                this._setText('sdFormatStatus', this._tr('storage.sd_format_reason_recovery'));
+            }
+        } catch (ignored) { /* No action on an unavailable daemon; do not infer failure. */ }
+    },
+
+    async formatSdCard() {
+        const button = this._el('sdFormatButton');
+        const status = this._el('sdFormatStatus');
+        if (!button || button.disabled || !this._sdFormatEligible
+                || this._sdFormatPolling || !this.volumes.sdCardAvailable) return;
+        button.disabled = true;
+        const t = (key, vars) => this._tr('storage.' + key, vars);
+        const report = (message) => {
+            if (status) status.textContent = message;
+            this._toast(message, 'error');
+        };
+        try {
+            const preview = await this._sdFormatReadJson('/api/storage/external/format/target', { cache: 'no-store' });
+            const target = preview.data;
+            if (!preview.ok || !target || !target.success || !target.uuid || !target.label
+                    || !target.identityToken
+                    || !(target.capacityBytes > 0) || !(target.usedBytes >= 0)) {
+                report(target ? this._sdFormatReason(target) : t('sd_format_preview_failed'));
+                return;
+            }
+            if (!target.identityVerifiable) {
+                report(t('sd_format_reason_media_identity'));
+                return;
+            }
+            const card = target.label + ' (' + this.formatSize(target.capacityBytes) + ' '
+                + t('sd_format_capacity') + ', ' + this.formatSize(target.usedBytes) + ' '
+                + t('sd_format_used') + ')';
+            const warning = t('sd_format_confirm_body', { card: card });
+            const stopFactoryDvr = !!(this._el('sdFormatStopDvr') && this._el('sdFormatStopDvr').checked);
+            const fullWarning = warning + (stopFactoryDvr ? '\n' + t('sd_format_dvr_restore_warning') : '');
+            const confirmed = BYD.utils && BYD.utils.confirmDialog
+                ? await Promise.resolve(BYD.utils.confirmDialog({
+                    title: t('sd_format_confirm_title'), body: fullWarning,
+                    confirmLabel: t('sd_format_confirm'),
+                    cancelLabel: this._tr('common.cancel'), danger: true
+                })).catch(() => false)
+                : window.confirm(fullWarning);
+            if (!confirmed) return;
+            if (status) status.textContent = t('sd_format_progress');
+            const response = await this._sdFormatReadJson('/api/storage/external/format', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ confirmed: true, expectedUuid: target.uuid,
+                    expectedIdentityToken: target.identityToken, stopFactoryDvr: stopFactoryDvr })
+            });
+            const submitted = response.data;
+            if (response.status !== 202 || !submitted || !submitted.success || !submitted.jobId) {
+                report(submitted ? this._sdFormatReason(submitted) : t('sd_format_request_unavailable'));
+                return;
+            }
+            await this._pollSdFormat(submitted.jobId);
+        } catch (e) {
+            report(t('sd_format_request_unavailable'));
+        } finally {
+            if (!this._sdFormatPolling) button.disabled = !this._sdFormatEligible;
         }
     },
 

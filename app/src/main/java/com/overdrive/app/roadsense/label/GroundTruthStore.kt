@@ -4,7 +4,6 @@ import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.roadsense.detect.DetectionCandidate
 import com.overdrive.app.roadsense.detect.HazardType
 import com.overdrive.app.roadsense.detect.Severity
-import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.UUID
@@ -41,7 +40,13 @@ class GroundTruthStore private constructor() {
             if (initialized) return
             try {
                 Class.forName("org.h2.Driver")
-                connection = DriverManager.getConnection(JDBC_URL)
+                connection = com.overdrive.app.storage.H2CommitPoint.wrap(DriverManager.getConnection(JDBC_URL))
+                // H2's default is a 16 MB page cache, which every write fills further.
+                try {
+                    connection?.createStatement()?.use { it.execute("SET CACHE_SIZE 2048") }
+                } catch (e: Exception) {
+                    logger.warn("GroundTruthStore cache size not set: " + e.message)
+                }
                 createTable()
                 initialized = true
                 logger.info("GroundTruthStore initialized at $DB_PATH")
@@ -202,7 +207,7 @@ class GroundTruthStore private constructor() {
         // AUTO_COMPACT_FILL_RATE=50: idle-CPU tuning shared by all seven H2
         // stores (see SocHistoryDatabase.JDBC_URL for the rationale).
         private val JDBC_URL: String get() =
-            "jdbc:h2:file:$DB_PATH;FILE_LOCK=SOCKET;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+            "jdbc:h2:file:$DB_PATH;FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
                 ";AUTO_COMPACT_FILL_RATE=50"
 
         @Volatile private var instance: GroundTruthStore? = null

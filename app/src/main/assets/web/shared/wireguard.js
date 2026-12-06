@@ -8,13 +8,23 @@ var WG = {
     MAX_BYTES: 16 * 1024,
     refreshInterval: null,
     saving: false,
+    exposeSaving: false,
+    exposeEnabled: null,
+    refreshGeneration: 0,
+    refreshPending: false,
+    fileGeneration: 0,
+    fileReading: false,
 
     init: function () {
         var self = this;
         this.refresh();
         this.refreshInterval = setInterval(function () { self.refresh(); }, 5000);
         var input = document.getElementById('wgConfig');
-        if (input) input.addEventListener('input', function () { self.showError(''); });
+        if (input) input.addEventListener('input', function () {
+            ++self.fileGeneration;
+            self.fileReading = false;
+            self.showError('');
+        });
     },
 
     // i18n lookup with an English fallback while the catalog is still loading.
@@ -35,10 +45,19 @@ var WG = {
 
     refresh: function () {
         var self = this;
-        fetch('/api/wireguard')
-            .then(function (resp) { return resp.json(); })
-            .then(function (data) { self.render(data); })
-            .catch(function () { self.render(null); });
+        if (this.exposeSaving || this.refreshPending) return;
+        this.refreshPending = true;
+        var generation = ++this.refreshGeneration;
+        return fetch('/api/wireguard')
+            .then(function (resp) { return resp.ok ? resp.json() : null; })
+            .then(function (data) {
+                if (generation === self.refreshGeneration) self.render(data);
+            })
+            .catch(function () {
+                if (generation === self.refreshGeneration) self.render(null);
+            }).then(function () {
+                if (generation === self.refreshGeneration) self.refreshPending = false;
+            });
     },
 
     render: function (data) {
@@ -46,6 +65,7 @@ var WG = {
         var state = document.getElementById('wgState');
         var detail = document.getElementById('wgDetail');
         var delBtn = document.getElementById('wgDeleteBtn');
+        this.renderExpose(data);
         if (!dot || !state || !detail) return;
 
         if (!data) {
@@ -104,10 +124,71 @@ var WG = {
             lines.push(this.T('wireguard.detail_routes', 'Routes: {value}', { value: routes.join(', ') }));
         }
 
+        // The saved preference alone does not mean that a listener is live.
+        var urls = this.dashboardUrls(data, status);
+        if (urls.length) {
+            lines.push(this.T('wireguard.detail_dashboard', 'Dashboard: {value}', { value: urls.join(', ') }));
+        }
+
         dot.className = 'conn-dot ' + cls;
         state.textContent = text;
         // textContent with newlines + pre-line keeps user data out of innerHTML.
         detail.textContent = lines.join('\n');
+    },
+
+    dashboardUrls: function (data, status) {
+        if (!data.configured || data.expose_dashboard !== true || !status ||
+                !Array.isArray(status.expose) || !Array.isArray(status.addresses)) return [];
+        var port = status.expose[0];
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return [];
+        return status.addresses.filter(function (address) {
+            return typeof address === 'string' && address.split('/')[0] !== '';
+        }).map(function (address) {
+            var ip = address.split('/')[0];
+            var host = ip.indexOf(':') >= 0 ? '[' + ip + ']' : ip;
+            return 'http://' + host + (port === 80 ? '' : ':' + port);
+        });
+    },
+
+    renderExpose: function (data) {
+        var input = document.getElementById('wgExpose');
+        if (!input || this.exposeSaving) return;
+        this.exposeEnabled = data && typeof data.expose_dashboard === 'boolean'
+            ? data.expose_dashboard : null;
+        input.checked = this.exposeEnabled === true;
+        input.disabled = this.exposeEnabled === null;
+    },
+
+    setExpose: function (input) {
+        var self = this;
+        if (this.exposeSaving || this.exposeEnabled === null || input.disabled) return;
+        var enabled = input.checked;
+        if (enabled === this.exposeEnabled) return;
+        this.exposeSaving = true;
+        input.disabled = true;
+        // Invalidate any status request started before the preference changed.
+        ++this.refreshGeneration;
+        this.refreshPending = false;
+        return fetch('/api/wireguard/expose', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: enabled })
+        }).then(function (resp) {
+            return resp.json().catch(function () { return null; }).then(function (result) {
+                if (!resp.ok || !result || !result.success || result.expose_dashboard !== enabled) {
+                    throw new Error((result && result.error) || self.T('errors.save_failed', 'Save failed'));
+                }
+                self.exposeEnabled = enabled;
+                self.toast(self.T('wireguard.expose_saved', 'Preference saved. Restart WireGuard on the car to apply it.'), 'success');
+            });
+        }).catch(function (error) {
+            self.toast(error.message || self.T('errors.save_failed', 'Save failed'), 'error');
+        }).then(function () {
+            self.exposeSaving = false;
+            input.checked = self.exposeEnabled === true;
+            // Re-enable only after a fresh, authoritative read.
+            return self.refresh();
+        });
     },
 
     bestPeer: function (status) {
@@ -134,22 +215,31 @@ var WG = {
         var self = this;
         var file = input.files && input.files[0];
         if (!file) return;
+        var generation = ++this.fileGeneration;
+        input.value = '';
+        this.fileReading = false;
         if (file.size > this.MAX_BYTES) {
             this.showError(this.T('wireguard.file_too_large', 'That file is too large for a WireGuard config'));
-            input.value = '';
             return;
         }
+        this.fileReading = true;
         var reader = new FileReader();
         reader.onload = function () {
+            if (generation !== self.fileGeneration) return;
+            self.fileReading = false;
             document.getElementById('wgConfig').value = String(reader.result || '');
             self.showError('');
-            input.value = '';
         };
         reader.onerror = function () {
+            if (generation !== self.fileGeneration) return;
+            self.fileReading = false;
             self.showError(self.T('wireguard.file_unreadable', 'Could not read that file'));
-            input.value = '';
         };
-        reader.readAsText(file);
+        try {
+            reader.readAsText(file);
+        } catch (e) {
+            reader.onerror();
+        }
     },
 
     showError: function (message) {
@@ -165,26 +255,42 @@ var WG = {
 
     // ==================== ACTIONS ====================
 
+    setConfigBusy: function (busy) {
+        this.saving = busy;
+        var save = document.getElementById('wgSaveBtn');
+        var remove = document.getElementById('wgDeleteBtn');
+        if (save) save.disabled = busy;
+        if (remove) remove.disabled = busy;
+    },
+
     save: function () {
         var self = this;
         if (this.saving) return;
+        if (this.fileReading) {
+            this.showError(this.T('common.loading', 'Loading...'));
+            return;
+        }
         var text = document.getElementById('wgConfig').value;
         if (!text.trim()) {
             this.showError(this.T('wireguard.err_empty', 'Paste or upload a config first'));
             return;
         }
-        this.saving = true;
+        this.setConfigBusy(true);
+        var generation = this.fileGeneration;
         this.showError('');
-        fetch('/api/wireguard/config', {
+        return fetch('/api/wireguard/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ config: text })
         })
             .then(function (resp) { return resp.json(); })
             .then(function (result) {
-                self.saving = false;
+                self.setConfigBusy(false);
                 if (result && result.success) {
-                    document.getElementById('wgConfig').value = '';
+                    // A save must not erase an edit or file selected while it was in flight.
+                    if (generation === self.fileGeneration) {
+                        document.getElementById('wgConfig').value = '';
+                    }
                     self.toast(self.T('wireguard.toast_saved', 'WireGuard config saved'), 'success');
                     self.refresh();
                 } else {
@@ -192,16 +298,18 @@ var WG = {
                 }
             })
             .catch(function (e) {
-                self.saving = false;
+                self.setConfigBusy(false);
                 self.showError(self.T('wireguard.network_error', 'Network error: {message}', { message: e.message }));
             });
     },
 
     remove: function () {
         var self = this;
+        if (this.saving) return;
         if (!window.confirm(this.T('wireguard.confirm_delete',
                 'Delete the WireGuard config? The private key is removed and the tunnel stops.'))) return;
-        fetch('/api/wireguard/config', { method: 'DELETE' })
+        this.setConfigBusy(true);
+        return fetch('/api/wireguard/config', { method: 'DELETE' })
             .then(function (resp) { return resp.json(); })
             .then(function (result) {
                 if (result && result.success) {
@@ -213,6 +321,6 @@ var WG = {
             })
             .catch(function (e) {
                 self.toast(self.T('wireguard.network_error', 'Network error: {message}', { message: e.message }), 'error');
-            });
+            }).then(function () { self.setConfigBusy(false); });
     }
 };

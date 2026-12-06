@@ -11,6 +11,9 @@ import java.util.Map;
 public class BydEvent {
     private static final com.overdrive.app.logging.DaemonLogger logger =
             com.overdrive.app.logging.DaemonLogger.getInstance("Automations");
+    // State signals can reuse a recent RoadSense sample; transient pedal, brake, and
+    // steering events stay direct.
+    private static final long SHARED_SIGNAL_MAX_AGE_MS = 150L;
     // Stored as static variables to prevent the EventData objects being created repeatedly
     public static final EventData POWER = new EventData("power");
     public static final EventData GEAR = new EventData("gear");
@@ -26,6 +29,7 @@ public class BydEvent {
     public static final EventData WINDOW_RR = new EventData("windowState", Map.of("area", "rr"));
     public static final EventData WINDOW_SUNROOF = new EventData("windowState", Map.of("area", "sunroof"));
     public static final EventData WINDOW_SUNSHADE = new EventData("windowState", Map.of("area", "sunshade"));
+    public static final EventData SUNSHADE_STATE = new EventData("sunshadeState");
     public static final EventData WINDOW_ALL = new EventData("windowState", Map.of("area", "all"));
     public static final EventData BATTERY_LEVEL = new EventData("batteryLevel");
     public static final EventData TARGET_SOC = new EventData("targetSoc");
@@ -54,6 +58,8 @@ public class BydEvent {
     // source converges through) so a trigger can fire "when the car locks" and a
     // condition can gate "only while locked". NOT read from the dead BYDAutoDoorLockDevice.
     public static final EventData LOCK = new EventData("lock");
+    /** Trusted-phone proximity presence, independent of the vehicle lock actuator. */
+    public static final EventData PROXIMITY_PRESENCE = new EventData("proximityPresence");
     // "fob" for 2 minutes after a key-fob unlock press, and for the rest of a drive started in that
     // time; otherwise "none". DiLink 3 only (BydDataCollector key fob channel).
     public static final EventData UNLOCK_SOURCE = new EventData("unlockSource");
@@ -247,11 +253,12 @@ public class BydEvent {
     // Seat occupancy (someone sitting). The PASSENGER seat has a real occupancy sensor
     // (getPassengerStatus area 1) and publishes both occupied and empty.
     public static final EventData OCCUPANT_PASSENGER = new EventData("occupant", Map.of("seat", "passenger"));
-    // The DRIVER seat has NO occupancy sensor, so its presence is INFERRED from the
-    // seatbelt-reminder mask (bit 0) and the driver belt — see
-    // BydDataCollector.readDriverOccupancyNow. POSITIVE-ONLY: publishes "occupied" and never
-    // "empty", because an unbuckled-but-present driver is indistinguishable from an empty seat.
+    // The DRIVER seat has no occupancy sensor. A reminder or buckle proves presence, but an
+    // unbuckled driver cannot be distinguished from an empty seat. Publish "occupied" only;
+    // a door + lost evidence can invalidate the old state without inventing "empty".
     public static final EventData OCCUPANT_DRIVER = new EventData("occupant", Map.of("seat", "driver"));
+    private static final Object DRIVER_OCCUPANCY_LOCK = new Object();
+    private static final DriverOccupancySession driverOccupancySession = new DriverOccupancySession();
     // User variables / flags (see SetVariableAction + VariableCondition). Not a vehicle
     // signal — a named marker the user sets and reads to coordinate automations (mutex,
     // mode flags). The state key is EventData("variable", {name}); this is just the
@@ -703,7 +710,11 @@ public class BydEvent {
             if (win.length > 2) updateWindow(WINDOW_LR_PERCENT, WINDOW_LR, win[2]);
             if (win.length > 3) updateWindow(WINDOW_RR_PERCENT, WINDOW_RR, win[3]);
             if (win.length > 4) updateWindow(WINDOW_SUNROOF_PERCENT, WINDOW_SUNROOF, win[4]);
-            if (win.length > 5) updateWindow(WINDOW_SUNSHADE_PERCENT, WINDOW_SUNSHADE, win[5]);
+            if (win.length > 5) {
+                updateWindow(WINDOW_SUNSHADE_PERCENT, WINDOW_SUNSHADE, win[5]);
+                // Publish the dedicated condition only for an actual readable HAL value.
+                if (win[5] >= 0) Automations.update(SUNSHADE_STATE, win[5] == 0 ? "closed" : "open");
+            }
 
             // WINDOW_ALL is a convenience shortcut ("are all windows shut?"). Only meaningful once we
             // have at least one real reading: "closed" iff every available (non-negative) slot is 0.
@@ -893,15 +904,11 @@ public class BydEvent {
         if (occ != null && occ.length > 0 && !ownedByFastPoll(OCCUPANT_PASSENGER)) {
             publishOccupant(OCCUPANT_PASSENGER, occ[0]);
         }
-        // Inferred DRIVER presence from the snapshot's already-sanitized driver belt (slot 0):
-        // buckled ⇒ someone is there. Deliberately NO HAL read here — this runs inside every
-        // build(), so the reminder-mask tier stays on the fast poller (pollDriverOccupant).
-        // That asymmetry is safe BECAUSE the event is positive-only and monotonic: both paths
-        // can only ever publish "occupied", so a subset of tiers here can never contradict the
-        // poller — it only means presence may be established a tick later on this path.
+        // Unreachable while OCCUPANT_DRIVER is FAST_POLL_OWNED; kept behind the door gate if
+        // that ownership ever changes.
         int[] belts = data.seatbeltStatus;
         if (belts != null && belts.length > 0 && belts[0] == 1 && !ownedByFastPoll(OCCUPANT_DRIVER)) {
-            publishOccupant(OCCUPANT_DRIVER, 1);
+            publishDriverOccupancy(1);
         }
         // Drive mode on the config axis (1=normal..4=snow); only publish an in-band value.
         // The collector normalizes the setting-device and energy-device getter encodings.
@@ -1168,19 +1175,27 @@ public class BydEvent {
         publishOccupant(OCCUPANT_PASSENGER, occupancy);
     }
 
+    /** Driver door (area 1 on LHD and RHD) for the occupancy session; never publishes "empty". */
+    public static void observeDriverDoorState(int doorState) {
+        synchronized (DRIVER_OCCUPANCY_LOCK) {
+            driverOccupancySession.observeDoor(doorState);
+        }
+    }
+
+    /** Positive-only driver presence from the snapshot and DiLink 5 relay; also counts as evidence. */
+    public static void publishDriverOccupancy(int occupancy) {
+        if (occupancy != 1) return;
+        synchronized (DRIVER_OCCUPANCY_LOCK) {
+            driverOccupancySession.observeRelayPositive(System.nanoTime() / 1_000_000L);
+            if (driverOccupancySession.canPublishPositive()) {
+                publishOccupant(OCCUPANT_DRIVER, 1);
+            }
+        }
+    }
+
     /**
-     * Sample + publish inferred DRIVER presence now (called by the fast {@link SeatbeltEvent}
-     * poll, separately gated so a driver rule doesn't pay for the passenger reads or vice versa).
-     *
-     * <p>Publishes ONLY "occupied" — {@link com.overdrive.app.byd.BydDataCollector#readDriverOccupancyNow}
-     * returns UNAVAILABLE rather than 0 when there is no positive evidence, and
-     * {@link #publishOccupant} skips UNAVAILABLE. So this event goes {@code unseeded → occupied}
-     * and then stays there for the rest of the process; it never reports "empty".
-     *
-     * <p><b>Consequence, by design:</b> a rule triggered on {@code occupant{seat:driver}} fires
-     * once when presence is first established, not on every entry/exit. Use
-     * {@code seatbelt{seat:driver}} for buckle/unbuckle edges. Withholding the "empty" edge is
-     * deliberate — see readDriverOccupancyNow for why a 0 would be a fabricated reading.
+     * Live reminder/belt sample. Sustained loss of evidence after a closed→open driver door edge
+     * clears "occupied" to a silent, expired "unknown" so the next confirmed presence fires again.
      */
     public static void pollDriverOccupant() {
         if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
@@ -1188,9 +1203,20 @@ public class BydEvent {
         try {
             occ = com.overdrive.app.byd.BydDataCollector.getInstance().readDriverOccupancyNow();
         } catch (Throwable t) {
-            return; // instrument/safety-belt device unreachable this tick — leave the event untouched
+            return; // instrument/safety-belt device unreachable this tick
         }
-        publishOccupant(OCCUPANT_DRIVER, occ);
+        synchronized (DRIVER_OCCUPANCY_LOCK) {
+            DriverOccupancySession.Sample observation =
+                    driverOccupancySession.observePresence(occ, System.nanoTime() / 1_000_000L);
+            if (observation == DriverOccupancySession.Sample.INVALIDATE) {
+                // Silent store, then hide it: conditions read null and the next "occupied" is
+                // a real transition.
+                Automations.runSilentSeed(() -> Automations.update(OCCUPANT_DRIVER, "unknown", true));
+                Automations.expireState(OCCUPANT_DRIVER);
+            } else if (observation == DriverOccupancySession.Sample.OCCUPIED) {
+                publishOccupant(OCCUPANT_DRIVER, 1);
+            }
+        }
     }
 
     /**
@@ -1214,32 +1240,37 @@ public class BydEvent {
      * was previously sampled on (via {@code bydEvent}'s collectEnergy path). Reads the same
      * config axis ({@link com.overdrive.app.byd.BydDataCollector#getDriveConfigMode()}) and
      * publishes through the same {@link #DRIVE_MODE} + {@link #driveModeToString} path, so the
-     * edge/dedup semantics are identical — just sampled faster. Only an in-band 1..4 reading
-     * publishes; -1/unset is skipped so a trim without the getter never manufactures a
-     * spurious edge (Automations.update is transition-gated, so a repeat is a no-op).
+     * edge/dedup semantics are identical. An unavailable reading hides the previous mode
+     * from conditions until the collector can identify it again.
      */
     public static void pollDriveMode() {
         if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
         int mode = com.overdrive.app.byd.BydDataCollector.getInstance().getDriveConfigMode();
         String word = driveModeToString(mode);
-        if (word != null) Automations.update(DRIVE_MODE, word);
+        if (word == null) {
+            Automations.expireState(DRIVE_MODE);
+        } else {
+            Automations.update(DRIVE_MODE, word);
+        }
     }
 
     /**
-     * Publish the current GEAR from a LIVE read, for the fast {@link GearEvent} poller — so a
+     * Publish the current GEAR from a fresh live read, for the fast {@link GearEvent} poller — so a
      * "when gear → R" / "only while in P" trigger fires promptly instead of lagging up to the
      * ~5s telemetry snapshot (gear rides {@code bydEvent}'s collectGearbox, which runs only on
      * the periodic poll and only while ACC is on). Reads the SAME getter the 5s poll uses
      * ({@link com.overdrive.app.byd.BydDataCollector#readGearNow()} → getGearboxAutoModeType)
-     * — NOT the crashing learningEPB() listener path that forced the gearbox HAL listener to
-     * be disabled — and publishes through the same {@link #GEAR} + {@link
+     * — reusing a recent RoadSense sample when available, otherwise using the same getter — NOT
+     * the crashing learningEPB() listener path that forced the gearbox HAL listener to be
+     * disabled — and publishes through the same {@link #GEAR} + {@link
      * com.overdrive.app.monitor.GearMonitor#gearToString} path, so the edge/dedup semantics
      * are identical to the snapshot path, just sampled faster. UNAVAILABLE is skipped so a
      * trim without the getter never manufactures a spurious edge.
      */
     public static void pollGear() {
         if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
-        int gear = com.overdrive.app.byd.BydDataCollector.getInstance().readGearNow();
+        int gear = com.overdrive.app.byd.BydDataCollector.getInstance()
+                .readGearNow(SHARED_SIGNAL_MAX_AGE_MS);
         if (gear == BydVehicleData.UNAVAILABLE) return;
         // Publish only in-band selector values (P=1 … S=6). During head-unit boot / HAL init the
         // getter can return an out-of-band transient (0, sentinel); gearToString maps that to
@@ -1251,15 +1282,16 @@ public class BydEvent {
     }
 
     /**
-     * Publish speed from a single live HAL read. The speed-device listener does not push
+     * Publish speed from a fresh live observation. The speed-device listener does not push
      * {@code onSpeedChanged} on every supported firmware, so relying on that callback leaves the
      * regular five-second snapshot as the fallback. DynamicsEvent calls this at 250 ms only while
-     * an enabled rule references speed.
+     * an enabled rule references speed, reusing a recent RoadSense sample when available.
      */
     public static void pollSpeed() {
         if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
         double speedKmh =
-                com.overdrive.app.byd.BydDataCollector.getInstance().readSpeedNowKmh();
+                com.overdrive.app.byd.BydDataCollector.getInstance()
+                        .readSpeedNowKmh(SHARED_SIGNAL_MAX_AGE_MS);
         publishSpeedKmh(speedKmh);
     }
 

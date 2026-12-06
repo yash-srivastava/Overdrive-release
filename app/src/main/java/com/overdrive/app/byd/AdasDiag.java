@@ -194,8 +194,15 @@ public final class AdasDiag {
                 if (zoneAt[i] != 0 && now - zoneAt[i] < ZONE_GAP_MS) return;
                 zoneAt[i] = now;
             }
-            emit("Blind-spot zone " + (i == 0 ? "left" : i == 1 ? "right" : "(side unknown)") + " lit (" + via + ")");
+            emit("Blind-spot zone " + (i == 0 ? "left" : i == 1 ? "right" : "(side unknown)") + " lit (" + via
+                    + (i < 2 ? canTag(i == 0) : "") + ")");
         } catch (Throwable ignored) { }
+    }
+
+    // A 0x418 frame from the last second also places a vehicle there; a fresh warning needs no state gate.
+    private static String canTag(boolean left) {
+        com.overdrive.app.byd.can.AdasCanSnapshot s = BydDataCollector.getInstance().adasCanSnapshot();
+        return (left ? s.getBsdLeft() : s.getBsdRight()) > 0 ? ", CAN" : "";
     }
 
     /** A named state (the poll running, and why), logged when it changes. */
@@ -211,11 +218,7 @@ public final class AdasDiag {
      */
     static void start(BydDataCollector c) {
         if (!started.compareAndSet(false, true)) return;
-        ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "AdasDiag");
-            t.setDaemon(true);
-            return t;
-        });
+        ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("AdasDiag", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY));
         ticker = ex;
         ex.scheduleWithFixedDelay(() -> {
             try { tick(c); } catch (Throwable t) { emit("ADAS sweep error: " + t); }

@@ -22,6 +22,7 @@ const SeatPositions = {
     movementBlocked: false,
     movementBlockReason: null,
     positioningBlocked: true,
+    geometryReadOnly: false,
     modelId: null,
     modelConfirmed: false,
     modelAcknowledged: false,
@@ -129,6 +130,7 @@ const SeatPositions = {
                 || (this.movementBlocked ? 'not_park' : null);
             this.positioningBlocked = typeof j.positioningBlocked === 'boolean'
                 ? j.positioningBlocked : this.movementBlocked;
+            this.geometryReadOnly = j.geometryReadOnly === true;
             this.modelId = j.modelId || null;
             this.modelConfirmed = !!j.modelConfirmed;
             this.modelAcknowledged = !!j.modelAcknowledged;
@@ -169,6 +171,7 @@ const SeatPositions = {
             const j = await r.json();
             this.current = (j && j.axes) ? j.axes : null;
             this.currentAmbient = (j && j.ambient) ? j.ambient : null;
+            this.seatUnsupported = !!(j && j.seatUnsupported);
             if (typeof j.acc === 'boolean') this.acc = j.acc;
             if (typeof j.movementBlocked === 'boolean') {
                 this.movementBlocked = j.movementBlocked;
@@ -179,6 +182,7 @@ const SeatPositions = {
                 || (this.movementBlocked ? 'not_park' : null);
             this.positioningBlocked = typeof j.positioningBlocked === 'boolean'
                 ? j.positioningBlocked : true;
+            if (typeof j.geometryReadOnly === 'boolean') this.geometryReadOnly = j.geometryReadOnly;
             // The swatch list is static but the BOUND is a HAL read and differs by trim, so
             // the picker offers what this car has rather than what the table happens to hold.
             if (Array.isArray(j && j.ambientPalette)) this.palette = j.ambientPalette;
@@ -186,15 +190,19 @@ const SeatPositions = {
         } catch (e) {
             this.current = null;
             this.currentAmbient = null;
+            this.seatUnsupported = false;
             this.movementBlocked = true;
             this.movementBlockReason = 'state_unknown';
             this.positioningBlocked = true;
         }
         this.renderCurrent();
         this.renderGate();
-        const canApply = this.acc && !this.positioningBlocked;
         document.querySelectorAll('#spList button[data-act="apply"]')
-            .forEach(button => { button.disabled = !canApply; });
+            .forEach(button => {
+                const id = button.closest('[data-id]').getAttribute('data-id');
+                const position = this.positions.find(p => p.id === id);
+                button.disabled = !this.canApply(position);
+            });
         document.querySelectorAll('#spList button[data-act="saveHere"]')
             .forEach(button => { button.disabled = !this.acc; });
         if (previousAcc !== this.acc) this.syncPolling();
@@ -344,8 +352,12 @@ const SeatPositions = {
         // rather than reserving space for a seat shape that would be invented.
         glyphEl.innerHTML = this.current ? this.glyph(this.current) : '';
         axesEl.innerHTML = this.current ? this.axesHtml(this.current, 'current') : '';
+        const unsupportedEl = document.getElementById('spUnsupported');
+        if (unsupportedEl) unsupportedEl.hidden = !this.seatUnsupported;
         if (!this.current) {
-            matchEl.textContent = this.t('seatpos.current_unavailable', 'Could not read the seat');
+            // The red alert already says why; no second, vaguer line under it.
+            matchEl.textContent = this.seatUnsupported ? ''
+                : this.t('seatpos.current_unavailable', 'Could not read the seat');
         } else {
             const m = this.sameAs(this.current);
             matchEl.innerHTML = m
@@ -362,6 +374,10 @@ const SeatPositions = {
      * unconfirmed map only makes the apply ask for confirmation first.
      */
     gateState() {
+        if (this.geometryReadOnly && this.acc) {
+            return { state: 'info', text: this.t('seatpos.gate_geometry_read_only',
+                'You can view and save seat and mirror positions. Movement is unavailable.') };
+        }
         if (!this.acc) {
             return { state: 'off', text: this.t('seatpos.gate_acc_off',
                 'The car is off, so the seat motors have no power. Apply and save will do nothing until you turn it on.') };
@@ -391,6 +407,14 @@ const SeatPositions = {
         text.textContent = gate.text;
     },
 
+    geometryApplyUnavailable(p) {
+        return p.axes && Object.keys(p.axes).length > 0 && (this.geometryReadOnly || p.geometryReadOnly);
+    },
+
+    canApply(p) {
+        return p && this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p);
+    },
+
     rowHtml(p) {
         const isUser = p.source === 'user';
         const uses = this.usedBy(p.id);
@@ -417,14 +441,14 @@ const SeatPositions = {
             '<div class="sp-row-actions">' +
                 (isUser ? '<button class="btn btn-secondary" data-act="saveHere"' + (this.acc ? '' : ' disabled') + '>' +
                     this.esc(this.t('seatpos.save_here', 'Save here')) + '</button>' : '') +
-                '<button class="btn btn-primary" data-act="apply"' + ((this.acc && !this.positioningBlocked) ? '' : ' disabled') + '>' +
+                '<button class="btn btn-primary" data-act="apply"' + (this.canApply(p) ? '' : ' disabled') + '>' +
                     this.esc(this.t('seatpos.apply', 'Apply')) + '</button>' +
                 '<div class="sp-menu-wrap">' +
                     '<button class="btn sp-icon-btn" data-act="menu" aria-haspopup="true" aria-expanded="false" aria-label="' + this.esc(this.t('common.more', 'More')) + '">' +
                         this.ICONS.dots + '</button>' +
                     '<div class="sp-menu">' +
-                        '<button data-act="useInAutomation">' + this.ICONS.link +
-                            this.esc(this.t('seatpos.use_in_automation', 'Use in an automation')) + '</button>' +
+                        (this.geometryApplyUnavailable(p) ? '' : '<button data-act="useInAutomation">' + this.ICONS.link +
+                            this.esc(this.t('seatpos.use_in_automation', 'Use in an automation')) + '</button>') +
                         // Colour is the one stored value worth picking directly: it comes from
                         // a fixed palette, so choosing one is not the same as typing a seat
                         // pose nobody chose. Only offered where there is ambient to change.
@@ -490,7 +514,9 @@ const SeatPositions = {
             if (p.source === 'captured' && profiles.indexOf(p.profile) === -1) profiles.push(p.profile);
         });
         profiles.forEach(prof => {
-            html += this.groupHead(this.t('seatpos.car_profile', 'Car profile') + ' · ' + prof);
+            // "default" is the stored id for an unknown account: only its label is translated.
+            const label = prof === 'default' ? this.t('seatpos.car_profile_default', 'Default') : prof;
+            html += this.groupHead(this.t('seatpos.car_profile', 'Car profile') + ' · ' + label);
             html += this.positions.filter(p => p.source === 'captured' && p.profile === prof)
                 .map(p => this.rowHtml(p)).join('');
         });
@@ -555,7 +581,7 @@ const SeatPositions = {
     },
 
     async apply(p) {
-        if (!this.acc || this.positioningBlocked) return;
+        if (!this.canApply(p)) return;
 
         // The axis ids are confirmed on a Seal only. On any other model — or a car where the
         // owner never picked one — ask before the first write rather than either writing
@@ -565,7 +591,7 @@ const SeatPositions = {
         // never animates a write that did not happen; the server check remains the authority
         // for the automation path and any direct API caller.
         let ack = '';
-        if (!this.modelConfirmed && !this.modelAcknowledged) {
+        if (p.axes && Object.keys(p.axes).length > 0 && !this.modelConfirmed && !this.modelAcknowledged) {
             const ok = await this.confirm(
                 this.t('seatpos.unconfirmed_title', 'Not confirmed for this car'),
                 this.t('seatpos.unconfirmed_body',
@@ -579,7 +605,7 @@ const SeatPositions = {
         const host = document.getElementById('spBatches');
         const b1 = document.getElementById('spBatch1');
         const b2 = document.getElementById('spBatch2');
-        host.style.display = '';
+        if (p.axes && Object.keys(p.axes).length > 0) host.style.display = '';
         b1.className = 'sp-batch run';
         b2.className = 'sp-batch';
         // The vehicle can still refuse this write outside Park even when the user disables
@@ -590,7 +616,7 @@ const SeatPositions = {
         b2.className = 'sp-batch done';
         setTimeout(() => { host.style.display = 'none'; }, 900);
 
-        if (!res || res.error || res.skipped || res.needsModelAck) {
+        if (!res || res.error || res.skipped || res.needsModelAck || res.success === false) {
             this.toast((res && (res.error || res.reason)) || this.t('seatpos.apply_failed', 'Could not apply the position'), 'error');
             return;
         }
@@ -614,9 +640,10 @@ const SeatPositions = {
             ['ambient', this.t('seatpos.parts_ambient', 'Ambient light'),
                     this.t('seatpos.parts_ambient_hint', 'Colour, brightness and the light modes')]
         ].filter(o => o[0] === 'geometry' || this.currentAmbient);
+        const defaultPart = opts.some(o => o[0] === selected) ? selected : opts[0][0];
         return '<div class="sp-parts">' + opts.map(([v, label, hint]) =>
             '<label class="sp-part"><input type="radio" name="spParts" value="' + v + '"' +
-                (v === (selected || 'all') ? ' checked' : '') + '>' +
+                (v === defaultPart ? ' checked' : '') + '>' +
             '<span class="sp-part-text"><span class="sp-part-label">' + this.esc(label) + '</span>' +
             '<span class="sp-part-hint">' + this.esc(hint) + '</span></span></label>').join('') + '</div>';
     },

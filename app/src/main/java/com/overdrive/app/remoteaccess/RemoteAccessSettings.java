@@ -108,19 +108,71 @@ public final class RemoteAccessSettings {
      */
     public static final String KEY_FOB_LOCK_EXPLICIT_KEY = "keyFobLockExplicit";
     private static final long LEGACY_KEY_FOB_LOCK_WINDOW_MS = 10_000L;
+    /** Opt-in: a trusted phone confirmed Near vetoes keyfob departure locking. Needs keyfob detection. */
+    public static final String PHONE_PRIORITY_KEY = "phonePriority";
+    /** Opt-in: a phone departure may lock with the key detected inside; the key then cannot unlock. */
+    public static final String LOCK_WITH_KEY_INSIDE_KEY = "lockWithKeyInside";
+    /**
+     * Opt-in: while the car is off, the link kept up for phone proximity refuses call audio and
+     * drops media audio, so calls and music stay on the phone. Restored at power-on.
+     */
+    public static final String PARKED_PHONE_AUDIO_OFF_KEY = "parkedPhoneAudioOff";
+    /**
+     * #1860 opt-in: try the BYD100F-style keyfob path on a D50F head unit. Default off; read only on
+     * D50F ({@link KeyFobD50fExperiment#active()}), so the saved value does nothing on other units.
+     * Not in {@link #defaults()} (implicitly false).
+     */
+    public static final String KEY_FOB_D50F_EXPERIMENT_KEY = "keyFobD50fExperiment";
     private static final String[] BOOLEAN_KEYS = {
             "enabled", "unlockEnabled", "lockEnabled", "dryRun", "keepBluetoothOn", "notifyPush", "notifyTelegram",
             "advancedMode", "keyFobEnabled", "keyFobLockEnabled",
-            "restrictLockToOutsideSafeZones", "restrictUnlockToOutsideSafeZones", CLOUD_FALLBACK_KEY,
+            "restrictLockToOutsideSafeZones", "restrictUnlockToOutsideSafeZones", "parkedBluetoothSafeZoneEnabled", CLOUD_FALLBACK_KEY,
             DI5_LOCK_SETTINGS_EXPLICIT_KEY, CONFIRM_WITH_VEHICLE_KEY, TIMING_EXPLICIT_KEY,
-            UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY
+            UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY,
+            PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY,
+            KEY_FOB_D50F_EXPERIMENT_KEY
     };
     private static final String[] NUMBER_KEYS = {
             "nearThreshold", "awayThreshold", "windowMs", "dwellMs", "nearWindowMs", "nearDwellMs",
             "staleMs", "cooldownMs", "keyFobLockWindowMs", RELOCK_GRACE_MS_KEY, POST_LOCK_QUIET_MS_KEY,
             KEY_FOB_LOCK_SAMPLES_KEY
     };
+    /** Forced off on BYD100F, where no automatic lock or unlock is safe. */
+    private static final String[] LOCKED_OFF_KEYS = {
+            "unlockEnabled", "lockEnabled", "keyFobLockEnabled", PHONE_PRIORITY_KEY,
+            LOCK_WITH_KEY_INSIDE_KEY, "restrictLockToOutsideSafeZones", "restrictUnlockToOutsideSafeZones",
+            "parkedBluetoothSafeZoneEnabled", "notifyPush", "notifyTelegram"
+    };
     private RemoteAccessSettings() {}
+
+    /** BYD100F: detection only; the page shows the lock and unlock settings off and locked. */
+    public static boolean actionsLocked() {
+        return com.overdrive.app.camera.DiLink100Platform.isByd100f();
+    }
+
+    /** Presence for automations; never with locked actions, where a user rule could lock or unlock. */
+    public static boolean publishesPresence(JSONObject settings) {
+        return publishesPresence(settings, actionsLocked());
+    }
+
+    static boolean publishesPresence(JSONObject settings, boolean actionsLocked) {
+        return !actionsLocked && settings.optBoolean("enabled") && settings.optBoolean("keepBluetoothOn");
+    }
+
+    /** Detection only. cloudFallback stays as saved: the dashboard lock and unlock buttons share it. */
+    static JSONObject lockActions(JSONObject settings) throws Exception {
+        JSONObject result = new JSONObject(settings.toString());
+        for (String key : LOCKED_OFF_KEYS) result.put(key, false);
+        return result;
+    }
+
+    /** A save request with the locked settings held at their locked values. */
+    public static JSONObject lockedPatch(JSONObject patch) throws Exception {
+        JSONObject result = new JSONObject(patch.toString());
+        for (String key : LOCKED_OFF_KEYS) if (result.has(key)) result.put(key, false);
+        result.remove(CLOUD_FALLBACK_KEY);
+        return result;
+    }
 
     public static JSONObject defaults() {
         try {
@@ -132,10 +184,13 @@ public final class RemoteAccessSettings {
                     .put("notifyPush", false).put("notifyTelegram", false).put("phones", new JSONArray())
                     .put("advancedMode", false).put("keyFobEnabled", false).put("keyFobLockEnabled", false)
                     .put("restrictLockToOutsideSafeZones", false)
-                    .put("restrictUnlockToOutsideSafeZones", false).put("proximitySafeZoneIds", new JSONArray())
+                    .put("restrictUnlockToOutsideSafeZones", false).put("parkedBluetoothSafeZoneEnabled", false)
+                    .put("proximitySafeZoneIds", new JSONArray())
                     .put("keyFobLockWindowMs", KEY_FOB_LOCK_WINDOW_MS_DEFAULT)
                     .put(KEY_FOB_LOCK_SAMPLES_KEY, KEY_FOB_LOCK_SAMPLES_DEFAULT)
                     .put(LOCK_WAITS_FOR_KEY_ABSENCE_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_DEFAULT)
+                    .put(PHONE_PRIORITY_KEY, false).put(LOCK_WITH_KEY_INSIDE_KEY, false)
+                    .put(PARKED_PHONE_AUDIO_OFF_KEY, false)
                     .put("nearThreshold", -12).put("awayThreshold", -24)
                     // 18 Oct snappy defaults: a 1 Hz collector delivers the two confirming readings
                     // (ProximityEvaluator.MIN_CONFIRMING_SAMPLES) inside these windows.
@@ -190,6 +245,28 @@ public final class RemoteAccessSettings {
     public static boolean lockWaitsForKeyAbsence(JSONObject settings) {
         return settings == null
                 || settings.optBoolean(LOCK_WAITS_FOR_KEY_ABSENCE_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_DEFAULT);
+    }
+
+    /** Phone priority over keyfob departure locking; only with keyfob detection on. */
+    public static boolean phonePriority(JSONObject settings) {
+        return settings != null && settings.optBoolean("keyFobEnabled")
+                && settings.optBoolean(PHONE_PRIORITY_KEY, false);
+    }
+
+    /** Parked call and media audio stay on the phone; needs the parked Bluetooth link to matter. */
+    public static boolean parkedPhoneAudioOff(JSONObject settings) {
+        return settings != null && settings.optBoolean(PARKED_PHONE_AUDIO_OFF_KEY, false);
+    }
+
+    /** #1860 D50F keyfob experiment opt-in as saved; false for a null object or anything but true. */
+    public static boolean keyFobD50fExperiment(JSONObject settings) {
+        return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_D50F_EXPERIMENT_KEY));
+    }
+
+    /** Lock-with-key-inside consent; only with keyfob detection on. */
+    public static boolean lockWithKeyInside(JSONObject settings) {
+        return settings != null && settings.optBoolean("keyFobEnabled")
+                && settings.optBoolean(LOCK_WITH_KEY_INSIDE_KEY, false);
     }
 
     /** 20 Oct: completed Absent key searches that confirm absence (1-3); the default for anything odd. */
@@ -272,8 +349,17 @@ public final class RemoteAccessSettings {
     public static JSONObject read() {
         try {
             JSONObject all = UnifiedConfigManager.loadConfig();
-            return fromPersisted(all.optJSONObject(SECTION))
-                    .put("keepBluetoothOn", BluetoothKeepAlivePolicy.enabled(all));
+            return read(all.optJSONObject(SECTION), BluetoothKeepAlivePolicy.enabled(all));
+        } catch (Exception malformed) {
+            return defaults();
+        }
+    }
+
+    /** {@link #read()} for a section and keep-alive answer already taken from the config. */
+    static JSONObject read(JSONObject section, boolean keepBluetoothOn) {
+        try {
+            JSONObject settings = fromPersisted(section).put("keepBluetoothOn", keepBluetoothOn);
+            return actionsLocked() ? lockActions(settings) : settings;
         } catch (Exception malformed) {
             return defaults();
         }
@@ -426,7 +512,8 @@ public final class RemoteAccessSettings {
         if (result.getBoolean("keyFobLockEnabled") && !result.getBoolean("keyFobEnabled"))
             throw new IllegalArgumentException("Enable key fob detection before key fob locking");
         if ((result.getBoolean("restrictLockToOutsideSafeZones")
-                || result.getBoolean("restrictUnlockToOutsideSafeZones"))
+                || result.getBoolean("restrictUnlockToOutsideSafeZones")
+                || result.getBoolean("parkedBluetoothSafeZoneEnabled"))
                 && result.getJSONArray("proximitySafeZoneIds").length() == 0)
             throw new IllegalArgumentException("Select at least one safe zone for the proximity restriction");
         String address = result.getString("deviceAddress");

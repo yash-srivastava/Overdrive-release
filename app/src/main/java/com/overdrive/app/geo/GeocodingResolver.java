@@ -106,10 +106,7 @@ public final class GeocodingResolver {
     private GeocodingResolver() {
         AtomicInteger seq = new AtomicInteger(0);
         ThreadFactory tf = r -> {
-            Thread t = new Thread(r, "Geocoder-" + seq.incrementAndGet());
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
+            return com.overdrive.app.daemon.DaemonThreads.thread("Geocoder-" + seq.incrementAndGet(), com.overdrive.app.daemon.DaemonThreads.Work.CLOUD, r);
         };
         // Bounded queue + discard-aware oldest eviction: a 1000-recording burst all
         // missing cache (locale switch, fresh install, road trip) cannot
@@ -158,7 +155,7 @@ public final class GeocodingResolver {
      * user can tag dashcam clips while leaving sentry clips untagged.
      */
     public PlaceResult resolveCachedOnly(double lat, double lng, String flow) {
-        if (!isFlowEnabled(flow)) return null;
+        if (!isFlowEnabled(flow) || !GeoCoordinates.isUsable(lat, lng)) return null;
         PlaceResult sz = resolveSafeZone(lat, lng);
         if (sz != null) return sz;
         return GeoCache.getInstance().get(lat, lng, LocaleManager.get());
@@ -183,7 +180,7 @@ public final class GeocodingResolver {
      * {@code allowOnline} toggle for Tier C (Nominatim).
      */
     public void resolveAsync(double lat, double lng, String flow, ResolveCallback callback) {
-        if (!isFlowEnabled(flow)) return;
+        if (!isFlowEnabled(flow) || !GeoCoordinates.isUsable(lat, lng)) return;
         final String locale = LocaleManager.get();
         final String key = Geohash.encode(lat, lng) + "|" + locale;
 
@@ -304,7 +301,7 @@ public final class GeocodingResolver {
     }
 
     public PlaceResult resolveBlocking(double lat, double lng, String flow) {
-        if (!isFlowEnabled(flow)) return null;
+        if (!isFlowEnabled(flow) || !GeoCoordinates.isUsable(lat, lng)) return null;
         return doResolve(lat, lng, LocaleManager.get(), flow, null);
     }
 
@@ -318,7 +315,7 @@ public final class GeocodingResolver {
      * rate-limiter token and issued the HTTP request.
      */
     public PlaceResult resolveBlocking(double lat, double lng, String flow, boolean[] reachedNominatim) {
-        if (!isFlowEnabled(flow)) return null;
+        if (!isFlowEnabled(flow) || !GeoCoordinates.isUsable(lat, lng)) return null;
         return doResolve(lat, lng, LocaleManager.get(), flow, reachedNominatim);
     }
 
@@ -555,7 +552,7 @@ public final class GeocodingResolver {
                         addr.optString("county", ""),
                         addr.optString("state", ""));
                 country = addr.optString("country", "");
-                cc = addr.optString("country_code", "").toUpperCase();
+                cc = nominatimCountryCode(addr);
             }
             if (displayName.isEmpty() && district.isEmpty() && city.isEmpty()) {
                 NominatimRateLimiter.recordSuccess();
@@ -615,6 +612,11 @@ public final class GeocodingResolver {
             if (v != null && !v.isEmpty()) return v;
         }
         return "";
+    }
+
+    // Country codes are identifiers, not localized display text.
+    static String nominatimCountryCode(JSONObject address) {
+        return address.optString("country_code", "").toUpperCase(java.util.Locale.ROOT);
     }
 
     private static java.util.Locale parseLocaleTag(String tag) {

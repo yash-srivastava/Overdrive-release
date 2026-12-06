@@ -232,24 +232,25 @@ public final class RemoteVoiceService extends Service {
             RemoteCommunicationSettings.Snapshot settings =
                     RemoteCommunicationSettings.load();
             selectOutputChannel(settings.audioChannel);
+            // Failures are stable codes; the daemon maps them to catalog text for the browser.
             if (settings.emergencyDisabled) {
-                failure = "Remote communication is emergency-disabled in the car";
+                failure = "emergency_disabled";
             } else if (!settings.voiceEnabled) {
-                failure = "Remote voice is disabled in the car settings";
+                failure = "voice_disabled";
             } else if (!OverlayPermissionChecker.isGranted(this)) {
-                failure = "Display-over-other-apps permission is not granted in the car";
+                failure = "overlay_permission";
             }
 
             if (failure == null) {
                 try {
                     if (!prepareRemoteAudio(session)) return;
                     if (!showOverlayBlocking(session)) {
-                        failure = "The remote voice overlay could not be displayed";
+                        failure = "overlay_failed";
                     }
                 } catch (Throwable setupError) {
                     logger.warn(
                             "Remote voice setup failed: " + setupError.getMessage());
-                    failure = "The car audio output could not start";
+                    failure = "audio_output_failed";
                 }
             }
 
@@ -803,9 +804,9 @@ public final class RemoteVoiceService extends Service {
         muteButton.setImageResource(R.drawable.ic_volume_on);
         muteButton.setColorFilter(Color.WHITE);
         muteButton.setContentDescription(
-                getString(R.string.remote_voice_mute));
+                context.getString(R.string.remote_voice_mute));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            muteButton.setTooltipText(getString(R.string.remote_voice_mute));
+            muteButton.setTooltipText(context.getString(R.string.remote_voice_mute));
         }
         muteButton.setBackgroundColor(Color.TRANSPARENT);
         muteButton.setPadding(dp(context, 8), dp(context, 8),
@@ -846,7 +847,7 @@ public final class RemoteVoiceService extends Service {
         if (muteButton != null) {
             muteButton.setImageResource(
                     muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_on);
-            muteButton.setContentDescription(getString(
+            muteButton.setContentDescription(muteButton.getContext().getString(
                     muted ? R.string.remote_voice_unmute : R.string.remote_voice_mute));
         }
         applyTrackVolume();
@@ -1184,9 +1185,10 @@ public final class RemoteVoiceService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager manager =
                 (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (manager == null || manager.getNotificationChannel(CHANNEL_ID) != null) return;
+        // Always re-register: an existing channel keeps its first name otherwise.
+        if (manager == null) return;
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Remote voice", NotificationManager.IMPORTANCE_MIN);
+                CHANNEL_ID, com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.notif_channel_remote_voice), NotificationManager.IMPORTANCE_MIN);
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
     }
@@ -1196,8 +1198,8 @@ public final class RemoteVoiceService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         Notification notification = builder
-                .setContentTitle(getString(R.string.remote_voice_notification_title))
-                .setContentText(getString(R.string.remote_voice_notification_text))
+                .setContentTitle(com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.remote_voice_notification_title))
+                .setContentText(com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.remote_voice_notification_text))
                 .setSmallIcon(R.drawable.ic_volume_on)
                 .setPriority(Notification.PRIORITY_MIN)
                 .build();
@@ -1225,13 +1227,24 @@ public final class RemoteVoiceService extends Service {
             } else if (mode == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO) {
                 night = android.content.res.Configuration.UI_MODE_NIGHT_NO;
             } else {
+                night = android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED;
+            }
+            // A plain Service keeps the system locale below Android 13: follow the app language.
+            androidx.core.os.LocaleListCompat appLocales =
+                    androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
+            Locale appLocale = appLocales.isEmpty() ? null : appLocales.get(0);
+            if (night == android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED
+                    && appLocale == null) {
                 return this;
             }
             android.content.res.Configuration config =
                     new android.content.res.Configuration(
                             getResources().getConfiguration());
-            config.uiMode = (config.uiMode
-                    & ~android.content.res.Configuration.UI_MODE_NIGHT_MASK) | night;
+            if (night != android.content.res.Configuration.UI_MODE_NIGHT_UNDEFINED) {
+                config.uiMode = (config.uiMode
+                        & ~android.content.res.Configuration.UI_MODE_NIGHT_MASK) | night;
+            }
+            if (appLocale != null) config.setLocales(new android.os.LocaleList(appLocale));
             return createConfigurationContext(config);
         } catch (Throwable ignored) {
             return this;

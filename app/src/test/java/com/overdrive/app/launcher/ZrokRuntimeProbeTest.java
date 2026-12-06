@@ -2,6 +2,7 @@ package com.overdrive.app.launcher;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -18,13 +19,20 @@ public class ZrokRuntimeProbeTest {
 
     @Test
     public void edgeFailuresRequireLocalOriginAndTwoRealGatewayErrors() {
-        assertEquals(1, ZrokRuntimeProbe.nextEdgeFailureCount(true, 502, 0));
-        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, 503, 1));
-        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, null, 2));
-        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(false, 504, 2));
-        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(true, 200, 2));
+        assertEquals(1, ZrokRuntimeProbe.nextEdgeFailureCount(true, 502, 0, "share", "share"));
+        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, 503, 1, "share", "share"));
+        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, null, 2, "share", "share"));
+        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(false, 504, 2, "share", "share"));
+        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(true, 200, 2, "share", "share"));
         assertTrue(ZrokRuntimeProbe.isStaleStatus(504));
         assertFalse(ZrokRuntimeProbe.isStaleStatus(500));
+    }
+
+    @Test
+    public void edgeStrikesBelongToTheSameShareName() {
+        assertEquals(1, ZrokRuntimeProbe.nextEdgeFailureCount(true, 502, 1, "old", "new"));
+        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, 503, 1, "new", "NEW"));
+        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(true, null, 1, "old", "new"));
     }
 
     @Test
@@ -34,6 +42,18 @@ public class ZrokRuntimeProbeTest {
         assertFalse(ZrokRuntimeProbe.isHealthyStatus(502));
         assertFalse(ZrokRuntimeProbe.isHealthyStatus(0));
         assertFalse(ZrokRuntimeProbe.isHealthyStatus(null));
+    }
+
+    @Test
+    public void proxyWaitDeadlineUsesMonotonicElapsedTime() {
+        assertFalse(ZrokRuntimeProbe.hasWaitExpired(100L, 199L, 100L));
+        assertTrue(ZrokRuntimeProbe.hasWaitExpired(100L, 200L, 100L));
+        assertTrue(ZrokRuntimeProbe.hasWaitExpired(100L, 100L, 0L));
+        // System.nanoTime() is allowed to wrap; subtracting the start still yields elapsed time.
+        assertTrue(ZrokRuntimeProbe.hasWaitExpired(Long.MAX_VALUE - 10L,
+                Long.MIN_VALUE + 10L, 21L));
+        assertFalse(ZrokRuntimeProbe.hasWaitExpired(Long.MAX_VALUE - 10L,
+                Long.MIN_VALUE + 10L, 22L));
     }
 
     @Test
@@ -47,6 +67,40 @@ public class ZrokRuntimeProbeTest {
                 "https://old-name.share.zrok.io\nStarting zrok share...\n"
                         + "https://new-name.share.zrok.io"));
         assertEquals("", ZrokRuntimeProbe.extractLastShareName("no share url"));
+    }
+
+    @Test
+    public void currentShareNameDistinguishesMissingLogFromNewStart() {
+        assertNull(ZrokRuntimeProbe.extractCurrentShareName(null));
+        assertNull(ZrokRuntimeProbe.extractCurrentShareName(""));
+        assertNull(ZrokRuntimeProbe.extractCurrentShareName("ordinary log noise"));
+        assertEquals("", ZrokRuntimeProbe.extractCurrentShareName(
+                "Starting zrok share...\nordinary log noise"));
+        assertEquals("", ZrokRuntimeProbe.extractCurrentShareName("Starting zrok share..."));
+        assertEquals("", ZrokRuntimeProbe.extractCurrentShareName(
+                "https://old.share.zrok.io\nStarting zrok share..."));
+        assertEquals("new", ZrokRuntimeProbe.extractCurrentShareName(
+                "https://old.share.zrok.io\nStarting zrok share...\nhttps://new.share.zrok.io"));
+    }
+
+    @Test
+    public void publicCacheSurvivesMissingLogButNotNewStart() {
+        String cached = "https://old.share.zrok.io";
+        assertEquals(cached, ZrokRuntimeProbe.resolveShareUrl(null, cached, null));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl("", cached, null));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl(null, null, null));
+        assertEquals("https://new.share.zrok.io",
+                ZrokRuntimeProbe.resolveShareUrl("new", cached, null));
+    }
+
+    @Test
+    public void matchingReservedCacheSurvivesMissingLogAndRestart() {
+        String cached = "https://overdrive123.share.zrok.io";
+        assertEquals(cached, ZrokRuntimeProbe.resolveShareUrl(null, cached, "overdrive123"));
+        assertEquals(cached, ZrokRuntimeProbe.resolveShareUrl("", cached, "overdrive123"));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl(null, cached, "overdrive456"));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl("", cached, "overdrive456"));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl("", null, "overdrive123"));
     }
 
     @Test

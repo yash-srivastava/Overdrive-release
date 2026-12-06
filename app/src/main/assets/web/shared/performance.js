@@ -6,6 +6,7 @@
  * ON-DEMAND ARCHITECTURE:
  * - Connects only while the visible System or Live subview needs live metrics
  * - Samples Android top only while the visible System subview owns the panel
+ * - Loads Battery and Data reports only for their visible subview
  * - Stops timers, heartbeats and backend clients on tab or page hide
  * - Backend only polls CPU/GPU/Memory when clients are connected
  */
@@ -30,7 +31,7 @@ BYD.performance = {
     _lifecycleGeneration: 0,
     _connectAttempt: 0,
     _lifecycleHandlersSetup: false,
-    _initialDataLoaded: false,
+    _sohFixPending: false,
     topPollInterval: null,
     _topRequestGeneration: 0,
     _topRequestInFlight: false,
@@ -45,6 +46,7 @@ BYD.performance = {
     
     // SOC State
     socTimeRange: 72, // Default 3 days (72 hours)
+    _socRequestGeneration: 0,
     socData: {
         history: [],
         stats: {},
@@ -53,6 +55,7 @@ BYD.performance = {
 
     // Data-usage state
     dataUsageRange: 30, // days
+    _dataUsageRequestGeneration: 0,
     dataUsageData: { days: [], enabled: false, available: true },
     
     // Interactive tooltip state
@@ -141,61 +144,35 @@ BYD.performance = {
         // Initialize charts
         this.initCharts();
 
-        // Paint the data-usage card's DEFAULT (disabled) state immediately, before
-        // the await chain below. The card's hint + content both start display:none
-        // and only applyDataUsageState() reveals one — so if the first
-        // fetchDataUsage() (line ~169) fails/hangs, or init aborts before it, the
-        // card would otherwise sit permanently blank (no hint, no error). Painting
-        // the default here guarantees the "Enable to track…" hint shows on load;
-        // a later successful fetch upgrades it to the live state.
+        // Paint the default state before the first on-demand Data request.
         try { this.applyDataUsageState(); } catch (e) {}
 
-        // Install visibility/tab listeners before any async fetches. The
-        // lifecycle synchronizer starts only the work owned by the currently
-        // visible subview.
         this.setupLifecycleHandlers();
-        this.syncViewLifecycle();
-        
-        // Fetch initial SOC data
-        await this.fetchSocHistory();
-        
-        // Fetch initial battery health data
-        await this.fetchBatteryHealth();
-        
-        // Fetch SOH detail status
-        await this.fetchSohStatus();
 
-        // Push-notification deep link: #soh-fix lands the user on the SOH
-        // card with the frame-mismatch banner visible. Scroll into view +
-        // briefly highlight so it's obvious which control answers the
-        // notification's "needs review" prompt. Listen for hashchange too
-        // — when a click hits an already-open tab, sw.js navigates the
-        // existing window which only updates location.hash, no reload.
+        // A notification may open this page with another saved subview.
+        // Select Battery before loading its reports, and scroll only once SOH
+        // has arrived. Hash changes also cover an already-open page.
         var self = this;
         if (BYD.i18n && typeof BYD.i18n.onChange === 'function') {
-            BYD.i18n.onChange(function() { self.fetchSohStatus(); });
-        }
-        if (window.location.hash === '#soh-fix') {
-            this._scrollToSohFixBanner();
+            BYD.i18n.onChange(function() {
+                if (self._shouldRunBatteryReports()) self.fetchSohStatus();
+            });
         }
         window.addEventListener('hashchange', function () {
-            if (window.location.hash === '#soh-fix') {
-                self._scrollToSohFixBanner();
-            }
+            self._openSohFix();
         });
+        this._openSohFix();
+        this.syncViewLifecycle();
 
-        // Fetch initial data-usage (also reflects the enabled/disabled state)
-        await this.fetchDataUsage();
-
-        this._initialDataLoaded = true;
-
-        // Handle resize
         window.addEventListener('resize', () => this.resizeCharts());
 
-        // app-tabs mounts on DOMContentLoaded. Re-sync once the current stack
-        // unwinds in case performance.init() raced that mount.
-        setTimeout(() => this.syncViewLifecycle(), 0);
-        
+        // app-tabs has normally mounted already; re-sync after the current
+        // stack in case init raced its DOMContentLoaded listener.
+        setTimeout(() => {
+            if (this._sohFixPending && this._detectActiveTab() !== 'battery') this._openSohFix();
+            this.syncViewLifecycle();
+        }, 0);
+
         console.log('[Performance] Initialized');
     },
     
@@ -216,6 +193,7 @@ BYD.performance = {
         // observe the new layout.
         document.addEventListener('ot-tabs:active-changed', (event) => {
             const id = event && event.detail ? event.detail.id : null;
+            if (id && id !== 'battery') this._sohFixPending = false;
             this.syncViewLifecycle(id);
             requestAnimationFrame(() => this.resizeCharts());
         });
@@ -233,6 +211,13 @@ BYD.performance = {
         window.addEventListener('pageshow', () => {
             this.syncViewLifecycle();
         });
+        if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            BYD.offline.onReconnect(() => {
+                // Restart only the report pollers owned by the visible subview.
+                this.stopAncillaryPolling();
+                this.syncViewLifecycle();
+            });
+        }
     },
 
     _detectActiveTab() {
@@ -558,46 +543,18 @@ BYD.performance = {
             const targetTime = timeStart
                 + ((mouseX - socPadLeft) / socChartW) * (timeEnd - timeStart);
             dataIndex = this.findClosestTimeIndex(history, targetTime);
-        } else if (chartType === 'voltage') {
-            const d = this.batteryHealthData;
-            if (!d || !d.voltageHistory || d.voltageHistory.length < 2) return;
-            // Mirror renderVoltageChart EXACTLY. It draws only the points inside
-            // the user-selected batteryTimeRange window (the shared fetch can
-            // hold a longer series when healthTimeRange is larger) and pads
-            // left:50/right:20. Hover must index the SAME filtered array with
-            // the SAME x mapping: drawVoltageCrosshair applies this index to
-            // the filtered array, so a full-array index snapped the crosshair
-            // to a point k entries newer than the cursor (or drew nothing).
-            const history = d.voltageHistory.filter(
-                p => p.t >= Date.now() - this.batteryTimeRange * 3600 * 1000);
+        } else if (chartType === 'voltage' || chartType === 'thermal') {
+            const { history: rawHistory, hours } = this._batteryChartData(chartType);
+            const history = this._filterBatteryHistory(rawHistory, hours);
             if (history.length < 2) return;
-            const vPadLeft = 50, vPadRight = 20;
-            const vChartW = width - vPadLeft - vPadRight;
-            if (mouseX < vPadLeft || mouseX > width - vPadRight) {
+            const { left, right } = this._batteryChartPadding();
+            if (mouseX < left || mouseX > width - right) {
                 this.tooltip.visible = false; this.renderChartByType(chartType); return;
             }
             const timeStart = history[0].t;
             const timeEnd = history[history.length - 1].t;
             const targetTime = timeStart
-                + ((mouseX - vPadLeft) / vChartW) * (timeEnd - timeStart);
-            dataIndex = this.findClosestTimeIndex(history, targetTime);
-        } else if (chartType === 'thermal') {
-            // Same contract as the voltage branch: renderThermalChart filters
-            // by healthTimeRange and pads left:50/right:20.
-            const d = this.batteryHealthData;
-            if (!d || !d.thermalHistory || d.thermalHistory.length < 2) return;
-            const history = d.thermalHistory.filter(
-                p => p.t >= Date.now() - this.healthTimeRange * 3600 * 1000);
-            if (history.length < 2) return;
-            const tPadLeft = 50, tPadRight = 20;
-            const tChartW = width - tPadLeft - tPadRight;
-            if (mouseX < tPadLeft || mouseX > width - tPadRight) {
-                this.tooltip.visible = false; this.renderChartByType(chartType); return;
-            }
-            const timeStart = history[0].t;
-            const timeEnd = history[history.length - 1].t;
-            const targetTime = timeStart
-                + ((mouseX - tPadLeft) / tChartW) * (timeEnd - timeStart);
+                + ((mouseX - left) / (width - left - right)) * (timeEnd - timeStart);
             dataIndex = this.findClosestTimeIndex(history, targetTime);
         } else if (chartType === 'dataUsage') {
             // Discrete daily BARS (not a time-series line). The bar chart uses its
@@ -735,45 +692,53 @@ BYD.performance = {
         }
     },
 
+    _shouldRunBatteryReports() {
+        return this._pageIsVisible() && this._activeTab === 'battery';
+    },
+
+    _shouldRunDataReports() {
+        return this._pageIsVisible() && this._activeTab === 'data';
+    },
+
     startAncillaryPolling() {
-        if (!this._pageIsVisible()) return;
-        const wasStopped = !this.socPollInterval
-            && !this.batteryHealthPollInterval
-            && !this.dataUsagePollInterval
-            && !this.sohPollInterval;
-
-        if (!this.socPollInterval) {
-            this.socPollInterval = setInterval(
-                () => this._pageIsVisible() && this.fetchSocHistory(),
-                this.SOC_UPDATE_INTERVAL);
-        }
-        if (!this.dataUsagePollInterval) {
-            this.dataUsagePollInterval = setInterval(
-                () => this._pageIsVisible() && this.fetchDataUsage(),
-                this.SOC_UPDATE_INTERVAL);
-        }
-        if (!this.batteryHealthPollInterval) {
-            this.batteryHealthPollInterval = setInterval(
-                () => this._pageIsVisible() && this.fetchBatteryHealth(),
-                this.SOC_UPDATE_INTERVAL);
-        }
-        if (!this.sohPollInterval) {
-            this.sohPollInterval = setInterval(
-                () => this._pageIsVisible() && this.fetchSohStatus(),
-                this.SOC_UPDATE_INTERVAL);
+        // Keep the existing one-minute cadence, but only for the cards that
+        // can actually be seen. Every new owner gets an immediate refresh.
+        if (this._shouldRunBatteryReports()) {
+            if (!this.socPollInterval) {
+                this.socPollInterval = setInterval(
+                    () => this._shouldRunBatteryReports() && this.fetchSocHistory(),
+                    this.SOC_UPDATE_INTERVAL);
+                this.fetchSocHistory();
+            }
+            if (!this.batteryHealthPollInterval) {
+                this.batteryHealthPollInterval = setInterval(
+                    () => this._shouldRunBatteryReports() && this.fetchBatteryHealth(),
+                    this.SOC_UPDATE_INTERVAL);
+                this.fetchBatteryHealth();
+            }
+            if (!this.sohPollInterval) {
+                this.sohPollInterval = setInterval(
+                    () => this._shouldRunBatteryReports() && this.fetchSohStatus(),
+                    this.SOC_UPDATE_INTERVAL);
+                this.fetchSohStatus();
+            }
+        } else {
+            this.stopBatteryReportPolling();
         }
 
-        // Returning from a hidden page should refresh immediately instead of
-        // waiting up to a minute for the next timer.
-        if (wasStopped && this._initialDataLoaded) {
-            this.fetchSocHistory();
-            this.fetchBatteryHealth();
-            this.fetchSohStatus();
-            this.fetchDataUsage();
+        if (this._shouldRunDataReports()) {
+            if (!this.dataUsagePollInterval) {
+                this.dataUsagePollInterval = setInterval(
+                    () => this._shouldRunDataReports() && this.fetchDataUsage(),
+                    this.SOC_UPDATE_INTERVAL);
+                this.fetchDataUsage();
+            }
+        } else {
+            this.stopDataReportPolling();
         }
     },
 
-    stopAncillaryPolling() {
+    stopBatteryReportPolling() {
         if (this.socPollInterval) {
             clearInterval(this.socPollInterval);
             this.socPollInterval = null;
@@ -782,14 +747,22 @@ BYD.performance = {
             clearInterval(this.batteryHealthPollInterval);
             this.batteryHealthPollInterval = null;
         }
-        if (this.dataUsagePollInterval) {
-            clearInterval(this.dataUsagePollInterval);
-            this.dataUsagePollInterval = null;
-        }
         if (this.sohPollInterval) {
             clearInterval(this.sohPollInterval);
             this.sohPollInterval = null;
         }
+    },
+
+    stopDataReportPolling() {
+        if (this.dataUsagePollInterval) {
+            clearInterval(this.dataUsagePollInterval);
+            this.dataUsagePollInterval = null;
+        }
+    },
+
+    stopAncillaryPolling() {
+        this.stopBatteryReportPolling();
+        this.stopDataReportPolling();
     },
 
     stopPolling() {
@@ -879,9 +852,10 @@ BYD.performance = {
             rows.textContent = '';
             const empty = document.createElement('div');
             empty.className = 'process-empty';
-            empty.textContent = error || ((BYD.i18n && BYD.i18n.t)
+            empty.textContent = (BYD.i18n && BYD.i18n.t)
                 ? BYD.i18n.t('performance.process_unavailable')
-                : 'Process data unavailable');
+                : 'Process data unavailable';
+            if (error) empty.title = error;
             rows.appendChild(empty);
         }
     },
@@ -894,26 +868,38 @@ BYD.performance = {
             tasks.running != null && tasks.total != null
                 ? tasks.running + ' / ' + tasks.total
                 : '--');
-        this._setText(
-            'topTasksDetail',
-            tasks.sleeping != null
-                ? tasks.sleeping + ' sleeping'
-                    + (tasks.zombie ? ' · ' + tasks.zombie + ' zombie' : '')
-                : '--');
+        let tasksDetail = '--';
+        if (tasks.sleeping != null) {
+            tasksDetail = (BYD.i18n && BYD.i18n.t)
+                ? BYD.i18n.t('performance.tasks_sleeping', { n: tasks.sleeping })
+                : tasks.sleeping + ' sleeping';
+            if (tasks.zombie) {
+                // plural() returns the key itself when the active catalog lacks it.
+                const zombie = (BYD.i18n && BYD.i18n.plural)
+                    ? BYD.i18n.plural('performance.tasks_zombie', tasks.zombie)
+                    : null;
+                tasksDetail += ' · ' + (zombie && zombie !== 'performance.tasks_zombie'
+                    ? zombie
+                    : tasks.zombie + ' zombie');
+            }
+        }
+        this._setText('topTasksDetail', tasksDetail);
         this._setText(
             'topSwap',
             swap.usedBytes != null ? this.formatBytes(swap.usedBytes) : '--');
         this._setText(
             'topSwapDetail',
             swap.totalBytes != null
-                ? this.formatBytes(swap.totalBytes) + ' total'
+                ? ((BYD.i18n && BYD.i18n.t)
+                    ? BYD.i18n.t('performance.swap_total', { size: this.formatBytes(swap.totalBytes) })
+                    : this.formatBytes(swap.totalBytes) + ' total')
                 : '--');
         this._setText('topSource', data.source || 'top -b -n 1');
 
         const sampledAt = Number(data.timestamp);
         const duration = Number(data.durationMs);
         let updated = isFinite(sampledAt)
-            ? new Date(sampledAt).toLocaleTimeString()
+            ? new Date(sampledAt).toLocaleTimeString((BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : [])
             : ((BYD.i18n && BYD.i18n.t) ? BYD.i18n.t('performance.meta_updated') : 'Updated');
         if (isFinite(duration)) updated += ' · ' + Math.round(duration) + ' ms';
         this._setText('topUpdated', updated);
@@ -1014,15 +1000,6 @@ BYD.performance = {
     async fetchData() {
         if (!this._shouldRunRealtime()) return;
         try {
-            // Try WebView bridge first
-            if (typeof PerformanceBridge !== 'undefined') {
-                const dataStr = PerformanceBridge.getPerformanceData();
-                const data = JSON.parse(dataStr);
-                this.updateUI(data);
-                return;
-            }
-            
-            // Fallback to HTTP API
             const res = await fetch('/api/performance');
             if (res.ok) {
                 const data = await res.json();
@@ -1104,17 +1081,21 @@ BYD.performance = {
         // Update Memory metrics
         if (data.memory) {
             this.updateMetric('memValue', data.memory.usagePercent, '');
-            this.updateMetric('memUsed', Math.round(data.memory.usedMb), '');
-            this.updateMetric('memTotal', Math.round(data.memory.totalMb), '');
+            const memUsed = Math.round(data.memory.usedMb);
+            const memTotal = Math.round(data.memory.totalMb);
+            const usedTotal = { used: isNaN(memUsed) ? '--' : memUsed, total: isNaN(memTotal) ? '--' : memTotal };
+            const usedTotalText = BYD.i18n.t('performance.card_used_total_mb', usedTotal);
+            this.updateElement('memUsedTotal', usedTotalText && usedTotalText !== 'performance.card_used_total_mb'
+                ? usedTotalText : usedTotal.used + ' / ' + usedTotal.total + ' MB');
             this.updateBar('memBar', data.memory.usagePercent);
             
-            // App memory breakdown - pass raw numbers, let updateMetric handle formatting
+            // App memory breakdown, in MB with the catalog unit ("312,4 Mo" in French)
             const appTotal = data.memory.appTotalMb;
             const appNative = data.memory.appNativeMb;
             const appJava = data.memory.appJavaMb;
-            this.updateMetric('appMemTotal', appTotal != null ? appTotal : '--', ' MB');
-            this.updateMetric('appMemNative', appNative != null ? appNative : '--', ' MB');
-            this.updateMetric('appMemJava', appJava != null ? appJava : '--', ' MB');
+            this.updateElement('appMemTotal', this._mbText(appTotal));
+            this.updateElement('appMemNative', this._mbText(appNative));
+            this.updateElement('appMemJava', this._mbText(appJava));
             this.setCardStatus('memCard', data.memory.usagePercent);
             
             // Update history
@@ -1137,7 +1118,8 @@ BYD.performance = {
             const gpuValueEl = document.getElementById('gpuValue');
             if (gpuValueEl) {
                 if (data.gpu.usageSource === 'freq_ratio_hardcoded') {
-                    gpuValueEl.title = 'Estimated from clock ratio (no GPU busy counter available on this firmware) — not a measured load.';
+                    gpuValueEl.title = (BYD.i18n && BYD.i18n.t && BYD.i18n.t('performance.gpu_estimated_title'))
+                        || 'Estimated from clock ratio (no GPU busy counter available on this firmware) — not a measured load.';
                     gpuValueEl.classList.add('estimated');
                 } else {
                     gpuValueEl.removeAttribute('title');
@@ -1386,36 +1368,32 @@ BYD.performance = {
     },
     
     renderAllCharts() {
-        // Only render charts that aren't currently being hovered
-        // This prevents tooltip from being cleared during data updates
-        if (this.tooltip.chartId !== 'cpu') {
-            this.renderChart(this.charts.cpu, [
-                { data: this.history.cpuSystem, color: this.colors.system, label: BYD.i18n.t('performance.legend_system') },
-                { data: this.history.cpuApp, color: this.colors.app, label: BYD.i18n.t('performance.legend_app') }
-            ]);
-        } else {
-            // Re-render with tooltip
-            this.renderChartByType('cpu');
-        }
-
-        if (this.tooltip.chartId !== 'mem') {
-            this.renderChart(this.charts.mem, [
-                { data: this.history.memSystem, color: this.colors.system, label: BYD.i18n.t('performance.legend_system') },
-                { data: this.history.memApp, color: this.colors.app, label: BYD.i18n.t('performance.legend_app') }
-            ]);
-        } else {
-            this.renderChartByType('mem');
-        }
-
-        if (this.tooltip.chartId !== 'gpu') {
-            this.renderChart(this.charts.gpu, [
-                { data: this.history.gpu, color: this.colors.gpu, label: BYD.i18n.t('performance.card_gpu') }
-            ]);
-        } else {
-            this.renderChartByType('gpu');
-        }
+        // The renderer also restores the crosshair and tooltip for the hovered chart.
+        this.renderChartByType('cpu');
+        this.renderChartByType('mem');
+        this.renderChartByType('gpu');
     },
 
+    /** Draw the common 0–100% grid using the caller's chart geometry. */
+    drawPercentageGrid(ctx, padding, width, chartHeight) {
+        ctx.strokeStyle = this.colors.grid;
+        ctx.lineWidth = 1;
+
+        // Horizontal grid lines (0%, 25%, 50%, 75%, 100%)
+        for (let i = 0; i <= 4; i++) {
+            const y = padding.top + (chartHeight * i / 4);
+            ctx.beginPath();
+            ctx.moveTo(padding.left, y);
+            ctx.lineTo(width - padding.right, y);
+            ctx.stroke();
+
+            // Y-axis labels
+            ctx.fillStyle = this.colors.text;
+            ctx.font = '10px Inter, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText((100 - i * 25) + '%', padding.left - 8, y + 3);
+        }
+    },
 
     renderChart(chart, series) {
         if (!chart || !chart.ctx) return;
@@ -1424,28 +1402,11 @@ BYD.performance = {
         const padding = { top: 10, right: 10, bottom: 25, left: 40 };
         const chartWidth = width - padding.left - padding.right;
         const chartHeight = height - padding.top - padding.bottom;
-        
+
         // Clear canvas
         ctx.clearRect(0, 0, width, height);
-        
-        // Draw grid
-        ctx.strokeStyle = this.colors.grid;
-        ctx.lineWidth = 1;
-        
-        // Horizontal grid lines (0%, 25%, 50%, 75%, 100%)
-        for (let i = 0; i <= 4; i++) {
-            const y = padding.top + (chartHeight * i / 4);
-            ctx.beginPath();
-            ctx.moveTo(padding.left, y);
-            ctx.lineTo(width - padding.right, y);
-            ctx.stroke();
-            
-            // Y-axis labels
-            ctx.fillStyle = this.colors.text;
-            ctx.font = '10px Inter, sans-serif';
-            ctx.textAlign = 'right';
-            ctx.fillText((100 - i * 25) + '%', padding.left - 8, y + 3);
-        }
+
+        this.drawPercentageGrid(ctx, padding, width, chartHeight);
         
         // X-axis labels (time)
         ctx.textAlign = 'center';
@@ -1464,6 +1425,59 @@ BYD.performance = {
         }
     },
     
+    _drawVerticalCrosshair(ctx, x, top, height) {
+        ctx.beginPath();
+        ctx.strokeStyle = this.colors.crosshair;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, top + height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    },
+
+    _drawHoverPoint(ctx, x, y, color, radius) {
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x, y, radius + 2, 0, Math.PI * 2);
+        ctx.strokeStyle = this.colors.textStrong;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    },
+
+    _drawTooltipBackground(ctx, x, y, width, height) {
+        ctx.fillStyle = this.colors.tooltipBg;
+        ctx.strokeStyle = this.colors.tooltipBorder;
+        ctx.lineWidth = 1;
+        this._drawRoundRect(ctx, x, y, width, height, 6);
+        ctx.fill();
+        ctx.stroke();
+    },
+
+    _drawTooltipHeading(ctx, label, x, y) {
+        ctx.fillStyle = this.colors.text;
+        ctx.font = '10px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(label, x, y);
+    },
+
+    _historyTimeLabel(timestamp) {
+        const date = new Date(timestamp);
+        const lang = BYD.i18n.getLang();
+        const time = BYD.clock.time(date, lang);
+        const day = date.toLocaleDateString(lang, { month: 'short', day: 'numeric' });
+        return day + ' ' + time;
+    },
+
+    // "Label: value" from the catalog, so each language sets its own spacing.
+    _labelValue(label, value) {
+        const v = BYD.i18n.t('common.label_value', { label: label, value: value });
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    },
+
     /**
      * SOTA: Draw crosshair line and tooltip with values at hover position
      */
@@ -1476,14 +1490,7 @@ BYD.performance = {
         const x = padding.left + dataIndex * stepX;
         
         // Draw vertical crosshair line
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + chartHeight);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        this._drawVerticalCrosshair(ctx, x, padding.top, chartHeight);
         
         // Draw data points on the crosshair
         const tooltipData = [];
@@ -1492,18 +1499,7 @@ BYD.performance = {
                 const value = s.data[dataIndex];
                 const y = padding.top + chartHeight - (value / 100 * chartHeight);
 
-                // Draw highlighted point
-                ctx.beginPath();
-                ctx.arc(x, y, 6, 0, Math.PI * 2);
-                ctx.fillStyle = s.color;
-                ctx.fill();
-
-                // White ring
-                ctx.beginPath();
-                ctx.arc(x, y, 8, 0, Math.PI * 2);
-                ctx.strokeStyle = this.colors.textStrong;
-                ctx.lineWidth = 2;
-                ctx.stroke();
+                this._drawHoverPoint(ctx, x, y, s.color, 6);
 
                 tooltipData.push({ label: s.label, value: value.toFixed(1), color: s.color });
             }
@@ -1532,32 +1528,10 @@ BYD.performance = {
             tooltipX = x - boxWidth - 15;
         }
         
-        // Draw tooltip background
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        
-        // Rounded rectangle
-        const radius = 6;
-        ctx.beginPath();
-        ctx.moveTo(tooltipX + radius, y);
-        ctx.lineTo(tooltipX + boxWidth - radius, y);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, y, tooltipX + boxWidth, y + radius);
-        ctx.lineTo(tooltipX + boxWidth, y + boxHeight - radius);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, y + boxHeight, tooltipX + boxWidth - radius, y + boxHeight);
-        ctx.lineTo(tooltipX + radius, y + boxHeight);
-        ctx.quadraticCurveTo(tooltipX, y + boxHeight, tooltipX, y + boxHeight - radius);
-        ctx.lineTo(tooltipX, y + radius);
-        ctx.quadraticCurveTo(tooltipX, y, tooltipX + radius, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, y, boxWidth, boxHeight);
         
         // Draw time label
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(timeLabel, tooltipX + boxPadding, y + boxPadding + 10);
+        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, y + boxPadding + 10);
 
         // Draw data values
         data.forEach((item, i) => {
@@ -1581,68 +1555,54 @@ BYD.performance = {
         });
     },
     
-    drawLine(ctx, data, color, padding, chartWidth, chartHeight) {
-        if (!data || data.length === 0) return;
-
-        const points = data.length;
-        const stepX = chartWidth / (points - 1);
-
-        // Draw filled area
-        ctx.beginPath();
-        ctx.moveTo(padding.left, padding.top + chartHeight);
-
-        for (let i = 0; i < points; i++) {
-            const x = padding.left + i * stepX;
-            const y = padding.top + chartHeight - (data[i] / 100 * chartHeight);
-
+    // The fill starts at the baseline; the stroke starts at the first sample.
+    _traceSmoothCurve(ctx, count, xAt, yAt, fill) {
+        for (let i = 0; i < count; i++) {
+            const x = xAt(i);
+            const y = yAt(i);
             if (i === 0) {
-                ctx.lineTo(x, y);
+                if (fill) ctx.lineTo(x, y);
+                else ctx.moveTo(x, y);
             } else {
-                // Smooth curve using quadratic bezier
-                const prevX = padding.left + (i - 1) * stepX;
-                const prevY = padding.top + chartHeight - (data[i - 1] / 100 * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                if (i === points - 1) {
-                    ctx.lineTo(x, y);
-                }
+                const prevX = xAt(i - 1);
+                const prevY = yAt(i - 1);
+                ctx.quadraticCurveTo(prevX, prevY, (prevX + x) / 2, (prevY + y) / 2);
+                if (i === count - 1) ctx.lineTo(x, y);
             }
         }
+    },
 
-        ctx.lineTo(padding.left + chartWidth, padding.top + chartHeight);
+    _drawSmoothArea(ctx, count, xAt, yAt, color, padding, chartHeight, endX) {
+        ctx.beginPath();
+        ctx.moveTo(padding.left, padding.top + chartHeight);
+        this._traceSmoothCurve(ctx, count, xAt, yAt, true);
+        ctx.lineTo(endX, padding.top + chartHeight);
         ctx.closePath();
 
-        // Gradient fill
         const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartHeight);
         gradient.addColorStop(0, color + '40');
         gradient.addColorStop(1, color + '05');
         ctx.fillStyle = gradient;
         ctx.fill();
 
-        // Draw line
         ctx.beginPath();
-        for (let i = 0; i < points; i++) {
-            const x = padding.left + i * stepX;
-            const y = padding.top + chartHeight - (data[i] / 100 * chartHeight);
-
-            if (i === 0) {
-                ctx.moveTo(x, y);
-            } else {
-                const prevX = padding.left + (i - 1) * stepX;
-                const prevY = padding.top + chartHeight - (data[i - 1] / 100 * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                if (i === points - 1) {
-                    ctx.lineTo(x, y);
-                }
-            }
-        }
-
+        this._traceSmoothCurve(ctx, count, xAt, yAt, false);
         ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.stroke();
+    },
+
+    drawLine(ctx, data, color, padding, chartWidth, chartHeight) {
+        if (!data || data.length === 0) return;
+
+        const points = data.length;
+        const stepX = chartWidth / (points - 1);
+
+        const xAt = i => padding.left + i * stepX;
+        const yAt = i => padding.top + chartHeight - (data[i] / 100 * chartHeight);
+        this._drawSmoothArea(ctx, points, xAt, yAt, color, padding, chartHeight, padding.left + chartWidth);
 
         // Draw current value dot
         const lastX = padding.left + chartWidth;
@@ -1662,14 +1622,48 @@ BYD.performance = {
     
     // ==================== DATA USAGE METHODS ====================
 
-    /** Human-readable bytes (base-1024): 1536 -> "1.5 KB". */
+    /** Human-readable bytes (base-1024): 1536 -> "1.5 KB" ("1,5 Ko" in French). */
     formatBytes(bytes) {
-        if (bytes == null || isNaN(bytes) || bytes <= 0) return '0 B';
+        if (bytes == null || isNaN(bytes) || bytes <= 0) return this._sizeText('B', '0');
         var units = ['B', 'KB', 'MB', 'GB', 'TB'];
         var i = Math.floor(Math.log(bytes) / Math.log(1024));
         if (i >= units.length) i = units.length - 1;
         var val = bytes / Math.pow(1024, i);
-        return (val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(1)) + ' ' + units[i];
+        var d = val >= 100 || i === 0 ? 0 : 1;
+        return this._sizeText(units[i], this._localNum(val, d, d));
+    },
+
+    /** Number in the app language ("1,5" in French), without grouping. */
+    _localNum(val, minDecimals, maxDecimals) {
+        try {
+            return val.toLocaleString(BYD.i18n.getLang(), {
+                minimumFractionDigits: minDecimals, maximumFractionDigits: maxDecimals, useGrouping: false });
+        } catch (e) {
+            return val.toFixed(maxDecimals);
+        }
+    },
+
+    /** "{n} MB" from the storage.unit_* keys ("Mo" in French), English when the key is missing. */
+    _sizeText(unit, n) {
+        var key = 'storage.unit_' + unit.toLowerCase();
+        var v = BYD.i18n.t(key, { n: n });
+        return v && v !== key ? v : n + ' ' + unit;
+    },
+
+    /** App memory value in MB, one decimal at most; "--" when missing. */
+    _mbText(mb) {
+        return this._sizeText('MB', typeof mb === 'number' && !isNaN(mb) ? this._localNum(mb, 0, 1) : '--');
+    },
+
+    /** Day label from the daemon's yyyy-MM-dd day key, in the app language. */
+    _dataUsageDay(key, options) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || '');
+        if (!m) return key || '';
+        try {
+            return new Date(Date.UTC(+m[1], m[2] - 1, +m[3], 12)).toLocaleDateString(BYD.i18n.getLang(), options);
+        } catch (e) {
+            return key;
+        }
     },
 
     setDataUsageRange(days) {
@@ -1684,21 +1678,26 @@ BYD.performance = {
     },
 
     /** Fetch usage + reflect the enabled/disabled state into the card UI.
-     *  EVERY exit path calls applyDataUsageState() so the card can never sit
-     *  blank: on a non-2xx status, a JSON-parse throw, or a rejected/stalled
+     *  Every exit path of the latest request calls applyDataUsageState() so the
+     *  card can never sit blank: on a non-2xx status, a JSON-parse throw, or a rejected
      *  fetch we fall back to painting the current (default-or-last-known) state
      *  — the hint at minimum — instead of returning early and leaving both the
-     *  hint and content divs at their HTML display:none. */
+     *  hint and content divs at their HTML display:none. Superseded requests
+     *  must not repaint a newer range or refresh. */
     async fetchDataUsage() {
+        var generation = ++this._dataUsageRequestGeneration;
         try {
             var res = await fetch('/api/performance/data-usage?days=' + this.dataUsageRange);
+            if (generation !== this._dataUsageRequestGeneration) return;
             if (!res.ok) { this.applyDataUsageState(); return; }
             var data = await res.json();
+            if (generation !== this._dataUsageRequestGeneration) return;
             this.dataUsageData = data || { days: [], enabled: false, available: true };
             this.applyDataUsageState();
             this.updateDataUsageStats();
             this.renderDataUsageChart();
         } catch (e) {
+            if (generation !== this._dataUsageRequestGeneration) return;
             console.error('[Performance] data-usage fetch error:', e);
             try { this.applyDataUsageState(); } catch (e2) {}
         }
@@ -1851,7 +1850,7 @@ BYD.performance = {
         var idxs = n <= 3 ? days.map(function (_, i) { return i; }) : [0, Math.floor(n / 2), n - 1];
         idxs.forEach(function (idx) {
             var cx = padding.left + slot * idx + slot / 2;
-            var label = (days[idx].date || '').slice(5); // MM-DD
+            var label = self._dataUsageDay(days[idx].date, { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
             ctx.fillText(label, cx, height - 10);
         });
 
@@ -1865,12 +1864,12 @@ BYD.performance = {
             ctx.fillStyle = 'rgba(255,255,255,0.06)';
             ctx.fillRect(hcx - slot / 2, padding.top, slot, chartHeight);
             var lines = [
-                (hd.date || ''),
-                'Total: ' + this.formatBytes(hd.total),
-                'WiFi: ' + this.formatBytes(hd.wifi),
-                'Mobile: ' + this.formatBytes(hd.mobile)
+                this._dataUsageDay(hd.date, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
+                this._labelValue(BYD.i18n.t('performance.data_usage_total'), this.formatBytes(hd.total)),
+                this._labelValue(BYD.i18n.t('performance.data_usage_wifi'), this.formatBytes(hd.wifi)),
+                this._labelValue(BYD.i18n.t('performance.data_usage_mobile'), this.formatBytes(hd.mobile))
             ];
-            if (hd.other > 0) lines.push('Other: ' + this.formatBytes(hd.other));
+            if (hd.other > 0) lines.push(this._labelValue(BYD.i18n.t('performance.data_usage_other'), this.formatBytes(hd.other)));
             ctx.font = '11px Inter, sans-serif';
             var boxW = 0;
             lines.forEach(function (l) { boxW = Math.max(boxW, ctx.measureText(l).width); });
@@ -1915,12 +1914,16 @@ BYD.performance = {
      * Fetch SOC history from API
      */
     async fetchSocHistory() {
+        // Only the latest range selection or refresh may update the chart and stale state.
+        const generation = ++this._socRequestGeneration;
         try {
             const url = `/api/performance/soc/full?hours=${this.socTimeRange}&points=300`;
             const res = await fetch(url);
+            if (generation !== this._socRequestGeneration) return;
             
             if (res.ok) {
                 const data = await res.json();
+                if (generation !== this._socRequestGeneration) return;
                 this.socData = {
                     history: data.history || [],
                     stats: data.stats || {},
@@ -1936,6 +1939,7 @@ BYD.performance = {
                 this.noteSocFetchFailure();
             }
         } catch (e) {
+            if (generation !== this._socRequestGeneration) return;
             console.error('[Performance] SOC fetch error:', e);
             this.noteSocFetchFailure();
         }
@@ -1961,7 +1965,8 @@ BYD.performance = {
             ['socCurrent', 'evSocValue'].forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el && el.textContent && el.textContent.indexOf('\u2022') === -1) {
-                    el.textContent = el.textContent + ' \u2022 stale';
+                    el.textContent = el.textContent + ' \u2022 '
+                        + ((BYD.i18n && BYD.i18n.t && BYD.i18n.t('performance.soc_stale_suffix')) || 'stale');
                 }
             });
         }
@@ -1994,7 +1999,7 @@ BYD.performance = {
             }
             isCharging = latest.charging;
         }
-        this.updateElement('socKwh', currentKwh != null ? currentKwh.toFixed(1) + ' kWh' : '-- kWh');
+        this.updateElement('socKwh', currentKwh != null ? this._localNum(currentKwh, 1, 1) + ' kWh' : '-- kWh');
         
         // Min/Max/Avg
         this.updateElement('socMin', stats.minSoc != null ? stats.minSoc.toFixed(0) + '%' : '--%');
@@ -2006,7 +2011,7 @@ BYD.performance = {
         
         // Update EV Battery Card
         this.updateElement('evSocValue', current != null ? current.toFixed(0) : '--');
-        this.updateElement('evKwhValue', currentKwh != null ? currentKwh.toFixed(1) : '--');
+        this.updateElement('evKwhValue', currentKwh != null ? this._localNum(currentKwh, 1, 1) : '--');
         this.updateElement('evRangeValue', currentRange != null ? BYD.units.dist(currentRange) : '-- ' + BYD.units.distLabel());
         this.updateElement('evChargingStatus', isCharging ? BYD.i18n.t('performance.status_charging') : BYD.i18n.t('performance.status_idle'));
         const evChargingStatus = document.getElementById('evChargingStatus');
@@ -2032,12 +2037,12 @@ BYD.performance = {
             if (latest.soh && latest.soh > 0) {
                 const sohEl = document.getElementById('evSohValue');
                 if (sohEl && sohEl.textContent === '--%') {
-                    sohEl.textContent = latest.soh.toFixed(1) + '%';
+                    sohEl.textContent = this._localNum(latest.soh, 1, 1) + '%';
                 }
                 // Also update battery health card if not yet populated
                 const sohValEl = document.getElementById('sohValue');
                 if (sohValEl && sohValEl.textContent === '--%') {
-                    sohValEl.textContent = latest.soh.toFixed(1) + '%';
+                    sohValEl.textContent = this._localNum(latest.soh, 1, 1) + '%';
                 }
                 const badge = document.getElementById('sohBadge');
                 if (badge && badge.style.display === 'none') {
@@ -2114,24 +2119,7 @@ BYD.performance = {
         const rawRange = timeEnd - timeStart;
         const timeRange = rawRange > 0 ? rawRange : 1;
         
-        // Draw grid
-        ctx.strokeStyle = this.colors.grid;
-        ctx.lineWidth = 1;
-        
-        // Horizontal grid lines (0%, 25%, 50%, 75%, 100%)
-        for (let i = 0; i <= 4; i++) {
-            const y = padding.top + (chartHeight * i / 4);
-            ctx.beginPath();
-            ctx.moveTo(padding.left, y);
-            ctx.lineTo(width - padding.right, y);
-            ctx.stroke();
-            
-            // Y-axis labels
-            ctx.fillStyle = this.colors.text;
-            ctx.font = '10px Inter, sans-serif';
-            ctx.textAlign = 'right';
-            ctx.fillText((100 - i * 25) + '%', padding.left - 8, y + 3);
-        }
+        this.drawPercentageGrid(ctx, padding, width, chartHeight);
         
         // X-axis time labels
         ctx.textAlign = 'center';
@@ -2149,36 +2137,6 @@ BYD.performance = {
     },
     
     /**
-     * Draw charging regions as highlighted background areas
-     */
-    drawChargingRegions(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange) {
-        let inCharging = false;
-        let chargingStartX = 0;
-        
-        history.forEach((point, i) => {
-            const x = padding.left + ((point.t - timeStart) / timeRange) * chartWidth;
-            
-            if (point.charging && !inCharging) {
-                // Charging started
-                inCharging = true;
-                chargingStartX = x;
-            } else if (!point.charging && inCharging) {
-                // Charging ended - draw region
-                inCharging = false;
-                ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
-                ctx.fillRect(chargingStartX, padding.top, x - chargingStartX, chartHeight);
-            }
-        });
-        
-        // Handle case where still charging at end
-        if (inCharging) {
-            const endX = padding.left + chartWidth;
-            ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
-            ctx.fillRect(chargingStartX, padding.top, endX - chargingStartX, chartHeight);
-        }
-    },
-    
-    /**
      * Draw SOC line with gradient fill
      */
     drawSocLine(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange, minSoc, maxSoc, width) {
@@ -2186,70 +2144,12 @@ BYD.performance = {
         
         const socRange = maxSoc - minSoc;
         
-        // Build path
-        ctx.beginPath();
-        ctx.moveTo(padding.left, padding.top + chartHeight);
-        
-        history.forEach((point, i) => {
-            const x = padding.left + ((point.t - timeStart) / timeRange) * chartWidth;
-            const y = padding.top + chartHeight - ((point.soc - minSoc) / socRange * chartHeight);
-            
-            if (i === 0) {
-                ctx.lineTo(x, y);
-            } else {
-                // Smooth curve
-                const prevPoint = history[i - 1];
-                const prevX = padding.left + ((prevPoint.t - timeStart) / timeRange) * chartWidth;
-                const prevY = padding.top + chartHeight - ((prevPoint.soc - minSoc) / socRange * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                
-                if (i === history.length - 1) {
-                    ctx.lineTo(x, y);
-                }
-            }
-        });
-        
-        // Close path for fill
+        const xAt = i => padding.left + ((history[i].t - timeStart) / timeRange) * chartWidth;
+        const yAt = i => padding.top + chartHeight - ((history[i].soc - minSoc) / socRange * chartHeight);
         const lastPoint = history[history.length - 1];
-        const lastX = padding.left + ((lastPoint.t - timeStart) / timeRange) * chartWidth;
-        ctx.lineTo(lastX, padding.top + chartHeight);
-        ctx.closePath();
-        
-        // Gradient fill
-        const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartHeight);
-        gradient.addColorStop(0, this.colors.soc + '40');
-        gradient.addColorStop(1, this.colors.soc + '05');
-        ctx.fillStyle = gradient;
-        ctx.fill();
-        
-        // Draw line
-        ctx.beginPath();
-        history.forEach((point, i) => {
-            const x = padding.left + ((point.t - timeStart) / timeRange) * chartWidth;
-            const y = padding.top + chartHeight - ((point.soc - minSoc) / socRange * chartHeight);
-            
-            if (i === 0) {
-                ctx.moveTo(x, y);
-            } else {
-                const prevPoint = history[i - 1];
-                const prevX = padding.left + ((prevPoint.t - timeStart) / timeRange) * chartWidth;
-                const prevY = padding.top + chartHeight - ((prevPoint.soc - minSoc) / socRange * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                
-                if (i === history.length - 1) {
-                    ctx.lineTo(x, y);
-                }
-            }
-        });
-        
-        ctx.strokeStyle = this.colors.soc;
-        ctx.lineWidth = 2;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-        
+        const lastX = xAt(history.length - 1);
+        this._drawSmoothArea(ctx, history.length, xAt, yAt, this.colors.soc, padding, chartHeight, lastX);
+
         // Draw current value dot
         const lastY = padding.top + chartHeight - ((lastPoint.soc - minSoc) / socRange * chartHeight);
         
@@ -2315,41 +2215,21 @@ BYD.performance = {
         const y = padding.top + chartHeight - ((point.soc - minSoc) / socRange * chartHeight);
         
         // Draw vertical crosshair line
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + chartHeight);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        this._drawVerticalCrosshair(ctx, x, padding.top, chartHeight);
         
-        // Draw highlighted point
-        ctx.beginPath();
-        ctx.arc(x, y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = this.colors.soc;
-        ctx.fill();
-        
-        // White ring
-        ctx.beginPath();
-        ctx.arc(x, y, 9, 0, Math.PI * 2);
-        ctx.strokeStyle = this.colors.textStrong;
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        this._drawHoverPoint(ctx, x, y, this.colors.soc, 7);
 
         // Format time
-        const date = new Date(point.t);
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const timeLabel = this._historyTimeLabel(point.t);
         
         // Draw tooltip
-        this.drawSocTooltipBox(ctx, x, y, point, timeStr, dateStr, width, padding, chartWidth);
+        this.drawSocTooltipBox(ctx, x, y, point, timeLabel, width, padding);
     },
     
     /**
      * Draw SOC tooltip box with detailed info
      */
-    drawSocTooltipBox(ctx, x, y, point, timeStr, dateStr, canvasWidth, padding, chartWidth) {
+    drawSocTooltipBox(ctx, x, y, point, timeLabel, canvasWidth, padding) {
         const boxPadding = 10;
         const lineHeight = 16;
         const boxWidth = 130;
@@ -2371,37 +2251,15 @@ BYD.performance = {
             tooltipY = padding.top + 10;
         }
         
-        // Draw tooltip background
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        
-        // Rounded rectangle
-        const radius = 6;
-        ctx.beginPath();
-        ctx.moveTo(tooltipX + radius, tooltipY);
-        ctx.lineTo(tooltipX + boxWidth - radius, tooltipY);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, tooltipY, tooltipX + boxWidth, tooltipY + radius);
-        ctx.lineTo(tooltipX + boxWidth, tooltipY + boxHeight - radius);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, tooltipY + boxHeight, tooltipX + boxWidth - radius, tooltipY + boxHeight);
-        ctx.lineTo(tooltipX + radius, tooltipY + boxHeight);
-        ctx.quadraticCurveTo(tooltipX, tooltipY + boxHeight, tooltipX, tooltipY + boxHeight - radius);
-        ctx.lineTo(tooltipX, tooltipY + radius);
-        ctx.quadraticCurveTo(tooltipX, tooltipY, tooltipX + radius, tooltipY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
         
         // Draw date/time
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dateStr + ' ' + timeStr, tooltipX + boxPadding, tooltipY + boxPadding + 10);
+        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, tooltipY + boxPadding + 10);
         
         // SOC value
         ctx.fillStyle = this.colors.soc;
         ctx.font = 'bold 16px JetBrains Mono, monospace';
-        ctx.fillText(point.soc.toFixed(1) + '%', tooltipX + boxPadding, tooltipY + boxPadding + 30);
+        ctx.fillText(this._localNum(point.soc, 1, 1) + '%', tooltipX + boxPadding, tooltipY + boxPadding + 30);
         
         // kWh remaining (if available)
         let yOffset = 48;
@@ -2419,7 +2277,7 @@ BYD.performance = {
             ctx.lineTo(bx + 5, by + 4);
             ctx.closePath();
             ctx.fill();
-            ctx.fillText(point.kwh.toFixed(1) + ' kWh', bx + 12, tooltipY + boxPadding + yOffset);
+            ctx.fillText(this._localNum(point.kwh, 1, 1) + ' kWh', bx + 12, tooltipY + boxPadding + yOffset);
             yOffset += 16;
         }
         
@@ -2459,7 +2317,7 @@ BYD.performance = {
                 text = date.getHours().toString().padStart(2, '0') + ':00';
             } else {
                 // Show day/month
-                text = (date.getMonth() + 1) + '/' + date.getDate();
+                text = date.toLocaleDateString(BYD.i18n.getLang(), { day: 'numeric', month: 'numeric' });
             }
             
             labels.push({ time, text });
@@ -2515,6 +2373,37 @@ BYD.performance = {
         } catch (e) {
             console.error('[Performance] Battery health fetch error:', e);
         }
+        // A report already in flight may finish after a tab change. Do not
+        // start its follow-up request for a card that is no longer visible.
+        if (this._shouldRunBatteryReports() && this.batteryHealthPollInterval) {
+            this.fetchHvCells();
+        }
+    },
+
+    // Live cell readings; the card stays hidden until the car reports cell voltages.
+    async fetchHvCells() {
+        try {
+            const res = await fetch('/api/performance/hv-cells', { cache: 'no-store' });
+            if (!res.ok) return;
+            this.renderHvCells(await res.json());
+        } catch (e) {
+            // Keep the last values; the next refresh tries again.
+        }
+    },
+
+    renderHvCells(d) {
+        const card = document.getElementById('hvCellsCard');
+        if (!card) return;
+        const num = (v) => (typeof v === 'number' && isFinite(v)) ? v : null;
+        const lo = num(d && d.cellVoltMin), hi = num(d && d.cellVoltMax);
+        const pack = num(d && d.packVolt), temp = num(d && d.tempAvg);
+        const cells = lo !== null && hi !== null && hi >= lo;
+        card.style.display = (cells || pack !== null) ? '' : 'none';
+        this.updateElement('hvCellSpread', cells ? String(Math.round((hi - lo) * 1000)) : '--');
+        this.updateElement('hvCellMin', lo !== null ? this._localNum(lo, 3, 3) + ' V' : '--');
+        this.updateElement('hvCellMax', hi !== null ? this._localNum(hi, 3, 3) + ' V' : '--');
+        this.updateElement('hvPackVolt', pack !== null ? Math.round(pack) + ' V' : '--');
+        this.updateElement('hvCellTemp', temp !== null ? this._localNum(temp, 1, 1) + '°C' : '--');
     },
 
     updateBatteryHealthUI() {
@@ -2525,16 +2414,16 @@ BYD.performance = {
         const vs = d.voltageStats || {};
 
         // 12V stats
-        this.updateElement('volt12vCurrent', c.voltage12v ? c.voltage12v.toFixed(2) + 'V' : '--V');
-        this.updateElement('volt12vMin', vs.min ? vs.min.toFixed(2) + 'V' : '--V');
-        this.updateElement('volt12vMax', vs.max ? vs.max.toFixed(2) + 'V' : '--V');
-        this.updateElement('volt12vAvg', vs.avg ? vs.avg.toFixed(2) + 'V' : '--V');
+        this.updateElement('volt12vCurrent', c.voltage12v ? this._localNum(c.voltage12v, 2, 2) + 'V' : '--V');
+        this.updateElement('volt12vMin', vs.min ? this._localNum(vs.min, 2, 2) + 'V' : '--V');
+        this.updateElement('volt12vMax', vs.max ? this._localNum(vs.max, 2, 2) + 'V' : '--V');
+        this.updateElement('volt12vAvg', vs.avg ? this._localNum(vs.avg, 2, 2) + 'V' : '--V');
 
         // SOH
         const soh = c.soh;
-        this.updateElement('sohValue', soh != null ? soh.toFixed(1) + '%' : '--%');
-        this.updateElement('evSohValue', soh != null ? soh.toFixed(1) + '%' : '--%');
-        this.updateElement('estCapacity', c.estimatedCapacityKwh ? c.estimatedCapacityKwh.toFixed(1) + ' kWh' : '-- kWh');
+        this.updateElement('sohValue', soh != null ? this._localNum(soh, 1, 1) + '%' : '--%');
+        this.updateElement('evSohValue', soh != null ? this._localNum(soh, 1, 1) + '%' : '--%');
+        this.updateElement('estCapacity', c.estimatedCapacityKwh ? this._localNum(c.estimatedCapacityKwh, 1, 1) + ' kWh' : '-- kWh');
 
         // SOH badge
         const badge = document.getElementById('sohBadge');
@@ -2548,381 +2437,212 @@ BYD.performance = {
         }
 
         // Thermal
-        this.updateElement('tempHighVal', c.tempHigh != null ? c.tempHigh.toFixed(1) + '°C' : '--°C');
-        this.updateElement('tempLowVal', c.tempLow != null ? c.tempLow.toFixed(1) + '°C' : '--°C');
-        this.updateElement('tempDeltaVal', c.tempDelta != null ? c.tempDelta.toFixed(1) + '°C' : '--°C');
+        this.updateElement('tempHighVal', c.tempHigh != null ? this._localNum(c.tempHigh, 1, 1) + '°C' : '--°C');
+        this.updateElement('tempLowVal', c.tempLow != null ? this._localNum(c.tempLow, 1, 1) + '°C' : '--°C');
+        this.updateElement('tempDeltaVal', c.tempDelta != null ? this._localNum(c.tempDelta, 1, 1) + '°C' : '--°C');
         
         const status = c.thermalStatus || '--';
         const statusEl = document.getElementById('thermalStatus');
         if (statusEl) {
-            statusEl.textContent = status;
+            // thermalStatus is a code: translate it for display only.
+            const statusKey = {
+                NORMAL: 'performance.thermal_normal',
+                WARNING: 'performance.thermal_warning',
+                CRITICAL: 'performance.thermal_critical'
+            }[status];
+            statusEl.textContent = statusKey ? BYD.i18n.t(statusKey) : status;
             statusEl.style.color = status === 'CRITICAL' ? 'var(--danger)' : status === 'WARNING' ? 'var(--warning)' : status === 'NORMAL' ? 'var(--success)' : 'var(--text-muted)';
         }
     },
 
-    renderVoltageChart() {
-        const d = this.batteryHealthData;
-        if (!d || !d.voltageHistory || d.voltageHistory.length < 2) return;
-
-        const canvas = document.getElementById('voltageChart');
-        if (!canvas) return;
-
-        // Skip rendering if canvas is not visible (mobile: below fold)
+    _prepareBatteryChart(type) {
+        const id = type + 'Chart';
+        const canvas = document.getElementById(id);
+        if (!canvas) return null;
         const rect = canvas.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) {
-            // Schedule re-render when visible
-            this._scheduleVisibilityRender('voltageChart', 'voltage');
-            return;
+            this._scheduleVisibilityRender(id, type);
+            return null;
         }
+        const chart = this.charts[type] = this.createChart(id, type);
+        if (!chart) return null;
+        chart.ctx.clearRect(0, 0, chart.width, chart.height);
+        return chart;
+    },
 
-        // Re-create chart to get correct dimensions
-        this.charts.voltage = this.createChart('voltageChart', 'voltage');
-        if (!this.charts.voltage) return;
-
-        const ctx = this.charts.voltage.ctx;
-        const W = this.charts.voltage.width;
-        const H = this.charts.voltage.height;
-
-        ctx.clearRect(0, 0, W, H);
-
-        // Filter data to this chart's own time range
-        const cutoff = Date.now() - this.batteryTimeRange * 3600 * 1000;
-        const history = d.voltageHistory.filter(p => p.t >= cutoff);
-        if (history.length < 2) return;
-        const padding = { top: 20, right: 20, bottom: 30, left: 50 };
-        const cW = W - padding.left - padding.right;
-        const cH = H - padding.top - padding.bottom;
-
-        const timeStart = history[0].t;
-        const timeEnd = history[history.length - 1].t;
-        // `> 0 ? :` not `|| 1` — matches the SOC render and also guards a NEGATIVE range,
-        // which a non-monotonic series would produce (|| 1 only catches exactly 0).
-        const rawTimeRange = timeEnd - timeStart;
-        const timeRange = rawTimeRange > 0 ? rawTimeRange : 1;
-
-        let minV = Infinity, maxV = -Infinity;
-        history.forEach(p => { if (p.voltage < minV) minV = p.voltage; if (p.voltage > maxV) maxV = p.voltage; });
-        minV = Math.floor(minV * 2) / 2 - 0.5;
-        maxV = Math.ceil(maxV * 2) / 2 + 0.5;
-        if (minV > 10.5) minV = 10.5;
-        const vRange = maxV - minV || 1;
-
-        // Grid
+    _drawBatteryGrid(ctx, padding, width, height, min, range, first, max, step, format) {
         ctx.strokeStyle = this.colors.grid;
         ctx.lineWidth = 1;
-        for (let v = Math.ceil(minV); v <= maxV; v += 0.5) {
-            const y = padding.top + cH - ((v - minV) / vRange) * cH;
-            ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(W - padding.right, y); ctx.stroke();
+        for (let value = first; value <= max; value += step) {
+            const y = padding.top + height - ((value - min) / range) * height;
+            ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(width - padding.right, y); ctx.stroke();
             ctx.fillStyle = this.colors.text;
             ctx.font = '11px Inter';
             ctx.textAlign = 'right';
-            ctx.fillText(v.toFixed(1) + 'V', padding.left - 6, y + 4);
-        }
-
-        // Warning threshold
-        const warnY = padding.top + cH - ((11.5 - minV) / vRange) * cH;
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath(); ctx.moveTo(padding.left, warnY); ctx.lineTo(W - padding.right, warnY); ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Charging regions
-        this.drawChargingHighlight(ctx, history, padding, cW, cH, timeStart, timeRange);
-
-        // Voltage line
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        history.forEach((p, i) => {
-            const x = padding.left + ((p.t - timeStart) / timeRange) * cW;
-            const y = padding.top + cH - ((p.voltage - minV) / vRange) * cH;
-            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-
-        // Time labels
-        const labels = this.getTimeLabels(timeStart, timeEnd, this.batteryTimeRange);
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '11px Inter';
-        ctx.textAlign = 'center';
-        labels.forEach(l => {
-            const x = padding.left + ((l.time - timeStart) / timeRange) * cW;
-            ctx.fillText(l.text, x, H - 6);
-        });
-
-        // Crosshair tooltip (same pattern as SOC chart)
-        if (this.tooltip.visible && this.tooltip.chartId === 'voltage') {
-            this.drawVoltageCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minV, vRange, W);
+            ctx.fillText(format(value), padding.left - 6, y + 4);
         }
     },
 
-    renderThermalChart() {
+    _drawBatteryTimeLabels(ctx, padding, chartWidth, height, timeStart, timeEnd, timeRange, hours) {
+        const labels = this.getTimeLabels(timeStart, timeEnd, hours);
+        ctx.fillStyle = this.colors.text;
+        ctx.font = '11px Inter';
+        ctx.textAlign = 'center';
+        labels.forEach(label => {
+            const x = padding.left + ((label.time - timeStart) / timeRange) * chartWidth;
+            ctx.fillText(label.text, x, height - 6);
+        });
+    },
+
+    _batteryChartData(type) {
         const d = this.batteryHealthData;
-        if (!d || !d.thermalHistory || d.thermalHistory.length < 2) return;
+        return type === 'voltage'
+            ? { history: (d && d.voltageHistory) || [], hours: this.batteryTimeRange }
+            : { history: (d && d.thermalHistory) || [], hours: this.healthTimeRange };
+    },
 
-        const canvas = document.getElementById('thermalChart');
-        if (!canvas) return;
+    _filterBatteryHistory(history, hours) {
+        const cutoff = Date.now() - hours * 3600 * 1000;
+        return history.filter(p => p.t >= cutoff);
+    },
 
-        // Skip rendering if canvas is not visible (mobile: below fold)
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) {
-            this._scheduleVisibilityRender('thermalChart', 'thermal');
-            return;
-        }
+    _batteryChartPadding() {
+        return { top: 20, right: 20, bottom: 30, left: 50 };
+    },
 
-        // Re-create chart to get correct dimensions
-        this.charts.thermal = this.createChart('thermalChart', 'thermal');
-        if (!this.charts.thermal) return;
+    _batterySeries(type) {
+        return type === 'voltage' ? [{ key: 'voltage', color: '#fbbf24' }] : [
+            { key: 'high', color: '#ef4444', label: 'performance.tooltip_temp_hi' },
+            { key: 'low', color: '#22c55e', label: 'performance.tooltip_temp_lo' },
+            { key: 'avg', color: '#3b82f6', label: 'performance.tooltip_temp_avg' }
+        ];
+    },
 
-        const ctx = this.charts.thermal.ctx;
-        const W = this.charts.thermal.width;
-        const H = this.charts.thermal.height;
+    renderVoltageChart() {
+        this._renderBatteryChart('voltage');
+    },
 
-        ctx.clearRect(0, 0, W, H);
+    renderThermalChart() {
+        this._renderBatteryChart('thermal');
+    },
 
-        // Filter data to this chart's own time range
-        const cutoff = Date.now() - this.healthTimeRange * 3600 * 1000;
-        const history = d.thermalHistory.filter(p => p.t >= cutoff);
+    _renderBatteryChart(type) {
+        const { history: rawHistory, hours } = this._batteryChartData(type);
+        if (rawHistory.length < 2) return;
+        const chart = this._prepareBatteryChart(type);
+        if (!chart) return;
+        const { ctx, width: W, height: H } = chart;
+        const history = this._filterBatteryHistory(rawHistory, hours);
         if (history.length < 2) return;
-        const padding = { top: 20, right: 20, bottom: 30, left: 50 };
+        const voltage = type === 'voltage';
+        const padding = this._batteryChartPadding();
         const cW = W - padding.left - padding.right;
         const cH = H - padding.top - padding.bottom;
-
         const timeStart = history[0].t;
         const timeEnd = history[history.length - 1].t;
-        // `> 0 ? :` not `|| 1` — matches the SOC render and also guards a NEGATIVE range,
-        // which a non-monotonic series would produce (|| 1 only catches exactly 0).
+        // Guard equal or descending timestamps, as in the SOC chart.
         const rawTimeRange = timeEnd - timeStart;
         const timeRange = rawTimeRange > 0 ? rawTimeRange : 1;
+        const series = this._batterySeries(type);
 
-        // Auto-scale Y
-        let minT = Infinity, maxT = -Infinity;
+        let min = Infinity, max = -Infinity;
         history.forEach(p => {
-            [p.high, p.low, p.avg].forEach(v => {
-                if (v != null) { if (v < minT) minT = v; if (v > maxT) maxT = v; }
+            series.forEach(({ key }) => {
+                const value = p[key];
+                if (!voltage && value == null) return;
+                if (value < min) min = value;
+                if (value > max) max = value;
             });
         });
-        minT = Math.floor(minT / 5) * 5 - 5;
-        maxT = Math.ceil(maxT / 5) * 5 + 5;
-        const tRange = maxT - minT || 1;
+        const step = voltage ? 0.5 : 5;
+        min = Math.floor(min / step) * step - step;
+        max = Math.ceil(max / step) * step + step;
+        if (voltage && min > 10.5) min = 10.5;
+        const range = max - min || 1;
+        const xAt = p => padding.left + ((p.t - timeStart) / timeRange) * cW;
+        const yAt = value => padding.top + cH - ((value - min) / range) * cH;
 
-        // Grid
-        ctx.strokeStyle = this.colors.grid;
-        ctx.lineWidth = 1;
-        for (let t = Math.ceil(minT / 5) * 5; t <= maxT; t += 5) {
-            const y = padding.top + cH - ((t - minT) / tRange) * cH;
-            ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(W - padding.right, y); ctx.stroke();
-            ctx.fillStyle = this.colors.text;
-            ctx.font = '11px Inter';
-            ctx.textAlign = 'right';
-            ctx.fillText(t + '°C', padding.left - 6, y + 4);
+        this._drawBatteryGrid(ctx, padding, W, cH, min, range,
+            voltage ? Math.ceil(min) : Math.ceil(min / step) * step,
+            max, step, voltage ? v => this._localNum(v, 1, 1) + 'V' : t => t + '°C');
+
+        if (voltage) {
+            const warnY = yAt(11.5);
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(padding.left, warnY); ctx.lineTo(W - padding.right, warnY); ctx.stroke();
+            ctx.setLineDash([]);
         }
+        this.drawChargingRegions(ctx, history, padding, cW, cH, timeStart, timeRange);
 
-        // Charging regions (background highlight)
-        this.drawChargingHighlight(ctx, history, padding, cW, cH, timeStart, timeRange);
-
-        // Draw lines: high (red), low (green), avg (blue)
-        const series = [
-            { key: 'high', color: '#ef4444' },
-            { key: 'low', color: '#22c55e' },
-            { key: 'avg', color: '#3b82f6' }
-        ];
-
-        series.forEach(s => {
-            ctx.strokeStyle = s.color;
+        series.forEach(({ key, color }) => {
+            ctx.strokeStyle = color;
             ctx.lineWidth = 2;
             ctx.beginPath();
             let started = false;
             history.forEach(p => {
-                if (p[s.key] == null) return;
-                const x = padding.left + ((p.t - timeStart) / timeRange) * cW;
-                const y = padding.top + cH - ((p[s.key] - minT) / tRange) * cH;
+                if (!voltage && p[key] == null) return;
+                const x = xAt(p), y = yAt(p[key]);
                 if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
             });
             ctx.stroke();
         });
 
-        // Time labels
-        const labels = this.getTimeLabels(timeStart, timeEnd, this.healthTimeRange);
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '11px Inter';
-        ctx.textAlign = 'center';
-        labels.forEach(l => {
-            const x = padding.left + ((l.time - timeStart) / timeRange) * cW;
-            ctx.fillText(l.text, x, H - 6);
-        });
-
-        // Crosshair tooltip (same pattern as SOC chart)
-        if (this.tooltip.visible && this.tooltip.chartId === 'thermal') {
-            this.drawThermalCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minT, tRange, W);
+        this._drawBatteryTimeLabels(ctx, padding, cW, H, timeStart, timeEnd, timeRange, hours);
+        if (this.tooltip.visible && this.tooltip.chartId === type) {
+            const idx = this.tooltip.dataIndex;
+            if (idx < 0 || idx >= history.length) return;
+            this._drawBatteryCrosshair(ctx, history[idx], padding, cH, W, xAt, yAt, series, voltage);
         }
     },
 
-    /**
-     * Draw crosshair and tooltip for voltage chart (matches SOC chart style).
-     */
-    drawVoltageCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minV, vRange, width) {
-        const idx = this.tooltip.dataIndex;
-        if (idx < 0 || idx >= history.length) return;
-        const point = history[idx];
-        const x = padding.left + ((point.t - timeStart) / timeRange) * cW;
-        const y = padding.top + cH - ((point.voltage - minV) / vRange) * cH;
-
-        // Vertical crosshair
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + cH);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Highlighted dot
-        ctx.beginPath();
-        ctx.arc(x, y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = '#fbbf24';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(x, y, 9, 0, Math.PI * 2);
-        ctx.strokeStyle = this.colors.textStrong;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        // Tooltip box
-        const date = new Date(point.t);
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        const boxPadding = 10;
-        const lineHeight = 16;
-        const boxWidth = 130;
-        const lines = 3 + (point.charging ? 1 : 0);
-        const boxHeight = boxPadding * 2 + lineHeight * lines;
-
-        let tooltipX = x + 15;
-        if (tooltipX + boxWidth > width - padding.right) tooltipX = x - boxWidth - 15;
-        let tooltipY = Math.max(padding.top + 10, y - boxHeight / 2);
-
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        this._drawRoundRect(ctx, tooltipX, tooltipY, boxWidth, boxHeight, 6);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dateStr + ' ' + timeStr, tooltipX + boxPadding, tooltipY + boxPadding + 10);
-
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = 'bold 16px JetBrains Mono, monospace';
-        ctx.fillText(point.voltage.toFixed(2) + 'V', tooltipX + boxPadding, tooltipY + boxPadding + 30);
-
-        let yOff = 48;
-        if (point.charging) {
-            ctx.fillStyle = this.colors.charging || '#0ea5e9';
-            ctx.font = '11px Inter, sans-serif';
-            ctx.fillText(BYD.i18n.t('performance.status_charging'), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += 16;
-        }
-        ctx.fillStyle = point.voltage < 11.5 ? '#ef4444' : '#22c55e';
-        ctx.font = '11px Inter, sans-serif';
-        ctx.fillText(point.voltage < 11.5 ? BYD.i18n.t('performance.status_low_voltage') : BYD.i18n.t('performance.status_normal'), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-    },
-
-    /**
-     * Draw crosshair and tooltip for thermal chart (matches SOC chart style).
-     */
-    drawThermalCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minT, tRange, width) {
-        const idx = this.tooltip.dataIndex;
-        if (idx < 0 || idx >= history.length) return;
-        const point = history[idx];
-        const x = padding.left + ((point.t - timeStart) / timeRange) * cW;
-
-        // Vertical crosshair
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + cH);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Dots on each line
-        const series = [
-            { key: 'high', color: '#ef4444' },
-            { key: 'low', color: '#22c55e' },
-            { key: 'avg', color: '#3b82f6' }
-        ];
-        series.forEach(s => {
-            if (point[s.key] == null) return;
-            const y = padding.top + cH - ((point[s.key] - minT) / tRange) * cH;
-            ctx.beginPath();
-            ctx.arc(x, y, 5, 0, Math.PI * 2);
-            ctx.fillStyle = s.color;
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(x, y, 7, 0, Math.PI * 2);
-            ctx.strokeStyle = this.colors.textStrong;
-            ctx.lineWidth = 2;
-            ctx.stroke();
+    _drawBatteryCrosshair(ctx, point, padding, cH, width, xAt, yAt, series, voltage) {
+        const x = xAt(point);
+        const visibleSeries = voltage ? series : series.filter(s => point[s.key] != null);
+        this._drawVerticalCrosshair(ctx, x, padding.top, cH);
+        visibleSeries.forEach(s => {
+            this._drawHoverPoint(ctx, x, yAt(point[s.key]), s.color, voltage ? 7 : 5);
         });
 
-        // Tooltip box
-        const date = new Date(point.t);
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const timeLabel = this._historyTimeLabel(point.t);
         const boxPadding = 10;
         const lineHeight = 16;
-        const boxWidth = 140;
-        let lineCount = 1; // header
-        if (point.high != null) lineCount++;
-        if (point.low != null) lineCount++;
-        if (point.avg != null) lineCount++;
-        if (point.charging) lineCount++;
-        const boxHeight = boxPadding * 2 + lineHeight * lineCount + 4;
-
+        const boxWidth = voltage ? 130 : 140;
+        const lines = (voltage ? 3 : 1 + visibleSeries.length) + (point.charging ? 1 : 0);
+        const boxHeight = boxPadding * 2 + lineHeight * lines + (voltage ? 0 : 4);
         let tooltipX = x + 15;
         if (tooltipX + boxWidth > width - padding.right) tooltipX = x - boxWidth - 15;
-        let tooltipY = padding.top + 10;
+        const tooltipY = voltage
+            ? Math.max(padding.top + 10, yAt(point.voltage) - boxHeight / 2)
+            : padding.top + 10;
+        const textX = tooltipX + boxPadding, textY = tooltipY + boxPadding;
 
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        this._drawRoundRect(ctx, tooltipX, tooltipY, boxWidth, boxHeight, 6);
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
+        this._drawTooltipHeading(ctx, timeLabel, textX, textY + 10);
 
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dateStr + ' ' + timeStr, tooltipX + boxPadding, tooltipY + boxPadding + 10);
-
-        let yOff = 28;
-        if (point.high != null) {
-            ctx.fillStyle = '#ef4444';
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillText(BYD.i18n.t('performance.tooltip_temp_hi', {value: point.high.toFixed(1)}), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += lineHeight;
-        }
-        if (point.low != null) {
-            ctx.fillStyle = '#22c55e';
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillText(BYD.i18n.t('performance.tooltip_temp_lo', {value: point.low.toFixed(1)}), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += lineHeight;
-        }
-        if (point.avg != null) {
-            ctx.fillStyle = '#3b82f6';
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillText(BYD.i18n.t('performance.tooltip_temp_avg', {value: point.avg.toFixed(1)}), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += lineHeight;
+        let yOff = voltage ? 48 : 28;
+        if (voltage) {
+            ctx.fillStyle = series[0].color;
+            ctx.font = 'bold 16px JetBrains Mono, monospace';
+            ctx.fillText(this._localNum(point.voltage, 2, 2) + 'V', textX, textY + 30);
+        } else {
+            visibleSeries.forEach(s => {
+                ctx.fillStyle = s.color;
+                ctx.font = '12px JetBrains Mono, monospace';
+                ctx.fillText(BYD.i18n.t(s.label, {value: this._localNum(point[s.key], 1, 1)}), textX, textY + yOff);
+                yOff += lineHeight;
+            });
         }
         if (point.charging) {
             ctx.fillStyle = this.colors.charging || '#0ea5e9';
             ctx.font = '11px Inter, sans-serif';
-            ctx.fillText(BYD.i18n.t('performance.status_charging'), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
+            ctx.fillText(BYD.i18n.t('performance.status_charging'), textX, textY + yOff);
+            yOff += lineHeight;
+        }
+        if (voltage) {
+            ctx.fillStyle = point.voltage < 11.5 ? '#ef4444' : '#22c55e';
+            ctx.font = '11px Inter, sans-serif';
+            ctx.fillText(point.voltage < 11.5 ? BYD.i18n.t('performance.status_low_voltage') : BYD.i18n.t('performance.status_normal'), textX, textY + yOff);
         }
     },
 
@@ -2947,7 +2667,7 @@ BYD.performance = {
      * Draw charging regions as highlighted background areas on any chart.
      * Expects history points to have a `charging` boolean field.
      */
-    drawChargingHighlight(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange) {
+    drawChargingRegions(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange) {
         let inCharging = false;
         let startX = 0;
 
@@ -2977,6 +2697,11 @@ BYD.performance = {
             const data = await resp.json();
             if (data.success) {
                 this.updateSohDetailCard(data);
+                if (this._sohFixPending && this._shouldRunBatteryReports()
+                        && window.location.hash === '#soh-fix') {
+                    this._sohFixPending = false;
+                    this._scrollToSohFixBanner();
+                }
             }
         } catch (e) {
             console.warn('[Performance] SOH fetch error:', e);
@@ -3000,10 +2725,7 @@ BYD.performance = {
         var calTs = (data.calibration && data.calibration.timestampMs) ? data.calibration.timestampMs : 0;
         var calDateStr = '';
         if (calTs > 0) {
-            var cd = new Date(calTs);
-            calDateStr = cd.getFullYear() + '-' +
-                ('0' + (cd.getMonth() + 1)).slice(-2) + '-' +
-                ('0' + cd.getDate()).slice(-2);
+            calDateStr = new Date(calTs).toLocaleDateString(BYD.i18n.getLang(), { day: 'numeric', month: 'short', year: 'numeric' });
         }
 
         // The direct OEM health index is already a complete percentage and does not
@@ -3023,11 +2745,11 @@ BYD.performance = {
             // verified date, every other source hides the fallback caption.
             if (percentEl) {
                 percentEl.style.display = '';
-                percentEl.textContent = displaySoh.toFixed(1) + '%';
+                percentEl.textContent = this._localNum(displaySoh, 1, 1) + '%';
             }
             if (fallbackEl) {
                 if (displaySource === 'calibration') {
-                    var capPct = (calSoh > 0 ? calSoh : displaySoh).toFixed(1);
+                    var capPct = this._localNum(calSoh > 0 ? calSoh : displaySoh, 1, 1);
                     fallbackEl.textContent = BYD.i18n.t('soh.fallback_caption', {pct: capPct, date: calDateStr});
                     fallbackEl.hidden = false;
                 } else {
@@ -3052,7 +2774,7 @@ BYD.performance = {
         var calEl = document.getElementById('sohCalibrationAnchor');
         if (calEl) {
             if (calSoh > 0 && displaySource !== 'calibration') {
-                calEl.textContent = BYD.i18n.t('soh.last_verified', {pct: calSoh.toFixed(1), date: calDateStr});
+                calEl.textContent = BYD.i18n.t('soh.last_verified', {pct: this._localNum(calSoh, 1, 1), date: calDateStr});
                 calEl.style.display = 'block';
             } else {
                 calEl.style.display = 'none';
@@ -3064,7 +2786,7 @@ BYD.performance = {
         var sourceEl = document.getElementById('sohCapacitySource');
         if (summaryEl) {
             if (nominalSet) {
-                var pieces = [data.nominalCapacityKwh.toFixed(1) + ' ' + BYD.i18n.t('soh.kwh_unit')];
+                var pieces = [this._localNum(data.nominalCapacityKwh, 1, 1) + ' ' + BYD.i18n.t('soh.kwh_unit')];
                 if (data.modelId) pieces.push(this._formatModelId(data.modelId));
                 summaryEl.textContent = pieces.join(' · ');
             } else {
@@ -3072,15 +2794,17 @@ BYD.performance = {
             }
         }
         if (sourceEl) {
-            sourceEl.textContent = data.nominalSource ? '(' + data.nominalSource + ')' : '';
+            var sourceKey = { user: 'soh.nominal_source_user', auto: 'soh.nominal_source_auto' }[data.nominalSource];
+            sourceEl.textContent = sourceKey ? '(' + BYD.i18n.t(sourceKey) + ')' : '';
         }
 
         // Metadata
-        setEl('sohDetailNominal', nominalSet ? data.nominalCapacityKwh.toFixed(1) + ' kWh' : '--');
+        setEl('sohDetailNominal', nominalSet ? this._localNum(data.nominalCapacityKwh, 1, 1) + ' kWh' : '--');
 
         if (data.lastUpdated && data.lastUpdated > 0) {
             var d = new Date(data.lastUpdated);
-            setEl('sohDetailUpdated', d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}));
+            var lang = BYD.i18n.getLang();
+            setEl('sohDetailUpdated', d.toLocaleDateString(lang) + ' ' + BYD.clock.time(d, lang));
         } else {
             setEl('sohDetailUpdated', '--');
         }
@@ -3113,8 +2837,8 @@ BYD.performance = {
                 banner.style.display = '';
                 if (bodyEl) {
                     bodyEl.textContent = BYD.i18n.t('soh.frame_mismatch_body', {
-                        peak: fa.peakKwh.toFixed(1),
-                        nominal: data.nominalCapacityKwh.toFixed(1)
+                        peak: this._localNum(fa.peakKwh, 1, 1),
+                        nominal: this._localNum(data.nominalCapacityKwh, 1, 1)
                     });
                 }
                 if (actionBtn && !actionBtn._sohWired) {
@@ -3166,7 +2890,7 @@ BYD.performance = {
             if (r.ok) {
                 if (BYD.core && BYD.core.showToast) {
                     BYD.core.showToast(
-                        BYD.i18n.t('soh.observed_value_saved', { kwh: rounded.toFixed(1) }),
+                        BYD.i18n.t('soh.observed_value_saved', { kwh: self._localNum(rounded, 1, 1) }),
                         'success');
                 }
                 // Re-fetch so the banner hides and the headline updates without a reload.
@@ -3190,10 +2914,23 @@ BYD.performance = {
             }
             if (BYD.core && BYD.core.showToast) {
                 BYD.core.showToast(
-                    BYD.i18n.t('soh.observed_value_failed', { error: e.message || 'network' }),
+                    BYD.i18n.t('soh.observed_value_failed', { error: self._errorText(e) }),
                     'warning');
             }
         });
+    },
+
+    _openSohFix() {
+        this._sohFixPending = window.location.hash === '#soh-fix';
+        if (!this._sohFixPending) return;
+        const batteryTab = document.querySelector('.bottom-tab[data-tab-target="battery"]');
+        if (batteryTab && this._detectActiveTab() !== 'battery') {
+            // The real tab click updates hidden panels, aria state and lifecycle.
+            batteryTab.click();
+        } else if (this._shouldRunBatteryReports() && this.sohPollInterval) {
+            // Already on Battery: request fresh mismatch status for the link.
+            this.fetchSohStatus();
+        }
     },
 
     /**
@@ -3354,7 +3091,7 @@ BYD.performance = {
         var saveButton = document.getElementById('sohCapacityModalSave');
         var kwh = input ? parseFloat(input.value) : NaN;
         if (isNaN(kwh) || kwh < 5 || kwh > 120) {
-            alert(BYD.i18n.t('soh.modal_capacity_label') + ': 5 - 120');
+            alert(self._labelValue(BYD.i18n.t('soh.modal_capacity_label'), '5 - 120'));
             return;
         }
         var modelId = modelSel ? modelSel.value : '';
@@ -3372,7 +3109,7 @@ BYD.performance = {
                     done(data.error || ('HTTP ' + xhr.status));
                 }
             };
-            xhr.onerror = function() { done('Network error'); };
+            xhr.onerror = function() { done(BYD.i18n.t('errors.network')); };
             xhr.send(JSON.stringify(payload));
         }
 
@@ -3467,13 +3204,19 @@ BYD.performance = {
                 this._resetSohError(BYD.i18n.t('performance.reset_failed', {error: data.error || BYD.i18n.t('errors.generic')}));
             }
         } catch (e) {
-            this._resetSohError(BYD.i18n.t('performance.reset_failed', {error: e.message}));
+            this._resetSohError(BYD.i18n.t('performance.reset_failed', {error: this._errorText(e)}));
         }
     },
 
     _resetSohError(msg) {
         if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'error');
         else alert(msg);
+    },
+
+    // fetch() rejects with the browser's English TypeError ("Failed to fetch", "Load failed").
+    _errorText(e) {
+        if (e && e.name === 'TypeError') return BYD.i18n.t('errors.network');
+        return (e && e.message) || BYD.i18n.t('errors.network');
     },
 
     toggleAllResetCategories(checked) {
@@ -3518,6 +3261,7 @@ BYD.performance = {
 
             // Build a per-category summary from the response
             const lines = [];
+            let anyFailed = false;
             for (const cat of categories) {
                 const r = (data.results || {})[cat] || {};
                 const label = labelLookup[cat] || cat;
@@ -3527,12 +3271,15 @@ BYD.performance = {
                     else if (r.filesDeleted !== undefined) detail = ' ' + BYD.i18n.t('performance.files_paren', {n: r.filesDeleted});
                     lines.push('✓ ' + label + detail);
                 } else {
-                    lines.push('✗ ' + label + ': ' + (r.error || BYD.i18n.t('performance.failed')));
+                    anyFailed = true;
+                    lines.push('✗ ' + this._labelValue(label, r.error || BYD.i18n.t('performance.failed')));
                 }
             }
 
+            // A failed category must not read as a completed reset.
             if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(BYD.i18n.t('performance.reset_complete'), 'success');
+                if (anyFailed) BYD.utils.toast(BYD.i18n.t('performance.reset_partial'), 'warning');
+                else BYD.utils.toast(BYD.i18n.t('performance.reset_complete'), 'success');
             }
             alert(lines.join('\n'));
 
@@ -3540,7 +3287,7 @@ BYD.performance = {
             this.toggleAllResetCategories(false);
             try { this.fetchSohStatus(); } catch (_) {}
         } catch (e) {
-            alert(BYD.i18n.t('performance.reset_failed', {error: e.message}));
+            alert(BYD.i18n.t('performance.reset_failed', {error: this._errorText(e)}));
         }
     }
 };

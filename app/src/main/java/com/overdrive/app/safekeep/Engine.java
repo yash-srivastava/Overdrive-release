@@ -96,18 +96,7 @@ final class Engine {
         });
         req.allowCoreThreadTimeOut(true);
         xfer = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
-                r -> {
-                    Thread t = new Thread(() -> {
-                        try {
-                            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                        } catch (Throwable ignored) {
-                        }
-                        r.run();
-                    }, "safekeep-xfer");
-                    t.setDaemon(true);
-                    t.setPriority(Thread.MIN_PRIORITY);
-                    return t;
-                });
+                com.overdrive.app.daemon.DaemonThreads.factory("safekeep-xfer", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         xfer.allowCoreThreadTimeOut(true);
         try {
             Future<Boolean> opened = ctl.submit(() -> {
@@ -416,6 +405,12 @@ final class Engine {
                 continue;
             }
             boolean lan = lanReachable(d);
+            // #1748: a LAN-only destination that isn't reachable now and would only be tried over
+            // mobile data is held: not attempted, not a failure, resumed on a later plan.
+            if (!lan && lanHold(d)) {
+                whyOut[0] = "waiting_lan";
+                continue;
+            }
             // The first user-requested row that can really go (a Wi-Fi-only one must not block a
             // mobile-confirmed one behind it).
             for (Ledger.Item manual : ledger.eligible(d.id, ALL_LANES, mediaBp == null ? 2 : 0, now, true, 20)) {
@@ -793,6 +788,33 @@ final class Engine {
         return ok;
     }
 
+    /** {@link LanHold}: true when {@code d} is LAN-only and no local route can reach it now. */
+    boolean lanHold(SafeKeepConfig.Destination d) {
+        String hostPort = lanHostPort(d);
+        if (hostPort == null) return false;
+        String host = hostPort.substring(0, hostPort.lastIndexOf(':'));
+        com.overdrive.app.safekeep.util.NetRoute.Snapshot egress =
+                com.overdrive.app.safekeep.util.NetRoute.probeTo(host);
+        if (egress == null) egress = com.overdrive.app.safekeep.util.NetRoute.probe();
+        boolean hold = com.overdrive.app.safekeep.util.LanHold.shouldHold(true, false, egress,
+                com.overdrive.app.safekeep.util.NetRoute.tunnelUp());
+        if (hold) logLanHold(d.id, egress);
+        return hold;
+    }
+
+    private final ConcurrentHashMap<String, Long> lanHoldLoggedAt = new ConcurrentHashMap<>();
+
+    /** Once per destination per 10 min. */
+    private void logLanHold(String id, com.overdrive.app.safekeep.util.NetRoute.Snapshot egress) {
+        long now = System.currentTimeMillis();
+        Long last = lanHoldLoggedAt.get(id);
+        if (last != null && now - last < 600_000L) return;
+        lanHoldLoggedAt.put(id, now);
+        logger.info("Destination " + id + " is on the local network but the car isn't (route "
+                + (egress == null ? "none" : egress.transport + "/" + egress.iface)
+                + "); holding uploads until Wi-Fi or a VPN can reach it");
+    }
+
     static String lanHostPort(SafeKeepConfig.Destination d) {
         try {
             String host;
@@ -939,6 +961,7 @@ final class Engine {
                 String state = "none";
                 double progress = 0;
                 String why = null;
+                String failClass = null;
                 String link = null;
                 boolean anyActive = false, anyFailed = false, anyPending = false, anyDone = false, anyWaiting = false;
                 Set<String> seen = new HashSet<>();
@@ -955,6 +978,7 @@ final class Engine {
                         case Ledger.FAILED:
                             anyFailed = true;
                             why = it.lastError;
+                            failClass = it.errorClass;
                             break;
                         case Ledger.PENDING:
                             anyPending = true;
@@ -981,6 +1005,8 @@ final class Engine {
                 st.put("state", state);
                 if (anyActive) st.put("progress", Math.round(progress * 100));
                 if (why != null && !"saved".equals(state)) st.put("reason", why);
+                // reason stays the English diagnostic; the page words a final failure from its class.
+                if (failClass != null && "failed".equals(state)) st.put("errorClass", failClass);
                 if (link != null) st.put("link", link);
                 st.put("locked", retention.isLockedName(name));
             } catch (Exception ignored) {

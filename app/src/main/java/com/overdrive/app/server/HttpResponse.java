@@ -1,6 +1,11 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+import com.overdrive.app.storage.removable.SeekableFileReader;
+
 import org.json.JSONObject;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -9,14 +14,37 @@ import java.util.Map;
  * HTTP Response utilities - shared by all handlers.
  */
 public class HttpResponse {
-    
+
+    // File streaming chunk: fewer reads and socket writes per clip.
+    private static final int FILE_STREAM_BUFFER = 64 * 1024;
+
+    /**
+     * No fetch directives: live view (JMuxer from jsDelivr, Broadway and Draco blob workers,
+     * WebAssembly) must keep loading on the head unit's Chrome 58 WebView.
+     */
+    public static final String CSP =
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    public static final String SECURITY_HEADERS =
+            "Content-Security-Policy: " + CSP + "\r\n" +
+            "X-Frame-Options: DENY\r\n" +
+            "X-Content-Type-Options: nosniff\r\n";
+
     public static void sendError(OutputStream out, int code, String message) throws Exception {
-        String response = "HTTP/1.1 " + code + " " + message + "\r\n" +
-                         "Content-Type: text/plain\r\n" +
-                         "Connection: close\r\n\r\n" +
-                         message;
-        out.write(response.getBytes());
+        String text = message == null ? "" : message;
+        // The body carries the (possibly translated) text in UTF-8. The status line stays one
+        // ASCII line: Android's WebResourceResponse rejects a non-ASCII reason phrase, which made
+        // the in-car WebView replace a translated error with a generic 503.
+        String headers = "HTTP/1.1 " + code + " " + reasonPhrase(text) + "\r\n" +
+                         "Content-Type: text/plain; charset=utf-8\r\n" +
+                         "Connection: close\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        out.write(text.getBytes(StandardCharsets.UTF_8));
         out.flush();
+    }
+
+    static String reasonPhrase(String message) {
+        String ascii = message.replaceAll("[\\r\\n\\t]+", " ").replaceAll("[^\\x20-\\x7E]", "?").trim();
+        return ascii.isEmpty() ? "Error" : ascii;
     }
 
     public static void sendHtml(OutputStream out, String html) throws Exception {
@@ -24,6 +52,7 @@ public class HttpResponse {
         String headers = "HTTP/1.1 200 OK\r\n" +
                         "Content-Type: text/html; charset=utf-8\r\n" +
                         "Content-Length: " + body.length + "\r\n" +
+                        SECURITY_HEADERS +
                         "Connection: close\r\n\r\n";
         out.write(headers.getBytes());
         out.write(body);
@@ -60,7 +89,7 @@ public class HttpResponse {
                     .append("Access-Control-Allow-Headers: Content-Type, Authorization\r\n");
         }
         headers.append("Cache-Control: no-cache, no-store\r\n")
-                .append("X-Content-Type-Options: nosniff\r\n")
+                .append(SECURITY_HEADERS)
                 .append("Content-Length: ").append(body.length).append("\r\n")
                 .append("Connection: close\r\n\r\n");
         out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
@@ -138,6 +167,7 @@ public class HttpResponse {
     private static String reason(int status) {
         switch (status) {
             case 200: return "OK";
+            case 202: return "Accepted";
             case 400: return "Bad Request";
             case 401: return "Unauthorized";
             case 403: return "Forbidden";
@@ -146,6 +176,7 @@ public class HttpResponse {
             case 410: return "Gone";
             case 413: return "Payload Too Large";
             case 422: return "Unprocessable Entity";
+            case 428: return "Precondition Required";
             case 429: return "Too Many Requests";
             case 500: return "Internal Server Error";
             case 503: return "Service Unavailable";
@@ -246,37 +277,13 @@ public class HttpResponse {
     private static final String VIDEO_CACHE_CONTROL = "private, max-age=86400, immutable";
 
     /**
-     * Backwards-compat overload — callers that don't compute an ETag get the
-     * old "no-cache" behaviour so any future /video/* caller (e.g. live
-     * streams) opting out of caching just calls the no-ETag version.
-     */
-    /**
      * Stream an arbitrary media file with an explicit Content-Type. Same chunked
      * body as {@link #sendVideo} but caller-chosen MIME, so audio (mp3/wav/…) and
      * video both serve correctly to a streaming MediaPlayer. No Range (callers use
      * this for small library files that buffer fine over the local loopback).
      */
-    public static void sendMediaFile(OutputStream out, java.io.File file, String contentType) throws Exception {
-        if (!file.exists()) {
-            sendError(out, 404, "File not found");
-            return;
-        }
-        StringBuilder headers = new StringBuilder();
-        headers.append("HTTP/1.1 200 OK\r\n")
-               .append("Content-Type: ").append(contentType).append("\r\n")
-               .append("Content-Length: ").append(file.length()).append("\r\n")
-               .append("Accept-Ranges: bytes\r\n")
-               .append("Cache-Control: no-cache\r\n")
-               .append("Connection: close\r\n\r\n");
-        out.write(headers.toString().getBytes());
-        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
-            byte[] buffer = new byte[64 * 1024];
-            int count;
-            while ((count = fis.read(buffer)) != -1) {
-                out.write(buffer, 0, count);
-            }
-        }
-        out.flush();
+    public static void sendMediaFile(OutputStream out, File file, String contentType) throws Exception {
+        sendFullMedia(out, file, contentType, null);
     }
 
     /**
@@ -291,13 +298,13 @@ public class HttpResponse {
      * and {@code prepare()} stalls, so "Play Video" produced nothing while a linearly-
      * streamable MP3 still played. Serving 206 fixes video playback from the library.
      */
-    public static void sendMediaFileRanged(OutputStream out, java.io.File file,
+    public static void sendMediaFileRanged(OutputStream out, File file,
                                            String contentType, String rangeHeader) throws Exception {
-        if (!file.exists()) {
+        if (!RemovableStorageFs.exists(file)) {
             sendError(out, 404, "File not found");
             return;
         }
-        long fileLength = file.length();
+        long fileLength = RemovableStorageFs.length(file);
         long[] range;
         try {
             range = parseSingleByteRange(rangeHeader, fileLength);
@@ -311,34 +318,8 @@ public class HttpResponse {
         long start = range == null ? 0 : range[0];
         long end = range == null ? fileLength - 1 : range[1];
         boolean partial = range != null;
-        long contentLength = end - start + 1;
-
-        StringBuilder headers = new StringBuilder();
-        headers.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n")
-               .append("Content-Type: ").append(contentType).append("\r\n")
-               .append("Content-Length: ").append(contentLength).append("\r\n");
-        if (partial) {
-            headers.append("Content-Range: bytes ").append(start).append("-").append(end)
-                   .append("/").append(fileLength).append("\r\n");
-        }
-        headers.append("Accept-Ranges: bytes\r\n")
-               .append("Cache-Control: no-cache\r\n")
-               .append("Connection: close\r\n\r\n");
-        out.write(headers.toString().getBytes());
-
-        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r")) {
-            raf.seek(start);
-            byte[] buffer = new byte[64 * 1024];
-            long remaining = contentLength;
-            while (remaining > 0) {
-                int toRead = (int) Math.min(buffer.length, remaining);
-                int read = raf.read(buffer, 0, toRead);
-                if (read <= 0) break;
-                out.write(buffer, 0, read);
-                remaining -= read;
-            }
-        }
-        out.flush();
+        sendMediaHeaders(out, contentType, fileLength, start, end, partial, null);
+        streamFileRange(out, file, start, end - start + 1);
     }
 
     /**
@@ -390,60 +371,37 @@ public class HttpResponse {
         out.flush();
     }
 
-    public static void sendVideo(OutputStream out, java.io.File file) throws Exception {
-        sendVideoInternal(out, file, null);
+    /** Send video without an ETag, retaining the no-cache policy. */
+    public static void sendVideo(OutputStream out, File file) throws Exception {
+        sendVideo(out, file, null);
     }
 
-    public static void sendVideo(OutputStream out, java.io.File file, String etag) throws Exception {
-        sendVideoInternal(out, file, etag);
+    public static void sendVideo(OutputStream out, File file, String etag) throws Exception {
+        sendFullMedia(out, file, "video/mp4", etag);
     }
 
-    private static void sendVideoInternal(OutputStream out, java.io.File file, String etag) throws Exception {
-        if (!file.exists()) {
+    private static void sendFullMedia(OutputStream out, File file, String contentType,
+                                      String etag) throws Exception {
+        if (!RemovableStorageFs.exists(file)) {
+            sendError(out, 404, "File not found");
+            return;
+        }
+        long fileLength = RemovableStorageFs.length(file);
+        sendMediaHeaders(out, contentType, fileLength, 0, fileLength - 1, false, etag);
+        streamFullFile(out, file, FILE_STREAM_BUFFER);
+    }
+
+    public static void sendVideoRange(OutputStream out, File file, long start, long end) throws Exception {
+        sendVideoRange(out, file, start, end, null);
+    }
+
+    public static void sendVideoRange(OutputStream out, File file, long start, long end, String etag) throws Exception {
+        if (!RemovableStorageFs.exists(file)) {
             sendError(out, 404, "File not found");
             return;
         }
 
-        StringBuilder headers = new StringBuilder();
-        headers.append("HTTP/1.1 200 OK\r\n")
-               .append("Content-Type: video/mp4\r\n")
-               .append("Content-Length: ").append(file.length()).append("\r\n")
-               .append("Accept-Ranges: bytes\r\n");
-        if (etag != null) {
-            headers.append("Cache-Control: ").append(VIDEO_CACHE_CONTROL).append("\r\n")
-                   .append("ETag: ").append(etag).append("\r\n");
-        } else {
-            headers.append("Cache-Control: no-cache\r\n");
-        }
-        headers.append("Connection: close\r\n\r\n");
-        out.write(headers.toString().getBytes());
-
-        // Stream file in chunks
-        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
-            byte[] buffer = new byte[64 * 1024];
-            int count;
-            while ((count = fis.read(buffer)) != -1) {
-                out.write(buffer, 0, count);
-            }
-        }
-        out.flush();
-    }
-
-    public static void sendVideoRange(OutputStream out, java.io.File file, long start, long end) throws Exception {
-        sendVideoRangeInternal(out, file, start, end, null);
-    }
-
-    public static void sendVideoRange(OutputStream out, java.io.File file, long start, long end, String etag) throws Exception {
-        sendVideoRangeInternal(out, file, start, end, etag);
-    }
-
-    private static void sendVideoRangeInternal(OutputStream out, java.io.File file, long start, long end, String etag) throws Exception {
-        if (!file.exists()) {
-            sendError(out, 404, "File not found");
-            return;
-        }
-
-        long fileLength = file.length();
+        long fileLength = RemovableStorageFs.length(file);
         if (start < 0 || start >= fileLength) {
             sendRangeNotSatisfiable(out, fileLength, "Range Not Satisfiable");
             return;
@@ -455,14 +413,21 @@ public class HttpResponse {
             sendRangeNotSatisfiable(out, fileLength, "Range Not Satisfiable");
             return;
         }
-        long contentLength = end - start + 1;
+        sendMediaHeaders(out, "video/mp4", fileLength, start, end, true, etag);
+        streamFileRange(out, file, start, end - start + 1);
+    }
 
+    private static void sendMediaHeaders(OutputStream out, String contentType, long fileLength,
+                                         long start, long end, boolean partial, String etag) throws Exception {
         StringBuilder headers = new StringBuilder();
-        headers.append("HTTP/1.1 206 Partial Content\r\n")
-               .append("Content-Type: video/mp4\r\n")
-               .append("Content-Length: ").append(contentLength).append("\r\n")
-               .append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(fileLength).append("\r\n")
-               .append("Accept-Ranges: bytes\r\n");
+        headers.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n")
+               .append("Content-Type: ").append(contentType).append("\r\n")
+               .append("Content-Length: ").append(end - start + 1).append("\r\n");
+        if (partial) {
+            headers.append("Content-Range: bytes ").append(start).append("-").append(end)
+                   .append("/").append(fileLength).append("\r\n");
+        }
+        headers.append("Accept-Ranges: bytes\r\n");
         if (etag != null) {
             headers.append("Cache-Control: ").append(VIDEO_CACHE_CONTROL).append("\r\n")
                    .append("ETag: ").append(etag).append("\r\n");
@@ -471,10 +436,24 @@ public class HttpResponse {
         }
         headers.append("Connection: close\r\n\r\n");
         out.write(headers.toString().getBytes());
+    }
 
-        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r")) {
+    private static void streamFullFile(OutputStream out, File file, int bufferSize) throws Exception {
+        try (FileInputStream fis = RemovableStorageFs.openInput(file)) {
+            byte[] buffer = new byte[bufferSize];
+            int count;
+            while ((count = fis.read(buffer)) != -1) {
+                out.write(buffer, 0, count);
+            }
+        }
+        out.flush();
+    }
+
+    private static void streamFileRange(OutputStream out, File file, long start,
+                                        long contentLength) throws Exception {
+        try (SeekableFileReader raf = new SeekableFileReader(file)) {
             raf.seek(start);
-            byte[] buffer = new byte[64 * 1024];
+            byte[] buffer = new byte[FILE_STREAM_BUFFER];
             long remaining = contentLength;
             while (remaining > 0) {
                 int toRead = (int) Math.min(buffer.length, remaining);
@@ -522,7 +501,7 @@ public class HttpResponse {
     /**
      * Send an image file with default 24h private cache headers.
      */
-    public static void sendImage(OutputStream out, java.io.File file, String contentType) throws Exception {
+    public static void sendImage(OutputStream out, File file, String contentType) throws Exception {
         sendImage(out, file, contentType, IMAGE_CACHE_CONTROL);
     }
 
@@ -532,28 +511,21 @@ public class HttpResponse {
      * deterrent image) — otherwise WebViews and external clients will
      * keep the previous version up to 24h even after a re-upload.
      */
-    public static void sendImage(OutputStream out, java.io.File file, String contentType,
+    public static void sendImage(OutputStream out, File file, String contentType,
                                   String cacheControl) throws Exception {
-        if (!file.exists()) {
+        if (!RemovableStorageFs.exists(file)) {
             sendError(out, 404, "Image not found");
             return;
         }
 
         String headers = "HTTP/1.1 200 OK\r\n" +
                         "Content-Type: " + contentType + "\r\n" +
-                        "Content-Length: " + file.length() + "\r\n" +
+                        "Content-Length: " + RemovableStorageFs.length(file) + "\r\n" +
                         "Cache-Control: " + cacheControl + "\r\n" +
                         "Connection: close\r\n\r\n";
         out.write(headers.getBytes());
 
-        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = fis.read(buffer)) != -1) {
-                out.write(buffer, 0, count);
-            }
-        }
-        out.flush();
+        streamFullFile(out, file, 8192);
     }
     
     /**

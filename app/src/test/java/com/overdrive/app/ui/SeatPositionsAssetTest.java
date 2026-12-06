@@ -31,8 +31,8 @@ public class SeatPositionsAssetTest {
         String css = readRepositoryFile("app/src/main/assets/web/shared/seat-positions.css");
         String script = readRepositoryFile("app/src/main/assets/web/shared/seat-positions.js");
 
-        assertTrue(html.contains("seat-positions.css?v=9"));
-        assertTrue(html.contains("seat-positions.js?v=9"));
+        assertTrue(html.contains("seat-positions.css?v=12"));
+        assertTrue(html.contains("seat-positions.js?v=12"));
         assertTrue(html.contains("class=\"modal-card sp-dialog\""));
         assertTrue(html.contains("class=\"btn sp-dialog-cancel\""));
 

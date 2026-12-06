@@ -21,39 +21,43 @@ public class Di3ProjectionTransportContractTest {
                         + "ClusterProjectionController.java");
         String dispatch = section(
                 source,
-                "private static LegacyCommandResult sendInfoMarkedResult(",
+                "private static LegacyCommandResult sendLegacyInfo(",
                 "public enum DiLink5CommandResult");
 
         assertOrdered(
                 dispatch,
-                "markLegacyCommandInFlight()",
+                "legacyCommandStillBlocked()",
                 "runLegacyBinderAttempt(",
                 "attempt.completion.await(",
                 "watchLateLegacyBinderAttempt(attempt, op)",
                 "if (attempt.result == LegacyTransportResult.UNAVAILABLE)",
-                "sendInfoShellMarkedResult(service, op)");
+                "sendLegacyInfoShell(service, op)");
         assertTrue(dispatch.contains(
                 "sendInfoBinderTransportResult(String service, int op)"));
         assertTrue(dispatch.contains(
                 "scheduleRecoveryAfterLateLegacyCommand()"));
         assertTrue(dispatch.contains(
                 "retryRecoveryAfterLegacyCommandResolution()"));
+        assertTrue(dispatch.contains("return LegacyTransportResult.FAILED;"));
         assertFalse(dispatch.contains("destroyForcibly"));
+        // A command never waits on config I/O.
+        assertFalse(dispatch.contains("updateValues"));
 
         String shellFallback = section(
                 source,
-                "private static LegacyCommandResult sendInfoShellMarkedResult(",
+                "private static LegacyCommandResult sendLegacyInfoShell(",
                 "static boolean isAcceptedLegacyServiceCallResult(");
         assertOrdered(
                 shellFallback,
                 "process.waitFor(",
                 "watchLateLegacyShellCommand(process, service, op)",
-                "LegacyCommandResult.INDETERMINATE");
+                "LegacyTransportResult.INDETERMINATE");
         assertFalse(shellFallback.contains("destroyForcibly"));
+        assertFalse(shellFallback.contains("updateValues"));
     }
 
     @Test
-    public void unknownLegacyCommandStopsRecoveryRetriesAndDuplicateDispatch()
+    public void blockedLegacyCommandStopsRecoveryRetriesAndDuplicateDispatch()
             throws IOException {
         String source = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/surveillance/"
@@ -87,68 +91,18 @@ public class Di3ProjectionTransportContractTest {
                 "private static void runBootGaugeRestore(");
         assertOrdered(
                 bootAdmission,
-                "legacyIndeterminateCommandMayStillComplete(",
+                "legacyCommandStillBlocked()",
                 "isLegacyProjectionBlockedByDiLink5Recovery())",
-                "ensureLegacyBootRecoveryOwnership(marker)",
                 "new BootRestoreTicket()");
-
-        String promotion = section(
-                source,
-                "private static boolean ensureLegacyBootRecoveryOwnership(",
-                "private boolean writeGateFlags(");
-        assertOrdered(
-                promotion,
-                "ownership.put(GATE_FORCE_STOP, true)",
-                "ownership.put(GATE_ACTIVE_UNTIL, 0L)",
-                "ownership.put(GATE_COMMAND_INDETERMINATE, false)",
-                "ownership.put(GATE_COMMAND_BOOT_ID, \"\")",
-                "UnifiedConfigManager.updateValues(",
-                "promoted.forceStop",
-                "promoted.activeUntilMs == 0L",
-                "!promoted.commandIndeterminate",
-                "promoted.commandBootId.isEmpty()");
-
-        String marker = section(
-                source,
-                "private static LegacyCommandMarkerResult\n"
-                        + "            markLegacyCommandInFlight()",
-                "private static boolean "
-                        + "rollbackLegacyCommandMarkerBeforeDispatch()");
-        assertOrdered(
-                marker,
-                "readDurableConfigStrict()",
-                "legacyIndeterminateCommandMayStillComplete(",
-                "refusing a second legacy projection command",
-                "if (!existing.forceStop)",
-                "UnifiedConfigManager.updateValues(");
-        assertTrue(source.contains(
-                "rollbackLegacyCommandMarkerBeforeDispatch()"));
-        assertTrue(source.contains(
-                "clearLegacyCommandInFlightAfterDispatch()"));
-
-        String markerClear = section(
-                source,
-                "private static boolean "
-                        + "rollbackLegacyCommandMarkerBeforeDispatch()",
-                "static boolean isLegacyCommandMarkerClearVerified(");
-        assertOrdered(
-                markerClear,
-                "clearLegacyCommandMarker(false)",
-                "clearLegacyCommandMarker(true)",
-                "if (retainRecoveryOwnership)",
-                "markerValues.put(GATE_FORCE_STOP, true)",
-                "markerValues.put(GATE_COMMAND_INDETERMINATE, false)",
-                "markerValues.put(GATE_COMMAND_BOOT_ID, \"\")");
 
         String gateClear = section(
                 source,
                 "private static boolean clearGateFlagsStatic()",
-                "private static LegacyCommandMarkerResult");
+                "static LegacyGateSnapshot parseLegacyGateSnapshot(");
         assertOrdered(
                 gateClear,
-                "synchronized (LEGACY_COMMAND_DISPATCH_LOCK)",
-                "clearGateFlagsUnderCommandLock()",
-                "legacyIndeterminateCommandMayStillComplete(",
+                "GATE_IO.submit(",
+                "legacyCommandStillBlocked()",
                 "UnifiedConfigManager.updateValues(");
     }
 
@@ -181,6 +135,53 @@ public class Di3ProjectionTransportContractTest {
                         + "                .isLegacyProjectionAdmissionBlocked()"));
         assertFalse(legacyCast.contains(
                 "unresolved DI5 recovery ownership"));
+    }
+
+    @Test
+    public void automaticMapRestorationCannotPreemptANewerCustomLayout() throws IOException {
+        String root = "app/src/main/java/com/overdrive/app/";
+        String cast = readRepositoryFile(root + "launcher/ClusterCast.java");
+        String projector = readRepositoryFile(root + "navmap/ClusterMapProjector.java");
+        String controller = readRepositoryFile(root + "surveillance/ClusterProjectionController.java");
+        assertTrue(cast.contains("ClusterMapProjector.restoreAfterLegacyCastStop()"));
+        assertOrdered(projector, "public static void start()", "start(true);",
+                "public static void restoreAfterLegacyCastStop()", "start(false);");
+        assertOrdered(projector, "private static synchronized void start(boolean explicitSelection)",
+                "if (!explicitSelection)", "CustomLayoutsController.claimsAutomaticProjection()",
+                "return;", "startAdmitted(explicitSelection)", "publishActiveFlag(true)",
+                "? controller.acquireSustained()", ": controller.acquireAutomaticMapHold()");
+        assertTrue(section(projector, "private static void armLateDisplayRetry", "private static boolean sleepWhileActive")
+                .contains("startWhenSettled(false);"));
+        // A selection arriving between the map's admission check and its completed hold also wins.
+        assertOrdered(controller, "public boolean acquireSustained(String token)",
+                "return acquireSustained(token, true)", "public boolean acquireAutomaticMapHold()",
+                "return acquireSustained(\"map\", false)", "if (!requestOpen())",
+                "if (notifySelection) notifyCustomLayoutsOfOwner(holderToken)");
+    }
+
+    @Test
+    public void automaticProjectionKeepsItsIntentThroughQueuedAndTransportAdmission() throws IOException {
+        String root = "app/src/main/java/com/overdrive/app/";
+        String acc = readRepositoryFile(root + "monitor/AccMonitor.java");
+        String cast = readRepositoryFile(root + "launcher/ClusterCast.java");
+        String map = readRepositoryFile(root + "navmap/ClusterMapProjector.java");
+        String projection = readRepositoryFile(root + "surveillance/ClusterProjectionController.java");
+        String di5 = readRepositoryFile(root + "launcher/DiLink5ClusterCast.kt");
+        assertOrdered(acc, "private static void maybeAutoStartClusterProjection", "&& !clusterRecoveryOwner)",
+                "return;", "ClusterMapProjector.startAutomaticallyWhenSettled()", "ClusterCast.startAutomaticallyWhenSettled(projPkg)");
+        assertOrdered(cast, "public static boolean startWhenSettled(String pkg)", "return startWhenSettled(pkg, true)",
+                "public static boolean startAutomaticallyWhenSettled(String pkg)", "return startWhenSettled(pkg, false)",
+                "Thread queued", "start(pkg, explicitSelection)");
+        assertOrdered(cast, "private static void armLateDisplayRetry", "startAutomaticallyWhenSettled(pkg)");
+        assertOrdered(cast, "private static synchronized boolean start(String pkg, boolean explicitSelection)",
+                "claimsAutomaticProjection()", "startAdmitted(pkg, explicitSelection)",
+                "DiLink5ClusterCast.start(pkg, explicitSelection)", "controller.acquireAutomaticCastHold()");
+        assertTrue(projection.contains("return acquireSustained(\"castapp\", false)"));
+        assertOrdered(map, "public static void startAutomaticallyWhenSettled()", "startWhenSettled(false)",
+                "Thread queued", "start(explicitSelection)", "DiLink5ClusterCast.startMap(false)");
+        assertOrdered(di5, "if (target.automatic && activeKind == SessionKind.CUSTOM) return null",
+                "activePackage to generation", "stopInternal(previousGeneration", "if (target.automatic && !selectionStillAllows(target)) return null",
+                "ticket = StartTicket(nextGeneration)");
     }
 
     private static String section(

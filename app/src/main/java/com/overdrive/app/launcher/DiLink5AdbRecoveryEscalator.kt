@@ -198,6 +198,9 @@ internal object DiLink5AdbRecoveryEscalator {
         record("connection", if (confirmed) "CONFIRMED gen=$generation" else "connected gen=$generation")
     }
 
+    /** True while an escalation runs; the owner-triggered classic restart stays out of its way. */
+    fun isEscalationInFlight(): Boolean = inFlight.get()
+
     /** Snapshot of the diagnostics ring, oldest first, for any future surface. */
     fun diagnosticsSnapshot(): List<String> = ring.snapshot().map { it.format() }
 
@@ -247,9 +250,15 @@ internal object DiLink5AdbRecoveryEscalator {
             }
             claimLease(ctx)
 
-            val stageB = DiLink5OemAdbEnableClient.requestAdbTcpPortViaTsSettings(ctx, OEM_BIND_TIMEOUT_MS)
+            // Volatile scope only: an operator who enabled this fallback agreed to a change that
+            // resets at reboot. Persistent properties are written only by an owner-confirmed action.
+            // Re-checked under the client's sequence lock: an owner-started restart may have
+            // reopened the port while this one waited.
+            val stageB = DiLink5OemAdbEnableClient.requestClassicAdbViaTsSettings(
+                ctx, OEM_BIND_TIMEOUT_MS, DiLink5ClassicAdbProperties.Scope.VOLATILE
+            ) { precheck() }
             record("tsport", "${stageB.outcome} ${stageB.detail}")
-            logger.warn(TAG, "ADB recovery Stage B (tcp port): ${stageB.outcome} ${stageB.detail}")
+            logger.warn(TAG, "ADB recovery Stage B (classic properties): ${stageB.outcome} ${stageB.detail}")
 
             when (settlePoll()) {
                 SettleOutcome.ABORTED -> record("tsport", "aborted-after-tcpport")

@@ -1,16 +1,23 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.camera.CameraConfigResolver;
+import com.overdrive.app.surveillance.GpuPipelineFactory;
+import com.overdrive.app.surveillance.HardwareEventRecorderGpu;
+import com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.storage.StorageManager;
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+import com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality;
+import com.overdrive.app.surveillance.GpuSurveillancePipeline;
 
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.OutputStream;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -29,7 +36,11 @@ public class QualitySettingsApiHandler {
     private static final int MAX_ROAD_SENSE_VOLUME_WRITERS = 512;
     private static final Map<String, Long> roadSenseVolumeSequences =
             new LinkedHashMap<>();
-    
+    // Generic-writer sections that can arm or reach a step-up gated vehicle action.
+    private static final java.util.Set<String> STEP_UP_SECTIONS = java.util.Set.of(
+            "keymap", "quickControls", "remoteAccess", "automation", "drivingSafety", "telegram",
+            "cloudflared", "updates", "adbRecovery");
+
     // Stored quality settings
     // Single user-facing recording quality tier (ECONOMY/STANDARD/HIGH/PREMIUM/MAX).
     // Persisted in UnifiedConfigManager under recording.recordingQuality.
@@ -48,97 +59,42 @@ public class QualitySettingsApiHandler {
      * @return true if handled
      */
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
-        if (path.equals("/api/settings/quality") && method.equals("GET")) {
-            sendQualitySettings(out);
+        if (path.equals("/api/settings/logging")) {
+            return LogsApiHandler.handleLevel(method, body, out);
+        }
+        if (method.equals("GET")) {
+            switch (path) {
+                case "/api/settings/quality": sendQualitySettings(out); break;
+                case "/api/settings/storage": sendStorageSettings(out); break;
+                case "/api/settings/unified": sendUnifiedConfig(out); break;
+                case "/api/settings/telemetry-overlay": sendTelemetryOverlaySettings(out); break;
+                case "/api/settings/audio-recording": sendAudioRecordingSettings(out); break;
+                case "/api/settings/geocoding": sendGeocodingSettings(out); break;
+                case "/api/settings/recording-layout": sendLayoutSettings(out, false); break;
+                case "/api/settings/surveillance-layout": sendLayoutSettings(out, true); break;
+                case "/api/settings/range-display": sendRangeDisplay(out); break;
+                case "/api/settings/appearance": sendAppearance(out); break;
+                case "/api/settings/status-overlay": sendStatusOverlaySettings(out); break;
+                case "/api/settings/telegram-status": sendTelegramStatus(out); break;
+                default: return false;
+            }
             return true;
         }
-        if (path.equals("/api/settings/quality") && method.equals("POST")) {
-            handleQualitySettingsPost(out, body);
-            return true;
-        }
-        // SOTA: Storage limit settings
-        if (path.equals("/api/settings/storage") && method.equals("GET")) {
-            sendStorageSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/storage") && method.equals("POST")) {
-            handleStorageSettingsPost(out, body);
-            return true;
-        }
-        // SOTA: Unified config endpoint for cross-UID sync (proximityGuard, recording, streaming)
-        if (path.equals("/api/settings/unified") && method.equals("GET")) {
-            sendUnifiedConfig(out);
-            return true;
-        }
-        if (path.equals("/api/settings/unified") && method.equals("POST")) {
-            handleUnifiedConfigPost(out, body);
-            return true;
-        }
-        // Telemetry overlay settings
-        if (path.equals("/api/settings/telemetry-overlay") && method.equals("GET")) {
-            sendTelemetryOverlaySettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/telemetry-overlay") && method.equals("POST")) {
-            handleTelemetryOverlayPost(out, body);
-            return true;
-        }
-        // Audio recording toggle (mic capture in app process, muxed into clips)
-        if (path.equals("/api/settings/audio-recording") && method.equals("GET")) {
-            sendAudioRecordingSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/audio-recording") && method.equals("POST")) {
-            handleAudioRecordingPost(out, body);
-            return true;
-        }
-        // Place tagging (reverse geocoding) — per-flow split so dashcam and
-        // surveillance can be enabled independently. GET returns the full
-        // schema; POST accepts a flow-keyed delta (recording / surveillance
-        // / advanced sub-objects).
-        if (path.equals("/api/settings/geocoding") && method.equals("GET")) {
-            sendGeocodingSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/geocoding") && method.equals("POST")) {
-            handleGeocodingPost(out, body);
-            return true;
-        }
-        // Recording composition layout (standard 360 mosaic / dashcam)
-        if (path.equals("/api/settings/recording-layout") && method.equals("GET")) {
-            sendRecordingLayoutSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/recording-layout") && method.equals("POST")) {
-            handleRecordingLayoutPost(out, body);
-            return true;
-        }
-        // Sentry (surveillance) composition layout — independent of the
-        // dashcam layout above so sentry and dashcam can use different layouts.
-        if (path.equals("/api/settings/surveillance-layout") && method.equals("GET")) {
-            sendSurveillanceLayoutSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/surveillance-layout") && method.equals("POST")) {
-            handleSurveillanceLayoutPost(out, body);
-            return true;
-        }
-        // Web-shell appearance (theme picker shipped on every page).
-        // Same UnifiedConfigManager-backed pattern as the rest of /api/settings.
-        if (path.equals("/api/settings/appearance") && method.equals("GET")) {
-            sendAppearance(out);
-            return true;
-        }
-        if (path.equals("/api/settings/appearance") && method.equals("POST")) {
-            handleAppearancePost(out, body);
-            return true;
-        }
-        // Telegram bot status — used by the surveillance settings UI to
-        // grey-out the per-tier filter toggles when the bot isn\'t paired,
-        // so the user understands why the toggles do nothing instead of
-        // silently configuring a feature that can never fire.
-        if (path.equals("/api/settings/telegram-status") && method.equals("GET")) {
-            sendTelegramStatus(out);
+        if (method.equals("POST")) {
+            switch (path) {
+                case "/api/settings/quality": handleQualitySettingsPost(out, body); break;
+                case "/api/settings/storage": handleStorageSettingsPost(out, body); break;
+                case "/api/settings/unified": handleUnifiedConfigPost(out, body); break;
+                case "/api/settings/telemetry-overlay": handleTelemetryOverlayPost(out, body); break;
+                case "/api/settings/audio-recording": handleAudioRecordingPost(out, body); break;
+                case "/api/settings/geocoding": handleGeocodingPost(out, body); break;
+                case "/api/settings/recording-layout": handleLayoutPost(out, body, false); break;
+                case "/api/settings/surveillance-layout": handleLayoutPost(out, body, true); break;
+                case "/api/settings/range-display": handleRangeDisplayPost(out, body); break;
+                case "/api/settings/appearance": handleAppearancePost(out, body); break;
+                case "/api/settings/status-overlay": handleStatusOverlayPost(out, body); break;
+                default: return false;
+            }
             return true;
         }
         return false;
@@ -171,6 +127,38 @@ public class QualitySettingsApiHandler {
         // present AND owner paired). Surface as a single field so the UI
         // doesn\'t have to re-compute the same logic.
         response.put("enabled", configured && paired);
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** Both dashboards use the same persisted preference, not browser-local storage. */
+    private static void sendRangeDisplay(OutputStream out) throws Exception {
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("personalizedRangeFirst",
+                com.overdrive.app.config.UnifiedConfigManager.isPersonalizedRangeFirst());
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    private static void handleRangeDisplayPost(OutputStream out, String body) throws Exception {
+        JSONObject response = new JSONObject();
+        try {
+            JSONObject req = new JSONObject(body == null ? "{}" : body);
+            Object wanted = req.opt("personalizedRangeFirst");
+            if (!(wanted instanceof Boolean)) {
+                response.put("success", false);
+                response.put("error", "personalizedRangeFirst must be a boolean");
+            } else {
+                boolean enabled = (Boolean) wanted;
+                boolean saved = com.overdrive.app.config.UnifiedConfigManager
+                        .setPersonalizedRangeFirst(enabled);
+                response.put("success", saved);
+                if (saved) response.put("personalizedRangeFirst", enabled);
+                else response.put("error", "Could not save range display preference");
+            }
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", "Invalid range display preference");
+        }
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -303,7 +291,7 @@ public class QualitySettingsApiHandler {
         response.put("recordingsStorageType", storage.getRecordingsStorageType().name());
         response.put("surveillanceStorageType", storage.getSurveillanceStorageType().name());
         response.put("recordingsStorageTypeActive", storage.getActiveRecordingsStorageType().name());
-        response.put("surveillanceStorageTypeActive", storage.getActiveSurveillanceStorageType().name());
+        response.put("surveillanceStorageTypeActive", storage.getReportedSurveillanceStorageType().name());
 
         // SD card info. Each get*Space() builds a fresh StatFs (plus an
         // exists()/isDirectory() pair), so the raw + formatted pairs below read
@@ -359,7 +347,7 @@ public class QualitySettingsApiHandler {
      */
     private static StorageManager.StorageType parseStorageType(String s) {
         if (s == null) return StorageManager.StorageType.INTERNAL;
-        switch (s.toUpperCase()) {
+        switch (s.toUpperCase(Locale.ROOT)) {
             case "SD_CARD": return StorageManager.StorageType.SD_CARD;
             case "USB":     return StorageManager.StorageType.USB;
             default:        return StorageManager.StorageType.INTERNAL;
@@ -423,7 +411,7 @@ public class QualitySettingsApiHandler {
             // instead of believing the change persisted (HTTP 200 = "persisted").
             if (storageTypeError != null) {
                 CameraDaemon.log("Storage settings POST rejected: " + storageTypeError);
-                HttpResponse.sendJsonError(out, storageTypeError);
+                HttpResponse.sendJsonError(out, Messages.get("errors.quality_storage_unavailable"));
                 return;
             }
             
@@ -460,10 +448,10 @@ public class QualitySettingsApiHandler {
                     long recDelta = 0, survDelta = 0;
                     long recSize = storage.getRecordingsSize();
                     long recLimitBytes = storage.getRecordingsLimitMb() * 1024 * 1024;
-                    if (recSize > recLimitBytes) recDelta = recSize - recLimitBytes;
+                    if (recLimitBytes > 0 && recSize > recLimitBytes) recDelta = recSize - recLimitBytes;
                     long survSize = storage.getSurveillanceSize();
                     long survLimitBytes = storage.getSurveillanceLimitMb() * 1024 * 1024;
-                    if (survSize > survLimitBytes) survDelta = survSize - survLimitBytes;
+                    if (survLimitBytes > 0 && survSize > survLimitBytes) survDelta = survSize - survLimitBytes;
                     if (recDelta > 0 || survDelta > 0) {
                         CameraDaemon.log("Storage limit change will reap ~"
                             + StorageManager.formatSize(recDelta) + " recordings, ~"
@@ -483,7 +471,7 @@ public class QualitySettingsApiHandler {
             response.put("recordingsStorageType", storage.getRecordingsStorageType().name());
             response.put("surveillanceStorageType", storage.getSurveillanceStorageType().name());
             response.put("recordingsStorageTypeActive", storage.getActiveRecordingsStorageType().name());
-            response.put("surveillanceStorageTypeActive", storage.getActiveSurveillanceStorageType().name());
+            response.put("surveillanceStorageTypeActive", storage.getReportedSurveillanceStorageType().name());
             response.put("recordingsPath", storage.getRecordingsPath());
             response.put("surveillancePath", storage.getSurveillancePath());
 
@@ -518,18 +506,13 @@ public class QualitySettingsApiHandler {
         
         try {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
-            if (unifiedFile.exists()) {
-                BufferedReader reader = new BufferedReader(new FileReader(unifiedFile));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject config = new JSONObject(sb.toString());
+            if (RemovableStorageFs.exists(unifiedFile)) {
+                JSONObject config = readSettingsFile(unifiedFile);
+                // (never the device secret: it's the login code, and loopback callers get here without one)
+                JSONObject auth = config.optJSONObject("auth");
+                if (auth != null) auth.remove("deviceSecret");
                 response.put("config", config);
-                response.put("lastModified", unifiedFile.lastModified());
+                response.put("lastModified", RemovableStorageFs.lastModified(unifiedFile));
             } else {
                 // Return default config structure
                 JSONObject config = new JSONObject();
@@ -545,11 +528,7 @@ public class QualitySettingsApiHandler {
                 streaming.put("quality", StreamingApiHandler.getStreamingQuality());
                 config.put("streaming", streaming);
                 
-                JSONObject proximityGuard = new JSONObject();
-                proximityGuard.put("triggerLevel", "RED");
-                proximityGuard.put("preRecordSeconds", 5);
-                proximityGuard.put("postRecordSeconds", 10);
-                config.put("proximityGuard", proximityGuard);
+                config.put("proximityGuard", defaultProximityGuard());
                 
                 response.put("config", config);
                 response.put("lastModified", System.currentTimeMillis());
@@ -558,17 +537,32 @@ public class QualitySettingsApiHandler {
             CameraDaemon.log("sendUnifiedConfig: Error reading config: " + e.getMessage());
             // Return minimal default
             JSONObject config = new JSONObject();
-            JSONObject proximityGuard = new JSONObject();
-            proximityGuard.put("triggerLevel", "RED");
-            proximityGuard.put("preRecordSeconds", 5);
-            proximityGuard.put("postRecordSeconds", 10);
-            config.put("proximityGuard", proximityGuard);
+            config.put("proximityGuard", defaultProximityGuard());
             response.put("config", config);
         }
         
         HttpResponse.sendJson(out, response.toString());
     }
     
+    private static JSONObject defaultProximityGuard() throws Exception {
+        JSONObject proximityGuard = new JSONObject();
+        proximityGuard.put("triggerLevel", "RED");
+        proximityGuard.put("preRecordSeconds", 5);
+        proximityGuard.put("postRecordSeconds", 10);
+        return proximityGuard;
+    }
+
+    private static JSONObject readSettingsFile(File file) throws Exception {
+        StringBuilder contents = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                contents.append(line);
+            }
+        }
+        return new JSONObject(contents.toString());
+    }
+
     /**
      * Handle unified config POST - updates a specific section.
      * Body format: { "section": "proximityGuard", "data": { ... } }
@@ -608,6 +602,20 @@ public class QualitySettingsApiHandler {
                 HttpResponse.sendJsonError(out, "Invalid config section");
                 return;
             }
+            // Service Mode is device-local runtime state with its own authenticated
+            // API. Do not let the generic section writer mutate it or import a stale
+            // schedule through a broad settings payload.
+            if ("serviceMode".equals(section)) {
+                HttpResponse.sendJson(out, 403, new JSONObject()
+                        .put("success", false)
+                        .put("error", "Service Mode state must be changed through its dedicated API.")
+                        .toString());
+                return;
+            }
+            if (STEP_UP_SECTIONS.contains(section)
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) {
+                return;
+            }
             // Collect first: removing during keys() iteration would throw.
             java.util.List<String> internalKeys = new java.util.ArrayList<>();
             java.util.Iterator<String> dataKeys = data.keys();
@@ -616,6 +624,11 @@ public class QualitySettingsApiHandler {
                 if (k.startsWith("__overdrive")) internalKeys.add(k);
             }
             for (String k : internalKeys) data.remove(k);
+            // The device secret is the daemon's to keep; no request writes it.
+            if ("auth".equals(section)) {
+                data.remove("deviceSecret");
+                data.remove("handedOff");
+            }
 
             // This is a GENERIC section writer, so without this it is a way straight around
             // the shell-execution gates in KeymapApiHandler.handleSaveConfig and
@@ -701,7 +714,8 @@ public class QualitySettingsApiHandler {
                 ok = com.overdrive.app.config.UnifiedConfigManager.updateSection(section, data);
             }
             if (!ok) {
-                HttpResponse.sendJsonError(out, "updateSection returned false");
+                CameraDaemon.log("Config section " + section + " not saved: updateSection returned false");
+                HttpResponse.sendJsonError(out, Messages.get("errors.quality_config_section_save_failed"));
                 return;
             }
 
@@ -885,6 +899,15 @@ public class QualitySettingsApiHandler {
                     CameraDaemon.log("oem idle-throttle reapply dispatch failed: " + e.getMessage());
                 }
             }
+            // Cluster speed badge switch (Projection screen + RoadSense): show/hide it on an open projection now.
+            if ("surveillance".equals(section)
+                    && data.has(com.overdrive.app.surveillance.ClusterSpeedOverlay.CONFIG_KEY)) {
+                try {
+                    com.overdrive.app.surveillance.ClusterSpeedOverlay.onEnabledChanged();
+                } catch (Exception e) {
+                    CameraDaemon.log("cluster speed overlay dispatch failed: " + e.getMessage());
+                }
+            }
 
             CameraDaemon.log("Unified config section '" + section + "' updated");
 
@@ -1051,26 +1074,16 @@ public class QualitySettingsApiHandler {
         response.put("success", true);
         
         // Read from unified config for cross-UID sync
-        String currentBitrate = recordingBitrate;
         String currentCodec = recordingCodec;
-        String currentRecQuality = recordingQuality;
         String currentStreamQuality = StreamingApiHandler.getStreamingQuality();
         long lastModified = System.currentTimeMillis();
         
         try {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
-            if (unifiedFile.exists()) {
-                lastModified = unifiedFile.lastModified();
+            if (RemovableStorageFs.exists(unifiedFile)) {
+                lastModified = RemovableStorageFs.lastModified(unifiedFile);
                 
-                BufferedReader reader = new BufferedReader(new FileReader(unifiedFile));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject unified = new JSONObject(sb.toString());
+                JSONObject unified = readSettingsFile(unifiedFile);
                 
                 JSONObject recording = unified.optJSONObject("recording");
                 if (recording != null) {
@@ -1086,29 +1099,19 @@ public class QualitySettingsApiHandler {
                     String fileTier = recording.optString("recordingQuality",
                         recording.optString("quality", ""));
                     if (isKnownTier(fileTier)) {
-                        currentRecQuality = fileTier;
                         recordingQuality = fileTier;
                         recordingBitrate = fileTier;
                     } else if (recording.has("bitrate")) {
-                        String fileBitrate = recording.optString("bitrate", "").toUpperCase();
-                        String tier;
-                        switch (fileBitrate) {
-                            case "LOW":    tier = "ECONOMY"; break;
-                            case "MEDIUM": tier = "STANDARD"; break;
-                            case "HIGH":   tier = "HIGH"; break;
-                            default:       tier = ""; break;
-                        }
+                        String fileBitrate = recording.optString("bitrate", "").toUpperCase(Locale.ROOT);
+                        String tier = legacyBitrateTier(fileBitrate, "");
                         if (!tier.isEmpty()) {
-                            currentRecQuality = tier;
                             recordingQuality = tier;
                             recordingBitrate = tier;
                         }
                     } else if (!fileTier.isEmpty()) {
-                        currentRecQuality = "STANDARD";
                         recordingQuality = "STANDARD";
                         recordingBitrate = "STANDARD";
                     }
-                    currentBitrate = recordingBitrate;
                 }
                 
                 JSONObject streaming = unified.optJSONObject("streaming");
@@ -1197,10 +1200,16 @@ public class QualitySettingsApiHandler {
                 ? pipeline.getCamera().getMeasuredFps() : 0f;
             if (measured > 0f) {
                 response.put("cameraFpsActual", Math.round(measured * 10) / 10.0);
-                if (Math.abs(measured - currentFps) > 1.5f) {
+                // Compare with the rate the camera is running now: parked it is the
+                // surveillance rate, not the drive setting (#545).
+                int requested = pipeline.getCamera().getTargetFps();
+                if (requested <= 0) requested = currentFps;
+                if (Math.abs(measured - requested) > 1.5f) {
+                    // The web formats the note from these numbers; the sentence is its English fallback.
+                    response.put("cameraFpsRequested", requested);
                     response.put("cameraFpsClampNote",
                         "HAL emitting at ~" + Math.round(measured)
-                            + " fps (requested " + currentFps + ")");
+                            + " fps (requested " + requested + ")");
                 }
             }
         } catch (Exception ignored) {}
@@ -1266,6 +1275,9 @@ public class QualitySettingsApiHandler {
             int headroom = Math.max(2_000_000, budget - panoBps);
             oem.put("oemDashcamCameraId", oemId);
             oem.put("concurrentAvmSupported", concurrent);
+            // The dual-camera check never runs in Camera2 mode (ConcurrentAvmProbe.runIfNeeded).
+            oem.put("concurrentAvmProbeAvailable",
+                !com.overdrive.app.camera.camera2.Camera2Platform.isSelected());
             oem.put("bitrateBudget", budget);
             oem.put("panoBitrateBps", panoBps);
             oem.put("oemHeadroomBps", headroom);
@@ -1300,6 +1312,11 @@ public class QualitySettingsApiHandler {
                 || (oemCfg.has("codec") && !oemC.equalsIgnoreCase(panoC))
                 || (oemCfg.has("fps") && oemF != panoF);
             oem.put("hasOwnQuality", diverged);
+            com.overdrive.app.camera.OemDashcamPipeline liveOem = CameraDaemon.getOemDashcamPipeline();
+            boolean combinedReady = oemId >= 0 && concurrent == 1
+                && liveOem != null && liveOem.getCameraId() == oemId
+                && liveOem.isRouteReady() && liveOem.hasRecentFrame(5000L);
+            oem.put("combinedViewAvailable", combinedReady);
             response.put("oemDashcam", oem);
         } catch (Exception ignored) {}
         
@@ -1308,7 +1325,10 @@ public class QualitySettingsApiHandler {
         codecInfo.put("H264", "H.264/AVC (Compatible)");
         codecInfo.put("H265", "H.265/HEVC (50% smaller)");
         response.put("codecOptions", codecInfo);
-        
+
+        // Advisory hardware capabilities for the shared panoramic recording codec.
+        appendCodecAvailability(response, currentFps, currentSurveillanceFps, activeTier, survTier);
+
         // Add FPS options for UI. Range 10..30 — clamped server-side by
         // GpuSurveillancePipeline.applyFpsChange. The HAL on this device
         // tops out around 26 fps panoramic, so 30 will clamp gracefully.
@@ -1321,6 +1341,85 @@ public class QualitySettingsApiHandler {
         response.put("fpsOptions", fpsInfo);
         
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    private static void appendCodecAvailability(JSONObject response, int driveFps, int parkedFps,
+            RecordingQuality driveTier, RecordingQuality parkedTier) throws Exception {
+        RecordingCodecAvailability.Result result = RecordingCodecAvailability.Result.UNKNOWN;
+        try {
+            GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
+            int width;
+            int height;
+            if (pipeline != null) {
+                width = pipeline.getEncoderWidth();
+                height = pipeline.getEncoderHeight();
+            } else {
+                int[] geometry = GpuPipelineFactory.resolveEncoderGeometry(
+                        CameraConfigResolver.resolve().getProfile(),
+                        CameraConfigResolver.isPassiveApaModeEnabled());
+                width = geometry[0];
+                height = geometry[1];
+            }
+            int override = pipeline == null ? 0 : pipeline.getConfig().getCustomBitrate();
+            HardwareEventRecorderGpu live = pipeline == null ? null : pipeline.getRecordingEncoder();
+            String mime = live == null ? null : live.getActiveOutputMimeType();
+            String name = mime == null ? null : live.getActiveEncoderName();
+            result = RecordingCodecAvailability.get(width, height, driveFps, parkedFps,
+                    driveTier, parkedTier, override, mime, name);
+            String runtimeCodec = VideoCodec.H264.mimeType.equals(mime) ? "H264"
+                    : VideoCodec.H265.mimeType.equals(mime) ? "H265" : null;
+            JSONObject runtime = new JSONObject()
+                    .put("codec", runtimeCodec == null ? JSONObject.NULL : runtimeCodec)
+                    .put("hevcFallback", "H264".equals(runtimeCodec) && live.hasHevcFallback());
+            if (runtimeCodec != null) {
+                runtime.put("encoderName", name == null ? JSONObject.NULL : name)
+                        .put("bitrate", live.getBitrate()).put("fps", live.getFps());
+            }
+            response.put("recordingCodecRuntime", runtime);
+            response.put("codecAvailabilityContext", new JSONObject()
+                    .put("width", width).put("height", height)
+                    .put("driveFps", driveFps).put("parkedFps", parkedFps)
+                    .put("driveQuality", driveTier.name()).put("parkedQuality", parkedTier.name())
+                    .put("customBitrate", override)
+                    .put("H264DriveBitrate", RecordingCodecAvailability.bitrate(VideoCodec.H264, driveFps, driveTier, override))
+                    .put("H264ParkedBitrate", RecordingCodecAvailability.bitrate(VideoCodec.H264, parkedFps, parkedTier, override))
+                    .put("H265DriveBitrate", RecordingCodecAvailability.bitrate(VideoCodec.H265, driveFps, driveTier, override))
+                    .put("H265ParkedBitrate", RecordingCodecAvailability.bitrate(VideoCodec.H265, parkedFps, parkedTier, override)));
+        } catch (RuntimeException | LinkageError e) {
+            CameraDaemon.log("Could not resolve recording encoder capabilities: " + e.getMessage());
+        }
+        response.put("codecAvailability", new JSONObject()
+                .put("H264", result.h264 == null ? JSONObject.NULL : result.h264)
+                .put("H265", result.h265 == null ? JSONObject.NULL : result.h265)
+                .put("stale", result.stale));
+    }
+
+    // Quality and codec remain shared; only an explicit OEM override may set DVR FPS.
+    static JSONObject buildOemQualityDelta(JSONObject settings, String pendingQuality,
+            String pendingCodec) throws Exception {
+        JSONObject oemDelta = new JSONObject();
+        if (pendingQuality != null) oemDelta.put("recordingQuality", pendingQuality);
+        if (pendingCodec != null)   oemDelta.put("codec", pendingCodec);
+        // Explicit OEM overrides remain supported for API clients.
+        JSONObject oemBlock = settings.optJSONObject("oemDashcam");
+        if (oemBlock != null) {
+            if (oemBlock.has("recordingQuality")) {
+                String t = oemBlock.optString("recordingQuality", "").toUpperCase(Locale.ROOT);
+                if (t.equals("ECONOMY") || t.equals("STANDARD")
+                        || t.equals("HIGH") || t.equals("PREMIUM") || t.equals("MAX")) {
+                    oemDelta.put("recordingQuality", t);
+                }
+            }
+            if (oemBlock.has("codec")) {
+                String c = oemBlock.optString("codec", "").toUpperCase(Locale.ROOT);
+                if (c.equals("H264") || c.equals("H265")) oemDelta.put("codec", c);
+            }
+            if (oemBlock.has("fps")) {
+                int f = oemBlock.optInt("fps", -1);
+                if (f >= 10 && f <= 30) oemDelta.put("fps", f);
+            }
+        }
+        return oemDelta;
     }
 
     private static void handleQualitySettingsPost(OutputStream out, String body) throws Exception {
@@ -1342,10 +1441,8 @@ public class QualitySettingsApiHandler {
             // and skipped its restart.
             String pendingQuality = null;
             if (settings.has("recordingQuality")) {
-                String tier = settings.getString("recordingQuality").toUpperCase();
-                if (tier.equals("ECONOMY") || tier.equals("STANDARD")
-                        || tier.equals("HIGH") || tier.equals("PREMIUM")
-                        || tier.equals("MAX")) {
+                String tier = settings.getString("recordingQuality").toUpperCase(Locale.ROOT);
+                if (isKnownTier(tier)) {
                     pendingQuality = tier;
                     recordingQuality = tier;
                     CameraDaemon.log("Recording quality set to: " + tier);
@@ -1362,14 +1459,8 @@ public class QualitySettingsApiHandler {
             // to the new tier system. UI should send `recordingQuality`
             // directly going forward; this branch only catches old clients.
             if (pendingQuality == null && settings.has("recordingBitrate")) {
-                String legacy = settings.getString("recordingBitrate").toUpperCase();
-                String tier;
-                switch (legacy) {
-                    case "LOW":    tier = "ECONOMY"; break;
-                    case "MEDIUM": tier = "STANDARD"; break;
-                    case "HIGH":   tier = "HIGH"; break;
-                    default:       tier = "STANDARD"; break;
-                }
+                String legacy = settings.getString("recordingBitrate").toUpperCase(Locale.ROOT);
+                String tier = legacyBitrateTier(legacy, "STANDARD");
                 CameraDaemon.log("Legacy recordingBitrate=" + legacy + " → recordingQuality=" + tier);
                 pendingQuality = tier;
                 recordingQuality = tier;
@@ -1377,7 +1468,7 @@ public class QualitySettingsApiHandler {
 
             String pendingCodec = null;
             if (settings.has("recordingCodec")) {
-                String codec = settings.getString("recordingCodec").toUpperCase();
+                String codec = settings.getString("recordingCodec").toUpperCase(Locale.ROOT);
                 if (codec.equals("H264") || codec.equals("H265")) {
                     pendingCodec = codec;
                     recordingCodec = codec;
@@ -1403,41 +1494,14 @@ public class QualitySettingsApiHandler {
                 }
             }
 
-            // Mirror recording quality / codec / fps into the OEM Dashcam
-            // section. Without this, the new oem.recordingQuality slot is
-            // never written by the existing recording.html UI and OEM falls
-            // back to legacy `recording.*` keys via applyRecordingConfigFromUcm
-            // — which defeats the budget-cap fix that depends on the two
-            // pipelines having independent quality values.
-            //
-            // OEM-specific overrides (when web UI lands a dedicated picker)
-            // can use settings.oemDashcam.* keys; for now we just mirror the
-            // pano picks.
-            JSONObject oemDelta = new JSONObject();
-            if (pendingQuality != null) oemDelta.put("recordingQuality", pendingQuality);
-            if (pendingCodec != null)   oemDelta.put("codec", pendingCodec);
-            if (pendingFps != null)     oemDelta.put("fps", pendingFps);
-            // Also accept explicit oemDashcam.* overrides from a future UI.
-            JSONObject oemBlock = settings.optJSONObject("oemDashcam");
-            if (oemBlock != null) {
-                if (oemBlock.has("recordingQuality")) {
-                    String t = oemBlock.optString("recordingQuality", "").toUpperCase();
-                    if (t.equals("ECONOMY") || t.equals("STANDARD")
-                            || t.equals("HIGH") || t.equals("PREMIUM") || t.equals("MAX")) {
-                        oemDelta.put("recordingQuality", t);
-                    }
+            JSONObject oemDelta = buildOemQualityDelta(settings, pendingQuality, pendingCodec);
+            // Follow reads camera.targetFps; fixed DVR FPS stays independent.
+            boolean oemFollowsFps = pendingFps != null
+                && com.overdrive.app.config.UnifiedConfigManager.isOemFpsFollow();
+            if (oemDelta.length() > 0 || oemFollowsFps) {
+                if (oemDelta.length() > 0) {
+                    com.overdrive.app.config.UnifiedConfigManager.setOemDashcam(oemDelta);
                 }
-                if (oemBlock.has("codec")) {
-                    String c = oemBlock.optString("codec", "").toUpperCase();
-                    if (c.equals("H264") || c.equals("H265")) oemDelta.put("codec", c);
-                }
-                if (oemBlock.has("fps")) {
-                    int f = oemBlock.optInt("fps", -1);
-                    if (f >= 10 && f <= 30) oemDelta.put("fps", f);
-                }
-            }
-            if (oemDelta.length() > 0) {
-                com.overdrive.app.config.UnifiedConfigManager.setOemDashcam(oemDelta);
                 // R8-A #16: forceReload so the upcoming OEM restart on
                 // a different thread sees the new mtime-cached values.
                 // Without this, the restart's applyRecordingConfigFromUcm
@@ -1451,30 +1515,8 @@ public class QualitySettingsApiHandler {
                 // user toggles OEM off+on. Stop+start asynchronously to
                 // pick up the new bitrate / codec / fps without making the
                 // HTTP worker block on encoder teardown.
-                com.overdrive.app.camera.OemDashcamPipeline live =
-                    CameraDaemon.getOemDashcamPipeline();
-                if (live != null && live.isRunning()) {
-                    // Route through LIFECYCLE_EXEC so the restart serializes against picker
-                    // applies. Use applyTriggerLifecycleFromUcm instead of applyLifecycle(true)
-                    // so the desired-state computation reads the user's current
-                    // oemRecordingMode + oemSurveillanceMode rather than hardcoding
-                    // recordingDesired=true. Without this, a user with rec=off + surv=smart
-                    // would silently start recording a dvr_*.mp4 every time they change
-                    // quality/codec/fps. Mirrors the OemDashcamApiHandler.handlePost
-                    // restart:true path (OemDashcamApiHandler.java around line 618-625).
-                    com.overdrive.app.server.OemDashcamApiHandler.LIFECYCLE_EXEC.execute(() -> {
-                        try {
-                            com.overdrive.app.server.OemDashcamApiHandler
-                                .forceRestartPipelineFromCurrentIntent();
-                        } catch (Exception e) {
-                            // Best-effort — quality apply itself already succeeded; restart
-                            // failure leaves the user with their old encoder settings until
-                            // the next mode change or ACC cycle.
-                            android.util.Log.w("QualitySettings",
-                                "OEM dashcam quality-mirror restart failed: " + e.getMessage());
-                        }
-                    });
-                }
+                // A following DVR restarts after camera.targetFps is persisted below.
+                if (!oemFollowsFps) scheduleOemQualityRestart();
             }
 
             // OEM Dashcam bitrate budget — soft cap on combined pano+OEM
@@ -1504,7 +1546,7 @@ public class QualitySettingsApiHandler {
             // Streaming quality is a separate encoder; it doesn't share the
             // recording reinit cycle, so route it through its own setter.
             if (settings.has("streamingQuality")) {
-                String streamQuality = settings.getString("streamingQuality").toUpperCase();
+                String streamQuality = settings.getString("streamingQuality").toUpperCase(Locale.ROOT);
                 if (streamQuality.equals("ULTRA_LOW") || streamQuality.equals("LOW")
                         || streamQuality.equals("MEDIUM") || streamQuality.equals("HIGH")
                         || streamQuality.equals("ULTRA_HIGH") || streamQuality.equals("SMOOTH")
@@ -1560,7 +1602,7 @@ public class QualitySettingsApiHandler {
             // world until the user sends one of these keys.
             boolean surveillanceDirty = false;
             if (settings.has("surveillanceQuality")) {
-                String tier = settings.getString("surveillanceQuality").toUpperCase();
+                String tier = settings.getString("surveillanceQuality").toUpperCase(Locale.ROOT);
                 if (tier.equals("ECONOMY") || tier.equals("STANDARD")
                         || tier.equals("HIGH") || tier.equals("PREMIUM")
                         || tier.equals("MAX")) {
@@ -1652,6 +1694,10 @@ public class QualitySettingsApiHandler {
                     CameraDaemon.log("Failed to save camera FPS: " + e.getMessage());
                 }
             }
+            if (oemFollowsFps) {
+                com.overdrive.app.config.UnifiedConfigManager.forceReload();
+                scheduleOemQualityRestart();
+            }
             
             JSONObject response = new JSONObject();
             response.put("success", true);
@@ -1683,16 +1729,8 @@ public class QualitySettingsApiHandler {
         // Try unified config first
         try {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
-            if (unifiedFile.exists()) {
-                BufferedReader reader = new BufferedReader(new FileReader(unifiedFile));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject unified = new JSONObject(sb.toString());
+            if (RemovableStorageFs.exists(unifiedFile)) {
+                JSONObject unified = readSettingsFile(unifiedFile);
                 
                 JSONObject recording = unified.optJSONObject("recording");
                 if (recording != null) {
@@ -1705,13 +1743,8 @@ public class QualitySettingsApiHandler {
                         recordingBitrate = tier;  // mirror — keep in sync
                         CameraDaemon.log("Restored recording tier from unified: " + tier);
                     } else if (recording.has("bitrate")) {
-                        String legacyBitrate = recording.getString("bitrate").toUpperCase();
-                        switch (legacyBitrate) {
-                            case "LOW":    tier = "ECONOMY"; break;
-                            case "MEDIUM": tier = "STANDARD"; break;
-                            case "HIGH":   tier = "HIGH"; break;
-                            default:       tier = ""; break;
-                        }
+                        String legacyBitrate = recording.getString("bitrate").toUpperCase(Locale.ROOT);
+                        tier = legacyBitrateTier(legacyBitrate, "");
                         if (!tier.isEmpty()) {
                             recordingQuality = tier;
                             recordingBitrate = tier;
@@ -1749,34 +1782,20 @@ public class QualitySettingsApiHandler {
     private static void loadLegacySettings() {
         try {
             File file = new File(LEGACY_SETTINGS_FILE);
-            CameraDaemon.log("Loading settings from legacy: " + LEGACY_SETTINGS_FILE + " (exists=" + file.exists() + ")");
-            if (file.exists()) {
-                BufferedReader reader = new BufferedReader(new FileReader(file));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject settings = new JSONObject(sb.toString());
+            CameraDaemon.log("Loading settings from legacy: " + LEGACY_SETTINGS_FILE + " (exists=" + RemovableStorageFs.exists(file) + ")");
+            if (RemovableStorageFs.exists(file)) {
+                JSONObject settings = readSettingsFile(file);
                 
                 // Canonical recordingQuality first; fall back to legacy bitrate.
                 if (settings.has("recordingQuality")) {
-                    String tier = settings.getString("recordingQuality").toUpperCase();
+                    String tier = settings.getString("recordingQuality").toUpperCase(Locale.ROOT);
                     if (isKnownTier(tier)) {
                         recordingQuality = tier;
                         recordingBitrate = tier;
                     }
                 } else if (settings.has("recordingBitrate")) {
-                    String bitrate = settings.getString("recordingBitrate").toUpperCase();
-                    String tier;
-                    switch (bitrate) {
-                        case "LOW":    tier = "ECONOMY"; break;
-                        case "MEDIUM": tier = "STANDARD"; break;
-                        case "HIGH":   tier = "HIGH"; break;
-                        default:       tier = ""; break;
-                    }
+                    String bitrate = settings.getString("recordingBitrate").toUpperCase(Locale.ROOT);
+                    String tier = legacyBitrateTier(bitrate, "");
                     if (!tier.isEmpty()) {
                         recordingQuality = tier;
                         recordingBitrate = tier;
@@ -1843,7 +1862,7 @@ public class QualitySettingsApiHandler {
         if (quality == null) return;
         String tier;
         if (isKnownTier(quality)) {
-            tier = quality.toUpperCase();
+            tier = quality.toUpperCase(Locale.ROOT);
         } else {
             // Legacy LOW/REDUCED/NORMAL → STANDARD.
             tier = "STANDARD";
@@ -1857,14 +1876,18 @@ public class QualitySettingsApiHandler {
     @Deprecated
     public static void setRecordingBitrate(String bitrate) {
         if (bitrate == null) return;
-        String tier;
-        switch (bitrate.toUpperCase()) {
-            case "LOW":    tier = "ECONOMY"; break;
-            case "MEDIUM": tier = "STANDARD"; break;
-            case "HIGH":   tier = "HIGH"; break;
-            default:       tier = "STANDARD"; break;
-        }
+        String tier = legacyBitrateTier(bitrate.toUpperCase(Locale.ROOT), "STANDARD");
         setRecordingQuality(tier);
+    }
+
+    /** Translate upper-case legacy bitrates; the caller chooses the unknown-value fallback. */
+    static String legacyBitrateTier(String bitrate, String fallback) {
+        switch (bitrate) {
+            case "LOW": return "ECONOMY";
+            case "MEDIUM": return "STANDARD";
+            case "HIGH": return "HIGH";
+            default: return fallback;
+        }
     }
 
     /** Validates a tier name without depending on the enum class (this
@@ -1872,7 +1895,7 @@ public class QualitySettingsApiHandler {
      *  is built — keep the check string-based and cheap). */
     private static boolean isKnownTier(String s) {
         if (s == null) return false;
-        switch (s.toUpperCase()) {
+        switch (s.toUpperCase(Locale.ROOT)) {
             case "ECONOMY":
             case "STANDARD":
             case "HIGH":
@@ -1896,7 +1919,7 @@ public class QualitySettingsApiHandler {
     // Accepts both canonical tier names (ECONOMY..MAX) and legacy LOW/MEDIUM/HIGH.
     public static void setRecordingBitrateStatic(String value) {
         if (value == null) return;
-        String v = value.toUpperCase();
+        String v = value.toUpperCase(Locale.ROOT);
         String tier;
         switch (v) {
             case "LOW":    tier = "ECONOMY"; break;
@@ -1915,6 +1938,87 @@ public class QualitySettingsApiHandler {
     public static void setRecordingCodecStatic(String codec) {
         if (codec.equals("H264") || codec.equals("H265")) {
             recordingCodec = codec;
+        }
+    }
+
+    /** GET /api/settings/status-overlay — shared floating status-pill preferences. */
+    private static void sendStatusOverlaySettings(OutputStream out) throws Exception {
+        JSONObject saved = com.overdrive.app.config.UnifiedConfigManager.getStatusOverlay();
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("cameraVisible", saved.optBoolean("cameraVisible", true));
+        response.put("replayVisible", saved.optBoolean("replayVisible", true));
+        response.put("tripVisible", saved.optBoolean("tripVisible", true));
+        response.put("chipOpacity", com.overdrive.app.overlay.StatusOverlayIconAppearance
+                .clampStoredOpacity(saved.optInt("chipOpacity", 100)));
+        response.put("iconOpacity", com.overdrive.app.overlay.StatusOverlayIconAppearance
+                .clampStoredOpacity(saved.optInt("iconOpacity", 100)));
+        response.put("iconSizeDp", com.overdrive.app.overlay.StatusOverlayIconAppearance
+                .clampStoredSizeDp(saved.optInt("iconSizeDp", 18)));
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /**
+     * Validate a partial status-overlay update before it reaches the shared config.
+     * Package-visible so the accepted key/type/range contract can be tested without
+     * starting the daemon or changing a device's persisted settings.
+     */
+    static String validateStatusOverlaySettings(JSONObject data) {
+        if (data == null || data.length() == 0) return "No status overlay settings supplied";
+        java.util.Iterator<String> keys = data.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object raw = data.opt(key);
+            if ("cameraVisible".equals(key) || "replayVisible".equals(key)
+                    || "tripVisible".equals(key)) {
+                if (!(raw instanceof Boolean)) return key + " must be a boolean";
+                continue;
+            }
+            if (!("chipOpacity".equals(key) || "iconOpacity".equals(key)
+                    || "iconSizeDp".equals(key))) {
+                return "Unknown status overlay setting: " + key;
+            }
+            if (!(raw instanceof Number)
+                    || ((Number) raw).doubleValue() != ((Number) raw).intValue()) {
+                return key + " must be a whole number";
+            }
+            int value = ((Number) raw).intValue();
+            if ("iconSizeDp".equals(key)) {
+                if (value < com.overdrive.app.overlay.StatusOverlayIconAppearance.SIZE_MIN_DP
+                        || value > com.overdrive.app.overlay.StatusOverlayIconAppearance.SIZE_MAX_DP
+                        || (value - com.overdrive.app.overlay.StatusOverlayIconAppearance.SIZE_MIN_DP) % 2 != 0) {
+                    return key + " must be an even value from 12 to 32";
+                }
+            } else if (value < com.overdrive.app.overlay.StatusOverlayIconAppearance.OPACITY_MIN
+                    || value > com.overdrive.app.overlay.StatusOverlayIconAppearance.OPACITY_MAX
+                    || value % 5 != 0) {
+                return key + " must be a multiple of 5 from 20 to 100";
+            }
+            try { data.put(key, value); } catch (Exception ignored) {
+                return "Could not normalize " + key;
+            }
+        }
+        return null;
+    }
+
+    /** POST /api/settings/status-overlay — accepts only the native UI's controls and ranges. */
+    private static void handleStatusOverlayPost(OutputStream out, String body) throws Exception {
+        try {
+            JSONObject update = new JSONObject(body == null ? "{}" : body);
+            String error = validateStatusOverlaySettings(update);
+            if (error != null) {
+                HttpResponse.sendJsonError(out, error);
+                return;
+            }
+            if (!com.overdrive.app.config.UnifiedConfigManager.setStatusOverlay(update)) {
+                HttpResponse.sendJsonError(out, "Could not save status overlay settings");
+                return;
+            }
+            // The overlay service reads this shared section on its normal poll; no
+            // restart is needed and remote changes take effect on the next poll.
+            sendStatusOverlaySettings(out);
+        } catch (Exception e) {
+            HttpResponse.sendJsonError(out, "Invalid status overlay settings: " + e.getMessage());
         }
     }
 
@@ -2009,141 +2113,81 @@ public class QualitySettingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
-    /**
-     * GET /api/settings/recording-layout — read the recording composition
-     * layout ("standard" 360 mosaic, default, or "dashcam": forward view on
-     * top with 360 left/rear/right below). Recordings only.
-     */
-    private static void sendRecordingLayoutSettings(OutputStream out) throws Exception {
+    /** Read either layout; unset sentry settings inherit the recording layout. */
+    private static void sendLayoutSettings(OutputStream out, boolean sentry) throws Exception {
+        JSONObject surveillance = sentry
+            ? com.overdrive.app.config.UnifiedConfigManager.getSurveillance() : null;
         JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
-        com.overdrive.app.camera.ResolvedCameraConfig camera =
-            com.overdrive.app.camera.CameraConfigResolver.resolve();
-        int windshieldCameraId = camera.getDirectCameraIdForRole(
-            com.overdrive.app.camera.CameraRole.WINDSHIELD);
-        JSONObject response = new JSONObject();
-        response.put("success", true);
-        response.put("layout", recording.optString("recordingLayout", "standard"));
-        response.put("dashcamUseWindshield", recording.optBoolean("dashcamUseWindshield", false));
-        response.put("windshieldAvailable", windshieldCameraId >= 0);
-        response.put("windshieldCameraId", windshieldCameraId);
-        HttpResponse.sendJson(out, response.toString());
+        int windshieldCameraId = windshieldCameraId();
+        HttpResponse.sendJson(out, layoutSettingsView(recording, surveillance, windshieldCameraId).toString());
     }
 
-    /**
-     * POST /api/settings/recording-layout — set the recording layout.
-     * Hot-applies to the live recorder via the pipeline (gated GPU uniform,
-     * no recompile) and persists for daemon restarts / later recorders.
-     */
-    private static void handleRecordingLayoutPost(OutputStream out, String body) throws Exception {
+    /** A null surveillance section selects the recording-only view. */
+    static JSONObject layoutSettingsView(JSONObject recording, JSONObject surveillance,
+            int windshieldCameraId) throws Exception {
+        String layout = recording.optString("recordingLayout", "standard");
+        boolean useWindshield = recording.optBoolean("dashcamUseWindshield", false);
+        if (surveillance != null) {
+            layout = surveillance.optString("recordingLayout", layout);
+            if (surveillance.has("useWindshield")) {
+                useWindshield = surveillance.optBoolean("useWindshield", false);
+            }
+        }
+        return layoutResponse(layout, useWindshield, windshieldCameraId);
+    }
+
+    /** Persist and hot-apply only the requested flow's composition settings. */
+    private static void handleLayoutPost(OutputStream out, String body, boolean sentry) throws Exception {
         try {
             JSONObject settings = new JSONObject(body);
-            String layout = "dashcam".equals(settings.optString("layout", "standard"))
-                ? "dashcam" : "standard";
-            com.overdrive.app.camera.ResolvedCameraConfig camera =
-                com.overdrive.app.camera.CameraConfigResolver.resolve();
-            int windshieldCameraId = camera.getDirectCameraIdForRole(
-                com.overdrive.app.camera.CameraRole.WINDSHIELD);
-            boolean windshieldAvailable = windshieldCameraId >= 0;
+            boolean dashcam = "dashcam".equals(settings.optString("layout", "standard"));
+            String layout = dashcam ? "dashcam" : "standard";
+            int windshieldCameraId = windshieldCameraId();
             boolean useWindshield = settings.optBoolean("dashcamUseWindshield", false)
-                && windshieldAvailable;
+                && windshieldCameraId >= 0;
 
             JSONObject delta = new JSONObject();
             delta.put("recordingLayout", layout);
-            delta.put("dashcamUseWindshield", useWindshield);
-            com.overdrive.app.config.UnifiedConfigManager.setRecording(delta);
-
-            com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
-                CameraDaemon.getGpuPipeline();
-            if (pipeline != null) {
-                pipeline.setRecordingLayout("dashcam".equals(layout) ? 1 : 0);
-                pipeline.setDashcamUseWindshield(useWindshield);
+            if (sentry) {
+                delta.put("useWindshield", useWindshield);
+                com.overdrive.app.config.UnifiedConfigManager.setSurveillance(delta);
+            } else {
+                delta.put("dashcamUseWindshield", useWindshield);
+                com.overdrive.app.config.UnifiedConfigManager.setRecording(delta);
             }
 
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("layout", layout);
-            response.put("dashcamUseWindshield", useWindshield);
-            response.put("windshieldAvailable", windshieldAvailable);
-            response.put("windshieldCameraId", windshieldCameraId);
-            HttpResponse.sendJson(out, response.toString());
+            GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
+            if (pipeline != null) {
+                if (sentry) {
+                    pipeline.setSurveillanceRecordingLayout(dashcam ? 1 : 0);
+                    pipeline.setSurveillanceUseWindshield(useWindshield);
+                } else {
+                    pipeline.setRecordingLayout(dashcam ? 1 : 0);
+                    pipeline.setDashcamUseWindshield(useWindshield);
+                }
+            }
+            HttpResponse.sendJson(out, layoutResponse(layout, useWindshield, windshieldCameraId).toString());
         } catch (Exception e) {
-            CameraDaemon.log("Error setting recording layout: " + e.getMessage());
+            CameraDaemon.log("Error setting " + (sentry ? "surveillance" : "recording")
+                + " layout: " + e.getMessage());
             HttpResponse.sendJsonError(out, e.getMessage());
         }
     }
 
-    /**
-     * GET /api/settings/surveillance-layout — read the SENTRY composition
-     * layout ("standard" 360 mosaic, default, or "dashcam"). Independent of the
-     * dashcam recording-layout. When the sentry keys are unset we fall back to
-     * the dashcam values so existing installs keep their current sentry
-     * appearance until the user explicitly diverges.
-     */
-    private static void sendSurveillanceLayoutSettings(OutputStream out) throws Exception {
-        JSONObject surveillance = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
-        JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
-        com.overdrive.app.camera.ResolvedCameraConfig camera =
-            com.overdrive.app.camera.CameraConfigResolver.resolve();
-        int windshieldCameraId = camera.getDirectCameraIdForRole(
+    private static int windshieldCameraId() {
+        return CameraConfigResolver.resolve().getDirectCameraIdForRole(
             com.overdrive.app.camera.CameraRole.WINDSHIELD);
-        String layout = surveillance.optString("recordingLayout",
-            recording.optString("recordingLayout", "standard"));
-        boolean useWindshield = surveillance.has("useWindshield")
-            ? surveillance.optBoolean("useWindshield", false)
-            : recording.optBoolean("dashcamUseWindshield", false);
+    }
+
+    private static JSONObject layoutResponse(String layout, boolean useWindshield,
+            int windshieldCameraId) throws Exception {
         JSONObject response = new JSONObject();
         response.put("success", true);
         response.put("layout", layout);
         response.put("dashcamUseWindshield", useWindshield);
         response.put("windshieldAvailable", windshieldCameraId >= 0);
         response.put("windshieldCameraId", windshieldCameraId);
-        HttpResponse.sendJson(out, response.toString());
-    }
-
-    /**
-     * POST /api/settings/surveillance-layout — set the sentry layout. Hot-
-     * applies to the live recorder (only while in surveillance mode) via the
-     * pipeline and persists under surveillance.* for daemon restarts / later
-     * recorders. Mirrors {@link #handleRecordingLayoutPost} for the dashcam
-     * flow; the request/response use the same {@code dashcamUseWindshield}
-     * key so the web layer can reuse the recording-layout client code.
-     */
-    private static void handleSurveillanceLayoutPost(OutputStream out, String body) throws Exception {
-        try {
-            JSONObject settings = new JSONObject(body);
-            String layout = "dashcam".equals(settings.optString("layout", "standard"))
-                ? "dashcam" : "standard";
-            com.overdrive.app.camera.ResolvedCameraConfig camera =
-                com.overdrive.app.camera.CameraConfigResolver.resolve();
-            int windshieldCameraId = camera.getDirectCameraIdForRole(
-                com.overdrive.app.camera.CameraRole.WINDSHIELD);
-            boolean windshieldAvailable = windshieldCameraId >= 0;
-            boolean useWindshield = settings.optBoolean("dashcamUseWindshield", false)
-                && windshieldAvailable;
-
-            JSONObject delta = new JSONObject();
-            delta.put("recordingLayout", layout);
-            delta.put("useWindshield", useWindshield);
-            com.overdrive.app.config.UnifiedConfigManager.setSurveillance(delta);
-
-            com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
-                CameraDaemon.getGpuPipeline();
-            if (pipeline != null) {
-                pipeline.setSurveillanceRecordingLayout("dashcam".equals(layout) ? 1 : 0);
-                pipeline.setSurveillanceUseWindshield(useWindshield);
-            }
-
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("layout", layout);
-            response.put("dashcamUseWindshield", useWindshield);
-            response.put("windshieldAvailable", windshieldAvailable);
-            response.put("windshieldCameraId", windshieldCameraId);
-            HttpResponse.sendJson(out, response.toString());
-        } catch (Exception e) {
-            CameraDaemon.log("Error setting surveillance layout: " + e.getMessage());
-            HttpResponse.sendJsonError(out, e.getMessage());
-        }
+        return response;
     }
 
     /**
@@ -2600,6 +2644,34 @@ public class QualitySettingsApiHandler {
         } catch (Exception e) {
             CameraDaemon.log("Error setting geocoding: " + e.getMessage());
             HttpResponse.sendJsonError(out, e.getMessage());
+        }
+    }
+
+    /** Restart a running OEM pipeline so mirrored quality/codec/fps apply (async). */
+    private static void scheduleOemQualityRestart() {
+        com.overdrive.app.camera.OemDashcamPipeline live =
+            CameraDaemon.getOemDashcamPipeline();
+        if (live != null && live.isRunning()) {
+            // Route through LIFECYCLE_EXEC so the restart serializes against picker
+            // applies. Use applyTriggerLifecycleFromUcm instead of applyLifecycle(true)
+            // so the desired-state computation reads the user's current
+            // oemRecordingMode + oemSurveillanceMode rather than hardcoding
+            // recordingDesired=true. Without this, a user with rec=off + surv=smart
+            // would silently start recording a dvr_*.mp4 every time they change
+            // quality/codec/fps. Mirrors the OemDashcamApiHandler.handlePost
+            // restart:true path (OemDashcamApiHandler.java around line 618-625).
+            com.overdrive.app.server.OemDashcamApiHandler.LIFECYCLE_EXEC.execute(() -> {
+                try {
+                    com.overdrive.app.server.OemDashcamApiHandler
+                        .forceRestartPipelineFromCurrentIntent();
+                } catch (Exception e) {
+                    // Best-effort — quality apply itself already succeeded; restart
+                    // failure leaves the user with their old encoder settings until
+                    // the next mode change or ACC cycle.
+                    android.util.Log.w("QualitySettings",
+                        "OEM dashcam quality-mirror restart failed: " + e.getMessage());
+                }
+            });
         }
     }
 }

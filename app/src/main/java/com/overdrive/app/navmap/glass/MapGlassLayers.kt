@@ -95,8 +95,9 @@ class MapGlassLayers {
         private const val CORE = 3
         private const val SPEC = 4
 
-        // Marker scale by zoom: the art is sized for the follow camera (z17.4, 56° tilt); zoomed out it shrinks.
-        private val GEM_ZOOM = doubleArrayOf(11.0, 0.36, 13.0, 0.44, 15.0, 0.56, 16.0, 0.66, 17.0, 0.88, 17.4, 1.0)
+        // Marker scale by zoom: the art is sized for the follow camera (z17.4, 56° tilt); it holds ≥0.83 down to the
+        // 130 km/h drive zoom (15.3) so hazards stay legible at speed, and only overview zooms shrink it.
+        private val GEM_ZOOM = doubleArrayOf(11.0, 0.36, 13.0, 0.5, 14.5, 0.72, 15.5, 0.86, 16.5, 0.95, 17.4, 1.0)
         private val PIN_ZOOM = doubleArrayOf(11.0, 0.5, 14.0, 0.62, 16.0, 0.76, 17.4, 1.0)
 
         /** interpolate(zoom) over [stops] (zoom, factor pairs), each factor times [base] when given. */
@@ -189,7 +190,8 @@ class MapGlassLayers {
      * fill-extrusion layer (`building-3d`); without one (Google raster) they go below the arrow/hazard/pin group,
      * which sits at the top of the style or below [topBelowLayerId] when that layer exists.
      */
-    fun install(style: Style, night: Boolean, lowTier: Boolean, topBelowLayerId: String? = null) {
+    @JvmOverloads
+    fun install(style: Style, night: Boolean, lowTier: Boolean, topBelowLayerId: String? = null, palette: MapGlassPalette = MapGlassPalette.of(night)) {
         handler.removeCallbacks(settleTask)
         pending = -1
         dropRefs()
@@ -197,7 +199,7 @@ class MapGlassLayers {
         this.night = night
         this.lowTier = lowTier
         topBelowId = topBelowLayerId
-        val pal = MapGlassPalette.of(night)
+        val pal = palette
         cacheColors(pal)
         try {
             removeOwn(style)
@@ -1192,14 +1194,30 @@ internal class PieceBuilder {
             if (set.b[k] < x1) marks[m++] = set.b[k]
         }
         Arrays.sort(marks, 0, m)
+        // Both span starts and interval midpoints are ordered. For each level,
+        // only the furthest end among spans started by the midpoint matters:
+        // an earlier span of that level cannot cover a point beyond that end.
+        var next = 0
+        var slowEnd = Double.NEGATIVE_INFINITY
+        var jamEnd = Double.NEGATIVE_INFINITY
         for (q in 0 until m - 1) {
             val p = marks[q]
             val r = marks[q + 1]
             if (r - p < 1e-6) continue
             val mid = 0.5 * (p + r)
-            var lv = SpanSet.NONE
-            for (k in 0 until set.size) {
-                if (set.a[k] < before && set.a[k] <= mid && set.b[k] > mid && set.level[k] > lv) lv = set.level[k]
+            while (next < set.size && set.a[next] < before && set.a[next] <= mid) {
+                val end = set.b[next]
+                if (set.level[next] == SpanSet.JAM) {
+                    if (end > jamEnd) jamEnd = end
+                } else if (set.level[next] == SpanSet.SLOW) {
+                    if (end > slowEnd) slowEnd = end
+                }
+                next++
+            }
+            val lv = when {
+                jamEnd > mid -> SpanSet.JAM
+                slowEnd > mid -> SpanSet.SLOW
+                else -> SpanSet.NONE
             }
             if (lv != SpanSet.NONE) out.add(p, r, lv)
         }

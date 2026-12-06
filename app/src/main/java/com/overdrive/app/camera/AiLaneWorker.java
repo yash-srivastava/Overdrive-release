@@ -19,41 +19,27 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *                  own aiExecutor inside SurveillanceEngineGpu)
  *
  * Drop-not-queue policy: at fixed AI cadence (V2 motion is throttled to
- * 10 fps internally via MOTION_PROCESS_INTERVAL_MS) we never want to build
- * up a backlog. If the worker is mid-processing when GL submits a new
- * frame, we recycle the new frame back to the downscaler pool and skip.
- * The next render loop iteration will get a fresh frame anyway.
- *
- * The recycle-on-drop is essential: downscaler.readPixelsDirect borrows
- * from a fixed pool; failing to recycle leaks the buffer.
+ * 10 fps internally via MOTION_PROCESS_INTERVAL_MS) we never want to
+ * build up a backlog. AiLaneGl only reads a frame while this worker is idle;
+ * DirectRgbReadback owns and reuses its output array(s) after processing ends.
  */
 public final class AiLaneWorker {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("AiLaneWorker");
-
-    public interface FrameRecycler {
-        /** Called from worker when a submitted frame can't be processed (busy/shutdown). */
-        void recycle(byte[] frame);
-    }
 
     private final ExecutorService executor;
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final AtomicBoolean shutdown = new AtomicBoolean(false);
 
     private volatile SurveillanceEngineGpu sentry;
-    private final FrameRecycler recycler;
 
     private volatile long droppedFrames = 0;
     private volatile long processedFrames = 0;
 
-    public AiLaneWorker(FrameRecycler recycler) {
-        this.recycler = recycler;
-        this.executor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "AiLaneWorker");
-            t.setDaemon(true);
-            t.setPriority(Thread.NORM_PRIORITY);
-            return t;
-        });
+    public AiLaneWorker() {
+        // Sentry motion analysis: behind the camera, with the models.
+        this.executor = Executors.newSingleThreadExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("AiLaneWorker", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE));
     }
 
     /** Bind/unbind the sentry. Null detaches; safe to call from GL thread. */
@@ -63,66 +49,36 @@ public final class AiLaneWorker {
 
     /**
      * Submit an RGB frame for AI processing. Non-blocking. If the worker is
-     * still processing the previous frame, the new frame is recycled and
-     * dropped. Returns true if the frame was queued, false if dropped.
+     * still processing the previous frame, the new frame is dropped. Returns
+     * true if the frame was queued, false if dropped.
      */
     public boolean submitFrame(byte[] rgbFrame) {
-        if (rgbFrame == null) return false;
-        if (shutdown.get()) {
-            recycler.recycle(rgbFrame);
-            return false;
-        }
+        if (rgbFrame == null || shutdown.get()) return false;
         SurveillanceEngineGpu s = sentry;
-        if (s == null || !s.isActive()) {
-            recycler.recycle(rgbFrame);
-            return false;
-        }
+        if (s == null || !s.isActive()) return false;
         if (!busy.compareAndSet(false, true)) {
-            // Worker still processing previous frame; drop this one and let
-            // GL thread continue.
             droppedFrames++;
-            recycler.recycle(rgbFrame);
             return false;
         }
-        // Stage the Runnable so we can deregister it from inFlightFrames
-        // when it actually runs OR recycle the captured frame on forced
-        // shutdown via shutdownNow.
-        final Runnable[] taskRef = new Runnable[1];
         Runnable task = () -> {
-            // Mark as started — shutdownNow's "not yet run" list will not
-            // contain us once we're past this point.
-            inFlightFrames.remove(taskRef[0]);
             try {
                 SurveillanceEngineGpu sNow = sentry;
                 if (sNow != null && sNow.isActive()) {
-                    // sentry.processFrame recycles the buffer in its own
-                    // finally block. We do NOT recycle here on success.
                     sNow.processFrame(rgbFrame);
                     processedFrames++;
-                } else {
-                    recycler.recycle(rgbFrame);
+                    com.overdrive.app.surveillance.CameraLoadProbe.noteAiFrame();
                 }
             } catch (Throwable t) {
                 logger.warn("AI lane processing error: " + t.getMessage());
-                // sentry.processFrame normally recycles in finally; if it
-                // threw before reaching the recycle, we recycle here as
-                // a safety net (double-recycle is bounded by the pool's
-                // ArrayBlockingQueue offer policy).
-                try { recycler.recycle(rgbFrame); } catch (Throwable ignored) {}
             } finally {
                 busy.set(false);
             }
         };
-        taskRef[0] = task;
         try {
-            inFlightFrames.put(task, rgbFrame);
             executor.execute(task);
             return true;
         } catch (Throwable t) {
-            // Executor rejected (post-shutdown). Recycle and clear tracking + busy.
-            inFlightFrames.remove(task);
             busy.set(false);
-            recycler.recycle(rgbFrame);
             return false;
         }
     }
@@ -157,40 +113,17 @@ public final class AiLaneWorker {
         processedFrames = 0;
     }
 
-    // Track frames that have been queued to the executor but not yet run, so
-    // we can recycle them on forced shutdown. Without this, a shutdownNow()
-    // path discards the Runnable (and its captured byte[] frame) and leaks
-    // one downscaler-pool buffer per shutdown.
-    private final java.util.concurrent.ConcurrentHashMap<Runnable, byte[]> inFlightFrames =
-        new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** Shutdown — drains in-flight work, then refuses new submissions.
-     *  Any unrun Runnables (frames queued but not yet processed) have their
-     *  byte[] payloads returned to the recycler so the downscaler buffer
-     *  pool isn't leaked. */
+    /** Shutdown — drains in-flight work, then refuses new submissions. */
     public void shutdown() {
         if (!shutdown.compareAndSet(false, true)) return;
         executor.shutdown();
-        java.util.List<Runnable> notRun = java.util.Collections.emptyList();
         try {
             if (!executor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                notRun = executor.shutdownNow();
+                executor.shutdownNow();
             }
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
-            notRun = executor.shutdownNow();
+            executor.shutdownNow();
         }
-        // Recycle byte[] frames captured by any Runnable that was queued
-        // but never started. inFlightFrames is keyed by the Runnable itself.
-        for (Runnable r : notRun) {
-            byte[] f = inFlightFrames.remove(r);
-            if (f != null) {
-                try { recycler.recycle(f); } catch (Throwable ignored) {}
-            }
-        }
-        // Anything else in the map represents Runnables that started but
-        // didn't finish (e.g., interrupted). Their try/finally already calls
-        // recycle on exception paths, so just clear the tracking map.
-        inFlightFrames.clear();
     }
 }

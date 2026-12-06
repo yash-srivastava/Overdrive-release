@@ -218,10 +218,6 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
             cancelAnalyticsStateRetryLocked();
         }
         logger.info("Shutting down ChargingSessionManager");
-        // Persist any debounced tariff usage counters before we go: markUsed()
-        // coalesces writes (see TariffManager.MARK_USED_FLUSH_MS), so a pending
-        // bump would otherwise be lost on a clean daemon stop.
-        try { TariffManager.getInstance().flushPendingUsage(); } catch (Throwable ignored) {}
         try { ChargingDetector.getInstance().removeFusedStateListener(this); } catch (Exception ignored) {}
         try { ChargingDetector.getInstance().removeAuthoritativeStopListener(this); }
         catch (Exception ignored) {}
@@ -1018,8 +1014,7 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         if (sampler != null && !sampler.isShutdown()) return;
         if (shuttingDown) return;
         sampler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "ChargeSampler");
-            t.setPriority(Thread.MIN_PRIORITY);
+            Thread t = com.overdrive.app.daemon.DaemonThreads.thread("ChargeSampler", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, false, r);
             t.setUncaughtExceptionHandler((thread, ex) ->
                     logger.error("Uncaught in ChargeSampler: " + ex.getMessage(), ex));
             return t;

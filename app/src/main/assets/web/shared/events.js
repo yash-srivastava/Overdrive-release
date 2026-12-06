@@ -10,6 +10,7 @@ BYD.events = {
     selectedDate: null,
     currentFilter: 'all',
     recordings: [],
+    _thumbnailBatch: null,
     totalCount: 0,
     datesWithRecordings: new Map(),
     currentPage: 1,
@@ -17,12 +18,15 @@ BYD.events = {
     totalPages: 1,
     
     // Watched state is stored on the daemon, not in per-browser localStorage.
-    // Mark only after a clip actually plays for 2.5 seconds. The server
-    // fingerprints the file so a new clip at the same path stays unwatched.
+    // Mark after 2.5 seconds of playback, or completion of a shorter clip.
+    // The server fingerprints the file so replacements stay unwatched.
     _WATCHED_AFTER_MS: 2500,
     _watchActiveKey: null,
     _watchTimer: null,
+    _watchShortPlayback: false,
+    _watchWrites: new Set(),
     _watchListenersReady: false,
+    _watchRevision: 0,
 
     // Multi-select state
     selectMode: false,
@@ -62,11 +66,8 @@ BYD.events = {
     _placeSearchTimer: null,
     _placeSearchWired: false,
 
-    // Last observed player.muted value, used by the volumechange handler in
-    // playVideo() to debounce slider-drag events from actual mute-button
-    // transitions. Initialized lazily on first playVideo so we can tell the
-    // first listener invocation apart from a real transition.
-    _lastMutedState: null,
+    // A clip owns its pending settings lookup and initial play attempt.
+    _clipAudioStart: null,
 
     // Quadrant zoom state. Recordings are written as a single 2x2 mosaic
     // (Front=TL, Right=TR, Rear=BL, Left=BR by GpuMosaicRecorder convention);
@@ -96,6 +97,126 @@ BYD.events = {
     // the timer. Mirrors VideoPlayerFragment.OVERLAY_HIDE_DELAY (3 s).
     _QUADRANT_HIDE_MS: 3000,
     _quadrantHideTimer: null,
+    _activeRecordingKey: null,
+    _activeRecording: null,
+    _recordingNavBusy: false,
+    _recordingNavSerial: 0,
+    _recordingNavBoundary: { '-1': false, '1': false },
+    _timelineSeq: 0,
+    // Off by default: continuing to the next clip is an opt-in (it streams over tunnels too).
+    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false },
+    _playlistRequest: null,
+    _PLAYLIST_LS_KEY: 'byd.events.playlist',
+
+    initPlaylist(player) {
+        const settings = document.getElementById('eventsPlaylistSettings');
+        if (!settings) return; // The shared Parking player has no playlist.
+        try {
+            const saved = JSON.parse(localStorage.getItem(this._PLAYLIST_LS_KEY));
+            if (saved) {
+                if ([-1, 0, 1].includes(saved.direction)) this._playlist.direction = saved.direction;
+                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly']) {
+                    if (typeof saved[key] === 'boolean') this._playlist[key] = saved[key];
+                }
+            }
+        } catch (error) { /* private mode or invalid stored settings */ }
+        const modalSettings = settings.cloneNode(true);
+        modalSettings.id = 'videoPlaylistSettings';
+        modalSettings.open = false;
+        const shortcuts = document.getElementById('videoShortcuts');
+        shortcuts.parentNode.insertBefore(modalSettings, shortcuts);
+        const controls = document.querySelectorAll('[data-playlist-option]');
+        const sync = () => controls.forEach(control => {
+            const value = this._playlist[control.dataset.playlistOption];
+            if (control.type === 'checkbox') control.checked = value;
+            else control.value = String(value);
+        });
+        controls.forEach(control => control.addEventListener('change', () => {
+            const key = control.dataset.playlistOption;
+            this._playlist[key] = control.type === 'checkbox' ? control.checked : Number(control.value);
+            this._cancelPlaylistRequest();
+            sync();
+            try { localStorage.setItem(this._PLAYLIST_LS_KEY, JSON.stringify(this._playlist)); }
+            catch (error) { /* private mode */ }
+        }));
+        sync();
+        document.getElementById('eventsPlaylistResume').addEventListener('click', () => this.seekPlaylist(true));
+        player.addEventListener('ended', () => {
+            if (player.ended) this.seekPlaylist(false);
+        });
+    },
+
+    _cancelPlaylistRequest() {
+        if (!this._playlistRequest) return;
+        this._playlistRequest = null;
+        this._refreshPlaylistControls();
+        this._refreshRecordingNav();
+    },
+
+    _refreshPlaylistControls() {
+        const resume = document.getElementById('eventsPlaylistResume');
+        if (resume) resume.disabled = !!this._playlistRequest;
+    },
+
+    // Resume always uses daemon watched fingerprints. Auto-advance uses the
+    // same stable-ID ordering as manual navigation but adds playlist-only filters.
+    async seekPlaylist(resume) {
+        if (!document.getElementById('eventsPlaylistSettings') || this._listHidden()
+                || this._externalRecordingKey || this._playlistRequest || this._recordingNavBusy) return;
+        const modal = document.getElementById('videoModal');
+        const player = document.getElementById('videoPlayer');
+        const isOpen = () => modal.classList.contains('active');
+        if (resume ? isOpen() : (!isOpen() || !player.ended || document.hidden
+                || !this._canSeekRecording() || !this._playlist.direction)) return;
+        const step = this._playlist.direction || -1;
+        const filters = this._recordingFilterParams().join('&');
+        const params = [filters, 'step=' + step, 'pageSize=' + this.pageSize];
+        if (resume) params.push('resume=1');
+        else params.push('fromId=' + encodeURIComponent(this._activeRecording.id));
+        if (this._playlist.skipDvr) params.push('skip_dvr_p=1');
+        if (this._playlist.skipDvrOn) params.push('skip_dvr_=1');
+        if (this._playlist.skipEvent) params.push('skip_event_=1');
+        if (this._playlist.skipCam) params.push('skip_cam_=1');
+        if (this._playlist.unwatchedOnly) params.push('unwatchedOnly=1');
+        const request = this._playlistRequest = { filters };
+        const serial = this._recordingNavSerial;
+        const current = () => this._playlistRequest === request && this._recordingNavSerial === serial
+            && !this._listHidden() && this._recordingFilterParams().join('&') === filters
+            && (resume ? !isOpen() : isOpen() && player.ended);
+        this._refreshPlaylistControls();
+        this._refreshRecordingNav();
+        try {
+            // Resume must see any watched writes still in flight from playback.
+            if (resume && this._watchWrites.size) {
+                await Promise.all(Array.from(this._watchWrites));
+                if (!current()) return;
+            }
+            const response = await fetch('/api/recordings/adjacent?' + params.filter(Boolean).join('&'), { cache: 'no-store' });
+            const data = await response.json();
+            if (!current()) return;
+            if (!response.ok || !data.success) throw new Error(data.status || response.status);
+            if (data.status === 'end') {
+                BYD.core.toast(BYD.i18n.t(resume ? 'events.playlist_no_unwatched' : 'events.playlist_end'));
+                return;
+            }
+            if (data.status !== 'found' || !data.recording || !Number.isInteger(data.page) || data.page < 1) {
+                throw new Error('Invalid playlist response');
+            }
+            if (resume) this.openRecording(data.recording);
+            else this._openAdjacentRecording(this.recordingKey(data.recording), data.recording);
+            if (this.currentPage !== data.page || this._activeRecordingIndex() < 0) {
+                this.currentPage = data.page;
+                this.loadRecordings();
+            }
+        } catch (error) {
+            if (current()) {
+                console.warn('[events] Playlist seek failed:', error);
+                BYD.core.toast(BYD.i18n.t('events.playlist_failed'), 'error');
+            }
+        } finally {
+            if (this._playlistRequest === request) this._cancelPlaylistRequest();
+        }
+    },
 
     recordingKey(rec) {
         // SECURITY (run-2 fix): the filename fallback must never carry markup or
@@ -107,12 +228,208 @@ BYD.events = {
     /** Escape a value for embedding inside a single-quoted JS string in an HTML attribute. */
     _jsStr(s) { return String(s).replace(/[\\'"\r\n<>&]/g, ''); },
 
-    /** HTML-escape for attribute/text interpolation (same technique as BYD.core._esc). */
-    _esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; },
+    /** HTML-escape for attribute and text interpolation, quotes included. */
+    _esc(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+
+    // Clip date / time in the page language from the car's local date and time;
+    // the daemon's US-English dateFormatted / timeFormatted are only the fallback.
+    _recDate(rec) {
+        const d = rec.date ? new Date(rec.date + 'T00:00:00') : null;
+        return d && !isNaN(d.getTime())
+            ? d.toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', year: 'numeric' })
+            : rec.dateFormatted || '';
+    },
+
+    _recTime(rec) {
+        const d = rec.date && rec.time ? new Date(rec.date + 'T' + rec.time) : null;
+        return d && !isNaN(d.getTime())
+            ? BYD.clock.time(d, BYD.i18n.getLang(), { hour: 'numeric', minute: '2-digit' })
+            : rec.timeFormatted || '';
+    },
+
+    // Size from the raw bytes with the daemon's decimal steps, in the page language ("12,3 Mo");
+    // the daemon's US-English text (sizeFormatted) is only the fallback when the bytes are missing.
+    _sizeText(bytes, fallback) {
+        if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return fallback || '';
+        let unit = 'B', value = bytes;
+        if (bytes >= 1e9) { unit = 'GB'; value = bytes / 1e9; }
+        else if (bytes >= 1e6) { unit = 'MB'; value = bytes / 1e6; }
+        else if (bytes >= 1e3) { unit = 'KB'; value = bytes / 1e3; }
+        const digits = unit === 'B' ? 0 : 1;
+        let n;
+        try {
+            n = value.toLocaleString(BYD.i18n.getLang(),
+                { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+        } catch (e) {
+            n = value.toFixed(digits);
+        }
+        const key = 'storage.unit_' + unit.toLowerCase();
+        let v = null;
+        try { v = BYD.i18n.t(key, { n: n }); } catch (e) { /* English below */ }
+        return v && v !== key ? v : n + ' ' + unit;
+    },
 
     findRecording(key) {
         return this.recordings.find(rec => this.recordingKey(rec) === key)
             || this.recordings.find(rec => rec.filename === key);
+    },
+
+    _activeRecordingIndex() {
+        if (!this._activeRecordingKey) return -1;
+        for (let i = 0; i < this.recordings.length; i++) {
+            if (this.recordingKey(this.recordings[i]) === this._activeRecordingKey) return i;
+        }
+        return -1;
+    },
+
+    /** Prefer stable-ID seeks to OFFSET pages, which shift as new clips arrive. */
+    _canSeekRecording() {
+        return !!(this._activeRecording && this._activeRecording.id
+            && /^[a-f0-9]{32}$/i.test(this._activeRecording.id)
+            && !this._externalRecordingKey
+            && document.getElementById('recordingsList'));
+    },
+
+    /** Previous / next keep the recording identity stable even across pages. */
+    _refreshRecordingNav() {
+        const nav = document.getElementById('videoNav');
+        if (!nav) return;
+        const index = this._activeRecordingIndex();
+        const total = Math.max(this.totalCount || 0, this.recordings.length);
+        const anchored = this._canSeekRecording();
+        const shown = !!this._activeRecordingKey && total > 1 && (anchored || index >= 0);
+        nav.hidden = !shown;
+        const header = nav.parentNode;
+        if (header && header.classList) header.classList.toggle('has-nav', shown);
+        const prev = document.getElementById('videoPrevBtn');
+        const next = document.getElementById('videoNextBtn');
+        const busy = this._recordingNavBusy || !!this._playlistRequest;
+        if (anchored) {
+            // Page one already contains the newest row: Previous has no work.
+            // For a clip outside the loaded page, defer to an indexed seek.
+            if (prev) prev.disabled = busy || this._recordingNavBoundary['-1']
+                || (index === 0 && this.currentPage === 1);
+            if (next) next.disabled = busy || this._recordingNavBoundary['1'];
+        } else {
+            // Parking's external player retains its existing local-list behavior.
+            if (prev) prev.disabled = busy || index < 0 || (index === 0 && this.currentPage <= 1);
+            if (next) next.disabled = busy || index < 0
+                || (index === this.recordings.length - 1 && this.currentPage >= this.totalPages);
+        }
+    },
+
+    /** A loaded page always navigates locally, even while the daemon warms. */
+    _navigateLoadedRecording(step) {
+        const index = this._activeRecordingIndex();
+        const target = index + step;
+        if (index < 0 || target < 0 || target >= this.recordings.length) return false;
+        this._openAdjacentRecording(this.recordingKey(this.recordings[target]));
+        return true;
+    },
+
+    async navigateRecording(step) {
+        if ((step !== -1 && step !== 1) || this._recordingNavBusy || this._playlistRequest) return;
+        // No HTTP request for either direction inside the already loaded page.
+        if (this._navigateLoadedRecording(step)) return;
+        if (this._canSeekRecording()) {
+            const fromId = this._activeRecording.id;
+            const openedKey = this._activeRecordingKey;
+            const serial = this._recordingNavSerial;
+            let pageFallback = false;
+            this._recordingNavBusy = true;
+            this._refreshRecordingNav();
+            try {
+                const params = this._recordingFilterParams();
+                params.push('fromId=' + encodeURIComponent(fromId));
+                params.push('step=' + step);
+                params.push('pageSize=' + this.pageSize);
+                const response = await fetch('/api/recordings/adjacent?' + params.join('&'));
+                const data = await response.json();
+                const modal = document.getElementById('videoModal');
+                if (!modal || !modal.classList.contains('active')
+                        || this._recordingNavSerial !== serial
+                        || this._activeRecordingKey !== openedKey) return;
+                if (!response.ok || !data.success) {
+                    // Deleted/offline anchor, cold boot and failed SQL are NOT ends:
+                    // step inside the loaded page, else take the page-based step below.
+                    pageFallback = !this._navigateLoadedRecording(step);
+                    if (pageFallback) {
+                        console.warn('[events] Adjacent recording unavailable:', data.status || data.error || response.status);
+                    }
+                } else if (data.status === 'found' && data.recording) {
+                    this._openAdjacentRecording(this.recordingKey(data.recording), data.recording);
+                    if (Number.isInteger(data.page) && data.page > 0
+                            && (this.currentPage !== data.page
+                                || this._activeRecordingIndex() < 0)) {
+                        this.currentPage = data.page;
+                        // Keep playback responsive; refresh the list and watched
+                        // badge independently of the already opened new clip.
+                        this.loadRecordings();
+                    }
+                } else if (data.status === 'end') {
+                    this._recordingNavBoundary[String(step)] = true;
+                }
+            } catch (error) {
+                // Failed transport is not the end either; never latch a boundary.
+                if (this._recordingNavSerial === serial) pageFallback = !this._navigateLoadedRecording(step);
+                console.warn('[events] Unable to navigate recording:', error);
+            } finally {
+                this._recordingNavBusy = false;
+                this._refreshRecordingNav();
+            }
+            if (!pageFallback) return;
+        }
+
+        // Legacy/parking clips, and indexed clips whose seek failed: page-based
+        // step on the loaded list.
+        const index = this._activeRecordingIndex();
+        if (index < 0) return;
+        const page = this.currentPage + step;
+        if (page < 1 || page > this.totalPages) return;
+        const openedKey = this._activeRecordingKey;
+        const previousPage = this.currentPage;
+        const previousRecordings = this.recordings;
+        this._recordingNavBusy = true;
+        this._refreshRecordingNav();
+        try {
+            this.currentPage = page;
+            await this.loadRecordings();
+        } finally {
+            this._recordingNavBusy = false;
+        }
+        if (this.recordings === previousRecordings) {
+            this.currentPage = previousPage;
+            this.renderRecordings();
+            this.updatePagination();
+        }
+        const open = document.getElementById('videoModal').classList.contains('active');
+        if (!open || this._activeRecordingKey !== openedKey
+                || this.recordings === previousRecordings || !this.recordings.length) {
+            this._refreshRecordingNav();
+            return;
+        }
+        const rec = step < 0 ? this.recordings[this.recordings.length - 1] : this.recordings[0];
+        this._openAdjacentRecording(this.recordingKey(rec));
+    },
+
+    /** Switches the open player to another clip, keeping fullscreen and the chosen speed. */
+    _openAdjacentRecording(key, recording) {
+        const player = document.getElementById('videoPlayer');
+        const box = document.querySelector('.video-container');
+        const rate = player.playbackRate || 1;
+        const keep = box ? ['is-fullscreen', 'is-video-only'].filter(c => box.classList.contains(c)) : [];
+        player.pause();
+        if (recording) this.openRecording(recording);
+        else this.playVideo(key);
+        if (box) keep.forEach(c => box.classList.add(c));
+        const t = this._transport;
+        if (t) {
+            t.handlers.onFullscreenChange();
+            if (rate !== 1) t.handlers.setRate(rate);
+        }
     },
 
     /**
@@ -150,6 +467,7 @@ BYD.events = {
         if (!modal || !player) return;
 
         this.wireQuadrantBar();
+        this.initPlaylist(player);
         document.addEventListener('keydown', (e) => {
             if (!modal.classList.contains('active')) return;
             if (e.key === 'Escape') {
@@ -160,6 +478,7 @@ BYD.events = {
             const isFormTarget = /^(input|textarea|select)$/i.test(tag) ||
                 (e.target && e.target.isContentEditable);
             if (isFormTarget || e.altKey || e.ctrlKey || e.metaKey) return;
+            if (this.handlePlayerKey(e)) { e.preventDefault(); return; }
             if (e.key === '0') this.setQuadrant('all');
             else if (e.key === '1') this.setQuadrant('front');
             else if (e.key === '2') this.setQuadrant('right');
@@ -571,6 +890,14 @@ BYD.events = {
     },
 
     async init() {
+        // Back from Timeline mode (html.tlv-on hides this list): the pollers it held start again.
+        let listHidden = this._listHidden();
+        new MutationObserver(() => {
+            if (listHidden === this._listHidden()) return;
+            listHidden = !listHidden;
+            if (listHidden) this._cancelPlaylistRequest();
+            else this._resumeHeldPolls();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
         const urlParams = new URLSearchParams(window.location.search);
         const filterParam = urlParams.get('filter');
         if (filterParam && ['all', 'sentry', 'normal', 'proximity', 'replay'].includes(filterParam)) {
@@ -604,9 +931,24 @@ BYD.events = {
         this.renderCalendar();
         this.updateRecordingsTitle();
         this.updateCalendarButton();
+        // BYD.clock can learn the head unit's 12/24-hour setting after the first list render:
+        // repaint so clip times follow it without a reload.
+        window.addEventListener('byd:clock-changed', () => {
+            if (this._initDone) this.renderRecordings();
+        });
+        // Before the reads below: a page with a handler is refreshed in place, never reloaded.
+        if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+            BYD.offline.onReconnect(() => this._refreshAfterReconnect());
+        }
         await this.loadDatesWithRecordings();
         await this.loadStorageStats();
         await this.loadRecordings();
+        this._initDone = true;
+        // A reconnect while the reads above were on their way: read again now (a banner that shows again gets its own).
+        if (this._reconnectDuringInit) {
+            this._reconnectDuringInit = false;
+            if (!(BYD.offline && typeof BYD.offline.isActive === 'function' && BYD.offline.isActive())) this._refreshAfterReconnect();
+        }
         this.initPlayer();
 
         // Deep-link from a notification.
@@ -655,6 +997,9 @@ BYD.events = {
         const stopOnExit = () => this.stopInflightPolling();
         window.addEventListener('pagehide', stopOnExit);
         window.addEventListener('beforeunload', stopOnExit);
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) this._refreshWatchHistory();
+        });
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') { stopOnExit(); return; }
             // Coming back to the foreground: the index-down retry is a ONE-SHOT
@@ -666,7 +1011,60 @@ BYD.events = {
             if (this._indexDown && !this._indexDownRetryTimer) {
                 this.scheduleIndexDownRetry(0);
             }
+            this._refreshWatchHistory();
         });
+    },
+
+    // LAN and tunnel URLs have separate page instances. Re-read daemon state
+    // when returning to an already-open list, without blanking its cards.
+    _refreshWatchHistory() {
+        if (!this._initDone || document.hidden || this._listHidden()
+                || this._listPending || this._indexDown) return;
+        // Quiet unless a spinner or status card is showing: never blank a healthy list.
+        return this.loadRecordings(!this._listShowsStatus);
+    },
+
+    /** Refresh even a successful list: another client may have watched clips
+     *  during the outage. While hidden, defer until visible; during init,
+     *  defer until the initial reads finish. */
+    _refreshAfterReconnect() {
+        if (document.hidden) {
+            if (this._reconnectDeferred) return;
+            this._reconnectDeferred = true;
+            const shown = () => {
+                if (document.hidden) return;
+                document.removeEventListener('visibilitychange', shown);
+                this._reconnectDeferred = false;
+                this._refreshAfterReconnect();
+            };
+            document.addEventListener('visibilitychange', shown);
+            return;
+        }
+        if (!this._initDone) { this._reconnectDuringInit = true; return; }
+        this.loadStorageStats();
+        this.loadDatesWithRecordings();
+        if (this._listFailed || this._listPending) return this.loadRecordings(!this._listShowsStatus);
+        return this._refreshWatchHistory();
+    },
+
+    // Timeline mode hides the list: a poll falling due there is held (no request) until the list shows again.
+    _listHidden() {
+        return document.documentElement.classList.contains('tlv-on');
+    },
+
+    _holdPoll(kind) {
+        (this._heldPolls = this._heldPolls || {})[kind] = true;
+    },
+
+    _resumeHeldPolls() {
+        const held = this._heldPolls || {};
+        this._heldPolls = {};
+        // Starting the inflight poll clears a pending index-down retry, so note that one first and re-arm it after.
+        const indexDown = held.indexDown || !!this._indexDownRetryTimer;
+        if (held.inflight && this.inflightFilename && !this.inflightPollHandle) this.startInflightPolling();
+        if (indexDown && this._indexDown && !this._indexDownRetryTimer) this.scheduleIndexDownRetry(0);
+        if (held.warming && !this._warmingPollTimer && this.loadStorageStats) this.loadStorageStats();
+        this._refreshWatchHistory();
     },
 
     /**
@@ -750,6 +1148,7 @@ BYD.events = {
         var self = this;
         this._indexDownRetryTimer = setTimeout(function () {
             self._indexDownRetryTimer = null;
+            if (self._listHidden()) { self._holdPoll('indexDown'); return; }
             self.loadRecordings();
         }, delay);
     },
@@ -779,105 +1178,41 @@ BYD.events = {
     renderCalendar() {
         const grid = document.getElementById('calendarGrid');
         const title = document.getElementById('calendarTitle');
-        const year = this.currentDate.getFullYear();
-        const month = this.currentDate.getMonth();
-        
-        // i18n: Use Intl.DateTimeFormat for localized month/weekday names instead of hardcoded English arrays.
-        var monthDate = new Date(year, month, 1);
-        var monthName;
-        try {
-            monthName = new Intl.DateTimeFormat(BYD.i18n.getLang(), { month: 'long' }).format(monthDate);
-        } catch (e) {
-            monthName = monthDate.toLocaleDateString(BYD.i18n.getLang(), { month: 'long' });
-        }
-        title.textContent = monthName + ' ' + year;
-        grid.innerHTML = '';
+        ODRangeCalendar.render(grid, title, this.currentDate, BYD.i18n.getLang(),
+            this.selectedDate, null, key => this.selectDate(key), { currentMonthHighlightsOnly: true });
 
-        var weekdayFmt;
-        try {
-            weekdayFmt = new Intl.DateTimeFormat(BYD.i18n.getLang(), { weekday: 'short' });
-        } catch (e) { weekdayFmt = null; }
-        // Use Sunday 2024-01-07 .. Saturday 2024-01-13 as a known week for label rendering
-        for (var w = 0; w < 7; w++) {
-            const dateForDay = new Date(2024, 0, 7 + w); // Sun..Sat
-            const label = weekdayFmt ? weekdayFmt.format(dateForDay) : dateForDay.toLocaleDateString(BYD.i18n.getLang(), { weekday: 'short' });
-            const el = document.createElement('div');
-            el.className = 'calendar-weekday';
-            el.textContent = label;
-            grid.appendChild(el);
-        }
-        
-        const firstDay = new Date(year, month, 1).getDay();
-        const daysInMonth = new Date(year, month + 1, 0).getDate();
-        const daysInPrevMonth = new Date(year, month, 0).getDate();
-        const todayStr = this.formatDateKey(new Date());
-        
-        for (let i = firstDay - 1; i >= 0; i--) {
-            const day = daysInPrevMonth - i;
-            this.addDayCell(grid, day, this.formatDateKey(new Date(year, month - 1, day)), true);
-        }
-        
-        for (let day = 1; day <= daysInMonth; day++) {
-            const dateKey = this.formatDateKey(new Date(year, month, day));
-            this.addDayCell(grid, day, dateKey, false, dateKey === todayStr, this.selectedDate === dateKey);
-        }
-        
-        const totalCells = grid.children.length;
-        for (let day = 1; totalCells + day - 7 <= 42; day++) {
-            this.addDayCell(grid, day, this.formatDateKey(new Date(year, month + 1, day)), true);
-        }
-    },
-    
-    addDayCell(grid, day, dateKey, isOtherMonth, isToday, isSelected) {
-        const el = document.createElement('div');
-        el.className = 'calendar-day';
-        el.textContent = day;
-        el.dataset.date = dateKey;
-        
-        if (isOtherMonth) el.classList.add('other-month');
-        if (isToday) el.classList.add('today');
-        if (isSelected) el.classList.add('selected');
-        
-        // Disable future dates
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const cellDate = new Date(dateKey + 'T00:00:00');
-        const isFuture = cellDate > today;
-        
-        if (isFuture) {
-            el.classList.add('disabled');
-        } else {
-            const dateInfo = this.datesWithRecordings.get(dateKey);
+        // Keep recording and Sentry dots page-specific, including adjacent-month days.
+        for (let i = 0; i < grid.children.length; i++) {
+            const el = grid.children[i];
+            if (!el.dataset.date || el.classList.contains('disabled')) continue;
+            const dateInfo = this.datesWithRecordings.get(el.dataset.date);
             if (dateInfo) {
                 el.classList.add('has-recordings');
                 if (dateInfo.hasSentry) el.classList.add('has-sentry');
             }
-            el.addEventListener('click', () => this.selectDate(dateKey));
         }
-        
-        grid.appendChild(el);
     },
-    
+
     formatDateKey(date) {
-        return date.getFullYear() + '-' + 
-               String(date.getMonth() + 1).padStart(2, '0') + '-' + 
-               String(date.getDate()).padStart(2, '0');
+        return ODRangeCalendar.dateKey(date);
     },
-    
+
     prevMonth() {
-        this.currentDate.setMonth(this.currentDate.getMonth() - 1);
+        this.currentDate.setMonth(this.currentDate.getMonth() - 1, 1);
         this.renderCalendar();
     },
     
     nextMonth() {
-        this.currentDate.setMonth(this.currentDate.getMonth() + 1);
+        this.currentDate.setMonth(this.currentDate.getMonth() + 1, 1);
         this.renderCalendar();
     },
     
     selectDate(dateKey) {
         this.selectedDate = this.selectedDate === dateKey ? null : dateKey;
         document.querySelectorAll('.calendar-day').forEach(el => {
-            el.classList.toggle('selected', el.dataset.date === this.selectedDate);
+            const selected = el.dataset.date === this.selectedDate;
+            el.classList.toggle('selected', selected);
+            el.setAttribute('aria-pressed', selected ? 'true' : 'false');
         });
         this.updateRecordingsTitle();
         this.updateCalendarButton();
@@ -1028,19 +1363,20 @@ BYD.events = {
                 + '<span>' + self._esc(label) + '</span>'
                 + '<button type="button" class="events-active-filter-chip-remove"'
                 + ' onclick="BYD.events._clearActorFilterRow(\'' + self._jsStr(row.kind) + '\')"'
-                + ' data-i18n-attr="aria-label:events.filter_remove" aria-label="Remove filter">'
+                + ' data-i18n-attr="aria-label:events.filter_remove" aria-label="' + self._esc(self._evLabel('events.filter_remove', 'Remove filter')) + '">'
                 + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">'
                 + '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
                 + '</button></span>';
         });
         if (this.placeContainsQuery) {
             const qLabel = this._evLabel('events.filter_place_search', 'Place search');
-            const label = qLabel + ': ' + this.placeContainsQuery;
+            const qText = BYD.i18n && BYD.i18n.t ? BYD.i18n.t('common.label_value', { label: qLabel, value: this.placeContainsQuery }) : null;
+            const label = qText && qText !== 'common.label_value' ? qText : qLabel + ': ' + this.placeContainsQuery;
             html += '<span class="events-active-filter-chip" data-filter-kind="placeContains">'
                 + '<span>' + this._esc(label) + '</span>'
                 + '<button type="button" class="events-active-filter-chip-remove"'
                 + ' onclick="BYD.events._clearActorFilterRow(\'placeContains\')"'
-                + ' data-i18n-attr="aria-label:events.filter_remove" aria-label="Remove filter">'
+                + ' data-i18n-attr="aria-label:events.filter_remove" aria-label="' + self._esc(self._evLabel('events.filter_remove', 'Remove filter')) + '">'
                 + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">'
                 + '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
                 + '</button></span>';
@@ -1280,9 +1616,15 @@ BYD.events = {
     
     updateRecordingsTitle() {
         const title = document.getElementById('recordingsTitle');
-        let prefix = this.selectedDate
-            ? new Date(this.selectedDate + 'T00:00:00').toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', year: 'numeric' })
-            : BYD.i18n.t('events.all');
+        if (!this.selectedDate) {
+            // Whole titles: a translated "All" can't be put in front of the noun in every language.
+            const f = this.currentFilter;
+            title.textContent = BYD.i18n.t(f === 'sentry' ? 'events.all_sentry'
+                : f === 'proximity' ? 'events.all_proximity'
+                : f === 'replay' ? 'events.all_replay' : 'events.all_recordings');
+            return;
+        }
+        let prefix = new Date(this.selectedDate + 'T00:00:00').toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', year: 'numeric' });
 
         var suffixKey;
         if (this.currentFilter === 'sentry') suffixKey = 'events.title_sentry';
@@ -1380,7 +1722,7 @@ BYD.events = {
                 return;
             }
             if (data.success) {
-                document.getElementById('storageUsed').textContent = data.totalSizeFormatted;
+                document.getElementById('storageUsed').textContent = this._sizeText(data.totalSize, data.totalSizeFormatted);
                 const usedPercent = data.totalSpace > 0 ? (data.totalSize / data.totalSpace) * 100 : 0;
                 document.getElementById('storageFill').style.width = Math.min(usedPercent, 100) + '%';
                 // Prefer the structured byType block; fall back to legacy
@@ -1435,6 +1777,7 @@ BYD.events = {
                     this._warmingPollAttempt = (this._warmingPollAttempt || 0) + 1;
                     this._warmingPollTimer = setTimeout(function () {
                         self._warmingPollTimer = null;
+                        if (self._listHidden()) { self._holdPoll('warming'); return; }
                         if (self.loadStorageStats) self.loadStorageStats();
                     }, delay);
                 } else {
@@ -1522,13 +1865,26 @@ BYD.events = {
                 this.stopInflightPolling();
                 return;
             }
+            if (this._listHidden()) {
+                // Only this interval stops (stopInflightPolling would drop the index-down retry too).
+                this._holdPoll('inflight');
+                clearInterval(this.inflightPollHandle);
+                this.inflightPollHandle = null;
+                return;
+            }
             if (this._inflightPollRequestPending) return;
 
             this._inflightPollRequestPending = true;
+            let inflightTimer = null;
             try {
                 const filename = this.inflightFilename;
-                const res = await fetch('/api/recordings/inflight/' +
-                    encodeURIComponent(filename));
+                // fetch() has no timeout: a hung request must not stop the polling.
+                const res = await Promise.race([
+                    fetch('/api/recordings/inflight/' + encodeURIComponent(filename)),
+                    new Promise((_, reject) => {
+                        inflightTimer = setTimeout(() => reject(new Error('Inflight status timeout')), 8000);
+                    })
+                ]);
                 if (!res.ok) throw new Error('Inflight status HTTP ' + res.status);
                 const data = await res.json();
                 // Ignore a late response if the tracked recording changed while
@@ -1562,6 +1918,7 @@ BYD.events = {
             } catch (e) {
                 // Network blip — keep polling, don't bail.
             } finally {
+                clearTimeout(inflightTimer);
                 if (pollGeneration === this._inflightPollGeneration) {
                     this._inflightPollRequestPending = false;
                 }
@@ -1597,38 +1954,69 @@ BYD.events = {
             '</div>';
     },
 
-    async loadRecordings() {
+    /** Shared by the list and stable-ID navigation; filters must match exactly. */
+    _recordingFilterParams() {
+        const params = [];
+        if (this.currentFilter !== 'all') params.push('type=' + this.currentFilter);
+        if (this.selectedDate) params.push('date=' + this.selectedDate);
+        // v3 actor filters (item 6) + place filter (item 7) — all
+        // server-side now so pagination + totalCount stay honest
+        // under any combination of narrowing chips.
+        if (this.actorFilter && this.actorFilter.class)     params.push('class=' + encodeURIComponent(this.actorFilter.class));
+        if (this.actorFilter && this.actorFilter.severity)  params.push('severity=' + encodeURIComponent(this.actorFilter.severity));
+        if (this.actorFilter && this.actorFilter.proximity) params.push('proximity=' + encodeURIComponent(this.actorFilter.proximity));
+        if (this.actorFilter && this.actorFilter.place)     params.push('place=' + encodeURIComponent(this.actorFilter.place));
+        // Substring narrowing — stacks with the chip filter; SQL
+        // AND-chains them so the user sees clips matching BOTH the
+        // exact chip AND the typed substring. Indexed via place_short
+        // / place_medium / place_display LIKE in RecordingsIndex.
+        if (this.placeContainsQuery)                        params.push('placeContains=' + encodeURIComponent(this.placeContainsQuery));
+        // Storage-volume narrowing — '' = all volumes.
+        if (this.storageFilter)                             params.push('storage=' + encodeURIComponent(this.storageFilter));
+        // Parking Intelligence deep-link (?parkingSessionId=…): only the
+        // sentry clips stamped with that session.
+        if (this.parkingSessionId)                          params.push('parkingSessionId=' + encodeURIComponent(this.parkingSessionId));
+        return params;
+    },
+
+    async loadRecordings(quiet = false) {
+        if (this._playlistRequest && this._playlistRequest.filters !== this._recordingFilterParams().join('&')) {
+            this._cancelPlaylistRequest();
+        }
         const list = document.getElementById('recordingsList');
-        list.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+        if (!quiet) {
+            this._replaceRecordingList(list, '<div class="loading"><div class="spinner"></div></div>');
+            this._listShowsStatus = true;
+        }
+        // Overlapping reads: a reply for other filters never paints; a success paints unless a newer
+        // success did, a failure only if nothing newer painted. Failed/pending feed the reconnect handler.
+        const seq = this._listSeq = (this._listSeq || 0) + 1;
+        const watchRevision = this._watchRevision;
+        this._listPending = true;
+        let reqUrl = null;
 
         try {
             let url = '/api/recordings';
-            const params = [];
-            if (this.currentFilter !== 'all') params.push('type=' + this.currentFilter);
-            if (this.selectedDate) params.push('date=' + this.selectedDate);
-            // v3 actor filters (item 6) + place filter (item 7) — all
-            // server-side now so pagination + totalCount stay honest
-            // under any combination of narrowing chips.
-            if (this.actorFilter && this.actorFilter.class)     params.push('class=' + encodeURIComponent(this.actorFilter.class));
-            if (this.actorFilter && this.actorFilter.severity)  params.push('severity=' + encodeURIComponent(this.actorFilter.severity));
-            if (this.actorFilter && this.actorFilter.proximity) params.push('proximity=' + encodeURIComponent(this.actorFilter.proximity));
-            if (this.actorFilter && this.actorFilter.place)     params.push('place=' + encodeURIComponent(this.actorFilter.place));
-            // Substring narrowing — stacks with the chip filter; SQL
-            // AND-chains them so the user sees clips matching BOTH the
-            // exact chip AND the typed substring. Indexed via place_short
-            // / place_medium / place_display LIKE in RecordingsIndex.
-            if (this.placeContainsQuery)                        params.push('placeContains=' + encodeURIComponent(this.placeContainsQuery));
-            // Storage-volume narrowing — '' = all volumes.
-            if (this.storageFilter)                             params.push('storage=' + encodeURIComponent(this.storageFilter));
-            // Parking Intelligence deep-link (?parkingSessionId=…): only the
-            // sentry clips stamped with that session.
-            if (this.parkingSessionId)                          params.push('parkingSessionId=' + encodeURIComponent(this.parkingSessionId));
+            const params = this._recordingFilterParams();
             params.push('page=' + this.currentPage);
             params.push('pageSize=' + this.pageSize);
             url += '?' + params.join('&');
+            reqUrl = this._listUrl = url;
 
-            const res = await fetch(url);
+            const res = await fetch(url, { cache: 'no-store' });
             const data = await res.json();
+            const ok = !!data && (data.success === true || !!data.indexUnavailable);
+            if (url !== this._listUrl || (ok ? seq < (this._listOk || 0) : seq < (this._listLast || 0))) return;
+            // A list snapshot started before a successful watched POST can
+            // arrive afterwards. Never repaint it over the acknowledged badge.
+            if (data.success && !data.indexUnavailable && watchRevision !== this._watchRevision) {
+                if (seq === this._listSeq) return this.loadRecordings(quiet);
+                return;
+            }
+            if (ok) this._listOk = seq;
+            if (seq > (this._listLast || 0)) this._listLast = seq;
+            if (seq === this._listSeq) this._listPending = false;
+            this._listFailed = !ok;
 
             // Daemon reports its recordings index is down (H2 closed the
             // store). The clips ARE on disk — this is explicitly NOT an
@@ -1636,7 +2024,8 @@ BYD.events = {
             // rendering a misleading "no recordings" empty state.
             if (data.indexUnavailable) {
                 this._indexDown = true;
-                list.innerHTML = this._indexDownCardHtml();
+                this._replaceRecordingList(list, this._indexDownCardHtml());
+                this._listShowsStatus = true;
                 // Clear the stale pagination bar + count. Without this the
                 // user is left with "Page 3 of 5" and an enabled Next button
                 // sitting above the error card, and clicking Next just walks
@@ -1675,11 +2064,19 @@ BYD.events = {
                     if (this.loadStorageStats) this.loadStorageStats();
                     if (this.loadDatesWithRecordings) this.loadDatesWithRecordings();
                 }
-                this.recordings = data.recordings || [];
+                const recordings = data.recordings || [];
+                const unchanged = quiet && JSON.stringify(this.recordings) === JSON.stringify(recordings);
+                this.recordings = recordings;
+                // Newly indexed clips can extend an end that was previously
+                // empty while the player remains open.
+                this._recordingNavBoundary = { '-1': false, '1': false };
                 this.totalPages = data.totalPages || 1;
                 this.totalCount = data.totalCount || this.recordings.length;
-                this.renderRecordings();
+                if (!unchanged) this.renderRecordings();
+                // A spinner or status card is only kept on screen until real cards replace it.
+                this._listShowsStatus = false;
                 this.updatePagination();
+                if (this._activeRecordingKey) this._refreshRecordingNav();
                 document.getElementById('recordingsCount').textContent =
                     BYD.i18n.plural('events.video_count', this.totalCount);
                 // Server signal: the recordings index was empty but the
@@ -1705,11 +2102,27 @@ BYD.events = {
                 // AFTER the recordings render so the user-visible list
                 // doesn't wait on this auxiliary fetch.
                 this.loadPlaceChips();
+            } else {
+                if (!quiet) {
+                    this._replaceRecordingList(list, this._failedCardHtml());
+                    this._listShowsStatus = true;
+                }
             }
         } catch (e) {
+            if ((reqUrl !== null && reqUrl !== this._listUrl) || seq < (this._listLast || 0)) return;
+            this._listLast = seq;
+            if (seq === this._listSeq) this._listPending = false;
+            this._listFailed = true;
             console.error('Failed to load recordings:', e);
-            list.innerHTML = '<div class="empty-state"><svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><div class="empty-title">' + BYD.i18n.t('events.empty_failed_title') + '</div><div class="empty-text">' + BYD.i18n.t('events.empty_failed_text') + '</div></div>';
+            if (!quiet) {
+                this._replaceRecordingList(list, this._failedCardHtml());
+                this._listShowsStatus = true;
+            }
         }
+    },
+
+    _failedCardHtml() {
+        return '<div class="empty-state"><svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><div class="empty-title">' + BYD.i18n.t('events.empty_failed_title') + '</div><div class="empty-text">' + BYD.i18n.t('events.empty_failed_text') + '</div></div>';
     },
     
     // Build the per-clip storage chip (INTERNAL / SD_CARD / USB) for the
@@ -1772,7 +2185,7 @@ BYD.events = {
 
         if (visible.length === 0) {
             if (inflightHtml) {
-                list.innerHTML = inflightHtml;
+                this._replaceRecordingList(list, inflightHtml);
             } else if (this._indexDown) {
                 // The index is down, so "empty" is unknown, not zero. Several
                 // handlers (select-mode toggle, select/deselect-all, the
@@ -1780,9 +2193,9 @@ BYD.events = {
                 // without refetching — without this branch any one of them
                 // would overwrite the honest card with "No recordings found",
                 // reinstating exactly the lie this fix removes.
-                list.innerHTML = this._indexDownCardHtml();
+                this._replaceRecordingList(list, this._indexDownCardHtml());
             } else {
-                list.innerHTML = '<div class="empty-state"><svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><div class="empty-title">' + BYD.i18n.t('events.empty_none_title') + '</div><div class="empty-text">' + BYD.i18n.t('events.empty_none_text') + '</div></div>';
+                this._replaceRecordingList(list, '<div class="empty-state"><svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><div class="empty-title">' + BYD.i18n.t('events.empty_none_title') + '</div><div class="empty-text">' + BYD.i18n.t('events.empty_none_text') + '</div></div>');
             }
             return;
         }
@@ -1791,12 +2204,12 @@ BYD.events = {
         // the list arrives newest first, so a header starts each new date.
         const icons = this._CARD_ICONS;
         let lastDay = null;
-        list.innerHTML = inflightHtml + visible.map(rec => {
+        this._replaceRecordingList(list, inflightHtml + visible.map(rec => {
             const recordingKey = this.recordingKey(rec);
             const thumbId = this._thumbDomId(recordingKey);
             const badge = rec.type === 'sentry' ? BYD.i18n.t('events.badge_sentry') : rec.type === 'proximity' ? BYD.i18n.t('events.badge_proximity') : rec.type === 'replay' ? BYD.i18n.t('events.badge_replay') : BYD.i18n.t('events.badge_normal');
             const isSelected = this.selectedFiles.has(recordingKey);
-            const day = rec.dateFormatted || '';
+            const day = this._recDate(rec);
             const dayHead = day && day !== lastDay ? '<h2 class="day-head">' + day + '</h2>' : '';
             lastDay = day;
             
@@ -1847,6 +2260,27 @@ BYD.events = {
             if (animalCount > 0)  actorPills += '<span class="pill" title="' + BYD.i18n.t('events.actor_animal') + '">' + icons.animal + animalCount + '</span>';
             actorPills += sevBadge;
             if (proxLabel)        actorPills += '<span class="pill prox-' + (rec.peakProximity || 'UNKNOWN') + '">' + proxLabel + '</span>';
+            // Cloud marks are indexed by action, not by the currently selected
+            // setting (which may have changed since this clip was recorded).
+            const deterrentFlags = rec.deterrentFlags || 0;
+            const cloudActions = rec.cloudDeterrentActions;
+            if (cloudActions && typeof cloudActions === 'object') {
+                const labels = {
+                    flash_lights: 'surveillance.deterrent_flash_option',
+                    find_car: 'surveillance.deterrent_horn_option',
+                    other: 'events.legend_deterrent_cloud'
+                };
+                for (const action of Object.keys(labels)) {
+                    const count = Number(cloudActions[action]);
+                    if (Number.isSafeInteger(count) && count > 0) {
+                        actorPills += '<span class="pill">' + BYD.i18n.t(labels[action]) + ' ×' + count + '</span>';
+                    }
+                }
+            } else if (deterrentFlags & 1) {
+                // Older index/API without per-action data: do not invent a count.
+                actorPills += '<span class="pill">' + BYD.i18n.t('events.legend_deterrent_cloud') + '</span>';
+            }
+            if (deterrentFlags & 2) actorPills += '<span class="pill">' + BYD.i18n.t('events.legend_deterrent_screen') + '</span>';
             const actorRow = actorPills ? '<div class="actor-summary">' + actorPills + '</div>' : '';
 
             // v3 geo enrichment — server-side parser populates rec.place
@@ -1869,7 +2303,7 @@ BYD.events = {
 
             // Thumbnail meta (mock .clip-dur): duration when the server sends one, and the file size.
             const thumbMeta = (rec.duration ? '<span class="duration-badge">' + rec.duration + '</span>' : '') +
-                (rec.sizeFormatted ? '<span>' + rec.sizeFormatted + '</span>' : '');
+                (rec.sizeFormatted ? '<span>' + this._sizeText(rec.size, rec.sizeFormatted) + '</span>' : '');
 
             return dayHead + '<div class="recording-card' + (isSelected ? ' selected' : '') + (sevClass ? ' ' + sevClass : '') + (rec.watched ? ' watched' : '') + '" data-recording-key="' + this._esc(recordingKey) + '" data-filename="' + this._esc(rec.filename) + '" onclick="' + this._esc(cardClick) + '">' +
                 checkbox +
@@ -1881,89 +2315,125 @@ BYD.events = {
                 '<span class="sk-badge" data-sk-file="' + this._esc(rec.filename) + '" hidden></span>' +
                 '</div>' +
                 '<div class="recording-info">' +
-                '<div class="clip-line"><span class="clip-time">' + rec.timeFormatted + '</span>' + storageChip + '</div>' +
+                '<span class="clip-watch-state clip-watch-state--unwatched"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>' + this._esc(BYD.i18n.t('events.unwatched_clip')) + '</span>' +
+                '<span class="clip-watch-state clip-watch-state--watched"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>' + this._esc(BYD.i18n.t('events.watched_clip')) + '</span>' +
+                '<div class="clip-line"><span class="clip-time">' + this._recTime(rec) + '</span>' + storageChip + '</div>' +
                 placeRow +
                 actorRow +
                 '<div class="recording-foot">' +
                 '<span class="recording-name" title="' + this._esc(rec.filename) + '">' + this._esc(rec.filename) + '</span>' +
                 (this.selectMode ? '' : 
                 '<div class="recording-actions">' +
-                '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.createIncidentPack(\'' + this._jsStr(recordingKey) + '\')" title="Create AI evidence pack"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><path d="M5 5l14 14"/></svg></button>' +
+                '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.createIncidentPack(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(this._evLabel('events.pack_create_title', 'Create AI evidence pack')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><path d="M5 5l14 14"/></svg></button>' +
                 '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.downloadVideo(\'' + this._jsStr(recordingKey) + '\')" title="' + BYD.i18n.t('common.download') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>' +
                 '<button class="action-btn delete" onclick="event.stopPropagation(); BYD.events.deleteRecording(\'' + this._jsStr(recordingKey) + '\')" title="' + BYD.i18n.t('common.delete') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
                 '</div>') +
                 '</div>' +
                 '</div>' +
                 '</div>';
-        }).join('');
+        }).join(''));
         
         // Load thumbnails async after render
         this.loadThumbnailsAsync();
         // SafeKeep backup badges (no-op when SafeKeep is off).
         if (window.SafeKeepBadges) window.SafeKeepBadges.decorate();
+        if (window.DashcamExport) window.DashcamExport.decorate();
     },
     
-    // Load thumbnails asynchronously without blocking
+    // A rendered list owns its thumbnail requests, retry timers and blob URLs.
+    // Replacing it must not leave work running against detached cards.
+    _replaceRecordingList(list, html) {
+        const batch = this._thumbnailBatch;
+        this._thumbnailBatch = null;
+        if (batch) {
+            batch.timers.forEach(timer => clearTimeout(timer));
+            batch.timers.clear();
+            if (batch.controller) batch.controller.abort();
+            batch.urls.forEach(url => URL.revokeObjectURL(url));
+            batch.urls.clear();
+        }
+        list.innerHTML = html;
+    },
+
+    _thumbnailIsCurrent(batch, container) {
+        return this._thumbnailBatch === batch && batch.list.contains(container);
+    },
+
+    // Load thumbnails asynchronously without blocking.
     loadThumbnailsAsync() {
-        document.querySelectorAll('.recording-thumbnail[data-thumb]').forEach(container => {
+        const list = document.getElementById('recordingsList');
+        if (!list || this._thumbnailBatch) return;
+        const batch = {
+            list: list,
+            timers: new Set(),
+            urls: new Set(),
+            // Chrome 58 lacks AbortController. Identity checks still stop retries
+            // and discard late results on that WebView.
+            controller: typeof AbortController === 'function' ? new AbortController() : null
+        };
+        this._thumbnailBatch = batch;
+        list.querySelectorAll('.recording-thumbnail[data-thumb]').forEach(container => {
             const thumbUrl = container.dataset.thumb;
-            if (!thumbUrl) return;
-            
-            this.loadSingleThumbnail(container, thumbUrl, 0);
+            if (thumbUrl) this.loadSingleThumbnail(batch, container, thumbUrl, 0);
         });
     },
-    
-    // Load single thumbnail with retry on 202
-    loadSingleThumbnail(container, url, retryCount) {
+
+    _thumbnailUnavailable(container) {
+        const placeholder = container.querySelector('.thumb-placeholder');
+        if (placeholder) {
+            placeholder.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><span>' + BYD.i18n.t('events.no_preview') + '</span>';
+        }
+    },
+
+    // Keep the existing retry schedule for cards that still belong to the list.
+    async loadSingleThumbnail(batch, container, url, retryCount) {
+        if (!this._thumbnailIsCurrent(batch, container)) return;
         if (retryCount > 8) {
-            // After max retries, show "no preview" state
-            const placeholder = container.querySelector('.thumb-placeholder');
-            if (placeholder) {
-                placeholder.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><span>' + BYD.i18n.t('events.no_preview') + '</span>';
-            }
+            this._thumbnailUnavailable(container);
             return;
         }
-        
-        fetch(url).then(res => {
-            if (res.status === 200) {
-                return res.blob();
-            } else if (res.status === 202) {
-                // Generating, retry with exponential backoff
+        let imgUrl = null;
+        try {
+            const res = await fetch(url, batch.controller ? { signal: batch.controller.signal } : undefined);
+            if (!this._thumbnailIsCurrent(batch, container)) return;
+            if (res.status === 202) {
                 const delay = Math.min(1000 * Math.pow(1.5, retryCount), 5000);
-                setTimeout(() => this.loadSingleThumbnail(container, url, retryCount + 1), delay);
-                return null;
+                const timer = setTimeout(() => {
+                    batch.timers.delete(timer);
+                    this.loadSingleThumbnail(batch, container, url, retryCount + 1);
+                }, delay);
+                batch.timers.add(timer);
+                return;
             }
-            return null;
-        }).then(blob => {
-            if (blob && blob.size > 0) {
-                const imgUrl = URL.createObjectURL(blob);
-                const placeholder = container.querySelector('.thumb-placeholder');
-                if (placeholder) {
-                    const img = document.createElement('img');
-                    img.src = imgUrl;
-                    img.alt = BYD.i18n.t('events.thumbnail_alt');
-                    img.onload = () => placeholder.remove();
-                    img.onerror = () => {
-                        URL.revokeObjectURL(imgUrl);
-                        placeholder.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><span>' + BYD.i18n.t('events.no_preview') + '</span>';
-                    };
-                    container.insertBefore(img, container.firstChild);
-                }
-            }
-        }).catch(() => {
-            // Network error - show fallback
+            if (res.status !== 200) return;
+            const blob = await res.blob();
+            if (!this._thumbnailIsCurrent(batch, container) || !blob || !blob.size) return;
             const placeholder = container.querySelector('.thumb-placeholder');
-            if (placeholder) {
-                placeholder.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><span>' + BYD.i18n.t('events.no_preview') + '</span>';
-            }
-        });
+            if (!placeholder) return;
+            const img = document.createElement('img');
+            imgUrl = URL.createObjectURL(blob);
+            // Keep the URL while the image is displayed (e.g. browser save image),
+            // but release it when the list is replaced or image decoding fails.
+            batch.urls.add(imgUrl);
+            img.alt = BYD.i18n.t('events.thumbnail_alt');
+            img.onload = () => {
+                if (this._thumbnailIsCurrent(batch, container)) placeholder.remove();
+            };
+            img.onerror = () => {
+                if (batch.urls.delete(imgUrl)) URL.revokeObjectURL(imgUrl);
+                if (this._thumbnailIsCurrent(batch, container)) {
+                    img.remove();
+                    this._thumbnailUnavailable(container);
+                }
+            };
+            container.insertBefore(img, container.firstChild);
+            img.src = imgUrl;
+        } catch (e) {
+            if (imgUrl && batch.urls.delete(imgUrl)) URL.revokeObjectURL(imgUrl);
+            if (this._thumbnailIsCurrent(batch, container)) this._thumbnailUnavailable(container);
+        }
     },
-    
-    onThumbError(el) {
-        const container = el.parentElement;
-        container.innerHTML = '<div class="thumb-placeholder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><span>' + BYD.i18n.t('events.no_preview') + '</span></div><div class="play-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>';
-    },
-    
+
     _cancelWatchedTimer() {
         if (this._watchTimer !== null) clearTimeout(this._watchTimer);
         this._watchTimer = null;
@@ -1972,11 +2442,24 @@ BYD.events = {
     _bindWatchedTracking(player) {
         if (this._watchListenersReady) return;
         this._watchListenersReady = true;
+        const recording = key => (this._activeRecording && this.recordingKey(this._activeRecording) === key)
+            ? this._activeRecording : this.findRecording(key);
+        const shortDuration = () => Number.isFinite(player.duration) && player.duration > 0
+            && player.duration * 1000 <= this._WATCHED_AFTER_MS;
+        const edgeTolerance = () => Math.min(0.1, player.duration * 0.1);
+        const resetPlayback = () => {
+            this._cancelWatchedTimer();
+            this._watchShortPlayback = false;
+        };
         const schedule = () => {
             const key = this._watchActiveKey;
-            if (!key || this._watchTimer !== null || document.hidden) return;
-            const rec = this.findRecording(key);
+            if (!key || this._watchTimer !== null || document.hidden
+                    || player.paused || player.seeking || player.ended) return;
+            const rec = recording(key);
             if (!rec || rec.watched || !rec.id) return;
+            if (shortDuration() && player.currentTime <= edgeTolerance()) {
+                this._watchShortPlayback = true;
+            }
             // Start the threshold only when playback genuinely begins;
             // opening the modal, buffering, or seeking alone does not count.
             this._watchTimer = setTimeout(() => {
@@ -1991,44 +2474,93 @@ BYD.events = {
         // uninterrupted. Start a fresh threshold after the seek finishes.
         player.addEventListener('seeked', schedule);
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) this._cancelWatchedTimer();
+            if (document.hidden) resetPlayback();
             else if (!player.paused && !player.seeking) schedule();
         });
-        ['pause', 'waiting', 'seeking', 'ended', 'emptied'].forEach(type => {
+        ['pause', 'waiting'].forEach(type => {
             player.addEventListener(type, () => this._cancelWatchedTimer());
+        });
+        ['seeking', 'emptied'].forEach(type => player.addEventListener(type, resetPlayback));
+        player.addEventListener('ended', () => {
+            const started = this._watchShortPlayback;
+            resetPlayback();
+            const key = this._watchActiveKey;
+            if (!key || !started || document.hidden || !player.ended
+                    || player.seeking || !shortDuration()) return;
+            // A seek to the end is not playback. Require a played range covering
+            // the clip, allowing only small media timestamp rounding at the edges.
+            const played = player.played;
+            const tolerance = edgeTolerance();
+            if (played.length !== 1 || played.start(0) > tolerance
+                    || played.end(0) < player.duration - tolerance) return;
+            const rec = recording(key);
+            if (rec && rec.id && !rec.watched) this._persistWatched(rec, key);
         });
     },
 
-    async _persistWatched(rec, key) {
+    _persistWatched(rec, key) {
         if (this._watchActiveKey !== key || rec.watched) return;
         // Do not issue repeated requests while this one is in flight.
         this._watchActiveKey = null;
-        try {
-            const response = await fetch('/api/recordings/id/' + encodeURIComponent(rec.id)
-                    + '/watched', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sizeBytes: rec.size, mp4Mtime: rec.mp4Mtime })
-            });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const result = await response.json();
-            if (!result.success) throw new Error('Watched status not saved');
-            rec.watched = true;
-            // The list may have been reloaded while the POST was in flight.
-            const current = this.findRecording(key);
-            if (current && current.id === rec.id && current.size === rec.size
-                    && current.mp4Mtime === rec.mp4Mtime) current.watched = true;
-            if (current && current.id === rec.id && current.size === rec.size
-                    && current.mp4Mtime === rec.mp4Mtime) {
-                document.querySelectorAll('.recording-card[data-recording-key]').forEach(card => {
-                    if (card.dataset.recordingKey === key) card.classList.add('watched');
+        const write = this._writeWatched(rec, key);
+        this._watchWrites.add(write);
+        write.then(() => this._watchWrites.delete(write));
+        return write;
+    },
+
+    async _writeWatched(rec, key) {
+        const retryDelays = [1000, 2000, 4000];
+        let lastError = null;
+        for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+            try {
+                const response = await fetch('/api/recordings/id/' + encodeURIComponent(rec.id)
+                        + '/watched', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sizeBytes: rec.size, mp4Mtime: rec.mp4Mtime })
                 });
+                if (!response.ok) {
+                    const retryable = response.status === 404 || response.status === 408
+                        || response.status === 429 || response.status >= 500;
+                    if (!retryable || attempt === retryDelays.length) {
+                        lastError = new Error('HTTP ' + response.status);
+                        break;
+                    }
+                } else {
+                    const result = await response.json();
+                    if (result && result.success) {
+                        rec.watched = true;
+                        this._watchRevision++;
+                        // The list may have been reloaded while the POST was in flight.
+                        const current = this.findRecording(key);
+                        if (this._activeRecording && this._activeRecording.id === rec.id
+                                && this._activeRecording.size === rec.size
+                                && this._activeRecording.mp4Mtime === rec.mp4Mtime) {
+                            this._activeRecording.watched = true;
+                        }
+                        if (current && current.id === rec.id && current.size === rec.size
+                                && current.mp4Mtime === rec.mp4Mtime) current.watched = true;
+                        if (current && current.id === rec.id && current.size === rec.size
+                                && current.mp4Mtime === rec.mp4Mtime) {
+                            document.querySelectorAll('.recording-card[data-recording-key]').forEach(card => {
+                                if (card.dataset.recordingKey === key) card.classList.add('watched');
+                            });
+                        }
+                        return true;
+                    }
+                    lastError = new Error('Watched status not saved');
+                    if (attempt === retryDelays.length) break;
+                }
+            } catch (error) {
+                lastError = error;
+                if (attempt === retryDelays.length) break;
             }
-        } catch (error) {
-            // Keep the card unwatched on write failure. Reopening the clip
-            // can retry; never claim persistence that did not succeed.
-            console.warn('[events] Unable to persist watched state:', error);
+            await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
         }
+        // Keep the card unwatched on failure; a later playback can retry.
+        console.warn('[events] Unable to persist watched state:', lastError);
+        return false;
     },
 
     playVideo(recordingKey) {
@@ -2070,10 +2602,12 @@ BYD.events = {
     },
 
     openRecording(rec) {
+        this._clipAudioStart = null;
+        this._cancelPlaylistRequest();
         document.getElementById('videoTitle').textContent = rec.filename;
-        document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + (rec.dateFormatted || '');
-        document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + (rec.timeFormatted || '');
-        document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + (rec.sizeFormatted || '');
+        document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + this._recDate(rec);
+        document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
+        document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + this._sizeText(rec.size, rec.sizeFormatted);
         
         const downloadBtn = document.getElementById('downloadBtn');
         downloadBtn.href = rec.videoUrl;
@@ -2081,6 +2615,7 @@ BYD.events = {
         
         const player = document.getElementById('videoPlayer');
         this._cancelWatchedTimer();
+        this._watchShortPlayback = false;
         this._watchActiveKey = rec.watched ? null : this.recordingKey(rec);
         this._bindWatchedTracking(player);
         player.setAttribute('playsinline', '');
@@ -2088,6 +2623,11 @@ BYD.events = {
         player.src = rec.videoUrl;
         document.getElementById('videoModal').classList.add('active');
         player.load();
+        this._activeRecordingKey = this.recordingKey(rec);
+        this._activeRecording = rec;
+        this._recordingNavSerial++;
+        this._recordingNavBoundary = { '-1': false, '1': false };
+        this._refreshRecordingNav();
 
         // Bind the external transport (play/pause, mute, time, scrubber)
         // BEFORE the first frame so the controls reflect state from the
@@ -2107,46 +2647,84 @@ BYD.events = {
         // CSS rule installed below; closeVideo() removes it.
         document.documentElement.classList.add('video-modal-open');
 
-        // Browser autoplay policy requires muted=true to start without a
-        // user gesture. After play begins we apply the user's persisted
-        // mute preference (or the audio-recording-enabled fallback for
-        // first-run). The mute-icon SVG re-paints via the volumechange
-        // listener registered in bindTransport.
-        const self = this;
-        player.oncanplay = function() {
-            player.play().catch(function() {});
-            try {
-                const stored = localStorage.getItem('byd.events.unmuted');
-                if (stored !== null) {
-                    player.muted = stored !== '1';
-                } else {
-                    // Loopback fetch (~5ms). Keep muted while in flight —
-                    // autoplay is gated on it, so the muted→unmuted flip
-                    // is imperceptible.
-                    player.muted = true;
-                    self.getAudioRecordingEnabled().then(function(enabled) {
-                        if (enabled) player.muted = false;
-                    });
-                }
-            } catch (e) {
-                player.muted = true;
-            }
-            self._lastMutedState = player.muted;
-            player.oncanplay = null;
-        };
+        this._startClipPlayback(player);
 
         // Load event-timeline marker overlay for this recording (the
         // scrubber itself stays visible even with no markers).
         this.loadTimeline(rec, player);
     },
     
+    _startClipPlayback(player) {
+        const start = this._clipAudioStart = {};
+        const current = () => this._clipAudioStart === start;
+        const finish = () => { if (current()) this._clipAudioStart = null; };
+        const play = (muted) => {
+            if (!current()) return;
+            player.muted = muted;
+            // Set the desired mute state BEFORE play; do not unmute a muted autoplay.
+            Promise.resolve(player.play()).then(finish, (error) => {
+                if (!current()) return;
+                if (error && error.name === 'NotAllowedError' && !player.muted) {
+                    // A browser may block audible autoplay (e.g. playlist advance).
+                    // This fallback is not a change to the saved listening preference.
+                    player.muted = true;
+                    Promise.resolve(player.play()).then(finish, finish);
+                } else {
+                    finish();
+                }
+            });
+        };
+        let stored = null;
+        try {
+            const level = Number(localStorage.getItem('byd.events.volume'));
+            if (isFinite(level) && level >= 1 && level <= 100) player.volume = level / 100;
+            stored = localStorage.getItem('byd.events.unmuted');
+        } catch (_) { /* storage may be unavailable */ }
+        if (stored !== null) {
+            // Stay in the original click's activation window where possible.
+            play(stored !== '1');
+            return;
+        }
+        player.muted = true;
+        // Do not let an unavailable settings endpoint prevent clip playback.
+        let timer;
+        Promise.race([
+            this.getAudioRecordingEnabled(),
+            new Promise(resolve => { timer = setTimeout(() => resolve(false), 3000); })
+        ]).then(enabled => {
+            clearTimeout(timer);
+            play(!enabled);
+        });
+    },
+
+    _takeClipAudioControl(player) {
+        const start = this._clipAudioStart;
+        this._clipAudioStart = null;
+        // An explicit audio gesture during startup can start the clip now,
+        // without being overridden by the pending lookup or play rejection.
+        if (start && player.paused) Promise.resolve(player.play()).catch(function() {});
+    },
+
     closeVideo() {
+        this._clipAudioStart = null;
+        this._cancelPlaylistRequest();
+        const playlistSettings = document.getElementById('videoPlaylistSettings');
+        if (playlistSettings) playlistSettings.open = false;
         this._cancelWatchedTimer();
+        this._watchShortPlayback = false;
         this._watchActiveKey = null;
         const player = document.getElementById('videoPlayer');
         player.pause();
         player.src = '';
+        if (this._lensDewarp) { try { this._lensDewarp.detach(); } catch (e) {} }
+        const _lensWrap = document.getElementById('videoPlayerWrap');
+        if (_lensWrap) _lensWrap.classList.remove('lens-dewarp');
         document.getElementById('videoModal').classList.remove('active');
+        this._activeRecordingKey = null;
+        this._activeRecording = null;
+        this._recordingNavSerial++;
+        this._recordingNavBoundary = { '-1': false, '1': false };
+        this._refreshRecordingNav();
         // Restore the theme FAB (and any other body-level chrome the
         // .video-modal-open class hides).
         document.documentElement.classList.remove('video-modal-open');
@@ -2155,11 +2733,6 @@ BYD.events = {
         this.hideQuadrantBarNow();
         const bar = document.getElementById('quadrantBar');
         if (bar) bar.classList.remove('hidden');
-        // Reset the cross-modal mute snapshot so the next playVideo's
-        // first volumechange fires with a clean reference. Without this,
-        // a stale value from the prior clip can mis-classify the next
-        // clip's auto-applied mute as a "user change" and re-persist it.
-        this._lastMutedState = null;
         // SOTA: Clean up timeline
         this.destroyTimeline();
         if (this._externalRecordingKey) {
@@ -2183,17 +2756,22 @@ BYD.events = {
     async createIncidentPack(recordingKey) {
         const rec = this.findRecording(recordingKey);
         if (!rec || !rec.id || !/^[a-f0-9]{32}$/i.test(rec.id)) return;
-        const body = 'OverDrive sends only filtered event metadata to your configured AI provider. '
-            + 'The video stays local and is added only to the downloaded evidence pack.';
+        const tEv = (key, fallback, vars) => {
+            const v = (BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(key, vars) : null;
+            return (v && v !== key) ? v : fallback;
+        };
+        const body = tEv('events.pack_confirm_body',
+            'OverDrive sends only filtered event metadata to your configured AI provider. '
+            + 'The video stays local and is added only to the downloaded evidence pack.');
         const confirmed = window.BYD && BYD.utils
                 && BYD.utils.confirmDialog
             ? await BYD.utils.confirmDialog({
-                title: 'Create evidence pack?',
+                title: tEv('events.pack_confirm_title', 'Create evidence pack?'),
                 body: body,
-                confirmLabel: 'Create pack',
-                cancelLabel: 'Cancel'
+                confirmLabel: tEv('events.pack_create', 'Create pack'),
+                cancelLabel: tEv('common.cancel', 'Cancel')
             })
-            : confirm('Create an incident evidence pack? ' + body);
+            : confirm(tEv('events.pack_confirm_fallback', 'Create an incident evidence pack? ' + body, {body: body}));
         if (!confirmed) return;
         try {
             const response = await fetch('/api/genai/incidents', {
@@ -2206,20 +2784,22 @@ BYD.events = {
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || data.success === false) {
-                throw new Error(data.error || 'Could not create evidence pack');
+                throw new Error(data.error || tEv('events.pack_failed', 'Could not create evidence pack'));
             }
             const packId = String(data.id || data.packId || '');
             if (!/^[a-f0-9-]{36}$/i.test(packId)) {
-                throw new Error('The daemon returned an invalid pack id');
+                throw new Error(tEv('events.pack_invalid_id', 'The daemon returned an invalid pack id'));
             }
             if (BYD.core && BYD.core.toast) {
-                BYD.core.toast('Evidence pack ready', 'success');
+                BYD.core.toast(tEv('events.pack_ready', 'Evidence pack ready'), 'success');
             }
             window.location.href = '/api/genai/incidents/'
                 + encodeURIComponent(packId) + '/download';
         } catch (error) {
             if (BYD.core && BYD.core.toast) {
-                BYD.core.toast(error.message, 'error');
+                // fetch() rejects with the browser's English TypeError ("Failed to fetch").
+                BYD.core.toast(error instanceof TypeError
+                    ? tEv('events.pack_failed', 'Could not create evidence pack') : error.message, 'error');
             }
         }
     },
@@ -2413,6 +2993,8 @@ BYD.events = {
 
         // Guard: old cached page without the new chrome — skip silently.
         if (!scrubber || !track || !playhead) return;
+        // A newer clip owns the overlay once another load starts or the player closes.
+        const seq = ++this._timelineSeq;
 
         // Reset visual state but KEEP the scrubber visible — it's now the
         // primary seek surface, not just an event-marker overlay. Event-only
@@ -2427,13 +3009,18 @@ BYD.events = {
         // drops back to the 2x2 zoom regions.
         this._layout = 'standard';
         var _wrapReset = document.getElementById('videoPlayerWrap');
-        if (_wrapReset) _wrapReset.classList.remove('dashcam');
+        if (_wrapReset) {
+            _wrapReset.classList.remove('dashcam');
+            _wrapReset.classList.remove('lens-dewarp');
+        }
+        if (this._lensDewarp) { try { this._lensDewarp.detach(); } catch (e) {} }
 
         try {
             const eventUrl = recording.eventUrl
                 || ('/api/events/' + encodeURIComponent(recording.filename));
             const res = await fetch(eventUrl);
             const data = await res.json();
+            if (seq !== this._timelineSeq) return;
             // Composition layout drives the per-camera zoom regions: toggle the
             // `dashcam` class so the dashcam CSS zoom rects apply, and store it
             // for the double-tap hit-test (_quadrantAtFit).
@@ -2442,25 +3029,110 @@ BYD.events = {
                 var _wrap = document.getElementById('videoPlayerWrap');
                 if (_wrap) _wrap.classList.add('dashcam');
             }
+            // Raw CPU-engine clip: dewarp at playback with the live slider.
+            if (data && data.lens && data.lens.raw === true && window.BYD && window.BYD.LensDewarp) {
+                try {
+                    const strength = await window.BYD.LensDewarp.fetchRectifyStrength();
+                    const spec = window.BYD.LensDewarp.specFromSidecar(data, strength);
+                    if (spec && seq === this._timelineSeq) {
+                        const canvas = document.getElementById('videoDewarpCanvas');
+                        var _wrapLens = document.getElementById('videoPlayerWrap');
+                        if (canvas && _wrapLens) {
+                            if (!this._lensDewarp) {
+                                const dewarp = new window.BYD.LensDewarp(canvas);
+                                // Can't draw any more: show the plain video. A lost context
+                                // stays lost on its canvas, so the next clip gets a fresh one.
+                                dewarp.onFail = (reason) => {
+                                    _wrapLens.classList.remove('lens-dewarp');
+                                    if (this._lensDewarp === dewarp) this._lensDewarp = null;
+                                    if (reason === 'contextlost' && canvas.parentNode) {
+                                        canvas.parentNode.replaceChild(canvas.cloneNode(false), canvas);
+                                    }
+                                };
+                                this._lensDewarp = dewarp;
+                            }
+                            if (this._lensDewarp.attach(videoEl, spec)) {
+                                _wrapLens.classList.add('lens-dewarp');
+                            }
+                        }
+                    }
+                } catch (e) { /* dewarp optional */ }
+            }
 
-            if (data && data.events && data.events.length > 0) {
+            const deterrents = data && Array.isArray(data.deterrents) ? data.deterrents : [];
+            // First segment only: the pre-roll actually saved before the trigger, and what was asked for.
+            const preRollMs = data ? Number(data.preRecordMs) : NaN;
+            const requestedPreRollMs = data ? Number(data.requestedPreRecordMs) : NaN;
+            const hasTrigger = Number.isFinite(preRollMs) && preRollMs >= 0
+                && Number.isFinite(requestedPreRollMs) && requestedPreRollMs > 0;
+            if (data && ((data.events && data.events.length > 0) || deterrents.length > 0 || hasTrigger)) {
                 this._timelineEvents = data;
 
                 const renderMarkers = () => {
+                    if (seq !== this._timelineSeq) return;
                     const duration = videoEl.duration;
                     if (!duration || duration <= 0) return;
                     const durationMs = data.durationMs > 0 ? data.durationMs : duration * 1000;
                     Array.from(track.querySelectorAll('.timeline-marker')).forEach(n => n.remove());
-                    for (const ev of data.events) {
+                    // The legend lists only the kinds this clip actually has, whatever today's settings.
+                    const kinds = ['motion', 'person', 'car', 'bike', 'animal'];
+                    const seen = {};
+                    for (const ev of (data.events || [])) {
+                        const type = String((ev && ev.type) || '').toLowerCase();
+                        if (kinds.indexOf(type) === -1) continue;
+                        seen[type] = true;
                         const marker = document.createElement('div');
-                        marker.className = 'timeline-marker type-' + ev.type;
+                        marker.className = 'timeline-marker type-' + type;
                         const leftPct = (ev.start / durationMs) * 100;
                         const widthPct = Math.max(((ev.end - ev.start) / durationMs) * 100, 0.5);
                         marker.style.left = leftPct + '%';
                         marker.style.width = widthPct + '%';
                         track.appendChild(marker);
                     }
-                    if (legend) legend.style.display = 'flex';
+                    // Deterrent fire points (cloud = lights / horn sent, screen = shown on the panel).
+                    const fired = { cloud: false, screen: false };
+                    for (const d of deterrents) {
+                        if (!d || (d.type !== 'cloud' && d.type !== 'screen')) continue;
+                        if (!(d.tMs >= 0) || d.tMs > durationMs) continue;
+                        const pin = document.createElement('div');
+                        pin.className = 'timeline-marker deterrent-' + d.type;
+                        pin.style.left = Math.min((d.tMs / durationMs) * 100, 100) + '%';
+                        track.appendChild(pin);
+                        fired[d.type] = true;
+                    }
+                    const cloudKey = document.getElementById('timelineLegendCloud');
+                    const screenKey = document.getElementById('timelineLegendScreen');
+                    if (cloudKey) cloudKey.style.display = fired.cloud ? '' : 'none';
+                    if (screenKey) screenKey.style.display = fired.screen ? '' : 'none';
+                    const showTrigger = hasTrigger && preRollMs <= durationMs;
+                    if (showTrigger) {
+                        const pin = document.createElement('div');
+                        pin.className = 'timeline-marker trigger';
+                        pin.style.left = (preRollMs / durationMs) * 100 + '%';
+                        track.appendChild(pin);
+                    }
+                    const triggerKey = document.getElementById('timelineLegendTrigger');
+                    if (triggerKey) {
+                        triggerKey.style.display = showTrigger ? '' : 'none';
+                        const label = triggerKey.querySelector('.legend-label');
+                        if (showTrigger && label) {
+                            const suffix = (BYD.units && BYD.units.secondSuffix) ? BYD.units.secondSuffix(true) : 's';
+                            const sec = ms => Math.round(ms / 1000) + suffix;
+                            // Within one GOP of the request counts as the full window.
+                            const short = preRollMs + 2000 < requestedPreRollMs;
+                            label.textContent = short
+                                ? BYD.i18n.t('events.legend_trigger_short', {pre: sec(preRollMs), requested: sec(requestedPreRollMs)})
+                                : BYD.i18n.t('events.legend_trigger', {pre: sec(preRollMs)});
+                            triggerKey.classList.toggle('short', short);
+                        }
+                    }
+                    let anyKind = fired.cloud || fired.screen || showTrigger;
+                    for (const type of kinds) {
+                        const dot = legend ? legend.querySelector('.legend-' + type) : null;
+                        if (dot && dot.parentNode) dot.parentNode.style.display = seen[type] ? '' : 'none';
+                        if (seen[type]) anyKind = true;
+                    }
+                    if (legend) legend.style.display = anyKind ? 'flex' : 'none';
                 };
 
                 if (videoEl.readyState >= 1) {
@@ -2471,7 +3143,7 @@ BYD.events = {
             }
         } catch (e) {
             // Best-effort marker overlay; no events file is fine.
-            console.debug('No timeline data for', recording.filename);
+            console.debug('No timeline data for', recording && recording.filename, e);
         }
     },
 
@@ -2481,6 +3153,21 @@ BYD.events = {
      * destroyTimeline tears the listeners down. Idempotent: re-binding is
      * safe because we always remove the prior handler set first.
      */
+    // iPhone Safari ignores media volume (the hardware buttons own it), so the slider stays hidden there.
+    _volumeAdjustable() {
+        if (typeof this._volumeAdjustableCache === 'boolean') return this._volumeAdjustableCache;
+        let ok = false;
+        try {
+            const probe = document.createElement('video');
+            probe.volume = 0.5;
+            ok = Math.abs(probe.volume - 0.5) < 0.01;
+        } catch (e) {
+            ok = false;
+        }
+        this._volumeAdjustableCache = ok;
+        return ok;
+    },
+
     bindTransport(videoEl) {
         this.unbindTransport();
 
@@ -2491,8 +3178,17 @@ BYD.events = {
         const playPauseBtn = document.getElementById('videoPlayPauseBtn');
         const muteBtn = document.getElementById('videoMuteBtn');
         const fullscreenBtn = document.getElementById('videoFullscreenBtn');
+        const videoOnlyBtn = document.getElementById('videoOnlyFullscreenBtn');
         const surface = document.getElementById('videoPlayer');
         if (!scrubber || !playhead || !playPauseBtn || !muteBtn) return;
+        const volumeSlider = document.getElementById('videoVolumeSlider');
+        const volumeAdjustable = !!volumeSlider && this._volumeAdjustable();
+        if (volumeSlider) volumeSlider.hidden = !volumeAdjustable;
+        const speedBtn = document.getElementById('videoSpeedBtn');
+        const speedLabel = document.getElementById('videoSpeedLabel');
+        const speedPanel = document.getElementById('videoSpeedPanel');
+        const speedSlider = document.getElementById('videoSpeedSlider');
+        const bufferedEl = document.getElementById('timelineBuffered');
 
         const setPct = (pct) => {
             const p = Math.max(0, Math.min(1, pct));
@@ -2580,6 +3276,7 @@ BYD.events = {
 
         const onPlayPause = (e) => {
             if (e) e.stopPropagation();
+            self._clipAudioStart = null;
             if (videoEl.paused) {
                 const p = videoEl.play();
                 if (p && typeof p.catch === 'function') p.catch(function() {});
@@ -2594,9 +3291,49 @@ BYD.events = {
             // Persist explicit user gesture so the next clip honors it.
             try {
                 localStorage.setItem('byd.events.unmuted', videoEl.muted ? '0' : '1');
-                self._lastMutedState = videoEl.muted;
             } catch (_) {}
+            self._takeClipAudioControl(videoEl);
             refreshMuteIcon();
+        };
+
+        // 0 mutes and keeps the last level, so unmuting returns to it.
+        const syncVolumeSlider = () => {
+            if (!volumeAdjustable) return;
+            volumeSlider.value = String(videoEl.muted ? 0 : Math.round(videoEl.volume * 100));
+        };
+        const onVolumeInput = () => {
+            const level = Math.max(0, Math.min(100, Math.round(Number(volumeSlider.value) || 0)));
+            if (level > 0) {
+                videoEl.volume = level / 100;
+                videoEl.muted = false;
+            } else {
+                videoEl.muted = true;
+            }
+            try {
+                if (level > 0) localStorage.setItem('byd.events.volume', String(level));
+                localStorage.setItem('byd.events.unmuted', videoEl.muted ? '0' : '1');
+            } catch (_) {}
+            self._takeClipAudioControl(videoEl);
+            refreshMuteIcon();
+        };
+        const onVolumeClick = (e) => { if (e) e.stopPropagation(); };
+        // Keyboard steps follow the slider: a muted player reads as 0.
+        const nudgeVolume = (delta) => {
+            const current = videoEl.muted ? 0 : Math.round(videoEl.volume * 100);
+            const level = Math.max(0, Math.min(100, current + delta));
+            if (level > 0) {
+                videoEl.volume = level / 100;
+                videoEl.muted = false;
+            } else {
+                videoEl.muted = true;
+            }
+            try {
+                if (level > 0) localStorage.setItem('byd.events.volume', String(level));
+                localStorage.setItem('byd.events.unmuted', videoEl.muted ? '0' : '1');
+            } catch (_) {}
+            self._takeClipAudioControl(videoEl);
+            refreshMuteIcon();
+            syncVolumeSlider();
         };
 
         const onTimeUpdate = () => {
@@ -2647,7 +3384,7 @@ BYD.events = {
         const onPlay = () => { refreshPlayPauseIcon(); playhead.classList.add('smooth'); };
         const onPause = () => { refreshPlayPauseIcon(); playhead.classList.remove('smooth'); };
         const onEnded = () => refreshPlayPauseIcon();
-        const onVolumeChange = () => refreshMuteIcon();
+        const onVolumeChange = () => { refreshMuteIcon(); syncVolumeSlider(); };
 
         // Pointer-driven scrub: down → seek immediately + start tracking;
         // move → live seek (RAF-coalesced, dragging class amplifies playhead);
@@ -2808,6 +3545,24 @@ BYD.events = {
             refreshFullscreenIcon();
             if (fsContainer) {
                 fsContainer.classList.toggle('show-handle', isFsActive());
+                if (!isFsActive()) fsContainer.classList.remove('is-video-only');
+            }
+        };
+
+        // Video-only fullscreen needs the real Fullscreen API: Esc or the browser's own exit
+        // is the only way out once the transport is hidden, so the class fallback never offers it.
+        const videoOnlySupported = !!(fsContainer
+            && (fsContainer.requestFullscreen || fsContainer.webkitRequestFullscreen));
+        if (videoOnlyBtn) videoOnlyBtn.hidden = !videoOnlySupported;
+        const onVideoOnlyFullscreen = (e) => {
+            if (e) e.stopPropagation();
+            if (!fsContainer || !videoOnlySupported || isFsActive()) return;
+            fsContainer.classList.add('is-video-only');
+            const fail = () => fsContainer.classList.remove('is-video-only');
+            if (fsContainer.requestFullscreen) {
+                fsContainer.requestFullscreen().catch(fail);
+            } else {
+                try { fsContainer.webkitRequestFullscreen(); } catch (_) { fail(); }
             }
         };
 
@@ -2956,9 +3711,121 @@ BYD.events = {
             }
         }
 
+        // Playback speed: each clip opens at 1.0×; the label always shows the element's actual rate.
+        const SPEED_PRESETS = [0.1, 0.5, 1, 1.5, 2, 2.5, 3];
+        const formatRate = (rate) => {
+            try {
+                return rate.toLocaleString(document.documentElement.lang || undefined,
+                    { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '×';
+            } catch (_) {
+                return rate.toFixed(1) + '×';
+            }
+        };
+        const refreshSpeed = () => {
+            const rate = Math.round((videoEl.playbackRate || 1) * 10) / 10;
+            if (speedLabel) speedLabel.textContent = formatRate(rate);
+            if (speedSlider) speedSlider.value = String(rate);
+            if (speedPanel) {
+                Array.prototype.forEach.call(speedPanel.querySelectorAll('[data-speed]'), (b) => {
+                    b.classList.toggle('active', Math.abs(Number(b.getAttribute('data-speed')) - rate) < 0.05);
+                });
+            }
+        };
+        const setRate = (rate) => {
+            const next = Math.max(0.1, Math.min(3, Math.round(rate * 10) / 10));
+            if (!isFinite(next)) return;
+            try { videoEl.playbackRate = next; } catch (_) {}
+            refreshSpeed();
+        };
+        const stepRate = (direction) => {
+            const rate = videoEl.playbackRate || 1;
+            let next = rate;
+            if (direction > 0) {
+                for (let i = 0; i < SPEED_PRESETS.length; i++) {
+                    if (SPEED_PRESETS[i] > rate + 0.001) { next = SPEED_PRESETS[i]; break; }
+                }
+            } else {
+                for (let i = SPEED_PRESETS.length - 1; i >= 0; i--) {
+                    if (SPEED_PRESETS[i] < rate - 0.001) { next = SPEED_PRESETS[i]; break; }
+                }
+            }
+            setRate(next);
+        };
+        const setSpeedPanel = (open) => {
+            if (!speedPanel || !speedBtn) return;
+            speedPanel.hidden = !open;
+            speedBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        };
+        const onSpeedBtn = (e) => {
+            if (e) e.stopPropagation();
+            if (speedPanel) setSpeedPanel(speedPanel.hidden);
+        };
+        const onSpeedInput = () => setRate(Number(speedSlider.value));
+        const onSpeedPanelClick = (e) => {
+            e.stopPropagation();
+            const preset = e.target && e.target.closest ? e.target.closest('[data-speed]') : null;
+            if (preset) setRate(Number(preset.getAttribute('data-speed')));
+        };
+        const onSpeedOutsideClick = (e) => {
+            if (!speedPanel || speedPanel.hidden) return;
+            if (speedPanel.contains(e.target) || (speedBtn && speedBtn.contains(e.target))) return;
+            setSpeedPanel(false);
+        };
+        const onRateChange = () => refreshSpeed();
+        const seekBy = (seconds) => {
+            const dur = videoEl.duration;
+            let target = (videoEl.currentTime || 0) + seconds;
+            if (isFinite(dur) && dur > 0) target = Math.min(dur, target);
+            videoEl.currentTime = Math.max(0, target);
+        };
+        if (speedPanel) {
+            Array.prototype.forEach.call(speedPanel.querySelectorAll('[data-speed]'), (b) => {
+                b.textContent = formatRate(Number(b.getAttribute('data-speed')));
+            });
+        }
+        try {
+            videoEl.defaultPlaybackRate = 1;
+            videoEl.playbackRate = 1;
+        } catch (_) {}
+        setSpeedPanel(false);
+
+        // Loaded ranges as the browser reports them; this never asks for more data.
+        const renderBuffered = () => {
+            if (!bufferedEl) return;
+            const dur = videoEl.duration;
+            const ranges = videoEl.buffered;
+            const count = ranges && isFinite(dur) && dur > 0 ? ranges.length : 0;
+            while (bufferedEl.children.length > count) bufferedEl.removeChild(bufferedEl.lastChild);
+            while (bufferedEl.children.length < count) bufferedEl.appendChild(document.createElement('span'));
+            for (let i = 0; i < count; i++) {
+                let start = 0, end = 0;
+                try {
+                    start = Math.max(0, Math.min(1, ranges.start(i) / dur));
+                    end = Math.max(start, Math.min(1, ranges.end(i) / dur));
+                } catch (_) {}
+                const segment = bufferedEl.children[i];
+                segment.style.left = (start * 100) + '%';
+                segment.style.width = ((end - start) * 100) + '%';
+            }
+        };
+        if (bufferedEl) bufferedEl.textContent = '';
+
         playPauseBtn.addEventListener('click', onPlayPause);
         muteBtn.addEventListener('click', onMute);
+        if (speedBtn) speedBtn.addEventListener('click', onSpeedBtn);
+        if (speedSlider) speedSlider.addEventListener('input', onSpeedInput);
+        if (speedPanel) speedPanel.addEventListener('click', onSpeedPanelClick);
+        document.addEventListener('click', onSpeedOutsideClick);
+        videoEl.addEventListener('ratechange', onRateChange);
+        ['progress', 'loadedmetadata', 'durationchange', 'seeked', 'emptied'].forEach((type) => {
+            videoEl.addEventListener(type, renderBuffered);
+        });
+        if (volumeAdjustable) {
+            volumeSlider.addEventListener('input', onVolumeInput);
+            volumeSlider.addEventListener('click', onVolumeClick);
+        }
         if (fullscreenBtn) fullscreenBtn.addEventListener('click', onFullscreen);
+        if (videoOnlyBtn) videoOnlyBtn.addEventListener('click', onVideoOnlyFullscreen);
         document.addEventListener('fullscreenchange', onFullscreenChange);
         document.addEventListener('webkitfullscreenchange', onFullscreenChange);
         videoEl.addEventListener('timeupdate', onTimeUpdate);
@@ -2987,11 +3854,26 @@ BYD.events = {
             window.addEventListener('touchend', onScrubUp);
         }
 
+        // Fullscreen fits the video above the transport row: publish its height
+        // to the CSS (--fs-transport-h) and keep it current (#1799).
+        const fsBox = document.querySelector('.video-container');
+        const transportEl = fsBox && fsBox.querySelector('.video-transport');
+        let transportObserver = null;
+        if (transportEl && typeof ResizeObserver === 'function') {
+            transportObserver = new ResizeObserver(() => {
+                fsBox.style.setProperty('--fs-transport-h', transportEl.getBoundingClientRect().height + 'px');
+            });
+            transportObserver.observe(transportEl);
+        }
+
         // Initial paint.
         refreshPlayPauseIcon();
         refreshMuteIcon();
+        syncVolumeSlider();
         refreshFullscreenIcon();
         refreshTime();
+        refreshSpeed();
+        renderBuffered();
 
         this._transport = {
             videoEl: videoEl,
@@ -2999,16 +3881,55 @@ BYD.events = {
             surface: surface,
             playPauseBtn: playPauseBtn,
             muteBtn: muteBtn,
+            volumeSlider: volumeAdjustable ? volumeSlider : null,
             fullscreenBtn: fullscreenBtn,
+            videoOnlyBtn: videoOnlyBtn,
+            speedBtn: speedBtn,
+            speedSlider: speedSlider,
+            speedPanel: speedPanel,
+            bufferedEl: bufferedEl,
+            transportObserver: transportObserver,
             handlers: {
-                onPlayPause, onMute, onFullscreen, onFullscreenChange,
+                onPlayPause, onMute, onFullscreen, onFullscreenChange, onVideoOnlyFullscreen,
                 onTimeUpdate, onDurationChange, onLoadedMetadata,
                 onPlay, onPause, onEnded, onVolumeChange,
+                onVolumeInput, onVolumeClick,
                 onScrubDown, onScrubMove, onScrubUp, onSurfaceClick,
-                onDragStart, onDragMove, onDragEnd
+                onDragStart, onDragMove, onDragEnd,
+                onSpeedBtn, onSpeedInput, onSpeedPanelClick, onSpeedOutsideClick, onRateChange,
+                renderBuffered, seekBy, stepRate, setRate, nudgeVolume
             },
             headerEl: headerEl
         };
+    },
+
+    /** Player keyboard shortcuts; true when the key was handled. */
+    handlePlayerKey(e) {
+        const t = this._transport;
+        if (!t) return false;
+        const h = t.handlers;
+        // A focused control (incl. the shortcuts <summary>) keeps Space for itself.
+        const onButton = !!e.target && /^(button|a|summary)$/i.test(e.target.tagName || '');
+        switch (e.key) {
+            case ' ':
+            case 'Spacebar':
+                if (onButton) return false;
+                h.onPlayPause();
+                return true;
+            case 'k': case 'K': h.onPlayPause(); return true;
+            case 'f': case 'F': h.onFullscreen(); return true;
+            case 'ArrowLeft': case 'Left': h.seekBy(-5); return true;
+            case 'ArrowRight': case 'Right': h.seekBy(5); return true;
+            case 'ArrowUp': case 'Up': h.nudgeVolume(5); return true;
+            case 'ArrowDown': case 'Down': h.nudgeVolume(-5); return true;
+            case 'j': case 'J': h.seekBy(-10); return true;
+            case 'l': case 'L': h.seekBy(10); return true;
+            case '[': case '<': h.stepRate(-1); return true;
+            case ']': case '>': h.stepRate(1); return true;
+            case 'P': if (!e.shiftKey) return false; this.navigateRecording(-1); return true;
+            case 'N': if (!e.shiftKey) return false; this.navigateRecording(1); return true;
+            default: return false;
+        }
     },
 
     /**
@@ -3022,7 +3943,25 @@ BYD.events = {
         try {
             playPauseBtn.removeEventListener('click', handlers.onPlayPause);
             muteBtn.removeEventListener('click', handlers.onMute);
+            if (t.speedBtn) t.speedBtn.removeEventListener('click', handlers.onSpeedBtn);
+            if (t.speedSlider) t.speedSlider.removeEventListener('input', handlers.onSpeedInput);
+            if (t.speedPanel) {
+                t.speedPanel.removeEventListener('click', handlers.onSpeedPanelClick);
+                t.speedPanel.hidden = true;
+            }
+            if (t.speedBtn) t.speedBtn.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('click', handlers.onSpeedOutsideClick);
+            videoEl.removeEventListener('ratechange', handlers.onRateChange);
+            ['progress', 'loadedmetadata', 'durationchange', 'seeked', 'emptied'].forEach((type) => {
+                videoEl.removeEventListener(type, handlers.renderBuffered);
+            });
+            if (t.bufferedEl) t.bufferedEl.textContent = '';
+            if (t.volumeSlider) {
+                t.volumeSlider.removeEventListener('input', handlers.onVolumeInput);
+                t.volumeSlider.removeEventListener('click', handlers.onVolumeClick);
+            }
             if (fullscreenBtn) fullscreenBtn.removeEventListener('click', handlers.onFullscreen);
+            if (t.videoOnlyBtn) t.videoOnlyBtn.removeEventListener('click', handlers.onVideoOnlyFullscreen);
             document.removeEventListener('fullscreenchange', handlers.onFullscreenChange);
             document.removeEventListener('webkitfullscreenchange', handlers.onFullscreenChange);
             // Drop the manual-fallback class + any in-flight drag styles
@@ -3030,8 +3969,11 @@ BYD.events = {
             // className path (no API). Otherwise the next playVideo would
             // inherit a translated container or the fullscreen layout.
             const fsContainer = document.querySelector('.video-container');
+            if (t.transportObserver) t.transportObserver.disconnect();
             if (fsContainer) {
+                fsContainer.style.removeProperty('--fs-transport-h');
                 fsContainer.classList.remove('is-fullscreen');
+                fsContainer.classList.remove('is-video-only');
                 fsContainer.classList.remove('show-handle');
                 fsContainer.style.transform = '';
             }
@@ -3083,6 +4025,7 @@ BYD.events = {
      * Tear down timeline + transport for closeVideo / clip switch.
      */
     destroyTimeline() {
+        this._timelineSeq++;
         if (this._timelineRaf) {
             cancelAnimationFrame(this._timelineRaf);
             this._timelineRaf = null;

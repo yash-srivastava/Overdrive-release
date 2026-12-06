@@ -126,13 +126,13 @@ public class DiLink5VehicleBoundaryContractTest {
         // camera mode alone, which left DiLink 5.0 units without the QCarCam
         // library on the legacy AutoContainer protocol their firmware rejects.
         assertTrue(cast.contains(
-                "if (!ClusterTransport.isDiLink5()) return false"));
+                "if (!ClusterTransport.usesHostedProjectionService()) return false"));
         assertFalse(cast.contains("DiLink5Platform.isSelected()"));
         assertTrue(cast.contains(
                 "shared_fission_bg_XDJAScreenProjection_0"));
         assertTrue(cast.contains(
                 "shared_fission_bg_XDJAScreenProjection_1"));
-        assertTrue(cast.contains("SessionKind { APP, MAP }"));
+        assertTrue(cast.contains("SessionKind { APP, MAP, CUSTOM }"));
         assertTrue(cast.contains("fun startMap(): Boolean"));
         assertTrue(cast.contains("fun stopMap(): Boolean"));
         assertTrue(cast.contains(
@@ -141,7 +141,7 @@ public class DiLink5VehicleBoundaryContractTest {
         assertTrue(cast.contains(
                 "isClosedAaosProjectionTopology("));
         assertTrue(cast.contains(
-                "BYD AAOS HDMI cluster exposes OEM navigation only"));
+                "throw ProjectionFailure(\"aaos_hdmi_oem_only\")"));
         assertTrue(cast.contains(
                 "ClusterProjectionController.sendDiLink5ContainerInfoResult(16)"));
         assertTrue(cast.contains(
@@ -221,9 +221,23 @@ public class DiLink5VehicleBoundaryContractTest {
         assertTrue(rehome.contains("isTaskStateReferenceLine(line)"));
         assertFalse(cast.contains("getRealDisplay"));
         assertTrue(cast.contains(
-                "OEM shared projection display unavailable on trinket"));
+                "DI5 projection target was not resolved before container enable"));
+        // The cluster-cast reply shows a catalog text instead of that English reason.
+        assertTrue(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java")
+                .contains("detail.contains(\"was not resolved before container enable\")"));
         assertTrue(cast.contains(
-                "refusing the non-physical"));
+                "using preflight-selected OEM shared projection"));
+        int shellOnlyBranch = cast.indexOf("if (!appVisible) {");
+        int compositorDispatch = cast.indexOf(
+                "val commandResult = synchronized(stateLock) {", shellOnlyBranch);
+        assertTrue(shellOnlyBranch >= 0);
+        assertTrue(compositorDispatch > shellOnlyBranch);
+        String shellOnlyPlan = cast.substring(shellOnlyBranch, compositorDispatch);
+        assertTrue(shellOnlyPlan.contains("return configureProjectionTarget("));
+        assertTrue(shellOnlyPlan.contains("appDisplayVisible = false"));
+        assertTrue(shellOnlyPlan.contains(".copy(deferCompositorEnable = true)"));
+        assertFalse(shellOnlyPlan.contains("sendDiLink5ContainerInfoResult(16)"));
         assertFalse(cast.contains("createVirtualDisplay("));
         assertFalse(cast.contains("TYPE_APPLICATION_OVERLAY"));
         assertFalse(cast.contains("di5ClusterSizeProfile"));
@@ -284,12 +298,15 @@ public class DiLink5VehicleBoundaryContractTest {
         assertFalse(controller.contains(
                 "cleared stale legacy projection gate "));
         assertTrue(cast.contains(
-                "} catch (_: Throwable) {\n"
-                        + "            // Match the configured/default behavior"));
+                "DiLink5ProjectionConfig.from("));
         assertTrue(cast.contains(
-                "wrong physical cluster surface.\n"
-                        + "            true\n"
-                        + "        }"));
+                "Target.FULL"));
+        // An unreadable configuration falls back to a fresh one, which targets STANDARD.
+        assertTrue(cast.contains("DiLink5ProjectionConfig.from(null)"));
+        assertTrue(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/launcher/dilink5/cluster/"
+                        + "DiLink5ProjectionConfig.kt").contains(
+                "Fresh configurations use the standard projection target."));
 
         String clusterCast = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/launcher/ClusterCast.java");
@@ -363,13 +380,12 @@ public class DiLink5VehicleBoundaryContractTest {
                         "private void pollReady(long elapsed, int epoch)"));
         assertOrdered(
                 legacyOpen,
-                "if (!writeGateFlags(",
-                "sendOpenInfo(\n"
-                        + "                            sizeOp",
-                "sendOpenInfo(\n"
-                        + "                        OP_FULLSCREEN_ON",
-                "sendOpenInfo(\n"
-                        + "                            OP_DI4_MODE");
+                "writeGateFlagsAsync(",
+                "fissionDisplayExists()",
+                "sendOpenStep(OP_FULLSCREEN_ON, epoch, true)",
+                "sendOpenStep(sizeOp, epoch, false)",
+                "sendOpenStep(OP_FULLSCREEN_ON, epoch, false)",
+                "sendOpenStep(OP_DI4_MODE, epoch, false)");
         String legacyForceClose = legacyProjection.substring(
                 legacyProjection.indexOf(
                         "public void forceClose(String reason)"),

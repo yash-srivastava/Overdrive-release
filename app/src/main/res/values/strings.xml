@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">OverDrive</string>
+    <string name="glass_seats_geometry_read_only">Seat movement unavailable</string>
 
     <!-- Accessibility Service -->
     <string name="accessibility_service_description">Keeps Overdrive vehicle monitoring active in the background. This service does not read or interact with screen content.</string>
@@ -106,6 +107,7 @@
     <string name="overlay_mode_proximity_cd">Proximity-guard recording</string>
     <string name="overlay_recording_mode_failed">Recording mode change failed</string>
     <string name="overlay_recording_mode_failed_fmt">Recording mode change failed: %1$s</string>
+    <string name="overlay_recording_mode_no_response">the camera daemon is not responding</string>
 
     <!-- item_log_entry placeholders (timestamp/tag/message are runtime, but these are
          placeholder/preview text used at design time and visible in some empty states) -->
@@ -160,8 +162,10 @@
     <string name="camera_mode_current_default">Current: Default</string>
     <string name="camera_mode_current_dilink4">Current: DiLink 4</string>
     <string name="camera_mode_current_dilink5">Current: DiLink 5</string>
-    <string name="camera_mode_option_camera2">Camera2 360 — Atto 3 EVO / DiLink 100</string>
+    <string name="camera_mode_option_camera2">Camera2 360 — DiLink 100</string>
     <string name="camera_mode_current_camera2">Current: Camera2 360</string>
+    <string name="camera_mode_option_surfacetexture">SurfaceTexture — Atto 2 DM-i</string>
+    <string name="camera_mode_current_surfacetexture">Current: SurfaceTexture</string>
     <string name="camera_mode_save">Apply &amp; restart</string>
     <string name="camera_mode_hint">Changing the mode restarts the camera daemon. If video looks wrong (squished, missing quadrants, red overlay), try the other mode.</string>
 
@@ -215,9 +219,27 @@
     <string name="camera_oem_dashcam_auto_unavailable">Auto — pano id is %1$d, can\'t infer dashcam</string>
     <string name="camera_oem_dashcam_save">Save</string>
     <string name="camera_concurrent_probe_label">Test dual-camera support on next boot</string>
-    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + dashcam concurrently. Runs once on the next restart while parked. Leave OFF unless recordings look wrong — it is not required and may briefly interrupt a recording if one is active when it runs.</string>
+    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + dashcam concurrently. Runs once on the next restart while parked. Required to verify All + DVR in Live View, but not for separate camera views or normal recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
     <string name="camera_decoupled_lane_label">Decoupled encoder pipeline (reverse-camera fix)</string>
     <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or daemon restart).</string>
+    <string name="camera_recording_engine_title">Recording engine</string>
+    <string name="camera_recording_engine_label">Record on the CPU while the car is on</string>
+    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the speed/time overlay are always saved in the clip.</string>
+    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no speed/time overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
+    <string name="camera_fast_ai_copy_title">AI frame copy</string>
+    <string name="camera_fast_ai_copy_label">Fast frame copy for AI detection</string>
+    <string name="camera_fast_ai_copy_hint">Passes camera frames to the AI detector about twice as fast, so Sentry uses less CPU while it watches the car. Recordings are not affected.</string>
+    <string name="camera_fast_ai_copy_subtitle">The first frames are checked against the standard copy, and it switches back on its own if they ever differ. Turn it off only if detection misbehaves. On by default. Changing it restarts the camera service.</string>
+    <string name="camera_recording_engine_in_use_cpu">In use: CPU</string>
+    <string name="camera_recording_engine_in_use_gpu">In use: GPU</string>
+    <string name="camera_recording_engine_in_use_gpu_reason">In use: GPU (%1$s)</string>
+    <string name="camera_recording_engine_in_use_unknown">In use: unknown (camera not running)</string>
+    <string name="camera_recording_engine_why_camera_mode">this camera mode gives the CPU no frames; use Default or Camera2 mode</string>
+    <string name="camera_recording_engine_why_native_missing">not included in this build</string>
+    <string name="camera_recording_engine_why_codec_rejected">the video encoder didn\'t accept CPU frames</string>
+    <string name="camera_recording_engine_why_frames_unreadable">the camera didn\'t give CPU-readable frames</string>
+    <string name="camera_recording_engine_why_acc_off">car is off, Sentry records on the GPU</string>
+    <string name="camera_recording_engine_why_restart_pending">switches to CPU at the next camera start</string>
 
     <!-- Dashcam-side camera labels — REVERSE of the pano labels above. The
          OEM dashcam id is the opposite of the pano id, so the helpful
@@ -284,6 +306,14 @@
     <string name="camera_mapping_summary_probing">Panoramic stream: Legacy auto-detect / probing</string>
     <string name="camera_mapping_current_format">Current mapping: %1$s</string>
     <string name="camera_mapping_current_none">Current mapping: Auto / default</string>
+    <string name="camera_role_windshield">Windshield</string>
+    <string name="camera_role_cabin">Cabin</string>
+    <string name="camera_role_pano_front">360 Front</string>
+    <string name="camera_role_pano_rear">360 Rear</string>
+    <string name="camera_role_pano_left">360 Left</string>
+    <string name="camera_role_pano_right">360 Right</string>
+    <string name="camera_candidate_direct">Direct camera %1$d</string>
+    <string name="camera_candidate_slice">Merged slice %1$d</string>
     <string name="camera_mapping_hint">OverDrive keeps the legacy startup behavior by default, but now lets you calibrate the merged panoramic strip properly. Preview each raw merged slice, map the logical 360 roles to the slice that actually shows front/right/rear/left on your vehicle, and the daemon will reuse that layout for recording, streaming, and AI after restart.</string>
 
     <!-- fragment_dashboard -->
@@ -311,7 +341,11 @@
     <string name="setup_autostart_button">Open BYD Auto-Start</string>
     <string name="setup_autostart_enabling">Enabling autostart…</string>
     <string name="setup_autostart_enabled">Autostart enabled ✓</string>
+    <string name="setup_autostart_not_needed">Not needed on this car. Its system doesn\'t restrict OverDrive from starting on its own.</string>
     <string name="setup_autostart_failed">Couldn\'t enable autostart automatically — opening BYD Auto-Start so you can do it by hand.</string>
+    <string name="setup_autostart_reapply">Redo this automatically after updates</string>
+    <string name="setup_autostart_reapply_hint">After each update, OverDrive checks and unchecks the BYD restriction if needed, with at most three attempts. Only while parked with the screen on.</string>
+    <string name="setup_autostart_reapplied_notice">Auto-start re-applied after the update ✓</string>
     <string name="setup_overlay_title">Allow Display Over Other Apps</string>
     <string name="setup_overlay_body">Enable this to show a floating status indicator for recording and trip tracking on top of other apps.</string>
     <string name="setup_overlay_button">Open Overlay Settings</string>
@@ -465,11 +499,33 @@
     <string name="adb_preset_commands_header">Preset commands</string>
     <string name="adb_output_header">Output</string>
     <string name="adb_output_ready">$ Ready for commands…</string>
+    <string name="adb_output_error">Error: %1$s</string>
+    <string name="adb_preset_process_status">Process Status</string>
+    <string name="adb_preset_port_status">Port Status</string>
+    <string name="adb_preset_proxy_logs">Proxy Logs</string>
+    <string name="adb_preset_tunnel_logs">Tunnel Logs</string>
+    <string name="adb_preset_camera_logs">Camera Logs</string>
+    <string name="adb_preset_sentry_logs">Sentry Logs</string>
+    <string name="adb_preset_kill_proxy">Kill Proxy</string>
+    <string name="adb_preset_kill_tunnel">Kill Tunnel</string>
+    <string name="adb_preset_kill_camera">Kill Camera</string>
+    <string name="adb_preset_kill_sentry">Kill Sentry</string>
+    <string name="adb_preset_storage">Storage</string>
+    <string name="adb_preset_battery">Battery</string>
+    <string name="adb_preset_network">Network</string>
+    <string name="adb_preset_ping_test">Ping Test</string>
+    <string name="adb_preset_proxy_settings">Proxy Settings</string>
+    <string name="adb_preset_reset_proxy">Reset Proxy</string>
+    <string name="adb_preset_acc_props">ACC Props</string>
     <string name="adb_console_hero_title">ADB Console</string>
     <string name="adb_console_hero_subtitle">Run shell commands on the device</string>
 
     <!-- fragment_webview -->
     <string name="webview_loading">Loading…</string>
+    <!-- Error text a web page shows when the OverDrive service gave no reply. -->
+    <string name="webview_daemon_no_reply">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
+    <!-- Same, when the reply took too long; the action may still be running. -->
+    <string name="webview_daemon_slow_reply">The OverDrive service didn\'t answer in time. The action may still go through.</string>
     <string name="webview_camera_daemon_not_running">Camera Daemon Not Running</string>
     <string name="webview_start_camera_daemon">Start the Camera Daemon from the Daemons screen to access this page.</string>
 
@@ -607,6 +663,10 @@
     <string name="toast_safekeep_unlocked">Unlocked</string>
     <string name="toast_safekeep_lock_full">Locked-clip space is full — unlock something or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep couldn\'t do that: %1$s</string>
+    <string name="safekeep_error_unreachable">The OverDrive service isn\'t responding</string>
+    <string name="safekeep_error_clip_not_found">Clip not found</string>
+    <string name="safekeep_error_unsupported">This kind of file can\'t be uploaded</string>
+    <string name="safekeep_error_save_failed">The change couldn\'t be saved</string>
     <string name="toast_safekeep_open_failed">No app can open this link</string>
     <!-- Toast shown when a multi-select share is dispatched. -->
     <string name="toast_share_recordings">Sharing %1$d recordings</string>
@@ -652,6 +712,13 @@
     <string name="soh_dialog_calibration_anchor_label">Last calibrated</string>
     <string name="soh_dialog_source_user">user-set</string>
     <string name="soh_dialog_source_auto">auto-detected</string>
+    <string name="soh_dialog_display_source_oem">Vehicle</string>
+    <string name="soh_dialog_display_source_frame_anchor">Observed full charge</string>
+    <string name="soh_dialog_display_source_calibration">Charge calibration</string>
+    <string name="soh_dialog_display_source_live">Live estimate</string>
+    <string name="soh_dialog_method_vehicle">Vehicle-reported</string>
+    <string name="soh_dialog_method_estimated">Estimated</string>
+    <string name="soh_dialog_samples_calibration">Calibration %1$.1f%%</string>
     <string name="soh_dialog_model_not_selected">Not selected</string>
     <string name="soh_dialog_capacity_not_detected">Not detected</string>
     <string name="soh_dialog_calibration_format">%1$.1f%% on %2$s</string>
@@ -699,9 +766,13 @@
     <!-- MainActivity -->
     <string name="toast_updated_to">Updated to %1$s</string>
     <string name="toast_update_install_failed">Update install failed: %1$s</string>
+    <string name="update_storage_low">Not enough storage to update Overdrive. Free space on the head unit and try again.</string>
     <string name="toast_checking_for_updates">Checking for updates…</string>
     <string name="toast_app_up_to_date">App is up to date (%1$s)</string>
     <string name="toast_update_check_failed">Update check failed: %1$s</string>
+    <string name="update_check_error_github_http">GitHub API error: HTTP %1$d</string>
+    <string name="update_check_error_no_apk">No APK found in release</string>
+    <string name="update_check_error_unreachable">Couldn\'t reach GitHub. Check the internet connection and try again.</string>
 
     <!-- Update dialog + version picker -->
     <string name="update_dialog_available_title">Update available</string>
@@ -735,6 +806,9 @@
 
     <!-- Update channel selector (Settings → About) -->
     <string name="settings_update_channel_title">Update channel</string>
+    <string name="settings_auto_update_title">Install updates automatically</string>
+    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the daemon runs. Requires Wi-Fi confirmed unmetered by Android (including your network Metered setting; refuses if that setting cannot be read), ACC off for 30 minutes, Sentry off and no recording. Vehicle-ON-only mode cannot install automatically because its daemon stops at ACC off. Requires a newer release label and versionCode, with the same APK signing key; custom builds with older labels may still be replaced. OverDrive restarts after installation.</string>
+    <string name="settings_auto_update_save_failed">Could not save automatic update preference</string>
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
     <string name="settings_update_channel_alpha_desc">The stable release. Every published version is kept — pick any to install (downgrades allowed). Recommended for everyday use.</string>
@@ -752,7 +826,6 @@
     <string name="toast_failed_to_save_short">Failed to save</string>
     <string name="toast_failed_with_message">Failed: %1$s</string>
     <string name="toast_camera_id_set">Camera %1$d set — next ACC cycle</string>
-    <string name="toast_clearing_camera_config">Clearing camera config…</string>
     <string name="toast_restarting_camera_daemon">Restarting camera daemon…</string>
     <string name="toast_camera_daemon_restarting">Camera daemon restarting with full probe</string>
     <string name="toast_camera_restart_failed">Config cleared but daemon restart failed. Please restart manually.</string>
@@ -761,12 +834,16 @@
     <string name="toast_failed_with_message_x">Failed: %1$s</string>
     <string name="toast_soh_reset_success">SOH estimation reset — will recalculate from next data</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
     <string name="toast_soh_reset_failed_with_message">Reset failed: %1$s</string>
     <string name="toast_select_at_least_one_category">Select at least one category</string>
     <string name="toast_reset_failed_with_error">Reset failed: %1$s</string>
     <string name="toast_traffic_monitor_enabling">Enabling Traffic Monitor…</string>
     <string name="toast_traffic_monitor_disabling">Disabling Traffic Monitor…</string>
     <string name="toast_traffic_monitor_persist_failed">Applied, but the preference could not be saved — it will not survive a firmware update.</string>
+    <string name="toast_traffic_monitor_still_enabled">Traffic Monitor is still enabled — the change did not take effect.</string>
+    <string name="toast_traffic_monitor_still_disabled">Traffic Monitor is still disabled — the change did not take effect.</string>
+    <string name="toast_traffic_monitor_state_unknown">Could not confirm the Traffic Monitor state. Check it again.</string>
 
     <string name="dialog_close">Close</string>
     <string name="dialog_reset">Reset</string>
@@ -785,6 +862,16 @@
     <string name="dialog_reset_following_title">Reset the following?</string>
     <string name="dialog_reset_following_message">This cannot be undone.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Reset complete</string>
+    <string name="dialog_reset_partial_title">Reset finished with errors</string>
+    <string name="reset_category_failed">failed</string>
+    <plurals name="reset_result_rows">
+        <item quantity="one">(%d row)</item>
+        <item quantity="other">(%d rows)</item>
+    </plurals>
+    <plurals name="reset_result_files">
+        <item quantity="one">(%d file)</item>
+        <item quantity="other">(%d files)</item>
+    </plurals>
 
     <string name="dialog_traffic_cannot_check_title">Cannot Check Status</string>
     <string name="dialog_traffic_cannot_check_message">ADB connection is not ready yet.\n\nThe app needs ADB access to manage system packages. Please ensure:\n\n• USB Debugging is enabled in Developer Options\n• The ADB authorization prompt has been accepted\n\nThe status will update automatically once connected.</string>
@@ -827,6 +914,7 @@
     <string name="toast_token_regenerated_restart">Token regenerated. Daemon may need restart to apply.</string>
     <string name="toast_token_regenerated_no_notify">Token regenerated. Could not notify daemon.</string>
     <string name="toast_token_regenerated">Token regenerated</string>
+    <string name="toast_token_regenerate_failed">Couldn\'t change the token. Nothing changed, so try again.</string>
     <string name="dashboard_no_tunnel">No tunnel running</string>
     <string name="dashboard_starting_zrok">Starting Zrok tunnel…</string>
     <string name="dashboard_starting_cloudflared">Starting Cloudflared tunnel…</string>
@@ -865,9 +953,17 @@
     <string name="cloudflared_no_output">cloudflared produced no output</string>
     <string name="cloudflared_start_cancelled">Cloudflared was stopped before it started</string>
     <string name="daemon_status_prepare_failed">Could not prepare daemon start: %1$s</string>
+    <!-- ADB shell failures on the daemon cards; %1$s / %2$s carry raw shell output or error detail. -->
+    <string name="adb_error_port_closed">ADB is not enabled (port 5555 closed)</string>
+    <string name="adb_error_auth_pending">Waiting for ADB authorization: accept the Android prompt</string>
+    <string name="adb_error_deadline">ADB command timed out (%1$d s)</string>
+    <string name="adb_error_exit_code">Exit code %1$d: %2$s</string>
+    <string name="adb_error_script_write_failed">Could not write the script: %1$s</string>
+    <string name="adb_error_execution_failed">Execution failed: %1$s</string>
     <string name="cloudflared_error_paid_token">Paid version requires a token</string>
     <string name="zrok_error_no_token">❌ No Zrok token configured. Tap to configure.</string>
     <string name="singbox_status_running">Sing-box proxy running on port 8119</string>
+    <string name="singbox_not_configured">This build has no proxy server configured, so the sing-box proxy is off.</string>
     <string name="cloudflared_error_launch_timeout">Cloudflared launch timed out</string>
     <string name="cloudflared_error_launch_failed">Cloudflared launch failed: %1$s</string>
     <string name="cloudflared_error_binary_missing">libcloudflared.so not found. Add it to jniLibs/arm64-v8a/</string>
@@ -878,6 +974,54 @@
     <string name="cloudflared_error_url_timeout">Timed out waiting for tunnel URL</string>
     <string name="cloudflared_error_proxy">Proxy Error: Is sing-box running on port 8119?\n%1$s</string>
     <string name="cloudflared_error_connection">Cloudflared connection error: %1$s</string>
+    <!-- Daemon card error texts from the launchers; %1$s etc. carry names and raw error output. -->
+    <string name="daemon_err_service_start_failed">Service start failed: %1$s</string>
+    <string name="daemon_err_free_tunnel_stop_failed">Could not stop the free tunnel before switching to paid: %1$s</string>
+    <string name="daemon_err_still_running_after_kill">%1$s is still running after kill</string>
+    <string name="daemon_err_tunnel_stop_unverified">Could not verify that the tunnel stopped</string>
+    <string name="daemon_err_tunnel_stop_failed">Failed to stop tunnel: %1$s</string>
+    <string name="daemon_err_tailscale_no_url">Failed to get tailscale url. Are you logged in?</string>
+    <string name="daemon_err_tailscale_start_failed">Failed to start tailscale daemon: %1$s</string>
+    <string name="daemon_err_install_failed">Failed to install %1$s: %2$s</string>
+    <string name="daemon_err_update_failed">Failed to update %1$s: %2$s</string>
+    <string name="daemon_err_start_failed">Failed to start %1$s: %2$s</string>
+    <string name="daemon_err_restart_failed">Failed to restart %1$s: %2$s</string>
+    <string name="daemon_err_location_start_failed">Location service start failed: %1$s</string>
+    <string name="daemon_err_location_grant_failed">Failed to grant Location permissions: %1$s</string>
+    <string name="daemon_err_lib_missing">%1$s not found. Add it to %2$s</string>
+    <string name="daemon_err_singbox_source_check_failed">Failed to check sing-box source: %1$s</string>
+    <string name="daemon_err_write_config_failed">Failed to write config: %1$s</string>
+    <string name="daemon_err_startup_timeout">Startup timed out</string>
+    <string name="daemon_err_startup_timeout_log">Startup timed out. Log:\n%1$s</string>
+    <string name="daemon_err_failed_to_start_log">%1$s failed to start. Log:\n%2$s</string>
+    <string name="daemon_err_process_not_found">%1$s process not found and no log output</string>
+    <string name="daemon_err_process_not_found_debug">%1$s process not found and no log output.\nDebug: %2$s</string>
+    <string name="daemon_err_launch_in_progress">%1$s launch already in progress</string>
+    <string name="daemon_err_failed_log">%1$s failed:\n%2$s</string>
+    <string name="daemon_err_not_found">%1$s not found</string>
+    <string name="daemon_err_not_found_no_log">%1$s not found and no log</string>
+    <string name="daemon_err_verify_failed">Failed to verify %1$s: %2$s</string>
+    <string name="daemon_err_stopped_by_user">Daemon was stopped by the user</string>
+    <string name="daemon_err_stopped_by_system">Daemon was stopped by the system (%1$s)</string>
+    <string name="daemon_err_telegram_check_failed">Could not check the Telegram daemon: %1$s</string>
+    <string name="daemon_err_watchdog_write_failed">Watchdog script write failed: %1$s</string>
+    <string name="daemon_err_watchdog_launch_failed">Watchdog launch failed: %1$s</string>
+    <string name="daemon_err_disable_failed">Failed to disable: %1$s</string>
+    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Daemons settings.</string>
+    <string name="daemon_err_zrok_prepare_failed">Failed to prepare zrok</string>
+    <string name="daemon_err_zrok_prepare_failed_detail">Failed to prepare zrok: %1$s</string>
+    <string name="daemon_err_zrok_env_limit">❌ Zrok environment limit reached: %1$s</string>
+    <string name="daemon_err_zrok_enable_failed">Failed to enable zrok: %1$s</string>
+    <string name="daemon_err_zrok_token_undecryptable">Reserved token could not be decrypted. Retry shortly, or re-set it from the app UI.</string>
+    <string name="daemon_err_zrok_reserve_retries">Failed to reserve URL after multiple attempts</string>
+    <string name="daemon_err_zrok_reserve_url_failed">Failed to reserve URL: %1$s</string>
+    <string name="daemon_err_zrok_reserve_failed">Reserve failed: %1$s</string>
+    <string name="daemon_err_zrok_connection">Zrok connection error: %1$s</string>
+    <string name="daemon_err_zrok_invalid_token">Invalid zrok token. Please check your token.</string>
+    <string name="daemon_err_zrok_identity_missing">Identity not found. Device may need re-registration.</string>
+    <string name="daemon_err_stale_stop_failed">Could not stop the stale %1$s process for update</string>
+    <string name="daemon_err_reported_error">%1$s error</string>
+    <string name="daemon_err_tailscale_stale_stop_failed">Could not stop the stale tailscale daemon for update</string>
     <string name="daemon_uptime_fmt">Uptime: %1$s</string>
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="toast_cloudflared_encrypt_failed">Could not secure Cloudflared token.</string>
@@ -945,9 +1089,31 @@
     <string name="logs_send_upload_desc">Sends the log to us and gives you a short code. Easiest for support.</string>
     <string name="logs_send_share">Share file…</string>
     <string name="logs_send_share_desc">Save or send the log yourself via the share sheet.</string>
+    <string name="logs_section_hint">Choose the log that best matches the issue. If you\'re unsure, send Camera first; for remote-access problems, also send the tunnel you use.</string>
+    <string name="logs_when_to_send_prefix">"Send this log when: "</string>
+    <!-- Daemon log triage (default locale). Keep aligned with DaemonLogPaths.java; Hebrew in values-he. -->
+    <string name="logs_desc_camera_component">Core OverDrive service — WebUI, HTTP/API, camera feeds and streaming, plus shared vehicle/app integrations.</string>
+    <string name="logs_desc_camera_send_when">the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches.</string>
+    <string name="logs_desc_accsentry_component">Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry-mode coordination, screen/backlight and MCU wake.</string>
+    <string name="logs_desc_accsentry_send_when">ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry-mode activation behaves incorrectly.</string>
+    <string name="logs_desc_sentry_component">System keep-awake service — ACC lock, wake lock, and app/network allowlisting.</string>
+    <string name="logs_desc_sentry_send_when">the head unit sleeps unexpectedly, OverDrive is suspended while parked, or background/network access is lost.</string>
+    <string name="logs_desc_telegram_component">Telegram bot service — command polling, command execution and bot replies/notifications.</string>
+    <string name="logs_desc_telegram_send_when">the bot does not respond, commands fail, or Telegram notifications are missing.</string>
+    <string name="logs_desc_cloudflared_component">Cloudflare remote-access tunnel.</string>
+    <string name="logs_desc_cloudflared_send_when">the Cloudflare tunnel will not start, its URL is unavailable, or remote access through Cloudflare fails.</string>
+    <string name="logs_desc_zrok_component">zrok remote-sharing tunnel — reserved/public share and proxy startup.</string>
+    <string name="logs_desc_zrok_send_when">a zrok share or URL fails to start, cannot be reached, or disconnects.</string>
+    <string name="logs_desc_tailscale_component">Tailscale VPN/tailnet service — device connectivity, tunnel and optional proxy/ADB endpoints.</string>
+    <string name="logs_desc_tailscale_send_when">the vehicle disappears from your tailnet, Tailscale connectivity fails, or its configured endpoint/proxy is unreachable.</string>
+    <string name="logs_desc_wireguard_component">WireGuard tunnel (wgproxy) — WireGuard interface and tunnel traffic.</string>
+    <string name="logs_desc_wireguard_send_when">the WireGuard tunnel fails to start, handshake/connectivity fails, or traffic does not pass through it.</string>
+    <string name="logs_desc_singbox_component">sing-box proxy service — local proxy process and configured outbound routing.</string>
+    <string name="logs_desc_singbox_send_when">the proxy will not start, proxy routing is incorrect, or apps cannot reach the network through the proxy.</string>
     <string name="logs_uploading_title">Uploading log…</string>
     <string name="logs_uploading_subtitle">Redacting secrets and sending securely</string>
     <string name="logs_uploaded_title">Log uploaded</string>
+    <string name="toast_log_upload_failed">Log upload failed: %1$s</string>
     <string name="logs_uploaded_instructions">Share this code with us, along with a note on what you were doing when it broke. Post it on Discord, GitHub Issues or WhatsApp — links are on the About screen.</string>
     <string name="logs_uploaded_privacy">Secrets redacted · the log auto-expires</string>
     <string name="logs_copy_code">Copy code</string>
@@ -967,6 +1133,10 @@
     <string name="toast_evidence_pack_ready">Evidence pack ready</string>
     <string name="toast_evidence_pack_unavailable">This recording is not indexed yet</string>
     <string name="toast_evidence_pack_failed">Could not create evidence pack: %1$s</string>
+    <string name="evidence_pack_error_create">The OverDrive service did not respond correctly</string>
+    <string name="evidence_pack_error_download">The download from the OverDrive service failed</string>
+    <string name="evidence_pack_error_invalid">The downloaded file is invalid</string>
+    <string name="evidence_pack_error_storage">The file could not be saved on the head unit</string>
     <string name="error_unknown">Unknown error</string>
     <string name="toast_recording_deleted">Recording deleted</string>
     <string name="toast_recording_delete_failed">Failed to delete recording</string>
@@ -999,6 +1169,26 @@
     <string name="recording_lib_selected_count">%1$d selected</string>
     <string name="video_player_playback_error">Playback error</string>
     <string name="video_player_no_events">No events</string>
+    <plurals name="video_player_legend_person">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+    <plurals name="video_player_legend_car">
+        <item quantity="one">%1$d car</item>
+        <item quantity="other">%1$d cars</item>
+    </plurals>
+    <plurals name="video_player_legend_bike">
+        <item quantity="one">%1$d bike</item>
+        <item quantity="other">%1$d bikes</item>
+    </plurals>
+    <plurals name="video_player_legend_animal">
+        <item quantity="one">%1$d animal</item>
+        <item quantity="other">%1$d animals</item>
+    </plurals>
+    <plurals name="video_player_legend_motion">
+        <item quantity="one">%1$d motion</item>
+        <item quantity="other">%1$d motions</item>
+    </plurals>
     <string name="daemon_configuration_required">Configuration required</string>
     <string name="daemon_configuration_message">%1$s</string>
 
@@ -1009,6 +1199,7 @@
     <string name="nav_page_mqtt">MQTT</string>
     <string name="nav_page_byd_cloud">BYD Cloud</string>
     <string name="nav_page_remote_access">Proximity</string>
+    <string name="nav_page_notifications">Notifications</string>
     <string name="nav_page_assistant">Assistant</string>
 
     <!-- StatusOverlayService persistent notification (foreground service) -->
@@ -1043,6 +1234,7 @@
     <string name="rail_key_mapping">Key Mapping</string>
     <string name="rail_seat_positions">Seat Positions</string>
     <string name="rail_integrations">Integrations</string>
+    <string name="rail_notifications">Notifications</string>
     <string name="rail_diagnostics">Diagnostics</string>
     <string name="rail_settings">Settings</string>
     <string name="rail_expand">Show navigation labels</string>
@@ -1053,6 +1245,7 @@
     <string name="settings_section_recording">Recording</string>
     <string name="settings_section_surveillance">Surveillance</string>
     <string name="settings_section_daemons">Daemons</string>
+    <string name="settings_section_service_mode">Service Mode</string>
     <string name="settings_section_privacy">Privacy &amp; data</string>
     <string name="settings_section_overlay">Status overlay</string>
     <string name="settings_section_security">Security</string>
@@ -1065,8 +1258,7 @@
     <string name="settings_overlay_replay_subtitle">Show the CLIP badge: green while a replay records, blue for 5s once saved, red when it fails. Appears only when a replay binding or automation exists.</string>
     <string name="settings_overlay_roadsense_title">RoadSense overlay</string>
     <string name="settings_overlay_roadsense_subtitle">Show the floating RoadSense pill and hazard card while RoadSense is enabled.</string>
-    <string name="settings_overlay_chip_opacity">Chip visibility</string>
-    <string name="settings_overlay_chip_opacity_subtitle">Higher = more prominent. Range 10 to 100 (percent shown at right).</string>
+    <string name="settings_overlay_chip_opacity">Indicator transparency</string>
     <string name="settings_overlay_chip_opacity_value">%1$d%%</string>
     <string name="settings_overlay_icon_opacity">Icon transparency</string>
     <string name="settings_overlay_icon_opacity_value">%1$d%%</string>
@@ -1083,7 +1275,7 @@
     <string name="settings_remote_listener_title" tools:ignore="MissingTranslation">Enable cabin listener</string>
     <string name="settings_remote_listener_subtitle" tools:ignore="MissingTranslation">Allow authenticated Live View and Communicate sessions to hear the cabin microphone while the car is on.</string>
     <string name="settings_remote_audio_channel_title" tools:ignore="MissingTranslation">Voice compatibility</string>
-    <string name="settings_remote_audio_channel_subtitle" tools:ignore="MissingTranslation">Media keeps the existing speaker and microphone paths. Navigation matches Di+ routing and 8 kHz microphone capture.</string>
+    <string name="settings_remote_audio_channel_subtitle" tools:ignore="MissingTranslation">Media keeps the existing speaker and microphone paths. Navigation matches BYD routing and 8 kHz microphone capture.</string>
     <string name="settings_remote_audio_channel_media" tools:ignore="MissingTranslation">Media</string>
     <string name="settings_remote_audio_channel_navigation" tools:ignore="MissingTranslation">Navigation</string>
     <string name="settings_remote_output_override_title">Use custom voice level</string>
@@ -1203,6 +1395,7 @@
     <string name="settings_about_contributors_title">Contributors</string>
     <string name="settings_about_supporters_title">Supporters</string>
     <string name="settings_about_thanks_empty">List populates as people pitch in.</string>
+    <string name="settings_about_tier_hall_of_fame">Hall of Fame</string>
     <string name="settings_about_tier_diamond">Diamond</string>
     <string name="settings_about_tier_platinum">Platinum</string>
     <string name="settings_about_tier_gold">Gold</string>
@@ -1226,6 +1419,28 @@
     <string name="recordings_segment_replays">Replays</string>
     <string name="recordings_segment_surveillance">Surveillance</string>
     <string name="recordings_action_settings">Settings</string>
+    <!-- BYD's own dashcam clips on the microSD card: read-only list opened from the Recordings header. -->
+    <string name="factory_dvr_title">BYD dashcam</string>
+    <string name="factory_dvr_open">BYD dashcam clips</string>
+    <string name="factory_dvr_refresh">Refresh</string>
+    <string name="factory_dvr_scanning">Looking for BYD dashcam clips on the microSD card…</string>
+    <string name="factory_dvr_no_card">No microSD card found. BYD\'s dashcam saves its clips there.</string>
+    <string name="factory_dvr_not_found">No BYD dashcam folder found on the microSD card.</string>
+    <string name="factory_dvr_unreadable">OverDrive can\'t read %1$s.</string>
+    <string name="factory_dvr_empty">No video clips in %1$s.</string>
+    <plurals name="factory_dvr_summary">
+        <item quantity="one">%1$d clip · %2$s</item>
+        <item quantity="other">%1$d clips · %2$s</item>
+    </plurals>
+    <string name="factory_dvr_summary_newest">Newest %1$d of %2$d clips · %3$s</string>
+    <string name="factory_dvr_partial">Some folders could not be scanned in full.</string>
+    <string name="factory_dvr_save_copy">Save a copy</string>
+    <string name="factory_dvr_saving">Saving a copy of %1$s…</string>
+    <string name="factory_dvr_saved">Saved a copy of %1$s.</string>
+    <string name="factory_dvr_save_failed">Couldn\'t save a copy of %1$s.</string>
+    <string name="factory_dvr_no_picker">This head unit has no file picker to save copies with.</string>
+    <string name="factory_dvr_clip_gone">That clip is no longer on the card. Refresh the list.</string>
+    <string name="factory_dvr_save_busy">A copy is still being saved.</string>
     <!-- Hero subtitle: "%1$d today · %2$d total · %3$s" where %3$s is a pre-formatted size like "42 GB". -->
     <string name="recordings_summary_format">%1$d today · %2$d total · %3$s</string>
     <!-- Header text when the daemon's recordings index is down. The counters
@@ -1250,6 +1465,12 @@
     <string name="recording_preview_duration">Duration</string>
     <string name="recording_preview_storage">Storage</string>
     <string name="recording_preview_file_size">File size</string>
+    <!-- Recording file sizes; %1$s is the number already formatted for the language (e.g. "12.3"). -->
+    <string name="recording_size_tb">%1$s TB</string>
+    <string name="recording_size_gb">%1$s GB</string>
+    <string name="recording_size_mb">%1$s MB</string>
+    <string name="recording_size_kb">%1$s KB</string>
+    <string name="recording_size_b">%1$s B</string>
     <string name="recording_preview_storage_internal">Internal</string>
     <string name="recording_preview_storage_sd">SD card</string>
     <string name="recording_preview_storage_usb">USB</string>
@@ -1414,6 +1635,8 @@
     <string name="scratch_root_working">Switching daemon storage…</string>
     <string name="scratch_root_failed">Could not switch daemon storage: %1$s</string>
     <string name="scratch_root_failed_adb">ADB shell is not reachable. Enable USB/wireless debugging and try again.</string>
+    <string name="scratch_root_failed_no_ack">the ADB shell did not confirm the change</string>
+    <string name="scratch_root_failed_pref">the setting could not be saved</string>
     <string name="scratch_root_restart">Restart now</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
 
@@ -1511,6 +1734,9 @@
     <string name="vehicle_dialog_summary_effective">Effective: %1$.1f kWh</string>
     <string name="vehicle_dialog_summary_calibration">Last calibrated: %1$.1f%% on %2$s</string>
     <string name="vehicle_dialog_soh_unavailable">unavailable</string>
+    <string name="vehicle_dialog_soh_vehicle">%1$.1f%% (vehicle)</string>
+    <string name="vehicle_dialog_soh_live">%1$.1f%% (live)</string>
+    <string name="vehicle_dialog_soh_last_charge">%1$.1f%% (from last charge)</string>
     <!-- Combined Recordings+Storage chip: e.g. "8.4 GB used · 12 GB free" -->
     <string name="dashboard_metric_storage_chip">%1$s used · %2$s free</string>
     <string name="dashboard_metric_storage_chip_pending">Storage —</string>
@@ -1551,6 +1777,7 @@
     <string name="settings_section_surveillance_subtitle">Detection zones, schedule, motion sensitivity.</string>
     <string name="settings_section_storage_subtitle">Where recordings go, space limits, BYD dashcam cleanup.</string>
     <string name="settings_section_daemons_subtitle">Cloudflared, Zrok, Telegram, MQTT runners.</string>
+    <string name="settings_section_service_mode_subtitle">Temporarily hide apps and restore them after a dealer visit.</string>
 
     <!-- About / data row subtitles -->
     <string name="settings_about_row_title">About OverDrive</string>
@@ -1569,6 +1796,137 @@
     <string name="settings_theme_active_dark_caption">Dark theme is always on.</string>
     <string name="settings_language_count_format">%1$d of %2$d languages available</string>
     <string name="settings_language_card_title">Display language</string>
+    <!-- lv2-bar: Settings → Appearance, Repair BYD bar -->
+    <string name="settings_bar_repair_title">Repair BYD bar</string>
+    <string name="settings_bar_repair_desc">If BYD\'s bar is missing, or apps stop short of the bottom of the screen, this puts the bar settings back: first what OverDrive saved before changing them, then the factory defaults.</string>
+    <string name="settings_bar_repair_status_idle">Tap to check and repair</string>
+    <string name="settings_bar_repair_status_running">Checking…</string>
+    <string name="settings_bar_repair_status_nothing">Nothing to repair: BYD\'s bar settings are as they should be</string>
+    <string name="settings_bar_repair_status_fixed">Repaired: BYD\'s bar settings are back to normal</string>
+    <string name="settings_bar_repair_status_failed">Couldn\'t repair everything. Restart the head unit and try again.</string>
+    <!-- lv2-fixcore: Settings → Appearance, Bottom margin (per-app margins above OverDrive's bar) -->
+    <string name="settings_bar_margins_title">Bottom margin</string>
+    <string name="settings_bar_margins_desc">The space apps leave above OverDrive\'s bar. If an app leaves a gap above the bar, or puts controls under it, give it a margin of its own.</string>
+    <string name="settings_bar_margins_all">All apps</string>
+    <string name="settings_bar_margins_add">Add an app</string>
+    <string name="settings_bar_margins_note">A change applies the next time that app comes to the front.</string>
+    <string name="settings_bar_margins_same">Same as the bar</string>
+    <string name="settings_bar_margins_more_fmt">%1$d px more</string>
+    <string name="settings_bar_margins_less_fmt">%1$d px less</string>
+    <string name="settings_bar_margins_less_glyph">−</string>
+    <string name="settings_bar_margins_more_glyph">+</string>
+    <string name="settings_bar_margins_less">Smaller margin</string>
+    <string name="settings_bar_margins_more">Larger margin</string>
+    <string name="settings_bar_margins_remove">Use the margin for all apps</string>
+    <string name="settings_bar_margins_pick">Choose an app</string>
+    <string name="settings_bar_margins_none_left">Every app already has its own margin.</string>
+    <string name="settings_bar_margins_failed">Couldn\'t save the margin: OverDrive needs its system permissions back (run the setup again).</string>
+    <!-- lv2-bundle: Settings → Appearance, Home launcher -->
+    <string name="settings_launcher_title">Home launcher</string>
+    <string name="settings_launcher_desc">OverDrive comes with its own home screen for the car. It stays off until you turn it on, and BYD\'s home is always one tap away.</string>
+    <string name="settings_launcher_core_missing">OverDrive\'s background service isn\'t running, so these controls wait until it starts.</string>
+    <string name="settings_launcher_installed_label">Installed</string>
+    <string name="settings_launcher_bundled_label">Comes with this app</string>
+    <string name="settings_launcher_home_label">Home screen</string>
+    <string name="settings_launcher_unknown">…</string>
+    <string name="settings_launcher_version">%1$s (%2$d)</string>
+    <string name="settings_launcher_not_installed">Not installed</string>
+    <string name="settings_launcher_none_bundled">None</string>
+    <string name="settings_launcher_home_ours">OverDrive Launcher</string>
+    <string name="settings_launcher_home_unset">Android asks each time</string>
+    <string name="settings_launcher_byd_home">BYD\'s home</string>
+    <string name="settings_launcher_installing">Installing the launcher…</string>
+    <string name="settings_launcher_checking">Checking the launcher…</string>
+    <string name="settings_launcher_working">Working…</string>
+    <string name="settings_launcher_update_due">Version %1$s is ready to install.</string>
+    <string name="settings_launcher_not_yet">It installs itself shortly after OverDrive starts.</string>
+    <string name="settings_launcher_retry_at">The install didn\'t finish. OverDrive tries again at %1$s.</string>
+    <string name="settings_launcher_refused">The launcher in this app didn\'t pass its checks, so it wasn\'t installed: %1$s</string>
+    <string name="settings_launcher_refused_plain">The launcher in this app didn\'t pass its checks, so it wasn\'t installed.</string>
+    <string name="settings_launcher_foreign">The installed launcher isn\'t signed by OverDrive, so OverDrive leaves it alone.</string>
+    <string name="settings_launcher_newer">The installed launcher is newer than the one in this app.</string>
+    <string name="settings_launcher_install_now">Install now</string>
+    <string name="settings_launcher_update_now">Update now</string>
+    <string name="settings_launcher_try_again">Try again</string>
+    <string name="settings_launcher_toggle_title">Use OverDrive Launcher</string>
+    <string name="settings_launcher_toggle_desc_on">On: it\'s in the app list and can be your home screen. Turning it off gives Home back to BYD\'s home.</string>
+    <string name="settings_launcher_toggle_desc_off">Off: it\'s hidden and never runs. BYD\'s home and bar stay as they are.</string>
+    <string name="settings_launcher_home_desc">Make default home turns the launcher on and makes Home open it. Restore BYD home gives Home and the bar back to BYD and turns the launcher off.</string>
+    <string name="settings_launcher_make_default">Make default home</string>
+    <string name="settings_launcher_restore">Restore BYD home</string>
+    <string name="settings_launcher_done_on">The launcher is on.</string>
+    <string name="settings_launcher_done_off">The launcher is off. Home opens %1$s.</string>
+    <string name="settings_launcher_done_default">Home now opens OverDrive Launcher.</string>
+    <string name="settings_launcher_done_restored">Home opens %1$s again, with BYD\'s bar, and the launcher is off.</string>
+    <string name="settings_launcher_done_restored_bar_failed">Home opens %1$s again and the launcher is off, but BYD\'s bar couldn\'t be checked. Use Repair BYD bar below.</string>
+    <string name="settings_launcher_done_checked">The launcher is up to date.</string>
+    <string name="settings_launcher_done_installed">Launcher %1$s is installed.</string>
+    <string name="settings_launcher_no_stock">No other home screen is installed, so OverDrive Launcher has to stay the home.</string>
+    <string name="settings_launcher_failed">That didn\'t work: %1$s</string>
+    <string name="settings_launcher_failed_on">The launcher couldn\'t be turned on. Try again.</string>
+    <string name="settings_launcher_failed_off">The launcher couldn\'t be turned off. Try again, or use Restore BYD home.</string>
+    <string name="settings_launcher_failed_default">Android didn\'t take OverDrive Launcher as the home. Try again, or choose it in Android settings.</string>
+    <string name="settings_launcher_failed_restore">BYD\'s home couldn\'t be put back. Try again.</string>
+    <string name="settings_launcher_failed_install">The launcher couldn\'t be installed. Try again later.</string>
+    <string name="settings_launcher_failed_not_installed">OverDrive Launcher isn\'t installed.</string>
+    <string name="settings_launcher_failed_generic">That didn\'t work. Try again.</string>
+    <string name="settings_launcher_failed_core">OverDrive\'s background service isn\'t reachable. Try again in a moment.</string>
+    <string name="settings_launcher_open_home_settings">Choose the home in Android settings</string>
+    <!-- lv2-fixcore: keeping HOME, and recovery (Home launcher card, the home notice, the recovery screen) -->
+    <string name="settings_launcher_recovery">Home didn\'t start? Recovery options</string>
+    <string name="home_notice_channel">Home screen</string>
+    <string name="home_notice_channel_desc">When something replaces the OverDrive home screen, or it keeps stopping.</string>
+    <string name="home_notice_taken_title">OverDrive home was replaced</string>
+    <string name="home_notice_taken_text">%1$s took over the home screen. Restore OverDrive home puts OverDrive back.</string>
+    <string name="home_notice_taken_text_unset">Android is asking which home screen to use. Restore OverDrive home puts OverDrive back.</string>
+    <string name="home_notice_failing_title">OverDrive home keeps stopping</string>
+    <string name="home_notice_failing_text">The OverDrive home screen closed several times in a row. Restart it, reset it or go back to BYD\'s home.</string>
+    <string name="home_notice_restore">Restore OverDrive home</string>
+    <string name="home_notice_restored">OverDrive home is back.</string>
+    <string name="home_recovery_title">Home didn\'t start?</string>
+    <string name="home_recovery_title_taken">OverDrive home was replaced</string>
+    <string name="home_recovery_title_failing">OverDrive home didn\'t start</string>
+    <string name="home_recovery_body">If the OverDrive home screen stays blank or keeps closing, try these in order.</string>
+    <string name="home_recovery_home_now">Home screen now: %1$s</string>
+    <string name="home_recovery_restart">Restart launcher</string>
+    <string name="home_recovery_restart_desc">Closes OverDrive Launcher and opens the home screen again. Your layouts stay.</string>
+    <string name="home_recovery_reset">Reset launcher</string>
+    <string name="home_recovery_reset_desc">Clears the launcher\'s layouts, settings and permissions, then starts it fresh.</string>
+    <string name="home_recovery_reset_confirm_title">Reset OverDrive Launcher?</string>
+    <string name="home_recovery_reset_confirm_text">Its home layouts, bar and dock settings and permissions are cleared, and it starts as if new. OverDrive\'s own settings and recordings aren\'t touched.</string>
+    <string name="home_recovery_restore_byd_desc">Gives the home screen and the bar back to BYD and turns OverDrive Launcher off.</string>
+    <string name="home_recovery_keep">Keep %1$s as the home screen</string>
+    <string name="home_recovery_keep_unset">Don\'t put OverDrive home back</string>
+    <string name="home_recovery_done_restarted">The launcher restarted.</string>
+    <string name="home_recovery_done_reset">The launcher was reset and started fresh.</string>
+    <string name="home_recovery_done_kept">OverDrive won\'t offer to put its home back until you make it the default again.</string>
+    <string name="home_recovery_needs_core">This needs a newer OverDrive background service. Update OverDrive and try again.</string>
+    <string name="home_recovery_failed_restart">The launcher couldn\'t be restarted. Try Reset launcher, or Restore BYD home.</string>
+    <string name="home_recovery_failed_reset">The launcher couldn\'t be reset. Try Restore BYD home.</string>
+    <string name="home_recovery_restore_failed">OverDrive home couldn\'t be put back. Try Restart launcher, or Restore BYD home.</string>
+    <!-- lv2-optin: the one-time invitation to try OverDrive Launcher, on the Dashboard (official builds only) -->
+    <string name="launcher_optin_title">Try OverDrive Launcher</string>
+    <string name="launcher_optin_body">OverDrive comes with a home screen built for your car. Everything you use most, readable at a glance.</string>
+    <string name="launcher_optin_point_data">Live car data</string>
+    <string name="launcher_optin_point_climate">Climate</string>
+    <string name="launcher_optin_point_music">Music</string>
+    <string name="launcher_optin_point_car">Your car in 3D</string>
+    <string name="launcher_optin_note">Nothing changes unless you turn it on. You can go back to BYD\'s home any time in Settings → Appearance → Home launcher.</string>
+    <string name="launcher_optin_not_now">Not now</string>
+    <string name="launcher_optin_turn_on">Turn on</string>
+    <string name="launcher_optin_working">Turning on OverDrive Launcher…</string>
+    <string name="launcher_optin_done">OverDrive Launcher is your home screen now.</string>
+    <string name="launcher_optin_on_not_home">OverDrive Launcher is on. To make it your home screen, use Make default home in Settings → Appearance → Home launcher.</string>
+    <string name="launcher_optin_failed">OverDrive Launcher couldn\'t be turned on. Try again in Settings → Appearance → Home launcher.</string>
+    <string name="launcher_optin_later">You can turn on OverDrive Launcher any time in Settings → Appearance → Home launcher.</string>
+    <string name="settings_drive_mode_window_title">Drive mode window</string>
+    <string name="settings_drive_mode_window_desc">Opens OverDrive in a large floating window so the car doesn\'t cover it when you leave P. This turns on floating windows for every app on the head unit; turning it off puts the previous system settings back.</string>
+    <string name="settings_drive_mode_window_status_off">Off</string>
+    <string name="settings_drive_mode_window_status_floating">On: OverDrive is in a floating window</string>
+    <string name="settings_drive_mode_window_status_waiting">On: OverDrive moves to a floating window the next time it\'s in front</string>
+    <string name="settings_drive_mode_window_status_restart">On, but the head unit didn\'t accept the floating window. Restart the head unit once and try again.</string>
+    <string name="settings_drive_mode_window_status_failed">Couldn\'t finish turning this on or off. Switch it again to retry.</string>
+    <string name="settings_drive_mode_window_status_error">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
 
     <!-- ============================================================ -->
     <!-- Vehicle data pane — manifest permissions + integrations       -->
@@ -1619,7 +1977,6 @@
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Security</string>
     <string name="settings_security_subtitle">Lock the OverDrive app so passengers and valets can\'t open it without your PIN.</string>
-    <string name="settings_security_stance_title">UI lock only</string>
     <string name="settings_security_stance_body">Surveillance, recording, deterrent, alerts, and background services keep running while the app is locked. The PIN gates the OverDrive interface, nothing else.</string>
     <string name="settings_security_overline_lock">App lock</string>
     <string name="settings_security_overline_recovery">If you forget your PIN</string>
@@ -1900,6 +2257,8 @@
     <string name="roadsense_map_then">then</string>
     <!-- Roundabout exit ordinal in the maneuver banner (%1$d = exit number) -->
     <string name="roadsense_map_exit_n">exit %1$d</string>
+    <!-- Turn banner distance when the turn is a few metres away -->
+    <string name="roadsense_map_turn_now">Now</string>
     <!-- Hazards-along-route pills (%1$d = count) -->
     <string name="roadsense_map_pill_severe">%1$d severe</string>
     <string name="roadsense_map_pill_moderate">%1$d moderate</string>
@@ -1923,6 +2282,12 @@
     <string name="roadsense_map_add_stop">Add stop</string>
     <string name="roadsense_map_add_stop_hint">Search a stop to add</string>
     <string name="roadsense_map_stop_removed">Stop removed</string>
+    <string name="roadsense_map_skip_stop">Skip stop</string>
+    <string name="roadsense_map_stop_passed">Passed %1$s</string>
+    <string name="roadsense_map_go_back">Go back</string>
+    <string name="roadsense_map_cluster_offer">Show it on the cluster too?</string>
+    <string name="roadsense_map_cluster_show">Show</string>
+    <string name="roadsense_map_cluster_failed">Couldn\'t show it on the cluster.</string>
     <string name="roadsense_map_remove_stop">Remove stop</string>
     <string name="roadsense_map_move_stop_up">Move stop up</string>
     <string name="roadsense_map_move_stop_down">Move stop down</string>
@@ -1971,6 +2336,7 @@
     <string name="carnav_navigate_fail">Car navigation declined the request</string>
     <string name="carnav_saved_ok">Saved to favourites</string>
     <string name="carnav_failed">Couldn\'t reach car navigation: %1$s</string>
+    <string name="carnav_unreachable">Couldn\'t reach car navigation</string>
     <!-- Shown after tapping an unset Home/Work chip: search picks the place to save. -->
     <string name="roadsense_map_search_to_save">Search a place to set as %1$s</string>
     <!-- Shown when re-entering the map with a previously-set trip restored. -->
@@ -1989,7 +2355,6 @@
     <!-- Projection screen (cast an app to the driver cluster + live mirror) -->
     <string name="projection_hero_title">Projection</string>
     <string name="projection_hero_subtitle">Cast an app to the driver cluster and mirror it here.</string>
-    <string name="projection_pick_app">Choose an app to project</string>
     <string name="projection_cast">Cast to cluster</string>
     <string name="projection_stop">Stop</string>
     <string name="projection_cast_failed">Couldn\'t cast that app to the cluster.</string>
@@ -2013,7 +2378,6 @@
     <!-- Cluster window layout: presets + aspect lock. The box positions the cast app ON the
          driver cluster; the head-unit view is a live mirror of the whole cluster. -->
     <string name="projection_window_title">Cluster window</string>
-    <string name="projection_window_desc">Position the cast app on the driver cluster. Presets snap it to common layouts; Resize window lets you drag it freely.</string>
     <string name="projection_preset_full">Full</string>
     <string name="projection_preset_left">Left half</string>
     <string name="projection_preset_right">Right half</string>
@@ -2033,6 +2397,12 @@
     <string name="projection_autostart_conflict_body">RoadSense is set to auto-project the map to the driver cluster when the car powers on. The cluster can only show one thing at a time. Turn that off and auto-start this app instead?</string>
     <string name="projection_autostart_conflict_confirm">Use this app</string>
     <string name="projection_app_uninstalled">That app is no longer installed.</string>
+    <!-- Cluster overlay switches (same settings as RoadSense → Map → Cluster projection) -->
+    <string name="projection_speed_overlay_title">Show speed on cluster</string>
+    <string name="projection_speed_overlay_desc">Overlay your current speed on anything projected to the cluster: apps, the map or the blind-spot camera. Same setting as in RoadSense. (Hidden while this screen\'s mirror is open.)</string>
+    <string name="projection_adas_hide_title">Hide ADAS box while projecting</string>
+    <string name="projection_adas_hide_desc">Hide the car\'s driver-assist (ADAS) box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
+    <string name="projection_setting_save_failed">Could not save this setting.</string>
 
     <!-- Cluster transport (which OEM protocol drives the cluster projection) -->
     <string name="projection_transport_title">Cluster transport</string>
@@ -2081,6 +2451,9 @@
     <string name="network_clients_empty">No devices connected.</string>
     <!-- IP address, then MAC address -->
     <string name="network_client_meta_fmt">%1$s · %2$s</string>
+    <!-- Client with no hostname: last two bytes of its MAC address -->
+    <string name="network_client_name_fmt">Device %1$s</string>
+    <string name="network_client_name_default">Device</string>
 
     <string name="network_limit_section">Data limit</string>
     <string name="network_limit_hint">Data limit (MB)</string>
@@ -2111,6 +2484,17 @@
     <string name="network_warn_body">This head unit has one WiFi radio, so it cannot host a hotspot and stay on a WiFi network at the same time. While the hotspot is on, the car disconnects from WiFi and uses the built-in SIM\'s mobile data for itself and for every connected device. WiFi comes back when you turn the hotspot off.</string>
     <string name="network_warn_continue">Turn on hotspot</string>
     <string name="network_warn_cancel">Cancel</string>
+    <!-- Hotspot state line when it is off after a failure, and failure toasts. -->
+    <string name="network_hotspot_err_data_limit">data limit reached</string>
+    <string name="network_hotspot_err_keepalive">could not suppress the WiFi keep-alive</string>
+    <string name="network_hotspot_err_start_failed">start failed</string>
+    <string name="network_hotspot_err_ap_failed">access point failed</string>
+    <string name="network_hotspot_toast_data_limit">data limit reached — raise or reset the limit first</string>
+    <string name="network_hotspot_toast_prepare_failed">could not prepare the radio — try again</string>
+    <string name="network_hotspot_toast_start_failed">could not start the hotspot</string>
+    <string name="network_hotspot_toast_stop_failed">stop reported a failure</string>
+    <string name="network_hotspot_limit_title">Hotspot data limit reached</string>
+    <string name="network_hotspot_limit_body_fmt">The hotspot used its %1$d MB limit and has been turned off.</string>
 
     <string name="toast_share_failed">Share failed</string>
     <string name="rail_collapse_label">Collapse</string>
@@ -2145,4 +2529,219 @@
     <string name="voice_enroll_learning">Learning your voice…</string>
     <string name="voice_enroll_done">Got it — OverDrive knows your voice now</string>
     <string name="voice_enroll_failed">Couldn\'t learn your voice. Try again in a quiet car</string>
+    <string name="settings_native_vehicle_overline">Manual vehicle profile</string>
+    <string name="settings_native_vehicle_profile_title">Native vehicle controls</string>
+    <string name="settings_native_vehicle_profile_off">Off · compatibility unverified</string>
+    <string name="settings_native_vehicle_profile_on">On · compatibility unverified · manual actions only</string>
+    <string name="settings_native_vehicle_enable_title">Enable unverified controls?</string>
+    <string name="settings_native_vehicle_enable_body">These controls are disabled by default and have not been verified for this vehicle. Enabling them only reveals manual actions. It does not enable remote control or automation.</string>
+    <string name="settings_native_vehicle_enable_action">Enable manual actions</string>
+    <string name="settings_native_vehicle_save_failed">Could not save the manual vehicle profile.</string>
+    <string name="settings_native_vehicle_actions_title">Choose manual action</string>
+    <string name="settings_native_vehicle_confirm_title">Confirm vehicle action</string>
+    <string name="settings_native_vehicle_confirm_body">Send “%1$s”? Check the vehicle is safe before continuing.</string>
+    <string name="settings_native_vehicle_send_action">Send action</string>
+    <string name="settings_native_vehicle_result_accepted">Request accepted. Physical movement has not been verified.</string>
+    <string name="settings_native_vehicle_result_completed">Request completed successfully. Physical movement was not verified.</string>
+    <string name="settings_native_vehicle_result_rejected">Request rejected. No successful action was reported.</string>
+    <string name="settings_native_vehicle_result_unknown">Outcome unknown. Do not repeat the action until you check the vehicle.</string>
+    <string name="settings_native_vehicle_tailgate_open">Open tailgate</string>
+    <string name="settings_native_vehicle_tailgate_close">Close tailgate</string>
+    <string name="settings_native_vehicle_ac_on">Turn climate power on</string>
+    <string name="settings_native_vehicle_ac_off">Turn climate power off</string>
+    <string name="settings_native_vehicle_sunroof_open">Open sunroof</string>
+    <string name="settings_native_vehicle_sunroof_close">Close sunroof</string>
+    <string name="settings_native_vehicle_sunroof_tilt">Tilt sunroof</string>
+    <string name="settings_native_vehicle_sunroof_stop">Stop sunroof</string>
+    <string name="settings_native_vehicle_sunroof_updip">Raise sunroof</string>
+    <string name="settings_native_vehicle_sunroof_comfort">Move sunroof to comfort position</string>
+    <string name="settings_native_vehicle_sunshade_open">Open sunshade</string>
+    <string name="settings_native_vehicle_sunshade_close">Close sunshade</string>
+    <string name="settings_native_vehicle_hazards_on">Turn hazard lights on</string>
+    <string name="settings_native_vehicle_hazards_off">Turn hazard lights off</string>
+    <string name="settings_dilink5_adb_overline">Manual BYD ADB tools</string>
+    <string name="settings_dilink5_adb_description">These manual tools can request ADB network access on compatible BYD firmware. ADB authentication remains required, and accepted requests do not prove that ADB is connected.</string>
+    <string name="settings_dilink5_adb_automatic_restore">DiLink 5 · Automatically restore ADB on validated Wi‑Fi networks</string>
+    <string name="settings_dilink5_adb_dialog_confirm">DiLink 5 · Automatically confirm the wireless debugging dialog</string>
+    <string name="settings_dilink5_adb_recover">DiLink 5 · Recover authenticated ADB</string>
+    <string name="settings_dilink5_adb_cancel_recovery">DiLink 5 · Cancel manual recovery</string>
+    <string name="settings_dilink5_adb_recover_confirm_title">Allow an ADB recovery attempt?</string>
+    <string name="settings_dilink5_adb_recovery_not_needed">Authenticated ADB is already available. Permission and helper health were checked separately.</string>
+    <string name="settings_dilink5_adb_recovery_restored">Authenticated ADB was restored and helper startup was requested.</string>
+    <string name="settings_dilink5_adb_classic_restart">Restart ADB in classic mode</string>
+    <string name="settings_dilink5_adb_classic_description">DiLink 5: when ADB doesn\'t come back, ask BYD\'s settings service to turn on classic wireless ADB on port 5555 and reconnect. Doesn\'t need Wi-Fi.</string>
+    <string name="settings_dilink5_adb_classic_confirm_title">Restart ADB in classic mode?</string>
+    <string name="settings_dilink5_adb_classic_confirm_body">OverDrive will ask BYD\'s settings service to turn on classic wireless ADB on port 5555, then restart ADB and reconnect. The setting stays on after the car restarts. Port 5555 may be reachable from other devices on the vehicle network; ADB key authentication stays on. Other ADB apps may disconnect briefly.</string>
+    <string name="settings_dilink5_adb_classic_restored">Classic ADB is back and OverDrive reconnected. Helper startup was requested.</string>
+    <string name="settings_dilink5_adb_classic_port_open">Port 5555 is open, but OverDrive couldn\'t connect yet. If Android asks to allow debugging, choose Always allow.</string>
+    <string name="settings_dilink5_adb_classic_port_closed">BYD kept the settings, but port 5555 didn\'t open. This software version may not support classic ADB.</string>
+    <string name="settings_dilink5_adb_classic_not_verified">BYD\'s settings service didn\'t keep the ADB settings (%1$s).</string>
+    <string name="settings_dilink5_adb_classic_unavailable">BYD\'s settings service isn\'t available on this car.</string>
+    <string name="settings_dilink5_adb_classic_denied">BYD\'s settings service refused the request.</string>
+    <string name="settings_dilink5_adb_classic_failed">The request failed (%1$s).</string>
+    <string name="settings_dilink5_adb_classic_failed_logged">The request failed. The details are in the log.</string>
+    <string name="settings_dilink5_adb_classic_not_needed">ADB is already reachable, so nothing was changed. If Android is asking to allow debugging, choose Always allow.</string>
+    <string name="settings_dilink5_adb_classic_recording">A recording is in progress. Try again when it has finished.</string>
+    <string name="settings_dilink5_adb_classic_busy">Another ADB recovery is running or waiting to be cancelled. Let it finish, or cancel it, then try again.</string>
+    <string name="settings_dilink5_adb_classic_not_restarted">BYD kept the settings, but its ADB restart switch didn\'t respond, so ADB wasn\'t restarted.</string>
+    <string name="settings_dilink5_adb_recovery_helper_unhealthy">Authenticated ADB was restored, but helper health was not confirmed.</string>
+    <string name="settings_dilink5_adb_recovery_needs_dialog">Wireless debugging still needs authorization. Confirm it manually, or separately enable dialog handling.</string>
+    <string name="settings_dilink5_adb_recovery_missing_permission">Recovery requires a previously verified secure-settings grant while classic ADB is available.</string>
+    <string name="settings_dilink5_adb_recovery_no_wifi">No identified, validated Wi‑Fi network is available.</string>
+    <string name="settings_dilink5_adb_recovery_no_listener">No local TLS ADB listener was found.</string>
+    <string name="settings_dilink5_adb_recovery_auth_rejected">The persisted ADB identity is missing, replaced, or not authorized.</string>
+    <string name="settings_dilink5_adb_recovery_tls_failed">The local TLS handshake failed. This does not prove that the ADB key was rejected.</string>
+    <string name="settings_dilink5_adb_recovery_cancelled">Manual recovery was cancelled. Owned settings were rolled back where confirmed safe.</string>
+    <string name="settings_dilink5_adb_recovery_unsupported">TLS recovery requires Android 11 or newer.</string>
+    <string name="settings_dilink5_adb_recovery_transport_failed">Recovery stopped because mode, transport, readback, or ownership could not be verified.</string>
+    <string name="settings_dilink5_adb_recovery_rollback_partial">Recovery stopped, but the owned wireless-debugging setting could not be safely restored because its ownership or current value changed.</string>
+    <string name="settings_dilink5_adb_status_authorized">ADB connected and this app key is authorized</string>
+    <string name="settings_dilink5_adb_status_pending">ADB is waiting for key authorization</string>
+    <string name="settings_dilink5_adb_status_port_closed">ADB network port was observed closed</string>
+    <string name="settings_dilink5_adb_status_disconnected">ADB is not connected</string>
+    <string name="settings_dilink5_adb_no_attempt">No manual attempt has run on this screen.</string>
+    <string name="settings_dilink5_adb_enable">Try manual enablement</string>
+    <string name="settings_dilink5_adb_open_page">Request developer page</string>
+    <string name="settings_dilink5_adb_diagnostics">Collect passive diagnostics</string>
+    <string name="settings_dilink5_adb_restore">Restore owned changes</string>
+    <string name="settings_dilink5_adb_export">Export installed developer-tools base APK</string>
+    <string name="settings_dilink5_adb_enable_confirm_title">Allow an ADB enablement attempt?</string>
+    <string name="settings_dilink5_adb_enable_confirm_body">This may open or restore ADB network access on port 5555, which could be reachable from other devices on the vehicle network. Continue only on a network you trust. ADB key authentication remains enabled.</string>
+    <string name="settings_dilink5_adb_restore_confirm_title">Restore recorded values?</string>
+    <string name="settings_dilink5_adb_restore_confirm_body">Only readable values changed by this app can be restored. ADB trust, unreadable properties, and changes made elsewhere are not removed.</string>
+    <string name="settings_dilink5_adb_running">Working…</string>
+    <string name="settings_dilink5_adb_operation_failed">The operation failed before producing a result.</string>
+    <string name="settings_dilink5_adb_authenticated_yes">Authenticated ADB connection: yes.</string>
+    <string name="settings_dilink5_adb_authenticated_no">Authenticated ADB connection: no.</string>
+    <string name="settings_dilink5_adb_result_flag_confirmed">Flag write and readable value 1 were confirmed. ADB connection is checked separately.</string>
+    <string name="settings_dilink5_adb_result_flag_accepted">The flag write was accepted, but readable value 1 was not confirmed.</string>
+    <string name="settings_dilink5_adb_result_flag_already_enabled">The flag already had readable value 1. No successful write is claimed.</string>
+    <string name="settings_dilink5_adb_result_flag_uncertain">The readable flag content was not 1 before the attempt and was 1 afterward, but the write reply was not confirmed. An uncertain restoration record was saved.</string>
+    <string name="settings_dilink5_adb_result_flag_exists">The flag exists, but its value was not confirmed as 1.</string>
+    <string name="settings_dilink5_adb_result_flag_zero">The flag exists and its readable value remains 0.</string>
+    <string name="settings_dilink5_adb_result_log_confirmed">The local enablement requests were confirmed. Developer-page visibility and an ADB connection are not implied.</string>
+    <string name="settings_dilink5_adb_result_log_unconfirmed">The local enablement request was not confirmed and may still have changed the ADB port setting. Do not repeat it without checking.</string>
+    <string name="settings_dilink5_adb_result_strategy_confirmed">The fallback strategy change and readback were confirmed. ADB connection is checked separately.</string>
+    <string name="settings_dilink5_adb_result_strategy_unconfirmed">The fallback strategy change was not confirmed.</string>
+    <string name="settings_dilink5_adb_result_diagnostics">Passive diagnostics were collected without changing settings.</string>
+    <string name="settings_dilink5_adb_result_cancelled">The operation was cancelled. An in-flight transaction may still finish; use restoration after checking the current state.</string>
+    <string name="settings_dilink5_adb_result_busy">Another manual enablement operation is still running.</string>
+    <string name="settings_dilink5_adb_result_unavailable">Compatible BYD services and a valid mode are required. No change was requested.</string>
+    <string name="settings_byd_adb_ownership_not_durable">Restoration metadata could not be saved. Changes may remain after the app restarts.</string>
+    <string name="settings_dilink5_adb_result_restored">All recorded, restorable values were restored, or no owned change remained.</string>
+    <string name="settings_dilink5_adb_result_partial_restoration">Restoration is incomplete. A recorded value could not be restored, or an unreadable property may have changed. ADB trust and changes made elsewhere remain.</string>
+    <string name="settings_dilink5_adb_result_page_accepted">The developer-page request was accepted, but page visibility was not verified.</string>
+    <string name="settings_dilink5_adb_result_page_unavailable">No dialer accepted the developer-page request.</string>
+    <string name="settings_dilink5_adb_prerequisite">Enablement result: %1$s</string>
+    <string name="settings_dilink5_adb_mutation_target">Recorded restoration target: %1$s · %2$s</string>
+    <string name="settings_dilink5_adb_detail_package_installed">%1$s: installed.</string>
+    <string name="settings_dilink5_adb_detail_package_missing">%1$s: not installed.</string>
+    <string name="settings_dilink5_adb_detail_worker_timeout">%1$s: worker timed out or still has an unresolved operation.</string>
+    <string name="settings_dilink5_adb_detail_worker_result">%1$s: %2$s</string>
+    <string name="settings_dilink5_adb_detail_worker_transport_failed">The worker transaction did not complete.</string>
+    <string name="settings_dilink5_adb_detail_worker_write_unconfirmed">The worker did not confirm the write.</string>
+    <string name="settings_dilink5_adb_detail_ownership_retained">Restoration ownership retained for %1$s · %2$s after the confirmed write disconnected.</string>
+    <string name="settings_dilink5_adb_detail_late_confirmed">Late completion confirmed a write. Restoration ownership is recorded for %1$s · %2$s.</string>
+    <string name="settings_dilink5_adb_detail_late_uncertain">Late completion found an uncertain change. Restoration ownership is recorded for %1$s · %2$s.</string>
+    <string name="settings_dilink5_adb_detail_log_unavailable">The local enablement endpoint was unavailable. The prior branch result is retained.</string>
+    <string name="settings_dilink5_adb_detail_property_confirmed">The ADB port request was confirmed.</string>
+    <string name="settings_dilink5_adb_detail_property_sent_unconfirmed">The ADB port request was sent but not confirmed. It may have changed the setting, so no fallback was attempted.</string>
+    <string name="settings_dilink5_adb_detail_property_rejected">The ADB port request was rejected. It may have changed the setting, so no fallback was attempted.</string>
+    <string name="settings_dilink5_adb_detail_property_unknown">The ADB port reply was not recognized. It may have changed the setting, so no fallback was attempted.</string>
+    <string name="settings_dilink5_adb_detail_property_unavailable">The ADB port request was unavailable before transmission.</string>
+    <string name="settings_dilink5_adb_detail_activity_confirmed">The developer activity request was confirmed, but page visibility was not verified.</string>
+    <string name="settings_dilink5_adb_detail_activity_rejected">The developer activity request was rejected; no visible page is claimed.</string>
+    <string name="settings_dilink5_adb_detail_activity_unknown">The developer activity reply was not recognized; page visibility was not verified.</string>
+    <string name="settings_dilink5_adb_detail_activity_unavailable">The developer activity request was unavailable; no visible page is claimed.</string>
+    <string name="settings_dilink5_adb_detail_strategy_fallback">The local endpoint was unavailable before transmission, so the strategy fallback was attempted.</string>
+    <string name="settings_dilink5_adb_detail_strategy_connected_unconfirmed">The strategy service connected, but the change or readback was not confirmed.</string>
+    <string name="settings_dilink5_adb_detail_strategy_unavailable">The strategy fallback was unavailable and no confirmed change is claimed.</string>
+    <string name="settings_dilink5_adb_detail_flag_restored">Restored the recorded flag value through %1$s · %2$s.</string>
+    <string name="settings_dilink5_adb_detail_flag_restore_unconfirmed">Flag restoration was not confirmed through %1$s · %2$s.</string>
+    <string name="settings_dilink5_adb_detail_flag_restore_unsupported">The prior value for %1$s · %2$s is unavailable, so exact restoration is unsupported.</string>
+    <string name="settings_dilink5_adb_detail_strategy_restored">Restored the recorded strategy value.</string>
+    <string name="settings_dilink5_adb_detail_strategy_restore_unconfirmed">Strategy restoration was not confirmed.</string>
+    <string name="settings_dilink5_adb_detail_property_not_restorable">The prior ADB port property was unreadable and cannot be restored safely.</string>
+    <string name="settings_dilink5_adb_detail_no_owned_change">No owned restorable change is recorded.</string>
+    <string name="settings_dilink5_adb_detail_page_targeted">The targeted page request was accepted, but page visibility was not verified.</string>
+    <string name="settings_dilink5_adb_detail_page_generic">The generic page request was accepted, but page visibility was not verified.</string>
+    <string name="settings_dilink5_adb_detail_device">Model: %1$s\nBuild: %2$s\nAndroid SDK: %3$d</string>
+    <string name="settings_dilink5_adb_export_complete">Saved the installed base APK to Downloads. Split APKs are not included.</string>
+    <string name="settings_dilink5_adb_export_unsupported">Base-APK export requires Android 10 or newer.</string>
+    <string name="settings_dilink5_adb_export_package_unavailable">Developer tools are not installed.</string>
+    <string name="settings_dilink5_adb_export_failed">Export failed and the pending Downloads item was removed.</string>
+    <string name="settings_dilink5_adb_export_cleanup_failed">Export failed and the pending Downloads item could not be removed.</string>
+    <string name="projection_path_title">DiLink 5 projection path</string>
+    <string name="projection_path_desc">Hosted uses an app overlay and a separate content display. Direct places the task on the OEM display.</string>
+    <string name="projection_path_auto">Auto</string>
+    <string name="projection_path_hosted">Hosted</string>
+    <string name="projection_path_direct">Direct</string>
+    <string name="projection_path_factory_mini">Factory mini-map</string>
+    <string name="aaos_map_area_button">Check cluster map area</string>
+    <string name="aaos_map_cast_idle">Open the factory map on the cluster. Confirm the map area in both layouts before casting.</string>
+    <string name="aaos_map_cast_active">The app is running in the fixed cluster map area. Check the instrument cluster to see its output.</string>
+    <string name="projection_sealion7_hdmi_title">Full HDMI projection (Sealion 7)</string>
+    <string name="projection_sealion7_hdmi_description">Use the full navigation region for projection. Allow OverDrive to display over other apps in Android Settings. Test while parked.</string>
+    <string name="projection_sealion7_hdmi_idle">Set Instrument navigation to Off or Full in the vehicle settings.</string>
+    <string name="projection_sealion7_hdmi_active">Projection is using the full navigation region. Check its output on the instrument cluster.</string>
+    <string name="projection_di5_hdmi_experiment_title">Experimental: full HDMI cluster projection</string>
+    <string name="projection_di5_hdmi_experiment_description">Try full HDMI cluster projection and Custom Layouts on this head unit. Not yet tested on this car. Allow OverDrive to display over other apps, set Instrument navigation to Off or Full, and test while parked. Turn off to go back to the standard cast; the instrument navigation mode is restored.</string>
+    <string name="aaos_map_area_permission">In Android Settings, open Apps → Special app access → Display over other apps and allow OverDrive. Then return here to run the check.</string>
+    <string name="aaos_map_area_choose">Shift into Park. Open the factory map on the cluster and choose the layout you see. A yellow outline will appear for five seconds. If any edge is clipped or outside the map, leave it unconfirmed and try the other area. Projection uses one area that you confirm in both layouts.\n\nTest area · %3$s\nFull map · %1$s\nSmall map · %2$s</string>
+    <string name="aaos_map_area_change">Change test area</string>
+    <string name="aaos_map_area_center">Center (640 × 280)</string>
+    <string name="aaos_map_area_right">Right (400 × 256)</string>
+    <string name="aaos_map_area_full">Full map</string>
+    <string name="aaos_map_area_small">Small map</string>
+    <string name="aaos_map_area_checked">Confirmed</string>
+    <string name="aaos_map_area_unchecked">Unconfirmed</string>
+    <string name="aaos_map_area_label">OverDrive map area check</string>
+    <string name="aaos_map_area_park">The gear changed or the Park signal was lost. Stop the vehicle, select Park and start a new check.</string>
+    <string name="aaos_map_area_manual_title">Confirm the vehicle is parked</string>
+    <string name="aaos_map_area_manual_message">OverDrive cannot read the selected gear. Check that the instrument cluster shows P and that the parking brake is engaged. Your confirmation applies only to this five-second outline.</string>
+    <string name="aaos_map_area_manual_confirm">P and parking brake confirmed</string>
+    <string name="aaos_map_area_map_required">OverDrive could not verify that the factory map is on the cluster. Open the factory map, keep it visible, and try the check again.</string>
+    <string name="aaos_map_area_unavailable">OverDrive could not show the full test outline on the cluster display. Reopen the factory map and try again.</string>
+    <string name="aaos_map_area_result">What did you see on the instrument cluster?</string>
+    <string name="aaos_map_area_edges">I saw all four edges of the yellow outline entirely inside the factory map.</string>
+    <string name="aaos_map_area_gauges">The whole rectangle was clear of gauges and warning indicators. The speed and warning areas stayed visible.</string>
+    <string name="aaos_map_area_unconfirmed">Leave unconfirmed</string>
+    <string name="aaos_map_area_confirm">Confirm layout</string>
+    <string name="projection_path_factory_mini_hint">Select the factory mini-map on the cluster first. After casting, use Resize to fit the app inside the map window.</string>
+    <string name="projection_target_standard">Standard panel</string>
+    <string name="projection_target_full">Full panel</string>
+    <string name="projection_path_active">Active path: %1$s · panel %2$d · content %3$d. Resource and task success does not verify visible panel output.</string>
+    <string name="projection_hosted_geometry_title">Hosted panel geometry</string>
+    <string name="projection_hosted_width">Hosted width</string>
+    <string name="projection_hosted_height">Hosted height</string>
+    <string name="projection_hosted_x_offset">Horizontal offset</string>
+    <string name="projection_hosted_y_offset">Vertical offset</string>
+    <string name="projection_hosted_content_scale">Hosted content scale</string>
+    <string name="projection_direct_scale">Direct app scale</string>
+    <string name="projection_scale_value">%1$s: %2$d%%</string>
+    <!-- Projection app picker: tiles replace the dropdown; long-press opens per-app actions. -->
+    <string name="projection_picker_title">Tap an app to cast it to the cluster</string>
+    <string name="projection_picker_hint">Long-press an app for its window position, size and tools.</string>
+    <string name="projection_cluster_label">Driver cluster</string>
+    <string name="projection_favorites">Favorites</string>
+    <string name="projection_all_apps">All apps</string>
+    <string name="projection_apps_empty">No app can be projected yet.</string>
+    <string name="projection_now_on_cluster">On cluster</string>
+    <string name="projection_app_live_description">%1$s, on cluster</string>
+    <string name="projection_app_actions">Window and tools</string>
+    <string name="projection_actions_window_saved">Window saved for this app</string>
+    <string name="projection_actions_resize_hint">On the mirror</string>
+    <string name="projection_actions_tools">App tools</string>
+    <string name="projection_actions_tools_hint">App DPI, keyboard</string>
+    <string name="projection_favorite_add">Add to favorites</string>
+    <string name="projection_favorite_remove">Remove from favorites</string>
+    <string name="projection_stop_casting">Stop casting</string>
+    <string name="projection_settings_title">Projection settings</string>
+    <string name="projection_window_settings_desc">Each app keeps its own window. Long-press an app to change its position or size.</string>
+    <string name="projection_advanced_title">Advanced</string>
+    <string name="projection_advanced_desc">Cluster transport and DiLink 5 options. Change these only if casting fails.</string>
+    <string name="projection_layouts_desc">Show several apps on the cluster at once.</string>
+    <string name="projection_switch_app">Switch app</string>
+    <!-- Translations kept from the public repository -->
+    <string name="settings_overlay_chip_opacity_subtitle">Higher = more prominent. Range 10 to 100 (percent shown at right).</string>
 </resources>

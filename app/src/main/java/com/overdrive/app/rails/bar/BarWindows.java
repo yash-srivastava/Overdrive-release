@@ -1,0 +1,251 @@
+package com.overdrive.app.rails.bar;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+
+import androidx.annotation.NonNull;
+
+import com.overdrive.rails.bar.BarContract;
+
+/**
+ * Core's bar windows on display 0, both TYPE_NAVIGATION_BAR_PANEL (the shell UID may add it: INTERNAL_SYSTEM_WINDOW),
+ * which sits above apps, the status bar, the IME and BYD's navigation bar. Each holds one SurfaceView, on top and
+ * translucent, whose surface the launcher renders into; the window itself draws nothing (software, transparent).
+ *
+ * <ul>
+ *   <li>{@link BarContract#SURFACE_BAR}: the band at the bottom. Not focusable, so apps keep key focus.</li>
+ *   <li>{@link BarContract#SURFACE_SHEET}: full screen while expanded, above the bar (added after it). Focusable, so
+ *       Back reaches the launcher while it is open; gone (surface freed) while closed.</li>
+ * </ul>
+ *
+ * Touches and keys go straight to the {@link Sink} on this window thread, as the window's input queue batched them
+ * (one MotionEvent per input frame). Window thread only.
+ */
+final class BarWindows {
+    interface Sink {
+        void surface(int id, int generation, @NonNull Surface surface, int width, int height);
+
+        void surfaceGone(int id, int generation);
+
+        void touch(int id, @NonNull MotionEvent event);
+
+        void key(int id, @NonNull KeyEvent event);
+
+        void systemUi(int visibility);
+    }
+
+    /** WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL (hidden in the SDK). */
+    static final int TYPE_NAVIGATION_BAR_PANEL = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 24;
+    private static final int PRIVATE_FLAG_SHOW_FOR_ALL_USERS = 0x00000010;
+    private static final int PRIVATE_FLAG_NO_MOVE_ANIMATION = 0x00000040;
+
+    private final Context context;
+    private final WindowManager wm;
+    private final Sink sink;
+    /** LayoutParams.hasSystemUiListeners is hidden; without it, the listener is registered again after each update. */
+    private static boolean listenerFieldMissing;
+    private final Slot[] slots = {new Slot(BarContract.SURFACE_BAR), new Slot(BarContract.SURFACE_SHEET)};
+
+    BarWindows(Context context, Sink sink) {
+        this.context = context;
+        this.wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        this.sink = sink;
+    }
+
+    /**
+     * Shows window id over frame, in display px. The window manager places these windows relative to the display less
+     * its overscan, so parentLeft and parentTop are the display's left and top overscan. Adds the window, or moves and
+     * resizes it. Throws when the window manager refuses it.
+     */
+    void show(int id, Rect frame, int parentLeft, int parentTop) {
+        Slot s = slots[id];
+        WindowManager.LayoutParams lp = s.params(frame, parentLeft, parentTop);
+        if (!s.added) {
+            if (s.root == null) s.build();
+            wm.addView(s.root, lp);
+            s.added = true;
+        } else {
+            if (s.root.getVisibility() != View.VISIBLE) s.root.setVisibility(View.VISIBLE);
+            wm.updateViewLayout(s.root, lp);
+            if (listenerFieldMissing && id == BarContract.SURFACE_BAR) {
+                s.root.setOnSystemUiVisibilityChangeListener(sink::systemUi);
+            }
+        }
+        s.frame.set(frame);
+    }
+
+    /**
+     * The system UI visibility window id asks for while focused: the sheet takes the focus, so over a fullscreen app it
+     * asks for fullscreen too and the app sees no change in the status bar.
+     */
+    void setSystemUi(int id, int visibility) {
+        Slot s = slots[id];
+        if (s.root == null) s.build();
+        if (s.root.getSystemUiVisibility() != visibility) s.root.setSystemUiVisibility(visibility);
+    }
+
+    /** Hides window id and frees its surface, keeping the window for a fast show. */
+    void hide(int id) {
+        Slot s = slots[id];
+        if (s.added && s.root.getVisibility() != View.GONE) s.root.setVisibility(View.GONE);
+    }
+
+    void remove(int id) {
+        Slot s = slots[id];
+        if (!s.added) return;
+        s.added = false;
+        try {
+            wm.removeViewImmediate(s.root);
+        } catch (Throwable ignored) {
+            // Already gone with its token.
+        }
+        s.root = null;
+        s.view = null;
+    }
+
+    void removeAll() {
+        // The sheet first: it must never outlive the bar it sits above.
+        remove(BarContract.SURFACE_SHEET);
+        remove(BarContract.SURFACE_BAR);
+    }
+
+    boolean isShown(int id) {
+        Slot s = slots[id];
+        return s.added && s.root != null && s.root.getVisibility() == View.VISIBLE;
+    }
+
+    /**
+     * Gives window id's SurfaceView a new surface, the window itself staying as it is: the old surface is destroyed and
+     * a new one created at once, so the sink hears surfaceGone for generation, then the next generation. False when the
+     * window isn't shown or generation is no longer the current one.
+     */
+    boolean renew(int id, int generation) {
+        Slot s = slots[id];
+        if (!isShown(id) || s.view == null || s.generation != generation) return false;
+        s.view.setVisibility(View.GONE);
+        s.view.setVisibility(View.VISIBLE);
+        return true;
+    }
+
+    Rect frame(int id) {
+        return slots[id].frame;
+    }
+
+    private final class Slot {
+        final int id;
+        Root root;
+        SurfaceView view;
+        boolean added;
+        int generation;
+        final Rect frame = new Rect();
+
+        Slot(int id) {
+            this.id = id;
+        }
+
+        void build() {
+            root = new Root(context, id);
+            view = new SurfaceView(context);
+            view.setZOrderOnTop(true);
+            SurfaceHolder holder = view.getHolder();
+            holder.setFormat(PixelFormat.TRANSLUCENT);
+            holder.addCallback(new SurfaceHolder.Callback() {
+                @Override
+                public void surfaceCreated(SurfaceHolder h) {
+                    generation++;
+                    Rect r = h.getSurfaceFrame();
+                    sink.surface(id, generation, h.getSurface(), r.width(), r.height());
+                }
+
+                @Override
+                public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {
+                    sink.surface(id, generation, h.getSurface(), width, height);
+                }
+
+                @Override
+                public void surfaceDestroyed(SurfaceHolder h) {
+                    sink.surfaceGone(id, generation);
+                }
+            });
+            root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            if (id == BarContract.SURFACE_BAR) {
+                root.setOnSystemUiVisibilityChangeListener(sink::systemUi);
+            }
+        }
+
+        WindowManager.LayoutParams params(Rect f, int parentLeft, int parentTop) {
+            int flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH;
+            if (id == BarContract.SURFACE_BAR) {
+                flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            } else {
+                // Modal and focused while open: the app below keeps its state, Back comes here.
+                flags |= WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+            }
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(f.width(), f.height(),
+                    TYPE_NAVIGATION_BAR_PANEL, flags, PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.x = f.left - parentLeft;
+            lp.y = f.top - parentTop;
+            lp.windowAnimations = 0;
+            lp.setTitle(id == BarContract.SURFACE_BAR ? "OverDriveBar" : "OverDriveBarSheet");
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            try {
+                java.lang.reflect.Field pf = WindowManager.LayoutParams.class.getField("privateFlags");
+                pf.setInt(lp, pf.getInt(lp) | PRIVATE_FLAG_SHOW_FOR_ALL_USERS | PRIVATE_FLAG_NO_MOVE_ANIMATION);
+            } catch (Throwable ignored) {
+                // Shown for the current user only, and animated moves: cosmetic.
+            }
+            if (id == BarContract.SURFACE_BAR) {
+                // Every move or resize hands over fresh params, and the window manager only tells a window about a
+                // fullscreen app going away while its params say it listens: a fresh copy would say it doesn't, and the
+                // bar would stay hidden over the next ordinary app.
+                try {
+                    WindowManager.LayoutParams.class.getField("hasSystemUiListeners").setBoolean(lp, true);
+                } catch (Throwable t) {
+                    listenerFieldMissing = true;
+                }
+            }
+            return lp;
+        }
+    }
+
+    /** The window's root: hands every touch and key to the sink, draws nothing. */
+    @SuppressLint("ViewConstructor")
+    private final class Root extends FrameLayout {
+        private final int id;
+
+        Root(Context c, int id) {
+            super(c);
+            this.id = id;
+            setWillNotDraw(true);
+            setFocusable(id == BarContract.SURFACE_SHEET);
+            setFocusableInTouchMode(id == BarContract.SURFACE_SHEET);
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            sink.touch(id, ev);
+            return true;
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            sink.key(id, event);
+            return true;
+        }
+    }
+}

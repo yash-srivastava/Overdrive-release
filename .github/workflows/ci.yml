@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Fork PRs run with a read-only token and no secrets.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Private-path guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: bash tools/ci/check-private-paths.sh
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks (changes in this PR / push only)
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar -xz gitleaks
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
+            ./gitleaks git --log-opts="$base..HEAD" --redact --no-banner
+          else
+            ./gitleaks git --log-opts="-1" --redact --no-banner
+          fi
+
+  web-tests:
+    name: Web regression tests
+    runs-on: ubuntu-latest
+    needs: guard
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26.13.1'
+      - name: Network clipboard feedback
+        run: node app/src/test/js/network_clipboard_harness.js
+      - name: Network status and hotspot confirmation
+        run: node app/src/test/js/network_status_description_harness.js
+      - name: Vehicle canvas lifecycle
+        run: node tools/test-vehicle-canvas-lifecycle.js
+      - name: Vehicle immersive lifecycle
+        run: node tools/test-vehicle-immersive-lifecycle.js
+      - name: GenAI localized contracts
+        run: node tools/tests/genai-localized-contracts/run.cjs
+      - name: Link manager cancellation UI
+        run: node tools/tests/link-manager-cancellation/ui.test.cjs
+      - name: Remote view localized clear
+        run: node tools/tests/remote-view-localized-clear/run.cjs
+      - name: Vehicle state hydration
+        run: node tools/tests/vehicle-state-hydration/run.cjs
+      - name: Climate preset editing
+        run: node tools/tests/climate-preset-edit/run.cjs
+      - name: V2L stop stays usable
+        run: node tools/tests/v2l-stop/run.cjs
+      - name: Automation async picker lifecycle
+        run: node app/src/test/js/automation_async_picker_harness.js
+      - name: Connectionless BLE monitoring lifecycle
+        run: node app/src/test/js/proximity_ble_monitor_harness.js
+      - name: Recording settings hydration and refresh
+        run: node app/src/test/js/recording_config_reload_harness.js
+      - name: Trips metrics rendering and request ordering
+        run: node app/src/test/js/trips_metrics_harness.js
+      - name: Performance chart rendering and hover geometry
+        run: node app/src/test/js/performance_chart_render_harness.js
+      - name: WireGuard file import ordering
+        run: node app/src/test/js/wireguard_file_order_harness.js
+      - name: Storage index polling and recovery
+        run: node app/src/test/js/storage_index_warming_harness.js
+
+  build:
+    name: OSS build
+    runs-on: ubuntu-latest
+    needs: guard
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          problem-matcher: true
+      - uses: gradle/actions/setup-gradle@v6.4.1
+      - name: NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125" > /dev/null
+      - name: Assemble (debug, no private overlay)
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest

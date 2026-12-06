@@ -22,6 +22,7 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include "motion_sampled_luma.h"
 
 // ============================================================================
 // Constants
@@ -47,7 +48,9 @@
                                   // true, making THREAT_HIGH(loiter) UNREACHABLE and
                                   // pinning every detection at MEDIUM(approach).
 #define V2_BYTES_PER_PIXEL   3    // RGB
-#define V2_QUADRANT_SIZE     (V2_QUADRANT_WIDTH * V2_QUADRANT_HEIGHT * V2_BYTES_PER_PIXEL)
+#define V2_LUMA_SIZE         (V2_QUADRANT_WIDTH * V2_QUADRANT_HEIGHT)
+#define V2_SAMPLED_WIDTH     (V2_QUADRANT_WIDTH / 4)
+#define V2_SAMPLED_SIZE      (V2_SAMPLED_WIDTH * (V2_QUADRANT_HEIGHT / 4))
 #define V2_OSCILLATION_WINDOW 10  // Track last 10 frames for oscillation detection
 #define V2_FLOW_NET_WINDOW    10  // Stage 4b: net-displacement window (~1s at 10 FPS)
 #define V2_FLOW_SEARCH_RADIUS 6   // Stage 4b: block-match search half-window (px)
@@ -221,13 +224,16 @@ struct QuadrantState {
     // Stage 2: ROI mask (future: per-quadrant user-drawn polygon)
     bool  blockRoiMask[V2_TOTAL_BLOCKS];
     bool  hasCustomRoi;
+    motion_luma::RatioGate ratioGate;  // Internal cache, not part of the JNI ABI.
     
     // Stage 3: Per-block temporal confidence
     float blockConfidence[V2_TOTAL_BLOCKS];
     
-    // Ring buffer: last N frames for this quadrant (grayscale, stride-4 sampled)
-    // We store full RGB for edge computation
-    uint8_t frameHistory[V2_FRAME_HISTORY][V2_QUADRANT_SIZE];
+    // Exact luma for arbitrary-offset flow; RGB only at stride-4 sample sites.
+    // All planes share one ring index and are overwritten together.
+    uint8_t frameLuma[V2_FRAME_HISTORY][V2_LUMA_SIZE];
+    uint8_t sampledRgb[V2_FRAME_HISTORY][V2_SAMPLED_SIZE * V2_BYTES_PER_PIXEL];
+    uint8_t sampledLuma[V2_FRAME_HISTORY][V2_SAMPLED_SIZE];
     int     historyIndex;
     int     historyCount;
     

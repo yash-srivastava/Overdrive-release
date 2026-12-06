@@ -38,10 +38,47 @@ public class NetworkMonitorPlaceholderContractTest {
         assertTrue(nm.contains("BoundedShell.run("));
         assertTrue(nm.contains("BoundedShell.run(\"cmd wifi status\", SHELL_DEADLINE_MS)"));
         assertTrue(nm.contains("WifiStatusParser.parse("));
-        // Every shell fallback goes through the bounded runner (ip addr, cmd, wpa_cli x2).
-        assertEquals(4, count(nm, "BoundedShell.run("));
+        // Every shell fallback is bounded (ip addr, cmd, wpa_cli x2, route get).
+        assertEquals(5, count(nm, "BoundedShell.run("));
         assertTrue(nm.contains("SHELL_SSID_MIN_INTERVAL_MS = 10_000L"));
         assertTrue(nm.contains("now - lastShellSsidAttemptAtElapsed >= SHELL_SSID_MIN_INTERVAL_MS"));
+    }
+
+    @Test
+    public void wifiSignalIsUnknownWhenConnectionDetailsCannotBeRead() throws IOException {
+        String nm = read(MONITOR);
+        int start = nm.indexOf("private static void readWifiDetailsAndroid()");
+        int end = nm.indexOf("private static void clearWifiDetails()", start);
+        assertTrue(start >= 0 && end > start);
+        String body = nm.substring(start, end);
+        int reset = body.indexOf("signalPercent = -1;");
+        int attempt = body.indexOf("try {");
+        assertTrue("signal must be cleared before any optional Wi-Fi read", reset >= 0 && reset < attempt);
+    }
+
+    @Test
+    public void networkCacheRefreshesWithoutAnInitialSample() {
+        assertTrue(NetworkMonitor.needsNetworkRefresh(-1L, 0L));
+        assertTrue(NetworkMonitor.needsNetworkRefresh(-1L, 1_000L));
+        assertFalse(NetworkMonitor.needsNetworkRefresh(0L, 0L));
+    }
+
+    @Test
+    public void networkCachePreservesTenSecondAgeBoundary() {
+        assertFalse(NetworkMonitor.needsNetworkRefresh(1_000L, 1_000L));
+        assertFalse(NetworkMonitor.needsNetworkRefresh(1_000L, 10_999L));
+        assertFalse(NetworkMonitor.needsNetworkRefresh(1_000L, 11_000L));
+        assertTrue(NetworkMonitor.needsNetworkRefresh(1_000L, 11_001L));
+        assertTrue(NetworkMonitor.needsNetworkRefresh(1_000L, 999L));
+    }
+
+    @Test
+    public void allNetworkCachePathsUseElapsedRealtime() throws IOException {
+        String nm = read(MONITOR);
+        assertTrue(nm.contains("lastUpdateElapsed = -1L;"));
+        assertEquals(7, count(nm, "lastUpdateElapsed = SystemClock.elapsedRealtime();"));
+        assertTrue(nm.contains("needsNetworkRefresh(lastUpdateElapsed, SystemClock.elapsedRealtime())"));
+        assertFalse(nm.contains("System.currentTimeMillis()"));
     }
 
     @Test
@@ -75,6 +112,19 @@ public class NetworkMonitorPlaceholderContractTest {
         // Publish order on connect is unchanged: SSID lands before the STATE edge.
         assertTrue(body.indexOf("Automations.update(BydEvent.WIFI_SSID")
                 < body.indexOf("Automations.update(BydEvent.WIFI_STATE"));
+    }
+
+    @Test
+    public void dashboardWifiGetReadsThroughTheCacheBeforeCheckingConnection() throws IOException {
+        String handler = read("app/src/main/java/com/overdrive/app/server/WifiClientApiHandler.java");
+        int get = handler.indexOf("if (\"GET\".equals(method))");
+        int post = handler.indexOf("if (\"POST\".equals(method))");
+        assertTrue(get >= 0 && post > get);
+        String body = handler.substring(get, post);
+        int refresh = body.indexOf("NetworkMonitor.getNetworkInfo();");
+        int connected = body.indexOf("NetworkMonitor.getNetworkType()");
+        assertTrue(refresh >= 0 && connected > refresh);
+        assertFalse(body.contains("NetworkMonitor.refresh()"));
     }
 
     @Test

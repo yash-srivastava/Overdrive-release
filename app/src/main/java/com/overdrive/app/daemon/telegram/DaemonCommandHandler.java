@@ -1,5 +1,7 @@
 package com.overdrive.app.daemon.telegram;
 
+import com.overdrive.app.storage.removable.RemovableStorageFs;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -16,7 +18,6 @@ import java.util.Properties;
  */
 public class DaemonCommandHandler implements TelegramCommandHandler {
     
-    private static final String TAG = "DaemonCmd";
     private static final String STATE_FILE = com.overdrive.app.util.ScratchRoot.path("daemon_telegram_state.properties");
     private static final String TAILSCALE_DASHBOARD_GUARD_SCRIPT =
             com.overdrive.app.util.ScratchRoot.path(".tailscale/secure_dashboard_serve.sh");
@@ -158,8 +159,7 @@ public class DaemonCommandHandler implements TelegramCommandHandler {
         // process is already alive or this launch attempt fails.
         String startSentinel = sentinelForProcess(processName);
         if (startSentinel != null) {
-            String counterpartSentinel = com.overdrive.app.util.ScratchRoot.counterpartPath(startSentinel);
-            ctx.execShell("rm -f " + startSentinel + " " + counterpartSentinel + " 2>/dev/null");
+            ctx.execShell("rm -f " + startSentinel + " 2>/dev/null");
         }
         clearDaemonStoppedState(name);
 
@@ -1061,9 +1061,7 @@ public class DaemonCommandHandler implements TelegramCommandHandler {
                 StringBuilder tailscaleCmd = new StringBuilder();
                 tailscaleCmd.append("nohup sh -c '");
 
-                boolean healthyTailscaleProxy =
-                        useProxy && com.overdrive.app.mqtt.ProxyHelper.isEgressProxyAvailable();
-                if (healthyTailscaleProxy) {
+                if (useProxy) {
                     ctx.log("Using sing-box proxy for tailscale...");
                     String proxyUrl = "socks5://127.0.0.1:8119";
                     tailscaleCmd.append("ALL_PROXY=").append(proxyUrl).append(" ");
@@ -1270,8 +1268,8 @@ public class DaemonCommandHandler implements TelegramCommandHandler {
             Properties props = new Properties();
             
             // Load existing state
-            if (stateFile.exists()) {
-                try (FileInputStream fis = new FileInputStream(stateFile)) {
+            if (RemovableStorageFs.exists(stateFile)) {
+                try (FileInputStream fis = RemovableStorageFs.openInput(stateFile)) {
                     props.load(fis);
                 }
             }
@@ -1282,37 +1280,13 @@ public class DaemonCommandHandler implements TelegramCommandHandler {
             props.setProperty(daemonName + "_timestamp", String.valueOf(System.currentTimeMillis()));
             
             // Save state
-            try (FileOutputStream fos = new FileOutputStream(stateFile)) {
+            try (FileOutputStream fos = RemovableStorageFs.openOutput(stateFile)) {
                 props.store(fos, "Daemon state from Telegram commands - DO NOT EDIT");
             }
             
             ctx.log("Saved daemon state: " + daemonName + "=" + (running ? "running" : "stopped"));
         } catch (Exception e) {
             ctx.log("Error saving daemon state: " + e.getMessage());
-        }
-    }
-    
-    /**
-     * Check if a daemon was stopped via Telegram (should not be auto-restarted).
-     * This is a static method so health checks can call it.
-     * 
-     * @param daemonName The daemon name to check
-     * @return true if daemon was explicitly stopped via Telegram
-     */
-    public static boolean isDaemonStoppedViaTelegram(String daemonName) {
-        try {
-            File stateFile = new File(STATE_FILE);
-            if (!stateFile.exists()) return false;
-            
-            Properties props = new Properties();
-            try (FileInputStream fis = new FileInputStream(stateFile)) {
-                props.load(fis);
-            }
-            
-            String state = props.getProperty(daemonName, "");
-            return "stopped".equals(state);
-        } catch (Exception e) {
-            return false;
         }
     }
     
@@ -1324,17 +1298,17 @@ public class DaemonCommandHandler implements TelegramCommandHandler {
     public static void clearDaemonStoppedState(String daemonName) {
         try {
             File stateFile = new File(STATE_FILE);
-            if (!stateFile.exists()) return;
+            if (!RemovableStorageFs.exists(stateFile)) return;
             
             Properties props = new Properties();
-            try (FileInputStream fis = new FileInputStream(stateFile)) {
+            try (FileInputStream fis = RemovableStorageFs.openInput(stateFile)) {
                 props.load(fis);
             }
             
             props.remove(daemonName);
             props.remove(daemonName + "_timestamp");
             
-            try (FileOutputStream fos = new FileOutputStream(stateFile)) {
+            try (FileOutputStream fos = RemovableStorageFs.openOutput(stateFile)) {
                 props.store(fos, "Daemon state from Telegram commands - DO NOT EDIT");
             }
         } catch (Exception e) {

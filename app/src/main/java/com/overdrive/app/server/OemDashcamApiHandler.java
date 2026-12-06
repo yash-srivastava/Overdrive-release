@@ -115,6 +115,24 @@ public class OemDashcamApiHandler {
         }
     }
 
+    /**
+     * Queue one fresh lifecycle pass after the current one without cancelling it.
+     * For callers whose intent leaves the recording/streaming demand unchanged,
+     * cancelling a start in progress would only restart the camera open.
+     */
+    public static void scheduleLifecycleRecalcAfterCurrent() {
+        lifecyclePending.set(true);
+        if (lifecycleInFlight.compareAndSet(false, true)) {
+            try {
+                LIFECYCLE_EXEC.execute(LIFECYCLE_RUN);
+            } catch (Throwable t) {
+                lifecycleInFlight.set(false);
+                logger.warn("scheduleLifecycleRecalcAfterCurrent: executor rejected: "
+                    + t.getMessage());
+            }
+        }
+    }
+
     /** Single shared Runnable used by both the primary submission and the
      *  race-recovery path, so the do-while body lives in exactly one place. */
     private static final Runnable LIFECYCLE_RUN = new Runnable() {
@@ -124,6 +142,7 @@ public class OemDashcamApiHandler {
                     lifecyclePending.set(false);
                     try {
                         applyTriggerLifecycleFromUcm();
+                        rebindCombinedViewAfterOemLifecycle();
                     } catch (Throwable t) {
                         com.overdrive.app.daemon.CameraDaemon.log(
                             "scheduleLifecycleRecalc body threw: " + t.getMessage());
@@ -138,6 +157,21 @@ public class OemDashcamApiHandler {
             }
         }
     };
+
+    /** After a DVR restart the old external OES texture is invalid even if
+     * view 9 remains selected. Rebind its replacement on the lifecycle worker,
+     * not from the 5-second read-only browser availability poll. No frame-age
+     * gate: the band stays black until the new source's first frame. */
+    private static void rebindCombinedViewAfterOemLifecycle() {
+        if (com.overdrive.app.server.StreamingApiHandler.getLastDesiredViewMode() != 9) return;
+        com.overdrive.app.surveillance.GpuSurveillancePipeline pano =
+            com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+        com.overdrive.app.camera.OemDashcamPipeline oem =
+            com.overdrive.app.daemon.CameraDaemon.getOemDashcamPipeline();
+        if (pano == null || !pano.isRunning() || !pano.isStreamingEnabled()
+                || oem == null || !oem.isRouteReady()) return;
+        pano.activateCombinedViewIfDesired(oem);
+    }
 
     // ==================== PERIODIC SELF-HEAL TICKER ====================
     //
@@ -266,10 +300,11 @@ public class OemDashcamApiHandler {
                 // this branch, a watchdog-stop in streaming-only mode stays
                 // down forever because no recording trigger is armed.
                 try {
+                    // A tick repairs drift; it must not cancel a transition in progress.
                     if (com.overdrive.app.config.UnifiedConfigManager
                             .isAnyOemDashcamTriggerEnabled()
                             || isAnyStreamingViewerActive()) {
-                        scheduleLifecycleRecalc();
+                        scheduleLifecycleRecalcAfterCurrent();
                     }
                 } catch (Throwable t) {
                     com.overdrive.app.daemon.CameraDaemon.log(
@@ -621,7 +656,15 @@ public class OemDashcamApiHandler {
         boolean recordingDesired = false;
         if ("continuous".equals(rec)  &&  accOn) recordingDesired = true;
         if ("continuous".equals(surv) && !accOn && !survSuppressed) recordingDesired = true;
-        if ("smart".equals(rec) && isPanoDashcamRecording()) recordingDesired = true;
+        // rec=smart mirrors pano recordings while driving. Parked, it mirrors only a
+        // Proximity Guard recording (an explicit, prompt mirror hook). A sentry event
+        // belongs to the surveillance axis: before #1786, rec=smart+surv=off still
+        // cold-opened the OEM camera on sentry events via the 30 s self-heal tick, so
+        // dvr clips started up to 30 s late or not at all, never with pre-record.
+        if (smartRecordingMirrorDesired(rec, accOn, isPanoDashcamRecording(),
+                com.overdrive.app.recording.OemDashcamMirror.isProximityMirrorActive())) {
+            recordingDesired = true;
+        }
 
         // DIAGNOSTIC (root-cause confirm for "dvr_ clips while the OEM Dashcam
         // UI shows Off"): the dvr_*.mp4 writer is reached ONLY when an OEM axis
@@ -657,6 +700,12 @@ public class OemDashcamApiHandler {
         applyTriggerLifecycle(recordingDesired, keepWarm, expectedRevision);
     }
 
+    /** Whether recordingMode=smart wants the OEM mirror now (#1786). */
+    static boolean smartRecordingMirrorDesired(String rec, boolean accOn,
+            boolean panoRecording, boolean proximityMirror) {
+        return "smart".equals(rec) && panoRecording && (accOn || proximityMirror);
+    }
+
     private static boolean isLifecycleRevisionCurrent(long expectedRevision) {
         return lifecycleRevision.get() == expectedRevision;
     }
@@ -677,7 +726,7 @@ public class OemDashcamApiHandler {
      *  <p>Two signals are accepted, and BOTH are needed:
      *  <ul>
      *    <li>the live scaler view-mode (6) — the steady state once the route landed;</li>
-     *    <li>the persisted DESIRED view-mode (6) — the user's pick during the OEM
+     *    <li>the persisted DESIRED view-mode (6 or 9) — the user's pick during the OEM
      *        warmup window. The scaler is deliberately NOT switched to 6 until the
      *        OEM bind succeeds (a view-6 scaler with uOemActive=0 falls through the
      *        shader's OEM gate and paints the 4-cam AVM mosaic). Without this second
@@ -690,8 +739,11 @@ public class OemDashcamApiHandler {
             com.overdrive.app.surveillance.GpuSurveillancePipeline pano =
                 com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
             if (pano == null || !pano.isStreamingEnabled()) return false;
-            if (pano.getStreamViewMode() == 6) return true;
-            return com.overdrive.app.server.StreamingApiHandler.getLastDesiredViewMode() == 6;
+            int desired = com.overdrive.app.server.StreamingApiHandler.getLastDesiredViewMode();
+            // During 9 -> 6 the scaler may still be in combined mode while
+            // the OEM route is warming up. The desired selection is a viewer
+            // even before the scaler catches up.
+            return pano.getStreamViewMode() == 6 || desired == 6 || desired == 9;
         } catch (Throwable t) {
             return false;
         }
@@ -731,8 +783,7 @@ public class OemDashcamApiHandler {
         int oemId = com.overdrive.app.config.UnifiedConfigManager.resolveOemDashcamId();
         if (oemId < 0) {
             com.overdrive.app.daemon.CameraDaemon.log(
-                "OemDashcam: cannot start — no OEM dashcam camera (disabled, DiLink 5,"
-                    + " or DiLink 100 without a DVR camera)");
+                "OemDashcam: cannot start — id explicitly disabled");
             return null;
         }
         String outDir = com.overdrive.app.storage.StorageManager.getInstance()
@@ -740,6 +791,7 @@ public class OemDashcamApiHandler {
         try {
             JSONObject clearErr = new JSONObject();
             clearErr.put("lastStartError", JSONObject.NULL);
+            clearErr.put("lastStartErrorCode", JSONObject.NULL);
             clearErr.put("lastStartErrorAt", 0);
             // Wipe any prior writer-abort marker too so the OEM card on the
             // surveillance page transitions from "errored" back to "armed"
@@ -889,12 +941,27 @@ public class OemDashcamApiHandler {
                 cameraStartEpoch,
                 () -> isLifecycleRevisionCurrent(expectedRevision));
         } catch (Throwable t) {
+            // A start retired by a newer lifecycle pass is a cancellation; only a
+            // current start's failure becomes the terminal lastStartError.
+            if (!isLifecycleRevisionCurrent(expectedRevision)
+                    || !com.overdrive.app.daemon.CameraDaemon
+                        .isCameraStartEpochCurrent(cameraStartEpoch)
+                    || com.overdrive.app.daemon.CameraDaemon.isProcessRestartPending()) {
+                com.overdrive.app.daemon.CameraDaemon.log(
+                    "OemDashcam: pipeline.start cancelled: " + t.getMessage());
+                return null;
+            }
             com.overdrive.app.daemon.CameraDaemon.log(
                 "OemDashcam: pipeline.start failed: " + t.getMessage());
             try {
                 JSONObject rb = new JSONObject();
                 rb.put("lastStartError",
                     t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                // Stable code for the web card; the message above stays English for diagnostics.
+                rb.put("lastStartErrorCode",
+                    t instanceof com.overdrive.app.camera.OemDashcamPipeline.StartRefusedException
+                        ? ((com.overdrive.app.camera.OemDashcamPipeline.StartRefusedException) t).code
+                        : "start_failed");
                 rb.put("lastStartErrorAt", java.lang.System.currentTimeMillis());
                 com.overdrive.app.config.UnifiedConfigManager.setOemDashcam(rb);
             } catch (Throwable ignored) {}
@@ -1011,6 +1078,14 @@ public class OemDashcamApiHandler {
     public static void enforceStickyEnableIfRequested() {
         try {
             com.overdrive.app.config.UnifiedConfigManager.migrateOemDashcamModes();
+            // One-time fpsMode=follow for configs without a recorded choice. Boot runs
+            // before any OEM session starts, so nothing in flight is restarted.
+            try {
+                com.overdrive.app.config.UnifiedConfigManager.migrateOemFpsMode();
+            } catch (Throwable t) {
+                com.overdrive.app.daemon.CameraDaemon.log(
+                    "OemDashcam: fpsMode migration failed (stays fixed): " + t.getMessage());
+            }
             if (com.overdrive.app.config.UnifiedConfigManager.isAnyOemDashcamTriggerEnabled()) {
                 com.overdrive.app.daemon.CameraDaemon.log(
                     "OemDashcam: re-applying mirror triggers at boot");
@@ -1068,9 +1143,32 @@ public class OemDashcamApiHandler {
         response.put("recordingQuality", oem.optString("recordingQuality", "STANDARD"));
         response.put("codec", oem.optString("codec", "H264"));
         response.put("fps", oem.optInt("fps", 30));
+        // Frame-rate mode: "follow" encodes at the ACC-on recording fps (stride over
+        // the HAL rate), "fixed" records at fps. followEncodeFps = what follow yields.
+        boolean follow = com.overdrive.app.config.UnifiedConfigManager.isOemFpsFollow();
+        response.put("fpsMode", follow
+            ? com.overdrive.app.config.UnifiedConfigManager.OEM_FPS_MODE_FOLLOW
+            : com.overdrive.app.config.UnifiedConfigManager.OEM_FPS_MODE_FIXED);
+        // Same axis resolution as OemDashcamPipeline.applyRecordingConfigFromUcm.
+        int storedFps = oem.optInt("fps", 30);
+        int followFps = com.overdrive.app.config.UnifiedConfigManager.getOemFollowFps();
+        int followParked = com.overdrive.app.config.UnifiedConfigManager.getOemFollowParkedFps();
+        JSONObject camCfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject("camera");
+        int parkedAxisFps = camCfg != null ? camCfg.optInt("surveillanceTargetFps", storedFps) : storedFps;
+        int driveHal = com.overdrive.app.camera.OemDashcamPipeline.followHalFps(storedFps, storedFps, followFps);
+        int parkedHal = com.overdrive.app.camera.OemDashcamPipeline.followHalFps(parkedAxisFps, storedFps, followParked);
+        response.put("followFps", followFps);
+        response.put("followEncodeFps",
+            com.overdrive.app.camera.OemDashcamPipeline.followEncodeFps(driveHal, followFps));
+        response.put("followParkedFps", followParked);
+        response.put("followEncodeFpsParked",
+            com.overdrive.app.camera.OemDashcamPipeline.followEncodeFps(parkedHal, followParked));
+        response.put("proximityIdleThrottle",
+            com.overdrive.app.config.UnifiedConfigManager.isOemProximityIdleThrottle());
         response.put("disableNativeDvr", oem.optBoolean("disableNativeDvr", false));
         if (oem.has("lastStartError") && !oem.isNull("lastStartError")) {
             response.put("lastStartError", oem.optString("lastStartError", ""));
+            response.put("lastStartErrorCode", oem.optString("lastStartErrorCode", ""));
             response.put("lastStartErrorAt", oem.optLong("lastStartErrorAt", 0));
         }
         // Disk-writer aborts (SD unmount / full volume) flow into UCM via
@@ -1105,6 +1203,7 @@ public class OemDashcamApiHandler {
             String oldQuality = beforeOem == null ? "" : beforeOem.optString("recordingQuality", "");
             String oldCodec = beforeOem == null ? "" : beforeOem.optString("codec", "");
             int oldFps = beforeOem == null ? 0 : beforeOem.optInt("fps", 0);
+            String oldFpsMode = beforeOem == null ? "" : beforeOem.optString("fpsMode", "");
 
             // The two mode pickers — recording page and surveillance page
             // post their own flag independently. updateSection merges
@@ -1140,19 +1239,42 @@ public class OemDashcamApiHandler {
             // these accept explicit OEM-only overrides from the future
             // dedicated picker.
             if (req.has("recordingQuality")) {
-                String t = req.optString("recordingQuality", "").toUpperCase();
+                String t = req.optString("recordingQuality", "").toUpperCase(java.util.Locale.ROOT);
                 if (t.equals("ECONOMY") || t.equals("STANDARD") || t.equals("HIGH")
                         || t.equals("PREMIUM") || t.equals("MAX")) {
                     delta.put("recordingQuality", t);
                 }
             }
             if (req.has("codec")) {
-                String c = req.optString("codec", "").toUpperCase();
+                String c = req.optString("codec", "").toUpperCase(java.util.Locale.ROOT);
                 if ("H264".equals(c) || "H265".equals(c)) delta.put("codec", c);
             }
             if (req.has("fps")) {
                 int f = req.optInt("fps", -1);
                 if (f >= 10 && f <= 60) delta.put("fps", f);
+            }
+            // fpsMode: "follow" | "fixed". An fps pick without a mode is a fixed choice.
+            if (req.has("fpsMode")) {
+                String m = req.optString("fpsMode", "");
+                if (com.overdrive.app.config.UnifiedConfigManager.OEM_FPS_MODE_FOLLOW.equals(m)
+                        || com.overdrive.app.config.UnifiedConfigManager.OEM_FPS_MODE_FIXED.equals(m)) {
+                    delta.put("fpsMode", m);
+                    // Keep the stored camera rate when it already yields the drive
+                    // follow rate; raise to 30 only when that is what reaches it.
+                    if (com.overdrive.app.config.UnifiedConfigManager.OEM_FPS_MODE_FOLLOW.equals(m)
+                            && !delta.has("fps")) {
+                        int stored = beforeOem == null ? 30 : beforeOem.optInt("fps", 30);
+                        int follow = com.overdrive.app.config.UnifiedConfigManager.getOemFollowFps();
+                        int hal = com.overdrive.app.camera.OemDashcamPipeline.followHalFps(stored, 30, follow);
+                        if (hal != Math.max(15, Math.min(60, stored))) delta.put("fps", hal);
+                    }
+                }
+            } else if (delta.has("fps")) {
+                delta.put("fpsMode", com.overdrive.app.config.UnifiedConfigManager.OEM_FPS_MODE_FIXED);
+            }
+            // Opt-in: low-rate DVR pre-roll while the Proximity monitor waits.
+            if (req.has("proximityIdleThrottle")) {
+                delta.put("proximityIdleThrottle", req.optBoolean("proximityIdleThrottle", false));
             }
             // Parked-idle encode throttle knobs (separate clause — the drive/
             // continuous fps floor above is untouched). idleFps is the effective
@@ -1248,10 +1370,12 @@ public class OemDashcamApiHandler {
             String newQuality = afterOem == null ? "" : afterOem.optString("recordingQuality", "");
             String newCodec = afterOem == null ? "" : afterOem.optString("codec", "");
             int newFps = afterOem == null ? 0 : afterOem.optInt("fps", 0);
+            String newFpsMode = afterOem == null ? "" : afterOem.optString("fpsMode", "");
             boolean modesChanged = !oldRec.equals(newRec) || !oldSurv.equals(newSurv);
             boolean qualityChanged = !oldQuality.equals(newQuality)
                     || !oldCodec.equals(newCodec)
-                    || oldFps != newFps;
+                    || oldFps != newFps
+                    || !oldFpsMode.equals(newFpsMode);
             // The 'restart' branch above already scheduled an applyLifecycle
             // sequence; we still recalc on mode/quality changes regardless,
             // because the restart path resolves desired state from UCM and
@@ -1302,7 +1426,7 @@ public class OemDashcamApiHandler {
             return;
         }
 
-        String shellOut = execShell("pm disable-user --user 0 " + NATIVE_DVR_PACKAGE + " 2>&1");
+        String shellOut = execShell("pm disable-user " + com.overdrive.app.util.ShellUser.flag() + " " + NATIVE_DVR_PACKAGE + " 2>&1");
         logger.info("pm disable-user " + NATIVE_DVR_PACKAGE + " → " + shellOut);
 
         // FIX M5: drop the pm cache so the post-pm currentState() probe re-runs
@@ -1343,7 +1467,7 @@ public class OemDashcamApiHandler {
             return;
         }
 
-        String shellOut = execShell("pm enable " + NATIVE_DVR_PACKAGE + " 2>&1");
+        String shellOut = execShell("pm enable " + com.overdrive.app.util.ShellUser.flag() + " " + NATIVE_DVR_PACKAGE + " 2>&1");
         logger.info("pm enable " + NATIVE_DVR_PACKAGE + " → " + shellOut);
 
         // FIX M5: drop the pm cache so the post-pm currentState() probe re-runs
@@ -1436,7 +1560,7 @@ public class OemDashcamApiHandler {
         }
         String sentinel = "-d".equals(flag) ? "NOT_DISABLED" : "NOT_INSTALLED";
         String fresh = execShell(
-            "pm list packages " + flag + " 2>/dev/null | grep -F " + NATIVE_DVR_PACKAGE
+            "pm list packages " + flag + " " + com.overdrive.app.util.ShellUser.flag() + " 2>/dev/null | grep -F " + NATIVE_DVR_PACKAGE
                 + " || echo " + sentinel);
         if (fresh == null) fresh = "";
         if ("-d".equals(flag)) {
@@ -1466,7 +1590,7 @@ public class OemDashcamApiHandler {
             }
             // state == "enabled" but UCM says "stay disabled" — re-apply.
             String result = execShell(
-                "pm disable-user --user 0 " + NATIVE_DVR_PACKAGE + " 2>&1");
+                "pm disable-user " + com.overdrive.app.util.ShellUser.flag() + " " + NATIVE_DVR_PACKAGE + " 2>&1");
             logger.info("DVR disable: re-applied after OTA / factory reset / "
                 + "external `pm enable` — pm output: " + result);
             // FIX M5: invalidate so the next currentState() probe sees the new state.
