@@ -3722,7 +3722,10 @@ final class VoiceEngine implements PcmSink {
             } else if (com.overdrive.app.genai.GenAiTripBriefing.MODE_ASK.equals(mode)) {
                 b.put("dest", clipText(brief.destLabel, 60))
                         .put("min", Math.max(0, brief.durationMin))
-                        .put("line", clipText(brief.spokenLine, 300));
+                        .put("line", clipText(brief.spokenLine, 300))
+                        // the app's clock, not the daemon's, follows the head unit's time zone
+                        .put("part", com.overdrive.app.genai.GenAiTripBriefing.partOfDay(
+                                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)));
                 String extra = clipText(brief.extraLine, 160);
                 if (!extra.isEmpty()) b.put("extra", extra);
             }

@@ -3,6 +3,7 @@ package com.overdrive.app.briefing.app
 import android.content.Context
 import android.text.format.DateFormat
 import com.overdrive.app.R
+import com.overdrive.app.genai.GenAiTripBriefing
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -133,9 +134,10 @@ internal class TripBriefingTexts(
 
         private fun greeting(ctx: Context, nowMs: Long): String {
             val hour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
-            return ctx.getString(when (hour) {
-                in 4..11 -> R.string.trip_briefing_greeting_morning
-                in 12..17 -> R.string.trip_briefing_greeting_afternoon
+            // the same split the AI is told to greet with (GenAI mode)
+            return ctx.getString(when (GenAiTripBriefing.partOfDay(hour)) {
+                GenAiTripBriefing.PART_MORNING -> R.string.trip_briefing_greeting_morning
+                GenAiTripBriefing.PART_AFTERNOON -> R.string.trip_briefing_greeting_afternoon
                 else -> R.string.trip_briefing_greeting_evening
             })
         }
