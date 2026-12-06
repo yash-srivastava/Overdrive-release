@@ -114,6 +114,8 @@ public class DesignSystemAssetTest {
         assertTrue(theme.contains(
                 "invert(.91) hue-rotate(180deg) brightness(.66) contrast(.92) saturate(.68)"));
         assertTrue(theme.contains("OpenStreetMap contributors"));
+        assertTrue(theme.contains("i18n.t('map.osm_contributors')"));
+        assertTrue(theme.contains("&copy; <a href=\"https://www.openstreetmap.org/copyright\""));
         assertFalse(theme.contains("basemaps.cartocdn.com"));
         assertTrue(safeLocations.contains("BYD.theme.attachMapTiles(this.map);"));
         assertTrue(webView.contains("url.contains(\"tile.openstreetmap.de\")"));

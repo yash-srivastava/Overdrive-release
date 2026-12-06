@@ -4543,6 +4543,7 @@
   },
   "map": {
     "tiles_unavailable": "Map unavailable: check the internet connection",
+    "osm_contributors": "OpenStreetMap contributors",
     "follow_vehicle": "Follow vehicle",
     "zoom_in": "Zoom in",
     "zoom_out": "Zoom out",
