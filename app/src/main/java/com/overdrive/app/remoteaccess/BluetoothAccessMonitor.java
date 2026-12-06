@@ -14,6 +14,8 @@ import com.overdrive.app.util.DaemonHttpClient;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -33,7 +35,7 @@ import java.lang.reflect.Field;
 public final class BluetoothAccessMonitor {
     private static final String TAG = "BluetoothAccessMonitor";
     private static final long CONNECTED_INTERVAL_MS = 1000;
-    private static BluetoothAccessMonitor instance;
+    private static volatile BluetoothAccessMonitor instance;
     private final JSONObject config;
     private final Context context;
     private final String instanceId = UUID.randomUUID().toString();
@@ -61,9 +63,12 @@ public final class BluetoothAccessMonitor {
                 });
     }
 
+    static boolean hasCollector() { return instance != null; }
+
     /** One startup read; a disabled feature never schedules a config poll. */
     public static void resumeIfEnabled(Context context) {
-        if (RemoteAccessSettings.read().optBoolean("enabled")) {
+        if (RemoteAccessSettings.read().optBoolean("enabled")
+                && !com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")) {
             try {
                 JSONObject result = command(context, new JSONObject().put("operation", "apply"));
                 if (!result.optBoolean("success"))
@@ -79,6 +84,15 @@ public final class BluetoothAccessMonitor {
         if ("devices".equals(operation))
             return new JSONObject().put("success", true).put("devices", devices());
         if ("apply".equals(operation)) {
+            // Service Mode stops both app-process collectors without touching the
+            // user's saved trusted phones, keyfobs or master toggle.
+            if (com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")) {
+                stop();
+                KeyFobAccessMonitor.stop();
+                return new JSONObject().put("success", true).put("paused", true)
+                        .put("runtime", runtime(context))
+                        .put("keyFobRuntime", KeyFobAccessMonitor.runtime());
+            }
             JSONObject settings = RemoteAccessSettings.read();
             KeyFobAccessMonitor.apply(context, settings);
             JSONArray phones = settings.getJSONArray("phones");
@@ -159,6 +173,7 @@ public final class BluetoothAccessMonitor {
         if (current == null) return;
         current.running = false;
         current.reconnect.stop();
+        restoreParkedPhoneAudio(current.context);
         Log.i(TAG, "Monitoring stopping for " + current.workers.size() + " trusted phone(s)");
         for (PhoneWorker worker : current.workers) {
             worker.thread.interrupt();
@@ -176,6 +191,35 @@ public final class BluetoothAccessMonitor {
         boolean stopped = true;
         for (PhoneWorker worker : current.workers) stopped &= !worker.thread.isAlive();
         if (stopped) instance = null;
+    }
+
+    /** True while a running collector keeps the parked phone's audio on the phone. */
+    static boolean parkedPhoneAudioWanted(Context context) {
+        BluetoothAccessMonitor current = instance;
+        if (current == null || !current.running) return false;
+        try {
+            JSONObject persisted = RemoteAccessSettings.read();
+            return persisted.optBoolean("enabled") && persisted.optBoolean("keepBluetoothOn")
+                    && RemoteAccessSettings.parkedPhoneAudioOff(persisted)
+                    && !com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")
+                    && VehiclePowerReader.readNow(context) == 0;
+        } catch (Throwable unavailable) {
+            return false;
+        }
+    }
+
+    /** App start: undo a parked-audio change a crash or kill left behind. Never blocks. */
+    public static void restoreParkedPhoneAudioOnStartup(Context context) {
+        AndroidParkedPhoneAudio.restoreOnStartup(context);
+    }
+
+    private static void restoreParkedPhoneAudio(Context context) {
+        try {
+            AndroidParkedPhoneAudio.shared(context)
+                    .restoreAllAsync(() -> parkedPhoneAudioWanted(context));
+        } catch (Throwable unavailable) {
+            Log.w(TAG, "Parked phone audio restore unavailable: " + unavailable.getClass().getSimpleName());
+        }
     }
 
     private static JSONObject runtime(Context context) throws Exception {
@@ -213,21 +257,29 @@ public final class BluetoothAccessMonitor {
         try {
             UnifiedConfigManager.forceReload();
             JSONObject persisted = RemoteAccessSettings.read();
-            if (!running || !persisted.optBoolean("enabled")) return "master_off";
+            if (!running || !persisted.optBoolean("enabled")
+                    || com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")) return "master_off";
             if (!sameMonitorConfig(persisted, config)) return "settings_changed";
             if (!persisted.optBoolean("keepBluetoothOn")) return "shared_bluetooth_off";
             if (UnifiedConfigManager.isVehicleOnOnlyMode()) return "vehicle_on_only";
             int power = VehiclePowerReader.readNow(context);
+            // AC on a parked car: keep sampling so an arrival can unlock.
+            // A departure sampled here still cannot lock: dispatch keeps
+            // the strict power gate for locks.
+            if (power > 0 && AcParkedProximity.allowsUnlock(power)) return null;
             return power == 0 ? null : power > 0 ? "vehicle_on" : "power_unknown";
         } catch (Throwable unavailable) { return "settings_unavailable"; }
     }
 
     private JSONObject reconnectSnapshot(String address) throws Exception {
         BluetoothPhoneReconnectController.Snapshot value = reconnect.snapshot(address);
-        return new JSONObject().put("state", value.state).put("reason", value.reason)
+        JSONObject json = new JSONObject().put("state", value.state).put("reason", value.reason)
                 .put("lastAttemptMs", value.lastAttemptMs).put("retryInMs", value.retryInMs)
                 .put("attemptCount", value.attemptCount)
-                .put("errorStage", value.errorStage).put("errorClass", value.errorClass);
+                .put("errorStage", value.errorStage).put("errorClass", value.errorClass)
+                .put("failures", reconnect.failures(address));
+        if (!value.errorDetail.isEmpty()) json.put("errorDetail", value.errorDetail);
+        return json;
     }
 
     /** Consent is reread at each native connection-proof boundary. */
@@ -236,7 +288,8 @@ public final class BluetoothAccessMonitor {
         try {
             UnifiedConfigManager.forceReload();
             JSONObject persisted = RemoteAccessSettings.read();
-            return running && persisted.optBoolean("enabled")
+            return running && !com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")
+                    && persisted.optBoolean("enabled")
                     && persisted.optBoolean("keepBluetoothOn")
                     && sameMonitorConfig(persisted, config);
         } catch (Exception | LinkageError unavailable) { return false; }
@@ -250,6 +303,9 @@ public final class BluetoothAccessMonitor {
         private long observationSequence;
         private long nextDiagnosticAt;
         private String lastDiagnostic;
+        // This worker's latest camera-daemon safe-zone directive; never shared with another phone's worker.
+        private boolean safeZoneBluetoothDisable;
+        private long safeZoneBluetoothDirectiveAtElapsedMs = -1L;
 
         PhoneWorker(String address) {
             this.address = address;
@@ -263,7 +319,8 @@ public final class BluetoothAccessMonitor {
                 long cycleStartedMs = SystemClock.elapsedRealtime();
                 // Restores/imports also revoke monitoring without relying on a web client.
                 JSONObject persisted = RemoteAccessSettings.read();
-                if (!persisted.optBoolean("enabled") || !persisted.optBoolean("keepBluetoothOn")
+                if (com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")
+                        || !persisted.optBoolean("enabled") || !persisted.optBoolean("keepBluetoothOn")
                         || !sameMonitorConfig(persisted, config)) {
                     Log.i(TAG, "Phone worker stopping: " + (persisted.optBoolean("enabled")
                             ? "settings changed" : "master off"));
@@ -275,12 +332,18 @@ public final class BluetoothAccessMonitor {
                 BluetoothConnectionStateReader.Snapshot connectionProof =
                         BluetoothConnectionStateReader.Snapshot.unknown("connection_state_unavailable");
                 BluetoothAdapter observedAdapter = null;
+                // The post-relay safe-zone reconcile reuses this sample's power read and lease state.
+                Integer radioPower = null;
+                JSONObject radioAfter = null;
                 try {
                     JSONObject radio = SharedBluetoothKeepAliveController.runtime(context);
                     if (radio.optBoolean("enabled") || radio.optBoolean("radioOwned")
-                            || radio.optBoolean("cleanupPending")) {
+                            || radio.optBoolean("cleanupPending") || radio.optBoolean("safeZoneDisabled")) {
                         int power = VehiclePowerReader.readNow(context);
-                        SharedBluetoothKeepAliveController.reconcile(context, power == 0, power > 0, false);
+                        radioAfter = SharedBluetoothKeepAliveController.reconcile(context, power == 0, power > 0, false);
+                        radioPower = power;
+                        if (radio.optBoolean("safeZoneDisabled") && !radioAfter.optBoolean("safeZoneDisabled"))
+                            reconnect.radioRestored();
                     }
                     observedAdapter = BluetoothAdapter.getDefaultAdapter();
                     connectionProof = BluetoothConnectionStateReader.read(
@@ -342,8 +405,27 @@ public final class BluetoothAccessMonitor {
                 try { reconnect.tick(address, connected); }
                 catch (Throwable unavailable) { reconnect.stopAfterUnexpectedFailure(unavailable); }
                 if (!running || Thread.currentThread().isInterrupted()) break;
+                submitParkedPhoneAudio(persisted, radioPower, connected);
                 reportDiagnostic(reason);
-                publish(raw, connected, reason, observedAtElapsedMs, connectionProof);
+                boolean directiveReceived = publish(raw, connected, reason, observedAtElapsedMs, connectionProof);
+                // A successful authenticated relay response refreshes the camera-daemon
+                // decision. Watchdog reconciles carry no decision and cannot overwrite it.
+                // Only a live directive or suppression lease needs this second reconcile,
+                // and it reuses the power read taken before sampling.
+                try {
+                    if (directiveReceived && (safeZoneBluetoothDisable || radioAfter != null
+                            && (radioAfter.optBoolean("safeZoneDisabled")
+                                    || radioAfter.optBoolean("safeZoneDirectiveActive")))) {
+                        int power = radioPower != null ? radioPower : VehiclePowerReader.readNow(context);
+                        JSONObject after = SharedBluetoothKeepAliveController.reconcile(
+                                context, power == 0, power > 0, false, true, safeZoneBluetoothDisable,
+                                safeZoneBluetoothDirectiveAtElapsedMs);
+                        if (radioAfter != null && radioAfter.optBoolean("safeZoneDisabled")
+                                && !after.optBoolean("safeZoneDisabled")) reconnect.radioRestored();
+                    }
+                } catch (Throwable unavailable) {
+                    // The watchdog and next phone tick retry; stale directives expire in the shared lease.
+                }
                 // Include native checks and reporting in both sample budgets.
                 // Connected phones need fresh samples for approach confirmation;
                 // disconnected recovery retains its shared three-second spacing.
@@ -360,8 +442,25 @@ public final class BluetoothAccessMonitor {
             if (activeWorkers.decrementAndGet() == 0) {
                 running = false;
                 reconnect.stop();
+                restoreParkedPhoneAudio(context);
                 Log.i(TAG, "Monitoring workers stopped");
             }
+        }
+    }
+
+    /**
+     * Hands this tick to the parked-audio guard, which works on its own thread. Its result never
+     * feeds back into proximity: a failure here cannot block sampling, locking or unlocking.
+     */
+    private void submitParkedPhoneAudio(JSONObject persisted, Integer knownPower, boolean connected) {
+        try {
+            final Integer power = knownPower;
+            AndroidParkedPhoneAudio.shared(context).submit(address,
+                    RemoteAccessSettings.parkedPhoneAudioOff(persisted),
+                    () -> running && instance == BluetoothAccessMonitor.this,
+                    () -> power != null ? power : VehiclePowerReader.readNow(context), connected);
+        } catch (Throwable unavailable) {
+            Log.w(TAG, "Parked phone audio unavailable: " + unavailable.getClass().getSimpleName());
         }
     }
 
@@ -378,7 +477,7 @@ public final class BluetoothAccessMonitor {
         }
     }
 
-    private void publish(Integer raw, boolean connected, String reason, long observedAtElapsedMs,
+    private boolean publish(Integer raw, boolean connected, String reason, long observedAtElapsedMs,
             BluetoothConnectionStateReader.Snapshot connectionProof) {
         HttpURLConnection connection = null;
         try {
@@ -395,6 +494,7 @@ public final class BluetoothAccessMonitor {
                     .put("connectionObservedAtElapsedMs", connectionProof.connectionObservedAtElapsedMs)
                     .put("connectionModeGeneration", connectionProof.connectionModeGeneration)
                     .put("reconnect", reconnectSnapshot(address))
+                    .put("parkedAudio", parkedAudioSnapshot())
                     .put("observedAtElapsedMs", observedAtElapsedMs)
                     .put("runtime", new JSONObject().put("active", running)
                             .put("readerRegistered", reader != null && reader.isRegistered())
@@ -404,18 +504,38 @@ public final class BluetoothAccessMonitor {
             byte[] bytes = RemoteDevViewBridgeAuth.sign(observation).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 1500, 7000);
             relay = connection;
-            if (!running) return;
+            if (!running) return false;
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
-            connection.getResponseCode();
+            int status = connection.getResponseCode();
+            InputStream input = status >= 200 && status < 400
+                    ? connection.getInputStream() : connection.getErrorStream();
+            if (input == null) return false;
+            JSONObject response;
+            try (InputStream in = input; ByteArrayOutputStream bytesOut = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[1024];
+                int count;
+                while ((count = in.read(buffer)) != -1) bytesOut.write(buffer, 0, count);
+                response = new JSONObject(new String(bytesOut.toByteArray(), StandardCharsets.UTF_8));
+            }
+            if (!response.optBoolean("success")) return false;
+            safeZoneBluetoothDisable = response.optBoolean("safeZoneBluetoothDisable", false);
+            safeZoneBluetoothDirectiveAtElapsedMs = response.optLong("safeZoneBluetoothDirectiveAtElapsedMs", -1L);
+            return safeZoneBluetoothDirectiveAtElapsedMs >= 0;
         } catch (Exception ignored) {
             // Daemon loss is unknown, never a departure. Only enabled ticks retry.
+            return false;
         } finally {
             relay = null;
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private JSONObject parkedAudioSnapshot() {
+        try { return AndroidParkedPhoneAudio.shared(context).snapshot(address); }
+        catch (Throwable unavailable) { return new JSONObject(); }
     }
 
     private synchronized void releaseReader() {
