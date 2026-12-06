@@ -1602,6 +1602,9 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Launcher rails start failed: " + t.getMessage());
         }
+        // lv2-bundle: keeps the launcher the app carries installed and current, and moves HOME (own thread, never throws).
+        // lv2-boothome: before the bar host, which asks it from its first renderer whether our bar waits for HOME.
+        com.overdrive.app.rails.bundle.LauncherBundle.start();
         // lv2-bar: the system bar (rails extension "bar"); starts its own threads and returns at once.
         com.overdrive.app.rails.bar.BarHost.start();
         com.overdrive.app.rails.widgets.WidgetsHost.start(); // lv2-widgets: the launcher's widgets extension
@@ -1613,8 +1616,6 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Launcher panes start failed: " + t.getMessage());
         }
-        // lv2-bundle: keeps the launcher the app carries installed and current, and moves HOME (own thread, never throws).
-        com.overdrive.app.rails.bundle.LauncherBundle.start();
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
             try {
                 com.overdrive.app.byd.dilink5.NativeVehicleWriteService.register(getAppContext());
