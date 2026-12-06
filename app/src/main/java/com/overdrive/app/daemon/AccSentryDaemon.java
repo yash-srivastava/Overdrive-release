@@ -5221,6 +5221,8 @@ public class AccSentryDaemon {
                     + (wifiAtStart == WifiKeepAliveGate.STATE_UNREADABLE
                     ? ", fail-open" : ", blind every 30 ticks"));
             long tick = 0;
+            final long parkedSinceMs = android.os.SystemClock.elapsedRealtime();
+            resetParkedWifiRejoin();
 
             while (running && isKeepAliveCommitCurrent(transitionGeneration)) {
                 boolean panelReapplyRequestedThisTick = false;
@@ -5241,6 +5243,8 @@ public class AccSentryDaemon {
                     // 1. Maintain Network Interface Stability
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     ensureWifiEnabled(transitionGeneration, tick);
+                    if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
+                    nudgeParkedWifiRejoin(transitionGeneration, parkedSinceMs);
                     if (cellularKeepAliveArmed) {
                         if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                         ensureMobileDataEnabled(transitionGeneration, tick);
@@ -6708,6 +6712,105 @@ public class AccSentryDaemon {
         }
         return new MobileDataKeepAliveGate(telephony,
                 alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);
+    }
+
+    /** Shell deadline for each parked Wi-Fi rejoin command. */
+    private static final long WIFI_REJOIN_SHELL_TIMEOUT_MS = 5_000L;
+
+    // Parked Wi-Fi rejoin state, touched only by the keep-alive loop's thread.
+    private static long wifiRejoinLastCheckAt = -1L;
+    private static long wifiRejoinLastScanAt = -1L;
+    private static int wifiRejoinScans = 0;
+    private static com.overdrive.app.network.ParkedWifiRejoin.State wifiRejoinLastState =
+            com.overdrive.app.network.ParkedWifiRejoin.State.UNKNOWN;
+
+    /** Starts a fresh parked Wi-Fi rejoin session at sentry entry. */
+    private static void resetParkedWifiRejoin() {
+        wifiRejoinLastCheckAt = -1L;
+        wifiRejoinLastScanAt = -1L;
+        wifiRejoinScans = 0;
+        wifiRejoinLastState = com.overdrive.app.network.ParkedWifiRejoin.State.UNKNOWN;
+    }
+
+    /**
+     * Gets a parked car back onto a saved Wi-Fi network. With the screen off and Wi-Fi
+     * disconnected, Android 11 only scans through PNO, which many head units can't do, so a
+     * saved network in range is never found while {@link #ensureWifiEnabled} holds the radio
+     * on (#1748 case 1). Any scan's results run network selection with the screen off, so when
+     * {@code cmd wifi status} reads enabled but not connected this asks for one: every minute
+     * for 15 minutes after parking, then every 5 minutes. It never touches a saved network or
+     * the radio, and stands down while a user rule or the hotspot holds Wi-Fi off.
+     */
+    private static void nudgeParkedWifiRejoin(long transitionGeneration, long parkedSinceMs) {
+        if (com.overdrive.app.config.UnifiedConfigManager.isWifiKeepAliveSuppressed()) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        long parkedForMs = now - parkedSinceMs;
+        long sinceLastCheckMs = wifiRejoinLastCheckAt < 0 ? -1L : now - wifiRejoinLastCheckAt;
+        if (!com.overdrive.app.network.ParkedWifiRejoin.checkDue(parkedForMs, sinceLastCheckMs)) {
+            return;
+        }
+        wifiRejoinLastCheckAt = now;
+
+        ShellResult status = execShellResult(
+                com.overdrive.app.network.ParkedWifiRejoin.CMD_STATUS,
+                WIFI_REJOIN_SHELL_TIMEOUT_MS,
+                () -> isKeepAliveCommitCurrent(transitionGeneration));
+        if (status.canceled) {
+            return;
+        }
+        com.overdrive.app.network.ParkedWifiRejoin.State state =
+                com.overdrive.app.network.ParkedWifiRejoin.parseState(status.success ? status.output : null);
+        com.overdrive.app.network.ParkedWifiRejoin.State previous = wifiRejoinLastState;
+        wifiRejoinLastState = state;
+        if (com.overdrive.app.network.ParkedWifiRejoin.shouldScan(state)) {
+            ShellResult scan = execShellResult(
+                    com.overdrive.app.network.ParkedWifiRejoin.CMD_SCAN,
+                    WIFI_REJOIN_SHELL_TIMEOUT_MS,
+                    () -> isKeepAliveCommitCurrent(transitionGeneration));
+            if (scan.canceled) {
+                return;
+            }
+            wifiRejoinScans++;
+            wifiRejoinLastScanAt = System.currentTimeMillis();
+            if (!scan.success) {
+                log("Wi-Fi rejoin: scan request failed: " + scan.describeFailure());
+            } else if (state != previous || wifiRejoinScans % 5 == 1) {
+                log(com.overdrive.app.network.ParkedWifiRejoin.describe(state, parkedForMs, wifiRejoinScans));
+            }
+        } else if (state != previous) {
+            log(com.overdrive.app.network.ParkedWifiRejoin.describe(state, parkedForMs, wifiRejoinScans));
+        }
+        recordParkedWifiRejoin(state, parkedForMs);
+    }
+
+    /**
+     * Saves the last rejoin check for {@code GET /api/network/wifi/diagnostics}, which runs in
+     * another process. Diagnostics only: a failed write changes nothing.
+     */
+    private static void recordParkedWifiRejoin(
+            com.overdrive.app.network.ParkedWifiRejoin.State state, long parkedForMs) {
+        try {
+            org.json.JSONObject record = new org.json.JSONObject()
+                    .put("state", state.name().toLowerCase(java.util.Locale.US))
+                    .put("parkedForMinutes", parkedForMs / 60_000L)
+                    .put("scansThisPark", wifiRejoinScans)
+                    .put("lastScanAt", wifiRejoinLastScanAt < 0
+                            ? org.json.JSONObject.NULL : wifiRejoinLastScanAt)
+                    .put("checkedAt", System.currentTimeMillis());
+            java.io.File file = new java.io.File(com.overdrive.app.util.ScratchRoot.path(
+                    com.overdrive.app.network.ParkedWifiRejoin.RECORD_FILE));
+            java.io.File temp = new java.io.File(file.getPath() + ".tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
+                out.write(record.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            if (!temp.renameTo(file)) {
+                temp.delete();
+            }
+        } catch (Exception ignored) {
+            // Diagnostics only.
+        }
     }
 
     /**
