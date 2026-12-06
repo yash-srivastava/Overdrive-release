@@ -2917,7 +2917,7 @@ BYD.performance = {
             }
             if (BYD.core && BYD.core.showToast) {
                 BYD.core.showToast(
-                    BYD.i18n.t('soh.observed_value_failed', { error: e.message || 'network' }),
+                    BYD.i18n.t('soh.observed_value_failed', { error: self._errorText(e) }),
                     'warning');
             }
         });
@@ -3207,13 +3207,19 @@ BYD.performance = {
                 this._resetSohError(BYD.i18n.t('performance.reset_failed', {error: data.error || BYD.i18n.t('errors.generic')}));
             }
         } catch (e) {
-            this._resetSohError(BYD.i18n.t('performance.reset_failed', {error: e.message}));
+            this._resetSohError(BYD.i18n.t('performance.reset_failed', {error: this._errorText(e)}));
         }
     },
 
     _resetSohError(msg) {
         if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'error');
         else alert(msg);
+    },
+
+    // fetch() rejects with the browser's English TypeError ("Failed to fetch", "Load failed").
+    _errorText(e) {
+        if (e && e.name === 'TypeError') return BYD.i18n.t('errors.network');
+        return (e && e.message) || BYD.i18n.t('errors.network');
     },
 
     toggleAllResetCategories(checked) {
@@ -3284,7 +3290,7 @@ BYD.performance = {
             this.toggleAllResetCategories(false);
             try { this.fetchSohStatus(); } catch (_) {}
         } catch (e) {
-            alert(BYD.i18n.t('performance.reset_failed', {error: e.message}));
+            alert(BYD.i18n.t('performance.reset_failed', {error: this._errorText(e)}));
         }
     }
 };

@@ -562,11 +562,17 @@ object CommunityWidgetsApiHandler {
         if (!res.ok) upstream(res)
     }
 
-    /** Transport failures map to 502; 401/403/407 too, so the page never reads them as its own session ending. */
+    /** Transport failures map to 502; 401/403/407 too, so the page never reads them as its own session ending.
+     *  A transport error is raw exception text (logged by the sync) and a 5xx error is Worker/proxy text,
+     *  so both show a localized line. */
     private fun upstream(res: CommunitySyncProvider.Result): Nothing = when (res.httpCode) {
         401, 403, 407 -> throw Rejected(502, Messages.get("errors.community_widgets_refused"))
-        in 400..599 -> throw Rejected(res.httpCode, clamp(res.error ?: Messages.get("errors.community_widgets_server_error"), MAX_ERROR_LEN))
-        else -> throw Rejected(502, clamp(res.error ?: Messages.get("errors.community_widgets_server_error"), MAX_ERROR_LEN))
+        in 400..499 -> throw Rejected(res.httpCode, clamp(res.error ?: Messages.get("errors.community_widgets_server_error"), MAX_ERROR_LEN))
+        in 500..599 -> {
+            logger.warn("community server error ${res.httpCode}: ${res.error}")
+            throw Rejected(res.httpCode, Messages.get("errors.community_widgets_server_error"))
+        }
+        else -> throw Rejected(502, Messages.get("errors.community_unreachable"))
     }
 
     private fun reply(out: OutputStream, json: JSONObject) {

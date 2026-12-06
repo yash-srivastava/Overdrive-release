@@ -23,6 +23,7 @@
     "invalid_device_token": "Invalid device token",
     "invalid_request_with_detail": "Invalid request: {0}",
     "internal_server_error": "Internal server error",
+    "page_not_found": "Page not found",
     "bydcloud_not_configured": "BYD Cloud not configured",
     "bydcloud_not_configured_setup_required": "BYD Cloud not configured. Set up credentials first.",
     "shortcut_token_unavailable": "Couldn't create a Shortcut token: revoke one first (up to 10), or try again.",

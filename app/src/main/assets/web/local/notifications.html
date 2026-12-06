@@ -2981,6 +2981,11 @@
                 renderMinSeverity();
                 showStatus('ok', BYD.i18n.t('notif.enable_success'));
             } catch (e) {
+                // pwa-init's 30 s watchdog rejects with this code; show the retry hint instead.
+                if (e && e.message === 'subscribe-timeout') {
+                    showStatus('error', BYD.i18n.t('notif.register_failed'));
+                    return;
+                }
                 showStatus('error', BYD.i18n.t('notif.enable_failed', {error: (e && e.message ? e.message : e)}));
             }
         });
