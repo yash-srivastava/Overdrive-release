@@ -330,8 +330,7 @@ public class ProximityRecordingHandler {
         try {
             String language = LocaleManager.get();
             Locale locale = Locale.forLanguageTag(language);
-            String datePattern = language.startsWith("pt")
-                    ? "dd/MM/yyyy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss";
+            String datePattern = TelegramNotifier.proximityAlertTimePattern(language);
             SimpleDateFormat sdf = new SimpleDateFormat(datePattern, locale);
             String timestamp = sdf.format(new Date());
             

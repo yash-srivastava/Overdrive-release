@@ -466,8 +466,7 @@ public class TelegramNotifier {
                     return;
                 }
                 String language = LocaleManager.get();
-                String pattern = language.startsWith("pt")
-                        ? "dd/MM/yyyy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss";
+                String pattern = proximityAlertTimePattern(language);
                 java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat(
                         pattern, java.util.Locale.forLanguageTag(language));
                 String timeStr = sdf.format(new java.util.Date(timestamp));
@@ -494,6 +493,18 @@ public class TelegramNotifier {
                 Log.e(TAG, "sendProximityAlert IPC error", e);
             }
         });
+    }
+
+    /** Proximity alert time: en and pt as before; other languages in their own day / month order. */
+    public static String proximityAlertTimePattern(String language) {
+        if (language.startsWith("pt")) return "dd/MM/yyyy HH:mm:ss";
+        if (language.startsWith("en")) return "yyyy-MM-dd HH:mm:ss";
+        try {
+            String pattern = android.text.format.DateFormat.getBestDateTimePattern(
+                    java.util.Locale.forLanguageTag(language), "ddMMyyyyHHmmss");
+            if (pattern != null && !pattern.isEmpty()) return pattern;
+        } catch (Throwable ignored) {}
+        return "dd/MM/yyyy HH:mm:ss";
     }
     
     /** Default send: no spooling (response-bearing / non-spoolable callers). */

@@ -2402,8 +2402,11 @@ public class SohEstimator {
             String nomStr = String.format(java.util.Locale.US, "%.1f", nominalCapacityKwh);
             String title = com.overdrive.app.server.Messages.get(
                 "notifications.soh_frame_mismatch_title");
+            Locale bodyLocale = frameMismatchBodyLocale();
             String body = com.overdrive.app.server.Messages.get(
-                "notifications.soh_frame_mismatch_body", peakStr, nomStr);
+                "notifications.soh_frame_mismatch_body",
+                String.format(bodyLocale, "%.1f", peakRemainKwhAtFull),
+                String.format(bodyLocale, "%.1f", nominalCapacityKwh));
             com.overdrive.app.notifications.NotificationBus.get().publish(
                 new com.overdrive.app.notifications.NotificationEvent(
                     "vehicle.health.soh.frame_mismatch",
@@ -2422,6 +2425,17 @@ public class SohEstimator {
             // Bus failure must not break the SOH pipeline. Leave flag false
             // so a later observation retries.
             logger.debug("Frame-mismatch notification publish failed: " + t.getMessage());
+        }
+    }
+
+    /** The app language's decimal mark once its catalog words the body; English (US) before that. */
+    private static Locale frameMismatchBodyLocale() {
+        try {
+            if (!com.overdrive.app.server.Messages.hasOwnTranslation(
+                    "notifications.soh_frame_mismatch_body")) return Locale.US;
+            return Locale.forLanguageTag(com.overdrive.app.server.LocaleManager.get());
+        } catch (Throwable t) {
+            return Locale.US;
         }
     }
 
