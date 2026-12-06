@@ -990,6 +990,13 @@ public class RecordingsApiHandler {
             totalPages = Math.max(1, (int) Math.ceil((double) totalCount / pageSize));
             rows = idx.queryRecordings(f, pageSize, offset);
         }
+        if ("event".equals(group)) {
+            // Outside the index monitor: openSegments() stats the writers' .tmp files, so mark
+            // calls it only when a row needs it.
+            com.overdrive.app.server.timeline.PairPending.mark(rows,
+                    com.overdrive.app.server.timeline.RecordingSpanHints::openSegments,
+                    System.currentTimeMillis());
+        }
 
         // Only raw, unfiltered first-page requests may trigger repair-on-read.
         // The non-empty drift check compares only scannable roots, not offline volumes.
@@ -1005,7 +1012,10 @@ public class RecordingsApiHandler {
         JSONObject response = new JSONObject();
         response.put("success", true);
         // A reconciling reply has no rows to read in a mode, so clients keep their last one.
-        if (group != null && !reconcileKicked) response.put("group", group);
+        if (group != null && !reconcileKicked) {
+            response.put("group", group);
+            putDashcamHint(response, idx);
+        }
         response.put("recordings", new JSONArray(rows));
         response.put("totalCount", totalCount);
         response.put("totalPages", totalPages);
@@ -1138,6 +1148,12 @@ public class RecordingsApiHandler {
     /** attachEvents is all or nothing, so the first row tells whether partners were attached. */
     static boolean eventsAttached(List<JSONObject> rows) {
         return rows.isEmpty() || rows.get(0).has("partners");
+    }
+
+    /** For the Events toggle; omitted when the probe fails, so clients keep their last value. */
+    private static void putDashcamHint(JSONObject response, RecordingsIndex idx) throws Exception {
+        Boolean dashcam = idx.hasDashcamClips();
+        if (dashcam != null) response.put("hasDashcamClips", dashcam.booleanValue());
     }
 
     /**
@@ -1481,6 +1497,9 @@ public class RecordingsApiHandler {
             warm.put("done", snap.done);
             warm.put("total", snap.total);
             response.put("indexState", warm);
+        } else {
+            // A half-built index would answer false: absent while warming means unknown.
+            putDashcamHint(response, RecordingsIndex.getInstance());
         }
         // Field diagnostics: nonzero means H2 closed the store under the
         // daemon at least once and it was re-opened. Cheap to surface and it
