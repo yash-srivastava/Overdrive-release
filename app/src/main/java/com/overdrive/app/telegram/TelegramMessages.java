@@ -81,6 +81,10 @@ public final class TelegramMessages {
         if (french && lower.matches("(?s).*[àâäçéèêëîïôöùûüÿœæ].*")) {
             return escapeMarkdown(value);
         }
+        // pm's reason (signature mismatch, downgrade, no space) is what the owner needs to act on.
+        if (french && lower.contains("install_failed")) {
+            return escapeMarkdown(value);
+        }
         if (lower.equals("unknown") || lower.startsWith("unknown (")) {
             return get("common.unknown_error");
         }
