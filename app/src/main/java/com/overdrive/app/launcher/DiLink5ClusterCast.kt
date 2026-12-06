@@ -14,6 +14,7 @@ import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.launcher.dilink5.cluster.AaosNavigationPresentation
 import com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter
+import com.overdrive.app.launcher.dilink5.cluster.Di5HdmiExperimentDiagnostics
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionOwnership
@@ -2724,6 +2725,8 @@ object DiLink5ClusterCast {
                 "DI5 cluster cast: $pkg remained foreground on OEM display " +
                         "${live.targetDisplayId} via ${activeTarget.name}"
             )
+            if (live.sealion7Hdmi) Di5HdmiExperimentDiagnostics.state(context, "active generation=$expectedGeneration " +
+                "pkg=$pkg targetDisplay=${live.targetDisplayId} contentDisplay=${activeTarget.contentDisplayId}")
             startTaskGuardian(live, target)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -2733,6 +2736,8 @@ object DiLink5ClusterCast {
         } catch (t: Throwable) {
             val reason = t.message ?: t.javaClass.simpleName
             logger.warn("DI5 cluster cast failed: $reason")
+            if (ClusterTransport.isAaosHdmi()) Di5HdmiExperimentDiagnostics.state(
+                CameraDaemon.getAppContext(), "failed generation=$expectedGeneration reason=$reason")
             if (isCurrent(expectedGeneration, pkg)) {
                 failCurrent(expectedGeneration, pkg, (t as? ProjectionFailure)?.localized ?: reason)
             }
@@ -3830,7 +3835,7 @@ object DiLink5ClusterCast {
         }
         val persistedHostedCleanup = DiLink5ProjectionOwnership.loadAll()
             .any { it.transport == "hosted" }
-        val instrumentCleanup = Sealion7HdmiProjection.isTestedFirmware() && DiLink5InstrumentFullSession.hasPendingRestore()
+        val instrumentCleanup = Sealion7HdmiProjection.mayRestoreInstrumentMode() && DiLink5InstrumentFullSession.hasPendingRestore()
         val orphanedCleanup = synchronized(stateLock) {
             if (hostedSurfaceLoss != null && hostedSurfaceLossScopeLocked(hostedSurfaceLoss) == null) {
                 return true
@@ -4395,6 +4400,7 @@ object DiLink5ClusterCast {
         val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         if (ClusterTransport.isAaosHdmi()) {
             if (Sealion7HdmiProjection.isEnabled(context)) {
+                Di5HdmiExperimentDiagnostics.state(context, "cast_start generation=$expectedGeneration kind=$kind")
                 val panel = Sealion7HdmiProjection.findDisplay(context)
                     ?: throw ProjectionFailure("sealion7_display_unavailable")
                 if (!DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)) {
@@ -5618,10 +5624,11 @@ object DiLink5ClusterCast {
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId(), carPlayHoldsCluster)
+            .also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
     }
 
     private fun recoverInstrumentModeIfIdle(): Boolean {
-        if (!Sealion7HdmiProjection.isTestedFirmware()) return true
+        if (!Sealion7HdmiProjection.mayRestoreInstrumentMode()) return true
         synchronized(taskMutationLock.lock) {
             if (activePackage != null || !DiLink5InstrumentFullSession.hasPendingRestore()) return true
             val context = CameraDaemon.getAppContext() ?: return false

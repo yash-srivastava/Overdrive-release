@@ -1092,6 +1092,16 @@ public class VehicleControlApiHandler {
                     response.put("sealion7FullHdmiSupported",
                             context != null && Sealion7HdmiProjection.isSupported(context));
                     response.put(Sealion7HdmiProjection.CONFIG_KEY, Sealion7HdmiProjection.isOptedIn(projectionConfig));
+                    // #1827: opt-in test mode for untested HDMI-cluster head units (never a measured Sealion 7 build or D50F).
+                    boolean experimentHeadUnit = Sealion7HdmiProjection.isExperimentHeadUnit();
+                    boolean experimentOn = experimentHeadUnit && Sealion7HdmiProjection.isExperimentOn(projectionConfig);
+                    response.put("di5HdmiExperimentAvailable", experimentHeadUnit);
+                    response.put(Sealion7HdmiProjection.EXPERIMENT_KEY, experimentOn);
+                    // Logged once per change; switching the test mode off also retries a pending instrument restore now.
+                    if (experimentHeadUnit && com.overdrive.app.launcher.dilink5.cluster.Di5HdmiExperimentDiagnostics
+                            .switchObserved(context, experimentOn) && !experimentOn) {
+                        com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
+                    }
                 }
                 response.put("di5HostedWidthPercent", di5Config.getWidthPercent());
                 response.put("di5HostedHeightPercent", di5Config.getHeightPercent());

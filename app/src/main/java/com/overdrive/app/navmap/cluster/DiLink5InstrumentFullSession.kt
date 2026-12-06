@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.provider.Settings
 import com.overdrive.app.config.UnifiedConfigManager
+import com.overdrive.app.launcher.dilink5.cluster.Di5HdmiExperimentDiagnostics
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.monitor.AccMonitor
@@ -298,7 +299,7 @@ internal object DiLink5InstrumentFullSession {
     }
 
     fun isSupportedSelection(startGeneration: Long? = null): Boolean {
-        if (!Sealion7HdmiProjection.isTestedFirmware()) return false
+        if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         val mode = readDaemonSavedMode(startGeneration)
         return mode == OFF || mode == FULL
     }
@@ -313,10 +314,10 @@ internal object DiLink5InstrumentFullSession {
     }
 
     fun start(context: Context, generation: Long, bootId: String, current: () -> Boolean = { true }): Boolean {
-        if (!Sealion7HdmiProjection.isTestedFirmware()) return false
+        if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         return synchronized(lock) {
             attempt { Lifecycle(RuntimeIo(context)).start(generation, bootId, current) }
-        }
+        }.also { Di5HdmiExperimentDiagnostics.step(context, "instrument open generation=$generation started=$it") }
     }
 
     fun release(context: Context, generation: Long, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean =
@@ -324,14 +325,14 @@ internal object DiLink5InstrumentFullSession {
 
     /** CarPlay reclaim (#1687): re-send the live session's open; false without one. */
     fun reassert(context: Context, generation: Long): Boolean {
-        if (!Sealion7HdmiProjection.isTestedFirmware()) return false
+        if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         return synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).reassert(generation) } }
     }
 
     fun recover(context: Context, bootId: String): Boolean = restore(context, null, bootId)
 
     fun hasPendingRestore(): Boolean {
-        if (!Sealion7HdmiProjection.isTestedFirmware()) return false
+        if (!Sealion7HdmiProjection.mayRestoreInstrumentMode()) return false
         return try {
             loadOwner() != null
         } catch (_: Exception) {
@@ -340,7 +341,10 @@ internal object DiLink5InstrumentFullSession {
     }
 
     private fun restore(context: Context, generation: Long?, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean {
-        if (!Sealion7HdmiProjection.isTestedFirmware()) return true
+        // Never tied to a switch: turning the #1827 test mode off must still put the mode back.
+        if (!Sealion7HdmiProjection.mayRestoreInstrumentMode()) return true
+        // #1827 diagnostics: only a restore that had an owner to act on is worth a log line.
+        val logged = Sealion7HdmiProjection.isExperimentHeadUnit() && hasPendingRestore()
         return synchronized(lock) {
             // A superseded start may immediately clean up on its interrupted worker.
             val interrupted = Thread.interrupted()
@@ -349,7 +353,7 @@ internal object DiLink5InstrumentFullSession {
             } finally {
                 if (interrupted) Thread.currentThread().interrupt()
             }
-        }
+        }.also { if (logged) Di5HdmiExperimentDiagnostics.step(context, "instrument restore generation=$generation done=$it") }
     }
 
     private inline fun attempt(action: () -> Boolean): Boolean = try {
@@ -414,6 +418,8 @@ internal object DiLink5InstrumentFullSession {
 
         override fun dispatch(owner: Owner): Reply =
             ClusterCommDispatcher.dispatch(context, null, REQUEST_MS, owner.encode()).also {
+                Di5HdmiExperimentDiagnostics.step(context, "instrument ${if (owner.closing) "close" else "open"} " +
+                    "commands=${owner.expectedCommandCount} reply=${it.name()} sent=${it.sent}", withSettings = false)
                 if (!it.ok() && it.code != RESULT_INSTRUMENT_ALREADY_FULL &&
                     it.code != RESULT_INSTRUMENT_MODE_CHANGED
                 ) logger.warn("Instrument Full ${if (owner.closing) "restore" else "open"}: ${it.name()}")
@@ -475,7 +481,7 @@ internal object DiLink5InstrumentFullSession {
     /** Validate the journal and driver selection in the app process just before dispatch. */
     @JvmStatic
     fun beforeWire(context: Context, owner: Owner): Int? = try {
-        if (!Sealion7HdmiProjection.isTestedFirmware() || owner.closeNotSent || owner.savedOffPending ||
+        if (!Sealion7HdmiProjection.mayRestoreInstrumentMode() || owner.closeNotSent || owner.savedOffPending ||
             owner.savedFullPending || loadOwner() != owner ||
             !owner.closing && (owner.legacyMapFocus || !Sealion7HdmiProjection.isEnabled(context))
         ) {

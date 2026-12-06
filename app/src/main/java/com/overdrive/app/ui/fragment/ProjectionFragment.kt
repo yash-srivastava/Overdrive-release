@@ -156,6 +156,8 @@ class ProjectionFragment : Fragment() {
     private var sealion7HdmiSupported = false
     private var sealion7HdmiEnabled = false
     private var sealion7HdmiWriteInFlight = false
+    /** #1827: the row writes the opt-in test mode instead of the measured Sealion 7 switch. */
+    private var hdmiExperiment = false
     private var projectionPathDescription: TextView? = null
     private var projectionTargetGroup: MaterialButtonToggleGroup? = null
     private var projectionPathStatus: TextView? = null
@@ -490,6 +492,7 @@ class ProjectionFragment : Fragment() {
         sealion7HdmiSwitch = null
         sealion7HdmiSupported = false
         sealion7HdmiWriteInFlight = false
+        hdmiExperiment = false
         alive = false
         mirrorRequested = false
         mirrorRequestGeneration++
@@ -1413,7 +1416,8 @@ class ProjectionFragment : Fragment() {
             if (!saved && alive) notifyToast(getString(R.string.projection_setting_save_failed), AppToast.Kind.ERROR)
         }
         if (!submitIo {
-                val saved = postUnified("projection", JSONObject().put(Sealion7HdmiProjection.CONFIG_KEY, enabled))
+                val key = if (hdmiExperiment) Sealion7HdmiProjection.EXPERIMENT_KEY else Sealion7HdmiProjection.CONFIG_KEY
+                val saved = postUnified("projection", JSONObject().put(key, enabled))
                 postMain { complete(saved) }
             }) complete(false)
     }
@@ -1988,6 +1992,16 @@ class ProjectionFragment : Fragment() {
         daemonOwnsWindow = st.projectionPathActive == "hosted" || st.factoryMiniMap
         activeWindowBounds = st.activeWindowBounds
         sealion7HdmiSupported = st.sealion7HdmiSupported
+        if (hdmiExperiment != st.hdmiExperiment) {
+            hdmiExperiment = st.hdmiExperiment
+            view?.findViewById<TextView>(R.id.projectionSealion7HdmiTitle)?.setText(
+                if (hdmiExperiment) R.string.projection_di5_hdmi_experiment_title else R.string.projection_sealion7_hdmi_title)
+            view?.findViewById<TextView>(R.id.projectionSealion7HdmiDescription)?.setText(
+                if (hdmiExperiment) R.string.projection_di5_hdmi_experiment_description
+                else R.string.projection_sealion7_hdmi_description)
+            sealion7HdmiSwitch?.contentDescription = getString(
+                if (hdmiExperiment) R.string.projection_di5_hdmi_experiment_title else R.string.projection_sealion7_hdmi_title)
+        }
         updateSealion7HdmiVisibility()
         if (!sealion7HdmiWriteInFlight) {
             sealion7HdmiEnabled = sealion7HdmiSupported && st.sealion7HdmiEnabled
@@ -2549,6 +2563,7 @@ class ProjectionFragment : Fragment() {
         val clusterTransportConfigured: String,
         val sealion7HdmiSupported: Boolean,
         val sealion7HdmiEnabled: Boolean,
+        val hdmiExperiment: Boolean,
         val projectionPathConfigured: String,
         val projectionTargetConfigured: String,
         val projectionValues: IntArray,
@@ -2578,6 +2593,9 @@ class ProjectionFragment : Fragment() {
                             .equals("dilink5", ignoreCase = true) &&
                         !j.optString("clusterTransport", "legacy")
                             .equals("dilink5", ignoreCase = true)
+            // #1827: the same row offers the opt-in test mode on untested HDMI-cluster head units.
+            val sealion7Supported = j.optBoolean("sealion7FullHdmiSupported")
+            val hdmiExperiment = !sealion7Supported && j.optBoolean("di5HdmiExperimentAvailable")
             val layouts = j.optJSONObject("layouts")
             val layoutsActive = j.optBoolean("layoutActive", layouts?.optBoolean("active", false) ?: false)
             Status(
@@ -2591,8 +2609,9 @@ class ProjectionFragment : Fragment() {
                 j.optString("clusterTransport", ""),
                 j.optString("clusterTransportSource", ""),
                 j.optString("clusterTransportConfigured", "auto"),
-                j.optBoolean("sealion7FullHdmiSupported"),
-                j.optBoolean(Sealion7HdmiProjection.CONFIG_KEY),
+                sealion7Supported || hdmiExperiment,
+                j.optBoolean(if (hdmiExperiment) Sealion7HdmiProjection.EXPERIMENT_KEY else Sealion7HdmiProjection.CONFIG_KEY),
+                hdmiExperiment,
                 j.optString("projectionPathConfigured", "auto"),
                 j.optString("projectionTargetConfigured", "standard"),
                 intArrayOf(
