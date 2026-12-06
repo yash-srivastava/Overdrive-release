@@ -872,7 +872,17 @@ final class DaemonVehicleSource implements RailsHost.Source {
         else state = UNKNOWN;
         next.chargeState = state;
         next.chargeKw = state == VehicleSnapshot.CHARGE_CHARGING ? kw : Float.NaN;
-        next.chargeDc = gun == 3 ? YES : gun == 2 ? NO : UNKNOWN;
+        int sessionVerdict = com.overdrive.app.monitor.ChargingTypeClassifier.UNKNOWN;
+        if (state == VehicleSnapshot.CHARGE_CHARGING) {
+            try {
+                com.overdrive.app.monitor.SocHistoryDatabase db =
+                        com.overdrive.app.monitor.SocHistoryDatabase.getInstance();
+                if (db != null) sessionVerdict = db.getOpenChargingSessionTypeVerdict();
+            } catch (Throwable unavailable) {
+                sessionVerdict = com.overdrive.app.monitor.ChargingTypeClassifier.UNKNOWN;
+            }
+        }
+        next.chargeDc = chargeDcOf(gun, next.chargeKw, state == VehicleSnapshot.CHARGE_CHARGING, sessionVerdict);
         int eta = UNKNOWN;
         if (state == VehicleSnapshot.CHARGE_CHARGING) {
             try {
@@ -887,6 +897,22 @@ final class DaemonVehicleSource implements RailsHost.Source {
             }
         }
         next.chargeEtaMin = eta;
+    }
+
+    /**
+     * The charger's kind for the snapshot: {@code YES} DC, {@code NO} AC, {@code UNKNOWN} until it is proved, by the
+     * guarded verdict ABRP, MQTT and session pricing use (ChargingTypeClassifier). A DC gun report counts once a DC-sized
+     * measured power stands behind it, so a misread gun no longer shows an AC charge as DC; a combo or unread gun is DC
+     * from a power no AC charger reaches; the open session's proved verdict ({@code sessionVerdict}) carries a DC
+     * charge through its taper. While not charging only the gun speaks, and only an AC gun is proof.
+     */
+    static int chargeDcOf(int gun, float measuredKw, boolean charging, int sessionVerdict) {
+        int v = charging
+                ? com.overdrive.app.monitor.ChargingTypeClassifier.classifyLive(
+                        gun, Float.isNaN(measuredKw) || Float.isInfinite(measuredKw) ? 0 : measuredKw, sessionVerdict)
+                : com.overdrive.app.monitor.ChargingTypeClassifier.classify(gun, 0);
+        return v == com.overdrive.app.monitor.ChargingTypeClassifier.DC ? YES
+                : v == com.overdrive.app.monitor.ChargingTypeClassifier.AC ? NO : UNKNOWN;
     }
 
     private void readBody(BydDataCollector collector, BydVehicleData vd, boolean di5) {

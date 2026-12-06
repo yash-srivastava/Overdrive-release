@@ -84,7 +84,9 @@ internal object GlassWidgetsFeed {
         }
         val chargingState = GlassChargingView.State(
             active = charging, socPct = socI ?: 0, targetPct = num(c, "targetPct")?.roundToInt(), etaMin = num(c, "etaMin")?.roundToInt(),
-            kw = num(c, "kw") ?: 0f, kwEstimated = c.optBoolean("kwEstimated", false), dc = null, socKnown = socI != null,
+            kw = num(c, "kw") ?: 0f, kwEstimated = c.optBoolean("kwEstimated", false),
+            // core's guarded verdict (true DC, false AC); absent or null until proved, and from a core without it
+            dc = if (c.has("dc") && !c.isNull("dc")) c.optBoolean("dc") else null, socKnown = socI != null,
         )
         val trip = s.optJSONObject("trip")?.let { t ->
             GlassTripView.State(
