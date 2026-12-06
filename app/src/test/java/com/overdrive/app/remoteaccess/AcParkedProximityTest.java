@@ -48,11 +48,11 @@ public class AcParkedProximityTest {
     public void gatesApplyTheExceptionUnlockOnly() throws Exception {
         String handler = read("app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
         assertTrue(handler.contains("AcParkedProximity.allowsUnlock(power)"));
-        assertTrue(handler.contains("\"unlock\".equals(action) && AcParkedProximity.allowsUnlock(power)"));
-        assertTrue(handler.contains("\"unlock\".equals(action) && AcParkedProximity.allowsUnlock(recheckedPower)"));
+        assertTrue(handler.contains("\"unlock\".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power)"));
+        assertTrue(handler.contains("\"unlock\".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(recheckedPower)"));
         // The lock dispatch keeps the strict power gate: no lock path may pass
         // through the preconditioning exception.
-        assertFalse(handler.contains("\"lock\".equals(action) && AcParkedProximity.allowsUnlock"));
+        assertFalse(handler.contains("\"lock\".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock"));
 
         // The app-process collector reads the daemon's remote session over
         // the loopback channel; it must not use the daemon's direct read.

@@ -5,7 +5,6 @@ import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.DiLink5LockRail;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.remote.RemoteDevViewBridgeAuth;
-import com.overdrive.app.remoteaccess.AcParkedProximity;
 import com.overdrive.app.remoteaccess.ProximityEvaluator;
 import com.overdrive.app.remoteaccess.BluetoothConnectionEvidence;
 import com.overdrive.app.remoteaccess.BluetoothProximityDecisionGuard;
@@ -678,7 +677,7 @@ public final class RemoteAccessApiHandler {
             // only, and only while that session runs on a parked, empty car
             // with no door opened since it started (see AcParkedProximity).
             // Switch-off carries below keep the strict value.
-            boolean unlockEligible = eligible || AcParkedProximity.allowsUnlock(power);
+            boolean unlockEligible = eligible || com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
                             ignored -> new com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry()) : null;
@@ -1510,7 +1509,7 @@ public final class RemoteAccessApiHandler {
             // on a parked, empty car still allows the unlock. A lock keeps
             // the strict off-only gate.
             boolean powerAllowsAction = power == 0
-                    || ("unlock".equals(action) && AcParkedProximity.allowsUnlock(power));
+                    || ("unlock".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power));
             if (!powerAllowsAction || UnifiedConfigManager.isVehicleOnOnlyMode()
                     || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())) {
                 recordAction(action, "blocked", "Vehicle must be confirmed off");
@@ -1567,7 +1566,7 @@ public final class RemoteAccessApiHandler {
             int recheckedPower = readVehiclePowerNow();
             if (!decision.valid()
                     || (recheckedPower != 0
-                            && !("unlock".equals(action) && AcParkedProximity.allowsUnlock(recheckedPower)))
+                            && !("unlock".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(recheckedPower)))
                     || UnifiedConfigManager.isVehicleOnOnlyMode()
                     || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())) {
                 recordAction(action, "blocked", decision.blockedReason("Signal or vehicle state changed before command"));
@@ -1869,7 +1868,7 @@ public final class RemoteAccessApiHandler {
         int power = readVehiclePowerNow();
         if (!BluetoothProximityDecisionGuard.fresh(decision.observed, SystemClock.elapsedRealtime(),
                 decision.freshnessMs) || !decision.valid()
-                || (power != 0 && !AcParkedProximity.allowsUnlock(power)) || UnifiedConfigManager.isVehicleOnOnlyMode()
+                || (power != 0 && !com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power)) || UnifiedConfigManager.isVehicleOnOnlyMode()
                 || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())
                 || collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK) return false;
         int[] doors = collector.readAllDoorOpenStates();
