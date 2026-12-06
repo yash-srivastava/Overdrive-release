@@ -62,6 +62,9 @@ class GlassCardView internal constructor(
     /** Where the controls' actions go; null shows them but refuses every press. */
     var actions: GlassCardActions? = null
 
+    /** lv2-weather: hears the card come into sight or leave it (its own visibility or an ancestor's, attachment). */
+    var onSight: ((Boolean) -> Unit)? = null
+
     private val glass = CardGlass()
     private val pos = FloatArray(2)
     private var laidX = Float.NaN
@@ -196,6 +199,7 @@ class GlassCardView internal constructor(
         inSight = isVisible
         face.onHidden(!isVisible || cardEnv.hidden)
         if (isVisible) invalidate() else scheduleFaceFrame()
+        onSight?.invoke(isVisible)
     }
 
     /** Stale and showing it: a card on the host's own data stays live when core is away. */

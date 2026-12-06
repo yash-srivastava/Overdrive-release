@@ -577,7 +577,9 @@ final class WidgetsSources {
                 out.airUsAqi = a.usAqi == com.overdrive.app.weather.WeatherForecast.NONE ? UNKNOWN : a.usAqi;
                 out.airEuAqi = a.euAqi == com.overdrive.app.weather.WeatherForecast.NONE ? UNKNOWN : a.euAqi;
             }
-            out.weatherPlace = located ? weatherPlace(lat, lon, f.fetchedAtMs, shown, nowWall) : null;
+            // the name of where the forecast is for: none while the car is away from it (a refresh is due)
+            boolean atForecast = located && near(lat, lon, f.lat, f.lon, com.overdrive.app.weather.WeatherForecast.SAME_PLACE_KM);
+            out.weatherPlace = atForecast ? weatherPlace(lat, lon, f.fetchedAtMs, shown, nowWall) : null;
         } catch (Throwable t) {
             warnOnce("weather", t);
         }
@@ -661,7 +663,9 @@ final class WidgetsSources {
         if (label == null) {
             String found = placeFound;
             if (found != null && near(lat, lon, placeFoundLat, placeFoundLon, 2.0)) label = found;
-            else if (shown && placeAskedFor != forecastAt) {
+            // the ask is spent only when the owner's settings let the geocoder answer (not while it is off)
+            else if (shown && placeAskedFor != forecastAt
+                    && com.overdrive.app.config.UnifiedConfigManager.isGeocodingEnabledForFlow("recording")) {
                 placeAskedFor = forecastAt;
                 final double askLat = lat, askLon = lon;
                 g.resolveAsync(lat, lon, "recording", r -> {

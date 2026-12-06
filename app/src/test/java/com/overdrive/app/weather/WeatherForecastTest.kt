@@ -154,6 +154,23 @@ class WeatherForecastTest {
     }
 
     @Test
+    fun localHoursFollowThePlacesClockChange() {
+        // Lisbon goes from UTC+0 to UTC+1 at 01:00 UTC on 28 March 2027; the reply's offset is the one at fetch time
+        val o = JSONObject("""{"utc_offset_seconds":0,"timezone":"Europe/Lisbon",
+            "hourly":{"time":[1806192000,1806199200],"temperature_2m":[11.0,12.0],"precipitation_probability":[10,20]}}""")
+        val f = WeatherForecast.parse(o, 38.72, -9.14, 1_806_192_000_000L)!!
+        assertEquals("Europe/Lisbon", f.zone)
+        assertEquals(0, f.localHour(1_806_192_000_000L))
+        assertEquals(3, f.localHour(1_806_199_200_000L))
+        // the cache keeps the zone
+        assertEquals("Europe/Lisbon", WeatherForecast.fromJson(JSONObject(f.toJson().toString()))!!.zone)
+        // without one, the offset at fetch time
+        val g = WeatherForecast.parse(JSONObject("""{"utc_offset_seconds":3600,"hourly":{"time":[1806192000],"temperature_2m":[1.0]}}"""), 1.0, 1.0, 1L)!!
+        assertNull(g.zone)
+        assertEquals(1, g.localHour(1_806_192_000_000L))
+    }
+
+    @Test
     fun theAirReplyParses() {
         val a = WeatherAir.parse(fixture("air-kl.json"), 3.14, 101.69, 5L)!!
         assertEquals(19.4, a.pm25, 1e-9)

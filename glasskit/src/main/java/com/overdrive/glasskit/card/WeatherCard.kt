@@ -69,6 +69,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
     private val hourRain = Array(MAX_HOURS) { CardTxt(5) }
     private var hourFmt: java.text.DateFormat? = null
     private var hourFmt24 = true
+    private var hourFmtZone = ""
 
     // details
     private class Tile {
@@ -248,10 +249,12 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
     /** Works out now's figures, the hours from now and the texts; marks the text layer when any of it changed. */
     private fun refresh(now: Long, force: Boolean) {
         val st0 = s
-        ready = st0 != null && st0.status == CardWeather.READY && (st0.tempDeci != NONE || st0.hours > 0)
+        // a forecast over a day old (the launcher's own cache, with core away) is no forecast for now
+        val tooOld = st0 != null && (now - st0.fetchedAtMs > MAX_AGE_MS || st0.fetchedAtMs - now > HOUR_MS)
+        ready = st0 != null && st0.status == CardWeather.READY && (st0.tempDeci != NONE || st0.hours > 0) && !tooOld
         val f = env.fahrenheit
         if (!ready) {
-            val status = st0?.status ?: NONE
+            val status = if (tooOld) CardWeather.UNAVAILABLE else st0?.status ?: NONE
             message = str(when (status) {
                 CardWeather.NO_LOCATION -> R.string.glass_card_weather_waiting
                 CardWeather.LOADING -> R.string.glass_card_weather_loading
@@ -265,7 +268,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
             scene.setTime(now, 0L, 0L, 0L, 0L, NONE)
             nowCode = NONE
             glyph = WeatherGlyph.CLOUD
-            finishRefresh(now, force, status.toLong())
+            finishRefresh(now, force, status.toLong() * 31 + message.hashCode() + header.hashCode() * 7L)
             return
         }
         val w0 = st0!!
@@ -297,8 +300,9 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         val lr = WeatherKinds.label(nowCode, nowDay)
         condition = if (lr == 0) "" else str(lr)
         header = w0.place?.takeIf { it.isNotBlank() }?.uppercase() ?: labelText
-        val d = if (day >= 0) day else 0
-        hiLo = if (d < w0.days && w0.highDeci[d] != NONE && w0.lowDeci[d] != NONE) {
+        // today's figures only for the day that holds now: none rather than another day's
+        val d = day
+        hiLo = if (d >= 0 && d < w0.days && w0.highDeci[d] != NONE && w0.lowDeci[d] != NONE) {
             str(R.string.glass_card_weather_high, deg(w0.highDeci[d], f)) + "  " + str(R.string.glass_card_weather_low, deg(w0.lowDeci[d], f))
         } else ""
         val ageMin = ((now - w0.fetchedAtMs) / 60_000L).toInt()
@@ -316,7 +320,11 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         val prevSet = if (day > 0 && w0.sunsetMs[day - 1] > 0L) w0.sunsetMs[day - 1] else if (set > 0L) set - DAY_MS else 0L
         val nextRise = if (day >= 0 && day + 1 < w0.days && w0.sunriseMs[day + 1] > 0L) w0.sunriseMs[day + 1] else if (rise > 0L) rise + DAY_MS else 0L
         scene.setTime(now, rise, set, prevSet, nextRise, if (nowDay) YES else NO)
-        finishRefresh(now, force, w0.version.toLong() * 31 + hour0 * 7 + day + nowCode * 131L + nowTempDeci * 3L + note.length * 17L)
+        var key = w0.version.toLong()
+        for (part in intArrayOf(hour0, day, nowCode, nowTempDeci, note.hashCode(), condition.hashCode(), hiLo.hashCode(), header.hashCode())) {
+            key = key * 1_000_003L + part
+        }
+        finishRefresh(now, force, key)
     }
 
     private fun finishRefresh(now: Long, force: Boolean, key: Long) {
@@ -361,7 +369,10 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
 
     private fun hourFormat(clock24: Boolean): java.text.DateFormat {
         val cached = hourFmt
-        if (cached != null && hourFmt24 == clock24) return cached
+        // a formatter keeps the time zone it was made in: a new one after the car crosses into another
+        val zone = java.util.TimeZone.getDefault().id
+        if (cached != null && hourFmt24 == clock24 && zone == hourFmtZone) return cached
+        hourFmtZone = zone
         val locale = ctx.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
         val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (clock24) "H" else "ha")
         // the cards' digits are Latin, like the big Barlow figures
@@ -390,7 +401,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
             if (p >= 0) { t.sub = str(COMPASS[p]); t.angle = (w0.windDeg + 180f) % 360f; t.level = 1 }
         }
         if (w0.humidityPct != NONE) add(T_HUMIDITY, R.string.glass_card_weather_humidity).value.int(w0.humidityPct).add('%')
-        val uv = if (w0.uvDeci != NONE) w0.uvDeci else if (d < w0.days) w0.uvMaxDeci[d] else NONE
+        val uv = if (w0.uvDeci != NONE) w0.uvDeci else if (d >= 0 && d < w0.days) w0.uvMaxDeci[d] else NONE
         if (uv != NONE) {
             val t = add(T_UV, R.string.glass_card_weather_uv)
             t.value.int((uv / 10f).roundToInt())
@@ -407,7 +418,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
             t.level = band
             if (band >= 0) t.sub = str(AQI_BANDS[band])
         }
-        if (shape == GlassShape.LARGE && d < w0.days) {
+        if (shape == GlassShape.LARGE && d >= 0 && d < w0.days) {
             val rise = w0.sunriseMs[d]
             val set = w0.sunsetMs[d]
             if (rise > 0L) add(T_SUNRISE, R.string.glass_card_weather_sunrise).value.set(clockText(rise, w0.clock24))
@@ -490,7 +501,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         return true
     }
 
-    override fun animate(nowMs: Long): Boolean = super.animate(nowMs) || (!env.reduceMotion && nowMs - fadeAt < FADE_MS)
+    // fadeAt first: a frame can come before the first layout, when env is not set yet
+    override fun animate(nowMs: Long): Boolean = super.animate(nowMs) || (w > 0f && nowMs - fadeAt < FADE_MS && !env.reduceMotion)
 
     override fun describe(): CharSequence = if (!ready) "$labelText $message" else "$labelText $temp $condition $hiLo"
 
@@ -513,6 +525,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
     }
 
     override fun draw(c: Canvas) {
+        if (w <= 0f || h <= 0f) return // not laid out yet
         val now = clockNow()
         if (now / 60_000L != minuteKey) refresh(now, force = false)
         val live = frameIntervalMs() > 0L
@@ -763,6 +776,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         private const val HOUR_MS = 3_600_000L
         private const val DAY_MS = 24 * HOUR_MS
         private const val OLD_MS = 90 * 60_000L
+        /** A forecast older than this shows as none (core itself sends none older). */
+        private const val MAX_AGE_MS = 24 * HOUR_MS
         private const val STALE_NOTE_MIN = 45
         private const val FADE_MS = 220L
         private val EMPTY = RectF()

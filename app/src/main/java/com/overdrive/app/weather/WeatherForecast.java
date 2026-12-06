@@ -20,13 +20,18 @@ import java.util.Locale;
 public final class WeatherForecast {
     public static final int NONE = Integer.MIN_VALUE;
     public static final long HOUR_MS = 3_600_000L;
+    /** Within this of its point, a forecast is the car's (the point is rounded to about 1 km). */
+    public static final double SAME_PLACE_KM = 5.0;
 
     /** The rounded point asked for (2 decimals, about 1 km). */
     public final double lat, lon;
     /** When core fetched it. */
     public final long fetchedAtMs;
-    /** The place's UTC offset, for its local hours and dates. */
+    /** The place's UTC offset when fetched, for its local dates. */
     public final int utcOffsetSec;
+    /** The place's time zone ("Europe/Lisbon"), or null: its local hours across a clock change. */
+    public final String zone;
+    private final java.time.ZoneId zoneId;
 
     // ── current ──────────────────────────────────────────────────────────────────────────────
     public final long currentAtMs;
@@ -53,13 +58,23 @@ public final class WeatherForecast {
     public final long[] sunriseMs, sunsetMs;
     public final int[] dayCode, dayPrecipPct;
 
-    private WeatherForecast(double lat, double lon, long fetchedAtMs, int utcOffsetSec, long currentAtMs,
+    private WeatherForecast(double lat, double lon, long fetchedAtMs, int utcOffsetSec, String zone, long currentAtMs,
                             double tempC, double feelsC, double precipMm, double windKmh, double cloudPct,
                             double visibilityM, double uv, int code, int humidityPct, int windDeg, int isDay,
                             long[] hourAtMs, float[] hourTempC, int[] hourCode, int[] hourPrecipPct, int[] hourIsDay,
                             long[] dayStartMs, float[] dayHighC, float[] dayLowC, float[] dayUvMax, long[] sunriseMs,
                             long[] sunsetMs, int[] dayCode, int[] dayPrecipPct) {
         this.lat = lat; this.lon = lon; this.fetchedAtMs = fetchedAtMs; this.utcOffsetSec = utcOffsetSec;
+        java.time.ZoneId z = null;
+        if (zone != null && !zone.isEmpty() && !"GMT".equals(zone)) {
+            try {
+                z = java.time.ZoneId.of(zone);
+            } catch (RuntimeException unknown) {
+                z = null;
+            }
+        }
+        this.zone = z != null ? zone : null;
+        this.zoneId = z;
         this.currentAtMs = currentAtMs; this.tempC = tempC; this.feelsC = feelsC; this.precipMm = precipMm;
         this.windKmh = windKmh; this.cloudPct = cloudPct; this.visibilityM = visibilityM; this.uv = uv;
         this.code = code; this.humidityPct = humidityPct; this.windDeg = windDeg; this.isDay = isDay;
@@ -120,8 +135,9 @@ public final class WeatherForecast {
         return n == out.length ? out : Arrays.copyOf(out, n);
     }
 
-    /** The place's local hour of a wall-clock time. */
+    /** The place's local hour of a wall-clock time: by its time zone when known, else by the offset when fetched. */
     public int localHour(long ms) {
+        if (zoneId != null) return java.time.Instant.ofEpochMilli(ms).atZone(zoneId).getHour();
         long s = Math.floorDiv(ms, 1000L) + utcOffsetSec;
         return (int) Math.floorMod(Math.floorDiv(s, 3600L), 24L);
     }
@@ -144,6 +160,8 @@ public final class WeatherForecast {
         if (root == null || root.optBoolean("error", false)) return null;
         int offset = root.optInt("utc_offset_seconds", 0);
         if (offset < -16 * 3600 || offset > 16 * 3600) offset = 0;
+        String zone = root.optString("timezone", "");
+        if (zone.length() > 64) zone = "";
         JSONObject cur = root.optJSONObject("current");
         long currentAt = 0L;
         double temp = Double.NaN, feels = Double.NaN, precip = Double.NaN, wind = Double.NaN, cloud = Double.NaN;
@@ -224,7 +242,7 @@ public final class WeatherForecast {
             high = Arrays.copyOf(high, dk); low = Arrays.copyOf(low, dk); uvMax = Arrays.copyOf(uvMax, dk);
             dayCode = Arrays.copyOf(dayCode, dk); dayPrecip = Arrays.copyOf(dayPrecip, dk);
         }
-        WeatherForecast f = new WeatherForecast(lat, lon, fetchedAtMs, offset, currentAt, temp, feels, precip, wind,
+        WeatherForecast f = new WeatherForecast(lat, lon, fetchedAtMs, offset, zone, currentAt, temp, feels, precip, wind,
                 cloud, vis, uv, code, humidity, windDeg, isDay, hourAt, hourTemp, hourCode, hourPrecip, hourDay,
                 dayStart, high, low, uvMax, rise, set, dayCode, dayPrecip);
         return f.usable() ? f : null;
@@ -281,6 +299,7 @@ public final class WeatherForecast {
     public JSONObject toJson() throws org.json.JSONException {
         JSONObject o = new JSONObject();
         o.put("lat", lat).put("lon", lon).put("at", fetchedAtMs).put("off", utcOffsetSec).put("cur", currentAtMs);
+        if (zone != null) o.put("tz", zone);
         put(o, "t", tempC); put(o, "f", feelsC); put(o, "p", precipMm); put(o, "w", windKmh); put(o, "c", cloudPct);
         put(o, "v", visibilityM); put(o, "uv", uv);
         o.put("code", code).put("hum", humidityPct).put("wd", windDeg).put("day", isDay);
@@ -300,7 +319,8 @@ public final class WeatherForecast {
             long[] dAt = longs(o.getJSONArray("dAt"));
             int hn = hAt.length, dn = dAt.length;
             WeatherForecast f = new WeatherForecast(o.getDouble("lat"), o.getDouble("lon"), o.getLong("at"),
-                    o.optInt("off", 0), o.optLong("cur", 0L), get(o, "t"), get(o, "f"), get(o, "p"), get(o, "w"),
+                    o.optInt("off", 0), o.optString("tz", null), o.optLong("cur", 0L), get(o, "t"), get(o, "f"),
+                    get(o, "p"), get(o, "w"),
                     get(o, "c"), get(o, "v"), get(o, "uv"), o.optInt("code", NONE), o.optInt("hum", NONE),
                     o.optInt("wd", NONE), o.optInt("day", NONE),
                     hAt, floats(o.getJSONArray("hT"), hn), ints(o.getJSONArray("hC"), hn),

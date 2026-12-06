@@ -400,7 +400,7 @@ public final class WeatherTemperature {
     private static void loadDisk() {
         synchronized (DISK_LOCK) {
             if (diskLoaded) return;
-            diskLoaded = true;
+            // diskLoaded is set once the file is read: a second caller waits here for it rather than see none
             try {
                 File file = new File(com.overdrive.app.util.ScratchRoot.path(CACHE_FILE));
                 if (!file.isFile() || file.length() > MAX_BODY) return;
@@ -412,6 +412,8 @@ public final class WeatherTemperature {
                 if (a != null && air == null) air = a;
             } catch (Throwable t) {
                 logger.debug("weather cache unreadable: " + t);
+            } finally {
+                diskLoaded = true;
             }
         }
     }
@@ -463,8 +465,10 @@ public final class WeatherTemperature {
                     }
                 }
                 f = current();
-                // a failed refresh may still leave an answer within the hour, for a place nearby
-                if (f != null && (now - f.fetchedAtMs > STALE_MS || now < f.fetchedAtMs
+                // a failed refresh may still leave an answer within the hour, for a place nearby (the age from
+                // now, after the fetch: a fresh one is stamped later than the start of this call)
+                long age = f == null ? 0L : System.currentTimeMillis() - f.fetchedAtMs;
+                if (f != null && (age > STALE_MS || age < -STALE_MS
                         || WeatherRefreshPolicy.km(f.lat, f.lon, lat, lon) > WeatherRefreshPolicy.MOVED_KM)) {
                     f = null;
                 }
