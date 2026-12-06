@@ -293,6 +293,12 @@ object CustomExpr {
         return sb.append(frac).toString()
     }
 
+    /** [fixed] with [mark] as its decimal point, for text that is only shown ("7,4" in French). */
+    fun fixed(x: Double, d: Int, mark: Char): String {
+        val s = fixed(x, d)
+        return if (mark == '.') s else s.replace('.', mark)
+    }
+
     fun text(v: Any?): String = when (v) {
         null -> "–"
         is Double -> if (v.isFinite()) Math.round(v).toString() else "–"
@@ -311,26 +317,34 @@ object CustomExpr {
     /** Evaluates [n]; any failure, and any number not finite or beyond ±[MAX_NUM], is an unknown (null), never an exception. */
     fun eval(n: Node, s: Scope): Any? = try { bounded(evaluate(n, s)) } catch (_: RuntimeException) { null }
 
+    /**
+     * [eval] for text that is only shown: fmt() and tyre() write [mark] as their decimal point ("7,4" in French).
+     * Conditions and comparisons still read "7.4", so a widget decides the same in every language; '.' is [eval].
+     */
+    fun evalShown(n: Node, s: Scope, mark: Char): Any? = try { bounded(evaluate(n, s, mark)) } catch (_: RuntimeException) { null }
+
     private fun bounded(v: Any?): Any? {
         if (v !is Number) return v
         val d = v.toDouble()
         return if (d.isFinite() && abs(d) <= MAX_NUM) d else null
     }
 
-    private fun evaluate(n: Node, s: Scope): Any? = when (n) {
+    private fun evaluate(n: Node, s: Scope, mark: Char = '.'): Any? = when (n) {
         is Lit -> n.v
         is Ref -> s.get(n.name)
         is Unary -> { val a = evaluate(n.a, s); if (n.op == "!") !truthy(a) else num(a)?.let { -it } }
-        is Cond -> if (truthy(evaluate(n.c, s))) evaluate(n.a, s) else evaluate(n.b, s)
-        is Binary -> binary(n, s)
-        is Call -> call(n, s)
+        is Cond -> if (truthy(evaluate(n.c, s))) evaluate(n.a, s, mark) else evaluate(n.b, s, mark)
+        is Binary -> binary(n, s, mark)
+        is Call -> call(n, s, mark)
     }
 
-    private fun binary(n: Binary, s: Scope): Any? {
-        if (n.op == "&&") { val a = evaluate(n.a, s); return if (truthy(a)) evaluate(n.b, s) else a }
-        if (n.op == "||") { val a = evaluate(n.a, s); return if (truthy(a)) a else evaluate(n.b, s) }
-        val a = evaluate(n.a, s) ?: return null
-        val b = evaluate(n.b, s) ?: return null
+    private fun binary(n: Binary, s: Scope, mark: Char): Any? {
+        if (n.op == "&&") { val a = evaluate(n.a, s, mark); return if (truthy(a)) evaluate(n.b, s, mark) else a }
+        if (n.op == "||") { val a = evaluate(n.a, s, mark); return if (truthy(a)) a else evaluate(n.b, s, mark) }
+        // a comparison reads fmt() and tyre() text with '.', whatever the shown mark
+        val m = if (n.op == "==" || n.op == "!=") '.' else mark
+        val a = evaluate(n.a, s, m) ?: return null
+        val b = evaluate(n.b, s, m) ?: return null
         if (n.op == "==") return same(a, b)
         if (n.op == "!=") return !same(a, b)
         if (n.op == "+" && (a is String || b is String)) return text(a) + text(b)
@@ -350,16 +364,16 @@ object CustomExpr {
         }
     }
 
-    private fun call(n: Call, s: Scope): Any? {
+    private fun call(n: Call, s: Scope, mark: Char): Any? {
         val v = arrayOfNulls<Any>(n.args.size)
-        for (i in v.indices) v[i] = evaluate(n.args[i], s)
+        for (i in v.indices) v[i] = evaluate(n.args[i], s, mark)
         when (n.fn) {
             "known" -> return v[0] != null
             "ifknown" -> return v[0] ?: v[1]
             "fmt" -> {
                 val x = num(v[0]) ?: return "–"
                 val d = if (v.size > 1) num(v[1]) ?: 0.0 else 0.0
-                return fixed(x, d.toInt().coerceIn(0, 3))
+                return fixed(x, d.toInt().coerceIn(0, 3), mark)
             }
             "ramp" -> return ramp(v)
             "mqtt" -> return mqttValue(s.get(MQTT_PREFIX + v[0]))
@@ -376,9 +390,9 @@ object CustomExpr {
                 val bar = num(v[0])?.takeIf { abs(it) <= MAX_NUM } ?: return null
                 val kpa = Math.round(bar * 100.0)
                 return when (s.get(TYRE_UNIT)) {
-                    "psi" -> fixed(kpa * PSI_PER_KPA, 1)
+                    "psi" -> fixed(kpa * PSI_PER_KPA, 1, mark)
                     "kPa" -> kpa.toString()
-                    else -> fixed(kpa / 100.0, 1)
+                    else -> fixed(kpa / 100.0, 1, mark)
                 }
             }
         }

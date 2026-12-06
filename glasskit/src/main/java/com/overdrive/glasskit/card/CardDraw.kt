@@ -8,6 +8,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import com.overdrive.app.overlay.glass.GlassStrings
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.math.abs
@@ -101,8 +102,13 @@ class CardTxt(capacity: Int = 24) {
         @JvmStatic var decimalSeparator: Char = DecimalFormatSymbols.getInstance(Locale.getDefault()).decimalSeparator
             private set
 
+        /** Whether the locale writes a cost's currency after the amount ("11,08 €" in French); refreshed with [decimalSeparator]. */
+        @JvmStatic var currencyAfter: Boolean = GlassStrings.currencyAfter(Locale.getDefault())
+            private set
+
         fun localeChanged(locale: Locale) {
             decimalSeparator = DecimalFormatSymbols.getInstance(locale).decimalSeparator
+            currencyAfter = GlassStrings.currencyAfter(locale)
         }
     }
 }

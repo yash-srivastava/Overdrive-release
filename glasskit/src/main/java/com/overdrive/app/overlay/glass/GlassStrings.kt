@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.util.Log
 import androidx.annotation.StringRes
+import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.text.NumberFormat
 import java.util.Locale
 
 /**
@@ -22,11 +24,13 @@ object GlassStrings {
     @Volatile private var english: Resources? = null
     @Volatile private var warned = false
     @Volatile private var separator = '.'
+    @Volatile private var symbolAfter = false
 
     /** [localize] maps [base] to a context in the host's language; a throw falls back to [base]'s own. */
     fun attach(base: Context, localize: (Context) -> Context = { it }) {
         res = try { localize(base).resources } catch (t: Throwable) { base.resources }
         separator = try { res?.let { DecimalFormatSymbols.getInstance(it.configuration.locales[0]).decimalSeparator } ?: '.' } catch (t: Throwable) { '.' }
+        symbolAfter = try { res?.let { currencyAfter(it.configuration.locales[0]) } ?: false } catch (t: Throwable) { false }
         english = try {
             base.createConfigurationContext(
                 Configuration(base.resources.configuration).apply { setLocale(Locale.ENGLISH) }).resources
@@ -50,6 +54,20 @@ object GlassStrings {
         val d = separator
         return if (d == '.') s else s.replace('.', d)
     }
+
+    /** [amount] with [currency] where the host language writes it: "€11.1" in English, "11,1 €" in French. */
+    fun money(currency: String, amount: String): String {
+        if (!symbolAfter) return currency + amount
+        val c = currency.trim()
+        return if (c.isEmpty()) amount else amount + '\u00A0' + c
+    }
+
+    /** Whether [locale] writes a currency after the amount, as its currency format does ("11,08 €" in French). */
+    fun currencyAfter(locale: Locale): Boolean = try {
+        val p = (NumberFormat.getCurrencyInstance(locale) as? DecimalFormat)?.toPattern() ?: ""
+        val digit = p.indexOfFirst { it == '0' || it == '#' }
+        digit >= 0 && p.indexOf('\u00A4') > digit
+    } catch (t: Throwable) { false }
 
     // A broken translation shows the English label, not a blank one.
     private inline fun fallback(t: Throwable, english: () -> String?): String {
