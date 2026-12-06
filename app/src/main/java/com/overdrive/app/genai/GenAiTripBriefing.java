@@ -23,6 +23,11 @@ public final class GenAiTripBriefing {
     /** The follow-up once directions started: show them on the instrument cluster too? The AI asks. */
     public static final String MODE_CLUSTER = "cluster";
 
+    /** The driver's time of day, the same one the spoken line greets with. */
+    public static final String PART_MORNING = "morning";
+    public static final String PART_AFTERNOON = "afternoon";
+    public static final String PART_EVENING = "evening";
+
     static final String[] APPS = {"overdrive", "waze", "gmaps", "car"};
     private static final int MAX_RAW_CHARS = 4000;
     private static final int MAX_DEST_CHARS = 60;
@@ -34,16 +39,29 @@ public final class GenAiTripBriefing {
     public final int minutes;
     public final String extra;
     public final String line;
+    /** One of the PART_ values, or empty when the app sent none. */
+    public final String part;
     public final List<String> apps;
 
     private GenAiTripBriefing(String mode, String destination, int minutes, String extra, String line,
-                              List<String> apps) {
+                              String part, List<String> apps) {
         this.mode = mode;
         this.destination = destination;
         this.minutes = minutes;
         this.extra = extra;
         this.line = line;
+        this.part = part;
         this.apps = apps;
+    }
+
+    /**
+     * The greeting's time of day for a local hour (0-23). The app works it out: its clock follows the
+     * head unit's time zone, the daemon's may not.
+     */
+    public static String partOfDay(int hour) {
+        if (hour >= 4 && hour <= 11) return PART_MORNING;
+        if (hour >= 12 && hour <= 17) return PART_AFTERNOON;
+        return PART_EVENING;
     }
 
     /** The {@code brief} query parameter, or null when it is absent or unusable. */
@@ -60,8 +78,10 @@ public final class GenAiTripBriefing {
                 if (isApp(app) && !apps.contains(app)) apps.add(app);
             }
             int minutes = Math.max(0, Math.min(600, b.optInt("min", 0)));
+            String part = text(b, "part");
+            if (!PART_MORNING.equals(part) && !PART_AFTERNOON.equals(part) && !PART_EVENING.equals(part)) part = "";
             return new GenAiTripBriefing(mode, clean(text(b, "dest"), MAX_DEST_CHARS), minutes,
-                    clean(text(b, "extra"), MAX_EXTRA_CHARS), clean(text(b, "line"), MAX_LINE_CHARS),
+                    clean(text(b, "extra"), MAX_EXTRA_CHARS), clean(text(b, "line"), MAX_LINE_CHARS), part,
                     Collections.unmodifiableList(apps));
         } catch (Exception e) {
             return null;
@@ -111,8 +131,16 @@ public final class GenAiTripBriefing {
                 .append("they settle in, not a conversation.\n\n");
         if (asks()) {
             s.append("Start at once: in one or two short sentences, greet the driver and ask whether they ")
-                    .append("want directions to the destination below. Mention the usual drive time, and the ")
-                    .append("note when there is one. Do not list the apps unless asked.\n");
+                    .append("want directions to the destination below. ");
+            // The model has no clock: left to itself it says good morning at any hour.
+            if (part.isEmpty()) {
+                s.append("You don't know the driver's local time, so greet without naming a time of day. ");
+            } else {
+                s.append("It is ").append(part).append(" for the driver: greet for the ").append(part)
+                        .append(", never for another time of day. ");
+            }
+            s.append("Mention the usual drive time, and the note when there is one. Do not list the apps unless ")
+                    .append("asked.\n");
         } else {
             s.append("The car has already asked the driver: \"").append(line.isEmpty() ? "Want directions?" : line)
                     .append("\" The driver's reply follows. Do not ask the question again unless the reply is ")
