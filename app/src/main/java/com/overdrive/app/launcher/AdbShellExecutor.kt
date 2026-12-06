@@ -293,9 +293,31 @@ class AdbShellExecutor @JvmOverloads constructor(
     private val executor = Executors.newSingleThreadExecutor()
     private val logger = LogManager.getInstance()
 
+    /**
+     * Stable code of a [ShellCallback] failure, for text in the app language. The English
+     * text reported beside it is unchanged: launchers log it and match on it.
+     */
+    enum class ErrorCode {
+        /** The command exited non-zero: "Exit code N: <output>". */
+        COMMAND_FAILED,
+        /** The script file could not be written: "script-write failed: <output>". */
+        SCRIPT_WRITE_FAILED,
+        /** ADB is off: port 5555 is closed. */
+        ADB_PORT_CLOSED,
+        /** ADB waits for the user to accept this app's key. */
+        ADB_AUTH_PENDING,
+        /** The command did not start or finish before its deadline. */
+        DEADLINE_EXCEEDED,
+        /** Any other connection or transport failure: "Execution failed: <message>". */
+        EXECUTION_FAILED,
+    }
+
     interface ShellCallback {
         fun onSuccess(output: String)
         fun onError(error: String)
+
+        /** [onError] with a stable [code]; [error] is the same English text. */
+        fun onError(code: ErrorCode, error: String) = onError(error)
     }
 
     data class ShellResult(
@@ -367,11 +389,11 @@ class AdbShellExecutor @JvmOverloads constructor(
                 if (result.exitCode == 0) {
                     callback.onSuccess(result.allOutput)
                 } else {
-                    callback.onError("Exit code ${result.exitCode}: ${result.allOutput}")
+                    callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${result.exitCode}: ${result.allOutput}")
                 }
             } catch (e: Exception) {
                 logger.error(TAG, "adb#$seq FAILED after ${System.currentTimeMillis() - t0}ms: $commandForLog", e)
-                callback.onError("Execution failed: ${e.message}")
+                callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
             }
         }
     }
@@ -447,7 +469,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                 if (writeResult.exitCode != 0) {
                     // Best-effort cleanup of any partial write
                     tryCleanupScript(scriptPath)
-                    callback.onError("script-write failed: ${writeResult.allOutput}")
+                    callback.onError(ErrorCode.SCRIPT_WRITE_FAILED, "script-write failed: ${writeResult.allOutput}")
                     return@submit
                 }
 
@@ -472,11 +494,11 @@ class AdbShellExecutor @JvmOverloads constructor(
                 if (runResult.exitCode == 0) {
                     callback.onSuccess(runResult.allOutput)
                 } else {
-                    callback.onError("Exit code ${runResult.exitCode}: ${runResult.allOutput}")
+                    callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${runResult.exitCode}: ${runResult.allOutput}")
                 }
             } catch (e: Exception) {
                 logger.error(TAG, "Script execution failed", e)
-                callback.onError("Execution failed: ${e.message}")
+                callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
                 // Best-effort cleanup if a connection is still obtainable.
                 tryCleanupScript(scriptPath)
             }
@@ -530,7 +552,8 @@ class AdbShellExecutor @JvmOverloads constructor(
             if (settled.compareAndSet(false, true)) {
                 logger.warn(TAG, "adb#$seq BULK DEADLINE ${deadlineMs}ms expired before the " +
                     "command could start (queued/connecting) — reporting without executing")
-                callback.onError("Execution failed: deadline ${deadlineMs}ms exceeded before start")
+                callback.onError(ErrorCode.DEADLINE_EXCEEDED,
+                    "Execution failed: deadline ${deadlineMs}ms exceeded before start")
             }
         }, deadlineMs, TimeUnit.MILLISECONDS)
         submit(seq, "<bulk:${command.take(120)}>") {
@@ -563,7 +586,8 @@ class AdbShellExecutor @JvmOverloads constructor(
                 remaining = remainingMs()
                 if (remaining <= 0) {
                     if (settled.compareAndSet(false, true)) {
-                        callback.onError("Execution failed: deadline ${deadlineMs}ms exceeded before start")
+                        callback.onError(ErrorCode.DEADLINE_EXCEEDED,
+                            "Execution failed: deadline ${deadlineMs}ms exceeded before start")
                     }
                     return@submit
                 }
@@ -574,7 +598,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                         logger.warn(TAG, "adb#$seq BULK DEADLINE ${deadlineMs}ms (from submission) " +
                             "exceeded — closing dedicated connection to unblock")
                         conn.closeQuietly()
-                        callback.onError("Execution failed: deadline ${deadlineMs}ms exceeded " +
+                        callback.onError(ErrorCode.DEADLINE_EXCEEDED, "Execution failed: deadline ${deadlineMs}ms exceeded " +
                             "(dedicated connection closed to unblock)")
                     }
                 }, remaining, TimeUnit.MILLISECONDS)
@@ -591,7 +615,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                         if (result.exitCode == 0) {
                             callback.onSuccess(result.allOutput)
                         } else {
-                            callback.onError("Exit code ${result.exitCode}: ${result.allOutput}")
+                            callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${result.exitCode}: ${result.allOutput}")
                         }
                     }
                     // else: the command watchdog won while the result was
@@ -601,7 +625,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                     cmdWatchdog.cancel(false)
                     if (settled.compareAndSet(false, true)) {
                         logger.error(TAG, "adb#$seq FAILED-BULK after ${System.currentTimeMillis() - t0}ms: ${e.message}", e)
-                        callback.onError("Execution failed: ${e.message}")
+                        callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
                     } else if (timedOut.get()) {
                         // Expected: our own deadline close unblocked the read.
                         logger.debug(TAG, "adb#$seq bulk command unblocked by deadline close: ${e.message}")
@@ -612,7 +636,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                 setupWatchdog.cancel(false)
                 if (settled.compareAndSet(false, true)) {
                     logger.error(TAG, "adb#$seq FAILED-BULK after ${System.currentTimeMillis() - t0}ms: ${e.message}", e)
-                    callback.onError("Execution failed: ${e.message}")
+                    callback.onError(AdbErrorText.codeOf(e), "Execution failed: ${e.message}")
                 }
             } finally {
                 bulk?.closeQuietly()

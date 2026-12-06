@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.overdrive.app.launcher.AdbDaemonLauncher
+import com.overdrive.app.launcher.AdbErrorText
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.ui.daemon.*
 import com.overdrive.app.ui.model.DaemonState
@@ -605,7 +606,8 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                     com.overdrive.app.launcher.TunnelLauncher.autoStartDelayMs()
                 } else 0L
                 if (waitMs > 0 && isUserEnabled(type)) {
-                    val cause = lastLaunchError[type]?.lineSequence()?.firstOrNull()?.trim()?.trimEnd(':', '：')
+                    val cause = lastLaunchError[type]?.let { AdbErrorText.localize(getApplication(), it) }
+                        ?.lineSequence()?.firstOrNull()?.trim()?.trimEnd(':', '：')?.trimEnd()
                         ?.take(80)?.ifEmpty { null } ?: appStr(R.string.daemon_status_connect_failed)
                     val minutes = ((waitMs + 59_999L) / 60_000L).toInt()
                     updateState(type, DaemonStatus.ERROR, appStr(R.string.daemon_status_retry_in, cause, minutes))
@@ -695,7 +697,9 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
     }
     
     private fun updateState(type: DaemonType, status: DaemonStatus, message: String) {
-        publishState(type, DaemonState(type, status, message))
+        // ADB shell failures arrive as English that the launchers match on; show them in the app language.
+        val text = if (status == DaemonStatus.ERROR) AdbErrorText.localize(getApplication(), message) else message
+        publishState(type, DaemonState(type, status, text))
     }
     
     // Reads the authoritative map, not LiveData.value: postValue leaves .value
