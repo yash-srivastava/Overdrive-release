@@ -334,6 +334,18 @@ class GlassHost(
             for (i in hosted.indices) hosted[i].view.envChanged()
         }
 
+    /**
+     * lv2-weather: the host is short of GPU (FidelityGate below full: core records, a warm head unit, low memory):
+     * ambient scenes such as the weather sky run slower and lighter.
+     */
+    var lowFidelity: Boolean
+        get() = env.lowFidelity
+        set(v) {
+            if (env.lowFidelity == v) return
+            env.lowFidelity = v
+            for (i in hosted.indices) hosted[i].view.envChanged()
+        }
+
     /** The glass body's opacity, 0.7–0.95 as the overlay offers it (0.82 by default). */
     var tint: Float
         get() = env.tint

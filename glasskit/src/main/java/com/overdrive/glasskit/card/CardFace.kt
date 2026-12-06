@@ -111,6 +111,16 @@ abstract class CardFace(protected val ctx: Context) {
     open fun onHidden(hidden: Boolean) {}
 
     /**
+     * lv2-weather: a face with its own slow loop (the weather sky) asks for a frame this many ms after each one it
+     * draws; 0 (the default) when nothing of its own moves now. The card schedules those frames itself, off the shared
+     * ticker, only while it is attached, in sight and not stale.
+     */
+    open fun frameIntervalMs(): Long = 0L
+
+    /** lv2-weather: the face paints over the whole glass (the weather sky): the card draws the glass's edge again on top. */
+    open val coversGlass: Boolean get() = false
+
+    /**
      * lv2-units: the env's units changed (km or miles, °C or °F). A face that formats its figures only in [bind]
      * forgets its state here, so the rebind that follows formats them again; one that formats in [layout] needs nothing.
      */

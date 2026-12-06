@@ -65,6 +65,11 @@ class GlassEnv {
     var miles = false
     /** lv2-units: temperatures in °F, the car's own unit (the home cards; the data stays °C). */
     var fahrenheit = false
+    /**
+     * lv2-weather: the host is short of GPU (core records, a warm head unit, low memory): ambient scenes (the weather
+     * sky) run slower and lighter.
+     */
+    var lowFidelity = false
     var tint = 0.82f
     var scale = 1f
     /** Data the launcher summary doesn't carry yet renders in its degraded form. */
@@ -77,6 +82,7 @@ class GlassEnv {
         theme = o.theme; driving = o.driving; reduceMotion = o.reduceMotion; coreOffline = o.coreOffline
         lastSeenMin = o.lastSeenMin; units = o.units; miles = o.miles; tint = o.tint; scale = o.scale
         fahrenheit = o.fahrenheit // lv2-units
+        lowFidelity = o.lowFidelity // lv2-weather
         powerLive = o.powerLive; roadLive = o.roadLive; controlsLive = o.controlsLive
     }
 

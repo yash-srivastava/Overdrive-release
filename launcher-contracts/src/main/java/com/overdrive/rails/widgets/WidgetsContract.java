@@ -7,14 +7,22 @@ public final class WidgetsContract {
     /** The extension's RailsExtensions name. */
     public static final String EXTENSION = "widgets";
 
-    /** This contract's version; sections and actions are only ever added. */
-    public static final int VERSION = 1;
+    /**
+     * This contract's version; sections and actions are only ever added. 2 (lv2-weather): the weather section
+     * (WidgetsState.SECTION_WEATHER) and {@link #INTEREST_WEATHER}.
+     */
+    public static final int VERSION = 2;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
     public static final int INTEREST_CHARGING = 1;
     /** A trip card is up. */
     public static final int INTEREST_TRIP = 1 << 1;
+    /**
+     * lv2-weather: a weather card is in sight. Only then does core refresh the forecast for the home (every 20 min, or
+     * after a 5 km move); a head unit that is idle, or parked overnight with the card out of sight, asks nothing for it.
+     */
+    public static final int INTEREST_WEATHER = 1 << 2;
 
     // ── Actions (IRailsWidgets.act) ──────────────────────────────────────────────────────────────────────────────
     /** Runs automation {@code text} (a shortcut key; {@code arg} its slot). */

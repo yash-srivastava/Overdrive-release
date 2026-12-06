@@ -37,8 +37,69 @@ object CardKeys {
     val NAV = GlassCardKey<CardNav>(13, GlassDataSource.PLACES, "nav")
     /** lv2-fixmisc: the four tyres. */
     val TYRES = GlassCardKey<CardTyres>(14, GlassDataSource.CONTROLS, "tyres")
+    /** lv2-weather: the forecast where the car is. */
+    val WEATHER = GlassCardKey<CardWeather>(15, GlassDataSource.WEATHER, "weather")
 
-    const val COUNT = 15
+    const val COUNT = 16
+}
+
+/**
+ * lv2-weather: the weather where the car is, as core last fetched it (Open-Meteo, through the widgets extension).
+ * Temperatures in tenths of °C, wind in tenths of km/h, rain in tenths of mm, the UV index in tenths; times are
+ * wall-clock ms (0: none). [status] is [READY] with a forecast, else why there is none, or [NONE] from a core without
+ * weather. The days start today and the hours at the one holding now, as core sent them; the card itself moves on
+ * through them as time passes. Equal by [version] (the host bumps it on every change) and [clock24].
+ */
+class CardWeather(
+    val version: Int,
+    val status: Int = NONE,
+    val fetchedAtMs: Long = 0L,
+    val tempDeci: Int = NONE,
+    val feelsDeci: Int = NONE,
+    /** WMO weather code 0..99. */
+    val code: Int = NONE,
+    /** YES by day, NO by night. */
+    val isDay: Int = NONE,
+    val windKmhDeci: Int = NONE,
+    /** Where the wind blows from, 0..359. */
+    val windDeg: Int = NONE,
+    val humidityPct: Int = NONE,
+    val uvDeci: Int = NONE,
+    val visibilityM: Int = NONE,
+    val precipMmDeci: Int = NONE,
+    val dayAtMs: LongArray = LongArray(0),
+    val highDeci: IntArray = IntArray(0),
+    val lowDeci: IntArray = IntArray(0),
+    val uvMaxDeci: IntArray = IntArray(0),
+    /** 0 on a day the sun doesn't rise or set (polar night or day). */
+    val sunriseMs: LongArray = LongArray(0),
+    val sunsetMs: LongArray = LongArray(0),
+    val dayPrecipPct: IntArray = IntArray(0),
+    val hourAtMs: LongArray = LongArray(0),
+    val hourTempDeci: IntArray = IntArray(0),
+    val hourCode: IntArray = IntArray(0),
+    val hourPrecipPct: IntArray = IntArray(0),
+    val hourDay: IntArray = IntArray(0),
+    /** The US AQI and PM2.5 in tenths of µg/m³. */
+    val aqi: Int = NONE,
+    val pm25Deci: Int = NONE,
+    /** Where: the owner's zone or the town, when OverDrive's geocoder knows it. */
+    val place: String? = null,
+    /** Hours on a 24-hour clock (the launcher's Units & clock setting). */
+    val clock24: Boolean = true,
+) {
+    val days: Int get() = dayAtMs.size
+    val hours: Int get() = hourAtMs.size
+
+    override fun equals(other: Any?) = other is CardWeather && other.version == version && other.clock24 == clock24
+    override fun hashCode() = version * 2 + if (clock24) 1 else 0
+
+    companion object {
+        const val READY = 1
+        const val NO_LOCATION = 2
+        const val LOADING = 3
+        const val UNAVAILABLE = 4
+    }
 }
 
 /**
