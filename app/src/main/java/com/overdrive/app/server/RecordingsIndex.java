@@ -2687,6 +2687,22 @@ public final class RecordingsIndex {
         return fresh.copy();
     }
 
+    /**
+     * True when any dvr_/dvr_p_ clip is indexed, on any volume, mounted or not; null on failure.
+     * Not memoized: it is one probe on idx_rec_filename_rank ('`' follows '_'). No is_available
+     * term: with it H2 walks idx_rec_available_ts over every available row whenever no dvr_ row is
+     * available (none indexed, or all on a removed volume).
+     */
+    public synchronized Boolean hasDashcamClips() {
+        return withRetry("hasDashcamClips", null, () -> {
+            try (PreparedStatement ps = connection.prepareStatement("SELECT 1 FROM recordings"
+                    + " WHERE filename >= 'dvr_' AND filename < 'dvr`' LIMIT 1");
+                 ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        });
+    }
+
     // =================================================================
     // Internal — filter builder
     // =================================================================
