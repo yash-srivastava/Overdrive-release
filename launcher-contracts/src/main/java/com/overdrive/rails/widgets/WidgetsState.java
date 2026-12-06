@@ -11,9 +11,9 @@ import java.util.Objects;
 
 /**
  * What the launcher's home widgets need beyond the vehicle snapshot, in sections ({@code SECTION_*}): the last or live
- * trip, the charging session, the next departure, the learned range, destinations, the shortcut keys and the seat
- * positions. Core sends only the sections that changed ({@link #changed}), a few times a minute at most; a client
- * merges them with {@link #copyFrom}.
+ * trip, the charging session, the next departure, the learned range, destinations, the shortcut keys, the seat
+ * positions and the weather. Core sends only the sections that changed ({@link #changed}), a few times a minute at
+ * most; a client merges them with {@link #copyFrom}.
  *
  * <p>Unknown values: ints are {@link #UNKNOWN}, floats NaN, times 0, strings null. Yes/no fields hold {@link #YES},
  * {@link #NO} or {@link #UNKNOWN}. Nothing is guessed. Wire format: a header (seq, atMs, changed), then one
@@ -31,7 +31,12 @@ public final class WidgetsState implements Parcelable {
     public static final int SECTION_PLACES = 1 << 4;
     public static final int SECTION_SHORTCUTS = 1 << 5;
     public static final int SECTION_SEATS = 1 << 6;
-    public static final int SECTION_COUNT = 7;
+    /**
+     * lv2-weather: core's forecast for where the car is (WidgetsContract.VERSION 2). An older core never sends it, so
+     * a newer launcher keeps {@link #weatherStatus} UNKNOWN; an older launcher skips it by its size prefix.
+     */
+    public static final int SECTION_WEATHER = 1 << 7;
+    public static final int SECTION_COUNT = 8;
     public static final int SECTIONS_ALL = (1 << SECTION_COUNT) - 1;
 
     public static final int SPARK_MAX = 32;
@@ -39,6 +44,9 @@ public final class WidgetsState implements Parcelable {
     public static final int PLACES_MAX = 8;
     public static final int SHORTCUTS = 3;
     public static final int SEATS_MAX = 6;
+    /** lv2-weather: hourly steps core sends from the hour that holds now (a card shows about 12), and days. */
+    public static final int WEATHER_HOURS_MAX = 24;
+    public static final int WEATHER_DAYS = 2;
 
     /** tripSparkKind: what the sparkline shows. */
     public static final int SPARK_NONE = 0, SPARK_SPEED = 1;
@@ -54,6 +62,11 @@ public final class WidgetsState implements Parcelable {
     public static final String SEATS_GEOMETRY_READ_ONLY = "geometry_read_only";
     /** lv2-units: distanceUnit and temperatureUnit values. */
     public static final String UNIT_KM = "km", UNIT_MI = "mi", UNIT_C = "C", UNIT_F = "F";
+    /**
+     * lv2-weather: weatherStatus. READY: a forecast is here (weatherAtMs says how old); NO_LOCATION: none, and no
+     * position to ask for; LOADING: the first is on its way; UNAVAILABLE: fetches fail (offline) and none is cached.
+     */
+    public static final int WEATHER_READY = 1, WEATHER_NO_LOCATION = 2, WEATHER_LOADING = 3, WEATHER_UNAVAILABLE = 4;
 
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     public long seq;
@@ -155,6 +168,47 @@ public final class WidgetsState implements Parcelable {
     public int seatsBlocked;
     @Nullable public String seatsBlockReason;
 
+    // ── WEATHER (lv2-weather): Open-Meteo's forecast for the car's position, as core last fetched it ────────────────
+    /** WEATHER_* or UNKNOWN (a core without weather). */
+    public int weatherStatus;
+    /** Wall-clock ms core fetched it; 0 for none. */
+    public long weatherAtMs;
+    /** Now: °C, feels-like °C, km/h, mm in the last interval, the UV index. */
+    public float weatherTempC, weatherFeelsC, weatherWindKmh, weatherPrecipMm, weatherUv;
+    /** The WMO weather code (0..99). */
+    public int weatherCode;
+    public int weatherIsDay;
+    /** Where the wind blows from, degrees 0..359. */
+    public int weatherWindDeg;
+    public int weatherHumidityPct;
+    public int weatherCloudPct;
+    public int weatherVisibilityM;
+    /** The place's UTC offset in minutes: its local days and hours. */
+    public int weatherUtcOffsetMin;
+    /** Today and tomorrow by the place's calendar: local midnight, high, low, UV, sunrise, sunset (0: none that day). */
+    public int weatherDayCount;
+    public final long[] weatherDayAtMs = new long[WEATHER_DAYS];
+    public final float[] weatherHighC = new float[WEATHER_DAYS];
+    public final float[] weatherLowC = new float[WEATHER_DAYS];
+    public final float[] weatherUvMax = new float[WEATHER_DAYS];
+    public final long[] weatherSunriseMs = new long[WEATHER_DAYS];
+    public final long[] weatherSunsetMs = new long[WEATHER_DAYS];
+    public final int[] weatherDayCode = new int[WEATHER_DAYS];
+    public final int[] weatherDayPrecipPct = new int[WEATHER_DAYS];
+    /** Hourly from the hour holding now (or the cache's first): start, °C, code, rain chance %, YES by day. */
+    public int weatherHourCount;
+    public final long[] weatherHourAtMs = new long[WEATHER_HOURS_MAX];
+    public final float[] weatherHourTempC = new float[WEATHER_HOURS_MAX];
+    public final int[] weatherHourCode = new int[WEATHER_HOURS_MAX];
+    public final int[] weatherHourPrecipPct = new int[WEATHER_HOURS_MAX];
+    public final int[] weatherHourIsDay = new int[WEATHER_HOURS_MAX];
+    /** Air quality: when fetched (0: none), PM2.5 µg/m³, the US and European AQI. */
+    public long airAtMs;
+    public float airPm25;
+    public int airUsAqi, airEuAqi;
+    /** The place's name from OverDrive's own geocoder (the owner's zone, or a cached town), or null. */
+    @Nullable public String weatherPlace;
+
     public WidgetsState() {
         reset(SECTIONS_ALL);
     }
@@ -196,6 +250,21 @@ public final class WidgetsState implements Parcelable {
         if ((sections & SECTION_SEATS) != 0) {
             seatCount = 0; Arrays.fill(seatId, null); Arrays.fill(seatName, null);
             seatsBlocked = UNKNOWN; seatsBlockReason = null;
+        }
+        if ((sections & SECTION_WEATHER) != 0) {
+            weatherStatus = UNKNOWN; weatherAtMs = 0L;
+            weatherTempC = Float.NaN; weatherFeelsC = Float.NaN; weatherWindKmh = Float.NaN; weatherPrecipMm = Float.NaN;
+            weatherUv = Float.NaN; weatherCode = UNKNOWN; weatherIsDay = UNKNOWN; weatherWindDeg = UNKNOWN;
+            weatherHumidityPct = UNKNOWN; weatherCloudPct = UNKNOWN; weatherVisibilityM = UNKNOWN; weatherUtcOffsetMin = 0;
+            weatherDayCount = 0;
+            Arrays.fill(weatherDayAtMs, 0L); Arrays.fill(weatherHighC, Float.NaN); Arrays.fill(weatherLowC, Float.NaN);
+            Arrays.fill(weatherUvMax, Float.NaN); Arrays.fill(weatherSunriseMs, 0L); Arrays.fill(weatherSunsetMs, 0L);
+            Arrays.fill(weatherDayCode, UNKNOWN); Arrays.fill(weatherDayPrecipPct, UNKNOWN);
+            weatherHourCount = 0;
+            Arrays.fill(weatherHourAtMs, 0L); Arrays.fill(weatherHourTempC, Float.NaN); Arrays.fill(weatherHourCode, UNKNOWN);
+            Arrays.fill(weatherHourPrecipPct, UNKNOWN); Arrays.fill(weatherHourIsDay, UNKNOWN);
+            airAtMs = 0L; airPm25 = Float.NaN; airUsAqi = UNKNOWN; airEuAqi = UNKNOWN;
+            weatherPlace = null;
         }
     }
 
@@ -249,6 +318,31 @@ public final class WidgetsState implements Parcelable {
             System.arraycopy(o.seatName, 0, seatName, 0, SEATS_MAX);
             seatsBlocked = o.seatsBlocked; seatsBlockReason = o.seatsBlockReason;
         }
+        if ((sections & SECTION_WEATHER) != 0) {
+            weatherStatus = o.weatherStatus; weatherAtMs = o.weatherAtMs;
+            weatherTempC = o.weatherTempC; weatherFeelsC = o.weatherFeelsC; weatherWindKmh = o.weatherWindKmh;
+            weatherPrecipMm = o.weatherPrecipMm; weatherUv = o.weatherUv; weatherCode = o.weatherCode;
+            weatherIsDay = o.weatherIsDay; weatherWindDeg = o.weatherWindDeg; weatherHumidityPct = o.weatherHumidityPct;
+            weatherCloudPct = o.weatherCloudPct; weatherVisibilityM = o.weatherVisibilityM;
+            weatherUtcOffsetMin = o.weatherUtcOffsetMin;
+            weatherDayCount = o.weatherDayCount;
+            System.arraycopy(o.weatherDayAtMs, 0, weatherDayAtMs, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherHighC, 0, weatherHighC, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherLowC, 0, weatherLowC, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherUvMax, 0, weatherUvMax, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherSunriseMs, 0, weatherSunriseMs, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherSunsetMs, 0, weatherSunsetMs, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherDayCode, 0, weatherDayCode, 0, WEATHER_DAYS);
+            System.arraycopy(o.weatherDayPrecipPct, 0, weatherDayPrecipPct, 0, WEATHER_DAYS);
+            weatherHourCount = o.weatherHourCount;
+            System.arraycopy(o.weatherHourAtMs, 0, weatherHourAtMs, 0, WEATHER_HOURS_MAX);
+            System.arraycopy(o.weatherHourTempC, 0, weatherHourTempC, 0, WEATHER_HOURS_MAX);
+            System.arraycopy(o.weatherHourCode, 0, weatherHourCode, 0, WEATHER_HOURS_MAX);
+            System.arraycopy(o.weatherHourPrecipPct, 0, weatherHourPrecipPct, 0, WEATHER_HOURS_MAX);
+            System.arraycopy(o.weatherHourIsDay, 0, weatherHourIsDay, 0, WEATHER_HOURS_MAX);
+            airAtMs = o.airAtMs; airPm25 = o.airPm25; airUsAqi = o.airUsAqi; airEuAqi = o.airEuAqi;
+            weatherPlace = o.weatherPlace;
+        }
     }
 
     /** The sections whose fields differ from {@code o}. */
@@ -294,7 +388,38 @@ public final class WidgetsState implements Parcelable {
                 || seatsBlocked != o.seatsBlocked || !Objects.equals(seatsBlockReason, o.seatsBlockReason)) {
             mask |= SECTION_SEATS;
         }
+        if (weatherDiffers(o)) mask |= SECTION_WEATHER;
         return mask;
+    }
+
+    private boolean weatherDiffers(WidgetsState o) {
+        if (weatherStatus != o.weatherStatus || weatherAtMs != o.weatherAtMs || !same(weatherTempC, o.weatherTempC)
+                || !same(weatherFeelsC, o.weatherFeelsC) || !same(weatherWindKmh, o.weatherWindKmh)
+                || !same(weatherPrecipMm, o.weatherPrecipMm) || !same(weatherUv, o.weatherUv) || weatherCode != o.weatherCode
+                || weatherIsDay != o.weatherIsDay || weatherWindDeg != o.weatherWindDeg
+                || weatherHumidityPct != o.weatherHumidityPct || weatherCloudPct != o.weatherCloudPct
+                || weatherVisibilityM != o.weatherVisibilityM || weatherUtcOffsetMin != o.weatherUtcOffsetMin
+                || weatherDayCount != o.weatherDayCount || weatherHourCount != o.weatherHourCount
+                || airAtMs != o.airAtMs || !same(airPm25, o.airPm25) || airUsAqi != o.airUsAqi || airEuAqi != o.airEuAqi
+                || !Objects.equals(weatherPlace, o.weatherPlace)) {
+            return true;
+        }
+        for (int i = 0; i < Math.min(weatherDayCount, WEATHER_DAYS); i++) {
+            if (weatherDayAtMs[i] != o.weatherDayAtMs[i] || !same(weatherHighC[i], o.weatherHighC[i])
+                    || !same(weatherLowC[i], o.weatherLowC[i]) || !same(weatherUvMax[i], o.weatherUvMax[i])
+                    || weatherSunriseMs[i] != o.weatherSunriseMs[i] || weatherSunsetMs[i] != o.weatherSunsetMs[i]
+                    || weatherDayCode[i] != o.weatherDayCode[i] || weatherDayPrecipPct[i] != o.weatherDayPrecipPct[i]) {
+                return true;
+            }
+        }
+        for (int i = 0; i < Math.min(weatherHourCount, WEATHER_HOURS_MAX); i++) {
+            if (weatherHourAtMs[i] != o.weatherHourAtMs[i] || !same(weatherHourTempC[i], o.weatherHourTempC[i])
+                    || weatherHourCode[i] != o.weatherHourCode[i] || weatherHourPrecipPct[i] != o.weatherHourPrecipPct[i]
+                    || weatherHourIsDay[i] != o.weatherHourIsDay[i]) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ── Parcel ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -362,6 +487,30 @@ public final class WidgetsState implements Parcelable {
                 p.writeInt(n);
                 for (int i = 0; i < n; i++) { p.writeString(seatId[i]); p.writeString(seatName[i]); }
                 p.writeInt(seatsBlocked); p.writeString(seatsBlockReason);
+                break;
+            }
+            case SECTION_WEATHER: {
+                // lv2-weather. Fields are only ever appended at the section's end (never inside a day or an hour).
+                p.writeInt(weatherStatus); p.writeLong(weatherAtMs);
+                p.writeFloat(weatherTempC); p.writeFloat(weatherFeelsC); p.writeFloat(weatherWindKmh);
+                p.writeFloat(weatherPrecipMm); p.writeFloat(weatherUv);
+                p.writeInt(weatherCode); p.writeInt(weatherIsDay); p.writeInt(weatherWindDeg); p.writeInt(weatherHumidityPct);
+                p.writeInt(weatherCloudPct); p.writeInt(weatherVisibilityM); p.writeInt(weatherUtcOffsetMin);
+                int days = Math.max(0, Math.min(weatherDayCount, WEATHER_DAYS));
+                p.writeInt(days);
+                for (int i = 0; i < days; i++) {
+                    p.writeLong(weatherDayAtMs[i]); p.writeFloat(weatherHighC[i]); p.writeFloat(weatherLowC[i]);
+                    p.writeFloat(weatherUvMax[i]); p.writeLong(weatherSunriseMs[i]); p.writeLong(weatherSunsetMs[i]);
+                    p.writeInt(weatherDayCode[i]); p.writeInt(weatherDayPrecipPct[i]);
+                }
+                int hours = Math.max(0, Math.min(weatherHourCount, WEATHER_HOURS_MAX));
+                p.writeInt(hours);
+                for (int i = 0; i < hours; i++) {
+                    p.writeLong(weatherHourAtMs[i]); p.writeFloat(weatherHourTempC[i]); p.writeInt(weatherHourCode[i]);
+                    p.writeInt(weatherHourPrecipPct[i]); p.writeInt(weatherHourIsDay[i]);
+                }
+                p.writeLong(airAtMs); p.writeFloat(airPm25); p.writeInt(airUsAqi); p.writeInt(airEuAqi);
+                p.writeString(weatherPlace);
                 break;
             }
             default:
@@ -462,9 +611,61 @@ public final class WidgetsState implements Parcelable {
                 seatsBlockReason = WidgetParcels.readString(p, end);
                 break;
             }
+            case SECTION_WEATHER:
+                readWeather(p, end);
+                break;
             default:
                 break;
         }
+    }
+
+    // lv2-weather: a day and an hour on the wire (their fields are fixed; new ones go at the section's end)
+    private static final int WEATHER_DAY_BYTES = 8 + 4 + 4 + 4 + 8 + 8 + 4 + 4;
+    private static final int WEATHER_HOUR_BYTES = 8 + 4 + 4 + 4 + 4;
+
+    /** lv2-weather: what [writeSection] wrote; a shorter (older) section leaves the rest unknown. */
+    private void readWeather(Parcel p, int end) {
+        final int u = UNKNOWN;
+        final float n = Float.NaN;
+        reset(SECTION_WEATHER);
+        weatherStatus = WidgetParcels.readInt(p, end, u); weatherAtMs = WidgetParcels.readLong(p, end, 0L);
+        weatherTempC = WidgetParcels.readFloat(p, end, n); weatherFeelsC = WidgetParcels.readFloat(p, end, n);
+        weatherWindKmh = WidgetParcels.readFloat(p, end, n); weatherPrecipMm = WidgetParcels.readFloat(p, end, n);
+        weatherUv = WidgetParcels.readFloat(p, end, n);
+        weatherCode = WidgetParcels.readInt(p, end, u); weatherIsDay = WidgetParcels.readInt(p, end, u);
+        weatherWindDeg = WidgetParcels.readInt(p, end, u); weatherHumidityPct = WidgetParcels.readInt(p, end, u);
+        weatherCloudPct = WidgetParcels.readInt(p, end, u); weatherVisibilityM = WidgetParcels.readInt(p, end, u);
+        weatherUtcOffsetMin = WidgetParcels.readInt(p, end, 0);
+        int days = WidgetParcels.readInt(p, end, 0);
+        weatherDayCount = 0;
+        for (int i = 0; i < days && end - p.dataPosition() >= WEATHER_DAY_BYTES; i++) {
+            long at = WidgetParcels.readLong(p, end, 0L);
+            float high = WidgetParcels.readFloat(p, end, n), low = WidgetParcels.readFloat(p, end, n);
+            float uv = WidgetParcels.readFloat(p, end, n);
+            long rise = WidgetParcels.readLong(p, end, 0L), set = WidgetParcels.readLong(p, end, 0L);
+            int code = WidgetParcels.readInt(p, end, u), precip = WidgetParcels.readInt(p, end, u);
+            if (weatherDayCount < WEATHER_DAYS) {
+                int k = weatherDayCount++;
+                weatherDayAtMs[k] = at; weatherHighC[k] = high; weatherLowC[k] = low; weatherUvMax[k] = uv;
+                weatherSunriseMs[k] = rise; weatherSunsetMs[k] = set; weatherDayCode[k] = code; weatherDayPrecipPct[k] = precip;
+            }
+        }
+        int hours = WidgetParcels.readInt(p, end, 0);
+        weatherHourCount = 0;
+        for (int i = 0; i < hours && end - p.dataPosition() >= WEATHER_HOUR_BYTES; i++) {
+            long at = WidgetParcels.readLong(p, end, 0L);
+            float temp = WidgetParcels.readFloat(p, end, n);
+            int code = WidgetParcels.readInt(p, end, u), precip = WidgetParcels.readInt(p, end, u);
+            int day = WidgetParcels.readInt(p, end, u);
+            if (weatherHourCount < WEATHER_HOURS_MAX) {
+                int k = weatherHourCount++;
+                weatherHourAtMs[k] = at; weatherHourTempC[k] = temp; weatherHourCode[k] = code;
+                weatherHourPrecipPct[k] = precip; weatherHourIsDay[k] = day;
+            }
+        }
+        airAtMs = WidgetParcels.readLong(p, end, 0L); airPm25 = WidgetParcels.readFloat(p, end, n);
+        airUsAqi = WidgetParcels.readInt(p, end, u); airEuAqi = WidgetParcels.readInt(p, end, u);
+        weatherPlace = WidgetParcels.readString(p, end);
     }
 
     @Override
@@ -501,6 +702,7 @@ public final class WidgetsState implements Parcelable {
     public String toString() {
         return "WidgetsState{seq=" + seq + " changed=0x" + Integer.toHexString(changed) + " trip=" + tripKm + "km live="
                 + tripLive + " charge=" + chargeActive + " " + chargeAddedKwh + "kWh depart=" + departAtMs + " range="
-                + calibratedKm + " places=" + placeCount + " seats=" + seatCount + "}";
+                + calibratedKm + " places=" + placeCount + " seats=" + seatCount + " weather=" + weatherStatus + "/"
+                + weatherCode + "}";
     }
 }

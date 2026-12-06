@@ -82,7 +82,9 @@ interface GlassDataSource {
         const val PHONE = 1 shl 15
         const val PLACES = 1 shl 16
         const val APPS = 1 shl 17
-        const val ALL = (1 shl 18) - 1
+        /** lv2-weather: the weather card's forecast. */
+        const val WEATHER = 1 shl 18
+        const val ALL = (1 shl 19) - 1
     }
 }
 

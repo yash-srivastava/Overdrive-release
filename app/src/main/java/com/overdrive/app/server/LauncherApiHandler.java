@@ -49,10 +49,10 @@ import java.io.OutputStream;
  * this wave — {@code summary} (~5s) + {@code traffic} (~1s) polling is enough
  * for v1 wave-1. See the report / follow-up note.
  *
- * <p><b>Auth:</b> none required. Core's {@link AuthMiddleware} already trusts a
- * loopback request from {@code 127.0.0.1} with no proxy headers (Tier-2). The
- * launcher runs on the head unit and hits localhost, so it is trusted without a
- * token — exactly like the in-app WebView. No new auth surface is added here.
+ * <p><b>Auth:</b> the routes go through {@link AuthMiddleware}: a JWT, or Tier 2, which
+ * trusts a loopback request with no proxy headers only from OverDrive's own apps (the
+ * main app, whose WebView and glass widgets read these, and the OverDrive Launcher),
+ * told by the UID owning the peer socket. No new auth surface is added here.
  */
 public final class LauncherApiHandler {
 

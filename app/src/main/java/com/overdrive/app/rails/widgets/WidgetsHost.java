@@ -35,9 +35,10 @@ import java.util.concurrent.Executors;
  *
  * <p>Feed: while a launcher is attached, a worker reads each section on its own period (the charging session every
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
- * climate bookings from the cloud every 15 min) and sends only the sections that changed, one way. With no client,
- * nothing runs. Widget Builder docs: an index and one doc per call, so no transaction grows large; a change of the
- * store's version or of the app's language is announced.
+ * climate bookings from the cloud every 15 min, the weather cache every few seconds) and sends only the sections that
+ * changed, one way. With no client, nothing runs. The forecast itself is refreshed only while a launcher shows a
+ * weather card ({@link WidgetsContract#INTEREST_WEATHER}). Widget Builder docs: an index and one doc per call, so no
+ * transaction grows large; a change of the store's version or of the app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
@@ -62,6 +63,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long SHORTCUTS_MS = 10_000L;
     private static final long SEATS_MS = 30_000L;
     private static final long DOCS_MS = 3_000L;
+    /** lv2-weather: the weather cache (memory only; the fetch runs on its own thread when due). */
+    private static final long WEATHER_MS = 5_000L;
     private static final int MAX_CLIENTS = 4;
 
     private static WidgetsHost instance;
@@ -113,6 +116,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long seq;
     private long tripAt, chargeAt, departAt, bookingsAt, rangeAt, placesAt, shortcutsAt, seatsAt, docsAt;
     private long unitsAt; // lv2-units
+    private long weatherAt; // lv2-weather
     private long docsVersion = Long.MIN_VALUE;
     @Nullable private String docsLang;
     private int interest;
@@ -288,6 +292,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         int i = 0;
         for (Client c : clients) i |= c.interest;
         if ((i & WidgetsContract.INTEREST_CHARGING) != 0 && (interest & WidgetsContract.INTEREST_CHARGING) == 0) chargeAt = 0L;
+        // lv2-weather: a card came into sight: look at the cache (and kick a due refresh) on the next tick
+        if ((i & WidgetsContract.INTEREST_WEATHER) != 0 && (interest & WidgetsContract.INTEREST_WEATHER) == 0) weatherAt = 0L;
         interest = i;
     }
 
@@ -315,6 +321,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             debug.fill(scratch, wall);
             // lv2-units: OverDrive's own settings stay real under the scripted car (its scene names the car's °C or °F)
             sources.settingsUnits(scratch);
+            // lv2-weather: the weather is the real one for the emulator's position, not the scripted car's
+            sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0, wall);
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -330,6 +338,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             if (all || due(now, placesAt, PLACES_MS)) { placesAt = now; sources.places(scratch); }
             if (all || due(now, shortcutsAt, SHORTCUTS_MS)) { shortcutsAt = now; sources.shortcuts(scratch); }
             if (all || due(now, seatsAt, SEATS_MS)) { seatsAt = now; sources.seats(scratch); }
+            if (all || due(now, weatherAt, WEATHER_MS)) { // lv2-weather
+                weatherAt = now;
+                sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0, wall);
+            }
         }
         int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;
         primed = true;

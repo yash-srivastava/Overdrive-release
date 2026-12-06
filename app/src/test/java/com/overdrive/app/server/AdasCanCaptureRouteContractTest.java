@@ -31,9 +31,17 @@ public class AdasCanCaptureRouteContractTest {
         assertFalse(AuthMiddleware.checkJwtOnly(PATH, "byd_session=", "", empty));
         assertTrue(empty.toString("UTF-8").contains("401 Unauthorized"));
 
-        // A status read keeps the same-device tier every other debug route has.
+        // A status read keeps the same-device tier every other debug route has: OverDrive's own app.
         InetSocketAddress loopback = new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 54321);
-        assertTrue(AuthMiddleware.checkAuth(PATH, null, null, new ByteArrayOutputStream(), loopback, false));
+        OverDriveApps.setPackagesForTest(new LoopbackPeerAuthTest.FakePackages());
+        try {
+            assertTrue(AuthMiddleware.checkAuth(PATH, null, null, new ByteArrayOutputStream(), loopback, false,
+                    null, 8080, "127.0.0.1:8080", () -> LoopbackPeerAuthTest.MAIN_APP));
+            assertFalse(AuthMiddleware.checkAuth(PATH, null, null, new ByteArrayOutputStream(), loopback, false,
+                    null, 8080, "127.0.0.1:8080", () -> OverDriveApps.SHELL_UID));
+        } finally {
+            OverDriveApps.setPackagesForTest(null);
+        }
     }
 
     @Test

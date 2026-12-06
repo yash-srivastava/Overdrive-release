@@ -186,4 +186,191 @@ object ImuFrameCodec {
         val periodMs = if (period >= MIN_PERIOD_MS && period <= MAX_PERIOD_MS) period.toFloat() else null
         return Decoded(accel, gyro, periodMs)
     }
+
+    /** How every line [encode] writes begins; only such lines are worth trying with [decodeLine]. */
+    const val LINE_PREFIX = "{\"$KEY_COMMAND\":\"$COMMAND\",\"$KEY_ACCEL\":["
+
+    /**
+     * decode(JSONObject(line)) for a line exactly as [encode] writes it, read straight off the text: the JSON
+     * tree cost about 9 KB of garbage per batch, about 10 batches a second while driving.
+     *
+     * Numbers come out as the platform's org.json reads them: a token without '.', 'e' or 'E' as a long (so
+     * "-0" is +0), any other as its correctly rounded double, then narrowed like optDouble().toFloat().
+     * Anything else returns null and the caller parses the line as JSON, as before: spaces, other keys or
+     * order, text after the closing brace, an integer with a leading zero (org.json reads it as octal),
+     * a row of other than 4 numbers, or more than [MAX_SAMPLES_PER_FRAME] rows.
+     */
+    @JvmStatic
+    fun decodeLine(line: String): Decoded? = try {
+        if (line.startsWith(LINE_PREFIX)) LineReader(line).read() else null
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private class LineReader(private val s: String) {
+        private var i = LINE_PREFIX.length
+
+        fun read(): Decoded? {
+            val accel = ArrayList<ImuAccelSample>()
+            if (!rows(accel) { t, x, y, z -> ImuAccelSample(t, x, y, z) }) return null
+            if (!s.startsWith(GYRO_KEY, i)) return null
+            i += GYRO_KEY.length
+            val gyro = ArrayList<ImuGyroSample>()
+            if (!rows(gyro) { t, x, y, z -> ImuGyroSample(t, x, y, z) }) return null
+            var periodMs: Float? = null
+            if (s.startsWith(PERIOD_KEY, i)) {
+                i += PERIOD_KEY.length
+                val end = tokenEnd()
+                val period = number(end)
+                if (period.isNaN()) return null
+                i = end
+                periodMs = if (period >= MIN_PERIOD_MS && period <= MAX_PERIOD_MS) period.toFloat() else null
+            }
+            if (i != s.length - 1 || s[i] != '}') return null
+            return Decoded(accel, gyro, periodMs)
+        }
+
+        /** The rows of one array after its '[', through its ']'; false when they are not in encode()'s shape. */
+        private inline fun <T> rows(out: ArrayList<T>, make: (Long, Float, Float, Float) -> T): Boolean {
+            if (at(']')) { i++; return true }
+            while (true) {
+                if (out.size == MAX_SAMPLES_PER_FRAME || !at('[')) return false
+                i++
+                val end = tokenEnd()
+                if (!at(end, ',')) return false
+                val t = integer(end)
+                if (t == NOT_INTEGER) return false
+                i = end + 1
+                val x = component(',')
+                if (x.isNaN()) return false
+                val y = component(',')
+                if (y.isNaN()) return false
+                val z = component(']')
+                if (z.isNaN()) return false
+                out.add(make(t, x, y, z))
+                if (at(',')) { i++; continue }
+                if (at(']')) { i++; return true }
+                return false
+            }
+        }
+
+        /** One number ending at [close], with i moved past it; NaN (never a decoded value) when it is not plain. */
+        private fun component(close: Char): Float {
+            val end = tokenEnd()
+            if (!at(end, close)) return Float.NaN
+            val v = number(end)
+            if (v.isNaN()) return Float.NaN
+            i = end + 1
+            return v.toFloat()
+        }
+
+        private fun at(c: Char) = at(i, c)
+        private fun at(index: Int, c: Char) = index < s.length && s[index] == c
+
+        /** End of the number token at i: the first character that cannot be part of one. */
+        private fun tokenEnd(): Int {
+            var j = i
+            while (j < s.length) {
+                val c = s[j]
+                if ((c < '0' || c > '9') && c != '-' && c != '.' && c != 'e' && c != 'E') break
+                j++
+            }
+            return j
+        }
+
+        /** The token [i, end) as org.json's optDouble reads it, or NaN when it is outside the plain forms. */
+        private fun number(end: Int): Double {
+            var integral = true
+            for (j in i until end) {
+                val c = s[j]
+                if (c == '.' || c == 'e' || c == 'E') { integral = false; break }
+            }
+            if (integral) {
+                val v = integer(end)
+                return if (v == NOT_INTEGER) Double.NaN else v.toDouble()
+            }
+            return decimal(end)
+        }
+
+        /** -?digits without a leading zero (bar "0" and "-0"), at most 18 digits; else [NOT_INTEGER]. */
+        private fun integer(end: Int): Long {
+            var j = i
+            val negative = at('-')
+            if (negative) j++
+            val digits = end - j
+            if (digits < 1 || digits > 18 || (digits > 1 && s[j] == '0')) return NOT_INTEGER
+            var v = 0L
+            while (j < end) {
+                val c = s[j++]
+                if (c < '0' || c > '9') return NOT_INTEGER
+                v = v * 10 + (c - '0')
+            }
+            return if (negative) -v else v
+        }
+
+        /**
+         * -?digits.digits with an optional [eE]-?digits, or digits with the exponent alone: org.json returns
+         * Double.valueOf(token) for it. Up to 15 significant digits and a decimal exponent within 22, the
+         * product or quotient below is that same correctly rounded double; past that the token is parsed as
+         * text (a token Double.parseDouble refuses throws, and the line goes the JSON way).
+         */
+        private fun decimal(end: Int): Double {
+            var j = i
+            val negative = at('-')
+            if (negative) j++
+            var mantissa = 0L
+            var significant = 0
+            var scale = 0
+            var intDigits = 0
+            while (j < end && s[j] in '0'..'9') {
+                val d = s[j++] - '0'
+                if (mantissa != 0L || d != 0) { mantissa = mantissa * 10 + d; significant++ }
+                intDigits++
+                if (significant > 15) return java.lang.Double.parseDouble(s.substring(i, end))
+            }
+            if (intDigits == 0) return Double.NaN
+            if (j < end && s[j] == '.') {
+                j++
+                var fracDigits = 0
+                while (j < end && s[j] in '0'..'9') {
+                    val d = s[j++] - '0'
+                    if (mantissa != 0L || d != 0) { mantissa = mantissa * 10 + d; significant++ }
+                    scale--
+                    fracDigits++
+                    if (significant > 15) return java.lang.Double.parseDouble(s.substring(i, end))
+                }
+                if (fracDigits == 0) return Double.NaN
+            }
+            var exponent = 0
+            if (j < end && (s[j] == 'e' || s[j] == 'E')) {
+                j++
+                val expNegative = j < end && s[j] == '-'
+                if (expNegative) j++
+                var expDigits = 0
+                while (j < end && s[j] in '0'..'9') {
+                    exponent = exponent * 10 + (s[j++] - '0')
+                    if (++expDigits > 4) return Double.NaN
+                }
+                if (expDigits == 0) return Double.NaN
+                if (expNegative) exponent = -exponent
+            }
+            if (j != end) return Double.NaN
+            val e10 = exponent + scale
+            val magnitude = when {
+                mantissa == 0L -> 0.0
+                e10 == 0 -> mantissa.toDouble()
+                e10 in 1..22 -> mantissa.toDouble() * POW10[e10]
+                e10 in -22..-1 -> mantissa.toDouble() / POW10[-e10]
+                else -> return java.lang.Double.parseDouble(s.substring(i, end))
+            }
+            return if (negative) -magnitude else magnitude
+        }
+    }
+
+    private const val GYRO_KEY = ",\"$KEY_GYRO\":["
+    private const val PERIOD_KEY = ",\"$KEY_PERIOD\":"
+    private const val NOT_INTEGER = Long.MIN_VALUE
+    /** Powers of ten that are exact doubles. */
+    private val POW10 = doubleArrayOf(1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
+        1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22)
 }
