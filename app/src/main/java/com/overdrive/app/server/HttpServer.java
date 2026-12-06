@@ -513,6 +513,7 @@ public class HttpServer {
         private final String originHeader;
         private final String hostHeader;
         private final OutputStream out;
+        private final java.util.function.IntSupplier peerUid;
         private int verdict; // 0 not asked yet, else ADMITTED, PUBLIC or REFUSED
         private long reserved;
 
@@ -523,7 +524,7 @@ public class HttpServer {
         LargeBodyAdmission(String requestLine, String cookieHeader, String authHeader,
                            String websocketKey, String upgradeHeader, Socket client,
                            boolean hasTunnelHeaders, String originHeader, String hostHeader,
-                           OutputStream out) {
+                           OutputStream out, java.util.function.IntSupplier peerUid) {
             this.requestLine = requestLine;
             this.cookieHeader = cookieHeader;
             this.authHeader = authHeader;
@@ -534,6 +535,7 @@ public class HttpServer {
             this.originHeader = originHeader;
             this.hostHeader = hostHeader;
             this.out = out;
+            this.peerUid = peerUid;
         }
 
         @Override
@@ -602,7 +604,7 @@ public class HttpServer {
         private boolean checkAuth(String path, String auth) throws Exception {
             return AuthMiddleware.checkAuth(path, cookieHeader, auth, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
-                    originHeader, client.getLocalPort(), hostHeader);
+                    originHeader, client.getLocalPort(), hostHeader, peerUid);
         }
     }
 
@@ -776,6 +778,8 @@ public class HttpServer {
         String routineLine = null;
         // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
         boolean routed = false;
+        // Who owns the peer socket, read once, and only when a request without a JWT asks.
+        PeerUid.Memo peerUid = new PeerUid.Memo(client);
         try {
             client.setSoTimeout(15000);
             try { client.setTcpNoDelay(true); } catch (Exception ignored) {}
@@ -967,7 +971,7 @@ public class HttpServer {
             // The body is read before routing; past 64 KB only for a caller its route admits.
             if (contentLength > PRE_AUTH_BODY_BYTES || framing.isChunked()) {
                 largeBody = new LargeBodyAdmission(requestLine, cookieHeader, authHeader, websocketKey,
-                        upgradeHeader, client, hasTunnelHeaders, originHeader, hostHeader, out);
+                        upgradeHeader, client, hasTunnelHeaders, originHeader, hostHeader, out, peerUid);
             }
             if (contentLength > PRE_AUTH_BODY_BYTES && !largeBody.mayRead(contentLength)) {
                 client.close();
@@ -1028,7 +1032,7 @@ public class HttpServer {
                         wsPathOnly, cookieHeader, wsAuthHeader, out)
                     : AuthMiddleware.checkAuth(wsPathOnly, cookieHeader, wsAuthHeader, out,
                         client.getRemoteSocketAddress(), hasTunnelHeaders,
-                        originHeader, client.getLocalPort(), hostHeader);
+                        originHeader, client.getLocalPort(), hostHeader, peerUid);
                 if (!wsAuthenticated) {
                     client.close();
                     return;
@@ -1267,7 +1271,7 @@ public class HttpServer {
                 ? AuthMiddleware.checkJwtOnly(path, cookieHeader, authHeader, out)
                 : AuthMiddleware.checkAuth(path, cookieHeader, authHeader, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
-                    originHeader, client.getLocalPort(), hostHeader));
+                    originHeader, client.getLocalPort(), hostHeader, peerUid));
             if (!authenticated) {
                 client.close();
                 return;

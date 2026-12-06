@@ -83,4 +83,20 @@ public class ClusterAdasOwnershipMarkerTest {
         assertTrue(restarted.complete("22222222-2222-2222-2222-222222222222"));
         assertEquals("22222222-2222-2222-2222-222222222222", restarted.read().bootId);
     }
+
+    @Test public void markerLinesSplitAsTheNewlineRegexDid() {
+        String[] samples = {"", "\n", "\n\n", "a", "a\n", "\na", "a\nb\nc\n", "OD-CLUSTER-ADAS-1\nid\npending\n",
+                "x\r\ny\n", "trailing\n\n\n", "no newline at all"};
+        for (String text : samples) {
+            assertArrayEquals(text, text.split("\\n", -1), ClusterAdasOwnershipMarker.splitLines(text));
+        }
+        java.util.Random random = new java.util.Random(77);
+        for (int round = 0; round < 2000; round++) {
+            StringBuilder text = new StringBuilder();
+            int n = random.nextInt(40);
+            for (int i = 0; i < n; i++) text.append("ab\n\r-".charAt(random.nextInt(5)));
+            String t = text.toString();
+            assertArrayEquals(t, t.split("\\n", -1), ClusterAdasOwnershipMarker.splitLines(t));
+        }
+    }
 }

@@ -265,8 +265,23 @@ public class SurveillanceIpcServer implements Runnable {
         return "dilink5".equalsIgnoreCase(mode);
     }
 
+    // The server the daemon runs, for its own HTTP handlers' commands (dispatchInProcess).
+    private static volatile SurveillanceIpcServer inProcess;
+
+    /**
+     * Runs {@code request} as a connection's command runs (handleCommand), for the daemon's own HTTP
+     * handlers (ABRP and MQTT, through DaemonIpcHttpProxy). They used to send it over TCP to this same
+     * process, which this port no longer takes from the shell UID; their HTTP routes have already
+     * checked the caller. Null when no server runs.
+     */
+    static JSONObject dispatchInProcess(JSONObject request) {
+        SurveillanceIpcServer server = inProcess;
+        return server != null ? server.handleCommand(request, false) : null;
+    }
+
     public SurveillanceIpcServer(int port) {
         this.port = port;
+        inProcess = this;
     }
     
     @Override
@@ -374,6 +389,20 @@ public class SurveillanceIpcServer implements Runnable {
     
     private void handleClient(Socket client) {
         try {
+            // The caller is the UID owning the peer socket, read at once while the client is
+            // connected: the main app may send everything, the shell UID only what OverDrive's
+            // daemons send (IpcCallerPolicy), any other UID nothing.
+            int peerUid = PeerUid.of(client);
+            IpcCallerPolicy.Caller caller = IpcCallerPolicy.callerOf(peerUid);
+            if (caller == IpcCallerPolicy.Caller.REFUSED) {
+                if (IpcCallerPolicy.logNow(peerUid, "connect", System.currentTimeMillis())) {
+                    logger.warn("IPC: refused a connection from uid "
+                            + (peerUid == PeerUid.UNKNOWN ? "unknown" : String.valueOf(peerUid))
+                            + ": not OverDrive's app or daemons (logged once a minute)");
+                }
+                client.close();
+                return;
+            }
             // Read timeout: bounds how long a worker waits for the NEXT line on
             // an idle-but-open connection. A client that opens the socket and
             // never sends would otherwise pin a worker forever. 30s (raised
@@ -405,10 +434,27 @@ public class SurveillanceIpcServer implements Runnable {
                 if (line.trim().isEmpty()) {
                     continue;
                 }
+                // A browser's request (a page posting to this port from the app's own WebView) is never
+                // a command, and its JSON body would otherwise run after its ignored head: close.
+                if (looksLikeHttpRequest(line)) {
+                    if (IpcCallerPolicy.logNow(peerUid, "http", System.currentTimeMillis())) {
+                        logger.warn("IPC: closed an HTTP request from uid " + peerUid + " (logged once a minute)");
+                    }
+                    break;
+                }
                 // A SINGLE malformed command must not tear down the whole
                 // (now persistent) connection or spam the log — catch per-line,
                 // reply with an error, and keep serving the next command.
                 try {
+                    // IMU batches (about 10 a second while driving) in the sidecar's exact shape skip the
+                    // JSON tree; any other line, or an odd batch, is parsed as JSON below.
+                    com.overdrive.app.roadsense.detect.ImuFrameCodec.Decoded imuBatch =
+                            caller == IpcCallerPolicy.Caller.MAIN_APP
+                                    ? com.overdrive.app.roadsense.detect.ImuFrameCodec.decodeLine(line) : null;
+                    if (imuBatch != null) {
+                        handleImuBatch(imuBatch, out);
+                        continue;
+                    }
                     JSONObject request = new JSONObject(line);
                     boolean diLink5Authenticated = false;
                     if (request.has("signature") && request.has("request")) {
@@ -427,6 +473,21 @@ public class SurveillanceIpcServer implements Runnable {
                             throw new SecurityException("signed command is not a vehicle ingress");
                         }
                         diLink5Authenticated = true;
+                    }
+                    String refusal = diLink5Authenticated ? null : IpcCallerPolicy.refusal(
+                            caller, request.optString("command", ""), request);
+                    if (refusal != null) {
+                        String refused = request.optString("command", "");
+                        if (refused.length() > 64) refused = refused.substring(0, 64) + "...";
+                        if (IpcCallerPolicy.logNow(peerUid, refused, System.currentTimeMillis())) {
+                            logger.warn("IPC: refused " + refused + " from uid " + peerUid + ": " + refusal
+                                    + " (logged once a minute)");
+                        }
+                        JSONObject denied = new JSONObject();
+                        denied.put("success", false);
+                        denied.put("error", "Not permitted for this caller");
+                        out.println(denied.toString());
+                        continue;
                     }
                     if ("DETERRENT_INPUT_CAPTURE".equals(
                             request.optString("command", ""))) {
@@ -457,6 +518,40 @@ public class SurveillanceIpcServer implements Runnable {
         } catch (Exception e) {
             logger.error("Error handling client", e);
             try { client.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** An HTTP/1.x request line ("POST /x HTTP/1.1"): a method token, a space, and " HTTP/". */
+    static boolean looksLikeHttpRequest(String line) {
+        int space = line.indexOf(' ');
+        if (space <= 0 || space > 10) return false;
+        for (int i = 0; i < space; i++) {
+            char c = line.charAt(i);
+            if (c < 'A' || c > 'Z') return false;
+        }
+        return line.indexOf(" HTTP/", space) > space;
+    }
+
+    /**
+     * handleCommand's IMU_BATCH case for a batch ImuFrameCodec.decodeLine already read: no reply, unless
+     * the pipeline throws, which is reported as handleCommand reports a failed command.
+     */
+    private void handleImuBatch(
+            com.overdrive.app.roadsense.detect.ImuFrameCodec.Decoded batch, PrintWriter out) {
+        try {
+            com.overdrive.app.roadsense.RoadSenseController rs =
+                    com.overdrive.app.daemon.CameraDaemon.getRoadSense();
+            if (rs != null) {
+                rs.onImuBatch(batch);
+            }
+        } catch (Exception e) {
+            logger.error("Error handling IPC command", e);
+            JSONObject response = new JSONObject();
+            try {
+                response.put("success", false);
+                response.put("error", e.getMessage());
+            } catch (Exception ignored) {}
+            out.println(response.toString());
         }
     }
 

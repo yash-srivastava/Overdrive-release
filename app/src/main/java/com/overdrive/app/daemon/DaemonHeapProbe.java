@@ -26,7 +26,13 @@ import java.nio.file.Files;
  * {@code alloc 60 window 500 every 2000} picks other spacing (ms). Each window says how long it
  * ran, so rates per second come out right, and a window that filled the tracker is marked.
  * The file is "ODA1", then per window: 'W', start (elapsedRealtime ms, long), length (ms, int),
- * chunk size (int), the DDMS "REAL" chunk.
+ * chunk size (int), the DDMS "REAL" chunk; then 'T', a count (int) and per thread its tid (int)
+ * and name (UTF), so the records' thread ids can be named.
+ *
+ * <p>Drives sample themselves: 5 and 15 minutes after the gear leaves P, a 60 s sample (1 s every
+ * 5 s) is written gzip-compressed to {@code od_allocs_drive_<ms>_<5m|15m>.bin.gz}, stopping at
+ * {@link #DRIVE_FILE_CAP_BYTES}; only the newest {@link #DRIVE_FILES_KEPT} are kept. Returning
+ * to P first cancels the pending ones. The request {@code drive} takes the same sample at once.
  */
 final class DaemonHeapProbe {
 
@@ -56,15 +62,21 @@ final class DaemonHeapProbe {
         }
         long now = System.currentTimeMillis();
         final String request = cmd;
-        BUSY.set(true);
+        if (!BUSY.compareAndSet(false, true)) {
+            LOG.warn("Heap probe: request '" + request + "' ignored, another sample is running");
+            return;
+        }
         // Own thread: an allocation sample sleeps, and the monitor thread runs other ticks.
         Thread worker = new Thread(() -> {
             try {
                 if (request.equals("hprof")) {
                     dumpHeap(new File(ScratchRoot.path("od_heap_" + now + ".hprof")));
+                } else if (request.equals("drive")) {
+                    // The sample a drive takes on its own, on request (to check it off the car).
+                    driveSample("req");
                 } else if (request.startsWith("alloc")) {
                     sampleAllocations(AllocPlan.parse(request),
-                            new File(ScratchRoot.path("od_allocs_" + now + ".bin")));
+                            new File(ScratchRoot.path("od_allocs_" + now + ".bin")), false, Long.MAX_VALUE);
                 } else {
                     LOG.warn("Heap probe: unknown request '" + request + "'");
                 }
@@ -127,7 +139,27 @@ final class DaemonHeapProbe {
                 + (System.nanoTime() - start) / 1_000_000 + " ms");
     }
 
-    private static void sampleAllocations(AllocPlan plan, File out) throws Exception {
+    /** Counts what reaches the file, so a compressed sample can stop at its size cap. */
+    private static final class CountingOutputStream extends java.io.FilterOutputStream {
+        long count;
+
+        CountingOutputStream(java.io.OutputStream out) {
+            super(out);
+        }
+
+        @Override public void write(int b) throws java.io.IOException {
+            out.write(b);
+            count++;
+        }
+
+        @Override public void write(byte[] b, int off, int len) throws java.io.IOException {
+            out.write(b, off, len);
+            count += len;
+        }
+    }
+
+    /** Writes the sample; stops adding windows once the file holds {@code capBytes}. Returns the windows kept. */
+    private static int sampleAllocations(AllocPlan plan, File out, boolean gzip, long capBytes) throws Exception {
         Class<?> ddm = Class.forName("org.apache.harmony.dalvik.ddmc.DdmVmInternal");
         Method enable = ddm.getMethod("enableRecentAllocations", boolean.class);
         Method get = ddm.getMethod("getRecentAllocations");
@@ -135,9 +167,14 @@ final class DaemonHeapProbe {
         LOG.info("Heap probe: sampling allocations, " + windows + " window(s) of " + plan.windowMs
                 + " ms every " + plan.everyMs + " ms");
         int capped = 0;
+        int kept = 0;
         long bytes = 4;
+        CountingOutputStream file = new CountingOutputStream(new FileOutputStream(out));
+        java.io.OutputStream sink = gzip ? new java.util.zip.GZIPOutputStream(file, 64 * 1024) {
+            { def.setLevel(java.util.zip.Deflater.BEST_SPEED); }
+        } : file;
         try (java.io.DataOutputStream data = new java.io.DataOutputStream(
-                new java.io.BufferedOutputStream(new FileOutputStream(out)))) {
+                new java.io.BufferedOutputStream(sink, 64 * 1024))) {
             data.writeBytes("ODA1");
             for (int i = 0; i < windows; i++) {
                 long windowStart = android.os.SystemClock.elapsedRealtime();
@@ -158,15 +195,141 @@ final class DaemonHeapProbe {
                     data.writeInt(ran);
                     data.writeInt(chunk.length);
                     data.write(chunk);
+                    data.flush();
                     bytes += 17 + chunk.length;
+                    kept++;
+                }
+                if (file.count >= capBytes) {
+                    LOG.info("Heap probe: " + out.getName() + " reached its " + capBytes / (1024 * 1024)
+                            + " MB cap after " + kept + " window(s)");
+                    break;
                 }
                 long rest = windowStart + plan.everyMs - android.os.SystemClock.elapsedRealtime();
                 if (i + 1 < windows && rest > 0) Thread.sleep(rest);
             }
+            writeThreadNames(data);
         }
         privatise(out);
-        LOG.info("Heap probe: wrote " + out.getName() + " (" + bytes / 1024 + " KB, " + windows
+        LOG.info("Heap probe: wrote " + out.getName() + " (" + bytes / 1024 + " KB"
+                + (gzip ? ", " + file.count / 1024 + " KB compressed" : "") + ", " + kept
                 + " window(s)" + (capped > 0 ? ", " + capped + " filled the tracker" : "") + ")");
+        return kept;
+    }
+
+    /** 'T', then each thread's tid and name, from /proc/self/task. */
+    private static void writeThreadNames(java.io.DataOutputStream data) throws java.io.IOException {
+        File[] tasks = new File("/proc/self/task").listFiles();
+        java.util.List<String> rows = new java.util.ArrayList<>();
+        if (tasks != null) {
+            for (File task : tasks) {
+                try {
+                    int tid = Integer.parseInt(task.getName());
+                    String name = new String(Files.readAllBytes(new File(task, "comm").toPath()),
+                            StandardCharsets.UTF_8).trim();
+                    rows.add(tid + "\n" + name);
+                } catch (Exception gone) {
+                    // the thread ended while listed
+                }
+            }
+        }
+        data.writeByte('T');
+        data.writeInt(rows.size());
+        for (String row : rows) {
+            int split = row.indexOf('\n');
+            data.writeInt(Integer.parseInt(row.substring(0, split)));
+            data.writeUTF(row.substring(split + 1));
+        }
+    }
+
+    // ---- Drive captures (debug builds) ----
+
+    static final long[] DRIVE_CAPTURE_DELAYS_MS = {5 * 60_000L, 15 * 60_000L};
+    static final String[] DRIVE_CAPTURE_LABELS = {"5m", "15m"};
+    static final String DRIVE_PREFIX = "od_allocs_drive_";
+    static final int DRIVE_FILES_KEPT = 3;
+    static final long DRIVE_FILE_CAP_BYTES = 24L * 1024 * 1024;
+    private static final Object DRIVE_LOCK = new Object();
+    private static java.util.concurrent.ScheduledExecutorService driveScheduler;
+    private static final java.util.List<java.util.concurrent.ScheduledFuture<?>> PENDING =
+            new java.util.ArrayList<>();
+    private static boolean drivePending;
+
+    /** CameraDaemon.onGearChanged: schedules the drive samples when the gear leaves P (debug builds). */
+    static void onGear(int gear) {
+        if (!com.overdrive.app.BuildConfig.DEBUG) return;
+        synchronized (DRIVE_LOCK) {
+            DriveStep step = driveStep(drivePending, gear);
+            if (step == DriveStep.CANCEL) {
+                for (java.util.concurrent.ScheduledFuture<?> f : PENDING) f.cancel(false);
+                PENDING.clear();
+                drivePending = false;
+            } else if (step == DriveStep.SCHEDULE) {
+                if (driveScheduler == null) {
+                    driveScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                        Thread t = new Thread(r, "HeapProbeDrive");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                }
+                for (int i = 0; i < DRIVE_CAPTURE_DELAYS_MS.length; i++) {
+                    final String label = DRIVE_CAPTURE_LABELS[i];
+                    PENDING.add(driveScheduler.schedule(() -> driveCapture(label),
+                            DRIVE_CAPTURE_DELAYS_MS[i], java.util.concurrent.TimeUnit.MILLISECONDS));
+                }
+                drivePending = true;
+                LOG.info("Heap probe: gear left P, drive samples in 5 and 15 min");
+            }
+        }
+    }
+
+    enum DriveStep { NONE, SCHEDULE, CANCEL }
+
+    /** P cancels pending samples; R, N, D, M or S schedules them once per stay out of P; other values change nothing. */
+    static DriveStep driveStep(boolean pending, int gear) {
+        if (gear == com.overdrive.app.monitor.GearMonitor.GEAR_P) return pending ? DriveStep.CANCEL : DriveStep.NONE;
+        boolean drivingGear = gear >= com.overdrive.app.monitor.GearMonitor.GEAR_R
+                && gear <= com.overdrive.app.monitor.GearMonitor.GEAR_S;
+        return drivingGear && !pending ? DriveStep.SCHEDULE : DriveStep.NONE;
+    }
+
+    private static void driveCapture(String label) {
+        if (!BUSY.compareAndSet(false, true)) {
+            LOG.warn("Heap probe: drive sample " + label + " skipped, another sample is running");
+            return;
+        }
+        try {
+            driveSample(label);
+        } catch (Throwable t) {
+            LOG.warn("Heap probe: drive sample " + label + " failed: " + t);
+        } finally {
+            BUSY.set(false);
+        }
+    }
+
+    /** One drive sample (BUSY held): 60 s of 1 s windows, compressed and capped, then the oldest pruned. */
+    private static void driveSample(String label) throws Exception {
+        File out = new File(ScratchRoot.path(DRIVE_PREFIX + System.currentTimeMillis() + "_" + label + ".bin.gz"));
+        sampleAllocations(new AllocPlan(60_000, DEFAULT_WINDOW_MS, DEFAULT_EVERY_MS), out, true,
+                DRIVE_FILE_CAP_BYTES);
+        File dir = out.getParentFile();
+        String[] names = dir == null ? null : dir.list();
+        for (String old : keepNewest(names, DRIVE_PREFIX, DRIVE_FILES_KEPT)) {
+            if (new File(dir, old).delete()) LOG.info("Heap probe: deleted old drive sample " + old);
+        }
+    }
+
+    /** The drive sample names to delete so that only the newest {@code keep} remain (names sort by time). */
+    static java.util.List<String> keepNewest(String[] names, String prefix, int keep) {
+        java.util.List<String> drive = new java.util.ArrayList<>();
+        if (names != null) {
+            for (String name : names) {
+                if (name.startsWith(prefix) && name.endsWith(".bin.gz")) drive.add(name);
+            }
+        }
+        // od_allocs_drive_<epoch ms>_...: the epoch has the same digit count for centuries.
+        java.util.Collections.sort(drive);
+        return drive.size() <= keep ? java.util.Collections.emptyList()
+                : new java.util.ArrayList<>(drive.subList(0, drive.size() - keep));
     }
 
     /** Number of records in a DDMS "REAL" chunk (header byte 3-4). */

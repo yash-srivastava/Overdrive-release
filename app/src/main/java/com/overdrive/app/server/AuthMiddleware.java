@@ -15,14 +15,15 @@ import java.util.Set;
  *
  *   Tier 1 — JWT (cookie or Authorization: Bearer): primary, all callers should use this.
  *
- *   Tier 2 — loopback safety net: requests originating from 127.0.0.1 are
- *            trusted ONLY when the request carries no tunnel-fingerprint
- *            headers (X-Forwarded-*, Cf-*, X-Real-Ip, Forwarded). This
- *            keeps developer-tools and ADB shell access working while
- *            blocking traffic relayed via cloudflared / zrok / ngrok which
- *            all forward to localhost but inject these proxy headers.
- *            Browser requests may use this fallback only when their Origin
- *            is the local HTTP daemon on the accepted listener's port.
+ *   Tier 2 — OverDrive's own apps on this device: a loopback request without a JWT is trusted
+ *            ONLY when the UID owning its peer socket is the main app's (which hosts the in-car
+ *            UI's WebView) or the OverDrive Launcher's ({@link OverDriveApps}, from the kernel's
+ *            socket table through {@link PeerUid}), and the request carries no tunnel-fingerprint
+ *            headers (X-Forwarded-*, Cf-*, X-Real-Ip, Forwarded) or PROXY preamble. The shell UID
+ *            (adb shell, the daemons, and the tunnel helpers cloudflared / zrok / tailscaled /
+ *            sing-box, which all connect from localhost) and every other app need a JWT; a UID
+ *            that cannot be read fails closed. Browser requests may use this tier only when their
+ *            Origin is the local HTTP daemon on the accepted listener's port.
  *
  * Public paths (no auth required at all) — the authoritative list is PUBLIC_PATHS /
  * PUBLIC_PREFIXES below; this summary must not drift from it:
@@ -82,17 +83,31 @@ public class AuthMiddleware {
     public static boolean checkAuth(String path, String cookieHeader, String authHeader,
                                      OutputStream out, java.net.SocketAddress clientAddress,
                                      boolean hasTunnelHeaders) throws Exception {
-        // Compatibility for in-process/native callers that have no browser headers.
-        // HTTP and WebSocket ingress must use the overload carrying Origin and port.
+        // Compatibility for in-process/native callers that have no browser headers. Without the
+        // connection there is no peer UID, so Tier 2 never applies here.
         return checkAuth(path, cookieHeader, authHeader, out, clientAddress,
-                hasTunnelHeaders, null, -1, null);
+                hasTunnelHeaders, null, -1, null, null);
     }
 
-    /** Full network-ingress check, including browser-origin and Host restrictions on Tier 2. */
+    /** As the full check, without the connection's peer UID: Tier 2 never applies. */
     public static boolean checkAuth(String path, String cookieHeader, String authHeader,
                                      OutputStream out, java.net.SocketAddress clientAddress,
                                      boolean hasTunnelHeaders, String originHeader,
                                      int localPort, String hostHeader) throws Exception {
+        return checkAuth(path, cookieHeader, authHeader, out, clientAddress, hasTunnelHeaders,
+                originHeader, localPort, hostHeader, null);
+    }
+
+    /**
+     * Full network-ingress check, including browser-origin and Host restrictions on Tier 2.
+     * {@code peerUid} is the UID owning the connection's peer socket ({@link PeerUid.Memo}, looked
+     * up only when Tier 2 is reached); null or {@link PeerUid#UNKNOWN} refuses Tier 2.
+     */
+    public static boolean checkAuth(String path, String cookieHeader, String authHeader,
+                                     OutputStream out, java.net.SocketAddress clientAddress,
+                                     boolean hasTunnelHeaders, String originHeader,
+                                     int localPort, String hostHeader,
+                                     java.util.function.IntSupplier peerUid) throws Exception {
         // Tier 0 — public paths (login UI, static assets, login submission)
         if (isPublicPath(path)) {
             return true;
@@ -149,24 +164,45 @@ public class AuthMiddleware {
                     + ": " + validation.error);
         }
 
-        // Tier 2 — loopback safety net. Trust 127.0.0.1 / ::1 ONLY when no
-        // tunnel-fingerprint headers are present. Reverse proxies (cloudflared,
-        // zrok, ngrok) all forward to localhost but inject these headers — so
-        // their absence is a strong signal we're talking to a same-device
-        // caller. A foreign browser page also reaches this socket from loopback,
-        // so a supplied Origin must independently identify the local listener.
+        // Tier 2 — OverDrive's own apps. Trust 127.0.0.1 / ::1 ONLY when no
+        // tunnel-fingerprint headers are present (reverse proxies — cloudflared,
+        // zrok, ngrok — forward to localhost but inject them) AND the peer socket
+        // belongs to the main app or the OverDrive Launcher. Every tunnel helper
+        // and adb shell connects from loopback as the shell UID, so the address
+        // alone proves nothing. A foreign browser page also reaches this socket
+        // from loopback, so a supplied Origin must independently identify the
+        // local listener.
         if (!hasTunnelHeaders && clientAddress != null
                 && isLocalBrowserOrigin(originHeader, localPort)
                 && isLocalHostHeader(hostHeader)) {
             String addrStr = clientAddress.toString();
             boolean isLoopback = addrStr.contains("127.0.0.1") || addrStr.contains("/0:0:0:0:0:0:0:1");
             if (isLoopback) {
-                return true;
+                int uid = peerUid != null ? peerUid.getAsInt() : PeerUid.UNKNOWN;
+                if (uid != PeerUid.UNKNOWN && OverDriveApps.isOwnApp(uid)) {
+                    return true;
+                }
+                logRefusedLoopback(uid, path);
             }
         }
 
         return handleUnauthorized(path, out,
             jwt == null || jwt.isEmpty() ? "No session token" : "Invalid session token");
+    }
+
+    // Loopback callers refused the no-JWT tier, logged once a minute per UID.
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Long> REFUSED_LOGGED_AT =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static void logRefusedLoopback(int uid, String path) {
+        long now = System.currentTimeMillis();
+        Long last = REFUSED_LOGGED_AT.get(uid);
+        if (last != null && now - last >= 0 && now - last < 60_000L) return;
+        if (REFUSED_LOGGED_AT.size() > 64) REFUSED_LOGGED_AT.clear();
+        REFUSED_LOGGED_AT.put(uid, now);
+        log("loopback request without a session refused: peer uid "
+                + (uid == PeerUid.UNKNOWN ? "unknown" : String.valueOf(uid))
+                + " is not OverDrive's app (" + HttpServer.redactQueryToken(path) + ")");
     }
 
     /**
