@@ -142,4 +142,26 @@
     <string name="glass_last_seen_min">Ultimo accesso: %1$d min fa</string>
     <string name="glass_last_seen_h">Ultimo accesso: %1$d h fa</string>
     <string name="glass_drive_5min_ago">5 min fa</string>
+    <string name="glass_tpl_charge_ring">Anello di carica</string>
+    <string name="glass_tpl_tyres_regen">Pneumatici e rigenerazione</string>
+    <string name="glass_tpl_hazard_ahead">Pericolo in vista</string>
+    <string name="glass_tpl_battery_pack">Pacco batteria</string>
+    <string name="glass_tpl_speed_power">Velocità e potenza</string>
+    <string name="glass_tpl_efficiency">Efficienza del viaggio</string>
+    <string name="glass_tpl_battery_rebuilt">Cella della batteria</string>
+    <string name="glass_dyn_rpm">%1$d giri/min</string>
+    <string name="glass_dyn_slowing">rallentando</string>
+    <string name="glass_dyn_speeding_up">accelerando</string>
+    <string name="glass_eff_vs_usual">rispetto al solito %1$s</string>
+    <string name="glass_seats_empty">Nessuna posizione del sedile salvata</string>
+    <string name="glass_seats_empty_hint">Salvale nella pagina Posizioni dei sedili</string>
+    <string name="glass_seats_waiting">In attesa dell\'auto</string>
+    <string name="glass_seats_park">Parcheggia per regolare i sedili</string>
+    <string name="glass_seats_unnamed">Posizione del sedile</string>
+    <string name="glass_seats_position_n">Posizione %1$d</string>
+    <string name="glass_seats_car_off">Accendi prima l\'auto</string>
+    <string name="glass_seats_unreachable">Impossibile raggiungere l\'auto</string>
+    <string name="glass_seats_not_moved">Il sedile non si è mosso</string>
+    <string name="glass_seats_confirm">Conferma nella pagina Posizioni dei sedili</string>
+    <string name="glass_seats_pick_hint">Tocca una posizione per muovere il sedile</string>
 </resources>

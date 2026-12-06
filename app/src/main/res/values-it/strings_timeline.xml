@@ -59,7 +59,7 @@
     <string name="timeline_storage_sd">Scheda SD</string>
     <string name="timeline_storage_usb">Unità USB</string>
     <string name="timeline_storage_internal">archiviazione interna</string>
-    <string name="timeline_live">Live</string>
+    <string name="timeline_live">In diretta</string>
     <string name="timeline_speed_title">Velocità di riproduzione</string>
     <string name="timeline_speed_note">4× e 8× vengono riprodotti senza audio</string>
     <string name="timeline_skip_quiet">Salta la guida tranquilla</string>
@@ -115,4 +115,13 @@
         <item quantity="one">%d avviso</item>
         <item quantity="other">%d avvisi</item>
     </plurals>
+    <string name="timeline_source_dashcam_view">Vista dashcam</string>
+    <string name="timeline_dashcam_view">Vista dashcam</string>
+    <string name="timeline_dashcam_view_desc">Fotocamera del parabrezza in alto, fotocamere laterali e posteriore sotto, come nel layout della dashcam. Creata dalle tue registrazioni quando le riproduci, così l\'auto non fa lavoro extra durante la guida. Disattiva per guardare un feed di una fotocamera alla volta.</string>
+    <string name="timeline_cd_fullscreen">Schermo intero</string>
+    <string name="timeline_cd_exit_fullscreen">Esci da schermo intero</string>
+    <string name="timeline_cd_share">Condividi segmento</string>
+    <string name="timeline_share_unavailable">Nessuna clip da condividere</string>
+    <string name="timeline_share_failed">Impossibile condividere questa clip</string>
+    <string name="timeline_share_recording">Questa clip è ancora in registrazione. Condividila dopo che è stata salvata.</string>
 </resources>
