@@ -29,17 +29,26 @@ object AdasCanDecoder {
     @JvmStatic
     fun decode(id: Int, mux: Int, payload: ByteArray): List<AdasCanReading> {
         if (payload.size < PAYLOAD_BYTES) return emptyList()
+        if (id == LANE_LINES_LEGACY) return if (mux != 0) emptyList() else laneLinesLegacy(payload)
+        return listOfNotNull(single(id, mux, payload))
+    }
+
+    /**
+     * decode()'s reading for a report of one reading (every report but [LANE_LINES_LEGACY]), or null for none.
+     * The decoders read the first [PAYLOAD_BYTES] bytes of [payload] only.
+     */
+    internal fun single(id: Int, mux: Int, payload: ByteArray): AdasCanReading? {
+        if (payload.size < PAYLOAD_BYTES) return null
         return when (id) {
-            FRONT_TARGETS, REAR_TARGETS, FRONT_TARGETS_LEGACY, REAR_TARGETS_LEGACY -> listOfNotNull(target(id, mux, payload))
-            LANE_LINES -> listOfNotNull(laneLine(mux, payload))
-            else -> if (mux != 0) emptyList() else when (id) {
-                BLIND_SPOT -> listOfNotNull(blindSpot(payload))
-                ACC -> listOfNotNull(acc(payload))
-                LANE_STATE -> listOfNotNull(laneState(payload))
-                LANE_LINES_LEGACY -> laneLinesLegacy(payload)
-                SPEED_LIMIT -> listOfNotNull(speedLimit(payload))
-                TRAFFIC_SIGN -> listOfNotNull(trafficSign(payload))
-                else -> emptyList()
+            FRONT_TARGETS, REAR_TARGETS, FRONT_TARGETS_LEGACY, REAR_TARGETS_LEGACY -> target(id, mux, payload)
+            LANE_LINES -> laneLine(mux, payload)
+            else -> if (mux != 0) null else when (id) {
+                BLIND_SPOT -> blindSpot(payload)
+                ACC -> acc(payload)
+                LANE_STATE -> laneState(payload)
+                SPEED_LIMIT -> speedLimit(payload)
+                TRAFFIC_SIGN -> trafficSign(payload)
+                else -> null
             }
         }
     }
