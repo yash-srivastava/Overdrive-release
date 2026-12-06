@@ -835,6 +835,7 @@
     <string name="toast_soh_reset_success">SOH estimation reset — will recalculate from next data</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
     <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
+    <string name="toast_soh_reset_slow_reply">The OverDrive daemon didn\'t answer in time — the reset may still finish</string>
     <string name="toast_soh_reset_failed_with_message">Reset failed: %1$s</string>
     <string name="toast_select_at_least_one_category">Select at least one category</string>
     <string name="toast_reset_failed_with_error">Reset failed: %1$s</string>

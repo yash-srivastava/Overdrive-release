@@ -588,6 +588,7 @@
     <string name="toast_soh_reset_success">L\'estimation SoH a été réinitialisée et sera recalculée à partir des prochaines données</string>
     <string name="toast_soh_reset_failed_no_daemon">La réinitialisation a échoué — le service ne répond pas et le fichier n\'est pas accessible en écriture</string>
     <string name="toast_soh_reset_failed_daemon_unreachable">La réinitialisation a échoué — le service OverDrive ne répond pas</string>
+    <string name="toast_soh_reset_slow_reply">Le service OverDrive n\'a pas répondu à temps — la réinitialisation peut quand même aboutir</string>
     <string name="toast_soh_reset_failed_with_message">Échec de la réinitialisation : %1$s</string>
     <string name="toast_select_at_least_one_category">Sélectionnez au moins une catégorie</string>
     <string name="toast_reset_failed_with_error">Échec de la réinitialisation : %1$s</string>
