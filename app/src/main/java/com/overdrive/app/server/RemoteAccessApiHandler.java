@@ -1632,6 +1632,8 @@ public final class RemoteAccessApiHandler {
                     lastActionElapsed = SystemClock.elapsedRealtime();
                     lastActionKind = action;
                     lastCommandConfirmed = false;
+                    // #1860: an owner unlock frame after this instant is the owner's, not ours.
+                    if ("unlock".equals(action)) proximityUnlockDispatchedAtMs = lastActionElapsed;
                     result = com.overdrive.app.byd.VehicleActuatorBridge.withProximityCommand(scope,
                             () -> VehicleCommandRouter.getInstance().executeSdkOnly(command));
                 } finally {
@@ -1644,6 +1646,8 @@ public final class RemoteAccessApiHandler {
                 lastActionElapsed = SystemClock.elapsedRealtime();
                 lastActionKind = action;
                 lastCommandConfirmed = false;
+                // #1860: an owner unlock frame after this instant is the owner's, not ours.
+                if ("unlock".equals(action)) proximityUnlockDispatchedAtMs = lastActionElapsed;
                 result = VehicleCommandRouter.getInstance().executeSdkOnly(command);
             }
             // A refused local leg is terminal here unless the cloud leg (which needs vehicle
@@ -1757,6 +1761,9 @@ public final class RemoteAccessApiHandler {
                                             collector.readDoorLockState(), SystemClock.elapsedRealtime()),
                             target, DiLink5GateActuationPolicy.confirmationWindowMs(actuationRail),
                             SystemClock::elapsedRealtime, Thread::sleep);
+            // #1860: an unlock the owner did themselves (key button / door handle) is recorded as theirs.
+            if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED
+                    && recordOwnerUnlockIfAny(decision, settings)) return;
             if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {
                 lastCommandConfirmed = true;
                 decision.satisfied();
@@ -1828,6 +1835,9 @@ public final class RemoteAccessApiHandler {
                         2 * DiLink5GateActuationPolicy.CONFIRMATION_POLL_MS);
             }
         }
+        // #1860: an unlock the owner did themselves (key button / door handle) is recorded as theirs.
+        if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED
+                && recordOwnerUnlockIfAny(decision, settings)) return;
         if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {
             lastCommandConfirmed = true;
             decision.satisfied();
@@ -2079,6 +2089,9 @@ public final class RemoteAccessApiHandler {
         if (terminalAlreadyRecorded && leg.result == null) return;
         String action = decision.action;
         String cloudDetail = DiLink5GateActuationPolicy.cloudFallbackDetail(leg.path, actuationRail);
+        // #1860: an unlock the owner did themselves (key button / door handle) is recorded as theirs.
+        if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED
+                && recordOwnerUnlockIfAny(decision, settings)) return;
         if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {
             // "via local command" only when the local leg was accepted; after a refused local leg the
             // confirmed state came from elsewhere (owner, fob) and the text says so.
@@ -3262,6 +3275,24 @@ public final class RemoteAccessApiHandler {
                 && !latched && KEY_INSIDE.onPhoneLockDispatched(now)) {
             com.overdrive.app.daemon.CameraDaemon.log("Proximity: key-inside lock set reason=car_locked");
         }
+    }
+
+    /** #1860: when the latest proximity unlock went out (elapsed realtime), for owner-unlock attribution. */
+    private static volatile long proximityUnlockDispatchedAtMs = Long.MAX_VALUE;
+
+    /**
+     * #1860: a confirmed unlock the owner performed (key button or door handle after our command) is
+     * recorded as theirs, not as OverDrive's. Returns true when it recorded the outcome.
+     */
+    private static boolean recordOwnerUnlockIfAny(ActionDecision decision, JSONObject settings) throws Exception {
+        if (!"unlock".equals(decision.action)) return false;
+        String kind = com.overdrive.app.remoteaccess.OwnerUnlockSignal.since(proximityUnlockDispatchedAtMs);
+        if (kind == null) return false;
+        String text = com.overdrive.app.remoteaccess.OwnerUnlockSignal.outcomeText(kind);
+        decision.satisfied();
+        recordAction(decision.action, "unconfirmed", text);
+        notifyOutcome(decision, settings, "unconfirmed", text);
+        return true;
     }
 
     /** B4: make sure door edges are observed from the first proximity unlock on; idempotent, never throws. */

@@ -7191,6 +7191,8 @@
       "phrase_parked_odometer_lower": "il contachilometri indica un valore inferiore a quello dell'ultimo rilevamento GPS",
       "keyfob_d50f_experiment_no_lock": "Esperimento chiave D50F: assenza della chiave confermata, ma questo esperimento non blocca mai l'auto solo in base alla chiave",
       "unlock_state_confirmed": "Stato di sblocco della portiera del guidatore confermato",
+      "unlocked_by_key_button": "La portiera del conducente è stata sbloccata con il pulsante della chiave, non da OverDrive",
+      "unlocked_by_door_handle": "La portiera del conducente è stata sbloccata dalla maniglia, non da OverDrive",
       "unlock_confirmed_local_cloud_not_sent": "Stato di sblocco della portiera del guidatore confermato tramite comando locale; comando cloud non inviato{detail}",
       "unlock_confirmed_without_command_cloud_not_sent": "Stato di sblocco della portiera del guidatore confermato senza un comando (comando locale non riuscito: {failure}); comando cloud non inviato{detail}",
       "unlock_confirmed_via_cloud": "Stato di sblocco della portiera del guidatore confermato tramite comando cloud{detail}",

@@ -2379,6 +2379,8 @@
       "sent_confirmation_off": "Comando inviato; conferma del veicolo disattivata",
       "lock_state_confirmed": "Stato di blocco della portiera del guidatore confermato",
       "unlock_state_confirmed": "Stato di sblocco della portiera del guidatore confermato",
+      "unlocked_by_key_button": "La portiera del conducente è stata sbloccata con il pulsante della chiave, non da OverDrive",
+      "unlocked_by_door_handle": "La portiera del conducente è stata sbloccata dalla maniglia, non da OverDrive",
       "unlock_confirmed_local_cloud_not_sent": "Stato di sblocco della portiera del guidatore confermato tramite comando locale; comando cloud non inviato{detail}",
       "unlock_confirmed_without_command_cloud_not_sent": "Stato di sblocco della portiera del guidatore confermato senza un comando (comando locale non riuscito: {failure}); comando cloud non inviato{detail}",
       "unlock_confirmed_via_cloud": "Stato di sblocco della portiera del guidatore confermato tramite comando cloud{detail}",

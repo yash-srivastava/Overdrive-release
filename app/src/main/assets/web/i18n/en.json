@@ -7504,6 +7504,8 @@
       "sent_confirmation_off": "Command sent; vehicle confirmation off",
       "lock_state_confirmed": "Driver-door lock state confirmed",
       "unlock_state_confirmed": "Driver-door unlock state confirmed",
+      "unlocked_by_key_button": "Driver door was unlocked with the key's button, not by OverDrive",
+      "unlocked_by_door_handle": "Driver door was unlocked at the door handle, not by OverDrive",
       "unlock_confirmed_local_cloud_not_sent": "Driver-door unlock state confirmed via local command; cloud command not sent{detail}",
       "unlock_confirmed_without_command_cloud_not_sent": "Driver-door unlock state confirmed without a command (local command failed: {failure}); cloud command not sent{detail}",
       "unlock_confirmed_via_cloud": "Driver-door unlock state confirmed via cloud command{detail}",
