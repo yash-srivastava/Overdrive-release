@@ -655,12 +655,12 @@
         .dash-car-psi.warn  { fill: var(--warning); }
         .dash-car-psi.alert { fill: var(--danger); }
 
-        .dash-car-lock rect,
+        .dash-car-lock rect:not(.dash-car-lock-hit),
         .dash-car-lock path { stroke: var(--on-surface-variant); stroke-width: 1.6; }
-        .dash-car-lock rect { fill: var(--tile); }
-        .dash-car-lock.locked rect,
+        .dash-car-lock rect:not(.dash-car-lock-hit) { fill: var(--tile); }
+        .dash-car-lock.locked rect:not(.dash-car-lock-hit),
         .dash-car-lock.locked path { stroke: var(--primary); }
-        .dash-car-lock.unlocked rect,
+        .dash-car-lock.unlocked rect:not(.dash-car-lock-hit),
         .dash-car-lock.unlocked path { stroke: var(--warning); }
         /* Unlocked → open shackle (swing it off the body). */
         .dash-car-lock.unlocked #glLockShackle,
@@ -1869,11 +1869,11 @@
         .dash-glance.vehicle-parked .dash-car-svg { opacity: 1; }
         .dash-glance.vehicle-ready .dash-car-body,
         .dash-glance.vehicle-driving .dash-car-body { stroke: var(--primary); }
-        .dash-car-lock rect { fill: var(--on-surface); fill-opacity: 0.85; stroke: none; }
+        .dash-car-lock rect:not(.dash-car-lock-hit) { fill: var(--on-surface); fill-opacity: 0.85; stroke: none; }
         .dash-car-lock path { stroke: var(--on-surface); stroke-width: 2; stroke-linecap: round; opacity: 0.85; }
-        .dash-car-lock.locked rect { fill: var(--primary); fill-opacity: 1; }
+        .dash-car-lock.locked rect:not(.dash-car-lock-hit) { fill: var(--primary); fill-opacity: 1; }
         .dash-car-lock.locked path { stroke: var(--primary); opacity: 1; }
-        .dash-car-lock.unlocked rect { fill: var(--warning); fill-opacity: 1; }
+        .dash-car-lock.unlocked rect:not(.dash-car-lock-hit) { fill: var(--warning); fill-opacity: 1; }
         .dash-car-lock.unlocked path { stroke: var(--warning); opacity: 1; }
         .dash-car-psi { font-size: 10px; font-weight: 600; }
         .dash-car-glow { opacity: 0.8; }
