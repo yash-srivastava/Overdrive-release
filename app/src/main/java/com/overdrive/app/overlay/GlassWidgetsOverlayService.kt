@@ -52,6 +52,8 @@ import com.overdrive.app.overlay.glass.GlassEnv
 import com.overdrive.app.overlay.glass.GlassWidgetView
 import com.overdrive.app.overlay.glass.GlassWidgets
 import com.overdrive.app.overlay.glass.GlassWidgetsHost
+import com.overdrive.app.overlay.glass.TemplateWords
+import com.overdrive.app.server.LocaleManager
 import com.overdrive.app.services.DaemonKeepaliveService
 import com.overdrive.app.services.KeyMapDispatcher
 import com.overdrive.app.util.AppLocaleContext
@@ -338,6 +340,8 @@ class GlassWidgetsOverlayService : Service() {
     private var docsList: List<String>? = null
     private var docsAsked: Set<String> = emptySet()
     private var docsFails = 0
+    // the language the ready-made widgets' words were last read in (io thread writes)
+    @Volatile private var bundledLang: String? = null
     // the seats widget is on screen: its list is read now, then every two minutes while parked (feed thread)
     @Volatile private var wantSeats = false
     private var lastSeats = 0L
@@ -418,6 +422,8 @@ class GlassWidgetsOverlayService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         GlassStrings.attach(this, AppLocaleContext::of)
+        // under the Auto language a system locale change lands here: the ready-made widgets' words come with their docs
+        if (bundledLang.let { it != null && it != widgetsLang() }) io?.post { docsList = null; docsAsked = emptySet() }
         val s = settings ?: return
         applyTheme(s)
         val dm = realMetrics()
@@ -1852,14 +1858,22 @@ class GlassWidgetsOverlayService : Service() {
                 Log.w(TAG, "ready-made widgets unavailable: ${t.message}")
             }
         }
+        val lang = widgetsLang()
+        bundledLang = lang
         for (stem in stems) {
             val id = GlassWidgets.BUNDLED + stem
             // the id's pattern keeps the name to a plain file in the templates folder
             if (!Settings.CUSTOM_ID.matches(id)) continue
             val text = try { assets.open("$TEMPLATES/$stem.json").bufferedReader().use { it.readText() } } catch (_: Throwable) { continue }
-            parseDoc(id, text)?.let { out[id] = it }
+            // the words it draws in the widgets' language, as the Widget Builder shows them
+            val local = TemplateWords.localize(text, lang) { assets.open("web/i18n/$it.json").bufferedReader().use { r -> r.readText() } }
+            parseDoc(id, local)?.let { out[id] = it }
         }
     }
+
+    // the language GlassStrings draws the labels in, as a web catalog's tag
+    private fun widgetsLang(): String =
+        try { LocaleManager.resolve(AppLocaleContext.of(this).resources.configuration.locales[0].toLanguageTag()) } catch (_: Throwable) { "en" }
 
     // a doc that doesn't validate is skipped
     private fun parseDoc(id: String, text: String): Loaded? {
@@ -2410,6 +2424,8 @@ class GlassWidgetsOverlayService : Service() {
             s.main.post {
                 if (s.destroyed) return@post
                 GlassStrings.attach(s, AppLocaleContext::of)
+                // the ready-made widgets' words come with their docs: read those again
+                s.io?.post { s.docsList = null; s.docsAsked = emptySet() }
                 s.surface?.themeChanged()
                 s.customRow { it.themeChanged() }
                 s.orb?.themeChanged()
