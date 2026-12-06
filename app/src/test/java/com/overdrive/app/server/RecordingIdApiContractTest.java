@@ -71,6 +71,17 @@ public class RecordingIdApiContractTest {
         assertBefore(mark, "sync.execute(\"CHECKPOINT SYNC\")", "return Boolean.TRUE");
     }
 
+    @Test
+    public void deleteEventsChecksTheIndexBeforeResolvingAnyEvent() throws IOException {
+        String events = methodBody(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/RecordingsApiHandler.java"),
+                "private static void deleteEvents(");
+        assertBefore(events, "sendIndexUnavailable(out, \"delete-events\")", "isWarming(");
+        assertBefore(events, "isWarming(", "\"events_unsupported\"");
+        assertBefore(events, "\"events_unsupported\"", "runDeleteEvents(");
+        assertTrue(events.contains("reply.put(\"indexUnavailable\", !idx.isAvailable())"));
+    }
+
     private static void assertBefore(String source, String first, String second) {
         int firstIndex = source.indexOf(first);
         int secondIndex = source.indexOf(second);
