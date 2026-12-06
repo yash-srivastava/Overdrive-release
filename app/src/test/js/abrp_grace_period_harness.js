@@ -21,7 +21,7 @@ function environment(grace) {
     const context = vm.createContext({
         console,
         document: { getElementById: element },
-        BYD: { units: { secondSuffix: () => 's', minuteSuffix: () => 'm' } },
+        BYD: { units: { secondSuffix: () => 's', minuteSuffix: () => 'm', num: (v, d) => Number(v).toFixed(d) } },
         fetch: async (url, options) => {
             assert.strictEqual(url, '/api/abrp/config');
             if (options && options.method === 'POST') {

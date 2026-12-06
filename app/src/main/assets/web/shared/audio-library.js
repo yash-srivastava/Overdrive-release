@@ -100,9 +100,15 @@ window.AudioLibrary = (function () {
 
     function formatSize(bytes) {
         if (!bytes && bytes !== 0) return '';
-        if (bytes < 1024) return bytes + ' B';
-        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
-        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        if (bytes < 1024) return size(bytes, 'B', 0);
+        if (bytes < 1024 * 1024) return size(bytes / 1024, 'KB', 0);
+        return size(bytes / (1024 * 1024), 'MB', 1);
+    }
+
+    // "1,2 Mo" in French through the shared storage units; English without core.js.
+    function size(value, unit, decimals) {
+        if (window.BYD && BYD.units && BYD.units.size) return BYD.units.size(value, unit, decimals);
+        return value.toFixed(decimals) + ' ' + unit;
     }
 
     function upload(file) {

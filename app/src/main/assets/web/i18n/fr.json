@@ -6595,6 +6595,8 @@
     "st_waiting": "En attente",
     "st_idle": "À jour",
     "last_upload": "Dernier envoi {ago}",
+    "speed_mbps": "{n} Mbit/s",
+    "speed_kbps": "{n} kbit/s",
     "to_upload": "{size} à envoyer",
     "all_saved": "Tout est sauvegardé",
     "n_failed": "{n} en échec",
