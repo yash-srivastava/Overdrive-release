@@ -470,7 +470,8 @@ public final class MessageOverlayService extends Service {
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+            // Always re-register: an existing channel keeps its first name otherwise.
+            if (nm != null) {
                 NotificationChannel ch = new NotificationChannel(
                         CHANNEL_ID, com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.notif_channel_onscreen_messages), NotificationManager.IMPORTANCE_MIN);
                 ch.setShowBadge(false);

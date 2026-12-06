@@ -2040,6 +2040,7 @@
     <string name="recording_preview_duration">Durée</string>
     <string name="recording_preview_storage">Stockage</string>
     <string name="recording_preview_file_size">Taille du fichier</string>
+    <string name="recording_size_tb">%1$s To</string>
     <string name="recording_size_gb">%1$s Go</string>
     <string name="recording_size_mb">%1$s Mo</string>
     <string name="recording_size_kb">%1$s Ko</string>

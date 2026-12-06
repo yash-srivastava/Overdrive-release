@@ -1466,6 +1466,7 @@
     <string name="recording_preview_storage">Storage</string>
     <string name="recording_preview_file_size">File size</string>
     <!-- Recording file sizes; %1$s is the number already formatted for the language (e.g. "12.3"). -->
+    <string name="recording_size_tb">%1$s TB</string>
     <string name="recording_size_gb">%1$s GB</string>
     <string name="recording_size_mb">%1$s MB</string>
     <string name="recording_size_kb">%1$s KB</string>
