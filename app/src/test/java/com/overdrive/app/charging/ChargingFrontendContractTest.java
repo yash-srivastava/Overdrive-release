@@ -26,7 +26,7 @@ public class ChargingFrontendContractTest {
         assertTrue(dashboard.contains(
                 "c.powerSource !== 'nominalPlaceholder'"));
         assertTrue(dashboard.contains(
-                "(c.isEstimated ? '~' : '') + dashboardPower.toFixed(1) + ' kW'"));
+                "(c.isEstimated ? '~' : '') + BYD.units.num(dashboardPower, 1) + ' kW'"));
         assertTrue(dashboard.contains(
                 "c.sessionEnergyIncomplete === true"));
         assertTrue(dashboard.contains(
@@ -303,7 +303,7 @@ public class ChargingFrontendContractTest {
         assertTrue(html.contains("id=\"detailEstimateDisclosure\""));
         assertTrue(html.contains("<details class=\"ch-estimate-disclosure\""));
         assertTrue(charging.contains(
-                "(powerEstimated ? '≈' : '') + livePowerKw.toFixed(1) + ' kW'"));
+                "(powerEstimated ? '≈' : '') + this._num(livePowerKw, 1) + ' kW'"));
         assertTrue(charging.contains(
                 "'Power & energy estimated'"));
         assertTrue(charging.contains(
@@ -312,7 +312,7 @@ public class ChargingFrontendContractTest {
                 "'Energy estimated'"));
         assertTrue(charging.contains(
                 "this._t('charge.not_measured', 'Not measured')"));
-        assertTrue(html.contains("charging.js?v=58"));
+        assertTrue(html.contains("charging.js?v=59"));
     }
 
     @Test

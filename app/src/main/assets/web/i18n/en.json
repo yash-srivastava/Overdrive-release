@@ -1483,6 +1483,7 @@
     "clear": "Clear",
     "duration": "Duration",
     "label_value": "{label}: {value}",
+    "money_amount": "{sym}{n}",
     "more": "More",
     "less": "Less",
     "show": "Show",

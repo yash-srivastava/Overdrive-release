@@ -712,7 +712,7 @@ const TRIPS = {
 
         if (this.lastChargeRate > 0) {
             const cur = this.lastChargeCurrency || this.currency || '$';
-            const rate = cur + this.lastChargeRate.toFixed(2);
+            const rate = BYD.units.money(this.lastChargeRate, cur, 2);
             const label = this.lastChargeTariffLabel;
             txt.textContent = label
                 ? tRC('trip.settings.rate_from_charge_named',
@@ -1975,10 +1975,10 @@ const TRIPS = {
         const noScore = recovered || !this.hasScoreData(trip);
         // efficiency is "% per km" stored — convert to per-mi when needed
         const effRaw = trip.efficiencySocPerKm || trip.efficiency_soc_per_km || 0;
-        const eff = (BYD.units.mode === 'mi' ? effRaw / BYD.units.KM_TO_MI : effRaw).toFixed(2);
+        const eff = BYD.units.num(BYD.units.mode === 'mi' ? effRaw / BYD.units.KM_TO_MI : effRaw, 2);
         const avgSpd = (trip.avgSpeedKmh || trip.avg_speed_kmh || 0).toFixed(2);
-        const socStart = (trip.socStart || trip.soc_start || 0).toFixed(2);
-        const socEnd = (trip.socEnd || trip.soc_end || 0).toFixed(2);
+        const socStart = BYD.units.num(trip.socStart || trip.soc_start || 0, 2);
+        const socEnd = BYD.units.num(trip.socEnd || trip.soc_end || 0, 2);
         const tripId = trip.id;
         const energyUsed = trip.energyUsedKwh || trip.energy_used_kwh || 0;
         const tripCost = trip.tripCost || trip.trip_cost || 0;
@@ -1986,9 +1986,9 @@ const TRIPS = {
         let costStr = '';
         const cur = trip.currency || this.currency || '$';
         if (tripCost > 0) {
-            costStr = cur + tripCost.toFixed(2);
+            costStr = BYD.units.money(tripCost, cur, 2);
         } else if (energyUsed > 0 && this.electricityRate > 0) {
-            costStr = cur + (energyUsed * this.electricityRate).toFixed(2);
+            costStr = BYD.units.money(energyUsed * this.electricityRate, cur, 2);
         } else if (this.electricityRate > 0) {
             // Fallback: estimate from SoC delta for old trips without kWh data.
             // Requires BOTH bookends: a failed end read is stored as 0, and
@@ -2000,7 +2000,7 @@ const TRIPS = {
                 // Prefer per-trip kwhStart, then user/auto nominal, then 82.56 default
                 const nominal = this.estimateNominalKwh(trip);
                 const estEnergy = (socDelta / 100) * nominal;
-                costStr = '~' + cur + (estEnergy * this.electricityRate).toFixed(2);
+                costStr = '~' + BYD.units.money(estEnergy * this.electricityRate, cur, 2);
             }
         }
 
@@ -2015,19 +2015,19 @@ const TRIPS = {
         const litresVal = trip.litresUsed || trip.litres_used || 0;
         let breakdownStr = '';
         if (!recovered && fuelCostVal > 0 && electricCost > 0) {
-            breakdownStr = this.ICON_ELECTRIC + ' ' + cur + electricCost.toFixed(2)
-                + '  +  ' + this.ICON_PETROL + ' ' + cur + fuelCostVal.toFixed(2);
+            breakdownStr = this.ICON_ELECTRIC + ' ' + BYD.units.money(electricCost, cur, 2)
+                + '  +  ' + this.ICON_PETROL + ' ' + BYD.units.money(fuelCostVal, cur, 2);
         } else if (!recovered && fuelCostVal > 0) {
             // Petrol-only leg (charge-sustain / empty battery): label it so the
             // cost isn't mistaken for an electricity charge.
             // Respect the fuel-unit preference, as the detail tile already does —
             // otherwise the same trip reads "4.20 L" on its card and "1.11 gal"
             // when opened.
-            breakdownStr = this.ICON_PETROL + ' ' + cur + fuelCostVal.toFixed(2)
+            breakdownStr = this.ICON_PETROL + ' ' + BYD.units.money(fuelCostVal, cur, 2)
                 + (litresVal > 0
                     ? ' · ' + (this.fuelUnit === 'gal'
-                        ? (litresVal / this.LITRES_PER_GAL).toFixed(2) + ' gal'
-                        : litresVal.toFixed(2) + ' L')
+                        ? BYD.units.num(litresVal / this.LITRES_PER_GAL, 2) + ' gal'
+                        : BYD.units.num(litresVal, 2) + ' L')
                     : '');
         }
 
@@ -2062,7 +2062,7 @@ const TRIPS = {
         let fuelStr = '';
         if (fuelStart >= 0 && fuelEnd >= 0) {
             fuelStr = metric('', '<path d="M3 22h13M5 22V8a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14"/><path d="M15 6V4a1 1 0 0 1 1-1h0a1 1 0 0 1 1 1v10a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V8.5"/><path d="M7 10h6"/>',
-                fuelStart.toFixed(2) + '<span class="rtl-flip-arrow">→</span>' + fuelEnd.toFixed(2) + '%',
+                BYD.units.num(fuelStart, 2) + '<span class="rtl-flip-arrow">→</span>' + BYD.units.num(fuelEnd, 2) + '%',
                 tRC('trip.summary.litres', 'Petrol'));
         }
 
@@ -2076,7 +2076,7 @@ const TRIPS = {
         const energyCapsule = (recovered || (capsuleEnergy === 0 && !(effRaw > 0)))
             ? ''
             : metric('', '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>',
-                capsuleEnergy !== 0 ? capsuleEnergy.toFixed(2) + ' kWh' : eff + BYD.units.socPerDistLabel(),
+                capsuleEnergy !== 0 ? BYD.units.num(capsuleEnergy, 2) + ' kWh' : eff + BYD.units.socPerDistLabel(),
                 tRC('trip.detail.energy', 'Energy'));
         // SoC capsule: only when BOTH bookends were actually read (>0). The
         // daemon stores 0 for a failed read, and a recovery-finalized row never
@@ -2283,7 +2283,7 @@ const TRIPS = {
         if (!data || !Array.isArray(data.summary)) return false;
         this._lastSummaryPayload = data;
         if (data.summary.length === 0) {
-            this._renderEmptySummary('0.0');
+            this._renderEmptySummary(BYD.units.num(0, 1));
             return true;
         }
         const s = data.summary[0];
@@ -2294,8 +2294,8 @@ const TRIPS = {
         const sE = s.avgEfficiencyScore || s.avg_efficiency_score || 0;
         const sC = s.avgConsistency || s.avg_consistency || 0;
         this._renderSummaryCore(s.tripCount || s.trip_count || 0,
-            BYD.units.distVal(s.totalDistanceKm || s.total_distance_km || 0).toFixed(1),
-            ((s.totalDurationSeconds || s.total_duration_seconds || 0) / 3600).toFixed(1),
+            BYD.units.num(BYD.units.distVal(s.totalDistanceKm || s.total_distance_km || 0), 1),
+            BYD.units.num((s.totalDurationSeconds || s.total_duration_seconds || 0) / 3600, 1),
             Math.floor((sA + sS + sSD + sE + sC) / 5));
         return true;
     },
@@ -2380,8 +2380,8 @@ const TRIPS = {
         // complete server-side period. Only a custom range is client-owned;
         // otherwise pagination would replace full totals with the loaded subset.
         if (this.rangeFromMs != null) {
-            this._renderSummaryCore(trips.length, BYD.units.distVal(totalDist).toFixed(1),
-                (totalDur / 3600).toFixed(1), scoreCount > 0 ? Math.floor(scoreSum / scoreCount) : '--');
+            this._renderSummaryCore(trips.length, BYD.units.num(BYD.units.distVal(totalDist), 1),
+                BYD.units.num(totalDur / 3600, 1), scoreCount > 0 ? Math.floor(scoreSum / scoreCount) : '--');
         }
         this._renderSummaryMetrics(totalDist, totalEnergy, totalSocDelta, totalCost, totalLitres, anyPhev);
     },
@@ -2389,8 +2389,8 @@ const TRIPS = {
     // Daemon totals cover the whole listed window, not just loaded pages.
     _renderPeriodTotals(p) {
         const dist = Number(p.totalDistanceKm) || 0;
-        this._renderSummaryCore(Number(p.tripCount) || 0, BYD.units.distVal(dist).toFixed(1),
-            ((Number(p.totalDurationSeconds) || 0) / 3600).toFixed(1),
+        this._renderSummaryCore(Number(p.tripCount) || 0, BYD.units.num(BYD.units.distVal(dist), 1),
+            BYD.units.num((Number(p.totalDurationSeconds) || 0) / 3600, 1),
             p.avgScore != null ? p.avgScore : '--');
         this._renderSummaryMetrics(dist, Number(p.totalEnergyKwh) || 0,
             Number(p.totalSocDelta) || 0, Number(p.totalCost) || 0,
@@ -2399,19 +2399,19 @@ const TRIPS = {
 
     // Shared formatting for both daemon and client totals.
     _renderSummaryMetrics(dist, energy, socDelta, cost, litres, anyPhev) {
-        this.setEl('summaryEnergy', energy > 0 ? energy.toFixed(1) : '--');
+        this.setEl('summaryEnergy', energy > 0 ? BYD.units.num(energy, 1) : '--');
         if (dist > 0.5 && energy > 0) {
-            this.setEl('summaryConsumption', BYD.units.per100Val((energy / dist) * 100).toFixed(1));
+            this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((energy / dist) * 100), 1));
         } else if (dist > 0.5 && socDelta > 0) {
-            this.setEl('summaryConsumption', BYD.units.per100Val((socDelta / dist) * 100).toFixed(1) + '%');
+            this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((socDelta / dist) * 100), 1) + '%');
         } else {
             this.setEl('summaryConsumption', '--');
         }
-        this.setEl('summaryEfficiency2', dist > 0.5 && energy > 0 ? BYD.units.effVal(dist / energy).toFixed(1) : '--');
+        this.setEl('summaryEfficiency2', dist > 0.5 && energy > 0 ? BYD.units.num(BYD.units.effVal(dist / energy), 1) : '--');
         if (cost > 0) {
-            this.setEl('summaryCost', (this.currency || '$') + cost.toFixed(1));
+            this.setEl('summaryCost', BYD.units.money(cost, this.currency || '$', 1));
         } else if (energy > 0 && this.electricityRate > 0) {
-            this.setEl('summaryCost', (this.currency || '$') + (energy * this.electricityRate).toFixed(1));
+            this.setEl('summaryCost', BYD.units.money(energy * this.electricityRate, this.currency || '$', 1));
         } else {
             this.setEl('summaryCost', '--');
         }
@@ -2419,8 +2419,8 @@ const TRIPS = {
         if (fuelTile) {
             if (anyPhev && litres > 0) {
                 this.setEl('summaryFuel', this.fuelUnit === 'gal'
-                    ? (litres / this.LITRES_PER_GAL).toFixed(1) + ' gal'
-                    : litres.toFixed(1) + ' L');
+                    ? BYD.units.num(litres / this.LITRES_PER_GAL, 1) + ' gal'
+                    : BYD.units.num(litres, 1) + ' L');
                 fuelTile.style.display = '';
             } else {
                 fuelTile.style.display = 'none';
@@ -2470,14 +2470,16 @@ const TRIPS = {
             const kwhPerDist = BYD.units.mode === 'mi' ? kwhPerKm / BYD.units.KM_TO_MI : kwhPerKm;
             noRate.style.display = 'none';
             dataDiv.style.display = 'block';
-            this.setEl('costPerKmValue', this.currency + costPerDist.toFixed(2));
+            this.setEl('costPerKmValue', BYD.units.money(costPerDist, this.currency, 2));
             this.setEl('costPerKmUnit', BYD.units.perDistLabel());
             // Formula capsule below circle (single source of truth — no duplicate text)
             const formulaCapsule = document.getElementById('costFormulaCapsule');
             if (formulaCapsule) {
                 formulaCapsule.textContent = BYD.i18n.t('trip.card.cost_formula', {
-                    kwh: kwhPerDist.toFixed(3),
-                    rate: this.currency + this.electricityRate
+                    kwh: BYD.units.num(kwhPerDist, 3),
+                    // The rate as entered, so keep its own decimals (up to 4).
+                    rate: BYD.units.money(this.electricityRate, this.currency,
+                        Math.min(4, (String(this.electricityRate).split('.')[1] || '').length))
                 });
                 formulaCapsule.style.display = '';
             }
@@ -3274,7 +3276,7 @@ const TRIPS = {
                 ' – ' + BYD.clock.time(new Date(trip.endTime || trip.end_time), lang));
             this._showWatchDrive(trip);
             this.setEl('detailDuration', this.formatDuration(trip.durationSeconds || trip.duration_seconds || 0));
-            this.setEl('detailSocDelta', socPair ? ((trip.socStart || trip.soc_start || 0) - (trip.socEnd || trip.soc_end || 0)).toFixed(2) + '%' : '--');
+            this.setEl('detailSocDelta', socPair ? BYD.units.num((trip.socStart || trip.soc_start || 0) - (trip.socEnd || trip.soc_end || 0), 2) + '%' : '--');
             // Show energy kWh or efficiency
             const detailEnergy = trip.energyUsedKwh || trip.energy_used_kwh || 0;
             // Signed net energy: negative when the pack ended FULLER than it
@@ -3294,8 +3296,8 @@ const TRIPS = {
             // reads) fall through every real branch — show '--', not "0.00".
             const detailEffSoc = trip.efficiencySocPerKm || trip.efficiency_soc_per_km || 0;
             this.setEl('detailEfficiency', recovered ? '--'
-                : (displayEnergy !== 0 ? (energyMetered ? displayEnergy.toFixed(3) : displayEnergy.toFixed(2)) + ' kWh'
-                : (energyMetered ? '0.000 kWh' : (detailEffSoc > 0 ? detailEffSoc.toFixed(2) : '--'))));
+                : (displayEnergy !== 0 ? BYD.units.num(displayEnergy, energyMetered ? 3 : 2) + ' kWh'
+                : (energyMetered ? BYD.units.num(0, 3) + ' kWh' : (detailEffSoc > 0 ? BYD.units.num(detailEffSoc, 2) : '--'))));
             // Average consumption: kWh/100km or %/100km — convert per-100 rate
             // when the user is on miles (kWh/100mi = kWh/100km / KM_TO_MI).
             const tripDist = trip.distanceKm || trip.distance_km || 0;
@@ -3303,19 +3305,19 @@ const TRIPS = {
                 this.setEl('detailConsumption', '--');
             } else if (tripDist > 0.1 && displayEnergy !== 0) {
                 const per100km = (displayEnergy / tripDist) * 100;
-                this.setEl('detailConsumption', BYD.units.per100Val(per100km).toFixed(2));
+                this.setEl('detailConsumption', BYD.units.num(BYD.units.per100Val(per100km), 2));
             } else if (tripDist > 0.1 && energyMetered) {
                 // Metered zero over a real distance — report the rate as 0, not
                 // "--": the vehicle measured it and it genuinely drew nothing
                 // (e.g. a PHEV leg driven entirely on the engine).
-                this.setEl('detailConsumption', (0).toFixed(2));
+                this.setEl('detailConsumption', BYD.units.num(0, 2));
             } else if (tripDist > 0.1) {
                 // SoC-based consumption needs BOTH bookends — a failed end
                 // read (stored 0) would fabricate a full-pack consumption.
                 const socDelta = (trip.socStart || trip.soc_start || 0) - (trip.socEnd || trip.soc_end || 0);
                 if (socPair && socDelta > 0) {
                     const socPer100km = (socDelta / tripDist) * 100;
-                    this.setEl('detailConsumption', BYD.units.per100Val(socPer100km).toFixed(2) + '%');
+                    this.setEl('detailConsumption', BYD.units.num(BYD.units.per100Val(socPer100km), 2) + '%');
                 } else {
                     this.setEl('detailConsumption', '--');
                 }
@@ -3326,20 +3328,20 @@ const TRIPS = {
             // only — mirrors the period-summary tile.
             if (!recovered && tripDist > 0.1 && detailEnergy > 0) {
                 const kmPerKwh = tripDist / detailEnergy;
-                this.setEl('detailEfficiency2', BYD.units.effVal(kmPerKwh).toFixed(1));
+                this.setEl('detailEfficiency2', BYD.units.num(BYD.units.effVal(kmPerKwh), 1));
             } else {
                 this.setEl('detailEfficiency2', '--');
             }
-            this.setEl('detailDistance', BYD.units.distVal(trip.distanceKm || trip.distance_km || 0).toFixed(2));
-            this.setEl('detailAvgSpeed', BYD.units.speedVal(trip.avgSpeedKmh || trip.avg_speed_kmh || 0).toFixed(2));
-            this.setEl('detailMaxSpeed', BYD.units.speedVal(trip.maxSpeedKmh || trip.max_speed_kmh || 0).toFixed(2));
+            this.setEl('detailDistance', BYD.units.num(BYD.units.distVal(trip.distanceKm || trip.distance_km || 0), 2));
+            this.setEl('detailAvgSpeed', BYD.units.num(BYD.units.speedVal(trip.avgSpeedKmh || trip.avg_speed_kmh || 0), 2));
+            this.setEl('detailMaxSpeed', BYD.units.num(BYD.units.speedVal(trip.maxSpeedKmh || trip.max_speed_kmh || 0), 2));
             // Each SoC bookend shows only if IT was read (>0): a recovery-
             // finalized row keeps a real start SoC but has no end read, and
             // rendering that missing side as "0.00%" reads as a dead pack.
             const detailSocStartVal = trip.socStart || trip.soc_start || 0;
             const detailSocEndVal = trip.socEnd || trip.soc_end || 0;
-            this.setEl('detailSocStart', detailSocStartVal > 0 ? detailSocStartVal.toFixed(2) + '%' : '--');
-            this.setEl('detailSocEnd', detailSocEndVal > 0 ? detailSocEndVal.toFixed(2) + '%' : '--');
+            this.setEl('detailSocStart', detailSocStartVal > 0 ? BYD.units.num(detailSocStartVal, 2) + '%' : '--');
+            this.setEl('detailSocEnd', detailSocEndVal > 0 ? BYD.units.num(detailSocEndVal, 2) + '%' : '--');
 
             // Odometer tiles — absolute start/end readings, unit-aware. Only
             // shown when both are present (>0); recovered trips and HALs that
@@ -3378,14 +3380,14 @@ const TRIPS = {
             const fuelEndTile = document.getElementById('detailFuelEndTile');
             const litresTile = document.getElementById('detailLitresUsedTile');
             if (detailFuelStart >= 0 && detailFuelEnd >= 0) {
-                this.setEl('detailFuelStart', detailFuelStart.toFixed(2) + '%');
-                this.setEl('detailFuelEnd', detailFuelEnd.toFixed(2) + '%');
+                this.setEl('detailFuelStart', BYD.units.num(detailFuelStart, 2) + '%');
+                this.setEl('detailFuelEnd', BYD.units.num(detailFuelEnd, 2) + '%');
                 if (fuelStartTile) fuelStartTile.style.display = '';
                 if (fuelEndTile) fuelEndTile.style.display = '';
                 if (detailLitres > 0) {
                     var litresLabel = this.fuelUnit === 'gal'
-                        ? (detailLitres / this.LITRES_PER_GAL).toFixed(2) + ' gal'
-                        : detailLitres.toFixed(2) + ' L';
+                        ? BYD.units.num(detailLitres / this.LITRES_PER_GAL, 2) + ' gal'
+                        : BYD.units.num(detailLitres, 2) + ' L';
                     this.setEl('detailLitresUsed', litresLabel);
                     if (litresTile) litresTile.style.display = '';
                 } else if (litresTile) {
@@ -3422,7 +3424,7 @@ const TRIPS = {
             // separate breakdown card for PHEV trips that ran ICE.
             const detailCost = trip.tripCost || trip.trip_cost || 0;
             const detailCurrency = trip.currency || this.currency || '$';
-            this.setEl('detailCost', (!recovered && detailCost > 0) ? detailCurrency + detailCost.toFixed(2) : '--');
+            this.setEl('detailCost', (!recovered && detailCost > 0) ? BYD.units.money(detailCost, detailCurrency, 2) : '--');
             if (recovered) { this.renderCostBreakdown(null, detailCurrency); } else { this.renderCostBreakdown(trip, detailCurrency); }
 
             // A recovered trip has no driving-DNA scores (not in telemetry), so
@@ -3918,14 +3920,14 @@ const TRIPS = {
             // This trip vs route average
             html += '<div class="rc-compare">';
             html += '<div class="rc-col"><div class="td-eyebrow">' + esc(tr('trip.route_compare.this_trip', 'This trip')) + '</div>';
-            if (tripEnergy > 0) html += stat(this.ICON_ELECTRIC, tripEnergy.toFixed(1) + ' kWh');
+            if (tripEnergy > 0) html += stat(this.ICON_ELECTRIC, BYD.units.num(tripEnergy, 1) + ' kWh');
             html += stat(IC_CLOCK, minutes(tripDur));
-            if (tripCost > 0) html += stat(IC_COST, currency + tripCost.toFixed(1));
+            if (tripCost > 0) html += stat(IC_COST, BYD.units.money(tripCost, currency, 1));
             html += '</div>';
             html += '<div class="rc-col is-avg"><div class="td-eyebrow">' + esc(tr('trip.route_compare.route_avg', 'Route average')) + '</div>';
-            if (avgEnergy > 0) html += stat(this.ICON_ELECTRIC, avgEnergy.toFixed(1) + ' kWh');
+            if (avgEnergy > 0) html += stat(this.ICON_ELECTRIC, BYD.units.num(avgEnergy, 1) + ' kWh');
             html += stat(IC_CLOCK, minutes(avgDur));
-            if (avgCost > 0) html += stat(IC_COST, currency + avgCost.toFixed(1));
+            if (avgCost > 0) html += stat(IC_COST, BYD.units.money(avgCost, currency, 1));
             html += '</div>';
             html += '</div>';
 
@@ -3952,7 +3954,7 @@ const TRIPS = {
                 var isBest = t.id === stats.bestTripId;
                 html += '<button type="button" class="route-comparison-item" onclick="TRIPS.showDetail(' + Number(t.id) + ')">';
                 html += '<span class="route-comparison-date">' + esc(date) + (isBest ? '<span class="rc-best">' + esc(bestLabel) + '</span>' : '') + '</span>';
-                html += '<span class="route-comparison-eff">' + esc((energy > 0 ? energy.toFixed(1) + ' kWh' : '--') + (cost > 0 ? ' · ' + currency + cost.toFixed(0) : '')) + '</span>';
+                html += '<span class="route-comparison-eff">' + esc((energy > 0 ? BYD.units.num(energy, 1) + ' kWh' : '--') + (cost > 0 ? ' · ' + BYD.units.money(cost, currency, 0) : '')) + '</span>';
                 html += ico('<path d="m9 18 6-6-6-6"/>', 'rc-chevron');
                 html += '</button>';
             });
@@ -4270,13 +4272,12 @@ const TRIPS = {
         var distKm = trip.distanceKm || trip.distance_km || 0;
         var totalCost = trip.tripCost || trip.trip_cost || 0;
 
-        // Escape the currency symbol — every other interpolated value is a
-        // numeric .toFixed string that can't contain HTML metacharacters.
+        // Escape the amounts, which carry the currency symbol; the other
+        // interpolated values are numbers that can't contain HTML metacharacters.
         var esc = (function () {
             var d = document.createElement('div');
             return function (s) { d.textContent = s == null ? '' : String(s); return d.innerHTML; };
         })();
-        var curEsc = esc(currency);
 
         var rows = [];
         var title = '<div class="td-eyebrow">' + esc(BYD.i18n.t('trip.cost_breakdown_title')) + '</div>';
@@ -4284,19 +4285,19 @@ const TRIPS = {
         if (electricCost > 0) {
             rows.push('<div class="cb-row">'
                 + '<span class="cb-label">' + this.ICON_ELECTRIC + esc(BYD.i18n.t('trip.cost_electric_line', {
-                    kwh: energyKwh.toFixed(1),
-                    rate: currency + rate.toFixed(2)
+                    kwh: BYD.units.num(energyKwh, 1),
+                    rate: BYD.units.money(rate, currency, 2)
                   })) + '</span>'
-                + '<span class="cb-val">' + curEsc + electricCost.toFixed(2) + '</span>'
+                + '<span class="cb-val">' + esc(BYD.units.money(electricCost, currency, 2)) + '</span>'
                 + '</div>');
         }
         if (fuelCost > 0) {
             rows.push('<div class="cb-row">'
                 + '<span class="cb-label">' + this.ICON_PETROL + esc(BYD.i18n.t('trip.cost_petrol_line', {
-                    litres: litres.toFixed(2),
-                    rate: currency + fuelPrice.toFixed(2)
+                    litres: BYD.units.num(litres, 2),
+                    rate: BYD.units.money(fuelPrice, currency, 2)
                   })) + '</span>'
-                + '<span class="cb-val">' + curEsc + fuelCost.toFixed(2) + '</span>'
+                + '<span class="cb-val">' + esc(BYD.units.money(fuelCost, currency, 2)) + '</span>'
                 + '</div>');
         } else if (isPhev && litres <= 0 && this.tankCapacityL <= 0) {
             // PHEV with no metered fuel and no tank size set — surface a
@@ -4308,7 +4309,7 @@ const TRIPS = {
         }
         rows.push('<div class="cb-row is-total">'
             + '<span class="cb-label">' + esc(BYD.i18n.t('trip.cost_total_line')) + '</span>'
-            + '<span class="cb-val">' + curEsc + totalCost.toFixed(2) + '</span>'
+            + '<span class="cb-val">' + esc(BYD.units.money(totalCost, currency, 2)) + '</span>'
             + '</div>');
 
         // l/100km capsule + HEV mode share — these are useful diagnostics
@@ -4316,7 +4317,7 @@ const TRIPS = {
         var foot = [];
         if (litres > 0 && distKm > 0.1) {
             var lp100 = (litres * 100) / distKm;
-            foot.push(BYD.i18n.t('trip.consumption_l_per_100km', { value: lp100.toFixed(1) }));
+            foot.push(BYD.i18n.t('trip.consumption_l_per_100km', { value: BYD.units.num(lp100, 1) }));
         }
         // HEV mode share. Prefer DISTANCE: the engine idles in traffic and runs at low speed, so
         // its share of the trip's TIME badly understates how far the car actually moved on it —

@@ -14,7 +14,7 @@
         var value = BYD.i18n.plural(key, n);
         return value === key ? n + ' ' + t('videos', 'factory videos') : value;
     }
-    function bytes(n) { return (n / (1024 * 1024)).toFixed(1) + ' MB'; }
+    function bytes(n) { return BYD.units.size(n / (1024 * 1024), 'MB', 1); }
     function url(id, download) {
         return '/api/factory-dvr/file?id=' + encodeURIComponent(id) + (download ? '&download=1' : '');
     }

@@ -895,7 +895,7 @@ var CHARGING = {
         this._setText('kwhHeroLabel',
             this._t('charge.hero_avg_power', 'Average power'));
         this._setText('kwhHeroValue', periodPower.value > 0
-            ? periodPower.value.toFixed(1) : '--');
+            ? this._num(periodPower.value, 1) : '--');
         this._setText('kwhHeroUnit', 'kW');
         if (periodPower.live) {
             this._setText('kwhHeroSub',
@@ -951,7 +951,7 @@ var CHARGING = {
         this._setText('summarySessions', pSessions > 0 ? pSessions : '--');
         this._setText('summaryEnergy', pEnergy > 0
             ? (periodEnergyApproximate ? '~' : '')
-                + pEnergy.toFixed(1) + ' kWh'
+                + this._num(pEnergy, 1) + ' kWh'
             : '--');
         this._setText('summaryCost', pCost > 0
             ? (periodEnergyApproximate ? '~' : '')
@@ -1086,7 +1086,7 @@ var CHARGING = {
             kwEstimated = live.isEstimated === true;
         }
         stat(this, 'chargeLivePower', kw > 0
-            ? (kwEstimated ? '≈' : '') + kw.toFixed(1) + ' kW' : '');
+            ? (kwEstimated ? '≈' : '') + this._num(kw, 1) + ' kW' : '');
 
         var poisoned = !!s && s.powerDataQuality === 'poisoned';
         var rowApproximate = s ? this._energyIsApproximate(s) : false;
@@ -1100,7 +1100,7 @@ var CHARGING = {
             kwhApproximate = this._energyIsApproximate(live);
         }
         stat(this, 'chargeLiveAdded', kwh > 0
-            ? (kwhApproximate ? '~' : '') + kwh.toFixed(1) + ' kWh' : '');
+            ? (kwhApproximate ? '~' : '') + this._num(kwh, 1) + ' kWh' : '');
 
         var cost = '';
         if (s && s.cost != null && s.cost > 0) {
@@ -1360,7 +1360,7 @@ var CHARGING = {
                     && s.livePowerKw != null
                     && s.livePowerKw > 0;
                 var peakStr = chipKw > 0
-                    ? (powerEstimated ? '≈' : '') + chipKw.toFixed(1) + ' kW'
+                    ? (powerEstimated ? '≈' : '') + self._num(chipKw, 1) + ' kW'
                     : '';
                 var energyApproximate = self._energyIsApproximate(s);
                 var estimateLabel = powerEstimated && energyApproximate
@@ -1372,7 +1372,7 @@ var CHARGING = {
                 // Contradictory legacy power data is not presented as charging evidence.
                 var energy = (!poisoned && s.energyAdded && s.energyAdded > 0)
                     ? (energyApproximate ? '~' : '+')
-                        + s.energyAdded.toFixed(1) + ' kWh'
+                        + self._num(s.energyAdded, 1) + ' kWh'
                     : '--';
                 var socRange = self._socRangeText(s);
                 var dur = (s.durationMinutes != null) ? self._fmtDuration(s.durationMinutes) : '';
@@ -1842,7 +1842,7 @@ var CHARGING = {
         var mark = t.approx ? '~' : '';
         this._setText('summarySessions', t.sessions > 0 ? t.sessions : '--');
         this._setText('summaryEnergy', t.energy > 0
-            ? mark + t.energy.toFixed(1) + ' kWh' : '--');
+            ? mark + this._num(t.energy, 1) + ' kWh' : '--');
         this._setText('summaryCost', t.cost > 0
             ? mark + this._money(t.cost) : '--');
         this._setText('summaryDcAc', t.dc + ' / ' + t.ac);
@@ -1889,7 +1889,7 @@ var CHARGING = {
             this._periodLabelForCopy(),
             labelValue(this._t('charge.summary_sessions', 'Sessions'), t.sessions),
             labelValue(this._t('charge.summary_energy', 'Energy'),
-                t.energy > 0 ? mark + t.energy.toFixed(1) + ' kWh' : '--'),
+                t.energy > 0 ? mark + this._num(t.energy, 1) + ' kWh' : '--'),
             labelValue(this._t('charge.summary_cost', 'Cost'),
                 t.cost > 0 ? mark + this._money(t.cost) : '--')
         ];
@@ -2354,20 +2354,20 @@ var CHARGING = {
         // Same '~' convention as the list row: reconstructed/estimated energy is not exact.
         this._setText('detailEnergy', (!poisoned && s.energyAdded && s.energyAdded > 0)
             ? (energyApproximate ? '~' : '+')
-                + s.energyAdded.toFixed(1) + ' kWh' : '--');
+                + this._num(s.energyAdded, 1) + ' kWh' : '--');
         this._setText('detailAvgPowerLabel', chargingNow
             ? this._t('charge.detail_current_power', 'Current power')
             : this._t('charge.detail_avg_power', 'Average power'));
         this._setText('detailAvgPower', chargingNow
             ? (livePowerKw > 0
-                ? (powerEstimated ? '≈' : '') + livePowerKw.toFixed(1) + ' kW'
+                ? (powerEstimated ? '≈' : '') + this._num(livePowerKw, 1) + ' kW'
                 : '--')
             : (!poisoned && s.avgPower != null && s.avgPower > 0
-                ? s.avgPower.toFixed(1) + ' kW'
+                ? this._num(s.avgPower, 1) + ' kW'
                 : notMeasured));
         var displayedPeak = this._displayPeakKw(s);
         var peakText = displayedPeak > 0
-            ? displayedPeak.toFixed(1) + ' kW' : notMeasured;
+            ? this._num(displayedPeak, 1) + ' kW' : notMeasured;
         this._setText('detailPeakPower', peakText);
         this._setText('detailChartPeak',
             peakText === notMeasured ? '--' : peakText);
@@ -2472,13 +2472,13 @@ var CHARGING = {
         if (avgCount > 0) avg = avgTotal / avgCount;
         this._setText('detailTempHigh',
             high != null && isFinite(high)
-                ? high.toFixed(1) + '°C' : '--');
+                ? this._num(high, 1) + '°C' : '--');
         this._setText('detailTempLow',
             low != null && isFinite(low)
-                ? low.toFixed(1) + '°C' : '--');
+                ? this._num(low, 1) + '°C' : '--');
         this._setText('detailTempAvg',
             avg != null && isFinite(avg)
-                ? avg.toFixed(1) + '°C' : '--');
+                ? this._num(avg, 1) + '°C' : '--');
     },
 
     // Open the session's location in the system maps app. Uses window.open so
@@ -3093,7 +3093,7 @@ var CHARGING = {
             },
             lines: function (p) {
                 var L = [];
-                if (p.power != null) L.push(p.power.toFixed(1) + ' kW');
+                if (p.power != null) L.push(selfP._num(p.power, 1) + ' kW');
                 if (p.soc != null) L.push(Math.round(p.soc) + '%');
                 L.push(selfP._fmtClock(p.t));
                 return L;
@@ -3466,7 +3466,7 @@ var CHARGING = {
             dot: function (c, p, px) {
                 selfS._drawHoverDot(c, px, y(p.soh), selfS.colors.good);
             },
-            lines: function (p) { return [p.soh.toFixed(1) + '%', selfS._fmtDay(p.t)]; }
+            lines: function (p) { return [selfS._num(p.soh, 1) + '%', selfS._fmtDay(p.t)]; }
         });
     },
 
@@ -3519,7 +3519,7 @@ var CHARGING = {
                 var L = [prefix + selfC._money(p.cost || 0)];
                 if (p.energy != null && p.energy > 0) {
                     L.push(prefix
-                        + (Math.round(p.energy * 10) / 10)
+                        + selfC._num(p.energy, 1)
                         + ' kWh');
                 }
                 L.push(selfC._fmtDay(p.day));
@@ -3570,7 +3570,7 @@ var CHARGING = {
         if (maxK <= 0) { this._clearCanvas(canvas.id); return; }
         maxK *= 1.1;
 
-        var fmtNum = function (v) { return v >= 10 ? v.toFixed(0) : (Math.round(v * 10) / 10).toString(); };
+        var selfN = this, fmtNum = function (v) { var r = Math.round(v * 10) / 10; return v >= 10 ? v.toFixed(0) : selfN._num(r, r % 1 ? 1 : 0); };
         this._drawGrid(ctx, pad, plotW, plotH, [0, maxK / 2, maxK],
             function (v) { return fmtNum(v); }, maxK, 0);
 
@@ -3872,11 +3872,11 @@ var CHARGING = {
         // Rate line: AC always, DC only when this place bills it separately.
         var rateBits = [];
         if (t.acRate > 0) {
-            rateBits.push('<span class="mono">' + this._esc(cur) + t.acRate.toFixed(2) + '</span>'
+            rateBits.push('<span class="mono">' + this._esc(this._money(t.acRate, cur)) + '</span>'
                 + ' ' + this._esc(this._t('charge.tariff_ac_short', 'AC')));
         }
         if (t.dcRate > 0) {
-            rateBits.push('<span class="mono">' + this._esc(cur) + t.dcRate.toFixed(2) + '</span>'
+            rateBits.push('<span class="mono">' + this._esc(this._money(t.dcRate, cur)) + '</span>'
                 + ' ' + this._esc(this._t('charge.tariff_dc_short', 'DC')));
         }
         if (rateBits.length === 0) {
@@ -4315,10 +4315,16 @@ var CHARGING = {
 
     // ==================== FORMAT / DOM HELPERS ====================
 
-    _money: function (v) {
+    _money: function (v, cur) {
         if (v == null) return '--';
-        var sym = this.currency || '$';
+        var sym = cur || this.currency || '$';
+        if (window.BYD && BYD.units && typeof BYD.units.money === 'function') return BYD.units.money(v, sym, 2);
         return sym + v.toFixed(2);
+    },
+
+    _num: function (v, digits) {
+        if (window.BYD && BYD.units && typeof BYD.units.num === 'function') return BYD.units.num(v, digits);
+        return v.toFixed(digits);
     },
 
     _dist: function (km) {
