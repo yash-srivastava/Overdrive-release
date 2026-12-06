@@ -637,7 +637,7 @@ public class VehicleControlAssetTest {
                 + count(html, "data-state=\"3\" disabled")
                 + count(html, "data-state=\"4\" disabled")
                 + count(html, "data-state=\"5\" disabled"));
-        assertTrue(html.contains("vehicle-control.js?v=vclite62"));
+        assertTrue(html.contains("vehicle-control.js?v=vclite63"));
         assertTrue(script.contains("fetch('/api/vehicle/ac-charge-current-limit')"));
         assertTrue(script.contains("fetch('/api/vehicle/v2l')"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/v2l'"));
@@ -686,6 +686,38 @@ public class VehicleControlAssetTest {
         int allowlistEnd = server.indexOf("};", allowlistStart);
         assertFalse(server.substring(allowlistStart, allowlistEnd)
                 .contains("/api/system/ivi-reboot"));
+    }
+
+    @Test
+    public void campCardSitsUnderTheV2lRowAndUsesTheCampRoute() throws IOException {
+        String html = readRepositoryFile("app/src/main/assets/web/local/vehicle-control.html");
+        String script = readRepositoryFile("app/src/main/assets/web/shared/vehicle-control.js");
+        String i18n = readRepositoryFile("app/src/main/assets/web/i18n/en.json");
+
+        int charging = html.indexOf("id=\"panelCharging\"");
+        int v2l = html.indexOf("id=\"v2lSection\"");
+        int camp = html.indexOf("id=\"vcCamp\"");
+        assertTrue(charging > 0 && charging < v2l && v2l < camp);
+        assertTrue(camp < html.indexOf("id=\"panelSafety\""));
+        assertTrue(html.contains("id=\"vcCamp\" style=\"display:none;\""));
+        for (String id : new String[] {"vcCampStatus", "vcCampEnabled", "vcCampSource",
+                "vcCampLightsOff", "vcCampInteriorOff", "vcCampWelcomeOff", "vcCampScreenOff",
+                "vcCampClimateOff", "vcCampKeepOn", "vcCampMinSoc", "vcCampNote"}) {
+            assertTrue(id, html.contains("id=\"" + id + "\""));
+        }
+        assertFalse("V2L is started and stopped by its own row", html.contains("vcCampStartV2l"));
+        assertTrue(html.contains("min=\"10\" max=\"90\""));
+        assertTrue(script.contains("fetch('/api/vehicle/camp'"));
+        assertTrue(script.contains("this.bindCampControls();"));
+        assertTrue(script.contains("self._activePanel === 'panelCharging' && !self._campBusy"));
+        assertTrue(script.contains("}, 10 * 1000);"));
+        assertTrue(script.contains("self.sendV2l(v2l.state === 'off');"));
+        for (String key : new String[] {"camp_title", "camp_enabled", "camp_source",
+                "camp_lights_off", "camp_interior_off", "camp_welcome_off", "camp_screen_off",
+                "camp_climate_off", "camp_keep_on", "camp_min_soc", "camp_mode_desc_socket"}) {
+            assertTrue(key, i18n.contains("\"" + key + "\":"));
+        }
+        assertFalse("restart is the only keep alive", i18n.contains("asks for more time"));
     }
 
     private static int count(String text, String needle) {
