@@ -1669,6 +1669,23 @@ public class StatusOverlayService extends Service {
         pollStatus();
     }
 
+    // ── Debug builds: a scripted /status for the emulator (the debug source set's StatusOverlayDemoReceiver) ──
+    private static volatile JSONObject debugStatus;
+    private static volatile Boolean debugAudio;
+
+    /**
+     * Debug builds only (a no-op otherwise): polls read [status] instead of core's /status until it is set back to
+     * null, and [audio] stands in for the recording.audioEnabled switch (null: the config's). While it is set, no
+     * cabin audio capture and no voice assistant is started or stopped from here.
+     */
+    public static void debugFakeStatus(JSONObject status, Boolean audio) {
+        if (!com.overdrive.app.BuildConfig.DEBUG) return;
+        debugStatus = status;
+        debugAudio = audio;
+        StatusOverlayService s = activeInstance;
+        if (s != null) s.handler.post(s::rescheduleImmediatePoll);
+    }
+
     private void pollStatus() {
         if (!running.get()) return;
 
@@ -1718,7 +1735,8 @@ public class StatusOverlayService extends Service {
                 // snapshot relative to locally-known broadcast events.
                 long fetchStartElapsedMs = android.os.SystemClock.elapsedRealtime();
                 pollStartedAtMs = fetchStartElapsedMs;
-                JSONObject status = fetchStatus();
+                JSONObject fake = debugStatus;
+                JSONObject status = fake != null ? fake : fetchStatus();
                 if (status != null) {
                     daemonReachable = true;
                     consecutivePollFailures = 0;
@@ -1902,9 +1920,14 @@ public class StatusOverlayService extends Service {
         } catch (Exception e) {
             audioEnabledConfig = false;
         }
+        // debug builds' scripted status: its switch stands in for the config's
+        Boolean fakeAudio = debugAudio;
+        if (debugStatus != null && fakeAudio != null) audioEnabledConfig = fakeAudio;
     }
 
     private void reconcileAudioCapture() {
+        // debug builds' scripted status: nothing is captured for it
+        if (debugStatus != null) return;
         // "Trip is in progress" semantics — we keep the audio controller
         // alive across P↔D gear changes within a single ACC-on session.
         // Tearing down on each gear change (which the old shouldRecordingBeActive()
@@ -1956,6 +1979,7 @@ public class StatusOverlayService extends Service {
     }
 
     private void reconcileVoiceAssistant() {
+        if (debugStatus != null) return; // debug builds' scripted status
         try {
             com.overdrive.app.voice.VoiceAssistantRuntime.reconcile(
                     getApplicationContext(), daemonReachable && running.get(), accOn);

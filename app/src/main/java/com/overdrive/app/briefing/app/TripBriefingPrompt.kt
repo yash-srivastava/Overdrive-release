@@ -522,7 +522,7 @@ object TripBriefingPrompt {
     })
 
     // the app's own day/night choice; a plain Service context doesn't carry it
-    private fun night(app: Context): Boolean = when (AppCompatDelegate.getDefaultNightMode()) {
+    internal fun night(app: Context): Boolean = when (AppCompatDelegate.getDefaultNightMode()) {
         AppCompatDelegate.MODE_NIGHT_YES -> true
         AppCompatDelegate.MODE_NIGHT_NO -> false
         else -> (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
