@@ -4213,6 +4213,7 @@
     "ac_command_failed": "AC command failed",
     "level_low": "Low",
     "level_high": "High",
+    "level_max": "Max",
     "seat_heat_level": "Seat heat: {level}",
     "seat_heat_off": "Seat heat: Off",
     "seat_cool_level": "Seat cool: {level}",

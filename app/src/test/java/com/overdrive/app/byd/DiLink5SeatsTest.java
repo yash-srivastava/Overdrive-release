@@ -112,7 +112,7 @@ public class DiLink5SeatsTest {
         assertTrue(router.contains(
                 "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, level); }"));
         assertTrue(router.contains(
-                "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatVentilation(position, level); }"));
+                "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatVentilation(position, sdkLevel); }"));
         // The SDK calls, named as BYD names them on DiLink 3 and DiLink 5 (seat 1 driver, 2 passenger).
         String collector = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         String heating = between(collector, "public boolean setSeatHeating(int position, int level) {",
