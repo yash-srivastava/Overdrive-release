@@ -90,6 +90,8 @@ jobs:
         run: node app/src/test/js/app_shell_nav_labels_harness.js
       - name: Search query activation and mode filter
         run: node app/src/test/js/search_query_activation_harness.js
+      - name: Voice assistant push-to-talk label
+        run: node app/src/test/js/voice_assistant_state_harness.js
 
   build:
     name: OSS build
