@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+
 <!-- Widgets overlay (GlassWidgetsOverlayService and overlay/glass views). -->
 <resources>
     <string name="glass_channel_name">שכבת ווידג׳טים</string>
@@ -15,6 +16,14 @@
     <string name="glass_w_controls">בקרת רכב</string>
     <string name="glass_w_shortcuts">קיצורי דרך</string>
     <string name="glass_w_seats">מצבי מושב</string>
+    <!-- The ready-made widgets' names in the tray (web/shared/widget-builder/templates) -->
+    <string name="glass_tpl_charge_ring">טבעת טעינה</string>
+    <string name="glass_tpl_tyres_regen">צמיגים ורגנרציה</string>
+    <string name="glass_tpl_hazard_ahead">מפגע מלפנים</string>
+    <string name="glass_tpl_battery_pack">מארז סוללה</string>
+    <string name="glass_tpl_speed_power">מהירות והספק</string>
+    <string name="glass_tpl_efficiency">יעילות נסיעה</string>
+    <string name="glass_tpl_battery_rebuilt">תא סוללה</string>
     <string name="glass_arrange_title">עריכת ווידג׳טים</string>
     <string name="glass_arrange_hint">גרור להזזה · משוך פינה או צבוט לשינוי גודל</string>
     <string name="glass_arrange_add">הוסף ווידג׳ט</string>
@@ -75,6 +84,12 @@
     <string name="glass_dyn_brake">בלם</string>
     <string name="glass_dyn_gforce">כוח G</string>
     <string name="glass_dyn_live_note">חי בזמן נסיעה</string>
+    <!-- %1$d: the motor's revolutions per minute, e.g. "5400 rpm" -->
+    <string name="glass_dyn_rpm">%1$d סל״ד</string>
+    <!-- A custom widget's unit word for a motor speed reading, after the number -->
+    <string name="glass_unit_rpm">סל״ד</string>
+    <string name="glass_dyn_slowing">מאט</string>
+    <string name="glass_dyn_speeding_up">מאיץ</string>
     <string name="glass_picker_failed">לא ניתן לטעון אוטומציות</string>
     <string name="glass_picker_loading">טוען אוטומציות…</string>
     <string name="glass_picker_hint">הקש על אוטומציה כדי לשייך אותה למקש זה</string>
@@ -132,6 +147,8 @@
     <string name="glass_eff_normal">רגיל</string>
     <string name="glass_eff_heavy">גבוה</string>
     <string name="glass_eff_very_heavy">גבוה מאוד</string>
+    <!-- %1$s: the car's usual consumption with its unit, e.g. "19.0 kWh/100 km" -->
+    <string name="glass_eff_vs_usual">לעומת הרגיל %1$s</string>
     <string name="glass_trip_fuel">%1$s ל׳ דלק</string>
     <string name="glass_trip_score">ציון %1$d</string>
     <string name="glass_cap_efficiency">יעילות</string>
@@ -143,4 +160,15 @@
     <string name="glass_last_seen_min">נראה לאחרונה לפני %1$d דק׳</string>
     <string name="glass_last_seen_h">נראה לאחרונה לפני %1$d שע׳</string>
     <string name="glass_drive_5min_ago">לפני 5 דק׳</string>
+    <string name="glass_seats_empty">אין עדיין מצבי מושב שמורים</string>
+    <string name="glass_seats_empty_hint">אפשר לשמור בדף מצבי מושב</string>
+    <string name="glass_seats_waiting">ממתין לרכב</string>
+    <string name="glass_seats_park">שינוי מושבים בחניה בלבד</string>
+    <string name="glass_seats_unnamed">מצב מושב</string>
+    <string name="glass_seats_position_n">מצב %1$d</string>
+    <string name="glass_seats_car_off">הפעל קודם את הרכב</string>
+    <string name="glass_seats_unreachable">לא ניתן להתחבר לרכב</string>
+    <string name="glass_seats_not_moved">המושב לא זז</string>
+    <string name="glass_seats_confirm">אשר בדף מצבי מושב</string>
+    <string name="glass_seats_pick_hint">הקש על מצב כדי להזיז את המושב</string>
 </resources>
