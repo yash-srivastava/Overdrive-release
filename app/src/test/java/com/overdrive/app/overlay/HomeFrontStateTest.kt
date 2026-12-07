@@ -22,8 +22,9 @@ class HomeFrontStateTest {
 
     @Test
     fun aHomeThatLeftKeepsNothingItSaid() {
-        val s = HomeFront.State(false, true, 120, true)
+        val s = HomeFront.State(false, true, 120, 120, true)
         assertNull(s.night)
+        assertEquals(0, s.topPx)
         assertEquals(0, s.bottomPx)
         assertFalse(s.showsStatus)
         assertEquals(HomeFront.State.AWAY, s)
@@ -31,9 +32,9 @@ class HomeFrontStateTest {
 
     @Test
     fun inFrontItsLookWinsOverTheApps() {
-        val dark = HomeFront.State(true, true, 0, true)
+        val dark = HomeFront.State(true, true, 0, 0, true)
         assertTrue(dark.night(false))
-        val light = HomeFront.State(true, false, 0, true)
+        val light = HomeFront.State(true, false, 0, 0, true)
         assertFalse(light.night(true))
         assertTrue(light.showsStatus)
     }
@@ -41,16 +42,20 @@ class HomeFrontStateTest {
     @Test
     fun anOlderHomeKeepsTheAppsLookAndTheFloatingPill() {
         // it says nothing of its look nor of the chips
-        val s = HomeFront.State(true, null, 0, false)
+        val s = HomeFront.State(true, null, 0, 0, false)
         assertTrue(s.night(true))
         assertFalse(s.night(false))
         assertFalse(s.showsStatus)
     }
 
     @Test
-    fun theLiftIsTheHomesBarClampedToTheScreen() {
-        assertEquals(106, HomeFront.State(true, true, 106, true).bottomPx)
-        assertEquals(0, HomeFront.State(true, true, -5, true).bottomPx)
-        assertEquals(600, HomeFront.State(true, true, 5000, true).bottomPx)
+    fun theLiftsAreTheHomesStripAndBarClampedToTheScreen() {
+        val s = HomeFront.State(true, true, 120, 106, true)
+        assertEquals(120, s.topPx)
+        assertEquals(106, s.bottomPx)
+        assertEquals(0, HomeFront.State(true, true, -1, -5, true).bottomPx)
+        assertEquals(0, HomeFront.State(true, true, -1, -5, true).topPx)
+        assertEquals(600, HomeFront.State(true, true, 0, 5000, true).bottomPx)
+        assertEquals(400, HomeFront.State(true, true, 5000, 0, true).topPx)
     }
 }

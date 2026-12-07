@@ -827,7 +827,8 @@ public final class RemoteVoiceService extends Service {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        params.y = dp(context, 24);
+        // OverDrive's home in front: below its status strip, not over its pills
+        params.y = dp(context, 24) + com.overdrive.app.overlay.HomeFront.topLift();
 
         try {
             windowManager.addView(root, params);

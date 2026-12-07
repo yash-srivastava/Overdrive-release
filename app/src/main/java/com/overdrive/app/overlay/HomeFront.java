@@ -38,7 +38,7 @@ public final class HomeFront {
 
     /** What the home said last. Immutable. */
     public static final class State {
-        public static final State AWAY = new State(false, null, 0, false);
+        public static final State AWAY = new State(false, null, 0, 0, false);
 
         /** The home is the activity in front. */
         public final boolean front;
@@ -46,12 +46,15 @@ public final class HomeFront {
         @Nullable public final Boolean night;
         /** Px its own bar takes at the bottom of the screen (DiLink 4/5); 0 while core's bar lies below its window. */
         public final int bottomPx;
+        /** Px its status strip takes at the top of the screen; 0 when its layout has none (Clear's panel). */
+        public final int topPx;
         /** It shows the main app's status chips in its own header ({@link BarContract#ACTION_HOME_STATUS}). */
         public final boolean showsStatus;
 
-        public State(boolean front, @Nullable Boolean night, int bottomPx, boolean showsStatus) {
+        public State(boolean front, @Nullable Boolean night, int topPx, int bottomPx, boolean showsStatus) {
             this.front = front;
             this.night = front ? night : null;
+            this.topPx = front ? Math.max(0, Math.min(topPx, 400)) : 0;
             this.bottomPx = front ? Math.max(0, Math.min(bottomPx, 600)) : 0;
             this.showsStatus = front && showsStatus;
         }
@@ -66,19 +69,20 @@ public final class HomeFront {
             if (this == o) return true;
             if (!(o instanceof State)) return false;
             State s = (State) o;
-            return front == s.front && bottomPx == s.bottomPx && showsStatus == s.showsStatus
+            return front == s.front && topPx == s.topPx && bottomPx == s.bottomPx && showsStatus == s.showsStatus
                     && (night == null ? s.night == null : night.equals(s.night));
         }
 
         @Override
         public int hashCode() {
-            return (front ? 1 : 0) + 2 * bottomPx + (showsStatus ? 4096 : 0) + (night == null ? 0 : night ? 8192 : 16384);
+            return (front ? 1 : 0) + 2 * bottomPx + 3 * topPx + (showsStatus ? 4096 : 0) + (night == null ? 0 : night ? 8192 : 16384);
         }
 
         @NonNull
         @Override
         public String toString() {
-            return front ? "front(night=" + night + ", bottom=" + bottomPx + ", chips=" + showsStatus + ")" : "away";
+            return front ? "front(night=" + night + ", top=" + topPx + ", bottom=" + bottomPx + ", chips=" + showsStatus + ")"
+                    : "away";
         }
     }
 
@@ -111,7 +115,8 @@ public final class HomeFront {
                 ? i.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
         // an older home doesn't say: it can't show the chips, so the floating pill stays
         boolean chips = i.getBooleanExtra(BarContract.EXTRA_HOME_SHOWS_STATUS, false);
-        return new State(front, night, i.getIntExtra(BarContract.EXTRA_HOME_BOTTOM, 0), chips);
+        return new State(front, night, i.getIntExtra(BarContract.EXTRA_HOME_TOP, 0),
+                i.getIntExtra(BarContract.EXTRA_HOME_BOTTOM, 0), chips);
     }
 
     /** Starts following the home, once per process; later calls do nothing. Main thread. */
@@ -160,6 +165,11 @@ public final class HomeFront {
     /** Px a bottom-anchored floating window rises by now: the home's own bar while it is in front. Any thread. */
     public static int bottomLift() {
         return state.bottomPx;
+    }
+
+    /** Px a top-anchored floating window drops by now: the home's status strip while it is in front. Any thread. */
+    public static int topLift() {
+        return state.topPx;
     }
 
     /** True once the home has said anything in this process (it is installed, on and has run). Any thread. */

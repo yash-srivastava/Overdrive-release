@@ -61,6 +61,11 @@ public final class BarContract {
      */
     public static final String EXTRA_HOME_BOTTOM = "com.overdrive.app.extra.HOME_BOTTOM";
     /**
+     * {@link #ACTION_HOME_FRONT}: px at the top of the screen the home's status strip takes while it shows (0 when the
+     * layout has none), so the main app's top-anchored windows (a top toast, the remote voice pill) start below it.
+     */
+    public static final String EXTRA_HOME_TOP = "com.overdrive.app.extra.HOME_TOP";
+    /**
      * {@link #ACTION_HOME_FRONT}: the home shows the main app's status chips in its own header
      * ({@link #ACTION_HOME_STATUS}), so the main app's floating status pill stays off it. An older home leaves it out:
      * the pill then shows over it as over any app.
