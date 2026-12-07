@@ -46,6 +46,22 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
         assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(false, null));
         assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(false,
                 BydDataCollector.DiLink5LockEvidence.unknown()));
+        // Verified local setAllDoorsLock + carsvc confirmation waits for the carsvc window first
+        // instead of firing a redundant parallel cloud command.
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, BydDataCollector.DiLink5LockEvidence.unknown(), DiLink5LockRail.CARSVC, true));
+        // Unverified Di5 firmware still keeps immediate fallback when typed=none.
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC, false));
+        // Verified firmware without carsvc confirmation rail keeps immediate fallback.
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, null, true));
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.OTA, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                false, null, DiLink5LockRail.CARSVC, false));
     }
 
     @Test

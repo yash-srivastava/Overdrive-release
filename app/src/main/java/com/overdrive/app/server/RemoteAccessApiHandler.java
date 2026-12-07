@@ -1734,7 +1734,8 @@ public final class RemoteAccessApiHandler {
             // Cloud fallback, Di5 immediate rule: the typed rail cannot read back its own write
             // (typed=none), so the cloud leg goes out right after the SDK write; both legs command
             // the same direction (idempotent), and the ONE carsvc window below confirms either.
-            if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null, typedEvidence)) {
+            if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null,
+                    typedEvidence, actuationRail, BydDataCollector.isDiLink5LocalLockWriteVerified())) {
                 // The rail's window below still runs after this leg: keep its length out of the cloud budget.
                 cloudLeg = dispatchCloudFallback(decision, settings, collector, command, true, actuationRail, target,
                         true, dispatchedAtElapsed, DiLink5GateActuationPolicy.confirmationWindowMs(actuationRail),

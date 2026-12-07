@@ -19692,6 +19692,11 @@ public class BydDataCollector {
         return outcome;
     }
 
+    /** True when this DiLink 5 build has verified local {@code setAllDoorsLock} actuation. */
+    public static boolean isDiLink5LocalLockWriteVerified() {
+        return DiLink5DoorLockControl.shouldInvertWritePolarity();
+    }
+
     /** Newer default-mode firmware may expose the verified cabin SDK as well as the OTA getter. */
     public boolean isLocalTypedDoorLockAvailable() {
         return readLocalTypedDoorLockState() != DOOR_STATE_INVALID;
