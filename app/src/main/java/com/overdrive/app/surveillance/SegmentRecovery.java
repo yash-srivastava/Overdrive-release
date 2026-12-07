@@ -18,6 +18,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
 /**
  * Rebuilds an interrupted {@code .mp4.tmp} from its {@link SegmentJournal}: the samples
@@ -28,10 +30,12 @@ public final class SegmentRecovery {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("SegmentRecovery");
 
-    /** A journal written this recently may still belong to a live writer (it flushes every second). */
+    /** A journal or tmp written this recently may still belong to a live writer (both write about every second). */
     private static final long MIN_JOURNAL_AGE_MS = 5_000L;
-    /** Outside the startup passes, an unattempted orphan this young still waits for a restart. */
+    /** Outside the passes, an unattempted orphan this young still waits for a restart. */
     private static final long PENDING_WINDOW_MS = 60L * 60 * 1000;
+    /** A remount pass lets the mount settle (a latched write fault is re-tested on the edge). */
+    private static final long VOLUME_PASS_SETTLE_MS = 10_000L;
     /** Recovery reads and rewrites on the recording card; yield after each chunk. */
     private static final long THROTTLE_BYTES = 1024L * 1024;
     private static final long THROTTLE_SLEEP_MS = 150L;
@@ -42,6 +46,11 @@ public final class SegmentRecovery {
     private static final Set<String> inProgress =
             Collections.synchronizedSet(new HashSet<String>());
     private static volatile boolean startupPassesRunning = false;
+    /** Volumes whose remount pass is queued or running; sweeps keep every journaled orphan meanwhile. */
+    private static final Set<String> volumePasses =
+            Collections.synchronizedSet(new HashSet<String>());
+    /** Startup and remount passes run one at a time. */
+    private static final Object PASS_LOCK = new Object();
 
     private SegmentRecovery() {
     }
@@ -63,13 +72,70 @@ public final class SegmentRecovery {
         if (attempted.contains(path)) return false;
         File jnl = SegmentJournal.fileFor(tmp);
         if (!RemovableStorageFs.isFile(jnl)) return false;
-        if (startupPassesRunning) return true;
+        if (startupPassesRunning || !volumePasses.isEmpty()) return true;
         long age = System.currentTimeMillis() - RemovableStorageFs.lastModified(jnl);
         return age >= 0 && age < PENDING_WINDOW_MS;
     }
 
+    /**
+     * One pass for a recordings volume that is back: a card pulled while recording can restart
+     * the daemon, whose startup passes then run without it. {@code dirs} is read once the pass
+     * holds the pass lock; a request while that volume's pass is queued or running is dropped.
+     * @return true when a pass was queued
+     */
+    public static boolean requestVolumePass(String volume, Supplier<List<File>> dirs) {
+        return requestVolumePass(volume, dirs, r -> com.overdrive.app.daemon.DaemonThreads.start(
+                "ClipRecoveryRemount", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING, r),
+                VOLUME_PASS_SETTLE_MS);
+    }
+
+    static boolean requestVolumePass(String volume, Supplier<List<File>> dirs, Executor executor,
+            long settleMs) {
+        if (!volumePasses.add(volume)) return false;
+        Runnable pass = () -> {
+            try {
+                if (settleMs > 0) Thread.sleep(settleMs);
+                List<File> scanned;
+                int recovered;
+                // Read under the lock: a startup pass can hold it for minutes, and the card can change.
+                synchronized (PASS_LOCK) {
+                    scanned = dirs.get();
+                    recovered = recoverOrphans(scanned);
+                }
+                logger.info("Interrupted-clip recovery after the " + volume + " came back: "
+                        + (scanned.isEmpty() ? "nothing to scan" : recovered + " clip(s) rebuilt"));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable t) {
+                logger.warn("Interrupted-clip recovery after the " + volume + " came back failed: "
+                        + t.getMessage());
+            } finally {
+                volumePasses.remove(volume);
+            }
+        };
+        try {
+            executor.execute(pass);
+        } catch (Throwable t) {
+            volumePasses.remove(volume);
+            return false;
+        }
+        return true;
+    }
+
+    /** One pass over {@code dirs} (each once), never alongside another pass; returns the count recovered. */
+    public static int recoverOrphans(List<File> dirs) {
+        synchronized (PASS_LOCK) {
+            Set<String> seen = new HashSet<>();
+            int recovered = 0;
+            for (File dir : dirs) {
+                if (dir != null && seen.add(dir.getAbsolutePath())) recovered += recoverOrphans(dir);
+            }
+            return recovered;
+        }
+    }
+
     /** Recovers every orphaned journaled segment in {@code dir}; returns the count recovered. */
-    public static int recoverOrphans(File dir) {
+    private static int recoverOrphans(File dir) {
         if (dir == null || !RemovableStorageFs.isDirectory(dir)) return 0;
         File[] tmps = RemovableStorageFs.listFiles(dir, (d, name) -> name.endsWith(".mp4.tmp"));
         if (tmps == null) {
@@ -89,6 +155,9 @@ public final class SegmentRecovery {
             if (SegmentJournal.isActive(jnl)) continue;
             long age = System.currentTimeMillis() - RemovableStorageFs.lastModified(jnl);
             if (age >= 0 && age < MIN_JOURNAL_AGE_MS) continue;  // negative = clock reset: old
+            // The muxer keeps a live tmp fresh even after a write error dropped its journal.
+            long tmpAge = System.currentTimeMillis() - RemovableStorageFs.lastModified(tmp);
+            if (tmpAge >= 0 && tmpAge < MIN_JOURNAL_AGE_MS) continue;
             inProgress.add(path);
             try {
                 File out = recover(tmp, jnl);
@@ -106,7 +175,8 @@ public final class SegmentRecovery {
             } catch (Throwable t) {
                 logger.warn("Recovery failed for " + tmp.getName() + ": " + t.getMessage());
             } finally {
-                attempted.add(path);
+                // A tmp gone with its card (dropped mid-attempt) is tried again when the card is back.
+                if (RemovableStorageFs.exists(tmp)) attempted.add(path);
                 inProgress.remove(path);
             }
         }
