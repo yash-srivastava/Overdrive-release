@@ -35,7 +35,10 @@ class MapGlassColors private constructor(val night: Boolean) {
     val ripple: Int = if (night) alpha(WHITE, 0.14f) else alpha(t.ink, 0.10f)
     /** The soft drop shadow's colour (the view's elevation shadow). */
     val shadow: Int = if (night) alpha(BLACK, 0.6f) else alpha(t.shadow, 0.28f)
-    /** An opaque stand-in for the glass where only a flat colour fits (snackbars, dialog windows). */
+    /**
+     * An opaque stand-in for the glass where only a flat colour fits (snackbars, dialog windows), and the ground a
+     * panel's glass stands on over the map (MapGlassDrawable), so nothing under the panel reads through.
+     */
     val surface: Int = if (night) 0xFF131D19.toInt() else 0xFFF7FAF8.toInt()
     /** Destructive text (remove, end). */
     val danger: Int = t.glowDanger

@@ -20,7 +20,10 @@ import kotlin.math.min
  * The HUD's glass (HudShell, SPEC §6) as a background for the map's floating controls: the tinted
  * glassTop → glassBot body under its top-left sheen, then the front glass (top highlight, edge bands, a graded
  * 1 dp rim). The soft shadow is the view's own elevation over [getOutline] (MapGlassChrome sets it), so nothing
- * draws outside the view. States (the view's drawable state):
+ * draws outside the view. A [Kind.PANEL] or [Kind.FIELD] lies on the map, so its glass stands on an opaque ground
+ * ([MapGlassColors.surface], the glass's own colour): it looks as the HUD's glass does over the map, yet nothing
+ * under it (the map's arrow, its labels) reads through. A [Kind.KEY] (a key on a sheet) keeps its own key glass.
+ * States (the view's drawable state):
  * - selected, checked or activated: a [Kind.KEY] turns into the lit accent glass of the HUD's selected key; a
  *   [Kind.PANEL] (a chosen card) gets the accent wash under its front glass and a 1 dp accent rim;
  * - pressed: a [Kind.PANEL] or [Kind.KEY] takes a soft wash (the ripple colour) while held;
@@ -108,6 +111,10 @@ class MapGlassDrawable(
         panel.set(0f, 0f, w.toFloat(), h.toFloat())
         val (rt, rb) = radii(panel.width(), panel.height())
         HudPaint.roundRect(path, panel, rt, rb)
+        if (kind != Kind.KEY) {
+            fillPaint.color = roles.surface
+            c.drawPath(path, fillPaint)
+        }
         when {
             kind == Kind.KEY && selected -> HudPaint.linearBody(c, panel, path, 170f, HudColors.ctaTop(t), HudColors.ctaBot(t))
             kind == Kind.KEY -> HudPaint.linearBody(c, panel, path, 170f,
