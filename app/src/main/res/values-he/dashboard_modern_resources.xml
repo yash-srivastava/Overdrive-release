@@ -41,4 +41,8 @@
     <string name="dashboard_modern_remote_details">פרטי חיבור</string>
     <string name="dashboard_modern_expand_remote">הצג פרטי גישה מרחוק</string>
     <string name="dashboard_modern_collapse_remote">הסתר פרטי גישה מרחוק</string>
+    <string name="dashboard_modern_charge_scheduled">הטעינה מתוכננת</string>
+    <string name="dashboard_modern_charge_stopped">הטעינה נעצרה</string>
+    <string name="dashboard_modern_charge_timed_out">הטעינה חרגה מהזמן</string>
+    <string name="dashboard_modern_discharging">פריקה</string>
 </resources>
