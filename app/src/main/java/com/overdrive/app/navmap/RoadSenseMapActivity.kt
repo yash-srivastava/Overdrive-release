@@ -445,6 +445,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private val cameraRig = com.overdrive.app.navmap.motion.NavCameraRig()
     private var motionTrack: com.overdrive.app.navmap.motion.RouteTrack? = null
     private var hud: com.overdrive.app.navmap.ui.NavHudController? = null
+    /** The map controls' Glass kit: follows the map's day/night (onStyleLoaded) and size class (applyChromeSizing). */
+    private val glass by lazy { com.overdrive.app.navmap.glass.MapGlassChrome(this) }
     private var hudShown = false
     /** Maneuver on the HUD card and its along-route position, for the live distance. */
     private var hudManeuverRef: com.overdrive.app.navmap.nav.RouteManeuver? = null
@@ -623,6 +625,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             else fab.setOnClickListener { cycleMapTheme() }
         }
         updateMapThemeFab()
+        if (!clusterMode) {
+            glass.setNight(isNightTheme())
+            glassZoomControls()
+        }
 
         // Explicit zoom +/- (MapLibre 11.x has no built-in zoom buttons; on a
         // head-unit an on-screen control is expected over pinch alone).
@@ -766,6 +772,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             (root.width - bars.left - bars.right) / d, (root.height - bars.top - bars.bottom) / d)
         val c = com.overdrive.app.navmap.ui.MapChromeMetrics.of(sizeClass)
         chrome = c
+        glass.setSizeClass(sizeClass)
         fun px(v: Float) = kotlin.math.round(v * d).toInt()
         val margin = px(c.margin)
         val btn = px(c.buttonSize)
@@ -855,6 +862,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private var routeSheetMaxH = 0
     /** The route options are a panel at the start edge (wide landscape windows), not a sheet across the bottom. */
     private var routeSheetSide = false
+
+    /** The Glass kit on the zoom capsule: one pill of glass, glass keys, hairline between (see MapGlassChrome). */
+    private fun glassZoomControls() {
+        (findViewById<View>(R.id.zoomControls) as? android.widget.LinearLayout)?.let { glass.capsule(it) }
+        findViewById<View>(R.id.fabZoomIn)?.let { glass.button(it) }
+        findViewById<View>(R.id.fabZoomOut)?.let { glass.button(it) }
+    }
 
     /** The HUD keeps Google's logo and copyright (bottom-right while guiding) clear, as it does its own credit. */
     private fun syncHudCredit() {
@@ -1887,6 +1901,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         try {
             com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, isNightTheme())
             hud?.setNight(isNightTheme())
+            if (!clusterMode) glass.setNight(isNightTheme())
             hud?.setAttributionVisible(!googleStyleActive())
         // Google raster + traffic go in first so every roadsense-* layer stacks above them.
         // Isolated so a Google failure can never skip the overlay setup below.
