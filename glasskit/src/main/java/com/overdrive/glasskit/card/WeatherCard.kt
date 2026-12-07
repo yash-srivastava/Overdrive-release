@@ -141,7 +141,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         val r = min(t.radius * u, min(w, h) / 2f)
         clip.reset()
         clip.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
-        scene.layout(w, h, u, t.flat, cols * 31 + rows)
+        // Clear's pale sky by day only: at night its dark home takes the sky made to carry light text, as Glass's
+        scene.layout(w, h, u, t.flat && t.light, cols * 31 + rows)
         scene.showArc = shape == GlassShape.LARGE
         if (shape != GlassShape.SQUARE && shape != GlassShape.CARD) page = 0
         type(label, BOLD, 13f, 0.14f)
