@@ -1,6 +1,7 @@
 package com.overdrive.app.ai
 
 import android.content.Context
+import com.overdrive.app.daemon.DaemonThreads
 import com.overdrive.app.logging.DaemonLogger
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.DataType
@@ -51,8 +52,8 @@ data class Detection(
  * contention because YOLO inference itself was still GPU-bound. The only
  * physical bypass is to move inference off the GPU entirely.
  *
- * **Why XNNPACK 4-thread.** TFLite's CPU backend ships XNNPACK by default
- * (since 2.5). On ARM it dispatches to NEON SIMD kernels, and at 4 threads
+ * **Why CPU XNNPACK.** TFLite's CPU backend ships XNNPACK by default
+ * (since 2.5). On ARM it dispatches to NEON SIMD kernels, and
  * the inference cost on this hardware is ~200–300 ms vs ~50–80 ms via GPU
  * delegate. That is well within {@code AI_COOLDOWN_MS = 500 ms}, so the
  * trigger pathway sees no regression. The 150–200 ms additional latency is
@@ -60,14 +61,14 @@ data class Detection(
  *
  * **Thread isolation strategy (Android 10/11/12 portable).** The
  * {@code aiExecutor} thread that calls into this detector runs at
- * {@code Process.THREAD_PRIORITY_BACKGROUND} (nice +10). XNNPACK's worker
- * pthreads inherit this nice value at spawn time. The encoder/drainer
+ * {@code Process.THREAD_PRIORITY_BACKGROUND} (nice +10). Inference runs on
+ * that thread itself (one interpreter thread, no worker pool). The encoder/drainer
  * threads run at {@code THREAD_PRIORITY_FOREGROUND} (nice -2), giving a
  * 12-point CFS priority gradient — the encoder side wins scheduler
  * contention by ~10× weight regardless of which cores either thread lands
- * on. On Android 10 the priority demotion ALSO confines these threads to
+ * on. On Android 10 the priority demotion ALSO confines this thread to
  * the {@code background} cpuset (cores 0-3, A53 silver cluster); on
- * Android 11+ EAS scheduling can migrate them under load, but the CFS
+ * Android 11+ EAS scheduling can migrate it under load, but the CFS
  * gradient alone is what's portable and what actually keeps the encoder
  * fed. The aiExecutor ALSO re-applies {@code THREAD_PRIORITY_BACKGROUND}
  * at task entry as a defense against EAS migration that may otherwise
@@ -240,7 +241,7 @@ class YoloDetector(private val context: Context) {
     }
     
     /**
-     * Initialize the detector. CPU-only (XNNPACK 4-thread). See class
+     * Initialize the detector. CPU-only (XNNPACK, one interpreter thread). See class
      * doc for the rationale on why GPU/NNAPI tiers were removed.
      */
     fun init(): Boolean {
@@ -277,18 +278,16 @@ class YoloDetector(private val context: Context) {
             logger.info("Loading model asset: $loadedPath")
             val modelFile = loaded
 
-            // CPU XNNPACK, 4 threads. Worker pthreads inherit nice +10
-            // from the calling aiExecutor thread; the 12-point CFS gradient
-            // versus the encoder/drainer (nice -2) keeps the encoder fed
-            // even when YOLO threads happen to land on the same physical
-            // core.
+            // CPU XNNPACK on the calling aiExecutor thread (nice +10); the 12-point
+            // CFS gradient versus the encoder/drainer (nice -2) keeps the encoder fed.
             // setNumThreads reaches only the kernels XNNPACK leaves out (33 of 435 nodes on
             // yolo26n with LiteRT 1.4). The default XNNPACK delegate itself runs on one
             // thread, the cheapest choice measured on DiLink 3 at the 500 ms AI cadence:
-            // 2-4 threads cut latency but raise CPU by 60-140%.
+            // 2-4 threads cut latency but raise CPU by 60-140%. With 4, three pool workers
+            // woke on every run for ~0.6 ms of work each and spun: ~11 ms of CPU per run.
             try {
                 val cpuOptions = Interpreter.Options()
-                cpuOptions.setNumThreads(4)
+                cpuOptions.setNumThreads(DaemonThreads.INFERENCE_THREADS)
                 interpreter = Interpreter(modelFile, cpuOptions)
                 interpreter!!.allocateTensors()
             } catch (e: Exception) {
@@ -385,7 +384,7 @@ class YoloDetector(private val context: Context) {
                        else "MIXED($inputDtype/$outputDtype)"
             val layout = if (outputIsEndToEnd) "END2END[$e2eMaxDet,6]"
                          else "LEGACY[$legacyNumChannels,$legacyNumBoxes]+hostNMS"
-            logger.info("CPU XNNPACK initialized (4 threads, $mode model, $layout, in=${inputSize}x$inputSize, " +
+            logger.info("CPU XNNPACK initialized (${DaemonThreads.INFERENCE_THREADS} interpreter thread, $mode model, $layout, in=${inputSize}x$inputSize, " +
                     (if (outputIsQuantized) "outScale=$outputScale outZp=$outputZeroPoint, " else "") +
                     "encoder-isolated via nice gradient)")
 
