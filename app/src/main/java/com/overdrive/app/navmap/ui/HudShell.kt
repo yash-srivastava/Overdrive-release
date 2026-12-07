@@ -192,15 +192,33 @@ internal object HudPaint {
  * A panel's glass in its view: the glass rect sits [padL]/[padT] dp in, the shadows draw in the pads. The back
  * (shadows + body) and front glass are baked into bitmaps, rebuilt only when size, shape, theme or tint change.
  */
-internal class HudShell(private val shadows: Array<HudShadow>, extraPad: Float = 0f) {
+internal class HudShell(private val shadows: Array<HudShadow>, private val extraPad: Float = 0f) {
     /** GLASS: tinted panel glass; CTA: lit accent glass; KEY: neutral key glass; END: the End key's red glass. */
     enum class Body { GLASS, CTA, KEY, END }
     enum class Front { PANEL, KEY }
 
-    val padL = shadows.maxOf { it.padL } + extraPad
-    val padT = shadows.maxOf { it.padT } + extraPad
-    val padR = shadows.maxOf { it.padR } + extraPad
-    val padB = shadows.maxOf { it.padB } + extraPad
+    /** Shadow offsets, spreads and the CTA halo scale with the size class's glass (HudMetrics.shadowScale). */
+    var shadowScale = 1f
+        set(v) {
+            if (field == v) return
+            field = v; dirty = true
+            padL = pad { it.padL }; padT = pad { it.padT }; padR = pad { it.padR }; padB = pad { it.padB }
+        }
+
+    private inline fun pad(f: (HudShadow) -> Float): Float {
+        var m = 0f
+        for (s in shadows) m = max(m, f(s))
+        return m * shadowScale + extraPad
+    }
+
+    var padL = pad { it.padL }
+        private set
+    var padT = pad { it.padT }
+        private set
+    var padR = pad { it.padR }
+        private set
+    var padB = pad { it.padB }
+        private set
 
     var body = Body.GLASS
         set(v) { if (field != v) { field = v; dirty = true } }
@@ -244,8 +262,8 @@ internal class HudShell(private val shadows: Array<HudShadow>, extraPad: Float =
         val rt = radiusTop * u; val rb = radiusBottom * u
         back = reuse(back, viewW, viewH).also { bmp ->
             val c = Canvas(bmp)
-            if (halo > 0f) HudPaint.haloRing(c, panel, rt, rb, halo * u, HudColors.ctaHalo(t))
-            for (s in shadows) HudPaint.shadow(c, panel, rt, rb, s, u, GlassColor.alpha(t.shadow, t.shadowA * s.alphaK))
+            if (halo > 0f) HudPaint.haloRing(c, panel, rt, rb, halo * u * shadowScale, HudColors.ctaHalo(t))
+            for (s in shadows) HudPaint.shadow(c, panel, rt, rb, s, u * shadowScale, GlassColor.alpha(t.shadow, t.shadowA * s.alphaK))
             HudPaint.eraseInside(c, path)
             when (body) {
                 Body.GLASS -> HudPaint.glassBody(c, panel, path, t, tint)

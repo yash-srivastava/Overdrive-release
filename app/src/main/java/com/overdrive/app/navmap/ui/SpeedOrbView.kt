@@ -4,16 +4,17 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.util.AttributeSet
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** The current-speed orb (SPEC §6): opaque glass, so no map label ghosts behind the digits. */
 class SpeedOrbView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : HudPanelView(context, attrs) {
 
-    override val shell = HudShell(HudShadows.PANEL).apply { tint = 1f; radiusTop = SIZE / 2f; radiusBottom = SIZE / 2f }
+    override val shell = HudShell(HudShadows.PANEL).apply { tint = 1f; radiusTop = 32f; radiusBottom = 32f }
     override val round get() = true
 
-    private val valuePaint = HudType.paint(context, 700, 44f).apply { textAlign = Paint.Align.CENTER }
-    private val unitPaint = HudType.paint(context, 600, 15f, 0.02f).apply { textAlign = Paint.Align.CENTER }
+    private val valuePaint = HudType.paint(context, 700, 26f).apply { textAlign = Paint.Align.CENTER }
+    private val unitPaint = HudType.paint(context, 600, 11f, 0.02f).apply { textAlign = Paint.Align.CENTER }
     private var labels: HudLabels? = null
     private var mps: Double? = null
     private var imperial = false
@@ -41,7 +42,17 @@ class SpeedOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
 
     internal fun setImperial(imperial: Boolean) { if (imperial != this.imperial) bind(mps, imperial) }
 
-    override fun computePanel() { panelW = SIZE; panelH = SIZE }
+    /** 0 when the size class has no speed orb: it takes no room and draws nothing. */
+    private val size get() = metrics.speedSize
+
+    override fun computePanel() { panelW = size; panelH = size }
+
+    override fun onMetricsChanged() {
+        val m = metrics
+        valuePaint.textSize = max(1f, m.speedSp)
+        unitPaint.textSize = max(1f, m.speedUnitSp)
+        shell.radiusTop = size / 2f; shell.radiusBottom = size / 2f
+    }
 
     override fun onThemeChanged() = applyColors()
 
@@ -51,15 +62,17 @@ class SpeedOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
     }
 
     override fun drawContent(c: Canvas) {
-        val vh = 44f * 0.9f
-        val uh = HudType.normal(15f)
-        val top = (SIZE - (vh + 3f + uh)) / 2f
-        c.drawText(value, SIZE / 2f, HudType.baseline(valuePaint, top, vh), valuePaint)
-        c.drawText(unit, SIZE / 2f, HudType.baseline(unitPaint, top + vh + 3f, uh), unitPaint)
+        val m = metrics
+        if (size <= 0f) return
+        val vh = m.speedSp * 0.9f
+        val uh = HudType.normal(m.speedUnitSp)
+        val gap = m.speedSp * 0.07f
+        val top = (size - (vh + gap + uh)) / 2f
+        c.drawText(value, size / 2f, HudType.baseline(valuePaint, top, vh), valuePaint)
+        c.drawText(unit, size / 2f, HudType.baseline(unitPaint, top + vh + gap, uh), unitPaint)
     }
 
     companion object {
-        const val SIZE = 96f
         private const val KMH = 3.6
         private const val MPH = 2.2369362920544
     }

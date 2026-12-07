@@ -9,31 +9,35 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.AttributeSet
 import com.overdrive.app.overlay.glass.GlassColor
 import com.overdrive.app.overlay.glass.GlassFonts
 import com.overdrive.app.overlay.glass.unitOval
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The maneuver card (SPEC §6): angle-true glass turn glyph, distance, verb, street, the Towards / exit line and the
- * recessed lane tray. Text is prepared on bind; a draw only blits the glyph sprite and draws prepared strings.
+ * The maneuver card (SPEC §6, sized by [HudMetrics]): angle-true glass turn glyph, distance, verb, street (up to the
+ * class's line count), the Towards / exit line and the recessed lane tray. Text is prepared on bind and on a size
+ * change; a draw only blits the glyph sprite and draws prepared strings.
  */
 class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : HudPanelView(context, attrs) {
 
-    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.9f; radiusTop = 28f; radiusBottom = 28f }
+    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.9f; radiusTop = 22f; radiusBottom = 22f }
 
     private var labels: HudLabels? = null
     private var towardsIcon: Drawable? = null
 
-    private val distPaint = HudType.paint(context, 600, 78f, -0.01f)
-    private val unitPaint = HudType.paint(context, 500, 36f)
-    private val verbPaint = HudType.paint(context, 500, 21f, 0.005f)
-    private val streetPaint = HudType.paint(context, 700, 40f, -0.005f)
-    private val towPaint = HudType.paint(context, 500, 21f)
-    private val towBoldPaint = HudType.paint(context, 600, 21f)
+    private val distPaint = HudType.paint(context, 600, 44f, -0.01f)
+    private val unitPaint = HudType.paint(context, 500, 20f)
+    private val verbPaint = HudType.paint(context, 500, 17f, 0.005f)
+    private val streetPaint = HudType.paint(context, 700, 26f, -0.005f)
+    private val towPaint = HudType.paint(context, 500, 16f)
+    private val towBoldPaint = HudType.paint(context, 600, 16f)
     private val labelFace = GlassFonts.get(context, 700)
     private val spritePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val glyphDst = RectF()
@@ -42,6 +46,13 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
     private var spec: GlyphSpec? = null
     private var sprite: GlyphSprite? = null
 
+    /** The widest glass the layout allows (dp); the card is [HudMetrics.cardW] at most. */
+    internal var maxCardW = Float.MAX_VALUE
+        set(v) { if (field != v) { field = v; prepareText(); invalidate() } }
+    /** Short windows drop the lane tray (MapGeometry.lanesFit). */
+    internal var lanesAllowed = true
+        set(v) { if (field != v) { field = v; relayoutRows(); invalidate() } }
+
     private var meters = Double.NaN
     private var imperial = false
     private var distKey = Long.MIN_VALUE
@@ -49,8 +60,15 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
     private var distUnit = ""
     private var distNumW = 0f
 
+    // the bound texts before fitting, and what is drawn
+    private var verbFull = ""
+    private var mainFull: String? = null
+    private var exitFull = ""
+    private var namesFull = ""
     private var verb: CharSequence = ""
     private var street: CharSequence = ""
+    private val streetLines = arrayOfNulls<String>(MAX_STREET_LINES)
+    private var streetLineCount = 0
     private var towLead = ""
     private var towWord = ""
     private var towNames: CharSequence = ""
@@ -64,11 +82,12 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
     private val laneLevel = IntArray(MAX_LANES)
     private var lht = false
 
-    // rows in dp from the glass top
+    // glass width and rows in dp from the glass top
+    private var cardW = HudMetrics.EXPANDED.cardW
     private var showStreet = false
     private var showTowards = false
     private var showLanes = false
-    private var streetBase = 0f
+    private var streetTop = 0f
     private var towardsTop = 0f
     private var trayTop = 0f
 
@@ -94,6 +113,7 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        applyType()
         applyColors()
     }
 
@@ -110,17 +130,10 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
         if (m == null || l == null) { contentDescription = null; invalidate(); return true }
         val newSpec = GlyphSpec.of(m)
         if (newSpec != spec) { spec = newSpec; sprite = null }
-        verb = ellipsize(l.verb(m), verbPaint, TEXT_COL_W)
-        val main = l.mainLine(m)
-        street = if (main == null) "" else ellipsize(main, streetPaint, INNER_W)
-        val exit = l.exitLabel(m)
-        val names = l.towardsNames(m)
-        towLead = if (exit.isNotEmpty() && names.isNotEmpty()) "$exit  ·  " else exit
-        towWord = if (names.isNotEmpty()) l.s.towards + " " else ""
-        towLeadW = towBoldPaint.measureText(towLead)
-        towWordW = towPaint.measureText(towWord)
-        val namesRoom = INNER_W - TOW_TEXT_X + PAD_X - towLeadW - towWordW
-        towNames = if (names.isEmpty()) "" else ellipsize(names, towBoldPaint, namesRoom)
+        verbFull = l.verb(m)
+        mainFull = l.mainLine(m)
+        exitFull = l.exitLabel(m)
+        namesFull = l.towardsNames(m)
         lht = m.leftHandTraffic
         laneCount = min(m.lanes.size, MAX_LANES)
         var anyBest = false
@@ -138,12 +151,12 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
             }
         }
         contentDescription = buildString {
-            append(l.verb(m))
-            if (main != null) append(' ').append(main)
-            if (exit.isNotEmpty()) append(". ").append(exit)
-            if (names.isNotEmpty()) append(". ").append(l.s.towards).append(' ').append(names)
+            append(verbFull)
+            mainFull?.let { append(' ').append(it) }
+            if (exitFull.isNotEmpty()) append(". ").append(exitFull)
+            if (namesFull.isNotEmpty()) append(". ").append(l.s.towards).append(' ').append(namesFull)
         }
-        relayoutRows()
+        prepareText()
         invalidate()
         return true
     }
@@ -166,38 +179,115 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
         if (imperial != this.imperial && !meters.isNaN()) bindDistance(meters, imperial) else this.imperial = imperial
     }
 
+    override fun onMetricsChanged() {
+        sprite = null
+        trayPrepared = false
+        applyType()
+        if (distNum.isNotEmpty()) distNumW = distPaint.measureText(distNum)
+        prepareText()
+    }
+
+    private fun applyType() {
+        val m = metrics
+        distPaint.textSize = m.distSp
+        unitPaint.textSize = m.unitSp
+        verbPaint.textSize = max(1f, m.verbSp)
+        streetPaint.textSize = m.streetSp
+        towPaint.textSize = max(1f, m.towardsSp)
+        towBoldPaint.textSize = max(1f, m.towardsSp)
+        shell.radiusTop = m.cardR
+        shell.radiusBottom = m.cardR
+    }
+
+    private val textColX get() = metrics.cardPadX + metrics.glyph + metrics.glyphGap
+    private val textColW get() = cardW - metrics.cardPadX - textColX
+    private val innerW get() = cardW - 2f * metrics.cardPadX
+
+    // fits the bound texts to the current glass width and tokens
+    private fun prepareText() {
+        val m = metrics
+        cardW = max(MapGeometry.CARD_MIN_W, min(m.cardW, maxCardW))
+        streetLineCount = 0
+        street = ""
+        if (maneuver == null || labels == null) { relayoutRows(); return }
+        verb = if (m.verbSp > 0f) ellipsize(verbFull, verbPaint, textColW) else ""
+        val main = mainFull
+        if (main != null) {
+            when {
+                m.streetInline -> street = ellipsize(main, streetPaint, textColW)
+                m.streetLines <= 1 -> street = ellipsize(main, streetPaint, innerW)
+                else -> breakStreet(main, m.streetLines)
+            }
+        }
+        if (m.towardsSp > 0f) {
+            val l = labels!!
+            towLead = if (exitFull.isNotEmpty() && namesFull.isNotEmpty()) "$exitFull  ·  " else exitFull
+            towWord = if (namesFull.isNotEmpty()) l.s.towards + " " else ""
+            towLeadW = towBoldPaint.measureText(towLead)
+            towWordW = towPaint.measureText(towWord)
+            val namesRoom = innerW - towTextX + m.cardPadX - towLeadW - towWordW
+            towNames = if (namesFull.isEmpty()) "" else ellipsize(namesFull, towBoldPaint, namesRoom)
+        } else {
+            towLead = ""; towWord = ""; towNames = ""
+        }
+        relayoutRows()
+    }
+
+    private val towTextX get() = metrics.cardPadX + metrics.towardsIcon + max(6f, metrics.towardsIcon * 0.45f)
+
+    // word-wraps the street over up to [lines] lines, the last one ellipsized
+    private fun breakStreet(text: String, lines: Int) {
+        val width = ceil(innerW).toInt().coerceAtLeast(1)
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, streetPaint, width)
+            .setMaxLines(lines)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .setIncludePad(false)
+            .build()
+        val n = min(layout.lineCount, min(lines, MAX_STREET_LINES))
+        for (i in 0 until n) {
+            val start = layout.getLineStart(i)
+            val end = layout.getLineEnd(i)
+            val cut = layout.getEllipsisCount(i)
+            streetLines[i] = if (cut > 0) text.substring(start, start + layout.getEllipsisStart(i)).trimEnd() + "…"
+            else text.substring(start, end).trimEnd()
+        }
+        streetLineCount = n
+        street = if (n > 0) streetLines[0]!! else ""
+    }
+
     private fun relayoutRows() {
-        val m = maneuver
+        val m = metrics
+        val man = maneuver
         showStreet = street.isNotEmpty()
-        showTowards = towLead.isNotEmpty() || towNames.isNotEmpty()
-        showLanes = m != null && laneCount > 0
-        var y = PAD_Y + ROW_H
-        if (showStreet) {
-            val top = y + STREET_GAP
-            streetBase = HudType.baseline(streetPaint, top, STREET_LH)
-            y = top + STREET_LH
+        showTowards = m.towardsSp > 0f && (towLead.isNotEmpty() || towNames.isNotEmpty())
+        showLanes = man != null && laneCount > 0 && lanesAllowed
+        var y = m.cardPadY + m.rowH
+        if (showStreet && !m.streetInline) {
+            streetTop = y + m.streetGap
+            y = streetTop + max(1, streetLineCount) * m.streetLh
         }
         if (showTowards) {
-            towardsTop = y + TOW_GAP
-            y = towardsTop + TOW_LH
+            towardsTop = y + m.towardsGap
+            y = towardsTop + m.towardsLh
         }
         if (showLanes) {
-            trayTop = y + TRAY_GAP
-            y = trayTop + TRAY_H
+            trayTop = y + m.trayGap
+            y = trayTop + m.trayH
         }
-        val h = y + PAD_Y
+        val h = y + m.cardPadY
         trayPrepared = false
-        if (h != panelH) requestLayout()
+        if (h != panelH || cardW != panelW) requestLayout()
     }
 
     override fun computePanel() {
-        panelW = CARD_W
-        if (maneuver == null) { panelH = PAD_Y * 2f + ROW_H; return }
-        var y = PAD_Y + ROW_H
-        if (showStreet) y += STREET_GAP + STREET_LH
-        if (showTowards) y += TOW_GAP + TOW_LH
-        if (showLanes) y += TRAY_GAP + TRAY_H
-        panelH = y + PAD_Y
+        val m = metrics
+        panelW = cardW
+        if (maneuver == null) { panelH = m.cardPadY * 2f + m.rowH; return }
+        var y = m.cardPadY + m.rowH
+        if (showStreet && !m.streetInline) y += m.streetGap + max(1, streetLineCount) * m.streetLh
+        if (showTowards) y += m.towardsGap + m.towardsLh
+        if (showLanes) y += m.trayGap + m.trayH
+        panelH = y + m.cardPadY
     }
 
     override fun onThemeChanged() { sprite = null; trayPrepared = false; applyColors() }
@@ -220,12 +310,14 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
         if (trayPrepared) return
         trayPrepared = true
         val t = theme
-        trayRect.set(PAD_X, trayTop, PAD_X + INNER_W, trayTop + TRAY_H)
+        val m = metrics
+        val k = m.trayH / BASE_TRAY_H
+        trayRect.set(m.cardPadX, trayTop, m.cardPadX + innerW, trayTop + m.trayH)
         trayPath.rewind()
-        trayPath.addRoundRect(trayRect, TRAY_R, TRAY_R, Path.Direction.CW)
+        trayPath.addRoundRect(trayRect, m.trayR, m.trayR, Path.Direction.CW)
         trayFill.color = if (t.night) GlassColor.alpha(0xFF000000.toInt(), 0.32f) else GlassColor.alpha(t.ink, 0.07f)
         val shadeA = t.thickA * 0.9f
-        trayShade.shader = LinearGradient(0f, trayTop, 0f, trayTop + 7f,
+        trayShade.shader = LinearGradient(0f, trayTop, 0f, trayTop + 7f * k,
             intArrayOf(GlassColor.alpha(t.edgeDark, shadeA), GlassColor.alpha(t.edgeDark, shadeA * 0.55f), GlassColor.clear(t.edgeDark)),
             floatArrayOf(0f, 0.3f, 1f), Shader.TileMode.CLAMP)
         trayMoved.set(trayPath); trayMoved.offset(0f, -1f)
@@ -238,78 +330,110 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
     private fun ensureSprite(): GlyphSprite? {
         val s = spec ?: return null
         sprite?.let { return it }
-        return GlyphSprites.get(s, GLYPH, u, theme, 1f, labelFace).also { sprite = it }
+        return GlyphSprites.get(s, metrics.glyph, u, theme, 1f, labelFace).also { sprite = it }
     }
 
     override fun drawContent(c: Canvas) {
         if (maneuver == null) return
         val t = theme
+        val m = metrics
+        val rowTop = m.cardPadY
         ensureSprite()?.let { s ->
-            glyphDst.set(PAD_X - s.padDp, PAD_Y - s.padDp, PAD_X - s.padDp + s.boxDp, PAD_Y - s.padDp + s.boxDp)
+            val gy = rowTop + (m.rowH - m.glyph) / 2f
+            glyphDst.set(m.cardPadX - s.padDp, gy - s.padDp, m.cardPadX - s.padDp + s.boxDp, gy - s.padDp + s.boxDp)
             c.drawBitmap(s.bitmap, null, glyphDst, spritePaint)
         }
-        val colTop = PAD_Y + (ROW_H - (DIST_LH + VERB_GAP + VERB_LH)) / 2f
-        if (distNum.isNotEmpty()) {
-            val base = HudType.baseline(distPaint, colTop, DIST_LH)
-            c.drawText(distNum, TEXT_COL_X, base, distPaint)
-            c.drawText(distUnit, TEXT_COL_X + distNumW + UNIT_GAP, base, unitPaint)
+        val second = when {
+            m.streetInline -> if (showStreet) m.verbGap + m.streetLh else 0f
+            m.verbSp > 0f -> m.verbGap + m.verbLh
+            else -> 0f
         }
-        c.drawText(verb, 0, verb.length, TEXT_COL_X, HudType.baseline(verbPaint, colTop + DIST_LH + VERB_GAP, VERB_LH), verbPaint)
-        if (showStreet) c.drawText(street, 0, street.length, PAD_X, streetBase, streetPaint)
+        val colTop = rowTop + (m.rowH - (m.distLh + second)) / 2f
+        val x = textColX
+        if (distNum.isNotEmpty()) {
+            val base = HudType.baseline(distPaint, colTop, m.distLh)
+            c.drawText(distNum, x, base, distPaint)
+            c.drawText(distUnit, x + distNumW + m.unitSp * 0.14f, base, unitPaint)
+        }
+        val below = colTop + m.distLh + m.verbGap
+        if (m.streetInline) {
+            if (showStreet) c.drawText(street, 0, street.length, x, HudType.baseline(streetPaint, below, m.streetLh), streetPaint)
+        } else {
+            if (m.verbSp > 0f) c.drawText(verb, 0, verb.length, x, HudType.baseline(verbPaint, below, m.verbLh), verbPaint)
+            if (showStreet) {
+                if (streetLineCount > 0) {
+                    for (i in 0 until streetLineCount) {
+                        val line = streetLines[i] ?: continue
+                        c.drawText(line, m.cardPadX, HudType.baseline(streetPaint, streetTop + i * m.streetLh, m.streetLh), streetPaint)
+                    }
+                } else {
+                    c.drawText(street, 0, street.length, m.cardPadX, HudType.baseline(streetPaint, streetTop, m.streetLh), streetPaint)
+                }
+            }
+        }
         if (showTowards) {
+            val icon = m.towardsIcon
             towardsIcon?.let { ic ->
-                val iy = towardsTop + (TOW_LH - TOW_ICON) / 2f
-                ic.setBounds(PAD_X.toInt(), iy.toInt(), (PAD_X + TOW_ICON).toInt(), (iy + TOW_ICON).toInt())
+                val iy = towardsTop + (m.towardsLh - icon) / 2f
+                ic.setBounds(m.cardPadX.toInt(), iy.toInt(), (m.cardPadX + icon).toInt(), (iy + icon).toInt())
                 ic.draw(c)
             }
-            val base = HudType.baseline(towPaint, towardsTop, TOW_LH)
-            var x = TOW_TEXT_X
-            if (towLead.isNotEmpty()) { c.drawText(towLead, x, base, towBoldPaint); x += towLeadW }
-            if (towWord.isNotEmpty()) { c.drawText(towWord, x, base, towPaint); x += towWordW }
-            if (towNames.isNotEmpty()) c.drawText(towNames, 0, towNames.length, x, base, towBoldPaint)
+            val base = HudType.baseline(towPaint, towardsTop, m.towardsLh)
+            var tx = towTextX
+            if (towLead.isNotEmpty()) { c.drawText(towLead, tx, base, towBoldPaint); tx += towLeadW }
+            if (towWord.isNotEmpty()) { c.drawText(towWord, tx, base, towPaint); tx += towWordW }
+            if (towNames.isNotEmpty()) c.drawText(towNames, 0, towNames.length, tx, base, towBoldPaint)
         }
         if (showLanes) drawLanes(c, t.text, t.text3)
     }
 
     private fun drawLanes(c: Canvas, lit: Int, dim: Int) {
         prepareTray()
+        val m = metrics
+        val k = m.trayH / BASE_TRAY_H
+        val trayH = m.trayH
         c.drawPath(trayPath, trayFill)
         c.save()
         c.clipPath(trayPath)
-        c.drawRect(trayRect.left, trayTop, trayRect.right, trayTop + 7f, trayShade)
+        c.drawRect(trayRect.left, trayTop, trayRect.right, trayTop + 7f * k, trayShade)
         val n = laneCount
-        val cellW = INNER_W / n
-        val gs = min(LANE_GLYPH, cellW - 6f)
+        val cellW = innerW / n
+        val gs = min(m.laneGlyph, cellW - 6f)
         val shader = poolShader
+        val markH = max(2.5f, 4f * k)
+        val markGap = max(4f, 6f * k)
         for (i in 0 until n) {
-            val x0 = PAD_X + cellW * i
+            val x0 = m.cardPadX + cellW * i
             val cx = x0 + cellW / 2f
             val level = laneLevel[i]
             if (level > 0) {
                 if (shader != null) {
                     val boxW = cellW * 0.8f
-                    c.unitOval(pool, shader, cx, trayTop + TRAY_H, boxW * 0.6f, TRAY_H * 0.75f, if (level == 2) 255 else 128)
+                    c.unitOval(pool, shader, cx, trayTop + trayH, boxW * 0.6f, trayH * 0.75f, if (level == 2) 255 else 128)
                 }
-                markRect.set(x0 + cellW * 0.26f, trayTop + TRAY_H - 10f, x0 + cellW * 0.74f, trayTop + TRAY_H - 6f)
+                markRect.set(x0 + cellW * 0.26f, trayTop + trayH - markGap - markH, x0 + cellW * 0.74f, trayTop + trayH - markGap)
                 mark.alpha = if (level == 2) 255 else 140
-                c.drawRoundRect(markRect, 2f, 2f, mark)
+                c.drawRoundRect(markRect, markH / 2f, markH / 2f, mark)
             }
             val dirs = laneDirs[i]
             val litMask = laneLit[i]
             val litColor = if (level == 2) lit else GlassColor.alpha(lit, 0.78f)
             c.save()
-            c.translate(cx, trayTop + TRAY_H / 2f)
+            c.translate(cx, trayTop + trayH / 2f)
             c.scale(gs / 40f, gs / 40f)
             c.translate(-20f + LaneGlyphs.nudge(dirs, lht), -20f)
             drawArrows(c, dirs, if (level > 0) litMask else 0, dim)
             if (level > 0) drawArrows(c, dirs and litMask, 0, litColor)
             c.restore()
             if (i > 0) {
-                var y = trayTop + 12f
-                val end = trayTop + TRAY_H - 12f
+                val inset = max(6f, 12f * k)
+                val on = max(4f, 7f * k)
+                val step = max(7f, 13f * k)
+                var y = trayTop + inset
+                val end = trayTop + trayH - inset
                 while (y < end) {
-                    c.drawRect(x0 - 1f, y, x0 + 1f, min(y + 7f, end), dash)
-                    y += 13f
+                    c.drawRect(x0 - 1f, y, x0 + 1f, min(y + on, end), dash)
+                    y += step
                 }
             }
         }
@@ -330,33 +454,12 @@ class ManeuverCardView @JvmOverloads constructor(context: Context, attrs: Attrib
     }
 
     private fun ellipsize(s: String, p: TextPaint, width: Float): CharSequence =
-        TextUtils.ellipsize(s, p, width, TextUtils.TruncateAt.END)
+        TextUtils.ellipsize(s, p, max(1f, width), TextUtils.TruncateAt.END)
 
     companion object {
-        const val CARD_W = 452f
-        const val PAD_X = 20f
-        const val PAD_Y = 18f
-        const val ROW_H = 108f
-        const val GLYPH = 108f
-        const val INNER_W = CARD_W - 2f * PAD_X
-        const val TEXT_COL_X = PAD_X + GLYPH + 16f
-        const val TEXT_COL_W = CARD_W - PAD_X - TEXT_COL_X
-        const val DIST_LH = 78f * 0.86f
-        const val UNIT_GAP = 36f * 0.14f
-        const val VERB_GAP = 12f
-        const val VERB_LH = 21f * 1.2f
-        const val STREET_GAP = 10f
-        const val STREET_LH = 40f * 1.04f
-        const val TOW_GAP = 6f
-        const val TOW_LH = 21f * 1.2f
-        const val TOW_ICON = 20f
-        const val TOW_TEXT_X = PAD_X + TOW_ICON + 9f
-        const val TRAY_GAP = 16f
-        const val TRAY_H = 70f
-        const val TRAY_R = 18f
-        const val LANE_GLYPH = 44f
         const val MAX_LANES = 16
-        /** Tallest card (street, sign line and lanes), for fitting the cluster stack. */
-        const val MAX_H = PAD_Y + ROW_H + STREET_GAP + STREET_LH + TOW_GAP + TOW_LH + TRAY_GAP + TRAY_H + PAD_Y
+        private const val MAX_STREET_LINES = 3
+        /** The mock's tray height; the tray's dashes, mark and shade scale from it. */
+        private const val BASE_TRAY_H = 70f
     }
 }
