@@ -65,4 +65,20 @@ public class DiLink5AssistOffProfileTest {
         // 4-arg constructor defaults SLW off.
         assertFalse(new DiLink5AssistOffProfile(true, true, true, true).isEnabled(Control.SLW));
     }
+
+    @Test
+    public void whileDrivingIsItsOwnDefaultOffKeyAndNotAControl() throws Exception {
+        assertEquals("assistOffWhileDriving", DiLink5AssistOffProfile.KEY_WHILE_DRIVING);
+        assertEquals("whileDriving", DiLink5AssistOffProfile.JSON_WHILE_DRIVING);
+        assertFalse(DiLink5AssistOffProfile.whileDrivingFromVehicle(null));
+        assertFalse(DiLink5AssistOffProfile.whileDrivingFromVehicle(new JSONObject()));
+        assertFalse(DiLink5AssistOffProfile.whileDrivingFromVehicle(
+                new JSONObject().put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, "yes")));
+        JSONObject vehicle = new JSONObject().put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, true);
+        assertTrue(DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
+        // On its own it selects nothing to switch off, so no run is scheduled.
+        DiLink5AssistOffProfile p = DiLink5AssistOffProfile.fromVehicle(vehicle);
+        assertFalse(p.anyEnabled());
+        assertEquals(5, p.toJson().length());
+    }
 }

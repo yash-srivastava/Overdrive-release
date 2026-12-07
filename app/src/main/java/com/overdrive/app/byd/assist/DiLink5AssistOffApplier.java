@@ -43,7 +43,8 @@ import org.json.JSONObject;
  *       change mid-run), so a rapid OFF→ON ends the old run and starts a fresh one that waits for
  *       readiness again.</li>
  *   <li>Readiness before any write: the TS assist adapter manager is connected AND the DiPilot CPD
- *       getter reports a real state (1 or 2) AND there is positive stationary evidence. Polled every
+ *       getter reports a real state (1 or 2) AND there is positive stationary evidence (not needed
+ *       with the while-driving opt-in, see below). Polled every
  *       {@link #READINESS_POLL_MS} for up to {@link #READINESS_DEADLINE_MS}; never ready, or no
  *       stationary evidence by then → the cycle is skipped and logged.</li>
  *   <li>Stationary only, with positive evidence ({@link DiLink5AssistOffPlan#motion}): a known
@@ -51,6 +52,11 @@ import org.json.JSONObject;
  *       unknown speed is NOT stationary. Checked immediately before every write: moving or no
  *       evidence ends the whole run for this cycle — assist behaviour is never changed under a
  *       moving driver, and there is no retry until the next ACC ON.</li>
+ *   <li>Unless the owner opted in to applying while driving
+ *       ({@link DiLink5AssistOffProfile#KEY_WHILE_DRIVING}, default off, snapshotted at the ACC edge
+ *       and re-read live like the control opt-ins): then moving or no evidence never ends the run
+ *       and the selected controls are written as soon as the adapter is ready, so the driver does
+ *       not switch them off by hand while driving.</li>
  *   <li>Live opt-in: before every write attempt the vehicle config is re-read
  *       ({@link DiLink5AssistOffGate#writeDenial}); a control must have been opted in at the ACC
  *       edge AND still be opted in, on DiLink 5, with the model still confirmed. A toggle switched
@@ -160,11 +166,29 @@ public final class DiLink5AssistOffApplier {
         final String modelId;
         final String modelSource;
         final DiLink5AssistOffProfile profile;
+        final boolean whileDriving;
 
-        Eligibility(String modelId, String modelSource, DiLink5AssistOffProfile profile) {
+        Eligibility(String modelId, String modelSource, DiLink5AssistOffProfile profile,
+                boolean whileDriving) {
             this.modelId = modelId;
             this.modelSource = modelSource;
             this.profile = profile;
+            this.whileDriving = whileDriving;
+        }
+
+        /**
+         * While-driving opt-in in force now: snapshot at the ACC edge AND the live config
+         * ({@link DiLink5AssistOffGate#whileDrivingAllowed}). Fail-closed: unreadable config is off.
+         */
+        boolean whileDriving() {
+            if (!whileDriving) return false;
+            try {
+                return DiLink5AssistOffGate.whileDrivingAllowed(true,
+                        DiLink5AssistOffProfile.whileDrivingFromVehicle(
+                                UnifiedConfigManager.getVehicle()));
+            } catch (Throwable failure) {
+                return false;
+            }
         }
 
         /**
@@ -202,7 +226,8 @@ public final class DiLink5AssistOffApplier {
             }
             DiLink5AssistOffProfile profile = DiLink5AssistOffProfile.fromVehicle(vehicle);
             if (!profile.anyEnabled()) return null;
-            return new Eligibility(modelId, modelSource, profile);
+            return new Eligibility(modelId, modelSource, profile,
+                    DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
         } catch (Throwable failure) {
             // Fail closed: an unreadable config never writes to the car.
             logger.debug("DI5 assist-off: config unreadable, not scheduling: " + failure.getMessage());
@@ -219,10 +244,10 @@ public final class DiLink5AssistOffApplier {
                 cycle, accGeneration, trigger, e.modelId, System.currentTimeMillis(), e.profile);
         File statusFile = resolveStatusFile(context);
         logger.info("DI5 assist-off: cycle " + cycle + " (" + trigger + ") model=" + e.modelId
-                + " profile " + e.profile);
+                + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : ""));
         publish(statusFile, status);
         try {
-            Object dp = awaitReadiness(context, collector, cycle, status, statusFile);
+            Object dp = awaitReadiness(context, collector, e, cycle, status, statusFile);
             if (dp == null) return;
             for (Control control : Control.values()) {
                 if (!e.profile.isEnabled(control)) continue;   // not opted in at the ACC edge
@@ -262,11 +287,13 @@ public final class DiLink5AssistOffApplier {
      * Waits for the assist adapter manager, a real CPD state AND positive stationary evidence
      * (known speed ≤ {@link #STATIONARY_MAX_KMH} or known gear P), all on the same poll. Returns the
      * DiPilot device, or null after writing a skip: never ready, no stationary evidence within the
-     * deadline ("no stationary evidence (speed and gear unknown)"), moving, or superseded.
+     * deadline ("no stationary evidence (speed and gear unknown)"), moving, or superseded. With the
+     * while-driving opt-in only the adapter and the CPD read are waited for.
      */
     private static Object awaitReadiness(
             Context context,
             BydDataCollector collector,
+            Eligibility e,
             long cycle,
             DiLink5AssistOffStatus status,
             File statusFile) throws InterruptedException {
@@ -293,14 +320,17 @@ public final class DiLink5AssistOffApplier {
             int gear = reading.gearMode;
             Motion motion = DiLink5AssistOffPlan.motion(speed, gear);
             String evidence = DiLink5AssistOffPlan.describeMotion(speed, gear);
-            if (motion == Motion.MOVING) {
+            boolean whileDriving = e.whileDriving();
+            if (DiLink5AssistOffPlan.motionEndsRun(motion, whileDriving)) {
                 endRun(status, statusFile, evidence
                         + " during the readiness wait; no further writes this cycle");
                 return null;
             }
-            if (adapterReady && motion == Motion.STATIONARY) {
+            boolean motionOk = DiLink5AssistOffPlan.motionAllowsWrite(motion, whileDriving);
+            if (adapterReady && motionOk) {
                 logger.info("DI5 assist-off: DiPilot assist adapter ready (getCpdStatus="
-                        + lastCpd + "), " + evidence);
+                        + lastCpd + "), " + evidence
+                        + (motion == Motion.STATIONARY ? "" : "; applying while driving (opt-in)"));
                 return dp;
             }
             if (adapterReady && !adapterLogged) {
@@ -316,7 +346,7 @@ public final class DiLink5AssistOffApplier {
                         ? evidence
                         : "not ready within " + (READINESS_DEADLINE_MS / 1000L)
                                 + " s (getCpdStatus=" + describe(lastCpd) + ")"
-                                + (motion == Motion.STATIONARY ? "" : "; " + evidence);
+                                + (motionOk ? "" : "; " + evidence);
                 endRun(status, statusFile, reason);
                 return null;
             }
@@ -375,7 +405,7 @@ public final class DiLink5AssistOffApplier {
                         publish(statusFile, status);
                         return true;
                     }
-                    if (!stationary(collector, status, statusFile,
+                    if (!motionAllowsWrite(collector, e, status, statusFile,
                             control.key() + " attempt " + (plan.attempts() + 1))) {
                         return false;
                     }
@@ -491,7 +521,7 @@ public final class DiLink5AssistOffApplier {
                         }
                         return true;
                     }
-                    if (!stationary(collector, status, statusFile,
+                    if (!motionAllowsWrite(collector, e, status, statusFile,
                             "dms attempt " + (plan.attempts() + 1))) {
                         return false;
                     }
@@ -574,23 +604,27 @@ public final class DiLink5AssistOffApplier {
     }
 
     /**
-     * Stationary gate run immediately before every write, with the strict rule of
+     * Motion gate run immediately before every write, with the strict rule of
      * {@link DiLink5AssistOffPlan#motion}: moving OR no positive evidence ends the run (status
-     * written), and nothing else is written this cycle.
+     * written), and nothing else is written this cycle. With the while-driving opt-in in force
+     * ({@link Eligibility#whileDriving()}, re-read here) the write goes ahead and is logged.
      */
-    private static boolean stationary(
-            BydDataCollector collector, DiLink5AssistOffStatus status, File statusFile,
-            String where) {
+    private static boolean motionAllowsWrite(
+            BydDataCollector collector, Eligibility e, DiLink5AssistOffStatus status,
+            File statusFile, String where) {
         DiLink5AssistOffStationaryReader.Reading reading =
                 resolveMotionEvidence(collector.getRuntimeContext(), collector);
         double speed = reading.speedKmh;
         int gear = reading.gearMode;
-        if (DiLink5AssistOffPlan.motion(speed, gear) != Motion.STATIONARY) {
-            endRun(status, statusFile, DiLink5AssistOffPlan.describeMotion(speed, gear)
-                    + " at " + where + "; no further writes this cycle");
-            return false;
+        Motion motion = DiLink5AssistOffPlan.motion(speed, gear);
+        if (motion == Motion.STATIONARY) return true;
+        String evidence = DiLink5AssistOffPlan.describeMotion(speed, gear);
+        if (DiLink5AssistOffPlan.motionAllowsWrite(motion, e.whileDriving())) {
+            logger.info("DI5 assist-off: " + where + " while " + evidence + " (while-driving opt-in)");
+            return true;
         }
-        return true;
+        endRun(status, statusFile, evidence + " at " + where + "; no further writes this cycle");
+        return false;
     }
 
     private static DiLink5AssistOffStationaryReader.Reading resolveMotionEvidence(

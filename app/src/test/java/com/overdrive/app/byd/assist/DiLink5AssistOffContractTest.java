@@ -122,25 +122,31 @@ public class DiLink5AssistOffContractTest {
         int gated = applier.indexOf("Eligibility eligibility = eligibility();");
         assertTrue(marked > 0 && gated > marked);
         // Readiness also waits for stationary evidence inside the same 90 s deadline; a moving car
-        // ends the run there, no evidence by the deadline skips the cycle.
+        // ends the run there, no evidence by the deadline skips the cycle. The owner's
+        // while-driving opt-in, re-read on every poll, lifts both.
         int readiness = applier.indexOf("private static Object awaitReadiness(");
         int sdk = applier.indexOf("private static boolean applySdkControl(");
         int dms = applier.indexOf("private static boolean applyDms(");
         assertTrue(readiness > 0 && sdk > readiness && dms > sdk);
         String readinessBody = applier.substring(readiness, sdk);
-        assertTrue(readinessBody.contains("if (adapterReady && motion == Motion.STATIONARY) {"));
-        assertTrue(readinessBody.contains("if (motion == Motion.MOVING) {"));
+        assertTrue(readinessBody.contains("boolean whileDriving = e.whileDriving();"));
+        assertTrue(readinessBody.contains(
+                "if (DiLink5AssistOffPlan.motionEndsRun(motion, whileDriving)) {"));
+        assertTrue(readinessBody.contains(
+                "boolean motionOk = DiLink5AssistOffPlan.motionAllowsWrite(motion, whileDriving);"));
+        assertTrue(readinessBody.contains("if (adapterReady && motionOk) {"));
         assertTrue(readinessBody.contains("SystemClock.elapsedRealtime() >= deadline"));
-        // The live config re-read (model, provenance, this control's opt-in) and the stationary
+        // The live config re-read (model, provenance, this control's opt-in) and the motion
         // check run immediately before every write, in that order, in both control paths.
         String sdkBody = applier.substring(sdk, dms);
         int sdkDenial = sdkBody.indexOf("String denied = e.denial(control);");
-        int sdkStationary = sdkBody.indexOf("if (!stationary(collector, status, statusFile,");
+        int sdkStationary = sdkBody.indexOf("if (!motionAllowsWrite(collector, e, status, statusFile,");
         assertTrue(sdkDenial > 0 && sdkStationary > sdkDenial);
         assertTrue(sdkBody.contains("wrote ? State.FAILED : State.DISABLED"));
         String dmsOnwards = applier.substring(dms);
         int dmsDenial = dmsOnwards.indexOf("String denied = e.denial(Control.DMS);");
-        int dmsStationary = dmsOnwards.indexOf("if (!stationary(collector, status, statusFile,");
+        int dmsStationary = dmsOnwards.indexOf(
+                "if (!motionAllowsWrite(collector, e, status, statusFile,");
         assertTrue(dmsDenial > 0 && dmsStationary > dmsDenial);
         assertTrue(applier.contains("UnifiedConfigManager.getVehicle()"));
         assertTrue(applier.contains("DiLink5AssistOffGate.writeDenial("));
@@ -247,7 +253,8 @@ public class DiLink5AssistOffContractTest {
     public void configSeedsFiveIndependentDefaultOffKeys() throws IOException {
         String config = read("app/src/main/java/com/overdrive/app/config/UnifiedConfigManager.kt");
         for (String key : new String[] {
-                "assistOffCpd", "assistOffLda", "assistOffElka", "assistOffDms", "assistOffSlw"}) {
+                "assistOffCpd", "assistOffLda", "assistOffElka", "assistOffDms", "assistOffSlw",
+                "assistOffWhileDriving"}) {
             assertTrue(key, config.contains(
                     "if (!vehicle.has(\"" + key + "\")) vehicle.put(\"" + key + "\", false)"));
         }
@@ -298,7 +305,16 @@ public class DiLink5AssistOffContractTest {
         assertTrue(script.contains("this._writeJson('/api/surveillance/config', body)"));
         assertTrue(script.contains("applyAssistOffUI() {"));
         assertTrue(script.contains("this.config.assistOffAvailable === true"));
-        assertTrue(script.contains("assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false }"));
+        assertTrue(script.contains("assistOff: { cpd: false, lda: false, elka: false, dms: false, "
+                + "slw: false, whileDriving: false }"));
+        // The while-driving opt-in row goes through the same confirmation, with its own text.
+        assertTrue(html.contains("id=\"survAssistOffWhileDrivingRow\""));
+        assertTrue(html.contains("id=\"survAssistOffWhileDriving\" disabled "
+                + "onchange=\"SurvSettings.toggleAssistOff('whileDriving')\""));
+        assertTrue(html.indexOf("id=\"survAssistOffWhileDrivingRow\"")
+                > html.indexOf("id=\"survAssistOffSlwRow\""));
+        assertTrue(toggleBody.contains("surveillance.assist_off_while_driving_confirm_title"));
+        assertTrue(toggleBody.contains("surveillance.assist_off_while_driving_confirm_body"));
         String english = read("app/src/main/assets/web/i18n/en.json");
         String hebrew = read("app/src/main/assets/web/i18n/he.json");
         assertTrue(english.contains("\"assist_off_cpd_desc\": \"For cars with no cabin-camera CPD switch, such as the Sealion 7 model:"));
@@ -311,6 +327,38 @@ public class DiLink5AssistOffContractTest {
             assertTrue("en.json missing " + key, english.contains(key));
             assertTrue("he.json missing " + key, hebrew.contains(key));
         }
+        for (String key : new String[] {
+                "\"assist_off_while_driving\"", "\"assist_off_while_driving_desc\"",
+                "\"assist_off_while_driving_confirm_title\"",
+                "\"assist_off_while_driving_confirm_body\""}) {
+            assertTrue("en.json missing " + key, english.contains(key));
+        }
+    }
+
+    @Test
+    public void whileDrivingOptInIsSnapshottedAtTheAccEdgeAndReReadLive() throws IOException {
+        String applier = read(APPLIER);
+        // Snapshot taken with the control opt-ins at the ACC edge ...
+        assertTrue(applier.contains("return new Eligibility(modelId, modelSource, profile,\n"
+                + "                    DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));"));
+        // ... and combined with a live re-read, failing closed to the stationary rule.
+        int method = applier.indexOf("boolean whileDriving() {");
+        assertTrue(method > 0);
+        String body = applier.substring(method, applier.indexOf("\n        }\n", method));
+        assertTrue(body.contains("if (!whileDriving) return false;"));
+        assertTrue(body.contains("DiLink5AssistOffGate.whileDrivingAllowed(true,"));
+        assertTrue(body.contains("UnifiedConfigManager.getVehicle()"));
+        assertTrue(body.contains("return false;"));
+        // The per-write motion gate consults the opt-in only after a non-stationary reading.
+        int gate = applier.indexOf("private static boolean motionAllowsWrite(");
+        assertTrue(gate > 0);
+        String gateBody = applier.substring(gate, applier.indexOf("\n    }\n", gate));
+        assertTrue(gateBody.contains("DiLink5AssistOffPlan.motionAllowsWrite(motion, e.whileDriving())"));
+        assertTrue(gateBody.contains("; no further writes this cycle"));
+        // API: read back with the profile, persisted under its own vehicle key.
+        String api = read("app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
+        assertTrue(api.contains("assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,"));
+        assertTrue(api.contains(".KEY_WHILE_DRIVING,"));
     }
 
     @Test

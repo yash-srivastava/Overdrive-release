@@ -149,6 +149,8 @@ public class VehicleControlApiHandler {
         boolean di5Selected = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
         response.put("profile",
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile.fromVehicle(vehicle).toJson());
+        response.put("whileDriving",
+                com.overdrive.app.byd.assist.DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
         response.put("modelId", modelId);
         response.put("modelSource", modelSource);
         response.put("modelConfirmed",
