@@ -18,8 +18,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import org.junit.Assume;
 import org.junit.Rule;
@@ -61,23 +63,24 @@ public class SegmentRecoveryRemountTest {
 
         List<Runnable> queued = new ArrayList<>();
         AtomicInteger dirReads = new AtomicInteger();
-        assertTrue(SegmentRecovery.requestVolumePass("SD card (queued test)", () -> {
+        Supplier<List<File>> dirs = () -> {
             dirReads.incrementAndGet();
             return Collections.singletonList(dir);
-        }, queued::add, 0));
+        };
+        assertTrue(SegmentRecovery.requestVolumePass("SD card (queued test)", dirs, queued::add, 0));
         try {
             assertTrue("the orphan sweep keeps it while the pass is queued", SegmentRecovery.isPending(tmp));
-            // A second edge for the same volume is folded into the queued pass; another volume gets its own.
-            assertFalse(SegmentRecovery.requestVolumePass("SD card (queued test)",
-                    () -> { throw new AssertionError("second pass"); }, queued::add, 0));
+            // A second edge for this volume runs its pass once more; another volume gets its own.
+            assertFalse(SegmentRecovery.requestVolumePass("SD card (queued test)", dirs, queued::add, 0));
             assertTrue(SegmentRecovery.requestVolumePass("USB drive (queued test)",
                     Collections::<File>emptyList, queued::add, 0));
             assertEquals(2, queued.size());
             assertEquals("not read before the pass runs", 0, dirReads.get());
         } finally {
-            for (Runnable r : queued) r.run();
+            runAll(queued);
         }
-        assertEquals("read once, when the pass runs", 1, dirReads.get());
+        assertEquals("the pass queued one more for the second edge", 3, queued.size());
+        assertEquals("read when each pass runs", 2, dirReads.get());
         assertFalse("attempted by the pass", SegmentRecovery.isPending(tmp));
         assertTrue("kept: the journal could not be rebuilt", tmp.exists());
         // The pass is over: the next remount of that volume gets a pass of its own.
@@ -86,30 +89,124 @@ public class SegmentRecoveryRemountTest {
     }
 
     @Test
-    public void remountWhileThatVolumesPassRunsIsSkipped() throws Exception {
+    public void remountWhileThatVolumesPassRunsGetsOneMorePassAfterIt() throws Exception {
         File dir = temp.newFolder("usb-recordings");
         CountDownLatch inPass = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        Thread[] pass = new Thread[1];
-        assertTrue(SegmentRecovery.requestVolumePass("USB drive (running test)", () -> {
-            inPass.countDown();
-            await(release);
+        AtomicInteger dirReads = new AtomicInteger();
+        // The card drops while the first pass rebuilds, and is back before it ends.
+        Supplier<List<File>> dirs = () -> {
+            if (dirReads.incrementAndGet() == 1) {
+                inPass.countDown();
+                await(release);
+            }
             return Collections.singletonList(dir);
-        }, r -> {
-            pass[0] = new Thread(r, "test-volume-pass");
-            pass[0].start();
-        }, 0));
+        };
+        List<Thread> passes = Collections.synchronizedList(new ArrayList<Thread>());
+        Executor threads = r -> {
+            Thread t = new Thread(r, "test-volume-pass");
+            passes.add(t);
+            t.start();
+        };
+        assertTrue(SegmentRecovery.requestVolumePass("USB drive (running test)", dirs, threads, 0));
         try {
             assertTrue(inPass.await(5, TimeUnit.SECONDS));
-            assertFalse(SegmentRecovery.requestVolumePass("USB drive (running test)",
-                    () -> { throw new AssertionError("second pass"); }, Runnable::run, 0));
+            assertFalse("not alongside the running pass",
+                    SegmentRecovery.requestVolumePass("USB drive (running test)", dirs, threads, 0));
+            assertEquals(1, passes.size());
         } finally {
             release.countDown();
-            pass[0].join(5_000);
+            // Each pass starts the next one before it ends.
+            for (int i = 0; i < passes.size() && i < 5; i++) passes.get(i).join(5_000);
         }
-        assertFalse(pass[0].isAlive());
+        assertEquals("one more pass after the running one", 2, passes.size());
+        for (Thread t : passes) assertFalse(t.isAlive());
+        assertEquals("which read the folders again", 2, dirReads.get());
         assertTrue(SegmentRecovery.requestVolumePass("USB drive (running test)",
                 Collections::<File>emptyList, Runnable::run, 0));
+    }
+
+    @Test
+    public void severalRemountsDuringOnePassGiveOneMorePass() throws IOException {
+        File dir = temp.newFolder("sd-flapping");
+        List<Runnable> queued = new ArrayList<>();
+        AtomicInteger dirReads = new AtomicInteger();
+        Supplier<List<File>> dirs = () -> {
+            dirReads.incrementAndGet();
+            return Collections.singletonList(dir);
+        };
+        assertTrue(SegmentRecovery.requestVolumePass("SD card (flapping test)", dirs, queued::add, 0));
+        try {
+            for (int i = 0; i < 3; i++) {
+                assertFalse(SegmentRecovery.requestVolumePass("SD card (flapping test)", dirs, queued::add, 0));
+            }
+            assertEquals(1, queued.size());
+            run(queued, 0);
+            assertEquals("three edges, one more pass", 2, queued.size());
+            run(queued, 1);
+            assertEquals("and none after it", 2, queued.size());
+            assertEquals(2, dirReads.get());
+        } finally {
+            runAll(queued);
+        }
+        assertTrue(SegmentRecovery.requestVolumePass("SD card (flapping test)",
+                Collections::<File>emptyList, Runnable::run, 0));
+    }
+
+    @Test
+    public void theSweepKeepsSparingOrphansFromAPassToTheNextOne() throws IOException {
+        File other = temp.newFolder("sd-other");
+        File tmp = orphan(temp.newFolder("sd-handover"), "cam_old", TWO_HOURS_MS);
+        List<Runnable> queued = new ArrayList<>();
+        // Neither pass scans the orphan's folder: only the pass marker keeps it pending.
+        Supplier<List<File>> dirs = () -> Collections.singletonList(other);
+        assertTrue(SegmentRecovery.requestVolumePass("SD card (hand-over test)", dirs, queued::add, 0));
+        try {
+            assertFalse(SegmentRecovery.requestVolumePass("SD card (hand-over test)", dirs, queued::add, 0));
+            run(queued, 0);
+            assertEquals(2, queued.size());
+            assertTrue("still spared while the next pass is queued", SegmentRecovery.isPending(tmp));
+            run(queued, 1);
+        } finally {
+            runAll(queued);
+        }
+        assertFalse("back to the journal-age window once both passes ended", SegmentRecovery.isPending(tmp));
+    }
+
+    @Test
+    public void aPassThatCannotStartLeavesNoMarkerBehind() throws IOException {
+        File tmp = orphan(temp.newFolder("sd-no-thread"), "cam_old", TWO_HOURS_MS);
+        String sd = "SD card (no-thread test)";
+        assertFalse(SegmentRecovery.requestVolumePass(sd, Collections::<File>emptyList,
+                r -> { throw new IllegalStateException("no thread"); }, 0));
+        assertFalse("no marker after a first pass that could not start", SegmentRecovery.isPending(tmp));
+        // The first pass starts; its follow-up finds no thread.
+        List<Runnable> queued = new ArrayList<>();
+        Executor once = r -> {
+            if (!queued.isEmpty()) throw new IllegalStateException("no thread");
+            queued.add(r);
+        };
+        assertTrue(SegmentRecovery.requestVolumePass(sd, Collections::<File>emptyList, once, 0));
+        assertFalse(SegmentRecovery.requestVolumePass(sd, Collections::<File>emptyList, once, 0));
+        run(queued, 0);
+        assertFalse("nor after a follow-up that could not start", SegmentRecovery.isPending(tmp));
+        assertTrue(SegmentRecovery.requestVolumePass(sd, Collections::<File>emptyList, Runnable::run, 0));
+    }
+
+    @Test
+    public void aRemountIsNeverLostBetweenThePassAndItsRerunCheck() throws IOException {
+        String recovery = read("app/src/main/java/com/overdrive/app/surveillance/SegmentRecovery.java");
+        // A request sets its rerun under the marker lock, and a pass ending takes it under that lock.
+        assertTrue(recovery.contains("        synchronized (volumePasses) {\n"
+                + "            if (!volumePasses.add(volume)) {\n"
+                + "                volumeRerun.add(volume);\n"
+                + "                return false;\n"
+                + "            }\n"
+                + "        }\n"));
+        assertTrue(recovery.contains("                synchronized (volumePasses) {\n"
+                + "                    again = volumeRerun.remove(volume);\n"
+                + "                    if (!again) volumePasses.remove(volume);\n"
+                + "                }\n"));
     }
 
     @Test
@@ -272,6 +369,16 @@ public class SegmentRecoveryRemountTest {
         assertTrue(sweep.contains("if (com.overdrive.app.surveillance.SegmentRecovery.isPending(f)) continue;"));
         assertFalse(sweep.contains("requestVolumePass"));
         assertFalse(sweep.contains("requestInterruptedClipRecovery"));
+    }
+
+    /** Runs queued pass {@code i}, once. */
+    private static void run(List<Runnable> queued, int i) {
+        queued.set(i, () -> { }).run();
+    }
+
+    /** Runs what is still queued, passes queued meanwhile included (at most 5: one that keeps queuing fails). */
+    private static void runAll(List<Runnable> queued) {
+        for (int i = 0; i < queued.size() && i < 5; i++) run(queued, i);
     }
 
     private static void await(CountDownLatch latch) {

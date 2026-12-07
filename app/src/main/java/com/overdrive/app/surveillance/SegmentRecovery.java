@@ -49,6 +49,8 @@ public final class SegmentRecovery {
     /** Volumes whose remount pass is queued or running; sweeps keep every journaled orphan meanwhile. */
     private static final Set<String> volumePasses =
             Collections.synchronizedSet(new HashSet<String>());
+    /** Volumes back again during their pass, which then runs once more (guarded by volumePasses). */
+    private static final Set<String> volumeRerun = new HashSet<>();
     /** Startup and remount passes run one at a time. */
     private static final Object PASS_LOCK = new Object();
 
@@ -80,7 +82,8 @@ public final class SegmentRecovery {
     /**
      * One pass for a recordings volume that is back: a card pulled while recording can restart
      * the daemon, whose startup passes then run without it. {@code dirs} is read once the pass
-     * holds the pass lock; a request while that volume's pass is queued or running is dropped.
+     * holds the pass lock; requests while that volume's pass is queued or running make it run
+     * once more after it.
      * @return true when a pass was queued
      */
     public static boolean requestVolumePass(String volume, Supplier<List<File>> dirs) {
@@ -91,7 +94,18 @@ public final class SegmentRecovery {
 
     static boolean requestVolumePass(String volume, Supplier<List<File>> dirs, Executor executor,
             long settleMs) {
-        if (!volumePasses.add(volume)) return false;
+        synchronized (volumePasses) {
+            if (!volumePasses.add(volume)) {
+                volumeRerun.add(volume);
+                return false;
+            }
+        }
+        return schedule(volume, dirs, executor, settleMs);
+    }
+
+    /** Starts a pass for {@code volume}, whose marker is already set. */
+    private static boolean schedule(String volume, Supplier<List<File>> dirs, Executor executor,
+            long settleMs) {
         Runnable pass = () -> {
             try {
                 if (settleMs > 0) Thread.sleep(settleMs);
@@ -110,13 +124,22 @@ public final class SegmentRecovery {
                 logger.warn("Interrupted-clip recovery after the " + volume + " came back failed: "
                         + t.getMessage());
             } finally {
-                volumePasses.remove(volume);
+                boolean again;
+                synchronized (volumePasses) {
+                    again = volumeRerun.remove(volume);
+                    if (!again) volumePasses.remove(volume);
+                }
+                // The marker stays set into the next pass: the sweep keeps sparing its orphans.
+                if (again) schedule(volume, dirs, executor, settleMs);
             }
         };
         try {
             executor.execute(pass);
         } catch (Throwable t) {
-            volumePasses.remove(volume);
+            synchronized (volumePasses) {
+                volumeRerun.remove(volume);
+                volumePasses.remove(volume);
+            }
             return false;
         }
         return true;
