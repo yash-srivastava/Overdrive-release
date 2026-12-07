@@ -1480,6 +1480,8 @@ public class HardwareEventRecorderGpu {
     static final long DRAINER_DEQUEUE_TIMEOUT_US = 50_000L;
     // Synchronous final drain in closeEventRecording keeps its short wait.
     static final long SYNC_DRAIN_DEQUEUE_TIMEOUT_US = 10_000L;
+    // Idle disk writer backstop only; stops interrupt the poll. Keep under WRITER_JOIN_MS.
+    static final long DISK_WRITER_IDLE_POLL_MS = 1_000L;
     // Set by each drainEncoderInternal pass, read by its caller (same thread).
     private boolean lastDrainPassWaitedInCodec;
     // Set by release() before its final stopDrainerThread() so any nested
@@ -6420,7 +6422,7 @@ public class HardwareEventRecorderGpu {
             final long maxEmptySleepMs = 16L;
             while (drainerRunning) {
                 try {
-                    int drained = drainEncoderInternal(DRAINER_DEQUEUE_TIMEOUT_US);
+                    int drained = drainEncoderInternal(DRAINER_DEQUEUE_TIMEOUT_US, true);
                     if (drained > 0) {
                         // Real work flowed — reset backoff and skip sleep.
                         // Next iteration's blocking dequeue paces us.
@@ -6709,15 +6711,13 @@ public class HardwareEventRecorderGpu {
             // what keeps the encoder's output moving under load.
             com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             logger.info("Disk writer thread started");
-            // SOTA: take(50ms) instead of poll()+sleep(4ms). The blocking take
-            // wakes the writer the instant the drainer pushes a packet, so the
-            // queue stays shallow and the encoder's input surface never fills.
-            // The 50 ms timeout is just a periodic liveness check so the loop
-            // can observe diskWriterRunning=false during teardown.
+            // Blocking poll: an offer wakes the writer at once. Stops clear
+            // diskWriterRunning then interrupt (stopDiskWriterThread), so the
+            // timeout is only a backstop; new stop paths must go through it.
             while (diskWriterRunning || !muxerWriteQueue.isEmpty()) {
                 MuxerPacket packet = null;
                 try {
-                    packet = muxerWriteQueue.pollFirst(50,
+                    packet = muxerWriteQueue.pollFirst(DISK_WRITER_IDLE_POLL_MS,
                             java.util.concurrent.TimeUnit.MILLISECONDS);
                     if (packet == null) continue;
                     // FLUSH_HISTORY control job (pre-record/slow-SD fix):
@@ -7088,7 +7088,7 @@ public class HardwareEventRecorderGpu {
      *         not new frames produced by the encoder this tick).
      */
     private int drainEncoderInternal() {
-        return drainEncoderInternal(SYNC_DRAIN_DEQUEUE_TIMEOUT_US);
+        return drainEncoderInternal(SYNC_DRAIN_DEQUEUE_TIMEOUT_US, false);
     }
 
     /**
@@ -7103,7 +7103,7 @@ public class HardwareEventRecorderGpu {
             && waitedNs >= timeoutUs * 1000L / 2L;
     }
 
-    private int drainEncoderInternal(long firstDequeueTimeoutUs) {
+    private int drainEncoderInternal(long firstDequeueTimeoutUs, boolean oneFramePerPass) {
         lastDrainPassWaitedInCodec = false;
         if (encoder == null) {
             return 0;
@@ -7250,10 +7250,9 @@ public class HardwareEventRecorderGpu {
         // SOTA Tier-A: first dequeue uses a short blocking timeout so the
         // drainer wakes the moment the encoder produces a packet (no 16 ms
         // poll-sleep gap between encoder-finish and drain). Subsequent
-        // dequeues in the same tick stay non-blocking (timeout=0) so we
-        // drain every available packet before yielding to the outer
-        // sleep — this is what handles pre-record flush bursts and HEVC
-        // I-frame catch-up without back-pressuring the input surface.
+        // dequeues in the same call stay non-blocking (timeout=0). The close
+        // path drains every available packet; a drainer pass stops after one
+        // coded frame (oneFramePerPass, end of the loop).
         boolean firstDequeue = true;
         while (true) {
             int outputBufferIndex;
@@ -7518,6 +7517,9 @@ public class HardwareEventRecorderGpu {
                     }
                 }
             }
+            // Drainer pass: one coded frame, then return; the next blocking dequeue
+            // returns at once if another is ready. Saves the empty dequeue each pass ended with.
+            if (oneFramePerPass && framesDrained > 0) break;
         }
         return framesDrained;
     }
