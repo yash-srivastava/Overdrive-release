@@ -22,7 +22,7 @@ import java.lang.reflect.Proxy;
  * {@code BYDAutoOtaDevice}. Instead, Bosch Vehicle HAL forwards PEPS key-battery bursts on
  * {@code 0x180} to VHAL property {@code 0x2140440a} ({@code KEY_BATTERY_LEVELR}), which
  * {@code CarAdapterService} dispatches unconditionally to
- * {@code CarGeneralAdapterManager.OnCarGeneralChangedListener} under the normal app UID.
+ * {@code OnCarGeneralChangedListener} under the normal app UID.
  *
  * <p>Observed live burst signatures on Sealion 7 (locked, ACC OFF):
  * <ul>
@@ -40,6 +40,11 @@ import java.lang.reflect.Proxy;
  */
 final class Sealion7KeyFobReceiver {
     private static final String TAG = "Sealion7KeyFobReceiver";
+    static final String LISTENER_CLASS =
+            "com.ts.lib.caradapter.general.OnCarGeneralChangedListener";
+    static final String PACKET_CLASS =
+            "com.ts.lib.caradapter.general.GeneralPacket";
+    static final String PACKET_VALUE_GETTER = "getKeyBatteryLevelR";
     static final int PROP_KEY_BATTERY_LEVELR = 0x2140440a;
     static final int MASK_AWAY = 4;
     static final int MASK_NEAR = 8;
@@ -53,6 +58,11 @@ final class Sealion7KeyFobReceiver {
         void emit(int rawMask, long observedAtMs);
     }
 
+    interface BurstObserver {
+        void onBurst(int frames, boolean nonZero, long silenceMs, String outcome);
+        void onAway(long silenceMs);
+    }
+
     /**
      * Pure classifier for {@code 0x2140440a} frame bursts. Separates passive 4–8 frame
      * {@code val == 0} PEPS presence bursts from active {@code val != 0} / oversized button-auth
@@ -64,6 +74,7 @@ final class Sealion7KeyFobReceiver {
      * while a genuine approach after being away emits {@link #MASK_AWAY} then {@link #MASK_NEAR}.
      */
     static final class BurstClassifier {
+        private final BurstObserver observer;
         private boolean inBurst;
         private long burstStartMs = -1L;
         private long lastFrameMs = -1L;
@@ -72,6 +83,14 @@ final class Sealion7KeyFobReceiver {
         private long lastBurstAtMs = -1L;
         private long silenceHoldMs = PRESENCE_HOLD_MS;
         private boolean awayEmitted;
+
+        BurstClassifier() {
+            this(null);
+        }
+
+        BurstClassifier(BurstObserver observer) {
+            this.observer = observer;
+        }
 
         synchronized void reset(long nowMs, boolean armPostLockSettle, long postLockQuietMs) {
             inBurst = false;
@@ -122,7 +141,9 @@ final class Sealion7KeyFobReceiver {
 
         private void emitAwayIfSilentLocked(long nowMs, EventSink sink) {
             if (!awayEmitted && lastBurstAtMs >= 0L && nowMs - lastBurstAtMs >= silenceHoldMs) {
+                long silenceMs = nowMs - lastBurstAtMs;
                 awayEmitted = true;
+                if (observer != null) observer.onAway(silenceMs);
                 sink.emit(MASK_AWAY, nowMs);
             }
         }
@@ -132,7 +153,8 @@ final class Sealion7KeyFobReceiver {
             boolean nonZero = burstHasNonZero;
             long startMs = burstStartMs;
             long atMs = lastFrameMs;
-            boolean hadRealSilence = lastBurstAtMs >= 0L && (startMs - lastBurstAtMs) >= silenceHoldMs;
+            long silenceMs = lastBurstAtMs >= 0L ? (startMs - lastBurstAtMs) : -1L;
+            boolean hadRealSilence = silenceMs >= silenceHoldMs;
             inBurst = false;
             burstStartMs = -1L;
             frameCount = 0;
@@ -141,15 +163,30 @@ final class Sealion7KeyFobReceiver {
             lastBurstAtMs = atMs;
             awayEmitted = false;
             if (nonZero || count > MAX_PROXIMITY_FRAMES || count < MIN_PROXIMITY_FRAMES) {
+                if (observer != null) observer.onBurst(count, nonZero, silenceMs, "rejected");
                 return;
             }
             if (hadRealSilence) {
+                if (observer != null) observer.onBurst(count, false, silenceMs, "near");
                 sink.emit(MASK_NEAR, atMs);
+            } else if (observer != null) {
+                observer.onBurst(count, false, silenceMs, "refresh");
             }
         }
     }
 
-    private final BurstClassifier classifier = new BurstClassifier();
+    private final BurstClassifier classifier = new BurstClassifier(new BurstObserver() {
+        @Override
+        public void onBurst(int frames, boolean nonZero, long silenceMs, String outcome) {
+            Log.i(TAG, "Burst frames=" + frames + " nonZero=" + nonZero
+                    + " silenceMs=" + silenceMs + " outcome=" + outcome);
+        }
+
+        @Override
+        public void onAway(long silenceMs) {
+            Log.i(TAG, "Silence elapsed (" + silenceMs + "ms) -> away");
+        }
+    });
     private final Runnable wakeLoop;
     private volatile Object adapter;
     private volatile Object listener;
@@ -182,9 +219,9 @@ final class Sealion7KeyFobReceiver {
                     context, null, null, "general", 8, 80L);
             if (general == null) return false;
             ClassLoader loader = general.getClass().getClassLoader();
-            Class<?> listenerType = Class.forName(
-                    "com.ts.lib.caradapter.general.CarGeneralAdapterManager$OnCarGeneralChangedListener",
-                    false, loader);
+            Class<?> listenerType = Class.forName(LISTENER_CLASS, false, loader);
+            Class<?> packetType = Class.forName(PACKET_CLASS, false, loader);
+            Method getKeyBatteryLevelR = packetType.getMethod(PACKET_VALUE_GETTER);
             Method subscribe = general.getClass().getMethod("subscribeCarGeneralCallback", listenerType);
             Method unsubscribe = general.getClass().getMethod("unsubscribeCarGeneralCallback", listenerType);
             classifier.reset(SystemClock.elapsedRealtime(), armPostLockSettle, postLockQuietMs);
@@ -204,7 +241,7 @@ final class Sealion7KeyFobReceiver {
                                 && (Integer) args[0] == PROP_KEY_BATTERY_LEVELR
                                 && args[2] != null) {
                             try {
-                                Object val = args[2].getClass().getMethod("getIntValue").invoke(args[2]);
+                                Object val = getKeyBatteryLevelR.invoke(args[2]);
                                 if (val instanceof Integer) {
                                     EventSink currentSink = activeSink;
                                     if (currentSink != null) {
@@ -221,13 +258,18 @@ final class Sealion7KeyFobReceiver {
             adapter = general;
             listener = proxy;
             unsubscribeMethod = unsubscribe;
-            subscribe.invoke(general, proxy);
+            Object subscribed = subscribe.invoke(general, proxy);
+            if (Boolean.FALSE.equals(subscribed)) {
+                Log.w(TAG, "subscribeCarGeneralCallback returned false");
+                deactivate();
+                return false;
+            }
             Log.i(TAG, "Subscribed to CarGeneralAdapterManager 0x2140440a (postLockSettle="
                     + armPostLockSettle + ")");
             return true;
         } catch (Throwable failed) {
             Log.w(TAG, "Failed to subscribe to CarGeneralAdapterManager: "
-                    + failed.getClass().getSimpleName());
+                    + failed.getClass().getSimpleName() + ": " + failed.getMessage());
             deactivate();
             return false;
         }

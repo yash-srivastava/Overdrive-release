@@ -207,4 +207,48 @@ public class Sealion7KeyFobReceiverTest {
         assertEquals(Sealion7KeyFobReceiver.MASK_AWAY, events.get(0).mask);
         assertEquals(Long.MAX_VALUE, classifier.wakeInMs(awayAt + 1_000L));
     }
+
+    @Test
+    public void reflectionTargetsMatchSealion7TsFrameworkGeneralContract() {
+        assertEquals("com.ts.lib.caradapter.general.OnCarGeneralChangedListener",
+                Sealion7KeyFobReceiver.LISTENER_CLASS);
+        assertEquals("com.ts.lib.caradapter.general.GeneralPacket",
+                Sealion7KeyFobReceiver.PACKET_CLASS);
+        assertEquals("getKeyBatteryLevelR", Sealion7KeyFobReceiver.PACKET_VALUE_GETTER);
+        assertEquals(0x2140440a, Sealion7KeyFobReceiver.PROP_KEY_BATTERY_LEVELR);
+    }
+
+    @Test
+    public void burstObserverReportsRefreshAwayNearAndRejectedOutcomes() {
+        List<String> observed = new ArrayList<>();
+        Sealion7KeyFobReceiver.BurstClassifier classifier = new Sealion7KeyFobReceiver.BurstClassifier(
+                new Sealion7KeyFobReceiver.BurstObserver() {
+                    @Override
+                    public void onBurst(int frames, boolean nonZero, long silenceMs, String outcome) {
+                        observed.add(outcome + ":" + frames + ":" + nonZero + ":" + silenceMs);
+                    }
+
+                    @Override
+                    public void onAway(long silenceMs) {
+                        observed.add("away:" + silenceMs);
+                    }
+                });
+        List<Event> events = new ArrayList<>();
+        classifier.reset(0L, true, 10_000L);
+
+        feedBurst(classifier, 10_000L, new int[]{0, 0, 0, 0, 0, 0}, events);
+        long firstEnd = 10_250L;
+        classifier.tick(firstEnd + Sealion7KeyFobReceiver.PRESENCE_HOLD_MS,
+                (mask, at) -> events.add(new Event(mask, at)));
+        feedBurst(classifier, firstEnd + Sealion7KeyFobReceiver.PRESENCE_HOLD_MS + 5_000L,
+                new int[]{0, 0, 0, 0, 0, 0}, events);
+        feedBurst(classifier, firstEnd + Sealion7KeyFobReceiver.PRESENCE_HOLD_MS + 15_000L,
+                new int[]{2, 0, 0, 0, 0, 0, 0, 0, 0}, events);
+
+        assertEquals(4, observed.size());
+        assertEquals("refresh:6:false:10000", observed.get(0));
+        assertEquals("away:60000", observed.get(1));
+        assertEquals("near:6:false:65000", observed.get(2));
+        assertTrue(observed.get(3).startsWith("rejected:9:true:"));
+    }
 }
