@@ -42,4 +42,15 @@ class GlassHomeRuleTest {
         assertTrue(home("com.byd.launcher", "com.byd.launcher.Trampoline", seen = false, daemon = true))
         assertTrue(home(null, null, seen = false, daemon = true))
     }
+
+    @Test
+    fun overDrivesOwnHomeKeepsTheWidgetsOffInEitherMode() {
+        // Home Screen mode over its home, and Over every app: its own cards show the same data
+        assertTrue(GlassHomeRule.awayFromScreen(homeHidden = false, ourHomeInFront = true))
+        assertTrue(GlassHomeRule.awayFromScreen(homeHidden = true, ourHomeInFront = true))
+        // another launcher's home in Home Screen mode, and any app in Over every app: unchanged
+        assertFalse(GlassHomeRule.awayFromScreen(homeHidden = false, ourHomeInFront = false))
+        // any app in Home Screen mode
+        assertTrue(GlassHomeRule.awayFromScreen(homeHidden = true, ourHomeInFront = false))
+    }
 }
