@@ -2545,19 +2545,19 @@
     "di5_parked_keepalive_save_failed": "Impossible d'enregistrer le maintien d'éveil DI5 à l'arrêt",
     "assist_off_section": "DiLink 5 (Sealion 7) : désactiver des aides à la conduite à chaque mise du contact",
     "assist_off_cpd": "Détection de présence d'enfants désactivée à chaque mise du contact",
-    "assist_off_cpd_desc": "Pour les voitures sans interrupteur CPD par caméra d'habitacle, comme la Sealion 7 : le réglage CPD DiPilot est désactivé dès que le service d'assistance de la voiture est prêt après chaque démarrage, puis relu pour confirmation. Appliqué uniquement à l'arrêt.",
+    "assist_off_cpd_desc": "Pour les voitures sans interrupteur CPD par caméra d'habitacle, comme la Sealion 7 : le réglage CPD DiPilot est désactivé dès que le service d'assistance de la voiture est prêt après chaque démarrage, puis relu pour confirmation. Appliqué uniquement à l'arrêt, sauf si « Appliquer même si vous roulez déjà » est activé.",
     "assist_off_lda": "Mode d'aide au maintien de voie désactivé à chaque mise du contact",
-    "assist_off_lda_desc": "Désactive le mode d'aide au maintien de voie (appelé LKA dans le menu de la voiture) après chaque démarrage et le relit pour confirmation. La voiture réinitialise ce mode à chaque cycle d'alimentation, l'opération est donc répétée à chaque mise du contact. Appliqué uniquement à l'arrêt.",
+    "assist_off_lda_desc": "Désactive le mode d'aide au maintien de voie (appelé LKA dans le menu de la voiture) après chaque démarrage et le relit pour confirmation. La voiture réinitialise ce mode à chaque cycle d'alimentation, l'opération est donc répétée à chaque mise du contact. Appliqué uniquement à l'arrêt, sauf si « Appliquer même si vous roulez déjà » est activé.",
     "assist_off_elka": "Maintien de voie d'urgence désactivé à chaque mise du contact",
-    "assist_off_elka_desc": "Désactive le maintien de voie d'urgence (ELKA) après chaque démarrage et le relit pour confirmation. L'ELKA peut braquer le volant ; ne le désactivez que si vous l'acceptez. Appliqué uniquement à l'arrêt.",
+    "assist_off_elka_desc": "Désactive le maintien de voie d'urgence (ELKA) après chaque démarrage et le relit pour confirmation. L'ELKA peut braquer le volant ; ne le désactivez que si vous l'acceptez. Appliqué uniquement à l'arrêt, sauf si « Appliquer même si vous roulez déjà » est activé.",
     "assist_off_dms": "Surveillance du conducteur (Cabin Perception) désactivée à chaque mise du contact",
     "assist_off_dms_desc": "Demande au service de paramètres de la voiture de désactiver les interrupteurs de surveillance du conducteur (surveillance, fatigue, attention) après chaque démarrage. Cette méthode ne permet pas de relecture : l'état indique seulement que la demande a été envoyée ; vérifiez Paramètres › Cabin Perception sur la voiture.",
     "assist_off_section_d50f": "Surveillance du conducteur et avertissement de limite de vitesse : les désactiver à chaque mise du contact",
     "assist_off_slw": "Avertissement de limite de vitesse désactivé à chaque mise du contact",
-    "assist_off_slw_desc": "Désactive l'avertissement de limite de vitesse (SLW) après chaque démarrage, puis le relit pour confirmation. Appliqué uniquement à l'arrêt.",
+    "assist_off_slw_desc": "Désactive l'avertissement de limite de vitesse (SLW) après chaque démarrage, puis le relit pour confirmation. Appliqué uniquement à l'arrêt, sauf si « Appliquer même si vous roulez déjà » est activé.",
     "assist_off_dms_desc_d50f": "Désactive les interrupteurs du système de surveillance du conducteur, de l'alerte de fatigue et de l'alerte de distraction après chaque démarrage, puis les relit pour confirmation. Appliqué uniquement à l'arrêt.",
     "assist_off_confirm_title": "Désactiver une aide à la conduite à chaque mise du contact ?",
-    "assist_off_confirm_body": "Cette option désactive une aide à la conduite à CHAQUE mise du contact, dès que le service d'assistance de la voiture est prêt et uniquement à l'arrêt. Sinon, la voiture conserverait ou rétablirait cette fonction à chaque cycle d'alimentation. L'écriture est relue pour confirmation lorsque la voiture le permet. Ne l'activez que si vous comprenez ce que fait cette fonction sur votre voiture.",
+    "assist_off_confirm_body": "Cette option désactive une aide à la conduite à CHAQUE mise du contact, dès que le service d'assistance de la voiture est prêt et uniquement à l'arrêt (sauf si « Appliquer même si vous roulez déjà » est activé). Sinon, la voiture conserverait ou rétablirait cette fonction à chaque cycle d'alimentation. L'écriture est relue pour confirmation lorsque la voiture le permet. Ne l'activez que si vous comprenez ce que fait cette fonction sur votre voiture.",
     "assist_off_confirm_ok": "Activer",
     "assist_off_confirm_unavailable": "Confirmation indisponible — la désactivation de l'aide n'a pas été activée",
     "assist_off_saved_on": "Désactivation des aides activée (appliquée à la prochaine mise du contact)",
@@ -2631,7 +2631,11 @@
     "deterrent_schedule_end_aria": "Fin",
     "screen_deterrent_remove_failed": "Impossible de supprimer le fichier",
     "deterrent_zone_save_failed": "Impossible d'enregistrer la zone de dissuasion",
-    "deterrent_hours_save_failed": "Impossible d'enregistrer les horaires de dissuasion"
+    "deterrent_hours_save_failed": "Impossible d'enregistrer les horaires de dissuasion",
+    "assist_off_while_driving": "Appliquer même si vous roulez déjà",
+    "assist_off_while_driving_desc": "Désactive les fonctions sélectionnées ci-dessus dès que la voiture est prête après chaque démarrage, même si vous roulez déjà, pour vous éviter de le faire dans les paramètres de la voiture en conduisant. Si cette option est désactivée, une mise du contact où la voiture roule avant d'être prête est ignorée.",
+    "assist_off_while_driving_confirm_title": "Appliquer la désactivation des aides en roulant ?",
+    "assist_off_while_driving_confirm_body": "Les fonctions sélectionnées sont désactivées dès que le service d'assistance de la voiture est prêt, même si vous roulez déjà, au lieu d'ignorer cette mise du contact. Cela modifie des réglages d'aide à la conduite pendant que la voiture roule, comme le permettent les paramètres de la voiture eux-mêmes."
   },
   "mqtt": {
     "tab_connections": "Connexions",
@@ -2727,8 +2731,8 @@
     "token_deleted": "Jeton supprimé",
     "token_delete_failed": "Échec de suppression du jeton",
     "token_network_delete": "Erreur réseau lors de la suppression du jeton",
-    "soh_value": "SOH : {value}%",
-    "soh_unknown": "SOH : --%",
+    "soh_value": "SOH : {value} %",
+    "soh_unknown": "SOH : -- %",
     "charging": "En recharge",
     "parked": "Stationné",
     "driving": "En route",
@@ -3442,7 +3446,8 @@
     "interior_blue_grey": "Gris-bleu",
     "interior_beige": "Beige",
     "model_load_timeout": "Le chargement du modèle a expiré. Appuyez sur Réessayer.",
-    "engine_load_failed_retry": "Le moteur 3D n'a pas pu se charger. Appuyez sur Réessayer pour recharger."
+    "engine_load_failed_retry": "Le moteur 3D n'a pas pu se charger. Appuyez sur Réessayer pour recharger.",
+    "level_max": "Max"
   },
   "roi": {
     "zones_not_loaded": "Impossible de lire les zones enregistrées — rechargez la page avant de les modifier.",
@@ -4754,7 +4759,9 @@
     "patience_normal": "Normale",
     "patience_relaxed": "Longue",
     "patience_hint": "Durée de pause qui termine votre demande. Choisissez Longue si OverDrive répond avant que vous ayez fini.",
-    "enroll_voice_rematch": "réentraîner pour activer la vérification vocale"
+    "enroll_voice_rematch": "réentraîner pour activer la vérification vocale",
+    "wake_word_title": "Écouter le mot d'activation",
+    "wake_word_desc": "Lance l'assistant quand vous dites « OverDrive ». Désactivez cette option pour ne le lancer qu'avec un bouton associé, comme le bouton vocal du volant ; les micros de l'habitacle ne sont alors actifs que lorsque vous parlez."
   },
   "trip_briefing": {
     "tab": "Briefing trajet",
@@ -5368,7 +5375,16 @@
       "w": "O",
       "nw": "NO"
     },
-    "mapBackground": "La carte reste en arrière-plan"
+    "mapBackground": "La carte reste en arrière-plan",
+    "designExtras": "Compléments du design",
+    "designExtrasHint": "La barre d'état, les valeurs latérales et l'illustration de la carte fournies avec le design de départ.",
+    "speedBackupNote": "Aucun instrument de vitesse : la voiture affiche elle-même votre vitesse en petit.",
+    "emptyPanel": "Rien sur le panneau pour l'instant. Choisissez + Ajouter pour placer un instrument.",
+    "noRatings": "Pas encore de note",
+    "ratingAria": "Noté {avg} sur 5 ({count} avis)",
+    "startWith": "Commencer avec",
+    "startDesign": "Les instruments du design",
+    "startEmpty": "Un panneau vide"
   },
   "tlview": {
     "tabList": "Liste",
@@ -8437,7 +8453,7 @@
     "cm_preview_of": "Aperçu de {name}",
     "cm_by": "par {name}",
     "cm_no_ratings": "Pas encore de notes",
-    "cm_rating_aria": "Noté {avg} sur 5 par {n} personnes",
+    "cm_rating_aria": "Noté {avg} sur 5 ({n} avis)",
     "cm_added_n": "Ajouts : {n}",
     "cm_mine": "Le vôtre",
     "cm_add": "Ajouter à mon véhicule",
