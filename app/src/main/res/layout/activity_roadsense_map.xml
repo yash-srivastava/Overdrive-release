@@ -313,18 +313,28 @@
         android:stateListAnimator="@null"
         tools:ignore="ImageContrastCheck" />
 
-    <!-- Recenter: a 56dp round float at bottom-end, under the zoom capsule. -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabLocate"
-        style="@style/Widget.Overdrive.Map.FloatButton"
+    <!-- Recenter: a 56dp round float at bottom-end, under the zoom capsule. A one-key capsule, so the Glass kit can
+         put glass behind it (a FAB takes no background of its own); it collapses with the key when that is hidden. -->
+    <LinearLayout
+        android:id="@+id/locateCapsule"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_marginEnd="@dimen/map_float_margin"
         android:layout_marginBottom="@dimen/map_float_margin"
-        android:contentDescription="@string/roadsense_map_recenter"
-        android:src="@drawable/ic_my_location"
-        tools:ignore="ImageContrastCheck" />
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="vertical">
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabLocate"
+            style="@style/Widget.Overdrive.Map.FloatButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/roadsense_map_recenter"
+            android:src="@drawable/ic_my_location"
+            tools:ignore="ImageContrastCheck" />
+    </LinearLayout>
 
     <!-- Top-end capsule: hazard filter, charging/fuel, map layers, theme, 2D/3D. Flat 56dp
          buttons with hairlines between the visible ones; toggles tint their button when on. -->

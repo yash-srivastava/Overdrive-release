@@ -614,6 +614,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         findViewById<FloatingActionButton>(R.id.fabPoi)?.setOnClickListener { togglePoi() }
         findViewById<FloatingActionButton>(R.id.fabMap3d)?.setOnClickListener { toggleMap3d() }
         findViewById<FloatingActionButton>(R.id.fabMapLayers)?.setOnClickListener { showMapLayersMenu(it) }
+        // The back pill, the control capsule, the re-centre key and the HUD-less fallbacks on the Glass kit.
+        if (!clusterMode) glassMapControls()
 
         // Per-map day/night override (Auto → Light → Dark). Loaded before the first
         // style URL is resolved so the basemap opens in the persisted scheme.
@@ -816,7 +818,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         for (id in intArrayOf(R.id.fabHazardFilter, R.id.fabPoi, R.id.fabMapLayers, R.id.fabMapTheme, R.id.fabMap3d,
                 R.id.fabZoomIn, R.id.fabZoomOut, R.id.fabLocate)) fab(id)
         margins(findViewById(R.id.zoomControls), end = bars.right + margin, bottom = bars.bottom + margin + btn + gap)
-        margins(findViewById(R.id.fabLocate), end = bars.right + margin, bottom = bars.bottom + margin)
+        margins(findViewById(R.id.locateCapsule), end = bars.right + margin, bottom = bars.bottom + margin)
         findViewById<View>(R.id.zoomControls)?.let { z ->
             if (!navigating) z.visibility = if (c.showZoom) View.VISIBLE else View.GONE
         }
@@ -2266,8 +2268,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         status: Int,
         observations: Int
     ) {
-        val view = layoutInflater.inflate(R.layout.sheet_roadsense_hazard, null)
-        val dialog = BottomSheetDialog(this, R.style.Theme_Overdrive_M3_BottomSheet).apply {
+        // the map's Glass palette for the sheet and its content (the cluster keeps the app's)
+        val ui = mapGlassContext()
+        val view = android.view.LayoutInflater.from(ui).inflate(R.layout.sheet_roadsense_hazard, null)
+        val dialog = BottomSheetDialog(ui, R.style.Theme_Overdrive_M3_BottomSheet).apply {
             setContentView(view)
             setCancelable(true)
         }
@@ -2336,6 +2340,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             submitVerdict(id, confirm = false, severity = null, type = null)
         }
 
+        glassSheet(dialog, view)
         dialog.show()
     }
 
@@ -2367,7 +2372,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private fun showSnackbar(text: String) {
         if (mapStopped) return
         val root = findViewById<View>(R.id.mapRoot)
-        val bar = Snackbar.make(root, text, Snackbar.LENGTH_SHORT)
+        val bar = glassBar(Snackbar.make(root, text, Snackbar.LENGTH_SHORT))
         // Anchor above the highest VISIBLE bottom control: the zoom capsule sits over fabLocate, so
         // anchoring to fabLocate hid zoom-out; in immersive nav only fabEndNav is up. Else unanchored.
         val anchor = when {
@@ -2381,6 +2386,135 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     // ---------------------------------------------------------------------
+    // Map controls on the Glass kit (navmap/glass): the back pill, the control capsule, the re-centre key,
+    // the HUD-less fallbacks, and the map's popups, dialogs, bottom sheets and snackbars. Never on the cluster.
+    // ---------------------------------------------------------------------
+
+    /**
+     * The map's buttons on the Glass kit: the back pill is the HUD Back orb's glass (washes and sinks with its key's
+     * press), the control capsule one pill of glass with glass keys (a toggle lights its key, see glass.toggle), the
+     * re-centre key a one-key capsule (a FAB takes no glass of its own), and the fallbacks shown only without the HUD
+     * glass too: the back key, the End key in the HUD End key's red, and the turn banner. Head unit only.
+     */
+    private fun glassMapControls() {
+        findViewById<MaterialToolbar>(R.id.mapToolbar)?.let { bar ->
+            bar.setAddStatesFromChildren(true)
+            glass.surface(bar, com.overdrive.app.navmap.glass.MapGlassDrawable.PILL)
+            glass.press(bar)
+            (0 until bar.childCount).map { bar.getChildAt(it) }.firstOrNull { it is android.widget.ImageButton }?.let { nav ->
+                glass.style(nav) { c -> nav.background = null; bar.setNavigationIconTint(c.text) }
+            }
+        }
+        (findViewById<View>(R.id.mapControlsTop) as? android.widget.LinearLayout)?.let { glass.capsule(it) }
+        for (id in intArrayOf(R.id.fabHazardFilter, R.id.fabPoi, R.id.fabMapLayers, R.id.fabMapTheme, R.id.fabMap3d)) {
+            findViewById<View>(id)?.let { glass.button(it) }
+        }
+        (findViewById<View>(R.id.locateCapsule) as? android.widget.LinearLayout)?.let { glass.capsule(it) }
+        findViewById<View>(R.id.fabLocate)?.let { glass.button(it) }
+        findViewById<View>(R.id.fabNavBack)?.let { glass.button(it, standalone = true) }
+        findViewById<FloatingActionButton>(R.id.fabEndNav)?.let { glassEndKey(it) }
+        glassBanner()
+    }
+
+    /** The HUD-less End key: the HUD End key's red with a white icon, the soft shadow and the HUD's press. */
+    private fun glassEndKey(fab: FloatingActionButton) {
+        val d = resources.displayMetrics.density
+        glass.style(fab) { c ->
+            val body = com.overdrive.app.navmap.ui.HudColors.endTop(com.overdrive.app.overlay.glass.GlassTheme.of(c.night))
+            fab.backgroundTintList = android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(com.overdrive.app.navmap.glass.MapGlassColors.over(c.ripple, body), body))
+            fab.imageTintList = android.content.res.ColorStateList.valueOf(c.onAccent)
+            fab.rippleColor = c.ripple
+            fab.compatElevation = com.overdrive.app.navmap.glass.MapGlassChrome.ELEVATION_DP * d
+            fab.compatPressedTranslationZ = 0f
+            fab.compatHoveredFocusedTranslationZ = 0f
+            fab.outlineAmbientShadowColor = c.shadow
+            fab.outlineSpotShadowColor = c.shadow
+        }
+        glass.press(fab)
+    }
+
+    /** The HUD-less turn banner: the glass on its content, the card clear, flat and without its stroke. */
+    private fun glassBanner() {
+        val card = findViewById<com.google.android.material.card.MaterialCardView>(R.id.navBanner) ?: return
+        val content = card.getChildAt(0) ?: return
+        card.setCardBackgroundColor(android.graphics.Color.TRANSPARENT)
+        card.cardElevation = 0f
+        card.strokeWidth = 0
+        // the content's soft shadow draws past the card
+        card.clipChildren = false
+        card.clipToOutline = false
+        glass.surface(content)
+        // one text colour, as before: the secondary line keeps its own 0.85 alpha
+        for (id in intArrayOf(R.id.navBannerPrimary, R.id.navBannerSecondary)) {
+            findViewById<TextView>(id)?.let { tv -> glass.style(tv) { c -> glass.text(tv, c = c) } }
+        }
+        findViewById<ImageView>(R.id.navBannerIcon)?.let { iv -> glass.style(iv) { c -> glass.icon(iv, accent = true, c = c) } }
+    }
+
+    /** The context for the map's popups, dialogs and bottom-sheet dialogs: the Glass palette (the cluster keeps the app's). */
+    private fun mapGlassContext(): android.content.Context = if (clusterMode) this else glass.themed()
+
+    /**
+     * A MaterialAlertDialogBuilder in the map's Glass palette (the cluster keeps the app's). A custom view's text
+     * fields, built on the activity's theme, take the palette's colours too; the dialog keeps the colours it opened with.
+     */
+    private fun glassDialog(): com.google.android.material.dialog.MaterialAlertDialogBuilder {
+        if (clusterMode) return com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        val c = glass.colors
+        return object : com.google.android.material.dialog.MaterialAlertDialogBuilder(glass.themed()) {
+            override fun setView(view: View?): com.google.android.material.dialog.MaterialAlertDialogBuilder {
+                view?.let { com.overdrive.app.navmap.glass.MapGlassControls.dialogFields(it, c) }
+                return super.setView(view)
+            }
+        }
+    }
+
+    /**
+     * One of the map's bottom-sheet dialogs on the glass: [content]'s labels, icons, chips and buttons in their glass
+     * roles, and the sheet the Glass kit's panel (the HUD card's corners on top, square on the bottom edge) once
+     * Material has set its own surface there (its first layout). Both follow the map's day/night. Head unit only.
+     */
+    private fun glassSheet(dialog: BottomSheetDialog, content: View) {
+        if (clusterMode) return
+        val primary = setOf(R.id.tvHazardType, R.id.tvPoiName, R.id.tvPlaceName, R.id.carNavSectionHeader, R.id.poiCarNavSectionHeader)
+        com.overdrive.app.navmap.glass.MapGlassControls.sheetContent(glass, content, primary, R.id.sheetHandle) { id ->
+            when (id) {
+                R.id.btnPoiStop, R.id.btnPoiCarNavNavigate, R.id.btnPlaceNavigate, R.id.btnCarNavNavigate ->
+                    com.overdrive.app.navmap.glass.MapGlassButton.PRIMARY
+                R.id.btnHazardDelete -> com.overdrive.app.navmap.glass.MapGlassButton.DANGER
+                else -> com.overdrive.app.navmap.glass.MapGlassButton.TONAL
+            }
+        }
+        val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return
+        sheet.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                v.removeOnLayoutChangeListener(this)
+                glass.surface(v, radiusBottomDp = 0f)
+            }
+        })
+        sheet.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                (v.background as? com.overdrive.app.navmap.glass.MapGlassDrawable)?.release()
+            }
+        })
+    }
+
+    /** [bar] in the map's Glass palette (glass.snackbar), following the map's day/night while it shows. */
+    private fun glassBar(bar: Snackbar): Snackbar {
+        if (clusterMode) return bar
+        glass.snackbar(bar)
+        val follow: (com.overdrive.app.navmap.glass.MapGlassColors) -> Unit = { c -> glass.snackbar(bar, c) }
+        glass.onChange(follow)
+        bar.addCallback(object : Snackbar.Callback() {
+            override fun onDismissed(transientBottomBar: Snackbar?, event: Int) = glass.removeOnChange(follow)
+        })
+        return bar
+    }
+
+    // ---------------------------------------------------------------------
     // Hazard visibility filter (toggle / severity)
     // ---------------------------------------------------------------------
 
@@ -2389,7 +2523,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         hazardFilterMode = getSharedPreferences(PREFS_NAVMAP, MODE_PRIVATE)
             .getInt(KEY_HAZARD_FILTER, HAZARD_FILTER_ALL)
         findViewById<View>(R.id.fabHazardFilter)?.setOnClickListener { anchor ->
-            val menu = androidx.appcompat.widget.PopupMenu(this, anchor)
+            val menu = androidx.appcompat.widget.PopupMenu(mapGlassContext(), anchor)
             menu.menu.add(0, HAZARD_FILTER_ALL, 0, getString(R.string.roadsense_map_hazards_all))
             menu.menu.add(0, HAZARD_FILTER_MODERATE, 1, getString(R.string.roadsense_map_hazards_moderate))
             menu.menu.add(0, HAZARD_FILTER_SEVERE, 2, getString(R.string.roadsense_map_hazards_severe))
@@ -2522,12 +2656,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 else -> R.drawable.ic_map_theme_auto
             }
             fab.setImageResource(iconRes)
-            // Accent the FAB when the user has pinned a scheme (non-AUTO).
-            val attr = if (mapThemeMode != MAP_THEME_AUTO) androidx.appcompat.R.attr.colorPrimary
-                       else com.google.android.material.R.attr.colorSurfaceContainerHighest
-            fab.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                com.google.android.material.color.MaterialColors.getColor(fab, attr)
-            )
+            // Light the key when the user has pinned a scheme (non-AUTO).
+            if (!clusterMode) glass.toggle(fab, mapThemeMode != MAP_THEME_AUTO)
         }
     }
 
@@ -2549,14 +2679,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         com.overdrive.app.navmap.glass.MapGlassBasemap.setGuiding(style, navigating)
     }
 
-    /** Tint the 3D FAB to reflect the active mode (accent when 3D is on). */
+    /** Light the 3D key while 3D buildings show. */
     private fun updateMap3dFab() {
         findViewById<FloatingActionButton>(R.id.fabMap3d)?.let { fab ->
-            val attr = if (map3dEnabled) androidx.appcompat.R.attr.colorPrimary
-                       else com.google.android.material.R.attr.colorSurfaceContainerHighest
-            fab.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                com.google.android.material.color.MaterialColors.getColor(fab, attr)
-            )
+            if (!clusterMode) glass.toggle(fab, map3dEnabled)
         }
     }
 
@@ -2645,11 +2771,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             return
         }
         fab.visibility = View.VISIBLE
-        val attr = if (googleMap.trafficShown) androidx.appcompat.R.attr.colorPrimary
-                   else com.google.android.material.R.attr.colorSurfaceContainerHighest
-        fab.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            com.google.android.material.color.MaterialColors.getColor(fab, attr)
-        )
+        if (!clusterMode) glass.toggle(fab, googleMap.trafficShown)
     }
 
     /** Map type (single choice) + live traffic (checkbox) popup, built like the hazard filter. */
@@ -2665,7 +2787,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // Item ids: 1..types.size map types, then OverDrive map, then traffic.
         val idOverDrive = types.size + 1
         val idTraffic = types.size + 2
-        val menu = androidx.appcompat.widget.PopupMenu(this, anchor)
+        val menu = androidx.appcompat.widget.PopupMenu(mapGlassContext(), anchor)
         if (caps.googleBasemap) {
             types.forEachIndexed { i, (_, label) -> menu.menu.add(1, i + 1, i, getString(label)) }
             menu.menu.add(1, idOverDrive, types.size, getString(R.string.navmap_google_type_overdrive))
@@ -2813,15 +2935,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     /** Toggle the POI overlay; when turning on with an active route, load POIs along it. */
     private fun togglePoi() {
         poiEnabled = !poiEnabled
-        findViewById<FloatingActionButton>(R.id.fabPoi)?.let { fab ->
-            // Resolve via theme attrs (not fixed _light colors) so the active/idle
-            // tint is correct in both day and night.
-            val attr = if (poiEnabled) androidx.appcompat.R.attr.colorPrimary
-                       else com.google.android.material.R.attr.colorSurfaceContainerHighest
-            fab.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                com.google.android.material.color.MaterialColors.getColor(fab, attr)
-            )
-        }
+        // the key lit while the overlay shows, in the map's own day/night
+        findViewById<FloatingActionButton>(R.id.fabPoi)?.let { fab -> if (!clusterMode) glass.toggle(fab, poiEnabled) }
         if (!poiEnabled) { poiSource?.setGeoJson(EMPTY_FEATURE_COLLECTION); return }
         // If a route is active, search its corridor; otherwise search the current
         // map viewport so the user can browse charging/fuel near them with no route.
@@ -2890,10 +3005,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         val isStop = existingIdx >= 0
 
+        val ui = mapGlassContext()
         val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(
-            this, R.style.Theme_Overdrive_M3_BottomSheet
+            ui, R.style.Theme_Overdrive_M3_BottomSheet
         )
-        val view = layoutInflater.inflate(R.layout.sheet_poi_action, null)
+        val view = android.view.LayoutInflater.from(ui).inflate(R.layout.sheet_poi_action, null)
         view.findViewById<TextView>(R.id.tvPoiName).text = title
         view.findViewById<TextView>(R.id.tvPoiKind).setText(
             if (kind == "charging") R.string.roadsense_map_poi_kind_charging
@@ -2943,6 +3059,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
 
         sheet.setContentView(view)
+        glassSheet(sheet, view)
         sheet.show()
     }
 
@@ -3018,7 +3135,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         onChosen: () -> Unit = {},
     ) {
         val target = result ?: return
-        val menu = androidx.appcompat.widget.PopupMenu(this, anchor)
+        val menu = androidx.appcompat.widget.PopupMenu(mapGlassContext(), anchor)
         menu.menu.add(0, 0, 0, getString(R.string.carnav_menu_navigate_here))
         menu.menu.add(0, 1, 1, getString(R.string.carnav_menu_add_stop))
         if (includeSave) menu.menu.add(0, 2, 2, getString(R.string.carnav_save_favourite))
@@ -3103,9 +3220,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // without this the prior sheet's in-flight reverse callback would still fire.
         openPlaceSheetAlive?.set(false)
         openPlaceSheet?.let { try { it.setOnDismissListener(null); it.dismiss() } catch (_: Throwable) {} }
-        val sheet = BottomSheetDialog(this, R.style.Theme_Overdrive_M3_BottomSheet)
+        val ui = mapGlassContext()
+        val sheet = BottomSheetDialog(ui, R.style.Theme_Overdrive_M3_BottomSheet)
         openPlaceSheet = sheet
-        val view = layoutInflater.inflate(R.layout.sheet_place_action, null)
+        val view = android.view.LayoutInflater.from(ui).inflate(R.layout.sheet_place_action, null)
         val nameView = view.findViewById<TextView>(R.id.tvPlaceName)
         val subView = view.findViewById<TextView>(R.id.tvPlaceSubtitle)
 
@@ -3162,6 +3280,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             if (isDroppedPin) clearDroppedPin()
         }
         sheet.setContentView(view)
+        glassSheet(sheet, view)
         sheet.show()
 
         if (reverseGeocode) {
@@ -3774,7 +3893,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         chip.setOnClickListener { onTap() }
         if (onRemove != null) {
             chip.setOnLongClickListener {
-                com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                glassDialog()
                     .setTitle(label)
                     .setItems(arrayOf(getString(R.string.roadsense_map_saved_remove))) { _, _ -> onRemove() }
                     .show()
@@ -3861,7 +3980,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 setPadding(pad, pad / 2, pad, 0)
                 addView(input)
             }
-            val dlg = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            val dlg = glassDialog()
                 .setTitle(R.string.roadsense_map_custom_label_title)
                 .setView(container)
                 // Positive listener is null here; the real handler is wired in
@@ -4329,7 +4448,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnRouteSheetSave)?.setOnClickListener { anchor ->
             // Save the current destination as Home / Work / a custom favourite.
             val dest = routeStops.lastOrNull() ?: return@setOnClickListener
-            val menu = androidx.appcompat.widget.PopupMenu(this, anchor)
+            val menu = androidx.appcompat.widget.PopupMenu(mapGlassContext(), anchor)
             menu.menu.add(0, 0, 0, getString(R.string.roadsense_map_save_as_home))
             menu.menu.add(0, 1, 1, getString(R.string.roadsense_map_save_as_work))
             menu.menu.add(0, 2, 2, getString(R.string.roadsense_map_save_as_custom))
@@ -4866,7 +4985,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed || !navigating || clusterMode) return@post
                 val root = findViewById<View>(R.id.mapRoot) ?: return@post
                 var voice: com.overdrive.app.voice.TripBriefingAsk.Handle? = null
-                val bar = Snackbar.make(root, getString(R.string.roadsense_map_cluster_offer), CLUSTER_OFFER_SHOW_MS)
+                val bar = glassBar(Snackbar.make(root, getString(R.string.roadsense_map_cluster_offer), CLUSTER_OFFER_SHOW_MS))
                     .setAction(R.string.roadsense_map_cluster_show) {
                         voice?.cancel()
                         startClusterMap()
@@ -6024,7 +6143,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     private fun showGoBack(stop: SearchResult, dest: SearchResult?) {
         val root = findViewById<View>(R.id.mapRoot) ?: return
-        val bar = Snackbar.make(root, passedText(stop), SKIP_OFFER_SHOW_MS)
+        val bar = glassBar(Snackbar.make(root, passedText(stop), SKIP_OFFER_SHOW_MS))
             .setAction(R.string.roadsense_map_go_back) { goBackTo(stop, dest) }
         findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
         bar.show()
@@ -6279,7 +6398,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             return
         }
         val root = findViewById<View>(R.id.mapRoot) ?: return
-        val bar = Snackbar.make(root, getString(R.string.roadsense_map_rerouting), SKIP_OFFER_SHOW_MS)
+        val bar = glassBar(Snackbar.make(root, getString(R.string.roadsense_map_rerouting), SKIP_OFFER_SHOW_MS))
             .setAction(R.string.roadsense_map_skip_stop) { skipStop(next) }
         findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
         bar.show()
@@ -6413,9 +6532,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         val base = currentGuidanceRoute() ?: return
         val root = findViewById<View>(R.id.mapRoot) ?: return
         dismissFasterRoutePrompt()
-        val bar = Snackbar.make(
+        val bar = glassBar(Snackbar.make(
             root, getString(R.string.navmap_google_faster_route, formatEta(savesSeconds)), Snackbar.LENGTH_INDEFINITE
-        ).setAction(R.string.navmap_google_faster_route_switch) { switchToFasterRoute(candidate, base) }
+        )).setAction(R.string.navmap_google_faster_route_switch) { switchToFasterRoute(candidate, base) }
         findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
         fasterRouteBar = bar
         bar.show()
