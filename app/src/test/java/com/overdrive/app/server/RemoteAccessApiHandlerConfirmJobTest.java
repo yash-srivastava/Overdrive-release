@@ -308,11 +308,14 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         String decision = method(handler, PERFORM);
         assertTrue(decision.contains(
                 "            long relockGraceMs = RemoteAccessSettings.relockGraceMs(settings);\n"
-                + "            if (\"lock\".equals(action) && !DiLink5Platform.isSelected()\n"
+                + "            if (\"lock\".equals(action)\n"
                 + "                    && KeyFobPresenceEvaluator.relockGraceBlocks(lastActionKind, lastActionElapsed,\n"
                 + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {\n"
                 + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or \" + relockGraceMs / 1000\n"
                 + "                        + \" s must pass after the proximity unlock\");"));
+        String noteUnlock = method(handler, "    private static void noteProximityUnlockDispatched(BydDataCollector collector) {");
+        assertTrue(noteUnlock.contains("if (doorOpenObserverRegistered) return;"));
+        assertFalse(noteUnlock.contains("DiLink5Platform.isSelected()"));
         assertEquals(0, count(handler, "KeyFobPresenceEvaluator.RELOCK_GRACE_MS"));
         assertEquals(0, count(handler, "15 s must pass"));
         String seed = method(handler, "    private static void seedKeyFobArmingAfterProximityLock(ActionDecision decision) {");

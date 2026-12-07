@@ -482,7 +482,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
                             + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime())) {\n"
                             + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or 15 s must pass after the proximity unlock\");\n",
                             "            long relockGraceMs = RemoteAccessSettings.relockGraceMs(settings);\n"
-                            + "            if (\"lock\".equals(action) && !DiLink5Platform.isSelected()\n"
+                            + "            if (\"lock\".equals(action)\n"
                             + "                    && KeyFobPresenceEvaluator.relockGraceBlocks(lastActionKind, lastActionElapsed,\n"
                             + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {\n"
                             + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or \" + relockGraceMs / 1000\n"

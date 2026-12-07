@@ -1534,7 +1534,7 @@ public final class RemoteAccessApiHandler {
             // (the relockGraceMs setting, 10 s by default; S4). Only the dispatch sites write
             // lastActionKind/lastActionElapsed, so a manual fob unlock never arms this.
             long relockGraceMs = RemoteAccessSettings.relockGraceMs(settings);
-            if ("lock".equals(action) && !DiLink5Platform.isSelected()
+            if ("lock".equals(action)
                     && KeyFobPresenceEvaluator.relockGraceBlocks(lastActionKind, lastActionElapsed,
                             lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {
                 recordAction(action, "blocked", "Relock grace: a door must open or " + relockGraceMs / 1000
@@ -3303,12 +3303,12 @@ public final class RemoteAccessApiHandler {
     private static void noteProximityUnlockDispatched(BydDataCollector collector) {
         if (KEY_INSIDE.clear())
             com.overdrive.app.daemon.CameraDaemon.log("Proximity: key-inside lock cleared reason=unlock_sent");
-        if (DiLink5Platform.isSelected() || doorOpenObserverRegistered) return;
+        if (doorOpenObserverRegistered) return;
         try {
             collector.addDoorStateListener(DOOR_OPEN_OBSERVER);
             doorOpenObserverRegistered = true;
         } catch (Throwable ignored) {
-            // Without door edges the grace simply lasts the full 15 s.
+            // Without door edges the grace simply lasts the full configured relockGraceMs.
         }
     }
 
