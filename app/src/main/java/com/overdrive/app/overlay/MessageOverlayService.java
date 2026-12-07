@@ -374,7 +374,8 @@ public final class MessageOverlayService extends Service {
                 PixelFormat.TRANSLUCENT);
         lp.gravity = gravity;
         int m = dp(this, 40);
-        lp.y = m;
+        // OverDrive's home in front draws its own bar at the bottom on DiLink 4/5: a bottom toast sits above it
+        lp.y = (gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM ? m + HomeFront.bottomLift() : m;
         return lp;
     }
 
