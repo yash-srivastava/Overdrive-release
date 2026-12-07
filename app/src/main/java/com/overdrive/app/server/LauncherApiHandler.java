@@ -453,6 +453,27 @@ public final class LauncherApiHandler {
             o.put("kw", round1(kw));
             o.put("kwEstimated", kwEstimated);
 
+            // dc: the charger's kind by the guarded verdict ABRP, MQTT and session pricing use: true DC, false AC, null
+            // until it is proved (a DC gun report needs a DC-sized measured power behind it; a proved session keeps its
+            // verdict through the taper). The widgets overlay's charging card takes its DC look from it.
+            Object dc = JSONObject.NULL;
+            if (active) {
+                try {
+                    com.overdrive.app.byd.BydVehicleData vd =
+                            com.overdrive.app.byd.BydDataCollector.getInstance().getData();
+                    int gun = vd != null ? vd.chargingGunState
+                            : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+                    int session = com.overdrive.app.monitor.ChargingTypeClassifier.UNKNOWN;
+                    com.overdrive.app.monitor.SocHistoryDatabase db =
+                            com.overdrive.app.monitor.SocHistoryDatabase.getInstance();
+                    if (db != null) session = db.getOpenChargingSessionTypeVerdict();
+                    Integer flag = com.overdrive.app.monitor.ChargingTypeClassifier.toBinaryFlag(
+                            com.overdrive.app.monitor.ChargingTypeClassifier.classifyLive(gun, kw, session));
+                    if (flag != null) dc = flag.intValue() == 1;
+                } catch (Throwable ignored) {}
+            }
+            o.put("dc", dc);
+
             // targetPct: verified generic charge-stop limit (valid 50..100), else null.
             Object targetPct = JSONObject.NULL;
             try {
