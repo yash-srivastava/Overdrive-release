@@ -8594,5 +8594,10 @@
     "seat_positions_desc": "Suspend l'enregistrement et la modification des positions, ainsi que le déplacement des sièges ou rétroviseurs depuis OverDrive.",
     "widgets": "Widgets",
     "widgets_desc": "Masque la surcouche des widgets OverDrive jusqu'à la fin du mode atelier."
+  },
+  "ui_mode": {
+    "new_interface": "Nouvelle interface (expérimentale)",
+    "back_to_classic": "Interface classique",
+    "show_advanced": "Afficher les options avancées"
   }
 }
