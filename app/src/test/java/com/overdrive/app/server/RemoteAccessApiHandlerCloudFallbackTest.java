@@ -285,7 +285,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         String decision = decisionWithJob(handler);
         int burst = decision.indexOf("if (actuationRail == DiLink5LockRail.CARSVC) collector.requestDiLink5CarSvcLockBurst(12_000L);");
         int immediate = decision.indexOf("if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null,\n"
-                + "                    typedEvidence, actuationRail, BydDataCollector.isDiLink5LocalLockWriteVerified())) {", burst);
+                + "                    typedEvidence, actuationRail, BydDataCollector.isDiLink5LocalLockWriteVerified(action))) {", burst);
         int legacy = decision.indexOf("if (legacyDispatch && \"unlock\".equals(action)) {", immediate);
         assertTrue(burst > 0 && immediate > burst && legacy > immediate);
         assertTrue(decision.contains(
