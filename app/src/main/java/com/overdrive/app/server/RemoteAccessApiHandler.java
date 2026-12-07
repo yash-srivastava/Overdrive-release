@@ -2467,7 +2467,7 @@ public final class RemoteAccessApiHandler {
         if (!retainKeyFob)
             keyFob = new KeyFobEventEvaluator(ProximityEvaluator.UnlockTrigger.fromSetting(
                     effectiveConfig.optString("keyFobUnlockTrigger", "near")), effectiveConfig.optLong("revision"),
-                    effectiveConfig.optBoolean("keyFobLockEnabled"));
+                    effectiveConfig.optBoolean("keyFobLockEnabled") && KeyFobAccessMonitor.lockPlatformSupported());
         else keyFob.adoptRevision(effectiveConfig.optLong("revision"));
         if (!retainPresence)
             keyFobPresence = new KeyFobPresenceEvaluator(effectiveConfig.optLong("revision"),

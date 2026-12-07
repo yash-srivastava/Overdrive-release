@@ -310,11 +310,12 @@ public class KeyFobEventEvaluatorRadioRetentionTest {
         // Same fob trigger plus a revision bump still retains (A1 unchanged).
         KeyFobEventEvaluator kept = armed(awayToNear);
         assertSame(kept, afterReset(kept, awayToNear, saved(true, 8L, "away_to_near", false)));
-        // Wiring pin: reset() builds the evaluator from keyFobUnlockTrigger (default near).
+        // Wiring pin: reset() builds the evaluator from keyFobUnlockTrigger (default near)
+        // and gates lock permission on KeyFobAccessMonitor.lockPlatformSupported().
         String handler = readRepositoryFile(HANDLER);
         assertTrue(handler.contains("            keyFob = new KeyFobEventEvaluator(ProximityEvaluator.UnlockTrigger.fromSetting(\n"
                 + "                    effectiveConfig.optString(\"keyFobUnlockTrigger\", \"near\")), effectiveConfig.optLong(\"revision\"),\n"
-                + "                    effectiveConfig.optBoolean(\"keyFobLockEnabled\"));"));
+                + "                    effectiveConfig.optBoolean(\"keyFobLockEnabled\") && KeyFobAccessMonitor.lockPlatformSupported());"));
         assertFalse(handler.contains("effectiveConfig.optString(\"unlockTrigger\", \"away_to_near\")), effectiveConfig.optLong(\"revision\")"));
         String evaluatorSource = readRepositoryFile(EVALUATOR);
         assertTrue(evaluatorSource.contains("&& oldEffective.optString(\"keyFobUnlockTrigger\", \"near\")\n"

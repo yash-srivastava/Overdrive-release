@@ -29,8 +29,10 @@ import java.lang.reflect.Proxy;
  *   <li>Passive PEPS presence poll (welcome/puddle lights ON): 6–7 frames (~50 ms spacing,
  *       ~250–350 ms span) with {@code val == 0}. Repeats roughly every 36–46 s while the fob
  *       remains in the welcome zone next to a locked car, and emits 0 frames while away.</li>
- *   <li>Post-lock walk-away: one passive {@code val == 0} burst ~10–11 s after locking, absorbed
- *       inside the post-lock settle window as {@link #MASK_AWAY}.</li>
+ *   <li>Post-lock walk-away: one passive {@code val == 0} burst ~10–11 s after locking; because
+ *       activation counts as a burst and every flushed burst resets {@code lastBurstAtMs}, it is
+ *       absorbed without emitting {@link #MASK_NEAR} until a full {@link #PRESENCE_HOLD_MS} of
+ *       silence elapses.</li>
  *   <li>Active door-handle / fob button lock or unlock: 9–11 frames starting with {@code val == 2}
  *       (normal key battery during active auth), rejected here.</li>
  *   <li>Unlocked / idle: 0 frames (approach-only; departure locking is unsupported).</li>
@@ -44,8 +46,7 @@ final class Sealion7KeyFobReceiver {
     static final long BURST_GAP_MS = 180L;
     static final int MIN_PROXIMITY_FRAMES = 4;
     static final int MAX_PROXIMITY_FRAMES = 8;
-    static final long POST_LOCK_SETTLE_MS = 15_000L;
-    /** Silence window longer than the ~36–46 s PEPS re-poll interval before re-arming AWAY. */
+    /** Silence window longer than the ~36–46 s PEPS re-poll interval required before NEAR/AWAY. */
     static final long PRESENCE_HOLD_MS = 60_000L;
 
     interface EventSink {
@@ -55,31 +56,33 @@ final class Sealion7KeyFobReceiver {
     /**
      * Pure classifier for {@code 0x2140440a} frame bursts. Separates passive 4–8 frame
      * {@code val == 0} PEPS presence bursts from active {@code val != 0} / oversized button-auth
-     * bursts, absorbs the post-lock walk-away burst as {@link #MASK_AWAY}, emits {@link #MASK_NEAR}
-     * once on entry, refreshes silently on subsequent PEPS re-polls while the fob stays beside the
-     * locked car, and emits {@link #MASK_AWAY} after {@link #PRESENCE_HOLD_MS} of silence.
+     * bursts. Activation ({@link #reset}) counts as a burst and every flushed burst of any kind
+     * (absorbed, rejected, or refresh) updates {@code lastBurstAtMs}. {@link #MASK_NEAR} is
+     * emitted only when at least {@link #PRESENCE_HOLD_MS} (60 s) of real silence preceded the
+     * passive burst; otherwise the burst only refreshes presence. Thus a fob lingering in range
+     * or hanging in a garage (~40 s PEPS polls) and a restart around a lock never false-unlock,
+     * while a genuine approach after being away emits {@link #MASK_AWAY} then {@link #MASK_NEAR}.
      */
     static final class BurstClassifier {
         private boolean inBurst;
+        private long burstStartMs = -1L;
         private long lastFrameMs = -1L;
         private int frameCount;
         private boolean burstHasNonZero;
-        private boolean inWelcomeZone;
-        private long lastPresenceAtMs = -1L;
-        private long settleUntilMs = -1L;
-        private boolean postLockAwayPending;
+        private long lastBurstAtMs = -1L;
+        private long silenceHoldMs = PRESENCE_HOLD_MS;
+        private boolean awayEmitted;
 
         synchronized void reset(long nowMs, boolean armPostLockSettle, long postLockQuietMs) {
             inBurst = false;
+            burstStartMs = -1L;
             lastFrameMs = -1L;
             frameCount = 0;
             burstHasNonZero = false;
-            inWelcomeZone = false;
-            lastPresenceAtMs = -1L;
-            settleUntilMs = armPostLockSettle
-                    ? nowMs + Math.max(POST_LOCK_SETTLE_MS, Math.max(0L, postLockQuietMs))
-                    : -1L;
-            postLockAwayPending = armPostLockSettle;
+            lastBurstAtMs = nowMs;
+            silenceHoldMs = Math.max(PRESENCE_HOLD_MS,
+                    armPostLockSettle ? Math.max(0L, postLockQuietMs) : 0L);
+            awayEmitted = false;
         }
 
         synchronized void onFrame(int value, long nowMs, EventSink sink) {
@@ -87,7 +90,9 @@ final class Sealion7KeyFobReceiver {
                 flushBurstLocked(sink);
             }
             if (!inBurst) {
+                emitAwayIfSilentLocked(nowMs, sink);
                 inBurst = true;
+                burstStartMs = nowMs;
                 frameCount = 0;
                 burstHasNonZero = false;
             }
@@ -100,16 +105,8 @@ final class Sealion7KeyFobReceiver {
             if (inBurst && nowMs - lastFrameMs >= BURST_GAP_MS) {
                 flushBurstLocked(sink);
             }
-            if (postLockAwayPending && settleUntilMs >= 0L && nowMs >= settleUntilMs) {
-                postLockAwayPending = false;
-                settleUntilMs = -1L;
-                sink.emit(MASK_AWAY, nowMs);
-            }
-            if (inWelcomeZone && lastPresenceAtMs >= 0L
-                    && nowMs - lastPresenceAtMs >= PRESENCE_HOLD_MS) {
-                inWelcomeZone = false;
-                lastPresenceAtMs = -1L;
-                sink.emit(MASK_AWAY, nowMs);
+            if (!inBurst) {
+                emitAwayIfSilentLocked(nowMs, sink);
             }
         }
 
@@ -117,49 +114,37 @@ final class Sealion7KeyFobReceiver {
             long wait = Long.MAX_VALUE;
             if (inBurst) {
                 wait = Math.min(wait, Math.max(1L, (lastFrameMs + BURST_GAP_MS) - nowMs));
-            }
-            if (postLockAwayPending && settleUntilMs >= 0L) {
-                wait = Math.min(wait, Math.max(1L, settleUntilMs - nowMs));
-            }
-            if (inWelcomeZone && lastPresenceAtMs >= 0L) {
-                wait = Math.min(wait, Math.max(1L, (lastPresenceAtMs + PRESENCE_HOLD_MS) - nowMs));
+            } else if (!awayEmitted && lastBurstAtMs >= 0L) {
+                wait = Math.min(wait, Math.max(1L, (lastBurstAtMs + silenceHoldMs) - nowMs));
             }
             return wait;
+        }
+
+        private void emitAwayIfSilentLocked(long nowMs, EventSink sink) {
+            if (!awayEmitted && lastBurstAtMs >= 0L && nowMs - lastBurstAtMs >= silenceHoldMs) {
+                awayEmitted = true;
+                sink.emit(MASK_AWAY, nowMs);
+            }
         }
 
         private void flushBurstLocked(EventSink sink) {
             int count = frameCount;
             boolean nonZero = burstHasNonZero;
+            long startMs = burstStartMs;
             long atMs = lastFrameMs;
+            boolean hadRealSilence = lastBurstAtMs >= 0L && (startMs - lastBurstAtMs) >= silenceHoldMs;
             inBurst = false;
+            burstStartMs = -1L;
             frameCount = 0;
             burstHasNonZero = false;
-            if (nonZero || count > MAX_PROXIMITY_FRAMES) {
-                if (nonZero) {
-                    settleUntilMs = Math.max(settleUntilMs, atMs + POST_LOCK_SETTLE_MS);
-                }
+            // Every flushed burst of any kind (absorbed, rejected, or refresh) resets silence.
+            lastBurstAtMs = atMs;
+            awayEmitted = false;
+            if (nonZero || count > MAX_PROXIMITY_FRAMES || count < MIN_PROXIMITY_FRAMES) {
                 return;
             }
-            if (count < MIN_PROXIMITY_FRAMES) return;
-            if (settleUntilMs >= 0L && atMs < settleUntilMs) {
-                // First passive burst right after locking is the driver walking away.
-                settleUntilMs = -1L;
-                postLockAwayPending = false;
-                inWelcomeZone = false;
-                lastPresenceAtMs = -1L;
-                sink.emit(MASK_AWAY, atMs);
-                return;
-            }
-            settleUntilMs = -1L;
-            postLockAwayPending = false;
-            if (!inWelcomeZone) {
-                inWelcomeZone = true;
-                lastPresenceAtMs = atMs;
+            if (hadRealSilence) {
                 sink.emit(MASK_NEAR, atMs);
-            } else {
-                // Repeated PEPS welcome-zone re-poll while fob stays next to the locked car:
-                // refresh presence hold silently without emitting AWAY or a duplicate NEAR.
-                lastPresenceAtMs = atMs;
             }
         }
     }
