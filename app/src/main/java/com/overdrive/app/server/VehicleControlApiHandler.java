@@ -3168,7 +3168,8 @@ public class VehicleControlApiHandler {
                         ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position) : 2;
                 if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > topLevel) {
                     response.put("success", false);
-                    response.put("error", "level must be an integer from 0 to " + topLevel);
+                    response.put("error", Messages.get("errors.vehicle_seat_level_range",
+                            String.valueOf(topLevel)));
                     HttpResponse.sendJson(out, response.toString());
                     return;
                 }

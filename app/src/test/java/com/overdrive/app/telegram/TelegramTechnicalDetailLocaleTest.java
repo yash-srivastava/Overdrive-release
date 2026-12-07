@@ -49,6 +49,8 @@ public class TelegramTechnicalDetailLocaleTest {
                 TelegramMessages.technicalDetail("Unable to resolve host \"api.github.com\""));
         assertEquals("L'opération a expiré.", TelegramMessages.technicalDetail("connect timed out"));
         assertEquals("erreur inconnue", TelegramMessages.technicalDetail("unknown (see head unit)"));
+        assertEquals("OverDrive a refusé cette demande du bot. Redémarrez OverDrive et réessayez.",
+                TelegramMessages.technicalDetail("Not permitted for this caller"));
     }
 
     @Test

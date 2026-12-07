@@ -447,7 +447,8 @@
     "trips_range_calibration_save_failed": "Le calibrage n'a pas pu être enregistré",
     "trips_range_calibration_remove_failed": "Le calibrage n'a pas pu être supprimé",
     "trips_analytics_not_initialized": "L'analyse des trajets n'est pas initialisée",
-    "charging_analytics_not_initialized": "L'analyse des recharges n'est pas initialisée"
+    "charging_analytics_not_initialized": "L'analyse des recharges n'est pas initialisée",
+    "vehicle_seat_level_range": "Le niveau doit être un nombre entier de 0 à {0}"
   },
   "notifications": {
     "charging_started": "Recharge démarrée",
@@ -628,7 +629,8 @@
       "verification_failed": "La vérification du paquet a échoué.",
       "install_failed": "L'installation a échoué.",
       "unknown_daemon": "Le service demandé est inconnu.",
-      "generic": "Voir les journaux de l'appareil pour plus de détails."
+      "generic": "Voir les journaux de l'appareil pour plus de détails.",
+      "caller_refused": "OverDrive a refusé cette demande du bot. Redémarrez OverDrive et réessayez."
     },
     "router": {
       "unknown_command": "Commande inconnue. Utilisez /help pour les commandes disponibles."
