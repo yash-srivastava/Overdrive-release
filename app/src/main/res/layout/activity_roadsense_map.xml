@@ -529,13 +529,14 @@
             <!-- Scrollable middle: itinerary + route candidates. Header (above) and
                  the Start button (below) stay pinned; only this region scrolls when
                  there are many routes, so the header car icon never scrolls off-screen.
-                 Its height is capped in code (RoadSenseMapActivity.showRouteOptionsSheet)
-                 so the whole sheet fits the short landscape screen; short content keeps
-                 the sheet compact (wrap_content). -->
+                 The sheet's height is capped in code (RoadSenseMapActivity.applyChromeSizing):
+                 short content keeps it compact (wrap_content), tall content shrinks only
+                 this weighted middle. -->
             <androidx.core.widget.NestedScrollView
                 android:id="@+id/routeSheetScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:fillViewport="true"
                 android:overScrollMode="ifContentScrolls">
 

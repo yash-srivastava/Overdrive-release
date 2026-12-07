@@ -645,15 +645,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      */
     private fun applyWindowInsets() {
         val appBar = findViewById<View>(R.id.mapAppBar)
-        val searchColumn = findViewById<View>(R.id.navSearchColumn)
         val banner = findViewById<View>(R.id.navBanner)
-        val fabLocate = findViewById<View>(R.id.fabLocate)
         val fabEnd = findViewById<View>(R.id.fabEndNav)
         val fabNavBack = findViewById<View>(R.id.fabNavBack)
-        val zoomControls = findViewById<View>(R.id.zoomControls)
-        val controlsTop = findViewById<View>(R.id.mapControlsTop)
         val routeSheet = findViewById<View>(R.id.routeOptionsSheet)
-        val routeSheetContent = findViewById<View>(R.id.routeSheetContent)
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
 
@@ -661,12 +656,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             findViewById(R.id.mapRoot)
         ) { _, insets ->
             val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            appBar?.setPadding(0, bars.top, 0, 0)
-            findViewById<View>(R.id.navHud)?.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            // The search COLUMN (bar + dropdown) sits level with the back pill. Offset
-            // the whole column (NOT the inner card — that double-offset was the misalignment).
-            (searchColumn?.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
-                it.topMargin = bars.top + dp(16); searchColumn.layoutParams = it
+            rawBars = bars
+            if (clusterMode) {
+                appBar?.setPadding(0, bars.top, 0, 0)
+                findViewById<View>(R.id.navHud)?.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             }
             // CLUSTER: applyClusterChrome OWNS the banner geometry (top-start, vertically
             // centred in the clear band above the centre-left speed badge, overscan-safe
@@ -678,16 +671,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     it.topMargin = bars.top + dp(56); banner.layoutParams = it
                 }
             }
-            // Top-end control capsule, level with the back pill.
-            (controlsTop?.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
-                it.topMargin = bars.top + dp(16); controlsTop.layoutParams = it
-            }
             // Immersive back FAB: just under the status bar, top-start.
             (fabNavBack?.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
                 it.topMargin = bars.top + dp(16); fabNavBack.layoutParams = it
-            }
-            (fabLocate?.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
-                it.bottomMargin = bars.bottom + dp(16); fabLocate.layoutParams = it
             }
             (fabEnd?.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
                 // fabEndNav is the ONLY bottom|START control (every other bottom FAB is
@@ -701,30 +687,183 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 it.marginStart = bars.left + dp(24)
                 fabEnd.layoutParams = it
             }
-            // Zoom capsule: 10dp above the 56dp recenter button.
-            (zoomControls?.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
-                it.bottomMargin = bars.bottom + dp(82); zoomControls.layoutParams = it
-            }
-            // Route-options sheet: pad its CONTENT above the nav bar so the Start
-            // button + last row aren't hidden behind the system navigation bar.
-            routeSheetContent?.setPadding(
-                routeSheetContent.paddingLeft, routeSheetContent.paddingTop,
-                routeSheetContent.paddingRight, bars.bottom + dp(12)
-            )
             // Re-peek the sheet so the bottom inset is included in peekHeight.
             routeSheet?.let {
                 routeSheetBehavior?.peekHeight = dp(260) + bars.bottom
             }
+            // The search pill, control capsules and route options follow the window's size class.
+            applyChromeSizing()
             // Re-offset MapLibre chrome now that we have the real inset.
             map?.let { applyMapChromeInsets(it) }
             insets
         }
+        // A pane resize or the OverDrive bar coming up changes the window without new insets.
+        findViewById<View>(R.id.mapRoot)?.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) mainHandler.post { applyChromeSizing() }
+        }
+        findViewById<View>(R.id.googleAttribution)?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncHudCredit() }
+    }
+
+    /** The system-bar insets the window reported, and how far the bars actually reach over the map (px). */
+    private var rawBars = androidx.core.graphics.Insets.NONE
+    private var lastBars = androidx.core.graphics.Insets.NONE
+
+    /**
+     * How far the system bars (BYD's status bar, OverDrive's bar) reach over [root], px. On Android 10 OverDrive's bar
+     * shrinks the display with overscan: the decor is already inset by it, yet the reported inset still counts it
+     * (see SheetInsets), so the raw inset would float the HUD and the floating controls well above the bar.
+     */
+    private fun effectiveBars(root: View, bars: androidx.core.graphics.Insets): androidx.core.graphics.Insets {
+        if (!root.isLaidOut || root.width <= 0 || root.height <= 0) return bars
+        val screen = android.graphics.Rect()
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            screen.set(windowManager.currentWindowMetrics.bounds)
+        } else {
+            val p = android.graphics.Point()
+            @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealSize(p)
+            screen.set(0, 0, p.x, p.y)
+        }
+        if (screen.isEmpty) return bars
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        val l = loc[0]; val t = loc[1]; val r = l + root.width; val b = t + root.height
+        val g = com.overdrive.app.navmap.ui.MapGeometry
+        return androidx.core.graphics.Insets.of(
+            g.barOverlap(-l, -screen.left, bars.left),
+            g.barOverlap(-t, -screen.top, bars.top),
+            g.barOverlap(r, screen.right, bars.right),
+            g.barOverlap(b, screen.bottom, bars.bottom))
+    }
+    /** The floating controls' tokens for the window's size class; null on the cluster. */
+    private var chrome: com.overdrive.app.navmap.ui.MapChromeMetrics? = null
+    private val paneMode: Boolean get() = this is RoadSensePaneMapActivity
+
+    /**
+     * Sizes the floating controls for the window's [com.overdrive.app.navmap.ui.MapSizeClass]: the back pill, the
+     * search pill (from the left edge in a pane, which has no back pill), the control capsules (no zoom buttons in
+     * small panes), the re-centre button and the route options (a side panel on wide windows, a sheet across the
+     * bottom otherwise). Idempotent; only changed values are written.
+     */
+    private fun applyChromeSizing() {
+        if (clusterMode) return
+        val root = findViewById<View>(R.id.mapRoot) ?: return
+        if (root.width <= 0 || root.height <= 0) return
+        val d = resources.displayMetrics.density
+        val bars = effectiveBars(root, rawBars)
+        val barsChanged = bars != lastBars
+        lastBars = bars
+        if (barsChanged) map?.let { mainHandler.post { applyMapChromeInsets(it) } }
+        findViewById<View>(R.id.mapAppBar)?.let { if (it.paddingTop != bars.top) it.setPadding(0, bars.top, 0, 0) }
+        findViewById<View>(R.id.navHud)?.let { hudView ->
+            if (hudView.paddingLeft != bars.left || hudView.paddingTop != bars.top ||
+                hudView.paddingRight != bars.right || hudView.paddingBottom != bars.bottom) {
+                hudView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            }
+        }
+        val imeUp = androidx.core.view.ViewCompat.getRootWindowInsets(root)
+            ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+        val sizeClass = chrome?.takeIf { imeUp }?.sizeClass ?: com.overdrive.app.navmap.ui.MapSizeClass.of(
+            (root.width - bars.left - bars.right) / d, (root.height - bars.top - bars.bottom) / d)
+        val c = com.overdrive.app.navmap.ui.MapChromeMetrics.of(sizeClass)
+        chrome = c
+        fun px(v: Float) = kotlin.math.round(v * d).toInt()
+        val margin = px(c.margin)
+        val btn = px(c.buttonSize)
+        val gap = px(c.gap)
+        fun margins(v: View?, start: Int? = null, top: Int? = null, end: Int? = null, bottom: Int? = null,
+                    width: Int? = null, height: Int? = null, gravity: Int? = null) {
+            v ?: return
+            val lp = v.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+            var changed = false
+            fun set(cur: Int, want: Int?, apply: (Int) -> Unit) { if (want != null && cur != want) { apply(want); changed = true } }
+            set(lp.marginStart, start) { lp.marginStart = it }
+            set(lp.topMargin, top) { lp.topMargin = it }
+            set(lp.marginEnd, end) { lp.marginEnd = it }
+            set(lp.bottomMargin, bottom) { lp.bottomMargin = it }
+            set(lp.width, width) { lp.width = it }
+            set(lp.height, height) { lp.height = it }
+            if (gravity != null && lp is androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams && lp.gravity != gravity) {
+                lp.gravity = gravity; changed = true
+            }
+            if (changed) v.layoutParams = lp
+        }
+        fun fab(id: Int) = findViewById<FloatingActionButton>(id)?.let { if (it.customSize != btn) it.customSize = btn }
+
+        // back pill (the toolbar), top-start
+        margins(findViewById(R.id.mapAppBar), start = bars.left + margin, top = margin)
+        margins(findViewById(R.id.mapToolbar), width = btn, height = btn)
+        // search pill: after the back pill, or from the edge in a pane; clear of the control column at the end
+        val searchStart = bars.left + margin + (if (paneMode) 0 else btn + gap)
+        val searchEndRoom = margin + btn + gap + bars.right
+        val searchW = minOf(px(c.searchMaxW), root.width - searchStart - searchEndRoom).coerceAtLeast(btn * 3)
+        margins(findViewById(R.id.navSearchColumn), start = searchStart, top = bars.top + margin, width = searchW)
+        findViewById<com.google.android.material.card.MaterialCardView>(R.id.navSearchBar)?.let { bar ->
+            if (bar.radius != btn / 2f) bar.radius = btn / 2f
+            (bar.getChildAt(0) as? View)?.let { row -> margins(row, height = btn) }
+        }
+        findViewById<android.widget.EditText>(R.id.navSearchInput)?.let { input ->
+            if (input.textSize != c.searchSp * resources.displayMetrics.scaledDensity) {
+                input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, c.searchSp)
+            }
+        }
+        // control capsule top-end, zoom capsule and re-centre bottom-end
+        margins(findViewById(R.id.mapControlsTop), end = bars.right + margin, top = bars.top + margin)
+        for (id in intArrayOf(R.id.fabHazardFilter, R.id.fabPoi, R.id.fabMapLayers, R.id.fabMapTheme, R.id.fabMap3d,
+                R.id.fabZoomIn, R.id.fabZoomOut, R.id.fabLocate)) fab(id)
+        margins(findViewById(R.id.zoomControls), end = bars.right + margin, bottom = bars.bottom + margin + btn + gap)
+        margins(findViewById(R.id.fabLocate), end = bars.right + margin, bottom = bars.bottom + margin)
+        findViewById<View>(R.id.zoomControls)?.let { z ->
+            if (!navigating) z.visibility = if (c.showZoom) View.VISIBLE else View.GONE
+        }
+        // route options: a panel at the start edge under the search pill on wide windows, else a sheet across the
+        // bottom; either rises from the bottom edge, so the map beside or above it keeps the route in view. The
+        // behavior offsets the sheet from the top, so its gravity stays TOP (BOTTOM would add the offset twice).
+        val sheet = findViewById<com.google.android.material.card.MaterialCardView>(R.id.routeOptionsSheet)
+        val content = findViewById<View>(R.id.routeSheetContent)
+        val corner = px(24f).toFloat()
+        if (sheet != null) {
+            if (c.sheetSide) {
+                margins(sheet, start = bars.left + margin, bottom = 0, end = 0,
+                    width = minOf(px(c.sheetW), root.width - 2 * margin - bars.left - bars.right),
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.START)
+            } else {
+                margins(sheet, start = 0, bottom = 0, end = 0, width = android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.START)
+            }
+            routeSheetMaxH = root.height - (bars.top + margin + btn + gap)
+            val shape = sheet.shapeAppearanceModel.toBuilder().apply {
+                setTopLeftCornerSize(corner); setTopRightCornerSize(corner)
+                setBottomLeftCornerSize(0f); setBottomRightCornerSize(0f)
+            }.build()
+            if (sheet.shapeAppearanceModel != shape) sheet.shapeAppearanceModel = shape
+            routeSheetBehavior?.maxHeight = routeSheetMaxH
+        }
+        content?.let {
+            val padB = bars.bottom + px(12f)
+            if (it.paddingBottom != padB) it.setPadding(it.paddingLeft, it.paddingTop, it.paddingRight, padB)
+        }
+        findViewById<TextView>(R.id.tvRouteSheetTitle)?.let { title ->
+            if (title.textSize != c.sheetTitleSp * resources.displayMetrics.scaledDensity) {
+                title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, c.sheetTitleSp)
+            }
+        }
+    }
+
+    /** The tallest the route options may be (px): from under the search pill to the bottom inset. */
+    private var routeSheetMaxH = 0
+
+    /** The HUD keeps Google's logo and copyright (bottom-right while guiding) clear, as it does its own credit. */
+    private fun syncHudCredit() {
+        val layout = findViewById<com.overdrive.app.navmap.ui.NavHudLayout>(R.id.navHud) ?: return
+        val v = findViewById<View>(R.id.googleAttribution)
+        if (v == null || clusterMode || !hudShown || v.visibility != View.VISIBLE) layout.setCredit(0, 0)
+        else layout.setCredit(v.width, v.height)
     }
 
     /**
      * Cap the maneuver banner to a column width and center it on wide/landscape
-     * screens (portrait/narrow: full width), and size the start-aligned search pill
-     * between the back pill and the end control capsule. The route sheet stays full-width.
+     * screens (portrait/narrow: full width). The search pill and the other floating
+     * controls are sized by [applyChromeSizing].
      */
     private fun applyResponsiveLayout() {
         val dm = resources.displayMetrics
@@ -743,20 +882,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 v.layoutParams = lp
             }
         }
-        // Search pill: start-aligned after the back pill, stopping short of the end capsule.
-        findViewById<View>(R.id.navSearchColumn)?.let { v ->
-            (v.layoutParams as? androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams)?.let { lp ->
-                val inset = resources.getDimensionPixelSize(R.dimen.map_search_inset)
-                lp.width = minOf(resources.getDimensionPixelSize(R.dimen.map_search_max_width),
-                    (screenW - 2 * inset).coerceAtLeast(0))
-                lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
-                v.layoutParams = lp
-            }
-        }
         // The cluster owns its own compact fixed-width banner geometry
         // (applyClusterChrome) — don't let the responsive full-width/centered sizing
         // clobber it (this also runs from onConfigurationChanged on rotation).
         if (!clusterMode) setWidthCentered(R.id.navBanner)
+        applyChromeSizing()
     }
 
     /**
@@ -1517,8 +1647,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             }
             hudShown -> {
                 lp.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
-                lp.marginStart = 0; lp.marginEnd = (10 * d).toInt()
-                lp.bottomMargin = navBottom + (5 * d).toInt()
+                lp.marginStart = 0; lp.marginEnd = (com.overdrive.app.navmap.ui.NavHudLayout.CREDIT_RIGHT * d).toInt()
+                lp.bottomMargin = navBottom + (com.overdrive.app.navmap.ui.NavHudLayout.CREDIT_BOTTOM * d).toInt()
             }
             else -> {
                 lp.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.START
@@ -1527,10 +1657,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             }
         }
         v.layoutParams = lp
+        syncHudCredit()
     }
 
-    /** Current bottom system-bar inset in px (0 if not yet laid out). */
+    /** How far the bottom system bar reaches over the map, px (0 if not yet laid out). */
     private fun rootBottomInsetPx(): Int {
+        if (!clusterMode) return lastBars.bottom
         return try {
             val root = findViewById<View>(R.id.mapRoot)
             androidx.core.view.ViewCompat.getRootWindowInsets(root)
@@ -4085,9 +4217,44 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         var any = false
         routes.forEach { r -> r.points.forEach { b.include(LatLng(it.lat, it.lng)); any = true } }
         if (!any) return
-        try {
-            map?.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), RECENTER_ANIM_MS)
-        } catch (_: Throwable) {}
+        // once the route options are laid out: the routes fit the map they leave, clear of the floating controls
+        val sheet = findViewById<View>(R.id.routeOptionsSheet)
+        val fit = Runnable {
+            if (isFinishing || isDestroyed) return@Runnable
+            val pad = routeFitPadding(sheet)
+            try {
+                val m = map ?: return@Runnable
+                // fitted flat and north-up: with the resting tilt the fit is projected from wherever the camera is,
+                // so from a spot off the route it zoomed far out
+                val cam = m.getCameraForLatLngBounds(b.build(), pad, 0.0, 0.0) ?: return@Runnable
+                m.animateCamera(CameraUpdateFactory.newCameraPosition(cam), RECENTER_ANIM_MS)
+            } catch (_: Throwable) {}
+        }
+        if (sheet != null && sheet.visibility == View.VISIBLE) sheet.post(fit) else fit.run()
+    }
+
+    /** Px the route preview keeps clear (left, top, right, bottom): the route options, the search pill and the capsules. */
+    private fun routeFitPadding(sheet: View?): IntArray {
+        val d = resources.displayMetrics.density
+        val c = chrome ?: com.overdrive.app.navmap.ui.MapChromeMetrics.EXPANDED
+        val root = findViewById<View>(R.id.mapRoot)
+        val air = (c.margin * 2f * d).toInt()
+        val btn = (c.buttonSize * d).toInt()
+        val bars = lastBars
+        var left = bars.left + air
+        val top = bars.top + btn + 2 * air
+        val right = bars.right + btn + 2 * air
+        var bottom = bars.bottom + air
+        if (sheet != null && sheet.visibility == View.VISIBLE && root != null) {
+            val lp = sheet.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+            if (c.sheetSide && lp != null && lp.width > 0) left = lp.marginStart + lp.width + air
+            else if (!c.sheetSide && sheet.height > 0) bottom = (root.height - sheet.top).coerceAtLeast(0) + air
+        }
+        // a window too small for the padding still shows the route, unpadded
+        val w = root?.width ?: 0; val h = root?.height ?: 0
+        if (w > 0 && left + right > w * 3 / 4) { left = air; }
+        if (h > 0 && top + bottom > h * 3 / 4) { bottom = air }
+        return intArrayOf(left, top, right, bottom)
     }
 
     private fun showRouteOptionsSheet(routes: List<NavRoute>, destLabel: String) {
@@ -4149,17 +4316,17 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
         }
 
-        // Cap the scrollable middle so the whole sheet fits the short landscape
-        // screen: with many route candidates the content would otherwise push the
-        // sheet past the screen and the fixed header (with the car-nav icon) off the
-        // top. Capping lets the middle scroll while the header + Start stay pinned.
-        // Short content (a couple of routes) stays under the cap → sheet stays compact.
+        // The sheet is no taller than the room under the search pill (applyChromeSizing); its weighted middle
+        // (itinerary + routes) scrolls while the header and Start stay pinned, and short content keeps it compact.
+        if (routeSheetMaxH > 0) routeSheetBehavior?.maxHeight = routeSheetMaxH
+        // When the middle has to scroll (a small pane), the route choices rather than the itinerary show above Start.
         findViewById<androidx.core.widget.NestedScrollView>(R.id.routeSheetScroll)?.let { scroll ->
-            scroll.post {
-                val cap = (resources.displayMetrics.heightPixels * 0.45f).toInt()
-                if (scroll.height > cap) {
-                    scroll.layoutParams = scroll.layoutParams.apply { height = cap }
-                    scroll.requestLayout()
+            scroll.scrollTo(0, 0)
+            androidx.core.view.OneShotPreDrawListener.add(scroll) {
+                val inner = scroll.getChildAt(0)
+                val list = findViewById<View>(R.id.routeOptionsList)
+                if (inner != null && list != null && inner.height > scroll.height) {
+                    scroll.scrollTo(0, (list.top - (8 * resources.displayMetrics.density).toInt()).coerceAtLeast(0))
                 }
             }
         }
@@ -4738,7 +4905,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (clusterMode) { applyClusterChrome(); return }
         findViewById<View>(R.id.navSearchColumn)?.visibility = View.VISIBLE
         findViewById<View>(R.id.mapAppBar)?.visibility = View.VISIBLE
-        findViewById<View>(R.id.zoomControls)?.visibility = View.VISIBLE
+        findViewById<View>(R.id.zoomControls)?.visibility = if (chrome?.showZoom != false) View.VISIBLE else View.GONE
         findViewById<View>(R.id.fabLocate)?.visibility = View.VISIBLE
         findViewById<View>(R.id.mapControlsTop)?.visibility = View.VISIBLE
         // The toolbar back chevron is back — retire the immersive back FAB.

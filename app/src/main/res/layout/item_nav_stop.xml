@@ -89,12 +89,11 @@
 
     <ImageView
         android:id="@+id/btnStopUp"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="2dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/roadsense_map_move_stop_up"
-        android:padding="7dp"
+        android:padding="13dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_arrow_up"
         android:visibility="gone"
@@ -103,12 +102,11 @@
 
     <ImageView
         android:id="@+id/btnStopDown"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="2dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/roadsense_map_move_stop_down"
-        android:padding="7dp"
+        android:padding="13dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_arrow_down"
         android:visibility="gone"
@@ -117,12 +115,11 @@
 
     <ImageView
         android:id="@+id/btnStopRemove"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="2dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/roadsense_map_remove_stop"
-        android:padding="8dp"
+        android:padding="14dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_clear"
         app:tint="?attr/colorOnSurfaceVariant"
