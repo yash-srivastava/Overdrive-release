@@ -19697,6 +19697,27 @@ public class BydDataCollector {
         return DiLink5DoorLockControl.shouldInvertWritePolarity();
     }
 
+    /**
+     * Action-aware variant of {@link #isDiLink5LocalLockWriteVerified()}: on verified Sealion 7
+     * DiLink 5 firmware, local {@code setAllDoorsLock(2)} locks natively when parked and local
+     * {@code setAllDoorsLock(1)} unlocks natively when unarmed ({@code ANTI_THEFT_STATUS_R == 0}),
+     * whereas fob/handle/cloud-armed unlocks ({@code ANTI_THEFT_STATUS_R == 2}) are silently
+     * ignored by the BCM and require BYD Cloud {@code OPENDOOR}.
+     */
+    public static boolean isDiLink5LocalLockWriteVerified(String action) {
+        return isDiLink5LocalLockWriteVerifiedForAction(
+                isDiLink5LocalLockWriteVerified(), action, CarSvcTelemetry.cachedAntiTheftStatus());
+    }
+
+    public static boolean isDiLink5LocalLockWriteVerifiedForAction(
+            boolean firmwareVerified, String action, Integer antiTheftStatus) {
+        if (!firmwareVerified) return false;
+        if ("unlock".equals(action)) {
+            return antiTheftStatus != null && antiTheftStatus.intValue() == 0;
+        }
+        return true;
+    }
+
     /** Newer default-mode firmware may expose the verified cabin SDK as well as the OTA getter. */
     public boolean isLocalTypedDoorLockAvailable() {
         return readLocalTypedDoorLockState() != DOOR_STATE_INVALID;
