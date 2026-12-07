@@ -522,6 +522,8 @@ The car on the OverDrive Launcher home now moves and lights up with your real ca
 - **Glass follows day and night** — Glass now turns light by day and dark at night.
 - **Smarter Auto day/night** — It follows the car's own day/night mode first, then its light sensor.
 - **D50F key-departure lock (experimental)** — Seal D50F owners can opt in to lock the car when the key leaves.
+- **OverDrive Map, resized** — The turn card, ETA bar and keys now fit full screen, medium and small panes.
+- **OverDrive Map in Glass** — Search, route options, stops and the map's buttons get the Glass look, by day and night.
 
 #### ⚡ Optimizations
 
@@ -549,6 +551,7 @@ The car on the OverDrive Launcher home now moves and lights up with your real ca
 - **RoadSense on the home** — Its pill stays quiet on the home while idle, but still shows hazards.
 - **Toasts placement** — Messages now sit clear of the home's bar and top strip.
 - **Proximity unlock status** — An unlock you did yourself is no longer reported as done by OverDrive.
+- **OverDrive Map on Android 10** — The bottom row no longer floats above OverDrive's bar.
 
 ### Earlier releases
 
