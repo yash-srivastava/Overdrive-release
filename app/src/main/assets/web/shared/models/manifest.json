@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 16,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -178,9 +178,9 @@
       "id": "atto3-evo",
       "forwardAxis": "-Z",
       "name": "BYD Atto 3 Evo",
-      "file": "atto3-evo.glb",
-      "sizeBytes": 1606272,
-      "sha256": "1d28681aa2d0ca0dd90d5ac5c2cdc788d976fe1c004ffde837bbd86a1e70f486",
+      "file": "atto3-evo-v3.glb",
+      "sizeBytes": 1511436,
+      "sha256": "149db497a8ea6fbe13d18e4df11ab60a7899d11c344f2642b900c34e93818203",
       "bundled": false,
       "paintMeshHint": "body",
       "batteryChemistry": "lfp",

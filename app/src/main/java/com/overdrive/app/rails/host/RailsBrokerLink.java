@@ -28,12 +28,22 @@ import java.lang.reflect.Method;
  * binder from the app's process; when that dies the link waits for the app to run again (the launcher's own bind
  * starts it when needed) and registers then. A failed registration retries with backoff, without a cap. Runs on its
  * own thread; never blocks the daemon's other threads.
+ *
+ * <p>The main app can run in more than one Android user at once (a head unit that boots in user 0 and hands the
+ * driver user 10). The OverDrive Launcher binds to the app in its own user, the head unit's current one, so the link
+ * registers with the app there when it runs, else with whichever runs; registered elsewhere, it moves once the head
+ * unit's user has the app (looked for every 10 s), and it rechecks the head unit's user every 30 s.
  */
 final class RailsBrokerLink {
     private static final long[] BACKOFF_MS = {1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 60_000L};
     private static final long APP_POLL_FAST_MS = 1_000L;
     private static final long APP_POLL_SLOW_MS = 5_000L;
     private static final long APP_POLL_FAST_FOR_MS = 30_000L;
+    /** Registered in another user than the head unit's: how often the head unit's user is looked at for the app. */
+    private static final long OTHER_USER_POLL_MS = 10_000L;
+    /** Registered in the head unit's user: how often that user is read again (one activity manager call). */
+    private static final long USER_CHECK_MS = 30_000L;
+    private static final int PER_USER_RANGE = 100_000;
     private static final String SHELL_PACKAGE = "com.android.shell";
     private static final String TAG = "LauncherRails";
 
@@ -49,6 +59,9 @@ final class RailsBrokerLink {
     private String lastFailure;
     private long waitingSince = -1L;
     private int appUserId;
+    /** The last "runs in users …" line, so it is logged once per change. */
+    private String usersLogged;
+    private final Runnable userCheck = this::checkUser;
     private volatile boolean stopped;
     private volatile long registeredGeneration = -1L;
 
@@ -91,8 +104,8 @@ final class RailsBrokerLink {
     private void attempt() {
         if (stopped) return;
         handler.removeCallbacksAndMessages(null);
-        int uid = appUid();
-        if (uid == -1) {
+        int[] uids = appUids();
+        if (uids != null && uids.length == 0) {
             long now = SystemClock.uptimeMillis();
             if (waitingSince < 0L) {
                 waitingSince = now;
@@ -103,13 +116,56 @@ final class RailsBrokerLink {
             return;
         }
         waitingSince = -1L;
-        register(uid);
+        int front = foregroundUser();
+        int uid = uids != null ? pick(uids, front) : -2;
+        String users = uids != null ? usersLine(uids, front, uid) : null;
+        if (users != null && !users.equals(usersLogged)) log.info(users);
+        usersLogged = users;
+        register(uid, front);
     }
 
-    private void register(int uid) {
+    /**
+     * Registered with the app in another user than the head unit's: moves to the head unit's user once the app runs
+     * there. Registered in the head unit's user: reads it again later, so a switch of user is followed.
+     */
+    private void checkUser() {
+        if (stopped || token == null) return;
+        int front = foregroundUser();
+        if (front < 0 || front == appUserId) {
+            handler.postDelayed(userCheck, USER_CHECK_MS);
+            return;
+        }
+        int[] uids = appUids();
+        int there = uids != null ? inUser(uids, front) : -1;
+        if (there < 0) {
+            handler.postDelayed(userCheck, OTHER_USER_POLL_MS);
+            return;
+        }
+        int from = appUserId;
+        boolean appAlive = token.isBinderAlive();
+        unlinkToken();
+        registeredGeneration = -1L;
+        log.info("The main app runs in user " + front + " (the head unit's user) now; moving the registration there"
+                + " from user " + from);
+        if (appAlive) {
+            // Only while that app runs: a provider call would otherwise start it. Its broker drops us anyway once
+            // our binder dies; this just stops it handing out a core that is registered elsewhere.
+            try {
+                Bundle extras = new Bundle();
+                extras.putBinder(RailsContract.EXTRA_RAILS, rails);
+                call(RailsContract.METHOD_UNREGISTER, extras, from);
+            } catch (Throwable ignored) {
+                // Best effort.
+            }
+        }
+        register(there, front);
+    }
+
+    private void register(int uid, int front) {
         Bundle reply;
         // The app's own user: on a headless-system-user head unit the app runs as user 10, the daemon as user 0.
-        int userId = uid >= 0 ? uid / 100000 : Process.myUid() / 100000;
+        // With /proc unreadable, the head unit's user when known.
+        int userId = uid >= 0 ? uid / PER_USER_RANGE : front >= 0 ? front : Process.myUid() / PER_USER_RANGE;
         try {
             Bundle extras = new Bundle();
             extras.putBinder(RailsContract.EXTRA_RAILS, rails);
@@ -143,9 +199,11 @@ final class RailsBrokerLink {
         appUserId = userId;
         registeredGeneration = reply.getLong(RailsContract.EXTRA_GENERATION, -1L);
         log.info("Registered with the main app (user " + userId + ", broker generation " + registeredGeneration
-                + (failures > 0 ? ", after " + failures + " failed attempts" : "") + ")");
+                + (failures > 0 ? ", after " + failures + " failed attempts" : "")
+                + (front >= 0 && front != userId ? "; the head unit's user is " + front : "") + ")");
         failures = 0;
         lastFailure = null;
+        handler.postDelayed(userCheck, front >= 0 && front != userId ? OTHER_USER_POLL_MS : USER_CHECK_MS);
     }
 
     private void onBrokerDied(IBinder.DeathRecipient which) {
@@ -168,14 +226,16 @@ final class RailsBrokerLink {
     }
 
     /**
-     * The UID of the main app's main process (a /proc/<pid>/cmdline that names it), -1 while it does not run, or -2
-     * when /proc is unreadable (then registration is tried rather than waiting forever).
+     * The UIDs of the main app's main processes (a /proc/<pid>/cmdline that names it), one per Android user it runs in
+     * (-2 for one whose UID is unreadable); empty while it does not run, or null when /proc is unreadable (then
+     * registration is tried rather than waiting forever).
      */
-    static int appUid() {
+    static int[] appUids() {
         java.io.File[] procs = new java.io.File("/proc").listFiles();
-        if (procs == null) return -2;
+        if (procs == null) return null;
         byte[] want = RailsContract.CORE_PACKAGE.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         byte[] buf = new byte[want.length + 1];
+        int[] found = new int[0];
         for (java.io.File p : procs) {
             String name = p.getName();
             if (name.isEmpty() || name.charAt(0) < '1' || name.charAt(0) > '9') continue;
@@ -190,12 +250,67 @@ final class RailsBrokerLink {
                     }
                 }
                 // Exactly the main process: the name ends there (":service" processes do not host the broker).
-                if (match && (n == want.length || buf[want.length] == 0)) return uidOf(p);
+                if (!match || (n != want.length && buf[want.length] != 0)) continue;
+                int uid = uidOf(p);
+                boolean seen = false;
+                for (int u : found) seen |= u == uid;
+                if (seen) continue;
+                found = java.util.Arrays.copyOf(found, found.length + 1);
+                found[found.length - 1] = uid;
             } catch (java.io.IOException | RuntimeException gone) {
                 // The process exited while we looked.
             }
         }
+        return found;
+    }
+
+    /**
+     * Which of the main app's processes ([uids], non-empty) to register with: the one in the head unit's current user
+     * ([front], -1 when unknown), whose app the OverDrive Launcher binds to; else the first with a known UID; else -2.
+     */
+    static int pick(int[] uids, int front) {
+        int there = inUser(uids, front);
+        if (there >= 0) return there;
+        for (int u : uids) if (u >= 0) return u;
+        return -2;
+    }
+
+    /** The UID among [uids] in Android user [user], or -1. */
+    static int inUser(int[] uids, int user) {
+        if (user < 0) return -1;
+        for (int u : uids) if (u >= 0 && u / PER_USER_RANGE == user) return u;
         return -1;
+    }
+
+    /**
+     * A log line when the main app runs in more than one Android user (which one the link registers with, and the
+     * head unit's user), else null: a single app process needs no line of its own.
+     */
+    static String usersLine(int[] uids, int front, int chosen) {
+        if (uids.length < 2) return null;
+        StringBuilder users = new StringBuilder();
+        for (int i = 0; i < uids.length; i++) {
+            if (i > 0) users.append(i == uids.length - 1 ? " and " : ", ");
+            users.append(uids[i] >= 0 ? String.valueOf(uids[i] / PER_USER_RANGE) : "?");
+        }
+        return "The main app runs in users " + users + " (the head unit's user is "
+                + (front >= 0 ? String.valueOf(front) : "unknown") + "); registering with user "
+                + (chosen >= 0 ? String.valueOf(chosen / PER_USER_RANGE) : "?");
+    }
+
+    /** The head unit's current (foreground) Android user, or -1 when it can't be read. */
+    static int foregroundUser() {
+        try {
+            com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass();
+        } catch (Throwable ignored) {
+            // The daemon normally lifts the restriction at startup.
+        }
+        try {
+            Object u = Class.forName("android.app.ActivityManager").getMethod("getCurrentUser").invoke(null);
+            return u instanceof Integer && (Integer) u >= 0 ? (Integer) u : -1;
+        } catch (Throwable unreadable) {
+            return -1;
+        }
     }
 
     // The real UID from /proc/<pid>/status; -2 when unreadable.

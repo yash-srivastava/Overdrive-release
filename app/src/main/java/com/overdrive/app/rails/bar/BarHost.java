@@ -64,6 +64,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * Everywhere else (the home, and every app that shows the navigation bar) BYD's bar is parked, and our bar's window,
  * the band's full height and width, covers its whole frame.
  *
+ * <p>BYD's own screens: while BYD's camera view is up, or the car is in R, the bar steps aside whatever the auto-hide
+ * setting ({@link BarNativeScreens}). It slides away as it does over a full-screen app (the band back to the apps,
+ * BYD's bar hidden), the edge strip left behind takes no touches, the climate panel closes, and nothing reveals or
+ * opens it until a moment after the screen has closed.
+ *
  * <p>Never leaves the car without a bar. BYD's bar goes only after our bar's first frame is on screen, and comes back
  * when the bar is turned off, when core stops cleanly, when the launcher dies or stops answering for
  * {@link #HANG_MS} ms, when the launcher is disabled or removed, at core start when the journal says a bar was up and
@@ -102,6 +107,17 @@ public final class BarHost {
     private static final long PARK_SETTLE_MS = 700L;
     /** How long a park waits to see the window in front show the navigation bar once the policy no longer hides it. */
     private static final long PARK_CONFIRM_MS = 600L;
+    /**
+     * dock-native: while BYD's own screen holds the bar away, how often the car is looked at again (the gear, and the
+     * release once the settle is over); debug builds also look this often for the scripted gear while the bar is up.
+     */
+    private static final long NATIVE_TICK_MS = 1_000L;
+    /** dock-native: while only a window holds the bar away (its task not in front), how often that window is read again. */
+    private static final long NATIVE_WINDOW_POLL_MS = 2_000L;
+    /** dock-native: after the task list came back unreadable, when the window manager's top window is read instead. */
+    private static final long NATIVE_WINDOW_FIRST_MS = 400L;
+    /** dock-native: how long into R the app in front is looked at, to log a reverse view no list knows. */
+    private static final long REVERSE_LOOK_MS = 3_000L;
 
     private static BarHost instance;
 
@@ -141,6 +157,16 @@ public final class BarHost {
         BarHost h = instance;
         if (h == null || h.ended || h.state == null) return;
         h.state.post(h::homeHoldChanged);
+    }
+
+    /**
+     * dock-native: the gear changed (the daemon's gear edges, GearMonitor's five-a-second poll): R holds the bar away
+     * from BYD's camera view ({@link BarNativeScreens}). Any thread; returns at once.
+     */
+    public static void onGearChanged(int gear) {
+        BarHost h = instance;
+        if (h == null || h.ended || h.state == null) return;
+        h.state.post(() -> h.gearChanged(gear));
     }
 
     /** Stops it at daemon shutdown: BYD's bar back, our windows gone. Bounded (a few seconds at most). */
@@ -233,6 +259,28 @@ public final class BarHost {
     private int dispH;
     private int dpi;
     private long lastHealAt;
+
+    // ── dock-native: BYD's own screens (BarNativeScreens) ───────────────────────────────────────────────────────
+    /** Whether BYD's camera view (or R) holds the bar away, whatever the auto-hide setting. */
+    private final BarNativeScreens.Hold nativeHold = new BarNativeScreens.Hold();
+    /** The last gear change the daemon heard (GearMonitor's edges); -1 before the first. */
+    private int lastGearChange = -1;
+    /**
+     * The app owning display 0's top full-screen window as the window manager's policy last had it, read while the app
+     * in front now was in front (reset at each change); null when unread or none.
+     */
+    @Nullable private String topWindowPkg;
+    private long topWindowReadAt;
+    /** The app in front's system UI visibility was logged in this hold (once, to show what BYD's screen asks for). */
+    private boolean nativeVisibilityLogged;
+    /** This hold's start was logged (the bar was up then), so its end is too. */
+    private boolean nativeHoldLogged;
+    /** The car was in R at the last look; and R went by with an unlisted app in front (logged once per R). */
+    private boolean wasReverse;
+    private boolean reverseFrontLogged;
+    /** Debug builds: the scripted gear (scratch file lv2_bar_gear), read at most about once a second. */
+    private int debugGear = -1;
+    private long debugGearReadAt;
 
     /** Read by the window thread to forward input with no hop. */
     private volatile IBarCallback inputTarget;
@@ -615,10 +663,11 @@ public final class BarHost {
         Rect frame = barFrame(windowBand);
         int parentLeft = originalOverscan.left;
         int parentTop = originalOverscan.top;
+        boolean touchable = !nativeHold.held();
         ui.post(() -> {
             try {
                 windows.removeAll();
-                windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop);
+                windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop, touchable);
             } catch (Throwable t) {
                 state.post(() -> onWindowFailed(t));
             }
@@ -675,6 +724,7 @@ public final class BarHost {
         // carplay: the app in front may have changed (to or from a projection app) while the bar came up
         if (windowBand > 0 && bandFor(apps.foreground) != windowBand) layoutBar();
         setPhase(BarContract.PHASE_UP, ok ? "up" : "up; BYD's bar not hidden: " + byd.lastError);
+        evaluateNativeHold("bar up"); // dock-native: came up over BYD's camera view, or in R: away again at once
         updateAutoHide();
         updatePark();
         publishAndSend();
@@ -728,10 +778,12 @@ public final class BarHost {
         Rect frame = edge ? edgeFrame() : barFrame(windowBand);
         int parentLeft = originalOverscan.left;
         int parentTop = originalOverscan.top;
+        // dock-native: over BYD's own screen the edge strip left takes no touches (a tap there is that screen's)
+        boolean touchable = !nativeHold.held();
         ui.post(() -> {
             try {
                 if (windows.isShown(BarContract.SURFACE_BAR)) {
-                    windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop);
+                    windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop, touchable);
                 }
             } catch (Throwable t) {
                 log.warn("Bar relayout failed: " + BarSystem.describe(t));
@@ -815,6 +867,18 @@ public final class BarHost {
             cancelPendingHide();
             return;
         }
+        if (nativeHold.held()) {
+            // dock-native: BYD's own screen (the camera view, R): away at once, whatever the setting, the home included.
+            cancelPendingHide();
+            if (!autoHidden) {
+                setAutoHidden(true);
+            } else if (revealed) {
+                // Revealed over a full-screen app: it slides away (the launcher then shrinks it to the edge strip).
+                revealed = false;
+                publishAndSend();
+            }
+            return;
+        }
         // The climate panel doesn't count: it opens over a fullscreen app with the bar revealed, so the app keeps the
         // whole screen and never relayouts behind the panel.
         boolean eligible = spec.autoHide == BarContract.AUTOHIDE_FULLSCREEN && !apps.foregroundHome
@@ -885,6 +949,7 @@ public final class BarHost {
         BarSystem.TopWindow top = BarSystem.topWindow(display != null ? display.getDisplayId() : 0,
                 WINDOW_READ_TIMEOUT_MS);
         if (top == null) return;
+        noteTopWindow(top.pkg); // dock-native: read anyway, so BYD's screen's window counts too
         String full = top.fullscreen && fg.equals(top.pkg) ? fg : null;
         // Not yet: the app may still be starting (its window not the top one yet). Read again later, a few times.
         if (full == null && Objects.equals(fg, apps.foreground) && windowCheckRound + 1 < WINDOW_CHECKS_MS.length
@@ -928,6 +993,172 @@ public final class BarHost {
         // Hiding: the launcher slides the bar away, then calls setRevealed(false) and the window shrinks to the edge.
         publishAndSend();
         if (!want) updatePark();
+    }
+
+    // ── dock-native: BYD's own screens ───────────────────────────────────────────────────────────────────────────
+
+    private void gearChanged(int gear) {
+        lastGearChange = gear;
+        if (evaluateNativeHold("gear " + com.overdrive.app.monitor.GearMonitor.gearToString(gear))) updateAutoHide();
+    }
+
+    /**
+     * Looks again at what holds the bar away from BYD's own screens ({@link BarNativeScreens}): R, the app in front on
+     * display 0, the owner of its top window. True when the hold began or ended, its own part done (the log, the
+     * climate panel closed, the bar's touches); the caller then updates the auto-hide, which slides the bar away (at
+     * once, whatever the setting) or back. Any reason that comes back during the settle keeps it away without a gap.
+     */
+    private boolean evaluateNativeHold(String why) {
+        long now = SystemClock.uptimeMillis();
+        boolean reverse = reverseNow();
+        noteReverse(reverse);
+        int reasons = BarNativeScreens.reasons(reverse, apps.foreground, topWindowPkg);
+        long since = nativeHold.since();
+        boolean changed = nativeHold.update(reasons, now);
+        scheduleNativeTick(now);
+        boolean held = nativeHold.held();
+        // (Logged only with our bar up or coming up, the first time it is during a hold: the host runs while the bar
+        // is off too, and hears every R.)
+        boolean shown = phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING;
+        if (held && shown && !nativeHoldLogged && reasons != 0) {
+            nativeHoldLogged = true;
+            log.info("Bar: steps aside for BYD's screen: "
+                    + BarNativeScreens.describe(reasons, apps.foreground, topWindowPkg) + " (" + why + ")");
+        }
+        if (!changed) return false;
+        if (held) {
+            nativeVisibilityLogged = false;
+            if (expanded) {
+                // The panel is full screen over every app: it would cover the camera view.
+                expanded = false;
+                ui.post(() -> windows.hide(BarContract.SURFACE_SHEET));
+                log.info("Bar: climate panel closed for BYD's screen");
+                publishAndSend();
+            }
+        } else if (nativeHoldLogged) {
+            nativeHoldLogged = false;
+            log.info("Bar: back after BYD's screen (" + ((now - since) / 1000L) + " s away)");
+        }
+        // The edge strip left behind takes no touches while BYD's screen is up; the window keeps its frame (the
+        // launcher's slide goes on) and takes them again after.
+        boolean touchable = !held;
+        ui.post(() -> {
+            try {
+                if (windows != null) windows.setTouchable(BarContract.SURFACE_BAR, touchable);
+            } catch (Throwable t) {
+                log.warn("Bar: touch flag not changed: " + BarSystem.describe(t));
+            }
+        });
+        return true;
+    }
+
+    /** Whether the car is in R for the bar (a debug build's scripted gear first). */
+    private boolean reverseNow() {
+        int fresh;
+        try {
+            fresh = com.overdrive.app.monitor.GearMonitor.getInstance().getCurrentGearIfFresh();
+        } catch (Throwable t) {
+            fresh = -1;
+        }
+        boolean accOff;
+        try {
+            accOff = com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                    && !com.overdrive.app.monitor.AccMonitor.isAccOn();
+        } catch (Throwable t) {
+            accOff = false;
+        }
+        return BarNativeScreens.reverse(debugGear(), fresh, lastGearChange, accOff);
+    }
+
+    /** R began or ended: a few seconds in, the app in front is logged when it is no listed camera screen. */
+    private void noteReverse(boolean reverse) {
+        if (reverse == wasReverse) return;
+        wasReverse = reverse;
+        state.removeCallbacks(reverseLook);
+        if (!reverse) return;
+        reverseFrontLogged = false;
+        state.postDelayed(reverseLook, REVERSE_LOOK_MS);
+    }
+
+    private final Runnable reverseLook = () -> {
+        if (!wasReverse || reverseFrontLogged || phase != BarContract.PHASE_UP) return;
+        if (BarNativeScreens.listed(apps.foreground) || BarNativeScreens.listed(topWindowPkg)) return;
+        reverseFrontLogged = true;
+        // The bar is away for R anyway; this tells which app shows a reverse view no list knows (or that none came).
+        log.info("Bar: " + (REVERSE_LOOK_MS / 1000L) + " s into R, " + apps.foreground
+                + " is in front (not a listed camera screen)");
+    };
+
+    /** While held: again every second, or when the settle is over; debug builds also while the bar is up. */
+    private void scheduleNativeTick(long now) {
+        state.removeCallbacks(nativeTick);
+        if (ended || systemDied) return;
+        long delay;
+        if (nativeHold.held()) {
+            long release = nativeHold.releaseAt();
+            delay = release >= 0 ? Math.max(1L, Math.min(NATIVE_TICK_MS, release - now)) : NATIVE_TICK_MS;
+        } else if (com.overdrive.app.BuildConfig.DEBUG && phase == BarContract.PHASE_UP) {
+            delay = NATIVE_TICK_MS;
+        } else {
+            return;
+        }
+        state.postDelayed(nativeTick, delay);
+    }
+
+    private final Runnable nativeTick = () -> {
+        if (ended || systemDied) return;
+        // Only a window holds the bar away (no listed app's task in front): is that window still on top?
+        if ((nativeHold.reasons() & BarNativeScreens.WINDOW) != 0 && !BarNativeScreens.listed(apps.foreground)
+                && SystemClock.uptimeMillis() - topWindowReadAt >= NATIVE_WINDOW_POLL_MS) {
+            readTopWindowNow();
+        }
+        if (evaluateNativeHold("look")) updateAutoHide();
+    };
+
+    private final Runnable nativeWindowCheck = this::readTopWindowNow;
+
+    /** The window manager's top window of display 0, read for the hold (about 10 ms); unreadable counts as none. */
+    private void readTopWindowNow() {
+        if (phase != BarContract.PHASE_UP || renderer == null || systemDied) return;
+        BarSystem.TopWindow top = BarSystem.topWindow(display != null ? display.getDisplayId() : 0,
+                WINDOW_READ_TIMEOUT_MS);
+        noteTopWindow(top != null ? top.pkg : null);
+    }
+
+    /** The owner of display 0's top window, as just read: a listed one holds the bar away. */
+    private void noteTopWindow(@Nullable String pkg) {
+        topWindowReadAt = SystemClock.uptimeMillis();
+        if (Objects.equals(pkg, topWindowPkg)) return;
+        topWindowPkg = pkg;
+        if (evaluateNativeHold("window")) updateAutoHide();
+    }
+
+    /**
+     * Debug builds only: the gear the scratch file {@code lv2_bar_gear} names (R, N, D or P), standing in for the car's
+     * on an emulator; -1 (the car's own) when the file is missing, and always in a release build. Read at most about
+     * once a second.
+     */
+    private int debugGear() {
+        if (!com.overdrive.app.BuildConfig.DEBUG) return -1;
+        long now = SystemClock.uptimeMillis();
+        if (debugGearReadAt != 0L && now - debugGearReadAt < NATIVE_TICK_MS - 100L) return debugGear;
+        debugGearReadAt = now;
+        int g = -1;
+        try {
+            java.io.File f = new java.io.File(com.overdrive.app.util.ScratchRoot.path("lv2_bar_gear"));
+            if (f.isFile()) {
+                g = BarNativeScreens.gearOf(new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Throwable unreadable) {
+            g = -1;
+        }
+        if (g != debugGear) {
+            log.info("Bar: debug gear " + (g < 0 ? "off (the car's own)"
+                    : com.overdrive.app.monitor.GearMonitor.gearToString(g)) + " (scratch file lv2_bar_gear)");
+        }
+        debugGear = g;
+        return g;
     }
 
     // ── Parking BYD's bar under ours ─────────────────────────────────────────────────────────────────────────────
@@ -1029,8 +1260,8 @@ public final class BarHost {
     }
 
     private void onRevealed(boolean show) {
-        if (phase != BarContract.PHASE_UP || !autoHidden || (!show && expanded)) {
-            // (The bar stays out under an open climate panel.)
+        if (phase != BarContract.PHASE_UP || !autoHidden || (!show && expanded) || (show && nativeHold.held())) {
+            // (The bar stays out under an open climate panel, and away over BYD's own screen.)
             publishAndSend();
             return;
         }
@@ -1042,7 +1273,9 @@ public final class BarHost {
     // ── Expanded surface ─────────────────────────────────────────────────────────────────────────────────────────
 
     private void onExpanded(boolean open) {
-        if (open && phase != BarContract.PHASE_UP) {
+        if (open && (phase != BarContract.PHASE_UP || nativeHold.held())) {
+            // (dock-native: nothing opens over BYD's own screen: the panel would cover the camera view.)
+            if (nativeHold.held()) log.info("Bar: climate panel refused while BYD's screen is up");
             expanded = false;
             publishAndSend();
             return;
@@ -1114,6 +1347,7 @@ public final class BarHost {
         // The app that hid the navigation bar itself has left the front: the next one gets parked again.
         if (navHiddenFor != null && !navHiddenFor.equals(fgKey())) navHiddenFor = null;
         sendApps();
+        evaluateNativeHold("front");
         updateAutoHide();
         if (phase == BarContract.PHASE_UP) {
             heal(false);
@@ -1147,6 +1381,12 @@ public final class BarHost {
             windowFullFor = null;
             windowCheckRound = 0;
             scheduleWindowCheck(WINDOW_CHECKS_MS[0]);
+            // dock-native: so is the top window's owner; with no task to go by, the window manager's is read instead.
+            topWindowPkg = null;
+            if (apps.foreground == null) {
+                state.removeCallbacks(nativeWindowCheck);
+                state.postDelayed(nativeWindowCheck, NATIVE_WINDOW_FIRST_MS);
+            }
         }
         apps.fullscreen = fullscreenNow();
     }
@@ -1167,6 +1407,12 @@ public final class BarHost {
         if (!sysUiFull) scheduleWindowCheck(WINDOW_CHECK_AFTER_VISIBILITY_MS);
         if (navHiddenFor != null && !navHiddenFor.equals(fgKey())) navHiddenFor = null;
         sendApps();
+        evaluateNativeHold("visibility");
+        if (nativeHold.held() && !nativeVisibilityLogged && BarNativeScreens.listed(apps.foreground)) {
+            // The system UI flags with BYD's screen in front (its layout flags with the policy's), for the next car log.
+            nativeVisibilityLogged = true;
+            log.info("Bar: system UI 0x" + Integer.toHexString(visibility) + " with " + apps.foreground + " in front");
+        }
         updateAutoHide();
         // Only while parked does the flag say what the app wants: otherwise the policy sets it for every window.
         if (parked && !autoHidden) onParkedVisibility(visibility);
