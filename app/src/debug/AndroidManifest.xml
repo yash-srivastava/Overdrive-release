@@ -14,6 +14,31 @@
                 <action android:name="com.overdrive.app.debug.VOICE_OVERLAY_DEMO" />
             </intent-filter>
         </receiver>
+        <!-- The status pill, the Trip Briefing card and the navigation prompt, scripted for emulator screenshots. -->
+        <receiver
+            android:name="com.overdrive.app.overlay.StatusOverlayDemoReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.overdrive.app.debug.STATUS_OVERLAY_DEMO" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.overdrive.app.briefing.app.TripBriefingCardDemoReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.overdrive.app.debug.TRIP_CARD_DEMO" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.overdrive.app.telenav.NavPromptDemoReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.overdrive.app.debug.NAV_PROMPT_DEMO" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name="com.overdrive.app.voice.VoiceEngineHarnessReceiver"
             android:exported="true"

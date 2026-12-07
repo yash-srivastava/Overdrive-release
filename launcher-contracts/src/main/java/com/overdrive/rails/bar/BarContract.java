@@ -49,6 +49,35 @@ public final class BarContract {
     public static final String EXTRA_HOME_ALIVE = "com.overdrive.app.extra.HOME_ALIVE";
     /** The main app asks again (its overlay service started while the home may be in front): sent to the launcher. */
     public static final String ACTION_HOME_FRONT_QUERY = "com.overdrive.launcher.action.HOME_FRONT_QUERY";
+    /**
+     * {@link #ACTION_HOME_FRONT}: the home's look is dark (Glass at night), so the main app's floating windows over it
+     * take their night look too. An older home leaves it out: they keep the app's own theme.
+     */
+    public static final String EXTRA_HOME_NIGHT = "com.overdrive.app.extra.HOME_NIGHT";
+    /**
+     * {@link #ACTION_HOME_FRONT}: px at the bottom of the home's window its own bar takes (DiLink 4/5, where core's bar
+     * is not supported; 0 while core's bar lies below the window), so the main app's bottom-anchored windows sit above
+     * it.
+     */
+    public static final String EXTRA_HOME_BOTTOM = "com.overdrive.app.extra.HOME_BOTTOM";
+    /**
+     * {@link #ACTION_HOME_FRONT}: px at the top of the screen the home's status strip takes while it shows (0 when the
+     * layout has none), so the main app's top-anchored windows (a top toast, the remote voice pill) start below it.
+     */
+    public static final String EXTRA_HOME_TOP = "com.overdrive.app.extra.HOME_TOP";
+    /**
+     * {@link #ACTION_HOME_FRONT}: the home shows the main app's status chips in its own header
+     * ({@link #ACTION_HOME_STATUS}), so the main app's floating status pill stays off it. An older home leaves it out:
+     * the pill then shows over it as over any app.
+     */
+    public static final String EXTRA_HOME_SHOWS_STATUS = "com.overdrive.app.extra.HOME_SHOWS_STATUS";
+    /**
+     * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
+     * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
+     * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
+     * the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
+     */
+    public static final String ACTION_HOME_STATUS = "com.overdrive.launcher.action.HOME_STATUS";
     public static final String OPEN_HOME = "home";
     public static final String OPEN_DRAWER = "drawer";
     public static final String OPEN_BAR_EDITOR = "bar_editor";
