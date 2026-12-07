@@ -1136,8 +1136,13 @@ Android app + web companion rebuilt around how you actually use the car. Materia
 
 ## License
 
-Open source under MIT License. Your data stays on your device.
+Open source under MIT License. Most data stays on your car; see the [Privacy Policy](https://www.overdrive.qd.je/privacy/).
 
 OverDrive's own code is MIT-licensed. Bundled third-party components (cloudflared,
 zrok, sing-box, tailscale, YOLO11n, and others) remain under their own licenses —
 see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The **OverDrive Launcher**, which release builds bundle and install, is separate
+proprietary software: © 2026 Yash Srivastava, trading as Irshsay, all rights reserved.
+It is not covered by this repository's MIT licence. Its use is governed by the
+[Terms of Service and End-User Licence](https://www.overdrive.qd.je/terms/).
