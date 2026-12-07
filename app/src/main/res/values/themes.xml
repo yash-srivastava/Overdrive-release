@@ -24,17 +24,6 @@
         <item name="cornerSize">@dimen/card_radius_dialog</item>
     </style>
 
-    <!-- Top-rounded-only shape for the RoadSense route-options bottom sheet:
-         28dp top corners, square bottom so it sits flush at the screen edge,
-         matching the M3 bottom-sheet idiom. -->
-    <style name="ShapeAppearance.Overdrive.RouteSheet" parent="ShapeAppearance.Material3.LargeComponent">
-        <item name="cornerFamily">rounded</item>
-        <item name="cornerSizeTopLeft">28dp</item>
-        <item name="cornerSizeTopRight">28dp</item>
-        <item name="cornerSizeBottomLeft">0dp</item>
-        <item name="cornerSizeBottomRight">0dp</item>
-    </style>
-
     <!-- ===================================================================
          RoadSense map navigation surfaces — reusable list-row primitives.
          These keep the autocomplete dropdown + route-options sheet rows on a

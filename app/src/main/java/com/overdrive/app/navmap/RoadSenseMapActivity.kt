@@ -823,9 +823,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // route options: a panel at the start edge under the search pill on wide windows, else a sheet across the
         // bottom; either rises from the bottom edge, so the map beside or above it keeps the route in view. The
         // behavior offsets the sheet from the top, so its gravity stays TOP (BOTTOM would add the offset twice).
-        val sheet = findViewById<com.google.android.material.card.MaterialCardView>(R.id.routeOptionsSheet)
+        // Its glass carries the 24 dp top corners (glassRouteSheet).
+        val sheet = findViewById<View>(R.id.routeOptionsSheet)
         val content = findViewById<View>(R.id.routeSheetContent)
-        val corner = px(24f).toFloat()
         // a portrait window (the Seal's screen turned upright) keeps the sheet across the bottom
         routeSheetSide = c.sheetSide && root.width >= root.height
         if (sheet != null) {
@@ -838,11 +838,6 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     gravity = android.view.Gravity.TOP or android.view.Gravity.START)
             }
             routeSheetMaxH = root.height - (bars.top + margin + btn + gap)
-            val shape = sheet.shapeAppearanceModel.toBuilder().apply {
-                setTopLeftCornerSize(corner); setTopRightCornerSize(corner)
-                setBottomLeftCornerSize(0f); setBottomRightCornerSize(0f)
-            }.build()
-            if (sheet.shapeAppearanceModel != shape) sheet.shapeAppearanceModel = shape
             routeSheetBehavior?.maxHeight = routeSheetMaxH
         }
         content?.let {
@@ -4321,6 +4316,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     private fun showRouteOptionsSheet(routes: List<NavRoute>, destLabel: String) {
         val sheet = findViewById<View>(R.id.routeOptionsSheet) ?: return
+        glassRouteSheet()
         val list = findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.routeOptionsList)
         list?.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
         list?.adapter = routeOptionAdapter
@@ -4394,6 +4390,24 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The Glass kit on the route options, once (the kit then restyles them with the map's day/night and size class):
+     * the sheet is the HUD's glass on a backing, its header keys and Start are glass keys, and the route and stop rows
+     * bind in the kit's colours (RouteSheetGlass, NavRouteOptionAdapter.glass).
+     */
+    private fun glassRouteSheet() {
+        if (clusterMode || routeOptionAdapter.glass != null) return
+        val sheet = findViewById<View>(R.id.routeOptionsSheet) ?: return
+        com.overdrive.app.navmap.glass.RouteSheetGlass.sheet(glass, sheet)
+        routeOptionAdapter.glass = glass
+        glass.onChange { c ->
+            routeOptionAdapter.notifyDataSetChanged()
+            findViewById<android.widget.LinearLayout>(R.id.routeStopsContainer)?.let {
+                com.overdrive.app.navmap.glass.RouteSheetGlass.restyleStops(glass, it, c)
+            }
+        }
+    }
+
     /** Routing credit above Start: Google routes, or the Valhalla provider while Google map content is shown. */
     private fun bindRouteProvider(routes: List<NavRoute>) {
         val tv = findViewById<TextView>(R.id.tvRouteProvider) ?: return
@@ -4433,7 +4447,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      *   - an "Add stop" row (hidden once MAX_STOPS via-points are reached).
      * Rows are inflated/built in code into [R.id.routeStopsContainer]. The list is
      * tiny (≤ MAX_STOPS) so a code-populated LinearLayout is simpler than a
-     * RecyclerView. Theme attrs only, so it's day/night-correct.
+     * RecyclerView. The map's Glass kit paints the rows on the head unit
+     * (glassStopRow); the cluster keeps the theme attrs. Both are day/night-correct.
      */
     private fun rebuildStopsUi() {
         val container = findViewById<android.widget.LinearLayout>(R.id.routeStopsContainer) ?: return
@@ -4481,7 +4496,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // Origin is not interactive.
         row.isClickable = false
         row.background = null
-        return row
+        return glassStopRow(row, com.overdrive.app.navmap.glass.RouteSheetGlass.StopKind.ORIGIN)
     }
 
     /**
@@ -4553,7 +4568,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             up.visibility = View.GONE
             down.visibility = View.GONE
         }
-        return row
+        return glassStopRow(row, com.overdrive.app.navmap.glass.RouteSheetGlass.StopKind.PLACE)
     }
 
     /** Build the "Add stop" row that puts the search into add-stop mode. */
@@ -4567,6 +4582,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         row.findViewById<View>(R.id.btnStopUp).visibility = View.GONE
         row.findViewById<View>(R.id.btnStopDown).visibility = View.GONE
         row.setOnClickListener { beginAddStop() }
+        return glassStopRow(row, com.overdrive.app.navmap.glass.RouteSheetGlass.StopKind.ADD)
+    }
+
+    /** An itinerary row on the glass (head unit only; the cluster keeps the theme's). */
+    private fun glassStopRow(row: View, kind: com.overdrive.app.navmap.glass.RouteSheetGlass.StopKind): View {
+        if (!clusterMode) com.overdrive.app.navmap.glass.RouteSheetGlass.stopRow(glass, row, kind)
         return row
     }
 

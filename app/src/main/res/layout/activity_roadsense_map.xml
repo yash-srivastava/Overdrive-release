@@ -431,22 +431,19 @@
          route (label / distance / ETA / fastest hint) over a "Start" primary
          button and a "Cancel" affordance. Hidden (peekHeight 0 + GONE via the
          Activity) until routes are ready, and torn down when guidance starts
-         or the user cancels. -->
-    <com.google.android.material.card.MaterialCardView
+         or the user cancels. On the head unit the map's Glass kit puts the HUD's
+         glass on routeSheetContent, over a backing here that casts the soft shadow
+         (RouteSheetGlass.sheet). A plain frame: a card paints its own background. -->
+    <FrameLayout
         android:id="@+id/routeOptionsSheet"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/bg_route_options_sheet"
+        android:elevation="8dp"
         android:visibility="gone"
-        app:cardBackgroundColor="?attr/colorSurfaceContainer"
-        app:cardCornerRadius="28dp"
-        app:cardElevation="8dp"
-        app:strokeWidth="1dp"
-        app:strokeColor="?attr/colorOutlineVariant"
-        app:cardPreventCornerOverlap="false"
         app:behavior_hideable="true"
         app:behavior_peekHeight="220dp"
-        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior"
-        app:shapeAppearanceOverlay="@style/ShapeAppearance.Overdrive.RouteSheet">
+        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior">
 
         <LinearLayout
             android:id="@+id/routeSheetContent"
@@ -458,20 +455,21 @@
 
             <!-- Drag handle -->
             <View
+                android:id="@+id/routeSheetHandle"
                 android:layout_width="36dp"
                 android:layout_height="4dp"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginBottom="14dp"
                 android:background="@drawable/sheet_drag_handle" />
 
-            <!-- Header row: title + close affordance -->
+            <!-- Header row: title + close affordance (48 dp keys) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="20dp"
-                android:paddingEnd="10dp">
+                android:paddingEnd="6dp">
 
                 <TextView
                     android:id="@+id/tvRouteSheetTitle"
@@ -487,35 +485,33 @@
 
                 <ImageButton
                     android:id="@+id/btnRouteCarNav"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_nav_leading_icon"
                     android:contentDescription="@string/carnav_section_header"
-                    android:padding="8dp"
+                    android:padding="12dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_directions_car"
                     app:tint="?attr/colorOnSurfaceVariant" />
 
                 <ImageButton
                     android:id="@+id/btnRouteSheetSave"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_nav_leading_icon"
                     android:contentDescription="@string/roadsense_map_save_place"
-                    android:padding="9dp"
+                    android:padding="13dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_star"
                     app:tint="?attr/colorOnSurfaceVariant" />
 
                 <ImageButton
                     android:id="@+id/btnRouteSheetClose"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_nav_leading_icon"
                     android:contentDescription="@string/roadsense_map_routes_cancel"
-                    android:padding="9dp"
+                    android:padding="13dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_clear"
                     app:tint="?attr/colorOnSurfaceVariant" />
@@ -552,7 +548,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:orientation="vertical" />
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp" />
 
                     <!-- Thin divider between the itinerary and the route candidates. -->
                     <View
@@ -571,6 +568,7 @@
                         android:clipToPadding="false"
                         android:nestedScrollingEnabled="false"
                         android:overScrollMode="never"
+                        android:paddingHorizontal="12dp"
                         android:paddingVertical="2dp"
                         tools:itemCount="2"
                         tools:listitem="@layout/item_nav_route_option" />
@@ -609,6 +607,6 @@
             <!-- "Send to car navigation" lives as a header icon (btnRouteCarNav) so it
                  stays visible; the old bottom buttons scrolled off the short screen. -->
         </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
+    </FrameLayout>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

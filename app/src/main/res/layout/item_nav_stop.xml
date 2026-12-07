@@ -12,7 +12,9 @@
       (btnStopRemove, shown for every editable entry).
   Editable rows are tappable (ripple via ?attr/selectableItemBackground) to
   re-search/replace the entry. All colours are theme attrs so the row is
-  correct in both day and night.
+  correct in both day and night; on the head unit the map's Glass kit paints
+  the row instead (RouteSheetGlass.stopRow). The container's 12 dp padding
+  keeps the row's rounded ripple inside the panel.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -23,7 +25,7 @@
     android:gravity="center_vertical"
     android:minHeight="56dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="20dp"
+    android:paddingHorizontal="8dp"
     android:paddingVertical="8dp">
 
     <FrameLayout
