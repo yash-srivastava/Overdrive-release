@@ -493,23 +493,66 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v68.1: Build Dashboards From Scratch, Recordings That Keep Their Sound & 15+ Improvements
+### v69.0: Your Car Comes Alive on the Home Screen & 30+ Improvements
+
+#### 🚗 Live Car Animations in OverDrive Launcher
+
+The car on the OverDrive Launcher home now moves and lights up with your real car. Which parts move depends on your model.
+
+- **Doors** — Open and close on the picture on the M6, Atto 2, Destroyer and Seal 6 GT (front doors).
+- **Bonnet and boot** — Move on the M6, Atto 2, Seal 6 GT, Seagull and Destroyer.
+- **Windows follow the car** — Each window shows how far it is open, in 5% steps (every model except the Atto 3 EVO).
+- **Lamps** — Headlights, tail and brake lights, indicators, hazards and the reverse light light up as on the car.
+- **The car turns to show you** — It rests on the driver's side and turns to whichever side is open.
+- **Both sides open** — The picture takes turns showing each side, and says so.
+- **Sunroof and top view** — On the Atto 3, Dolphin, Han, Tang, Seal U, Seal U DM-i and Destroyer, the car rises to a top view while the sunroof opens.
+- **Charging light** — A glow, pulse rings and a sill light show on the car while it charges.
+- **Charging card light** — In layouts without a car, the Charging card's bar lights up instead.
+- **DC or AC, correctly** — The home and the widgets overlay now tell DC from AC charging reliably.
+- **Light on the system** — Animations are prepared only while parked or charging, never while recording.
+- **Off switch** — Turn it off in Customise > My car > Live car animations.
 
 #### ✨ New
 
-- **Dashboard Builder: start from an empty panel** — Build a cluster dashboard from scratch. The speed instrument is now optional (the car keeps a speed reading on screen), and you can turn off a starting design's extras such as its rails, side readings and map artwork.
-- **Community ratings** — Every Dashboard Builder community card shows its stars and votes, or "No ratings yet".
-- **Languages** — Numbers across the web pages and custom widgets use your language's decimal mark: distances, speeds, tyre pressures, the 12 V battery, file sizes and transfer speeds. Plus more French, including the HDMI cluster test mode and Telegram's commands, a translated map credit, and rpm shown in your language.
+- **Max seat cooling** — Seats with a fourth cooling level now offer Max in Vehicle Control.
+- **Italian** — The app, web pages and launcher are now fully translated into Italian.
+- **Hide BYD's music card** — A new Custom Layouts switch keeps BYD's music card off the cluster.
+- **Recording chips on the home** — Recording, microphone, clip and trip status now show on the OverDrive home.
+- **Navigation keys placement** — Put the navigation keys on the left, the right or the driver's side.
+- **Glass follows day and night** — Glass now turns light by day and dark at night.
+- **Smarter Auto day/night** — It follows the car's own day/night mode first, then its light sensor.
+- **D50F key-departure lock (experimental)** — Seal D50F owners can opt in to lock the car when the key leaves.
+
+#### ⚡ Optimizations
+
+- **Faster colour changes** — A new paint shows on the launcher in about a second, not 20–30 seconds.
+- **Fewer air-quality calls** — The Weather card skips the air-quality lookup while you hide air quality.
 
 #### 🛠️ Fixes
 
-- **Recordings keep their cabin audio** — A clip cut short by a crash, a restart or a pulled SD card now comes back with its cabin audio in sync, not just its video.
-- **Dashboard lock** — The padlock on the dashboard's car picture shows again, instead of a filled square.
-- **Dashboard Builder on phones** — Its dialogs and preview now fit a phone screen, with Close always in reach.
-- **Battery health reset** — A slow reply no longer shows as a failure, and errors are shown in your language.
+- **Sealion 7 locking** — The swapped lock/unlock commands now apply only to the firmware confirmed on a car.
+- **Home after a reboot** — The OverDrive Launcher comes back as home after a hard reboot.
+- **Android 11 and later** — The bar editor and dock app launches now open on DiLink 4 and 5.
+- **Add app on DiLink 4 and 5** — Adding an app to the home's own bar works again.
+- **Apps in panes** — Apps open in their pane, come back when the pane shows, and restart if closed.
+- **Dock and BYD's camera view** — The dock slides aside for reverse, side and radar camera views on DiLink 3.
+- **Live PM2.5** — The cabin PM2.5 reading now updates during the drive, not just at start.
+- **Air quality switch** — Hiding air quality now also hides PM2.5 in Clear and the Weather card's index.
+- **Top strip in Clear** — Every Top strip switch now applies to Clear's header too.
+- **Vehicle colour saves** — Colour and model picks made inside the app are saved again.
+- **One car everywhere** — On DiLink 5, every screen now shows the same model and paint.
+- **Paint on the right parts** — Lamps, chrome and cabin trim no longer take the body colour.
+- **Atto 3 Evo** — Its body and paint now show, with darker tyres and rims.
+- **Night all day** — Where sunset falls after midnight, the day no longer counts as night.
+- **Overlays on the OverDrive home** — The voice pill, trip card and nav prompt follow the home's look.
+- **Widgets out of the way** — Glass widgets no longer cover the OverDrive home or block the app drawer.
+- **RoadSense on the home** — Its pill stays quiet on the home while idle, but still shows hazards.
+- **Toasts placement** — Messages now sit clear of the home's bar and top strip.
+- **Proximity unlock status** — An unlock you did yourself is no longer reported as done by OverDrive.
 
 ### Earlier releases
 
+- **v68.1** — Build Dashboards From Scratch, Recordings That Keep Their Sound & 15+ Improvements
 - **v68.0** — AI-Designed Cluster Layouts, a Portrait Home Screen, Live Weather & 50+ Improvements
 - **v67.0** — Meet OverDrive Launcher, a Home Screen Made for Your Car, Plus Navigator on the Head Unit & 60+ Improvements
 - **v66.4** — Smoother DiLink 3 Recording, CarPlay on the Sealion 7 Cluster, Vietnamese & 30+ Improvements
