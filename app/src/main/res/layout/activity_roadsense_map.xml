@@ -147,11 +147,13 @@
         </FrameLayout>
 
         <!-- Autocomplete dropdown — a glass panel (MapGlassChrome.surface) holding a
-             RecyclerView of search-result rows. The geocoder is capped at 6
-             suggestions so the panel never grows past ~6 short rows; it scrolls
-             internally if needed. Animated in/out + hidden when empty by the
-             Activity. nestedScrollingEnabled is left on so it scrolls inside
-             the panel without dragging the map. -->
+             RecyclerView of search-result rows over a fixed attribution footer. The geocoder
+             is capped at 6 suggestions so the panel never grows past ~6 short rows. It is
+             no taller than the room down to the window's bottom inset (the column's bottom
+             margin, applyChromeSizing); past that the list scrolls internally, above the
+             footer. Animated in/out + hidden when empty by the Activity.
+             nestedScrollingEnabled is left on so it scrolls inside the panel without
+             dragging the map. -->
         <FrameLayout
             android:id="@+id/navSearchDropdown"
             android:layout_width="match_parent"
@@ -188,18 +190,30 @@
                         app:chipSpacingHorizontal="8dp" />
                 </HorizontalScrollView>
 
-                <!-- Rows sit 6 dp in, so their rounded highlight (the panel's radius less 6 dp) is concentric. -->
+                <!-- Rows sit 6 dp in, so their rounded highlight (the panel's radius less 6 dp) is concentric.
+                     The weight only ever shrinks the list (the panel wraps it): when the panel is capped,
+                     the list gives up the room the chips and the footer need and scrolls, its rows clipped
+                     inside its padding so a cut row keeps clear of the chips and the footer. -->
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/navSearchResults"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:clipToPadding="false"
+                    android:layout_weight="1"
+                    android:clipToPadding="true"
                     android:overScrollMode="ifContentScrolls"
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="8dp"
                     android:scrollbars="vertical"
                     tools:itemCount="3"
                     tools:listitem="@layout/item_nav_search_result" />
+
+                <!-- The Google Maps attribution while any shown result is Google-sourced: a fixed footer
+                     outside the list, so it never scrolls away or off the pane (a legal requirement).
+                     Shown by RoadSenseMapActivity.showSearchAttribution. -->
+                <include
+                    android:id="@+id/navSearchAttribution"
+                    layout="@layout/item_nav_search_attribution"
+                    android:visibility="gone" />
             </LinearLayout>
         </FrameLayout>
     </LinearLayout>
