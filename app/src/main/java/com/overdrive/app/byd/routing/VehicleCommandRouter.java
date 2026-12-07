@@ -1236,6 +1236,7 @@ public final class VehicleCommandRouter {
 
     public static final class SeatVentCommand extends VehicleCommand implements SeatClimateCommand {
         public final int position; public final int level;
+        private final int sdkLevel;
         public final int driverHeat, driverVent, passengerHeat, passengerVent;
         private final boolean cloudFallbackSafe;
         private final long seatSnapshotAtMs;
@@ -1250,6 +1251,8 @@ public final class VehicleCommandRouter {
                                boolean allowCloudFallback, long snapshotAtMs) {
             this.position = p;
             this.level = normalizeLegacySeatLevel(l);
+            // 3 is max on a seat that has it; the SDK write caps it at the seat's top level.
+            this.sdkLevel = l;
             this.driverHeat = normalizeLegacySeatLevel(dh);
             this.driverVent = normalizeLegacySeatLevel(dv);
             this.passengerHeat = normalizeLegacySeatLevel(ph);
@@ -1271,7 +1274,7 @@ public final class VehicleCommandRouter {
             // fresh full composite and could overwrite sibling controls.
             return CloudOutcome.unsupported();
         }
-        public boolean executeViaSdk(BydDataCollector c) { return c.setSeatVentilation(position, level); }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setSeatVentilation(position, sdkLevel); }
         public CloudCapabilities.Feature cloudFeature() {
             return position == 1
                     ? CloudCapabilities.Feature.SEAT_DRIVER

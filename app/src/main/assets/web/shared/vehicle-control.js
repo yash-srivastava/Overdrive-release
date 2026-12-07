@@ -70,6 +70,7 @@ var VC = {
         acFan: 3,
         seatHeat: [0, 0],  // [driver, passenger]; 0=off, 1=low, 2=high
         seatCool: [0, 0],
+        seatCoolTop: [2, 2],
         // null = not read yet. The wheel heater is on/off only (no low/high), and
         // an unread state must not render as "off" — see updateSteeringHeatUI.
         steeringHeat: null,
@@ -3486,7 +3487,9 @@ var VC = {
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
-                : (BYD.i18n.t('vehicle.level_high') || 'High');
+                : level === 3
+                    ? (BYD.i18n.t('vehicle.level_max') || 'Max')
+                    : (BYD.i18n.t('vehicle.level_high') || 'High');
             if (kind === 'heating') {
                 if (level > 0) {
                     return BYD.i18n.t('vehicle.seat_heat_level', {
@@ -3592,7 +3595,8 @@ var VC = {
                         cool: self.vehicleState.seatCool.slice(0)
                     };
                     var cur = self.vehicleState.seatCool[pos - 1] || 0;
-                    var next = (cur + 1) % 3;
+                    var top = self.vehicleState.seatCoolTop[pos - 1] === 3 ? 3 : 2;
+                    var next = cur >= top ? 0 : cur + 1;
                     self.vehicleState.seatCool[pos - 1] = next;
                     self.vehicleState.seatHeat[pos - 1] = 0;
                     self.updateSeatUI();
@@ -4320,6 +4324,7 @@ var VC = {
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
                 if (data.seats && data.seats.heat) self.vehicleState.seatHeat = data.seats.heat;
                 if (data.seats && data.seats.cool) self.vehicleState.seatCool = data.seats.cool;
+                if (data.seats && data.seats.coolTopLevel) self.vehicleState.seatCoolTop = data.seats.coolTopLevel;
             }
             // Steering-wheel heat is omitted from the payload when neither the SDK
             // nor a fresh cloud snapshot could read it — leave the state null in
@@ -6133,7 +6138,7 @@ var VC = {
                 if (heatLvl > 0) heatBtn.classList.add('on' + heatLvl);
             }
             if (coolBtn) {
-                coolBtn.classList.remove('on1', 'on2');
+                coolBtn.classList.remove('on1', 'on2', 'on3');
                 if (coolLvl > 0) coolBtn.classList.add('on' + coolLvl);
             }
         }
@@ -6919,7 +6924,7 @@ var VC = {
                 if (heatLvl > 0) {
                     colorHex = heatLvl === 2 ? 0xFF4500 : 0xFF8C00;
                 } else {
-                    colorHex = coolLvl === 2 ? 0x00BFFF : 0x87CEEB;
+                    colorHex = coolLvl >= 2 ? 0x00BFFF : 0x87CEEB;
                 }
 
                 // If already running with same color, skip

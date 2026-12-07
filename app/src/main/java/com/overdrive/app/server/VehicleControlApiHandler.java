@@ -1606,6 +1606,12 @@ public class VehicleControlApiHandler {
             }
             seats.put("ventilatedSupportedBySeat", support);
         }
+        // 3 on a seat that has a max cooling level, so the page can offer it.
+        JSONArray coolTop = new JSONArray();
+        for (int position = 1; position <= 2; position++) {
+            coolTop.put(collector.getSeatCoolingTopLevel(position));
+        }
+        seats.put("coolTopLevel", coolTop);
         // Equipment the car says it lacks, so the page can disable those tiles. Unknown is
         // left out (seat heat as null), which keeps the control usable.
         JSONArray heatSupport = new JSONArray();
@@ -3097,9 +3103,9 @@ public class VehicleControlApiHandler {
      * fresh complete driver/passenger state from local telemetry or BYD cloud.
      *
      * Body: { "action": "heating"|"ventilation"|"position"|"save",
-     *         "position": 1|2, "level": 0-2,
-     *         "driverHeat": 0-2, "driverVent": 0-2,
-     *         "passengerHeat": 0-2, "passengerVent": 0-2 }
+     *         "position": 1|2, "level": 0-2 (0-3 for cooling on a seat with max),
+     *         "driverHeat": 0-2, "driverVent": 0-3,
+     *         "passengerHeat": 0-2, "passengerVent": 0-3 }
      *
      * <p>{@code level} is 0=off / 1=low / 2=high — the HAL has three states. The doc previously
      * advertised 0-3; a 3 was accepted, silently collapsed to 2, and echoed back as 3, so a caller
@@ -3143,7 +3149,7 @@ public class VehicleControlApiHandler {
                     && passengerHeat != null && passengerVent != null;
             if (hasAnySeatState && !hasCompleteSeatState) {
                 response.put("success", false);
-                response.put("error", "seat climate state must include all four levels (0-2)");
+                response.put("error", "seat climate state must include all four levels (0-3)");
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -3153,9 +3159,11 @@ public class VehicleControlApiHandler {
             } else if ("save".equals(action)) {
                 cmd = new VehicleCommandRouter.SeatMemoryCommand(position, true);
             } else {
-                if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > 2) {
+                int topLevel = "ventilation".equals(action)
+                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position) : 2;
+                if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > topLevel) {
                     response.put("success", false);
-                    response.put("error", "level must be an integer from 0 to 2");
+                    response.put("error", "level must be an integer from 0 to " + topLevel);
                     HttpResponse.sendJson(out, response.toString());
                     return;
                 }
@@ -4958,7 +4966,8 @@ public class VehicleControlApiHandler {
     private static Integer optionalSeatLevel(JSONObject request, String key) {
         if (request == null || !request.has(key) || request.isNull(key)) return null;
         Integer value = jsonInteger(request, key);
-        return value != null && value.intValue() >= 0 && value.intValue() <= 2 ? value : null;
+        // 3 is max cooling on seats that have it.
+        return value != null && value.intValue() >= 0 && value.intValue() <= 3 ? value : null;
     }
 
     private static boolean isValidClimateTemperature(double temp) {

@@ -5001,8 +5001,9 @@ public class BydDataCollector {
                 String getter = heat ? "getSeatHeatingState" : "getSeatVentilatingState";
                 Object v = BydDeviceHelper.callGetter(settingDevice, getter, area);
                 if (v instanceof Number) {
-                    int norm = ((Number) v).intValue() - 1;
-                    if (norm >= 0 && norm <= 2) return norm;
+                    int raw = ((Number) v).intValue();
+                    int norm = heat ? raw - 1 : coolLevelFromRaw(area, raw);
+                    if (norm >= 0 && norm <= (heat ? 2 : 3)) return norm;
                 }
                 // #1844: on DiLink 5 the passenger's plain getter answers 0 (invalid) and the level
                 // lives in the "NotL1P" getter, same 1 off / 2 low / 3 high encoding.
@@ -11055,8 +11056,8 @@ public class BydDataCollector {
                 }
                 Object cool = BydDeviceHelper.callGetter(settingDevice, "getSeatVentilatingState", i + 1);
                 if (cool instanceof Number) {
-                    int v = ((Number) cool).intValue() - 1;
-                    if (v >= 0 && v <= 2) {
+                    int v = coolLevelFromRaw(i + 1, ((Number) cool).intValue());
+                    if (v >= 0) {
                         seatCool[i] = v;
                         seatClimateReadCount++;
                         if (diLink5 && v > 0) {
@@ -17033,10 +17034,16 @@ public class BydDataCollector {
             // which would otherwise swallow the 0 (off) edge — the very state this reports.
             if (applyAmbientEnabledEvent(eventId, iVal)) return;
 
-            // SDK reports 1=off, 2=low, 3=high for seats. Anything else is unknown — ignore.
-            if (iVal < 1 || iVal > 3) return;
+            // SDK reports 1=off, 2=low, 3=high for seats; 4 is the max cooling level of some
+            // seats. Anything else is unknown — ignore.
+            boolean coolEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
+                    || eventId == BydFeatureIds.SET_PASSENGER_SEAT_VENTILATING_STATE;
+            if (iVal < 1 || iVal > (coolEvent ? 4 : 3)) return;
 
-            int normalized = iVal - 1;
+            int normalized = coolEvent
+                    ? coolLevelFromRaw(eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
+                            ? 1 : 2, iVal)
+                    : iVal - 1;
             BydVehicleData current = snapshot.get();
             if (current == null) return;
             BydVehicleData.Builder b = current.toBuilder();
@@ -22899,9 +22906,9 @@ public class BydDataCollector {
                 logger.warn("setSeatVentilation: setting adapter is not ready");
                 return false;
             }
-            // Level normalization: coerceIn(level, 0, 2) + 1 → 0→1(off), 1→2(low), 2→3(high).
-            // Matches the OEM firmware's seat-level normalization.
-            int normalizedLevel = Math.min(level, 2) + 1;
+            // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
+            // and 3→4(max) only on a seat proven to have it.
+            int normalizedLevel = Math.min(level, getSeatCoolingTopLevel(position)) + 1;
 
             // Capability probe via BYDAutoSettingDevice.hasFeature() — ADVISORY ONLY. A trim
             // without ventilated seats (e.g. Atto 3 base) reports NOT_HAS_THE_FEATURE, which is
@@ -22955,7 +22962,8 @@ public class BydDataCollector {
             // to BYD Cloud instead of reporting a false local success.
             int requestedLevel = normalizedLevel - 1;
             int actualLevel = BydVehicleData.UNAVAILABLE;
-            for (int attempt = 0; attempt < 3; attempt++) {
+            // A New E2 can take over 150 ms to report a change, most often from off to max.
+            for (int attempt = 0; attempt < 6; attempt++) {
                 actualLevel = readSeatClimateNow(false, position);
                 if (actualLevel == requestedLevel) {
                     if (dilink5) {
@@ -22963,7 +22971,7 @@ public class BydDataCollector {
                     }
                     return true;
                 }
-                if (attempt < 2) SystemClock.sleep(75L);
+                if (attempt < 5) SystemClock.sleep(75L);
             }
             if (actualLevel == BydVehicleData.UNAVAILABLE) {
                 if (dilink5) {
@@ -23683,6 +23691,41 @@ public class BydDataCollector {
         if (value >= 1 && value <= 3) return Boolean.TRUE;
         if (value == 65535 && accOn) return Boolean.FALSE;
         return null;
+    }
+
+    // Seats with a fourth cooling strength (SDK 4, level 3): proven by a read of 4, or on BYD100F
+    // by the car service's range. A write the car merely accepted never counts.
+    private final boolean[] seatCoolMax = new boolean[2];
+    private volatile boolean seatCoolRangeRead;
+
+    /** Highest cooling level of seat 1/2: 3 once the seat has proven it, otherwise 2. */
+    public int getSeatCoolingTopLevel(int position) {
+        if (position < 1 || position > 2) return 2;
+        if (!seatCoolMax[position - 1] && !seatCoolRangeRead
+                && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
+            int max = SeatVentilationRange.readFrontMax();
+            if (max != SeatVentilationRange.NOT_READ) {
+                seatCoolRangeRead = true;
+                if (max >= 3) {
+                    seatCoolMax[0] = true;
+                    seatCoolMax[1] = true;
+                }
+                logger.info("Seat cooling range from the car service: max=" + max);
+            }
+        }
+        return seatCoolMax[position - 1] ? 3 : 2;
+    }
+
+    /** SDK cooling value as a level (-1 when unknown); a 4 proves the seat's max level. */
+    private int coolLevelFromRaw(int position, int raw) {
+        int level = seatCoolLevel(raw);
+        if (level == 3 && position >= 1 && position <= 2) seatCoolMax[position - 1] = true;
+        return level;
+    }
+
+    /** SDK cooling 1 off, 2 low, 3 high, 4 max as level 0..3, or -1. */
+    static int seatCoolLevel(int raw) {
+        return raw >= 1 && raw <= 4 ? raw - 1 : -1;
     }
 
     /** Whether the steering wheel has a heater, or null when unknown. Only decided on BYD100F for now. */

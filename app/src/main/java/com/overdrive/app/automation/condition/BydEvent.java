@@ -1709,6 +1709,7 @@ public class BydEvent {
             case 1:
                 return "low";
             case 2:
+            case 3: // max cooling, on seats that have it
                 return "high";
             default:
                 return null;
