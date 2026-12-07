@@ -162,6 +162,8 @@ public class BydDataCollector {
     // only PM2.5 source used to be the BYD cloud snapshot — leaving the local reading, and the
     // pm25 automation signal, permanently empty offline.
     private Object pm25Device;
+    /** When the periodic path last read PM2.5 (elapsedRealtime; 0 = not yet). Poll thread only. */
+    private long lastPm25ReadAt;
     private Object lightDevice;
     private Object wiperDevice;
     private Object adasDevice;
@@ -6769,8 +6771,13 @@ public class BydDataCollector {
         // climbing in a tunnel would never reach a "PM2.5 above X" rule, and — because
         // mergeCloudData below only fills when the field is still UNAVAILABLE — a stale local
         // value would also block the cloud value that used to refresh every poll.
-        if (anyReferenced(com.overdrive.app.automation.condition.BydEvent.PM25_INSIDE,
-                com.overdrive.app.automation.condition.BydEvent.PM25_OUTSIDE)) {
+        // Read every poll while a rule needs it, and otherwise at least every
+        // Pm25Refresh.DISPLAY_MS for the screens (the launcher's status strip, widgets, the web
+        // page, MQTT): without a rule the reading used to stay at its ACC-on value all drive.
+        long pm25Now = android.os.SystemClock.elapsedRealtime();
+        if (Pm25Refresh.due(anyReferenced(com.overdrive.app.automation.condition.BydEvent.PM25_INSIDE,
+                com.overdrive.app.automation.condition.BydEvent.PM25_OUTSIDE), pm25Now, lastPm25ReadAt)) {
+            lastPm25ReadAt = pm25Now;
             collectPm25(b);
         }
         if (!isDiLink5Vehicle()) refreshSpeedLimitWarning(b);
@@ -14552,8 +14559,11 @@ public class BydDataCollector {
      * ("only if SDK returned UNAVAILABLE"), so populating it here makes local the primary
      * source and leaves cloud as the fallback, with no change to that merge.
      *
-     * <p>Negative slots are left UNAVAILABLE rather than published: the HAL fills an unreadable
-     * sensor with a sentinel, and 0 µg/m³ is a legitimate reading that must not be invented.
+     * <p>A negative slot is published as UNAVAILABLE: the HAL fills an unreadable sensor with a
+     * sentinel, and 0 µg/m³ is a legitimate reading that must not be invented. It clears the
+     * slot rather than leaving it: the builder carries the last reading forward, so a sensor
+     * that stops measuring would otherwise show its old value as current (and block the cloud
+     * fallback, which only fills an UNAVAILABLE field). A failed call keeps the last reading.
      */
     private void collectPm25(BydVehicleData.Builder b) {
         if (pm25Device == null) return;
@@ -14561,8 +14571,8 @@ public class BydDataCollector {
             Object raw = BydDeviceHelper.callGetter(pm25Device, "getPM2p5Value");
             if (!(raw instanceof int[])) return;
             int[] pm = (int[]) raw;
-            if (pm.length > 0 && pm[0] >= 0) b.pm25Inside(pm[0]);
-            if (pm.length > 1 && pm[1] >= 0) b.pm25Outside(pm[1]);
+            if (pm.length > 0) b.pm25Inside(Pm25Refresh.slot(pm[0]));
+            if (pm.length > 1) b.pm25Outside(Pm25Refresh.slot(pm[1]));
         } catch (Exception e) {
             logger.debug("collectPm25 error: " + e.getMessage());
         }
