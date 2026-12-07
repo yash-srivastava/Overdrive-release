@@ -3987,6 +3987,7 @@
     "wifi_toggle_failed": "Impossibile commutare il Wi-Fi.",
     "wifi_note_title": "Wi-Fi e servizi connessi BYD",
     "wifi_cloud_note": "Connettersi al Wi-Fi può disattivare il collegamento SIM dell'auto verso BYD, quindi i comandi remoti dell'app BYD potrebbero smettere di funzionare finché il Wi-Fi non viene disattivato.",
+    "wifi_keepalive_held": "Il Wi-Fi resta spento durante la sosta. Puoi cambiarlo in Daemon → Wi-Fi.",
     "door_front_left": "Portiera anteriore sinistra",
     "door_front_right": "Portiera anteriore destra",
     "door_rear_left": "Portiera posteriore sinistra",

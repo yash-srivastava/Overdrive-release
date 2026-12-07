@@ -3989,6 +3989,7 @@
     "wifi_toggle_failed": "Impossible de changer l'état du Wi-Fi.",
     "wifi_note_title": "Wi-Fi et services connectés BYD",
     "wifi_cloud_note": "La connexion au Wi-Fi peut couper la liaison SIM de la voiture avec BYD : les commandes à distance de l'application BYD peuvent ne plus fonctionner tant que le Wi-Fi est actif.",
+    "wifi_keepalive_held": "Le Wi-Fi reste coupé en stationnement. Modifiez-le dans Services → Wi-Fi.",
     "door_front_left": "Porte avant gauche",
     "door_front_right": "Porte avant droite",
     "door_rear_left": "Porte arrière gauche",

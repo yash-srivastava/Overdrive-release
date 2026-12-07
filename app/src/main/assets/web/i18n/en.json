@@ -4929,6 +4929,7 @@
     "wifi_toggle_failed": "Couldn't switch Wi-Fi.",
     "wifi_note_title": "Wi-Fi and BYD connected services",
     "wifi_cloud_note": "Joining Wi-Fi can switch off the car's own SIM link to BYD, so BYD app remote controls may stop working until Wi-Fi is off.",
+    "wifi_keepalive_held": "Wi-Fi is kept off while parked. Change it in Daemons → Wi-Fi.",
     "door_front_left": "Front-left door",
     "door_front_right": "Front-right door",
     "door_rear_left": "Rear-left door",

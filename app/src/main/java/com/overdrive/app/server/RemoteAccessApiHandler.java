@@ -1704,6 +1704,9 @@ public final class RemoteAccessApiHandler {
             boolean cloudFallback, boolean legacyDispatch, long dispatchedAtElapsed) throws Exception {
         if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) return;
         String action = decision.action;
+        // #1860: off the ACTION monitor, so the shell read never delays a dispatch.
+        com.overdrive.app.daemon.CameraDaemon.log("Proximity: " + action + " attempt; head unit "
+                + com.overdrive.app.monitor.WifiStateProbe.describe());
         CloudLeg cloudLeg = null;                                  // at most ONE cloud attempt per decision
         try {
             if (result.outcome != VehicleCommandRouter.Outcome.SUCCESS) {
