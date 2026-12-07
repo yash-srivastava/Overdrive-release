@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_layouts_reason_app_not_shown">אפליקציה לא נשארה גלויה בחלונית שלה</string>
+    <string name="cluster_layouts_reason_app_not_started">לא ניתן להפעיל אפליקציה בחלונית שלה</string>
+    <string name="cluster_layouts_reason_cancelled">הפעלת הפריסה בוטלה</string>
+    <string name="cluster_layouts_reason_car_off">הרכב כובה</string>
+    <string name="cluster_layouts_reason_display_not_ready">תצוגת לוח המחוונים לא מוכנה</string>
+    <string name="cluster_layouts_reason_invalid_preset">הפריסה הזו לא תקינה</string>
+    <string name="cluster_layouts_reason_preparing">מכין את הפריסה</string>
+    <string name="cluster_layouts_reason_preset_not_found">הפריסה הזו כבר לא קיימת</string>
+    <string name="cluster_layouts_reason_presets_limit">אפשר לשמור עד 16 פריסות. מחק פריסה כדי לשמור פריסה חדשה.</string>
+    <string name="cluster_layouts_reason_previous_pending">הפריסה הקודמת עדיין מנוקה</string>
+    <string name="cluster_layouts_reason_projection_closed">ההקרנה ללוח המחוונים נסגרה</string>
+    <string name="cluster_layouts_reason_projection_not_open">ההקרנה ללוח המחוונים לא נפתחה</string>
+    <string name="cluster_layouts_reason_save_failed">לא ניתן לשמור את הפריסה</string>
+    <string name="cluster_layouts_reason_stopped">נעצר</string>
+    <string name="cluster_layouts_reason_target_changed">תצוגת לוח המחוונים השתנתה או שלא ניתן לבדוק אותה</string>
+    <string name="cluster_layouts_reason_unexpected">שגיאה לא צפויה (%1$s)</string>
+</resources>
