@@ -333,8 +333,15 @@ public class GpuSurveillancePipeline {
     // Configuration
     private final int cameraWidth;
     private final int cameraHeight;
-    private final int encoderWidth;
-    private final int encoderHeight;
+    // Encoder size: native (the profile's) unless a car-on recording size applies (RecordingOutput).
+    private volatile int encoderWidth;
+    private final int nativeEncoderWidth;
+    private final int nativeEncoderHeight;
+    // True while the encoder runs at the car-on recording size (applyRecordingGeometry).
+    private volatile boolean drivingGeometry;
+    private volatile int encoderHeight;
+    // A car-on size the encoder rejected ("WxH"): not tried again in this process.
+    private volatile String rejectedDrivingSize;
     private final File eventOutputDir;
     private GpuPipelineConfig config;
     
@@ -467,6 +474,8 @@ public class GpuSurveillancePipeline {
         this.cameraHeight = cameraHeight;
         this.encoderWidth = Math.max(1, encoderWidth);
         this.encoderHeight = Math.max(1, encoderHeight);
+        this.nativeEncoderWidth = this.encoderWidth;
+        this.nativeEncoderHeight = this.encoderHeight;
         this.sharedLaneHeight =
             com.overdrive.app.camera.CameraConfigResolver.isPassiveApaModeEnabled()
                 ? com.overdrive.app.camera.PassiveApaGeometry.HEIGHT
@@ -946,6 +955,7 @@ public class GpuSurveillancePipeline {
         // (Full reinit is reserved for codec changes — see applyCodecChange.)
         logger.info("Bitrate change: " + (applied / 1_000_000) + " Mbps (inline)");
         try {
+            encoder.setBitrateScaleNativePixels(0L);  // a custom bitrate is never scaled
             encoder.setBitrate(applied);
             if (bitrateController != null) {
                 bitrateController.setImmediateBitrate(applied);
@@ -1159,6 +1169,80 @@ public class GpuSurveillancePipeline {
                     "Failed to stop pipeline after codec change error: ");
         }
     }
+
+    /**
+     * Switches the encoder between the native size (surveillance) and the configured car-on
+     * recording size (RecordingOutput), through the same encoder reinit as a codec
+     * change. Only while nothing records: a running recording is never interrupted for it.
+     *
+     * @return true when the encoder was rebuilt
+     */
+    public boolean applyRecordingGeometry(boolean driving) throws Exception {
+        synchronized (reconfigLock) {
+            // Same teardown gate as the codec and bitrate changes; a pipeline start resets to native.
+            if (!running || stopping || encoder == null) return false;
+            int[] want = driving
+                ? RecordingOutput.encoderSize(nativeEncoderWidth, nativeEncoderHeight)
+                : new int[] {nativeEncoderWidth, nativeEncoderHeight};
+            if (driving && (want[0] + "x" + want[1]).equals(rejectedDrivingSize)) {
+                want = new int[] {nativeEncoderWidth, nativeEncoderHeight};
+            }
+            if (want[0] == encoderWidth && want[1] == encoderHeight && driving == drivingGeometry) {
+                return false;
+            }
+            // Car on: never while a recording runs or is about to start. Back to native for
+            // surveillance: a writing encoder or a deferred start blocks it, but not the drive
+            // recording's mode flag, which may still be set while sentry takes over.
+            boolean busy = driving
+                ? recordingOrWriting() || pendingRecordingPrefix != null || recordingMode
+                : recordingOrWriting() || pendingRecordingPrefix != null;
+            if (busy) {
+                logger.info("Recording size: " + want[0] + "x" + want[1] + " wanted, but a recording"
+                    + " is running; keeping " + encoderWidth + "x" + encoderHeight);
+                return false;
+            }
+            boolean sizeChanges = want[0] != encoderWidth || want[1] != encoderHeight;
+            logger.info("Recording size: " + encoderWidth + "x" + encoderHeight + " -> " + want[0]
+                + "x" + want[1] + (driving ? " (car on)" : " (surveillance)"));
+            encoderWidth = want[0];
+            encoderHeight = want[1];
+            drivingGeometry = driving;
+            if (sizeChanges) {
+                try {
+                    reinitializeEncoder();
+                } catch (Exception e) {
+                    // The encoder rejected the car-on size: remember it, and try native once so the
+                    // drive still records.
+                    if (driving && (want[0] != nativeEncoderWidth || want[1] != nativeEncoderHeight)) {
+                        rejectedDrivingSize = want[0] + "x" + want[1];
+                        logger.error("Recording size " + rejectedDrivingSize + " rejected (" + e.getMessage()
+                            + "); falling back to " + nativeEncoderWidth + "x" + nativeEncoderHeight, e);
+                        encoderWidth = nativeEncoderWidth;
+                        encoderHeight = nativeEncoderHeight;
+                        drivingGeometry = false;
+                        try {
+                            reinitializeEncoder();
+                            return true;
+                        } catch (Exception again) {
+                            e = again;
+                        }
+                    }
+                    // Same recovery as a failed bitrate reinit: the recorder may point at a released
+                    // encoder, so stop the pipeline and let RMM rebuild it (at the native size).
+                    logger.error("Recording size change failed, stopping the pipeline for a rebuild: "
+                        + e.getMessage(), e);
+                    try {
+                        stop();
+                    } catch (Throwable t) {
+                        logger.warn("Failed to stop pipeline after recording size error: " + t.getMessage());
+                    }
+                    throw e;
+                }
+            }
+            return true;
+        }
+    }
+
 
     /**
      * Applies multiple encoder reconfig knobs in a single stop / reinit /
@@ -1754,6 +1838,16 @@ public class GpuSurveillancePipeline {
             encoder = null;
         }
         
+        // The recorder draws at the encoder size; its surface is released here, so no frame is
+        // drawn until init() binds the new encoder. A reused recorder only gets the size here
+        // (applyRecordingGeometry changes it).
+        if (recorder != null) {
+            recorder.setViewportSize(encoderWidth, encoderHeight);
+        }
+        // Scale a tier bitrate only at the car-on size; Native and custom bitrates stay as they are.
+        long bitrateScaleNativePixels = drivingGeometry && config.getCustomBitrate() <= 0
+            ? (long) nativeEncoderWidth * nativeEncoderHeight : 0L;
+
         // Create new encoder with current config
         String codecMimeType = config.getCodecMimeType();
         int fps = loadTargetFps();
@@ -1772,6 +1866,7 @@ public class GpuSurveillancePipeline {
         // recorder.encoder still points at a freed instance.
         try {
             encoder = new HardwareEventRecorderGpu(encoderWidth, encoderHeight, fps, bitrate, codecMimeType);
+            encoder.setBitrateScaleNativePixels(bitrateScaleNativePixels);
             encoder.setManualClipRetentionDuration(
                 com.overdrive.app.recording.ManualClipService.getConfiguredRetentionSeconds());
             // The parked tier is applied inline later; size the pre-roll arena for it now.
@@ -2108,6 +2203,9 @@ public class GpuSurveillancePipeline {
         // must match the camera's setCameraFps(), otherwise the encoder's PTS pacing
         // diverges from actual frame delivery and recorded video plays back at the
         // wrong speed (faster or slower than realtime).
+        // A pipeline always starts at the native size; RMM applies the car-on size again before a
+        // car-on recording (applyRecordingGeometry).
+        resetToNativeGeometry("pipeline start");
         String codecMimeType = config.getCodecMimeType();
         int fps = loadTargetFps();
         int bitrate = config.getEffectiveBitrate(fps);
@@ -4596,6 +4694,67 @@ public class GpuSurveillancePipeline {
         }
     }
 
+    /**
+     * Surveillance always records at the native size: undoes the car-on size before sentry arms.
+     * Waits briefly for the drive recording to finish writing (the size cannot change under a
+     * running recording), well inside the surveillance-enable lease. On a failed reinit
+     * applyRecordingGeometry stops the pipeline, and the rebuild starts at the native size.
+     *
+     * @return false when the size change failed and stopped the pipeline
+     */
+    private boolean restoreSurveillanceGeometry() {
+        if (!drivingGeometry
+                && encoderWidth == nativeEncoderWidth && encoderHeight == nativeEncoderHeight) {
+            return true;
+        }
+        long deadline = android.os.SystemClock.elapsedRealtime() + SURVEILLANCE_GEOMETRY_WAIT_MS;
+        try {
+            while (recordingOrWriting() && android.os.SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(100);
+            }
+            if (!applyRecordingGeometry(false) && running && !stopping) {
+                // Arming beats the size: sentry records at the car-on size rather than not at all.
+                logger.warn("Surveillance armed at " + encoderWidth + "x" + encoderHeight
+                    + " (not native): a recording was still running");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            logger.warn("Native size for surveillance failed: " + e.getMessage());
+            return false;
+        }
+        return true;
+    }
+
+    private static final long SURVEILLANCE_GEOMETRY_WAIT_MS = 3_000L;
+
+    /**
+     * A recording runs, or its file is still being written: isRecording() turns false as soon as a
+     * stop is requested, while the encoder may still be flushing the clip to the card.
+     */
+    private boolean recordingOrWriting() {
+        HardwareEventRecorderGpu enc = encoder;
+        return isRecording() || (enc != null && enc.isWritingToFile());
+    }
+
+    /** Native size for the next encoder built (no reinit here). */
+    private void resetToNativeGeometry(String why) {
+        if (!drivingGeometry
+                && encoderWidth == nativeEncoderWidth && encoderHeight == nativeEncoderHeight) {
+            return;
+        }
+        logger.info("Recording size: " + encoderWidth + "x" + encoderHeight + " -> "
+            + nativeEncoderWidth + "x" + nativeEncoderHeight + " (" + why + ")");
+        encoderWidth = nativeEncoderWidth;
+        encoderHeight = nativeEncoderHeight;
+        drivingGeometry = false;
+    }
+
+    /** Back to the native size for proximity guard; see applyRecordingGeometry. */
+    public boolean applySurveillanceGeometry() throws Exception {
+        return applyRecordingGeometry(false);
+    }
+
     private void enableSurveillanceAdmitted() {
         // Stop normal recording if active (mutually exclusive)
         if (currentMode == Mode.NORMAL_RECORDING) {
@@ -4603,6 +4762,12 @@ public class GpuSurveillancePipeline {
             if (recorder != null) {
                 recorder.stopRecording();
             }
+        }
+        if (!restoreSurveillanceGeometry()) {
+            // A failed size change stopped the pipeline. Throw so the caller's failure path runs
+            // (CameraDaemon retries the ACC state, which restarts the pipeline at the native size).
+            throw new IllegalStateException("pipeline stopped while returning to the native "
+                + "recording size; surveillance not armed");
         }
         
         // SOTA: Ensure storage is ready (mount SD card if needed).

@@ -1532,6 +1532,21 @@ public class HardwareEventRecorderGpu {
     
     // SOTA: Flag to disable pre-record buffer for stream-only encoders
     private boolean usePreRecordBuffer = true;
+    // Native pixel count to scale the bitrate against (RecordingOutput); 0 = no scaling. Set only
+    // while the car-on recording size is active and the bitrate is a tier, never a custom one.
+    private volatile long bitrateScaleNativePixels;
+
+    /** Set before init(); 0 (the default) keeps every bitrate as requested. */
+    public void setBitrateScaleNativePixels(long nativePixels) {
+        bitrateScaleNativePixels = Math.max(0L, nativePixels);
+    }
+
+    /** Recording bitrate for this encoder's size (RecordingOutput); unscaled unless set above. */
+    private int sizedBitrate(int requested) {
+        long nativePixels = bitrateScaleNativePixels;
+        return usePreRecordBuffer && nativePixels > 0
+            ? RecordingOutput.scaleBitrate(requested, width, height, nativePixels) : requested;
+    }
     // Set true when init()'s byte-ring allocation throws OOM. Distinct from
     // setUsePreRecordBuffer(false) which is the deliberate stream-only mode.
     // /api/status surfaces this so the UI can warn about a degraded session.
@@ -2092,8 +2107,9 @@ public class HardwareEventRecorderGpu {
         // meant to survive re-init.
         drainerRestartSuppressed = false;
         drainerSuppressedForCameraClose = false;
+        int encoderBitrate = sizedBitrate(bitrate);
         logger.info( String.format("Initializing: %dx%d @ %dfps, %d Mbps, codec=%s",
-                width, height, fps, bitrate / 1_000_000,
+                width, height, fps, encoderBitrate / 1_000_000,
                 codecMimeType.equals(MediaFormat.MIMETYPE_VIDEO_HEVC) ? "H.265" : "H.264"));
         
         // Create format with Surface input - use configured codec
@@ -2112,7 +2128,7 @@ public class HardwareEventRecorderGpu {
                 ? MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
                 : MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         
-        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, encoderBitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         // I-frame cadence. Recording keeps its historical 2s. LIVE-VIEW STREAMING
         // uses 1s, matching the OEM app (sl/g.java:238 sets "i-frame-interval" to 1
@@ -5674,7 +5690,7 @@ public class HardwareEventRecorderGpu {
         if (encoder != null && newBitrate != bitrate) {
             try {
                 Bundle params = new Bundle();
-                params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, newBitrate);
+                params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, sizedBitrate(newBitrate));
                 encoder.setParameters(params);
                 this.bitrate = newBitrate;
                 applyPreRecordRetentionWindow(effectivePreRecordRetentionSeconds());
