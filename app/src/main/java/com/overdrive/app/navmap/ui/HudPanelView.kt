@@ -48,6 +48,11 @@ abstract class HudPanelView @JvmOverloads constructor(context: Context, attrs: A
         private set
     protected val u: Float get() = density * uiScale
 
+    /** The size class's tokens (NavHudLayout sets them before measuring). */
+    internal var metrics: HudMetrics = HudMetrics.EXPANDED
+        private set
+    private var metricsSet = false
+
     protected var theme: GlassTheme = GlassTheme.NIGHT
         private set
 
@@ -57,6 +62,9 @@ abstract class HudPanelView @JvmOverloads constructor(context: Context, attrs: A
     protected var panelH = 0f
     /** Circular glass hit-tests as a circle. */
     protected open val round: Boolean get() = false
+
+    /** The glass width for the current content and tokens, before a measure (dp). */
+    internal fun glassWidthDp(): Float { computePanel(); return panelW }
 
     internal val padLeftPx get() = shell.padL * u
     internal val padTopPx get() = shell.padT * u
@@ -80,6 +88,19 @@ abstract class HudPanelView @JvmOverloads constructor(context: Context, attrs: A
         return true
     }
 
+    /** Returns true if the tokens changed; the caller lays out again. */
+    internal fun applyMetrics(m: HudMetrics): Boolean {
+        if (metricsSet && m === metrics) return false
+        metricsSet = true
+        metrics = m
+        shell.shadowScale = m.shadowScale
+        shell.invalidate()
+        onMetricsChanged()
+        requestLayout()
+        invalidate()
+        return true
+    }
+
     fun setNight(night: Boolean) {
         if (theme.night == night) return
         theme = GlassTheme.of(night)
@@ -92,6 +113,7 @@ abstract class HudPanelView @JvmOverloads constructor(context: Context, attrs: A
     protected abstract fun drawContent(c: Canvas)
     protected open fun onThemeChanged() {}
     protected open fun onScaleChanged() {}
+    protected open fun onMetricsChanged() {}
     protected open fun drawOverlay(c: Canvas) {}
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -119,6 +141,13 @@ abstract class HudPanelView @JvmOverloads constructor(context: Context, attrs: A
     internal fun inGlass(x: Float, y: Float): Boolean {
         shell.place(panelW, panelH, u)
         val r = shell.panel
+        // A key smaller than the 48 dp touch target takes touches that far round its glass.
+        if (isClickable) {
+            val min = HudMetrics.MIN_TOUCH * density
+            val dx = MapGeometry.touchSlop(r.width(), min)
+            val dy = MapGeometry.touchSlop(r.height(), min)
+            if (dx > 0f || dy > 0f) return x >= r.left - dx && x <= r.right + dx && y >= r.top - dy && y <= r.bottom + dy
+        }
         if (!round) return r.contains(x, y)
         return hypot(x - r.centerX(), y - r.centerY()) <= r.width() / 2f
     }

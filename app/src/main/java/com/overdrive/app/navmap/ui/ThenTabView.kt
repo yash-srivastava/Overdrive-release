@@ -9,18 +9,25 @@ import com.overdrive.app.overlay.glass.GlassColor
 import com.overdrive.app.overlay.glass.GlassFonts
 import kotlin.math.max
 
-/** The "Then" tab hanging under the card (SPEC §6): label, the next turn's 44 dp glyph (glow × .55), its distance. */
+/**
+ * The "Then" tab hanging under the card (SPEC §6, sized by [HudMetrics]): label, the next turn's glyph (glow × .55)
+ * and its distance, centred in the part below the card's edge.
+ */
 class ThenTabView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : HudPanelView(context, attrs) {
 
-    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.92f; radiusTop = 0f; radiusBottom = 24f }
+    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.92f; radiusTop = 0f; radiusBottom = 20f }
 
     private var labels: HudLabels? = null
-    private val labelPaint = HudType.paint(context, 500, 21f)
-    private val valuePaint = HudType.paint(context, 600, 34f)
-    private val unitPaint = HudType.paint(context, 500, 19f)
+    private val labelPaint = HudType.paint(context, 500, 15f)
+    private val valuePaint = HudType.paint(context, 600, 21f)
+    private val unitPaint = HudType.paint(context, 500, 12f)
     private val labelFace = GlassFonts.get(context, 700)
     private val spritePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val glyphDst = RectF()
+
+    /** False when the window is too short for the tab under the card: it takes no room and draws nothing. */
+    internal var room = true
+        set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
 
     private var next: HudManeuver? = null
     private var spec: GlyphSpec? = null
@@ -37,6 +44,7 @@ class ThenTabView @JvmOverloads constructor(context: Context, attrs: AttributeSe
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        applyType()
         applyColors()
     }
 
@@ -71,14 +79,33 @@ class ThenTabView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         if (imperial != this.imperial && next != null) bind(next, gap, imperial) else this.imperial = imperial
     }
 
+    private val glyphGap get() = metrics.thenGap
+
     override fun computePanel() {
-        panelH = TAB_H
-        val valueX = PAD_X + labelW + GAP + GLYPH + GAP
-        panelW = max(TAB_W, valueX + numW + UNIT_GAP + unitW + PAD_X)
+        val m = metrics
+        if (!room) { panelW = 0f; panelH = 0f; return }
+        panelH = m.thenH
+        val valueX = m.cardPadX + labelW + glyphGap + m.thenGlyph + glyphGap
+        panelW = max(m.thenMinW, valueX + numW + m.thenValueSp * 0.14f * 0.56f + unitW + m.cardPadX)
     }
 
     override fun onThemeChanged() { sprite = null; applyColors() }
     override fun onScaleChanged() { sprite = null }
+
+    override fun onMetricsChanged() {
+        sprite = null
+        applyType()
+        if (label.isNotEmpty()) labelW = labelPaint.measureText(label)
+        if (num.isNotEmpty()) { numW = valuePaint.measureText(num); unitW = unitPaint.measureText(unit) }
+    }
+
+    private fun applyType() {
+        val m = metrics
+        labelPaint.textSize = m.thenSp
+        valuePaint.textSize = m.thenValueSp
+        unitPaint.textSize = m.thenValueSp * 0.56f
+        shell.radiusBottom = max(8f, m.cardR - 4f)
+    }
 
     private fun applyColors() {
         labelPaint.color = theme.text2
@@ -88,28 +115,21 @@ class ThenTabView @JvmOverloads constructor(context: Context, attrs: AttributeSe
 
     override fun drawContent(c: Canvas) {
         val s = spec ?: return
-        val bottom = TAB_H - PAD_B
-        c.drawText(label, PAD_X, HudType.baseline(labelPaint, bottom - 6f - HudType.normal(21f), HudType.normal(21f)), labelPaint)
-        val gx = PAD_X + labelW + GAP
-        val sp = sprite ?: GlyphSprites.get(s, GLYPH, u, theme, 0.55f, labelFace).also { sprite = it }
-        val gy = bottom - GLYPH
+        if (!room) return
+        val m = metrics
+        // centre of the part below the card's edge
+        val cy = m.thenTuck + (m.thenH - m.thenTuck) / 2f
+        val labelLh = HudType.normal(m.thenSp)
+        c.drawText(label, m.cardPadX, HudType.baseline(labelPaint, cy - labelLh / 2f, labelLh), labelPaint)
+        val gx = m.cardPadX + labelW + glyphGap
+        val sp = sprite ?: GlyphSprites.get(s, m.thenGlyph, u, theme, 0.55f, labelFace).also { sprite = it }
+        val gy = cy - m.thenGlyph / 2f
         glyphDst.set(gx - sp.padDp, gy - sp.padDp, gx - sp.padDp + sp.boxDp, gy - sp.padDp + sp.boxDp)
         c.drawBitmap(sp.bitmap, null, glyphDst, spritePaint)
-        val vx = gx + GLYPH + GAP
-        val base = HudType.baseline(valuePaint, bottom - 3f - 34f, 34f)
+        val vx = gx + m.thenGlyph + glyphGap
+        val lh = m.thenValueSp
+        val base = HudType.baseline(valuePaint, cy - lh / 2f, lh)
         c.drawText(num, vx, base, valuePaint)
-        c.drawText(unit, vx + numW + UNIT_GAP, base, unitPaint)
-    }
-
-    companion object {
-        const val TAB_W = 232f
-        const val TAB_H = 78f
-        /** How far the tab's top tucks under the card. */
-        const val TUCK = 20f
-        private const val PAD_X = 20f
-        private const val PAD_B = 13f
-        private const val GAP = 10f
-        private const val GLYPH = 44f
-        private const val UNIT_GAP = 19f * 0.14f
+        c.drawText(unit, vx + numW + m.thenValueSp * 0.14f * 0.56f, base, unitPaint)
     }
 }
