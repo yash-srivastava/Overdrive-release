@@ -522,7 +522,7 @@ const MQTT = {
             case 'charging_eta_minutes':
                 return v + BYD.units.minuteSuffix(false, false);
             case 'motor_front_rpm': case 'motor_rear_rpm': case 'engine_rpm':
-                return v + ' rpm';
+                return v + ' ' + (BYD.i18n.t('widgetBuilder.unit_rpm') || 'rpm');
             case 'motor_front_torque':
                 return BYD.units.num(+v, 1) + ' Nm';
             case 'pm25_inside': case 'pm25_outside':
