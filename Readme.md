@@ -495,7 +495,7 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 
 ### v69.0: Your Car Comes Alive on the Home Screen & 30+ Improvements
 
-#### 🚗 Live car animations
+#### 🚗 Live Car Animations in OverDrive Launcher
 
 The car on the OverDrive Launcher home now moves and lights up with your real car. Which parts move depends on your model.
 
