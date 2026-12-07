@@ -5005,6 +5005,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     private fun setupNavHud() {
         val root = findViewById<com.overdrive.app.navmap.ui.NavHudLayout>(R.id.navHud) ?: return
+        root.sizeToWindow = clusterMode && layoutGeneration > 0
         hud = try {
             com.overdrive.app.navmap.ui.NavHudController(root, object : com.overdrive.app.navmap.ui.NavHudController.Listener {
                 override fun onEnd() = endTrip()
@@ -5019,6 +5020,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 override fun onBack() = onBackPressedDispatcher.onBackPressed()
             }).apply {
                 setCluster(clusterMode)
+                setBackVisible(!paneMode)
                 setImperial(com.overdrive.app.navmap.nav.MapNetworking.useMiles)
                 setNight(isNightTheme())
             }
@@ -5076,7 +5078,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (m !== hudManeuverRef) {
             hudManeuverRef = m
             hudManeuverS = if (m != null && track != null) track.sAtIndex(m.beginShapeIndex) else Double.NaN
-            h.bindManeuver(m?.let { com.overdrive.app.navmap.ui.HudManeuver.of(it, lht) })
+            h.bindManeuver(m?.let { hudManeuverOf(it, lht) })
         }
         // Off the route the frame loop has no along-route position; the engine's distance stands in.
         if (motionModel.routeS.isNaN() || hudManeuverS.isNaN()) h.bindDistance(state.distanceToManeuverM)
@@ -5090,6 +5092,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         val eta = displayEtaSeconds(state.etaSeconds)
         h.bindTrip(System.currentTimeMillis() + (eta * 1000.0).toLong(), eta, state.remainingDistanceM, trafficDelaySeconds(eta, state.remainingDistanceM))
+    }
+
+    /** The card's maneuver; the final arrival names the destination instead of repeating the arrival sentence. */
+    private fun hudManeuverOf(m: com.overdrive.app.navmap.nav.RouteManeuver, lht: Boolean): com.overdrive.app.navmap.ui.HudManeuver {
+        val hm = com.overdrive.app.navmap.ui.HudManeuver.of(m, lht)
+        if (m.type !in ARRIVE_TYPES || hm.streetNames.any { it.isNotBlank() }) return hm
+        if (guidance.activeRoute()?.maneuvers?.lastOrNull() !== m) return hm
+        val label = (routeStops.lastOrNull()?.label ?: previewDestLabel).substringBefore(',').trim()
+        return if (label.isEmpty()) hm else hm.copy(streetNames = listOf(label))
     }
 
     /** Remaining delay against the free-flow time (Google routes carry one); null without traffic data. */
@@ -5131,8 +5142,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (n < 2) return null
         val d = resources.displayMetrics.density
         // Keep the maneuver card (left), compass (top right) and trip bar (bottom) clear of the route.
-        val pad = intArrayOf((500 * d).toInt(), (40 * d).toInt(), (110 * d).toInt(), (150 * d).toInt())
-        val cam = try { mp.getCameraForLatLngBounds(b.build(), pad) } catch (_: Throwable) { null } ?: return null
+        val hudPad = findViewById<com.overdrive.app.navmap.ui.NavHudLayout>(R.id.navHud)?.overviewPadding
+        val pad = if (hudPad != null && hudPad[0] > 0 && hudPad[3] > 0) hudPad.copyOf()
+            else intArrayOf((500 * d).toInt(), (40 * d).toInt(), (110 * d).toInt(), (150 * d).toInt())
+        // fitted as it is shown, flat and north-up (the follow camera's tilt would skew the fit)
+        val cam = try { mp.getCameraForLatLngBounds(b.build(), pad, 0.0, 0.0) } catch (_: Throwable) { null } ?: return null
         val t = cam.target ?: return null
         return com.overdrive.app.navmap.motion.NavCameraRig.Pose().apply {
             lat = t.latitude; lng = t.longitude; zoom = cam.zoom; tilt = 0.0; bearing = 0.0; paddingTop = 0.0
@@ -6673,6 +6687,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             clusterFinishing = false
             mainHandler.removeCallbacks(clusterFinishPoll)
             startClusterFinishPoll()
+            findViewById<com.overdrive.app.navmap.ui.NavHudLayout>(R.id.navHud)?.sizeToWindow = layoutGeneration > 0
             if (::mapView.isInitialized) applyClusterChrome()
         }
         // A trip saved for a map that's already open (singleTop): start it as a fresh launch would.
@@ -7249,6 +7264,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         const val THEN_MAX_M = 1200.0
         // On-road turn arrow: turns, ramps, exits, keeps, roundabouts and side merges, shown this close.
         val ARROW_TYPES = setOf(9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24, 26, 27, 37, 38)
+        // Arrival maneuvers (destination, on the right, on the left).
+        val ARRIVE_TYPES = setOf(4, 5, 6)
         const val ARROW_NEAR_M = 600.0
         const val ARROW_FAST_M = 900.0
         const val ARROW_FAST_MPS = 70.0 / 3.6
