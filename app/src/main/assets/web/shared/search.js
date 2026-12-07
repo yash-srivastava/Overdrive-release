@@ -107,6 +107,21 @@
         return [];
     }
 
+    function pageId(href) { return basename(href).replace(/\.html$/, ''); }
+
+    // Simple mode of the new interface leaves advanced pages, with their tabs
+    // and settings, out of results. Read per query, so the cache is unchanged.
+    function hiddenPages() {
+        var hide = {};
+        try {
+            var shell = window.OverdriveAppShell;
+            if (!shell || typeof shell.uiMode !== 'function' || shell.uiMode() !== 'simple') return hide;
+            var ps = getPages();
+            for (var i = 0; i < ps.length; i++) if (ps[i].adv) hide[pageId(ps[i].href)] = true;
+        } catch (e) { /* ignore */ }
+        return hide;
+    }
+
     function appVersion() {
         var el = document.getElementById('appVersion');
         return el && el.textContent ? trim(el.textContent) : '';
@@ -689,15 +704,17 @@
             // The input may have changed while the index was being built.
             if (!openRequested || request !== openRequest || q !== norm(trim(dom.input.value))) return;
             var list, i;
+            var hide = hiddenPages();
             if (!q) {
                 list = [];
                 for (i = 0; i < entries.length; i++) {
-                    if (entries[i].type === 'page') list.push(entries[i]);
+                    if (entries[i].type === 'page' && !hide[pageId(entries[i].href)]) list.push(entries[i]);
                 }
             } else {
                 var scored = [];
                 var match = queryScorer(q);
                 for (i = 0; i < entries.length; i++) {
+                    if (hide[pageId(entries[i].href)]) continue;
                     var label = resolveLabel(entries[i]);
                     var sc = scoreEntry(match, entries[i], label);
                     // Stash the resolved-label length now so the comparator
