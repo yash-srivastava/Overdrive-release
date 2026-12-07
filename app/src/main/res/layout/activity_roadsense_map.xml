@@ -87,17 +87,15 @@
         android:clipToPadding="false"
         android:orientation="vertical">
 
-        <!-- Leading search glyph (submit), the input, and a clear (X) shown only when non-empty. -->
-        <com.google.android.material.card.MaterialCardView
+        <!-- Leading search glyph (submit), the input, and a clear (X) shown only when non-empty. The row is the
+             field's glass pill (MapGlassChrome.field: its shadow, and an accent rim while the input is focused). -->
+        <FrameLayout
             android:id="@+id/navSearchBar"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:cardCornerRadius="28dp"
-            app:cardElevation="@dimen/map_float_elevation"
-            app:strokeWidth="0dp"
-            app:cardBackgroundColor="?attr/colorSurfaceContainerHighest">
+            android:layout_height="wrap_content">
 
             <LinearLayout
+                android:id="@+id/navSearchRow"
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/map_float_size"
                 android:gravity="center_vertical"
@@ -146,25 +144,20 @@
                     android:visibility="gone"
                     app:tint="?attr/colorOnSurfaceVariant" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
 
-        <!-- Autocomplete dropdown — a rounded surface card holding a
+        <!-- Autocomplete dropdown — a glass panel (MapGlassChrome.surface) holding a
              RecyclerView of search-result rows. The geocoder is capped at 6
-             suggestions so the card never grows past ~6 short rows; it scrolls
+             suggestions so the panel never grows past ~6 short rows; it scrolls
              internally if needed. Animated in/out + hidden when empty by the
              Activity. nestedScrollingEnabled is left on so it scrolls inside
-             the card without dragging the map. -->
-        <com.google.android.material.card.MaterialCardView
+             the panel without dragging the map. -->
+        <FrameLayout
             android:id="@+id/navSearchDropdown"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:visibility="gone"
-            app:cardCornerRadius="24dp"
-            app:cardElevation="1dp"
-            app:strokeWidth="1dp"
-            app:strokeColor="?attr/colorOutlineVariant"
-            app:cardBackgroundColor="?attr/colorSurfaceContainer">
+            android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -176,12 +169,12 @@
                      by RoadSenseMapActivity.showRecentSearches() → buildSavedChips().
                      Tapping a chip routes there; tapping an unset Home/Work chip
                      prompts to set it. Horizontally scrollable so many custom
-                     favourites stay reachable. -->
+                     favourites stay reachable. Chips start where the rows' icons do. -->
                 <HorizontalScrollView
                     android:id="@+id/navSavedScroll"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="12dp"
+                    android:paddingHorizontal="14dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="4dp"
                     android:scrollbars="none"
@@ -195,18 +188,20 @@
                         app:chipSpacingHorizontal="8dp" />
                 </HorizontalScrollView>
 
+                <!-- Rows sit 6 dp in, so their rounded highlight (the panel's radius less 6 dp) is concentric. -->
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/navSearchResults"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:clipToPadding="false"
                     android:overScrollMode="ifContentScrolls"
+                    android:paddingHorizontal="6dp"
                     android:paddingVertical="8dp"
                     android:scrollbars="vertical"
                     tools:itemCount="3"
                     tools:listitem="@layout/item_nav_search_result" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Turn-by-turn maneuver banner — top card shown only while navigating.

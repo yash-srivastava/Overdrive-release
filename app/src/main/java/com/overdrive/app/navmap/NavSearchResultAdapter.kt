@@ -1,6 +1,8 @@
 package com.overdrive.app.navmap
 
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.drawable.RippleDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +13,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.overdrive.app.R
+import com.overdrive.app.navmap.glass.MapGlassChrome
 import com.overdrive.app.navmap.nav.SearchResult
 
 /**
@@ -44,6 +47,12 @@ class NavSearchResultAdapter(
 
     /** The Google Maps attribution row trails the list while any shown result is Google-sourced. */
     private var attributionShown = false
+
+    /**
+     * The map's Glass kit (head unit only): rows, text, icons and the attribution logo follow the map's own day/night
+     * and size class. The activity re-binds on the kit's changes. Null (the cluster) keeps the layout's theme look.
+     */
+    var glass: MapGlassChrome? = null
 
     /** Submit the RECENT-searches list (rows get a trailing ✕ remove button). */
     fun submitRecents(items: List<SearchResult>) {
@@ -83,24 +92,26 @@ class NavSearchResultAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         if (holder is AttributionViewHolder) {
-            holder.bind()
+            holder.bind(glass?.night ?: systemNight(holder.itemView))
             return
         }
         (holder as ResultViewHolder).bind(getItem(position))
     }
 
-    /** Non-clickable Google Maps logo row; never reaches the row callbacks. */
+    /** Non-clickable Google Maps logo row; never reaches the row callbacks. White on night glass, grey on day. */
     private class AttributionViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val logo: ImageView = itemView.findViewById(R.id.ivSearchAttributionLogo)
 
-        fun bind() {
-            val night = (itemView.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
+        fun bind(night: Boolean) {
             logo.setImageResource(if (night) R.drawable.google_maps_logo_white else R.drawable.google_maps_logo_gray)
         }
     }
 
+    private fun systemNight(v: View) =
+        (v.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     inner class ResultViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val ivIcon: ImageView = itemView.findViewById(R.id.ivResultIcon)
         private val tvTitle: TextView = itemView.findViewById(R.id.tvResultTitle)
         private val tvSubtitle: TextView = itemView.findViewById(R.id.tvResultSubtitle)
         private val btnRemove: ImageButton = itemView.findViewById(R.id.btnResultRemove)
@@ -140,6 +151,19 @@ class NavSearchResultAdapter(
                 btnRemove.visibility = View.GONE
                 btnRemove.setOnClickListener(null)
             }
+            glass?.let { paint(it) }
+        }
+
+        /** The Glass kit's row: a rounded ripple on the glass, the pin on a soft disc, text in the map's colours. */
+        private fun paint(g: MapGlassChrome) {
+            val c = g.colors
+            g.row(itemView, c = c)
+            g.text(tvTitle, c = c)
+            g.text(tvSubtitle, secondary = true, c = c)
+            g.icon(ivIcon, secondary = true, disc = true, c = c)
+            g.icon(btnRemove, secondary = true, c = c)
+            // the theme's borderless ripple follows the system's day/night, not the map's
+            btnRemove.background = RippleDrawable(ColorStateList.valueOf(c.ripple), null, null)
         }
     }
 

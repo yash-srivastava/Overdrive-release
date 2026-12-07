@@ -804,10 +804,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         val searchEndRoom = margin + btn + gap + bars.right
         val searchW = minOf(px(c.searchMaxW), root.width - searchStart - searchEndRoom).coerceAtLeast(btn * 3)
         margins(findViewById(R.id.navSearchColumn), start = searchStart, top = bars.top + margin, width = searchW)
-        findViewById<com.google.android.material.card.MaterialCardView>(R.id.navSearchBar)?.let { bar ->
-            if (bar.radius != btn / 2f) bar.radius = btn / 2f
-            (bar.getChildAt(0) as? View)?.let { row -> margins(row, height = btn) }
-        }
+        // the field's glass is a pill, so its radius follows the row's height
+        margins(findViewById(R.id.navSearchRow), height = btn)
         findViewById<android.widget.EditText>(R.id.navSearchInput)?.let { input ->
             if (input.textSize != c.searchSp * resources.displayMetrics.scaledDensity) {
                 input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, c.searchSp)
@@ -3408,6 +3406,44 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             hideSearchDropdown()
             ForwardGeocoder.endSession()   // abandoned without a pick
         }
+        if (!clusterMode) glassSearch()
+    }
+
+    /**
+     * The Glass kit on the search area: the field's pill (an accent rim while it has focus), the dropdown's panel, its
+     * rows, saved-place chips and attribution logo, in the map's own day/night and size class (see MapGlassChrome).
+     */
+    private fun glassSearch() {
+        val input = findViewById<android.widget.EditText>(R.id.navSearchInput) ?: return
+        findViewById<View>(R.id.navSearchRow)?.let { glass.field(it, input) }
+        // As MapGlassChrome.field styles it, but the hint is the field's only label: text2 keeps it above 4.5:1 on the
+        // glass (the kit's text3 hint is about 2.7:1 on the day glass, 3.4:1 at night).
+        glass.style(input) { c ->
+            input.setTextColor(c.text)
+            input.setHintTextColor(c.text2)
+            input.highlightColor = c.selection
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                input.textCursorDrawable?.mutate()?.let { it.setTint(c.accent); input.textCursorDrawable = it }
+            }
+        }
+        // Search and clear in the secondary colour, with ripples in the map's day/night (the theme's follow the system's).
+        for (id in intArrayOf(R.id.navSearchButton, R.id.navSearchClear)) {
+            val icon = findViewById<android.widget.ImageView>(id) ?: continue
+            glass.style(icon) { c ->
+                glass.icon(icon, secondary = true, c = c)
+                icon.background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(c.ripple), null, null)
+            }
+        }
+        findViewById<View>(R.id.navSearchDropdown)?.let { dd ->
+            glass.surface(dd)
+            dd.clipToOutline = true   // rows scrolled under its round corners stay inside, as the card kept them
+        }
+        searchAdapter.glass = glass
+        glass.onChange {
+            searchAdapter.notifyDataSetChanged()
+            if (findViewById<View>(R.id.navSavedScroll)?.visibility == View.VISIBLE) buildSavedChips()
+        }
     }
 
     /** Debounce per-keystroke autocomplete (~300ms); <3 chars hides the dropdown. */
@@ -3716,23 +3752,30 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         onTap: () -> Unit,
         onRemove: (() -> Unit)?
     ): Chip {
-        val chip = Chip(this)
+        // on the glass, a chip without its own opaque surface under the kit's fill (styles_map_search.xml)
+        val chip = if (clusterMode) Chip(this)
+            else Chip(android.view.ContextThemeWrapper(this, R.style.ThemeOverlay_Overdrive_MapSearch_SavedChip))
         chip.text = label
         chip.isCheckable = false
         chip.isClickable = true
         chip.setChipIconResource(iconRes)
         chip.isChipIconVisible = true
-        chip.chipIconTint = android.content.res.ColorStateList.valueOf(
-            com.google.android.material.color.MaterialColors.getColor(
-                chip, com.google.android.material.R.attr.colorOnSurfaceVariant)
-        )
-        // A set place reads as a filled tonal chip; an unset Home/Work as outlined.
-        chip.chipBackgroundColor = android.content.res.ColorStateList.valueOf(
-            com.google.android.material.color.MaterialColors.getColor(
-                chip,
-                if (set) com.google.android.material.R.attr.colorSecondaryContainer
-                else com.google.android.material.R.attr.colorSurfaceContainerHighest)
-        )
+        if (!clusterMode) {
+            // Glass: a set place gets the accent wash, rim and icon; an unset Home / Work the plain glass chip.
+            glass.chip(chip, selected = set)
+        } else {
+            chip.chipIconTint = android.content.res.ColorStateList.valueOf(
+                com.google.android.material.color.MaterialColors.getColor(
+                    chip, com.google.android.material.R.attr.colorOnSurfaceVariant)
+            )
+            // A set place reads as a filled tonal chip; an unset Home/Work as outlined.
+            chip.chipBackgroundColor = android.content.res.ColorStateList.valueOf(
+                com.google.android.material.color.MaterialColors.getColor(
+                    chip,
+                    if (set) com.google.android.material.R.attr.colorSecondaryContainer
+                    else com.google.android.material.R.attr.colorSurfaceContainerHighest)
+            )
+        }
         chip.setOnClickListener { onTap() }
         if (onRemove != null) {
             chip.setOnLongClickListener {

@@ -4,9 +4,10 @@
   NavSearchResultAdapter inside the floating dropdown card under the search
   bar. Google-Maps-style list item: a soft tonal leading-icon disc holding a
   location pin, a TitleSmall primary line, and a muted BodySmall secondary
-  line (the result's secondary text, else the label's comma split). Ripple on tap via
-  ?attr/selectableItemBackground. All colours are theme attrs so the row is
-  correct in both day and night.
+  line (the result's secondary text, else the label's comma split). On the head unit
+  the adapter paints it with the map's Glass kit (a rounded ripple on the dropdown's
+  glass, text and icons in the map's own day/night); the theme attrs below are the
+  fallback. The list insets rows 6dp, so 8dp here keeps the content 14dp in.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -17,7 +18,7 @@
     android:gravity="center_vertical"
     android:minHeight="60dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="14dp"
+    android:paddingHorizontal="8dp"
     android:paddingVertical="9dp">
 
     <ImageView

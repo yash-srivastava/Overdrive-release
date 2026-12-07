@@ -2,14 +2,16 @@
 <!--
   RoadSense map — Google Maps attribution row appended by NavSearchResultAdapter
   under Google-sourced search results. Not clickable; the plain (non-outlined)
-  logo suits the dropdown's plain surface. Gray/white is picked in code by uiMode.
+  logo suits the dropdown's plain glass. Gray/white is picked in code by the map's
+  day/night (the system's on the cluster). Its logo lines up with the rows' icons.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:clickable="false"
     android:focusable="false"
-    android:padding="10dp">
+    android:paddingHorizontal="8dp"
+    android:paddingVertical="10dp">
 
     <ImageView
         android:id="@+id/ivSearchAttributionLogo"
