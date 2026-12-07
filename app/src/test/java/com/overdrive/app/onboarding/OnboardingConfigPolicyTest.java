@@ -42,4 +42,14 @@ public class OnboardingConfigPolicyTest {
         assertTrue(OnboardingConfigPolicy.hasConfiguredVehicle(
                 "atto3", VehicleModelSelection.SOURCE_USER));
     }
+
+    @Test
+    public void basicsReplayOfFinishedGuideRunsTheDashboardTour() {
+        assertEquals(OnboardingConfigPolicy.Step.DASHBOARD,
+                OnboardingConfigPolicy.replayStep(OnboardingConfigPolicy.Step.DONE, true));
+        assertEquals(OnboardingConfigPolicy.Step.DONE,
+                OnboardingConfigPolicy.replayStep(OnboardingConfigPolicy.Step.DONE, false));
+        assertEquals(OnboardingConfigPolicy.Step.CAMERA,
+                OnboardingConfigPolicy.replayStep(OnboardingConfigPolicy.Step.CAMERA, true));
+    }
 }

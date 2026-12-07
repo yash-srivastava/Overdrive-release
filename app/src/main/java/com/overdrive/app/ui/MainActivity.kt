@@ -49,6 +49,7 @@ import com.overdrive.app.ui.model.TunnelDisplayPolicy
 import com.overdrive.app.ui.fragment.SettingsFragment
 import com.overdrive.app.ui.navigation.NavigationRailCatalog
 import com.overdrive.app.ui.privacy.ScreenshotPrivacyController
+import com.overdrive.app.ui.util.NavigationVisibilityPolicy
 import com.overdrive.app.ui.util.PreferencesManager
 import com.overdrive.app.ui.widget.RailPlateDrawable
 import com.overdrive.app.ui.widget.SwipeExpandableRailScrollView
@@ -195,6 +196,8 @@ open class MainActivity : AppCompatActivity() {
     private var themeSnapshotView: ImageView? = null
     private var railItems: List<RailItem> = emptyList()
     private var railActionItems: List<RailActionItem> = emptyList()
+    // New interface in Simple mode, read by refreshUiMode(); destination changes reuse it.
+    private var railSimple = false
     // Order here must track the include order in both activity_main_new.xml
     // variants; the layouts are what actually place headers among the rows.
     private val railSections = listOf(
@@ -1025,6 +1028,8 @@ open class MainActivity : AppCompatActivity() {
         // RoadSense on/off in the web UI and returned to the app, or granted the
         // overlay permission. Cheap — a no-op if the state already matches.
         if (!remoteDevSession) syncRoadSenseOverlay()
+        // The new-interface flags may have changed from the web UI while we were away.
+        refreshUiMode()
 
         // Daemon-ready flush of any pending onboarding operating-mode choice. The
         // auth-granted callback fires BEFORE the user reaches the MODE step (and only
@@ -2200,13 +2205,34 @@ open class MainActivity : AppCompatActivity() {
         applyNavigationRailVisibility(activeKey)
     }
 
+    /**
+     * Re-reads the new-interface flags (on resume, or after Appearance saved them) off the main
+     * thread, since a stale cache re-parses the config file, then redraws the rail.
+     * shortcut: a change from a phone browser while the app stays in front shows at the next
+     * resume (the in-car WebView has no web switch); re-read on destination change if needed.
+     */
+    fun refreshUiMode() {
+        actionIoExecutor.execute {
+            val simple = runCatching {
+                NavigationVisibilityPolicy.isSimple(com.overdrive.app.config.UnifiedConfigManager.getAppearance())
+            }.getOrNull() ?: return@execute
+            runOnUiThread {
+                railSimple = simple
+                refreshNavigationRailVisibility()
+            }
+        }
+    }
+
     private fun applyNavigationRailVisibility(activeKey: String?) {
         val customizableKeys = NavigationRailCatalog.customizableKeys
         val visibleKeys = PreferencesManager.getVisibleNavigationKeys(customizableKeys)
         val shownKeys = mutableSetOf<String>()
         railItems.forEach { item ->
             val fixed = item.key !in customizableKeys
-            val visible = fixed || item.key in visibleKeys || item.key == activeKey
+            val visible = NavigationVisibilityPolicy.isRowVisible(
+                fixed, item.key in visibleKeys, item.key == activeKey,
+                railSimple && item.key in NavigationRailCatalog.advancedKeys,
+            )
             if (visible) shownKeys += item.key
             navigationRail.findViewById<View>(item.rowId)?.visibility =
                 if (visible) View.VISIBLE else View.GONE
@@ -5648,8 +5674,14 @@ open class MainActivity : AppCompatActivity() {
             it.onFinished = { launcherOptIn?.recheck() } // lv2-optin: the invitation waits for the guide
         }
 
-    /** Rail "Guided tour" row: opens the Expert chapter menu (the on-demand help tour). */
-    fun startOnboardingReplay() = ensureOnboardingHost().startExpertTour()
+    /**
+     * Rail "Guided tour" row. Simple mode replays the basics on the dashboard (its spotlights
+     * need it on screen); classic and Advanced open the Expert chapter menu.
+     */
+    fun startOnboardingReplay() {
+        if (railSimple) navigateForOnboardingThen(R.id.dashboardFragment) { if (it != null) ensureOnboardingHost().startReplay() }
+        else ensureOnboardingHost().startExpertTour()
+    }
 
     /** Hidden Diagnostics long-press — wipe onboarding state and re-run the full novice track. */
     fun resetAndReplayOnboarding() {

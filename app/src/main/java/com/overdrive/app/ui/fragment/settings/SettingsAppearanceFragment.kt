@@ -13,15 +13,20 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import com.overdrive.app.R
+import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.rails.bar.BarRepairCard
 import com.overdrive.app.server.LocaleManager
 import com.overdrive.app.ui.MainActivity
 import com.overdrive.app.ui.dialog.LanguagePickerDialog
 import com.overdrive.app.ui.fragment.WebViewFragment
 import com.overdrive.app.ui.navigation.NavigationRailCatalog
+import com.overdrive.app.ui.util.NavigationVisibilityPolicy
 import com.overdrive.app.ui.util.PreferencesManager
 import com.overdrive.app.ui.util.currentLocaleDisplay
 import com.google.android.material.materialswitch.MaterialSwitch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import org.json.JSONObject
 
 /**
  * Settings → Appearance pane.
@@ -52,6 +57,7 @@ class SettingsAppearanceFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        setupNewInterface(view)
         setupThemePicker(view)
         setupLanguagePicker(view)
         setupNavigationPicker(view)
@@ -61,10 +67,73 @@ class SettingsAppearanceFragment : Fragment() {
         com.overdrive.app.rails.bar.BarMarginsCard.bind(view) // lv2-fixcore: Bottom margin
     }
 
+    // ── New interface (experimental) ───────────────────────────────────────────
+
+    private var uiModeBinding = false
+    // The two flags as last read or saved (a copy, not the config cache); the pin grid uses it.
+    private val uiFlags = JSONObject()
+
+    private fun setupNewInterface(root: View) {
+        val swNew = root.findViewById<MaterialSwitch>(R.id.swNewInterface) ?: return
+        val swAdvanced = root.findViewById<MaterialSwitch>(R.id.swShowAdvanced) ?: return
+        val groupAdvanced = root.findViewById<View>(R.id.groupShowAdvanced) ?: return
+        // Off the main thread: a stale cache re-parses the config file.
+        UI_MODE_WRITER.execute {
+            val appearance = runCatching { UnifiedConfigManager.getAppearance() }.getOrNull() ?: return@execute
+            val on = appearance.optBoolean("newInterface", false)
+            val advanced = appearance.optBoolean("advanced", false)
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                uiFlags.put("newInterface", on).put("advanced", advanced)
+                uiModeBinding = true
+                swNew.isChecked = on
+                swAdvanced.isChecked = advanced
+                uiModeBinding = false
+                renderNavigationOptions(root)
+            }
+        }
+        root.findViewById<View>(R.id.rowNewInterface)?.setOnClickListener { swNew.toggle() }
+        root.findViewById<View>(R.id.rowShowAdvanced)?.setOnClickListener { swAdvanced.toggle() }
+        swNew.setOnCheckedChangeListener { _, on ->
+            groupAdvanced.visibility = if (on) View.VISIBLE else View.GONE
+            // Turning it off sends only newInterface, so "advanced" is kept (same as the web).
+            if (!uiModeBinding) saveUiFlag(root, swNew, "newInterface", on)
+        }
+        swAdvanced.setOnCheckedChangeListener { _, on ->
+            if (!uiModeBinding) saveUiFlag(root, swAdvanced, "advanced", on)
+        }
+    }
+
+    /** One-key merge into the shared `appearance` section, so theme and locale stay as they are. */
+    private fun saveUiFlag(root: View, toggle: MaterialSwitch, key: String, on: Boolean) {
+        UI_MODE_WRITER.execute {
+            val saved = runCatching {
+                UnifiedConfigManager.setAppearance(JSONObject().put(key, on))
+            }.getOrDefault(false)
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                if (saved) {
+                    uiFlags.put(key, on)
+                    (activity as? MainActivity)?.refreshUiMode()
+                    renderNavigationOptions(root)
+                } else {
+                    uiModeBinding = true
+                    toggle.isChecked = !on
+                    uiModeBinding = false
+                    Toast.makeText(requireContext(), R.string.toast_failed_to_save_short, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     // ── BYD100F drive mode window (#1002) ──────────────────────────────────────
 
     private companion object {
         const val DRIVE_MODE_SETTLE_MS = 1_500L
+        // The read parses a file and the write is a blocking IPC call; one thread keeps taps in order.
+        val UI_MODE_WRITER: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "AppearanceUiMode").apply { isDaemon = true }
+        }
     }
 
     private var driveModeEnabled = false
@@ -250,14 +319,18 @@ class SettingsAppearanceFragment : Fragment() {
         // Column count follows the window width (@integer/set_nav_columns).
         val columns = container.columnCount.coerceAtLeast(1)
         val halfGap = resources.getDimensionPixelSize(R.dimen.set_nav_column_gap) / 2
+        // Simple's rail never shows advanced rows, so their switches would do nothing; pins are kept.
+        val simple = NavigationVisibilityPolicy.isSimple(uiFlags)
+        var cell = 0
 
-        NavigationRailCatalog.customizableOptions.forEachIndexed { index, option ->
+        NavigationRailCatalog.customizableOptions.forEach { option ->
+            if (simple && option.key in NavigationRailCatalog.advancedKeys) return@forEach
             val row = layoutInflater.inflate(
                 R.layout.item_navigation_toggle,
                 container,
                 false,
             )
-            row.layoutParams = gridCellParams(row.layoutParams.height, index % columns, columns, halfGap)
+            row.layoutParams = gridCellParams(row.layoutParams.height, cell++ % columns, columns, halfGap)
             row.findViewById<ImageView>(R.id.navigationOptionIcon)
                 .setImageResource(option.iconRes)
             row.findViewById<TextView>(R.id.navigationOptionLabel)
