@@ -178,6 +178,8 @@ public class QualitySettingsApiHandler {
         response.put("success", true);
         response.put("theme", app.optString("theme", "dark"));
         response.put("locale", app.optString("locale", "auto"));
+        response.put("newInterface", app.optBoolean("newInterface", false));
+        response.put("advanced", app.optBoolean("advanced", false));
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -186,8 +188,9 @@ public class QualitySettingsApiHandler {
      *                                          "locale": "<bcp47>"|"auto" }.
      * Either field may be omitted (partial update). theme is validated to
      * one of three strings; locale is validated against LocaleManager
-     * SUPPORTED set (with "auto" sentinel allowed). Persists into the
-     * appearance section of the unified config, NOT into LocaleManager.
+     * SUPPORTED set (with "auto" sentinel allowed). The optional
+     * newInterface/advanced booleans are echoed only once saved. Persists into
+     * the appearance section of the unified config, NOT into LocaleManager.
      */
     private static void handleAppearancePost(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
@@ -214,15 +217,41 @@ public class QualitySettingsApiHandler {
                 }
                 app.put("locale", locale);
             }
+            String flagError = copyInterfaceFlags(req, app);
+            if (flagError != null) {
+                response.put("success", false);
+                response.put("error", flagError);
+                HttpResponse.sendJson(out, response.toString());
+                return;
+            }
             boolean ok = com.overdrive.app.config.UnifiedConfigManager.setAppearance(app);
             response.put("success", ok);
             if (theme != null)  response.put("theme", theme);
             if (locale != null) response.put("locale", locale);
+            for (String key : INTERFACE_FLAGS) {
+                if (ok && app.has(key)) response.put(key, app.get(key));
+            }
         } catch (Exception e) {
             response.put("success", false);
             response.put("error", e.getMessage());
         }
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    private static final String[] INTERFACE_FLAGS = { "newInterface", "advanced" };
+
+    /**
+     * Copy the opt-in interface flags into an appearance patch. Package-visible
+     * for the contract test. Returns an error message, or null when accepted.
+     */
+    static String copyInterfaceFlags(JSONObject req, JSONObject app) throws Exception {
+        for (String key : INTERFACE_FLAGS) {
+            if (!req.has(key)) continue;
+            Object raw = req.opt(key);
+            if (!(raw instanceof Boolean)) return key + " must be a boolean";
+            app.put(key, raw);
+        }
+        return null;
     }
     
     /**

@@ -4656,6 +4656,11 @@
     "auto": "Auto",
     "picker_aria": "Theme"
   },
+  "ui_mode": {
+    "new_interface": "New interface (experimental)",
+    "back_to_classic": "Back to classic",
+    "show_advanced": "Show advanced options"
+  },
   "backup": {
     "section_title": "Backup & Restore",
     "section_sub": "Save your Overdrive settings to a file, or restore them on this same head unit. The file includes your credentials — keep it private.",

@@ -24,23 +24,27 @@ function element(attrs, textContent) {
 function attributes(markup) {
     return Object.fromEntries(Array.from(markup.matchAll(/([\w-]+)="([^"]*)"/g), m => [m[1], m[2]]));
 }
-function render(native) {
+function render(native, opts = {}) {
     const stop = new Error('markup captured');
-    let html;
+    let html, style;
     const document = {
         readyState: 'complete', documentElement: element({}, ''),
+        head: { appendChild(node) { style = node; } },
         addEventListener() {}, querySelectorAll: () => [],
         querySelector: () => ({}),
         getElementById: id => id === 'app-shell-mount' ? {} : null,
         createElement: tag => {
+            if (tag === 'style') return {};
             assert.strictEqual(tag, 'aside');
             return { set innerHTML(value) { html = value; throw stop; } };
         }
     };
-    const window = { location: { pathname: '/trips' } };
+    const window = { location: { pathname: opts.path || '/trips' } };
     if (native) window.AndroidBridge = {};
+    const context = { window, document, navigator: {}, setTimeout() {} };
+    if (opts.stored) context.localStorage = { getItem: key => key === 'overdrive.uiMode' ? opts.stored : null };
     try {
-        vm.runInNewContext(shell, { window, document, navigator: {}, setTimeout() {} }, { filename: 'app-shell.js' });
+        vm.runInNewContext(shell, context, { filename: 'app-shell.js' });
     } catch (e) { if (e !== stop) throw e; }
     assert.ok(html, 'shell markup captured');
     const rows = Array.from(html.matchAll(/<a\b([^>]*class="nav-link[^>]*")([^>]*)>[\s\S]*?<span([^>]*)>([^<]*)<\/span>\s*<\/a>/g), m => {
@@ -48,7 +52,7 @@ function render(native) {
         return { href: a.href, link: element(a, ''), label: element(attributes(m[3]), m[4]) };
     });
     assert.ok(rows.length > 20, 'sidebar links captured');
-    return rows;
+    return Object.assign(rows, { html, style, shell: window.OverdriveAppShell, root: document.documentElement });
 }
 function catalog(lang) {
     return JSON.parse(fs.readFileSync(path.join(web, 'i18n', lang + '.json'), 'utf8'));
@@ -93,6 +97,55 @@ async function run() {
     }
     assert.ok(rows.some(r => r.href === 'sessions.html'));
     assert.ok(!render(true).some(r => r.href === 'sessions.html'));
+
+    // New interface: Simple mode hides the advanced links and the Diagnostics
+    // header (all advanced); the current page and its group stay listed.
+    const ADVANCED = ['abrp', 'assistant', 'automations', 'daemons', 'key-mapping', 'module-faults', 'mqtt', 'network',
+        'performance', 'remote-dev-view', 'road-sense', 'widget-builder', 'wireguard'].map(p => p + '.html');
+    const flagged = list => list.filter(r => r.link.getAttribute('data-advanced') === '1').map(r => r.href).sort();
+    const advancedHeaders = markup => Array.from(markup.matchAll(
+        /<div class="nav-group-header" data-advanced="1">[\s\S]*?data-i18n="([^"]+)"/g), m => m[1]);
+    assert.deepStrictEqual(flagged(rows), ADVANCED);
+    assert.deepStrictEqual(advancedHeaders(rows.html), ['nav.diagnostics_group']);
+    assert.deepStrictEqual([...rows.shell.getPages()].filter(p => p.adv).map(p => p.href).sort(), ADVANCED);
+    const onPerformance = render(false, { path: '/performance' });
+    assert.deepStrictEqual(flagged(onPerformance), ADVANCED.filter(h => h !== 'performance.html'));
+    assert.deepStrictEqual(advancedHeaders(onPerformance.html), []);
+    // Classic by default: the opt-in switch is off and "Show advanced options" hidden.
+    assert.strictEqual(rows.root.getAttribute('data-od-ui'), null);
+    assert.strictEqual(rows.shell.uiMode(), '');
+    assert.ok(rows.html.includes('id="odUiNew" aria-label'));
+    assert.ok(rows.html.includes('<label class="nav-link od-ui-row" hidden>'));
+    // A cached Simple choice is stamped before first paint in a browser.
+    const simple = render(false, { stored: 'simple' });
+    assert.strictEqual(simple.root.getAttribute('data-od-ui'), 'simple');
+    assert.strictEqual(simple.shell.uiMode(), 'simple');
+    assert.ok(simple.html.includes('id="odUiNew" checked'));
+    assert.ok(simple.html.includes('id="odUiAdv" aria-label'));
+    assert.ok(!simple.html.includes('od-ui-row" hidden'));
+    // The "Back to classic" strip shows only in the new interface, fixed under the top bar.
+    assert.ok(simple.style.textContent.includes('.od-ui-strip,.od-ui-gap{display:none}'));
+    assert.ok(simple.style.textContent.includes('.od-ui-strip{position:fixed;top:var(--od-bar-h,0px)'));
+    // It goes before <main> (outside a loading settings page's inert lock), its gap after
+    // the bars; a click goes classic, then saves the choice.
+    const calls = [], made = [], el = cls => ({ className: cls, classList: { contains: c => c === cls } });
+    const bar = Object.assign(el('mobile-header'), { nextElementSibling: el('page-body') });
+    const main = { firstElementChild: bar, insertBefore: (n, ref) => calls.push(['main', n.className, ref.className]),
+        parentNode: { insertBefore: (n, ref) => calls.push(['layout', n.className, ref === main]) } };
+    const createElement = () => { const n = { set innerHTML(v) { n.lastChild = { addEventListener: (t, f) => { n.click = f; } }; } }; made.push(n); return n; };
+    vm.runInNewContext(shell.slice(shell.indexOf('function mountStrip()'), shell.indexOf('function wireUiRows(')) + 'mountStrip();', {
+        document: { querySelector: () => main, createElement }, uiAdv: false, i18nText: (k, f) => f, syncHeaderHeight() {},
+        applyUi: (on, adv) => calls.push(['applyUi', on, adv]), saveUi: patch => calls.push(['saveUi', JSON.stringify(patch)]) });
+    made[0].click();
+    assert.deepStrictEqual(calls, [['main', 'od-ui-gap', 'page-body'], ['layout', 'od-ui-strip', true],
+        ['applyUi', false, false], ['saveUi', '{"newInterface":false}']]);
+    assert.strictEqual(render(false, { stored: 'bogus' }).root.getAttribute('data-od-ui'), null);
+    // The car app ignores the flag: no stamp and no switch rows.
+    const car = render(true, { stored: 'simple' });
+    assert.strictEqual(car.root.getAttribute('data-od-ui'), null);
+    assert.strictEqual(car.shell.uiMode(), '');
+    assert.ok(!car.html.includes('od-ui-row'));
+    assert.strictEqual(car.style, undefined);
     console.log('app_shell_nav_labels_harness: all assertions passed');
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });
