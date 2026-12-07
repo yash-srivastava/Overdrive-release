@@ -2430,6 +2430,13 @@ public class HttpServer {
         // or the persisted label is stale/malformed. getDisplayVersionFromFile()
         // → getDisplayVersion(null) → persistedGithubVersion (file-first).
         status.put("appVersion", com.overdrive.app.updater.AppUpdater.getDisplayVersionFromFile());
+        // BYD vehicle state (raw) and whether it means a remote start (== 1, as the car's own media
+        // autoplay reads it). A media app can skip auto-play on a remote start. null = unreadable.
+        try {
+            Integer vehicleState = com.overdrive.app.power.AccOffReaders.getVehicleState(CameraDaemon.getAppContext());
+            status.put("vehicleState", vehicleState != null ? vehicleState : JSONObject.NULL);
+            status.put("remoteStart", vehicleState != null ? (Object) (vehicleState == 1) : JSONObject.NULL);
+        } catch (Throwable ignore) { }
         status.put("recording", TcpCommandServer.getRecordingCameras());
         status.put("viewing", TcpCommandServer.getViewOnlyCameras());
         status.put("active", TcpCommandServer.getActiveCameras());
