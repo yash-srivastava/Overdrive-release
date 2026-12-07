@@ -14,12 +14,15 @@ class WidgetsInterestTest {
 
     @Test
     fun aCurrentLauncherIsTakenAtItsWord() {
-        assertEquals(3, WidgetsContract.VERSION)
-        assertEquals(weather or air, WidgetsContract.interestOf(3, weather or air))
-        // the owner hides the air quality: the weather alone
-        assertEquals(weather, WidgetsContract.interestOf(3, weather))
-        assertEquals(charging, WidgetsContract.interestOf(3, charging))
-        assertEquals(0, WidgetsContract.interestOf(3, 0))
+        // 4 added the dashcam recording, which asks for no interest
+        assertEquals(4, WidgetsContract.VERSION)
+        for (v in 3..WidgetsContract.VERSION) {
+            assertEquals(weather or air, WidgetsContract.interestOf(v, weather or air))
+            // the owner hides the air quality: the weather alone
+            assertEquals(weather, WidgetsContract.interestOf(v, weather))
+            assertEquals(charging, WidgetsContract.interestOf(v, charging))
+            assertEquals(0, WidgetsContract.interestOf(v, 0))
+        }
     }
 
     @Test
