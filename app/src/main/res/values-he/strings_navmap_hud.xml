@@ -99,4 +99,5 @@
     <string name="nav_hud_cd_trip">הגעה ב-%1$s, נותרו %2$s ו-%3$s</string>
     <!-- %1$s is a duration such as "4 min". -->
     <string name="nav_hud_cd_delay">עיכוב של %1$s בגלל תנועה</string>
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © OpenStreetMap תורמים</string>
 </resources>
