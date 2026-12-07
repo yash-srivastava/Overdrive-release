@@ -21,7 +21,7 @@ class MapSizingTest {
         assertEquals(MapSizeClass.EXPANDED, cls(1280f, 720f))
         // BYD's status bar (24 dp) and OverDrive's bar (~99 dp) up
         assertEquals(MapSizeClass.EXPANDED, cls(1280f, 595f))
-        // a DiLink 5 head unit at 320 dpi: 1920×1080 px is 960×540 dp, a medium window
+        // the same 1920×1080 px panel set to 320 dpi is 960×540 dp: a medium window
         assertEquals(MapSizeClass.MEDIUM, cls(960f, 540f))
     }
 
