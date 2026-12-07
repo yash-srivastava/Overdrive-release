@@ -754,6 +754,9 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                 .fromVehicle(vehicleConfig).toJson();
+        assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
+                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
+                        .whileDrivingFromVehicle(vehicleConfig));
         config.put("assistOff", assistOffJson);
         config.put("assistOffAvailable",
                 com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
@@ -1846,7 +1849,7 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw: bool}}.
+            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw|whileDriving: bool}}.
             // Pure persist into the "vehicle" section; the app-process applier re-reads
             // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
             // explicitly confirmed Sealion 7 selection, so an off-platform preference is
@@ -1864,10 +1867,18 @@ public class SurveillanceApiHandler {
                                     assistOff.optBoolean(control.key(), false));
                         }
                     }
+                    String whileDriving =
+                            com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING;
+                    if (assistOff.has(whileDriving)) {
+                        assistOffValues.put(
+                                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
+                                        .KEY_WHILE_DRIVING,
+                                assistOff.optBoolean(whileDriving, false));
+                    }
                 }
                 if (assistOffValues.isEmpty()) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms, slw");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
                     return;
                 }
                 boolean persisted = com.overdrive.app.config.UnifiedConfigManager

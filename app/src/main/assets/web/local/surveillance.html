@@ -564,6 +564,18 @@
                                 </label>
                             </div>
                         </div>
+                        <div class="setting-row" id="survAssistOffWhileDrivingRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_while_driving">Apply even when already driving</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_while_driving_desc">Switches the features selected above off as soon as the car is ready after each power-on, even if you have already pulled away, so you don't have to do it in the car's settings while driving. When off, an ignition where the car moves before it is ready is skipped.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survAssistOffWhileDriving" disabled onchange="SurvSettings.toggleAssistOff('whileDriving')">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
                         <div class="setting-hint" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.assist_off_unavailable_hint">Available only in DiLink 5 mode with the vehicle model set to Sealion 7 in Settings.</div>
 
                         <!-- Shown only while USB power is OFF: SD card is unpowered while
@@ -1977,7 +1989,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>

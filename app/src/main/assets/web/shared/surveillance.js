@@ -115,7 +115,8 @@ BYD.surveillance = {
         // every ignition. assistOffAvailable comes from the server and is true only
         // in DiLink 5 mode with the model EXPLICITLY confirmed as the Sealion 7; the
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
-        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false },
+        // whileDriving: owner opt-in to apply even when the car is already moving.
+        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false, whileDriving: false },
         assistOffAvailable: false,
         // D50F head units: only the DMS and SLW rows apply (server flag).
         assistOffDmsAvailable: false,
@@ -2161,9 +2162,10 @@ BYD.surveillance = {
      * power cycle; a missing dialog fails safe and does NOT enable), turning OFF
      * persists directly. Persisted into the "vehicle" section through
      * POST /api/surveillance/config {assistOff: {<control>: on}}; the app
-     * process applies it on the next ACC-ON transition.
+     * process applies it on the next ACC-ON transition. 'whileDriving' is not a
+     * control: it lets the selected ones apply even when the car is already moving.
      */
-    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],
+    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving'],
 
     _assistOffInputId(control) {
         return 'survAssistOff' + control.charAt(0).toUpperCase() + control.slice(1);
@@ -2175,7 +2177,7 @@ BYD.surveillance = {
 
     _setAssistOffLocal(control, on) {
         if (!this.config.assistOff || typeof this.config.assistOff !== 'object') {
-            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false };
+            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false, whileDriving: false };
         }
         this.config.assistOff[control] = (on === true);
     },
@@ -2211,20 +2213,30 @@ BYD.surveillance = {
         }
         // Body = the row's own name (so the dialog says WHICH feature), then the shared
         // warning; for CPD also the cabin-switch-absent note from the row description.
-        const controlName = t('surveillance.assist_off_' + control, control.toUpperCase());
-        let body = controlName + '. ' + t('surveillance.assist_off_confirm_body',
+        const drive = control === 'whileDriving';
+        const controlName = drive
+            ? t('surveillance.assist_off_while_driving', 'Apply even when already driving')
+            : t('surveillance.assist_off_' + control, control.toUpperCase());
+        let body = controlName + '. ' + (drive ? t('surveillance.assist_off_while_driving_confirm_body',
+            'The selected features are switched off as soon as the car\'s assist service is '
+            + 'ready, even if you have already pulled away, instead of skipping that ignition. '
+            + 'This changes driver-assistance settings while the car is moving, as the car\'s own '
+            + 'settings allow.') : t('surveillance.assist_off_confirm_body',
             'This disables a driver-assistance feature at EVERY ignition, as soon as the '
             + 'car\'s assist service is ready and only while the car is stationary. The car '
             + 'would otherwise keep or restore that feature on each power cycle. The write is '
             + 'read back to confirm where the car offers a readback. Enable it only if you '
-            + 'understand what this feature does on your car.');
+            + 'understand what this feature does on your car.'));
         if (control === 'cpd') {
             body += ' ' + t('surveillance.assist_off_cpd_desc',
                 'For cars with no cabin-camera CPD switch, such as the Sealion 7 model.');
         }
         const proceed = BYD.utils.confirmDialog({
-            title: t('surveillance.assist_off_confirm_title',
-                'Turn a driver-assistance feature off at every ignition?'),
+            title: drive
+                ? t('surveillance.assist_off_while_driving_confirm_title',
+                    'Apply the assist-off profile while driving?')
+                : t('surveillance.assist_off_confirm_title',
+                    'Turn a driver-assistance feature off at every ignition?'),
             body: body,
             confirmLabel: t('surveillance.assist_off_confirm_ok', 'Enable'),
             cancelLabel: t('common.cancel', 'Cancel'),
