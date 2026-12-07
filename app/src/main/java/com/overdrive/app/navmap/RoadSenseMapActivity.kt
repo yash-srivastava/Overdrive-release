@@ -2343,7 +2343,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             submitVerdict(id, confirm = false, severity = null, type = null)
         }
 
-        glassSheet(dialog, view)
+        mapSheet(dialog, view)
         dialog.show()
     }
 
@@ -2472,6 +2472,21 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 return super.setView(view)
             }
         }
+    }
+
+    /**
+     * One of the map's bottom-sheet dialogs (hazard, POI, place), before it shows: on the head unit it ends on the bars
+     * at the bottom of the window (OverDrive's bar, else the screen's or the pane's bottom edge; see
+     * SheetInsets.layOutInOverscan), it opens on all of its content in every size class (a wide window's automatic
+     * peek is a 64 dp strip) and it is on the glass ([glassSheet]). The cluster's sheets are as they were.
+     */
+    private fun mapSheet(dialog: BottomSheetDialog, content: View) {
+        if (!clusterMode) {
+            com.overdrive.app.ui.util.SheetInsets.layOutInOverscan(dialog)
+            dialog.behavior.skipCollapsed = true
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        glassSheet(dialog, content)
     }
 
     /**
@@ -3062,7 +3077,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
 
         sheet.setContentView(view)
-        glassSheet(sheet, view)
+        mapSheet(sheet, view)
         sheet.show()
     }
 
@@ -3283,7 +3298,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             if (isDroppedPin) clearDroppedPin()
         }
         sheet.setContentView(view)
-        glassSheet(sheet, view)
+        mapSheet(sheet, view)
         sheet.show()
 
         if (reverseGeocode) {
