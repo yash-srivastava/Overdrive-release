@@ -222,10 +222,19 @@ class NavHudLayout @JvmOverloads constructor(context: Context, attrs: AttributeS
                 it.layout(x, y, x + it.measuredWidth, y + it.measuredHeight)
             }
         }
-        overviewPadding[0] = (max(cardRight, left + margin) + 2f * gap).roundToInt()
-        overviewPadding[1] = (top + margin + orb + gap).roundToInt()
-        overviewPadding[2] = (w - right + margin + 2f * gap).roundToInt()
-        overviewPadding[3] = (h - barTop + gap).roundToInt()
+        // the overview keeps clear of the card beside it or under it, whichever leaves the larger map
+        val padR = w - right + margin + 2f * gap
+        val padB = h - barTop + gap
+        val besideL = max(cardRight, left + margin) + 2f * gap
+        val besideT = top + margin + orb + gap
+        val underT = max(besideT, cardBottom + gap)
+        val beside = (w - besideL - padR) * (h - besideT - padB)
+        val under = (w - left - margin - padR) * (h - underT - padB)
+        val useUnder = under > beside
+        overviewPadding[0] = (if (useUnder) left + margin else besideL).roundToInt()
+        overviewPadding[1] = (if (useUnder) underT else besideT).roundToInt()
+        overviewPadding[2] = padR.roundToInt()
+        overviewPadding[3] = padB.roundToInt()
     }
 
     private fun layoutCluster(w: Int, h: Int) {
