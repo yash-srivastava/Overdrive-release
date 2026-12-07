@@ -821,8 +821,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         val sheet = findViewById<com.google.android.material.card.MaterialCardView>(R.id.routeOptionsSheet)
         val content = findViewById<View>(R.id.routeSheetContent)
         val corner = px(24f).toFloat()
+        // a portrait window (the Seal's screen turned upright) keeps the sheet across the bottom
+        routeSheetSide = c.sheetSide && root.width >= root.height
         if (sheet != null) {
-            if (c.sheetSide) {
+            if (routeSheetSide) {
                 margins(sheet, start = bars.left + margin, bottom = 0, end = 0,
                     width = minOf(px(c.sheetW), root.width - 2 * margin - bars.left - bars.right),
                     gravity = android.view.Gravity.TOP or android.view.Gravity.START)
@@ -851,6 +853,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     /** The tallest the route options may be (px): from under the search pill to the bottom inset. */
     private var routeSheetMaxH = 0
+    /** The route options are a panel at the start edge (wide landscape windows), not a sheet across the bottom. */
+    private var routeSheetSide = false
 
     /** The HUD keeps Google's logo and copyright (bottom-right while guiding) clear, as it does its own credit. */
     private fun syncHudCredit() {
@@ -4247,8 +4251,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         var bottom = bars.bottom + air
         if (sheet != null && sheet.visibility == View.VISIBLE && root != null) {
             val lp = sheet.layoutParams as? android.view.ViewGroup.MarginLayoutParams
-            if (c.sheetSide && lp != null && lp.width > 0) left = lp.marginStart + lp.width + air
-            else if (!c.sheetSide && sheet.height > 0) bottom = (root.height - sheet.top).coerceAtLeast(0) + air
+            if (routeSheetSide && lp != null && lp.width > 0) left = lp.marginStart + lp.width + air
+            else if (!routeSheetSide && sheet.height > 0) bottom = (root.height - sheet.top).coerceAtLeast(0) + air
         }
         // a window too small for the padding still shows the route, unpadded
         val w = root?.width ?: 0; val h = root?.height ?: 0
