@@ -13,6 +13,8 @@
         state_waiting: 'Waiting for the car',
         state_listening: 'Listening for “OverDrive”',
         state_push_to_talk: 'Push-to-talk only (wake model not installed)',
+        state_push_to_talk_wake_off: 'Push-to-talk only (wake word off)',
+        state_push_to_talk_plain: 'Push-to-talk only',
         state_unavailable: 'Unavailable',
         status_load_failed: 'Could not load the voice assistant status.',
         engine_health_fmt: 'Lag {lag} ms · {drops} drops/min',
@@ -651,6 +653,9 @@
             var runtime = this.status && this.status.runtime;
             var state = runtime && runtime.state;
             if (!state || state === 'off' || state === 'waiting') return 'waiting';
+            // The engine also reports push_to_talk when the wake word is off or its model failed to load.
+            if (state === 'push_to_talk' && this.config.wakeWord === false) return 'push_to_talk_wake_off';
+            if (state === 'push_to_talk' && runtime.wakeModelPresent !== false) return 'push_to_talk_plain';
             return RUNTIME_STATES[state] ? state : 'unavailable';
         },
 

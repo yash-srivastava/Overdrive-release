@@ -4761,7 +4761,9 @@
     "patience_hint": "Durée de pause qui termine votre demande. Choisissez Longue si OverDrive répond avant que vous ayez fini.",
     "enroll_voice_rematch": "réentraîner pour activer la vérification vocale",
     "wake_word_title": "Écouter le mot d'activation",
-    "wake_word_desc": "Lance l'assistant quand vous dites « OverDrive ». Désactivez cette option pour ne le lancer qu'avec un bouton associé, comme le bouton vocal du volant ; les micros de l'habitacle ne sont alors actifs que lorsque vous parlez."
+    "wake_word_desc": "Lance l'assistant quand vous dites « OverDrive ». Désactivez cette option pour ne le lancer qu'avec un bouton associé, comme le bouton vocal du volant ; les micros de l'habitacle ne sont alors actifs que lorsque vous parlez.",
+    "state_push_to_talk_wake_off": "Appuyer pour parler uniquement (mot d'activation désactivé)",
+    "state_push_to_talk_plain": "Appuyer pour parler uniquement"
   },
   "trip_briefing": {
     "tab": "Briefing trajet",
