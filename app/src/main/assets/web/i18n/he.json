@@ -4696,6 +4696,7 @@
     "wifi_toggle_failed": "לא ניתן היה להחליף את מצב ה-Wi-Fi.",
     "wifi_note_title": "Wi-Fi ושירותים מחוברים של BYD",
     "wifi_cloud_note": "התחברות ל-Wi-Fi עלולה לכבות את חיבור ה-SIM של הרכב ל-BYD, ולכן השליטה מרחוק באפליקציית BYD עלולה להפסיק לעבוד עד שה-Wi-Fi כבוי.",
+    "wifi_keepalive_held": "ה-Wi-Fi נשאר כבוי בזמן חניה. אפשר לשנות זאת ב'שירותי רקע' ← Wi-Fi.",
     "door_front_left": "דלת קדמית שמאלית",
     "door_front_right": "דלת קדמית ימנית",
     "door_rear_left": "דלת אחורית שמאלית",

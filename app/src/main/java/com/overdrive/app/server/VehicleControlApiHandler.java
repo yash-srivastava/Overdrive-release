@@ -1870,6 +1870,9 @@ public class VehicleControlApiHandler {
         JSONObject remoteAccess = com.overdrive.app.remoteaccess.RemoteAccessSettings.read();
 
         CommandResult sdk = router.executeSdkOnly(cmd);
+        // #1860: D50F ignores the local unlock while the head unit is on Wi-Fi; log the state per command.
+        logger.info((lock ? "Lock" : "Unlock") + ": head unit "
+                + com.overdrive.app.monitor.WifiStateProbe.describe() + " sdk=" + sdk.outcome);
         if (sdk.outcome == VehicleCommandRouter.Outcome.BLOCKED_DRIVING) {
             logger.info(logPrefix + sdk.outcome + " path=" + sdk.path
                     + " confirmation=none outcome=blocked_driving");
