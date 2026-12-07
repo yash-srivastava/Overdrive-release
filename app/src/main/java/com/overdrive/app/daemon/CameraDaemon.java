@@ -4389,17 +4389,11 @@ public class CameraDaemon {
                     if (delayMs > 0) Thread.sleep(delayMs);
                     com.overdrive.app.storage.StorageManager sm =
                             com.overdrive.app.storage.StorageManager.getInstance();
-                    java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
                     java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
                     dirs.addAll(sm.getAllSurveillanceDirs());
                     dirs.addAll(sm.getAllProximityDirs());
                     dirs.addAll(sm.getAllRecordingsDirs());
-                    int recovered = 0;
-                    for (java.io.File dir : dirs) {
-                        if (dir != null && seen.add(dir.getAbsolutePath())) {
-                            recovered += com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dir);
-                        }
-                    }
+                    int recovered = com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dirs);
                     if (recovered > 0) log("Interrupted-clip recovery: " + recovered + " clip(s) rebuilt");
                 }
             } catch (Throwable t2) {
