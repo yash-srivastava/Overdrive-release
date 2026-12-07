@@ -805,7 +805,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         val searchStart = bars.left + margin + (if (paneMode) 0 else btn + gap)
         val searchEndRoom = margin + btn + gap + bars.right
         val searchW = minOf(px(c.searchMaxW), root.width - searchStart - searchEndRoom).coerceAtLeast(btn * 3)
-        margins(findViewById(R.id.navSearchColumn), start = searchStart, top = bars.top + margin, width = searchW)
+        // its bottom margin caps the dropdown to the room above the window's bottom edge (the list scrolls, the
+        // attribution footer stays in view)
+        margins(findViewById(R.id.navSearchColumn), start = searchStart, top = bars.top + margin,
+            bottom = bars.bottom + margin, width = searchW)
         // the field's glass is a pill, so its radius follows the row's height
         margins(findViewById(R.id.navSearchRow), height = btn)
         findViewById<android.widget.EditText>(R.id.navSearchInput)?.let { input ->
@@ -2340,7 +2343,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             submitVerdict(id, confirm = false, severity = null, type = null)
         }
 
-        glassSheet(dialog, view)
+        mapSheet(dialog, view)
         dialog.show()
     }
 
@@ -2469,6 +2472,21 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 return super.setView(view)
             }
         }
+    }
+
+    /**
+     * One of the map's bottom-sheet dialogs (hazard, POI, place), before it shows: on the head unit it ends on the bars
+     * at the bottom of the window (OverDrive's bar, else the screen's or the pane's bottom edge; see
+     * SheetInsets.layOutInOverscan), it opens on all of its content in every size class (a wide window's automatic
+     * peek is a 64 dp strip) and it is on the glass ([glassSheet]). The cluster's sheets are as they were.
+     */
+    private fun mapSheet(dialog: BottomSheetDialog, content: View) {
+        if (!clusterMode) {
+            com.overdrive.app.ui.util.SheetInsets.layOutInOverscan(dialog)
+            dialog.behavior.skipCollapsed = true
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        glassSheet(dialog, content)
     }
 
     /**
@@ -3059,7 +3077,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
 
         sheet.setContentView(view)
-        glassSheet(sheet, view)
+        mapSheet(sheet, view)
         sheet.show()
     }
 
@@ -3280,7 +3298,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             if (isDroppedPin) clearDroppedPin()
         }
         sheet.setContentView(view)
-        glassSheet(sheet, view)
+        mapSheet(sheet, view)
         sheet.show()
 
         if (reverseGeocode) {
@@ -3477,6 +3495,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         val results = findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.navSearchResults)
         results?.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
         results?.adapter = searchAdapter
+        searchAdapter.onAttribution = { show -> showSearchAttribution(show) }
 
         input?.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -3552,6 +3571,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         findViewById<View>(R.id.navSearchDropdown)?.let { dd ->
             glass.surface(dd)
             dd.clipToOutline = true   // rows scrolled under its round corners stay inside, as the card kept them
+        }
+        findViewById<android.widget.ImageView>(R.id.ivSearchAttributionLogo)?.let { logo ->
+            glass.style(logo) { c -> logo.setImageResource(attributionLogo(c.night)) }
         }
         searchAdapter.glass = glass
         glass.onChange {
@@ -3656,6 +3678,25 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             dd.animate().alpha(1f).setDuration(140L).start()
         }
     }
+
+    /**
+     * The dropdown's Google Maps attribution footer, under the list (outside it, so it never scrolls away), while any
+     * shown result is Google-sourced (NavSearchResultAdapter.needsAttribution). On the head unit its logo follows the
+     * map's day/night (glassSearch); elsewhere the system's.
+     */
+    private fun showSearchAttribution(show: Boolean) {
+        val footer = findViewById<View>(R.id.navSearchAttribution) ?: return
+        if (show && clusterMode) {
+            val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            findViewById<android.widget.ImageView>(R.id.ivSearchAttributionLogo)?.setImageResource(attributionLogo(night))
+        }
+        footer.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** Google's logo for the search attribution: white on night glass, grey on day. */
+    private fun attributionLogo(night: Boolean) =
+        if (night) R.drawable.google_maps_logo_white else R.drawable.google_maps_logo_gray
 
     /**
      * Hide the autocomplete dropdown. [clearSaveIntent] true (the default) also

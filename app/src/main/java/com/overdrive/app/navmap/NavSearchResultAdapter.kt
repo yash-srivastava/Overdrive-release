@@ -1,7 +1,6 @@
 package com.overdrive.app.navmap
 
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.drawable.RippleDrawable
 import android.view.LayoutInflater
 import android.view.View
@@ -28,6 +27,9 @@ import com.overdrive.app.navmap.nav.SearchResult
  * No network or disk work happens here (unlike RecordingAdapter's thumbnail
  * loader); rows are pure text, so binding is trivial.
  *
+ * <p>The Google Maps attribution is not a row: the dropdown shows it as a fixed footer under the list, so it never
+ * scrolls away; [onAttribution] says when it is due.
+ *
  * <p>Mirrors the app's house adapter pattern ([com.overdrive.app.ui.adapter.RecordingAdapter]):
  * [ListAdapter] + [DiffUtil] + an inner [RecyclerView.ViewHolder].
  */
@@ -35,7 +37,7 @@ class NavSearchResultAdapter(
     private val onResultTap: (SearchResult) -> Unit,
     private val onResultLongPress: ((SearchResult) -> Unit)? = null,
     private val onResultRemove: ((SearchResult) -> Unit)? = null
-) : ListAdapter<SearchResult, RecyclerView.ViewHolder>(DiffCallback()) {
+) : ListAdapter<SearchResult, NavSearchResultAdapter.ResultViewHolder>(DiffCallback()) {
 
     /**
      * Whether the current list is the RECENT-searches set (true) vs live autocomplete
@@ -45,12 +47,15 @@ class NavSearchResultAdapter(
      */
     private var removable = false
 
-    /** The Google Maps attribution row trails the list while any shown result is Google-sourced. */
-    private var attributionShown = false
+    /**
+     * Called with whether the dropdown's Google Maps attribution footer is due ([needsAttribution]) each time a new
+     * list is shown.
+     */
+    var onAttribution: ((Boolean) -> Unit)? = null
 
     /**
-     * The map's Glass kit (head unit only): rows, text, icons and the attribution logo follow the map's own day/night
-     * and size class. The activity re-binds on the kit's changes. Null (the cluster) keeps the layout's theme look.
+     * The map's Glass kit (head unit only): rows, text and icons follow the map's own day/night and size class. The
+     * activity re-binds on the kit's changes. Null (the cluster) keeps the layout's theme look.
      */
     var glass: MapGlassChrome? = null
 
@@ -66,49 +71,20 @@ class NavSearchResultAdapter(
         submitList(items) { notifyDataSetChanged() }
     }
 
-    override fun getItemCount(): Int = super.getItemCount() + if (attributionShown) 1 else 0
-
-    override fun getItemViewType(position: Int): Int =
-        if (attributionShown && position == super.getItemCount()) VIEW_TYPE_ATTRIBUTION else VIEW_TYPE_RESULT
-
-    // Runs after the list diff is dispatched, so the footer insert/remove lands at the new list end.
+    // Runs once the new list is committed (after its diff), so the footer follows the rows on screen.
     override fun onCurrentListChanged(previousList: List<SearchResult>, currentList: List<SearchResult>) {
-        val show = currentList.any { it.source == SOURCE_GOOGLE }
-        if (show == attributionShown) return
-        attributionShown = show
-        if (show) notifyItemInserted(currentList.size) else notifyItemRemoved(currentList.size)
+        onAttribution?.invoke(needsAttribution(currentList))
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-        if (viewType == VIEW_TYPE_ATTRIBUTION) {
-            val footer = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_nav_search_attribution, parent, false)
-            return AttributionViewHolder(footer)
-        }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ResultViewHolder {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_nav_search_result, parent, false)
         return ResultViewHolder(view)
     }
 
-    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        if (holder is AttributionViewHolder) {
-            holder.bind(glass?.night ?: systemNight(holder.itemView))
-            return
-        }
-        (holder as ResultViewHolder).bind(getItem(position))
+    override fun onBindViewHolder(holder: ResultViewHolder, position: Int) {
+        holder.bind(getItem(position))
     }
-
-    /** Non-clickable Google Maps logo row; never reaches the row callbacks. White on night glass, grey on day. */
-    private class AttributionViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val logo: ImageView = itemView.findViewById(R.id.ivSearchAttributionLogo)
-
-        fun bind(night: Boolean) {
-            logo.setImageResource(if (night) R.drawable.google_maps_logo_white else R.drawable.google_maps_logo_gray)
-        }
-    }
-
-    private fun systemNight(v: View) =
-        (v.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     inner class ResultViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val ivIcon: ImageView = itemView.findViewById(R.id.ivResultIcon)
@@ -179,9 +155,10 @@ class NavSearchResultAdapter(
             oldItem == newItem
     }
 
-    private companion object {
-        const val VIEW_TYPE_RESULT = 0
-        const val VIEW_TYPE_ATTRIBUTION = 1
-        const val SOURCE_GOOGLE = "google"
+    companion object {
+        private const val SOURCE_GOOGLE = "google"
+
+        /** Google's attribution is due while any of [results] is Google-sourced. */
+        fun needsAttribution(results: List<SearchResult>): Boolean = results.any { it.source == SOURCE_GOOGLE }
     }
 }

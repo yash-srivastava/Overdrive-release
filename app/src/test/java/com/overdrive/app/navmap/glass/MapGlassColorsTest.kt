@@ -48,6 +48,27 @@ class MapGlassColorsTest {
     }
 
     @Test
+    fun aMapPanelsGroundHidesTheMapButKeepsTheHudsGlass() {
+        // MapGlassDrawable lays a panel's glass (glassTop to glassBot at 0.92) on the opaque surface
+        fun ch(c: Int, shift: Int) = (c shr shift) and 0xFF
+        fun near(a: Int, b: Int, levels: Int) = intArrayOf(16, 8, 0).all { kotlin.math.abs(ch(a, it) - ch(b, it)) <= levels }
+        val nightLand = (0xFF shl 24) or MapGlassBasemap.N_LAND.removePrefix("#").toInt(16)
+        for (c in listOf(MapGlassColors.NIGHT, MapGlassColors.DAY)) {
+            val t = com.overdrive.app.overlay.glass.GlassTheme.of(c.night)
+            for (glass in intArrayOf(t.glassTop, t.glassBot)) {
+                val panel = MapGlassColors.over(MapGlassColors.alpha(glass, 0.92f), c.surface)
+                assertEquals("${c.night} opaque", 0xFF, panel ushr 24)
+                // the ground is the glass's own colour: the panel stays the glass, it only stops the map showing through
+                assertTrue("${c.night} still the glass", near(panel, glass, 2))
+                // and at night it matches the HUD's glass (0.88 to 0.92) over the map's land
+                if (c.night) for (hud in floatArrayOf(0.88f, 0.92f)) {
+                    assertTrue("night HUD $hud", near(panel, MapGlassColors.over(MapGlassColors.alpha(glass, hud), nightLand), 3))
+                }
+            }
+        }
+    }
+
+    @Test
     fun compositingAndContrastMaths() {
         assertEquals(0xFF808080.toInt(), MapGlassColors.over(0x80FFFFFF.toInt(), 0xFF000000.toInt()))
         assertEquals(21.0, MapGlassColors.contrast(0xFFFFFFFF.toInt(), 0xFF000000.toInt()), 0.01)
