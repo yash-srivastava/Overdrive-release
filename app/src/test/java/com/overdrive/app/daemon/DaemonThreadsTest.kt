@@ -182,6 +182,15 @@ class DaemonThreadsTest {
     }
 
     @Test
+    fun sentinelYoloUsesTheBackgroundInterpreterThreadCount() {
+        val rel = "app/src/main/java/com/overdrive/app/ai/YoloDetector.kt"
+        val src = (java.io.File(rel).takeIf { it.exists() } ?: java.io.File("..", rel)).readText()
+        assertTrue(src.contains("setNumThreads(DaemonThreads.INFERENCE_THREADS)"))
+        // No fixed count: with 4, three pool workers cost ~11 ms of CPU per run on DiLink 3.
+        assertFalse(Regex("""setNumThreads\(\d""").containsMatchIn(src))
+    }
+
+    @Test
     fun threadNamesReadThroughTheSmallBufferMatchReadText() {
         val dir = java.nio.file.Files.createTempDirectory("comm").toFile()
         try {

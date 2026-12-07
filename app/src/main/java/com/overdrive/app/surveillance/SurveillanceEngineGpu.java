@@ -1903,7 +1903,7 @@ public class SurveillanceEngineGpu {
                     if (yoloLoaded) {
                         useObjectDetection = true;
                         logger.info("YOLO model loaded successfully - object detection enabled");
-                        logger.info("YOLO backend: CPU XNNPACK (4-thread, encoder-isolated via nice gradient)");
+                        logger.info("YOLO backend: CPU XNNPACK (encoder-isolated via nice gradient)");
                     } else {
                         logger.warn("Failed to load YOLO model");
                         useObjectDetection = false;
@@ -1926,7 +1926,7 @@ public class SurveillanceEngineGpu {
                     if (yoloLoaded) {
                         useObjectDetection = true;
                         logger.info("YOLO model loaded successfully - object detection enabled");
-                        logger.info("YOLO backend: CPU XNNPACK (4-thread, encoder-isolated via nice gradient)");
+                        logger.info("YOLO backend: CPU XNNPACK (encoder-isolated via nice gradient)");
                     } else {
                         logger.warn("Failed to load YOLO model");
                         useObjectDetection = false;
