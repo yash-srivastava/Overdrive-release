@@ -265,13 +265,24 @@ class MapGlassChrome(private val context: Context) {
 
     /** A Material chip on glass: a soft fill and hairline rim; [selected] (a set place) gets the accent. */
     fun chip(chip: Chip, selected: Boolean = false, c: MapGlassColors = colors) {
-        chip.chipBackgroundColor = ColorStateList.valueOf(if (selected) c.fillSelected else c.fill)
+        chipFill(chip, ColorStateList.valueOf(if (selected) c.fillSelected else c.fill))
         chip.chipStrokeColor = ColorStateList.valueOf(if (selected) c.rimSelected else c.rim)
         chip.chipStrokeWidth = 1f * density
         chip.setTextColor(c.text)
         chip.chipIconTint = ColorStateList.valueOf(if (selected) c.accent else c.text2)
         chip.rippleColor = ColorStateList.valueOf(c.ripple)
         chip.shapeAppearanceModel = chip.shapeAppearanceModel.withCornerSize(chipRadiusDp * density)
+    }
+
+    /**
+     * [fill] (a colour or a state list, e.g. checked) as [chip]'s glass, with nothing under it. A Material 3 chip lays
+     * its background over its own opaque surface (chipSurfaceColor, from the theme it was built with: white under a
+     * chip on the night map), which no public call changes. So the background goes clear, leaving the drawable's
+     * composite that surface, which never changes again, and [fill] goes on the drawable itself, which then keeps it.
+     */
+    fun chipFill(chip: Chip, fill: ColorStateList) {
+        chip.chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
+        (chip.chipDrawable as? com.google.android.material.shape.MaterialShapeDrawable)?.fillColor = fill
     }
 
     /** A snackbar in the palette's surface, text and accent (its action). */
