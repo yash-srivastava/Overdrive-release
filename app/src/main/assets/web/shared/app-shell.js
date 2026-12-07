@@ -40,11 +40,11 @@
     }
 
     // Opt-in new interface (experimental): '' (classic), 'simple' or
-    // 'advanced', stored on the car and cached here for first paint. The car
-    // app stays classic until its native rail follows the flag.
+    // 'advanced', stored on the car and cached here for first paint. The
+    // car app shows only the strip; its native rail draws the menu.
     var UI_KEY = 'overdrive.uiMode';
-    var uiMode = '', uiTouched = false;
-    try { if (!inCarApp()) uiMode = localStorage.getItem(UI_KEY) || ''; } catch (e) {}
+    var uiMode = '', uiGen = 0;
+    try { uiMode = localStorage.getItem(UI_KEY) || ''; } catch (e) {}
     if (uiMode !== 'simple' && uiMode !== 'advanced') uiMode = '';
     var uiAdv = uiMode === 'advanced';
     if (uiMode) {
@@ -831,7 +831,7 @@
     // after this style when it is injected from <head>.
     function ensureUiStyle() {
         if (document.getElementById('odUiStyle')) return;
-        var R = 'html:not([data-android-embed="1"]) ';
+        var R = 'html:not([data-android-embed="1"]) ', C = 'html[data-od-ui][data-android-embed="1"] ';
         var s = document.createElement('style');
         s.id = 'odUiStyle';
         s.textContent = 'html[data-od-ui="simple"] [data-advanced]{display:none!important}'
@@ -869,7 +869,15 @@
             // Full-height layouts give the strip its 32px.
             + 'html[data-od-ui] .vc-container{height:calc(100vh - 32px);height:calc(var(--vh,1vh)*100 - 32px)}'
             + 'html[data-od-ui] .events-container{min-height:calc(100vh - var(--header-height) - 64px);min-height:calc(var(--vh,1vh)*100 - var(--header-height) - 64px)}'
-            + '@media (min-width:701px){html[data-od-ui] .communicate-body{min-height:calc(100vh - 120px)}}';
+            + '@media (min-width:701px){html[data-od-ui] .communicate-body{min-height:calc(100vh - 120px)}}'
+            // Car: the button stays 64px clear of both WebView edges, where overlays sit (the label
+            // truncates first), with a 48px hit area that needs no pointer:coarse (Chrome 58 may not report it).
+            + C + '.od-ui-strip{padding:0 58px}'
+            + C + '.od-ui-strip>button::after{content:"";position:absolute;left:0;right:0;top:-2px;bottom:-18px}'
+            // The stuck section tabs sit below that hit area.
+            + C + 'body.ot-tabs-on .bottom-tabs.is-inflow{top:48px}'
+            // So does the stuck Events filter row (its shell has an 8px top padding).
+            + C + '.events-sticky-shell{top:40px}';
         (document.head || document.documentElement).appendChild(s);
     }
 
@@ -893,21 +901,22 @@
     }
 
     function syncUi() {
+        var g = uiGen;
         try {
             fetch('/api/settings/appearance', { credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.json() : null; })
                 .then(function (j) {
                     // A late reply must not undo a switch flipped meanwhile.
-                    if (uiTouched || !j) return;
+                    if (g !== uiGen || !j) return;
                     var on = j.newInterface === true, adv = j.advanced === true;
-                    if (on !== !!uiMode || adv !== uiAdv) applyUi(on, adv);
+                    if (on !== !!uiMode || adv !== uiAdv) { applyUi(on, adv); syncNativeUi(); }
                 })
                 .catch(function () { /* offline — keep the cached mode */ });
         } catch (e) {}
     }
 
     function saveUi(patch) {
-        uiTouched = true;
+        uiGen++;
         try {
             fetch('/api/settings/appearance', {
                 method: 'POST',
@@ -918,11 +927,17 @@
                 .then(function (j) {
                     // Not echoed back means not saved (e.g. an older daemon): show the car's value.
                     for (var k in patch) {
-                        if (!j || j[k] !== patch[k]) { uiTouched = false; syncUi(); return; }
+                        if (!j || j[k] !== patch[k]) { syncUi(); return; }
                     }
+                    syncNativeUi();
                 })
                 .catch(function () { /* offline — keep the local choice */ });
         } catch (e) {}
+    }
+
+    // The car's native rail follows the saved flag at once (WebViewFragment.syncUiMode).
+    function syncNativeUi() {
+        try { if (embeddedInNativeApp && AndroidBridge.syncUiMode) AndroidBridge.syncUiMode(); } catch (e) {}
     }
 
     // "Back to classic" strip just before <main>, its gap right after the top
@@ -990,12 +1005,12 @@
         watchSwitchRows();
         wireHeroState();
         watchScrolled();
-        if (!inCarApp()) {
-            ensureUiStyle();
-            wireUiRows(aside);
-            mountStrip();
-            syncUi();
-        }
+        ensureUiStyle();
+        mountStrip();
+        syncUi();
+        // The car re-reads the flag on return from native Settings; a browser gets the menu switches.
+        if (inCarApp()) window.addEventListener('overdrive:resume', syncUi);
+        else wireUiRows(aside);
 
         // The brand-logo <img> just got injected — re-run the theme.js icon
         // selector so it picks up the right asset for the active data-theme.

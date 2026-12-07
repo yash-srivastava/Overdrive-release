@@ -1598,6 +1598,23 @@ class WebViewFragment : Fragment() {
         }
 
         /**
+         * The web strip saved, or a page re-read, the new-interface flags: the native rail
+         * follows now instead of at the next onResume. forceReload on this worker thread so
+         * the value the daemon just wrote is read back fresh.
+         */
+        @android.webkit.JavascriptInterface
+        fun syncUiMode(): String {
+            return try {
+                com.overdrive.app.config.UnifiedConfigManager.forceReload()
+                activity?.runOnUiThread { (activity as? com.overdrive.app.ui.MainActivity)?.refreshUiMode() }
+                "ok"
+            } catch (e: Exception) {
+                android.util.Log.w("WebViewFragment", "syncUiMode bridge failed: ${e.message}")
+                "error"
+            }
+        }
+
+        /**
          * Launch the native RoadSense hazard map (GPU MapLibre Activity). Called
          * from the RoadSense web tab's "View Hazard Map" action. The map can't be
          * a WebView page — MapLibre GL needs WebGL2/modern Chrome the head-unit
