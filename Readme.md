@@ -497,14 +497,15 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 
 #### 🚗 Live car animations
 
-The car on the OverDrive Launcher home now moves and lights up with your real car.
+The car on the OverDrive Launcher home now moves and lights up with your real car. Which parts move depends on your model.
 
-- **Moving parts** — Doors, bonnet, boot, windows and sunroof open and close on the picture as they do on the car.
-- **Windows follow the car** — Each window shows how far it is open, in 5% steps.
+- **Doors** — Open and close on the picture on the M6, Atto 2, Destroyer and Seal 6 GT (front doors).
+- **Bonnet and boot** — Move on the M6, Atto 2, Seal 6 GT, Seagull and Destroyer.
+- **Windows follow the car** — Each window shows how far it is open, in 5% steps (every model except the Atto 3 EVO).
 - **Lamps** — Headlights, tail and brake lights, indicators, hazards and the reverse light light up as on the car.
 - **The car turns to show you** — It rests on the driver's side and turns to whichever side is open.
 - **Both sides open** — The picture takes turns showing each side, and says so.
-- **Top view** — The car rises to a top view while the sunroof opens.
+- **Sunroof and top view** — On the Atto 3, Dolphin, Han, Tang, Seal U, Seal U DM-i and Destroyer, the car rises to a top view while the sunroof opens.
 - **Charging light** — A glow, pulse rings and a sill light show on the car while it charges.
 - **Charging card light** — In layouts without a car, the Charging card's bar lights up instead.
 - **DC or AC, correctly** — The home and the widgets overlay now tell DC from AC charging reliably.
