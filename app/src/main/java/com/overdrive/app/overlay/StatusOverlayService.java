@@ -2290,13 +2290,16 @@ public class StatusOverlayService extends Service {
             // still consumes a surface on BYD head units.
             Log.d(TAG, "updateUI: nothing to show — removing overlay");
             removeOverlay();
-            publishHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
-            hadContentBefore = false;
+            // OverDrive's home still shows its chips: the camera switch is the floating pill's (homeChips)
+            com.overdrive.rails.bar.HomeStatus chips = homeChips(tripOverlayEnabled, replayOverlayEnabled);
+            publishHomeStatus(chips);
+            hadContentBefore = !chips.isEmpty();
             // If audio capture also isn't configured, nothing here needs the
             // fast poll — drop to the idle cadence (the poll can't stop
             // entirely because it still drives audio reconcile + ACC-edge
             // detection, but with audio off there's nothing to reconcile).
-            overlayFullyIdle = !audioEnabledConfig
+            // OverDrive's home keeps the normal cadence for its chips.
+            overlayFullyIdle = !HomeFront.heard() && !audioEnabledConfig
                     && !com.overdrive.app.voice.VoiceAssistantRuntime.isEnabled();
             return;
         }
@@ -2345,7 +2348,7 @@ public class StatusOverlayService extends Service {
             // the "fully remove rather than leave an empty shell" pattern used by
             // the both-segments-off branch just below.
             removeOverlay();
-            publishHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
+            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
             return;
         }
 
@@ -2355,7 +2358,7 @@ public class StatusOverlayService extends Service {
         // here with both flags off means a partial config state — be safe.)
         if (!cameraOverlayEnabled && !tripOverlayEnabled) {
             removeOverlay();
-            publishHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
+            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
             return;
         }
 
@@ -2374,7 +2377,7 @@ public class StatusOverlayService extends Service {
         StatusPillModel model = pillModel(cameraOverlayEnabled, tripOverlayEnabled, replayOverlayEnabled);
         // lv2-fixcore: OverDrive's home in front shows the segments as chips in its own header; the pill would sit on
         // its clock and cards. It comes back at its own position as soon as the home leaves the front (or dies there).
-        if (HomeFront.heard()) publishHomeStatus(model.homeStatus(homeLabels()));
+        publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
         if (homeShowsChips()) {
             removeOverlay();
             return;
@@ -2502,6 +2505,21 @@ public class StatusOverlayService extends Service {
 
     /** The pill's segments from the poll's state (the same rules for the floating pill and the home's chips). */
     private StatusPillModel pillModel(boolean camera, boolean trip, boolean replay) {
+        return StatusPillModel.of(pillInput(camera, trip, replay));
+    }
+
+    /**
+     * OverDrive's home's chips with the car on and core answering: the pill's segments by its rules, except that the
+     * home always has the camera group ({@link StatusPillModel#home}: Settings → Status overlay's camera switch is the
+     * floating pill's, over other apps, and the REC chip is the way into the home's recording panel). None until the
+     * home has been heard (a car without it gets nothing) or with the car off. Main thread.
+     */
+    private com.overdrive.rails.bar.HomeStatus homeChips(boolean trip, boolean replay) {
+        if (!HomeFront.heard() || !accOn || !daemonReachable) return com.overdrive.rails.bar.HomeStatus.NONE;
+        return StatusPillModel.home(pillInput(true, trip, replay)).homeStatus(homeLabels());
+    }
+
+    private StatusPillModel.Input pillInput(boolean camera, boolean trip, boolean replay) {
         StatusPillModel.Input in = new StatusPillModel.Input();
         in.cameraVisible = camera;
         in.tripVisible = trip;
@@ -2526,7 +2544,7 @@ public class StatusOverlayService extends Service {
         in.replay = computeReplayDisplay();
         in.tripEnabled = tripEnabled;
         in.tripActive = tripActive;
-        return StatusPillModel.of(in);
+        return in;
     }
 
     /** The status colour token of [tone]. */

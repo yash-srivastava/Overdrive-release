@@ -44,6 +44,32 @@ public final class StatusPillModel {
         @NonNull public String replay = "idle";
         public boolean tripEnabled;
         public boolean tripActive;
+
+        /** A copy with every field. */
+        @NonNull
+        public Input copy() {
+            Input c = new Input();
+            c.cameraVisible = cameraVisible;
+            c.tripVisible = tripVisible;
+            c.replayVisible = replayVisible;
+            c.actionBarOpen = actionBarOpen;
+            c.mode = mode;
+            c.isRecording = isRecording;
+            c.modeActive = modeActive;
+            c.pipelineRunning = pipelineRunning;
+            c.wedged = wedged;
+            c.accOn = accOn;
+            c.gear = gear;
+            c.daemonReachable = daemonReachable;
+            c.audioEnabled = audioEnabled;
+            c.capturing = capturing;
+            c.audioFailedRecently = audioFailedRecently;
+            c.replayConfigured = replayConfigured;
+            c.replay = replay;
+            c.tripEnabled = tripEnabled;
+            c.tripActive = tripActive;
+            return c;
+        }
     }
 
     public final boolean recShown;
@@ -183,6 +209,19 @@ public final class StatusPillModel {
                 micShown, micIconActive, micTone,
                 clipShown, clipIcon, clipTone,
                 tripShown, in.tripActive, in.tripActive ? Tone.LIVE : Tone.FAULT);
+    }
+
+    /**
+     * The segments OverDrive's home shows as chips for [in]. Its header always has the camera group (REC, with the
+     * microphone and clip by their own rules): Settings → Status overlay's camera switch is the floating pill's, over
+     * other apps (the home's recording panel turns it on and off, and the REC chip is the way into that panel). The
+     * clip and trip switches apply as they do over other apps.
+     */
+    @NonNull
+    public static StatusPillModel home(@NonNull Input in) {
+        Input h = in.copy();
+        h.cameraVisible = true;
+        return of(h);
     }
 
     /** True when at least one segment shows. */
