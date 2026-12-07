@@ -23697,14 +23697,20 @@ public class BydDataCollector {
     // by the car service's range. A write the car merely accepted never counts.
     private final boolean[] seatCoolMax = new boolean[2];
     private volatile boolean seatCoolRangeRead;
+    private volatile long seatCoolRangeRetryAtMs;
+    /** The page polls state every few seconds; don't ask a car service that isn't ready each time. */
+    private static final long SEAT_COOL_RANGE_RETRY_MS = 30_000L;
 
     /** Highest cooling level of seat 1/2: 3 once the seat has proven it, otherwise 2. */
     public int getSeatCoolingTopLevel(int position) {
         if (position < 1 || position > 2) return 2;
-        if (!seatCoolMax[position - 1] && !seatCoolRangeRead
+        long now = SystemClock.elapsedRealtime();
+        if (!seatCoolMax[position - 1] && !seatCoolRangeRead && now >= seatCoolRangeRetryAtMs
                 && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
             int max = SeatVentilationRange.readFrontMax();
-            if (max != SeatVentilationRange.NOT_READ) {
+            if (max == SeatVentilationRange.NOT_READ) {
+                seatCoolRangeRetryAtMs = now + SEAT_COOL_RANGE_RETRY_MS;
+            } else {
                 seatCoolRangeRead = true;
                 if (max >= 3) {
                     seatCoolMax[0] = true;
