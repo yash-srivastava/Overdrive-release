@@ -18,6 +18,15 @@ public final class ClusterAdasLifecycle {
     private static final long PLATFORM_138_MAINTENANCE_MS = 1_000L;
     private static final long PREPARATION_REFRESH_MS = 60_000L;
     private static final int MAX_ATTEMPTS = 2;
+    /**
+     * #1991: an uncertain RESTORE command (a timed-out batch at ACC off) may still deliver a late
+     * restore frame, which only shows BYD's own box, the safe direction. After this settle time the
+     * worker completes the write-ahead record and resumes, at most {@link #MAX_RESTORE_RECOVERIES}
+     * times per daemon. Uncertain HIDE commands still pause for the whole boot: a late hide after a
+     * restore could leave the stock box hidden without a custom layout.
+     */
+    static final long RESTORE_RECOVERY_SETTLE_MS = 10_000L;
+    static final int MAX_RESTORE_RECOVERIES = 3;
 
     /** Physical projection state, independent of the consumer that requested it. */
     public static final class Source {
@@ -130,6 +139,9 @@ public final class ClusterAdasLifecycle {
     private long powerRetryAt = -1L;
     private boolean clusterReady;
     private boolean followup;
+    private boolean uncertainRestore;
+    private long uncertainAtMs;
+    private int restoreRecoveries;
 
     public ClusterAdasLifecycle(Backend backend) {
         this.backend = Objects.requireNonNull(backend);
@@ -161,7 +173,7 @@ public final class ClusterAdasLifecycle {
     }
 
     private void tickInternal(long nowMs) {
-        if (phase == Phase.UNCERTAIN) return;
+        if (phase == Phase.UNCERTAIN && !recoverUncertainRestore(nowMs)) return;
         Snapshot current = backend.snapshot();
         boolean sessionChanged = !current.equals(expected);
         if (sessionChanged) {
@@ -377,6 +389,28 @@ public final class ClusterAdasLifecycle {
         }
     }
 
+    /** #1991: resumes after an uncertain restore once it has settled; false while still paused. */
+    private boolean recoverUncertainRestore(long nowMs) {
+        if (!uncertainRestore || restoreRecoveries >= MAX_RESTORE_RECOVERIES
+                || Math.max(nowMs, backend.nowMs()) - uncertainAtMs < RESTORE_RECOVERY_SETTLE_MS) {
+            return false;
+        }
+        uncertainRestore = false;
+        // The timed-out batch is treated as finished: its write-ahead record becomes "owned" again.
+        if (!backend.completeCommand()) {
+            log("Optional cluster overlay stays paused: uncertain restore could not be closed");
+            return false;
+        }
+        restoreRecoveries++;
+        owned = true;
+        changedHardware = true;
+        expected = null; // the next lines start over from the live projection session
+        phase = Phase.IDLE;
+        log("Optional cluster overlay: resuming after an uncertain restore command (recovery "
+                + restoreRecoveries + "/" + MAX_RESTORE_RECOVERIES + ")");
+        return true;
+    }
+
     private boolean current(boolean hiding) {
         Snapshot live = backend.snapshot();
         return live.equals(expected)
@@ -424,6 +458,9 @@ public final class ClusterAdasLifecycle {
         }
         try {
             if (result == Result.UNKNOWN || !backend.completeCommand()) {
+                // #1991: only an unanswered restore may resume later (see RESTORE_RECOVERY_SETTLE_MS).
+                uncertainRestore = result == Result.UNKNOWN && restoring && !hiding;
+                uncertainAtMs = Math.max(nowMs, backend.nowMs());
                 phase = Phase.UNCERTAIN;
                 log("Optional cluster overlay paused: command outcome or ownership "
                         + "persistence is uncertain; projection remains available");
