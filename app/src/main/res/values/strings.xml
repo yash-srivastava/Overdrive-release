@@ -1928,6 +1928,10 @@
     <string name="settings_drive_mode_window_status_restart">On, but the head unit didn\'t accept the floating window. Restart the head unit once and try again.</string>
     <string name="settings_drive_mode_window_status_failed">Couldn\'t finish turning this on or off. Switch it again to retry.</string>
     <string name="settings_drive_mode_window_status_error">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
+    <string name="settings_new_interface_title">New interface (experimental)</string>
+    <string name="settings_new_interface_desc">A simpler menu with only the essentials. Turn it off any time to go back to the classic interface. Your settings are kept.</string>
+    <string name="settings_show_advanced_title">Show advanced options</string>
+    <string name="settings_show_advanced_desc">Shows every page in the menu.</string>
 
     <!-- ============================================================ -->
     <!-- Vehicle data pane — manifest permissions + integrations       -->
