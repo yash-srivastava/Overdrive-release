@@ -118,8 +118,9 @@ public class KeyFobD50fExperimentTest {
                 + "                                        : KeyFobCanDecoder.decodeTimeCountedMask(bytes);"));
         String handler = read("app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
         // Key absence never reaches performKeyFobPresence on a D50F head unit.
-        assertTrue(handler.contains("if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {\n"
-                + "            // #1860: on D50F the key search is diagnostics only; its absence never locks the car.\n"
+        assertTrue(handler.contains("if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()\n"
+                + "                && !com.overdrive.app.remoteaccess.RemoteAccessSettings.keyFobD50fLock(settings)) {\n"
+                + "            // #1860: on D50F the key search is diagnostics only unless the owner opted in to its lock.\n"
                 + "            if (presence.event == ProximityEvaluator.Event.DEPARTURE)\n"
                 + "                recordAction(\"lock\", \"blocked\", FOB_LOCK_D50F_EXPERIMENT_TEXT);\n"
                 + "        } else if (presence.lockCandidate) {"));

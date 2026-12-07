@@ -1076,8 +1076,9 @@ public final class RemoteAccessApiHandler {
                 if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
             }
         }
-        if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
-            // #1860: on D50F the key search is diagnostics only; its absence never locks the car.
+        if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()
+                && !com.overdrive.app.remoteaccess.RemoteAccessSettings.keyFobD50fLock(settings)) {
+            // #1860: on D50F the key search is diagnostics only unless the owner opted in to its lock.
             if (presence.event == ProximityEvaluator.Event.DEPARTURE)
                 recordAction("lock", "blocked", FOB_LOCK_D50F_EXPERIMENT_TEXT);
         } else if (presence.lockCandidate) {

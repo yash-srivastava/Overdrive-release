@@ -7051,6 +7051,8 @@
     "keyfob_approach": "Détection de la clé",
     "keyfob_d50f_experiment": "Expérimental : détection de la clé sur cet écran multimédia (D50F)",
     "keyfob_d50f_experiment_desc": "Essaie la méthode de détection de la clé du DiLink 100 sur cet écran multimédia D50F, pour que vous puissiez la tester et nous envoyer un journal Caméra. Activez cette option et enregistrez, puis activez Détection de la clé ci-dessus. Pour le verrouillage, détection seule : dans cet essai, l'absence de la clé ne verrouille jamais la voiture, même avec le verrouillage au départ de la clé activé (qui lance alors seulement la recherche de la clé pour le journal). Le déverrouillage automatique suit votre réglage de déverrouillage ; laissez Aperçu de la surveillance activé pour le premier test.",
+    "keyfob_d50f_lock": "Expérimental : verrouiller la voiture au départ de la clé (D50F)",
+    "keyfob_d50f_lock_desc": "Permet à une absence de clé confirmée de verrouiller cette voiture D50F, au-delà de la règle de détection seule ci-dessus. Nécessite la détection de la clé, le verrouillage au départ de la clé et le verrouillage automatique. L'aperçu de la surveillance et les contrôles d'alimentation, de portes et de clé à l'intérieur restent actifs. Essayez d'abord avec l'aperçu de la surveillance activé.",
     "keyfob_approach_desc": "Détecter votre clé à l'arrêt pour le déverrouillage automatique et, en option, le verrouillage au départ.",
     "keyfob_lock": "Utiliser le départ de la clé pour verrouiller",
     "keyfob_lock_desc": "Avec le verrouillage automatique activé, rechercher la clé toutes les 10 secondes et confirmer son absence après l'avoir détectée présente. Chaque téléphone activé doit aussi être Éloigné.",
