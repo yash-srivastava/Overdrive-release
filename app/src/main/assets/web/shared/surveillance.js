@@ -2223,7 +2223,8 @@ BYD.surveillance = {
             + 'This changes driver-assistance settings while the car is moving, as the car\'s own '
             + 'settings allow.') : t('surveillance.assist_off_confirm_body',
             'This disables a driver-assistance feature at EVERY ignition, as soon as the '
-            + 'car\'s assist service is ready and only while the car is stationary. The car '
+            + 'car\'s assist service is ready and only while the car is stationary (unless '
+            + '"Apply even when already driving" is on). The car '
             + 'would otherwise keep or restore that feature on each power cycle. The write is '
             + 'read back to confirm where the car offers a readback. Enable it only if you '
             + 'understand what this feature does on your car.'));
