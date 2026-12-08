@@ -174,6 +174,12 @@ final class RailsCommandRunner {
             return RailsContract.STATUS_INVALID;
         }
         if (route == null) return RailsContract.STATUS_UNSUPPORTED;
+        // A feature may refuse a vehicle command from the car for now (the phone is never asked).
+        String name = VehicleCommand.typeName(command.type);
+        if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.RAILS, name)) {
+            log.info("Command " + name + " #" + command.requestId + " refused by the on-car policy");
+            return RailsContract.STATUS_REFUSED;
+        }
         int control = controlOf(command);
         // REQUESTED as soon as core takes it; it reaches the client before the outcome, which the command thread
         // sends after this.

@@ -47,8 +47,11 @@ public class CommandRouter {
             }
         }
         
-        // Unknown command
-        context.sendMessage(chatId, context.tr("router.unknown_command"));
+        // A feature's own command, answered by the camera daemon; else unknown.
+        Boolean feature = FeatureCommandRelay.relay(chatId, args, context);
+        if (Boolean.TRUE.equals(feature)) return true;
+        context.sendMessage(chatId, context.tr(feature == null ? "router.feature_unavailable"
+                : "router.unknown_command"));
         return true;
     }
 }

@@ -671,7 +671,9 @@
       "generic": "See the device logs for details."
     },
     "router": {
-      "unknown_command": "Unknown command. Use /help for available commands."
+      "unknown_command": "Unknown command. Use /help for available commands.",
+      "feature_unavailable": "Unknown command, or the car isn't answering right now. Use /help for available commands.",
+      "feature_failed": "That didn't work. Try again in a moment."
     },
     "daemon_names": {
       "camera": "Camera",
