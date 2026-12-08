@@ -192,7 +192,7 @@
       paintRaf = 0;
       if (!C.grid) return;
       const theme = WB.theme(), units = WB.units(), sh = shown();
-      const look = theme + '/' + units.distance + '/' + units.tyre + '/' + (sh.lang || '');
+      const look = theme + '/' + units.distance + '/' + units.tyre + '/' + (sh.lang || '') + '/' + ODW.facesLoaded();
       Array.prototype.forEach.call(C.grid.querySelectorAll('canvas.wb-cm-preview'), cv => {
         if (cv._painted === look) return;
         if (!cv._doc) { cv._painted = look; return; }

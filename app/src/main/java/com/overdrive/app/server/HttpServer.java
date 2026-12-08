@@ -53,6 +53,12 @@ import java.util.concurrent.TimeUnit;
 public class HttpServer {
 
     private static final String WEB_ROOT = com.overdrive.app.util.ScratchRoot.path("web");
+    /**
+     * The Widget Builder previews widgets in the faces the car draws them with: glasskit's Barlow, read from
+     * the APK's assets rather than a second copy under web/. These three exact request paths are the whole
+     * route; the asset name always comes from this table, never from the request.
+     */
+    private static final java.util.Map<String, String> GLASS_FONTS = glassFonts();
     private final int port;
     private final AssetCatalogCache assetCatalogs = new AssetCatalogCache();
     // stop() runs on a different thread from start()/accept(); volatile is
@@ -1488,7 +1494,14 @@ public class HttpServer {
                 if (h >= 0) filePath = filePath.substring(0, h);
                 // web/local/shared was a second packaged copy of web/shared; old links still resolve.
                 if (filePath.startsWith("local/shared/")) filePath = filePath.substring("local/".length());
-                if (!serveStaticFile(out, filePath, ifNoneMatchHeader)) {
+                String glassFont = GLASS_FONTS.get(filePath);
+                if (glassFont != null) {
+                    if (!method.equals("GET") && !method.equals("HEAD")) {
+                        HttpResponse.sendError(out, 405, "Method Not Allowed");
+                    } else if (!serveGlassFont(out, glassFont, method.equals("HEAD"), ifNoneMatchHeader)) {
+                        HttpResponse.sendError(out, 404, "Not Found: " + path);
+                    }
+                } else if (!serveStaticFile(out, filePath, ifNoneMatchHeader)) {
                     HttpResponse.sendError(out, 404, "Not Found: " + path);
                 }
             } else if (path.startsWith("/h264/")) {
@@ -3113,6 +3126,60 @@ public class HttpServer {
         }
     }
     
+    private static java.util.Map<String, String> glassFonts() {
+        java.util.Map<String, String> fonts = new java.util.HashMap<>();
+        fonts.put("shared/fonts/barlow-500.ttf", "glass/barlow-500.ttf");
+        fonts.put("shared/fonts/barlow-600.ttf", "glass/barlow-600.ttf");
+        fonts.put("shared/fonts/barlow-700.ttf", "glass/barlow-700.ttf");
+        return java.util.Collections.unmodifiableMap(fonts);
+    }
+
+    /**
+     * One {@link #GLASS_FONTS} asset, read only: font/ttf, cached for a year (the page's ?v= moves with
+     * the files), with a content validator and the other static assets' security headers. Not retained:
+     * a browser fetches each face once.
+     */
+    private boolean serveGlassFont(OutputStream out, String asset, boolean headOnly, String ifNoneMatch) {
+        android.content.Context context =
+                com.overdrive.app.daemon.DaemonBootstrap.getContext();
+        AssetManager assets = context == null ? null : context.getAssets();
+        if (assets == null) return false;
+        try {
+            byte[] data;
+            try (InputStream in = assets.open(asset)) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream(128 * 1024);
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                data = bytes.toByteArray();
+            }
+            String etag = assetContentEtag(data);
+            String cacheControl = "public, max-age=31536000, immutable";
+            if (ifNoneMatch != null && etag.equals(ifNoneMatch.trim())) {
+                out.write(("HTTP/1.1 304 Not Modified\r\n"
+                        + "ETag: " + etag + "\r\n"
+                        + "Cache-Control: " + cacheControl + "\r\n"
+                        + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+                out.flush();
+                return true;
+            }
+            out.write(("HTTP/1.1 200 OK\r\n"
+                    + "Content-Type: font/ttf\r\n"
+                    + "Content-Length: " + data.length + "\r\n"
+                    + "ETag: " + etag + "\r\n"
+                    + "Cache-Control: " + cacheControl + "\r\n"
+                    + "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+                    + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+            if (!headOnly) out.write(data);
+            out.flush();
+            CameraDaemon.log("Served glass font: " + asset + " (" + data.length + " bytes)");
+            return true;
+        } catch (Exception e) {
+            CameraDaemon.log("Glass font error: " + asset + " - " + e.getMessage());
+            return false;
+        }
+    }
+
     private String getContentType(String path) {
         if (path.endsWith(".html")) return "text/html; charset=utf-8";
         if (path.endsWith(".css")) return "text/css; charset=utf-8";
