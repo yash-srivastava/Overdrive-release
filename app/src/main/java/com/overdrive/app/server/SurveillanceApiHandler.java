@@ -971,6 +971,8 @@ public class SurveillanceApiHandler {
                 // Recording engine (Camera probe): what the running pipeline uses and why.
                 com.overdrive.app.surveillance.GpuSurveillancePipeline enginePipeline =
                     CameraDaemon.getGpuPipeline();
+                config.put("recordingEngineCpu",
+                    com.overdrive.app.surveillance.RecordingEngine.prefersCpu());
                 if (enginePipeline != null) {
                     config.put("recordingEngineActive", enginePipeline.getRecordingEngineActive());
                     String engineWhy = enginePipeline.getRecordingEngineWhy();
@@ -1039,6 +1041,22 @@ public class SurveillanceApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
     
+    /**
+     * Restarts the camera service after a web recording-engine change, through the daemon's
+     * trip-safe restart (the watchdog relaunches it). Delayed so the reply reaches the page.
+     */
+    private static void restartForRecordingEngine() {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            CameraDaemon.requestProcessRestartPreservingTrip("recording engine changed in the web settings");
+        }, "RecEngineRestart");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private static void handleConfigPost(OutputStream out, String body) throws Exception {
         GpuSurveillancePipeline gpuPipeline = CameraDaemon.getGpuPipeline();
 
@@ -1152,6 +1170,7 @@ public class SurveillanceApiHandler {
             }
             
             boolean configChanged = false;
+            boolean engineRestart = false;
             boolean reconcileOperatingMode = false;
             boolean reconcileDi5CloudKeepAlive = false;
 
@@ -2410,18 +2429,22 @@ public class SurveillanceApiHandler {
                 configChanged = true;
             }
             // Recording engine: "cpu" / "gpu"; anything else = platform default.
-            // Persist-only like the lane above: applies on the next camera restart.
+            // Like the app's Camera Mapping switch, a change that flips the engine in
+            // effect restarts the camera service (trip-safe) once the reply is sent:
+            // the camera reader and encoder are chosen when the camera opens.
             if (configJson.has("recordingEngine")) {
                 String engine = com.overdrive.app.surveillance.RecordingEngine
                     .normalize(configJson.optString("recordingEngine", ""));
+                boolean wasCpu = com.overdrive.app.surveillance.RecordingEngine.prefersCpu();
                 if (!com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngineMode(engine)) {
                     CameraDaemon.log("Failed to persist recordingEngine=" + engine);
                     HttpResponse.sendJsonError(out,
                         Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
+                engineRestart = com.overdrive.app.surveillance.RecordingEngine.prefersCpu() != wasCpu;
                 CameraDaemon.log("recordingEngine set to " + (engine.isEmpty() ? "auto" : engine)
-                    + " (takes effect on next camera restart)");
+                    + (engineRestart ? " (restarting the camera service)" : " (no change in effect)"));
                 configChanged = true;
             }
             if (configJson.has("clearManualCameraId")
@@ -2639,7 +2662,12 @@ public class SurveillanceApiHandler {
                 CameraDaemon.reconcileDi5CloudKeepAliveFromConfig();
             }
             
-            HttpResponse.sendJsonSuccess(out);
+            if (engineRestart) {
+                HttpResponse.sendJson(out, "{\"success\":true,\"restarting\":true}");
+                restartForRecordingEngine();
+            } else {
+                HttpResponse.sendJsonSuccess(out);
+            }
             
         } catch (Exception e) {
             CameraDaemon.log("Error applying surveillance config: " + e.getMessage());

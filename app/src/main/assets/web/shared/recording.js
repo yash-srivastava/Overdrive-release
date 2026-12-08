@@ -43,6 +43,9 @@ BYD.recording = {
         // Car-on recording width (0 = native): recording.outputWidth, saved on Apply like the
         // other Quality settings.
         outputWidth: 0,
+        // camera.recordingEngine as 'gpu' / 'cpu' ('' until loaded). Saved on Apply through
+        // /api/surveillance/config, which restarts the camera service when it changes.
+        recordingEngine: '',
         // Clip segment length in minutes (2/5/10). Shared with the
         // surveillance page via recording.segmentDurationMinutes — one control
         // governs both ACC-on dashcam and ACC-off surveillance rotation.
@@ -116,6 +119,7 @@ BYD.recording = {
             this.loadNativeDvr(),
             this.loadOemDashcam(),
             this.loadRecordingLayout(),
+            this.loadRecordingEngine(),
         ]);
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
@@ -481,6 +485,50 @@ BYD.recording = {
             btn.classList.toggle('active', btn.dataset.value === String(d.outputWidth)));
     },
 
+    /** Loads the recording engine setting and what the camera service uses now. */
+    async loadRecordingEngine() {
+        try {
+            const resp = await fetch('/api/surveillance/config');
+            const d = await resp.json();
+            if (!d || d.success === false) return;
+            const cfg = d.config ? d.config : d;
+            if (typeof cfg.recordingEngineCpu !== 'boolean') return;
+            if (!this.hasUnsavedChanges) {
+                this.config.recordingEngine = cfg.recordingEngineCpu ? 'cpu' : 'gpu';
+                if (this.savedConfig) this.savedConfig.recordingEngine = this.config.recordingEngine;
+            }
+            this._recordingEngineActive = cfg.recordingEngineActive || '';
+            this._recordingEngineWhy = cfg.recordingEngineWhy || '';
+            this.renderRecordingEngine();
+        } catch (e) {
+            console.warn('Recording engine not loaded:', e);
+        }
+    },
+
+    /** Shows the chosen engine and the one in use (with the reason the GPU is used). */
+    renderRecordingEngine() {
+        const v = this.config.recordingEngine;
+        document.querySelectorAll('#recordingEngineBtns .btn-toggle').forEach(btn =>
+            btn.classList.toggle('active', btn.dataset.value === v));
+        const st = document.getElementById('recordingEngineStatus');
+        if (!st) return;
+        const active = String(this._recordingEngineActive || '').toUpperCase();
+        if (!active) {
+            st.textContent = '';
+            return;
+        }
+        const why = this._recordingEngineWhy;
+        st.textContent = BYD.i18n.t('recording.recording_engine_in_use', {engine: active})
+            + (why && active === 'GPU' && v === 'cpu' ? ' (' + why + ')' : '');
+    },
+
+    /** 'gpu' / 'cpu'; Apply saves it and restarts the camera service. */
+    setRecordingEngine(engine) {
+        this.config.recordingEngine = engine === 'cpu' ? 'cpu' : 'gpu';
+        this.renderRecordingEngine();
+        this.markChanged();
+    },
+
     /** Car-on recording width (0 = native); Apply saves it, it applies at the next drive. */
     setOutputWidth(width) {
         this.config.outputWidth = this.normalizeDrivingOutput({ outputWidth: width }).outputWidth;
@@ -535,7 +583,7 @@ BYD.recording = {
     _recTabFieldMap: {
         capture: ['recordingMode', 'proximityGuard'],
         quality: ['recordingQuality', 'recordingCodec', 'cameraFps', 'rectifyStrength', 'segmentDurationMinutes',
-                  'outputWidth'],
+                  'outputWidth', 'recordingEngine'],
         oem:     ['oemRecordingMode', 'oemFpsMode', 'oemFps', 'oemProximityIdle']
     },
 
@@ -661,6 +709,7 @@ BYD.recording = {
         }
 
         this.renderDrivingOutput(this.config);
+        this.renderRecordingEngine();
 
         // Lens-dewarp slider (shared with surveillance flow).
         var rectifySlider = document.getElementById('rectifySlider');
@@ -979,6 +1028,7 @@ BYD.recording = {
             // tab no longer overwrite Storage/Proximity-Guard prefs the user
             // may have changed on another device while this tab was open.
             let qualityRejectedFields = [];
+            let engineRestarting = false;
             const prevFps = this.savedConfig ? this.savedConfig.cameraFps : 15;
 
             if (activeTab === 'quality') {
@@ -1041,6 +1091,20 @@ BYD.recording = {
                 const uData = await uResp.json();
                 if (!uResp.ok || !uData || uData.success !== true) {
                     throw new Error((uData && uData.error) || ('unified ' + uResp.status));
+                }
+                // Last, because a changed engine restarts the camera service.
+                if (this.config.recordingEngine && savedBefore
+                        && this.config.recordingEngine !== savedBefore.recordingEngine) {
+                    const eResp = await fetch('/api/surveillance/config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ recordingEngine: this.config.recordingEngine })
+                    });
+                    const eData = await eResp.json();
+                    if (!eResp.ok || !eData || eData.success !== true) {
+                        throw new Error((eData && eData.error) || ('recording engine ' + eResp.status));
+                    }
+                    engineRestarting = eData.restarting === true;
                 }
             } else if (activeTab === 'capture') {
                 const mResp = await fetch('/api/recording/mode', {
@@ -1187,6 +1251,9 @@ BYD.recording = {
                 }
                 if (activeTab === 'quality' && this.config.cameraFps !== prevFps) {
                     msg += ' - ' + BYD.i18n.t('recording.fps_next_acc_on');
+                }
+                if (engineRestarting) {
+                    msg += ' - ' + BYD.i18n.t('recording.recording_engine_restarting');
                 }
             }
 
