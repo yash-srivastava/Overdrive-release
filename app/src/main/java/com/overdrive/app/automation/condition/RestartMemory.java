@@ -10,7 +10,7 @@ import java.nio.file.Files;
 /**
  * What the automations last saw, kept across daemon restarts so a restart is not mistaken for a
  * change in the car: the head unit's boot the {@code boot} trigger last fired for, and the power
- * side the last {@code power} edge reported. The daemon restarts on updates, crashes and watchdog
+ * side the last {@code power} edge reported in that boot. The daemon restarts on updates, crashes and watchdog
  * relaunches while the car sits unchanged; without this each restart ran the "on boot" rules and
  * re-ran the "power turns off/on" rules for a state the car was already in.
  *
@@ -39,16 +39,25 @@ final class RestartMemory {
         if (bootId != null) write(new File(dir, BOOT_FILE), bootId);
     }
 
-    /** The power side last delivered to the rules, or null when unknown. */
-    static Boolean lastPowerOn(File dir) {
-        String side = read(new File(dir, POWER_FILE));
-        if ("on".equals(side)) return Boolean.TRUE;
-        if ("off".equals(side)) return Boolean.FALSE;
+    /**
+     * The power side last delivered to the rules in head-unit boot {@code bootId}, or null when
+     * unknown: no file, another boot (the daemon may have died before the next edge, so a new
+     * boot always fires), an unreadable boot id, or a file without one.
+     */
+    static Boolean lastPowerOn(File dir, String bootId) {
+        if (bootId == null) return null;
+        String stored = read(new File(dir, POWER_FILE));
+        if (stored == null) return null;
+        String[] parts = stored.split(" ", 2);
+        if (parts.length != 2 || !bootId.equals(parts[1])) return null;
+        if ("on".equals(parts[0])) return Boolean.TRUE;
+        if ("off".equals(parts[0])) return Boolean.FALSE;
         return null;
     }
 
-    static void rememberPowerOn(File dir, boolean on) {
-        write(new File(dir, POWER_FILE), on ? "on" : "off");
+    /** Stores the side with the boot it was seen in ("on <boot id>"); nothing without a boot id. */
+    static void rememberPowerOn(File dir, boolean on, String bootId) {
+        if (bootId != null) write(new File(dir, POWER_FILE), (on ? "on " : "off ") + bootId);
     }
 
     /** The live scratch directory the memory files go in. */

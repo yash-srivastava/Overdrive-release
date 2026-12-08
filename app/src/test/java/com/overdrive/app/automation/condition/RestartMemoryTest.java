@@ -31,18 +31,35 @@ public class RestartMemoryTest {
         assertFalse(RestartMemory.bootAlreadyFired(dir, null));
     }
 
-    @Test public void powerSideRoundTrips() throws Exception {
+    @Test public void powerSideRoundTripsWithinOneBoot() throws Exception {
         File dir = tempDir();
-        assertNull(RestartMemory.lastPowerOn(dir));
-        RestartMemory.rememberPowerOn(dir, false);
-        assertEquals(Boolean.FALSE, RestartMemory.lastPowerOn(dir));
-        RestartMemory.rememberPowerOn(dir, true);
-        assertEquals(Boolean.TRUE, RestartMemory.lastPowerOn(dir));
+        assertNull(RestartMemory.lastPowerOn(dir, "boot-a"));
+        RestartMemory.rememberPowerOn(dir, false, "boot-a");
+        assertEquals(Boolean.FALSE, RestartMemory.lastPowerOn(dir, "boot-a"));
+        RestartMemory.rememberPowerOn(dir, true, "boot-a");
+        assertEquals(Boolean.TRUE, RestartMemory.lastPowerOn(dir, "boot-a"));
     }
 
-    @Test public void garbagePowerFileIsUnknown() throws Exception {
+    @Test public void sameSideInAnotherBootFires() throws Exception {
+        // The daemon died before the off edge: the file still says on, but a new boot must fire.
         File dir = tempDir();
-        Files.write(new File(dir, RestartMemory.POWER_FILE).toPath(), "acc".getBytes());
-        assertNull(RestartMemory.lastPowerOn(dir));
+        RestartMemory.rememberPowerOn(dir, true, "boot-a");
+        assertNull(RestartMemory.lastPowerOn(dir, "boot-b"));
+    }
+
+    @Test public void unreadableBootIdNeverSuppressesPower() throws Exception {
+        File dir = tempDir();
+        RestartMemory.rememberPowerOn(dir, true, "boot-a");
+        assertNull(RestartMemory.lastPowerOn(dir, null));
+        RestartMemory.rememberPowerOn(dir, false, null);
+        assertEquals(Boolean.TRUE, RestartMemory.lastPowerOn(dir, "boot-a"));
+    }
+
+    @Test public void garbageOrOldPowerFileIsUnknown() throws Exception {
+        File dir = tempDir();
+        Files.write(new File(dir, RestartMemory.POWER_FILE).toPath(), "acc boot-a".getBytes());
+        assertNull(RestartMemory.lastPowerOn(dir, "boot-a"));
+        Files.write(new File(dir, RestartMemory.POWER_FILE).toPath(), "on".getBytes());
+        assertNull(RestartMemory.lastPowerOn(dir, "boot-a"));
     }
 }

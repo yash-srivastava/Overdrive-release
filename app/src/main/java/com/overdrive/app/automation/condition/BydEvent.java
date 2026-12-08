@@ -466,8 +466,9 @@ public class BydEvent {
                     // and the telemetry seed (see Automations.updateObservedEdge).
                     String word = powerEdgeWord(accOn);
                     java.io.File memory = RestartMemory.dir();
+                    String bootId = RestartMemory.currentBootId();
                     if (!powerEdgeHandledThisProcess
-                            && Boolean.valueOf(accOn).equals(RestartMemory.lastPowerOn(memory))) {
+                            && Boolean.valueOf(accOn).equals(RestartMemory.lastPowerOn(memory, bootId))) {
                         // A daemon restart re-observing the side the car was already on, which
                         // the rules saw before the restart: store it for conditions, fire nothing,
                         // and count it as delivered so a replay stays silent too.
@@ -485,7 +486,7 @@ public class BydEvent {
                     powerEdgeDelivered = Automations.isLastDelivered(POWER, word);
                     if (powerEdgeDelivered) {
                         powerEdgeHandledThisProcess = true;
-                        RestartMemory.rememberPowerOn(memory, accOn);
+                        RestartMemory.rememberPowerOn(memory, accOn, bootId);
                     }
                 });
     }
