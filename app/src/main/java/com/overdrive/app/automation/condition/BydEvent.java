@@ -146,11 +146,11 @@ public class BydEvent {
     // "bluetooth-by-name"-style condition can match a specific WiFi SSID.
     public static final EventData WIFI_STATE = new EventData("wifiState");
     public static final EventData WIFI_SSID = new EventData("wifiSsid");
-    // Relayed from the app-process BluetoothStateMonitor via Automations.publishExternalEvent
-    // (the daemon can't reliably read BT from UID 2000 — see that class). btState is
-    // connected/disconnected; btDeviceName is the connected device's friendly name (or ""
-    // when disconnected) so a "connect to <name>" condition can match a specific phone —
-    // the BT analogue of WIFI_SSID.
+    // Relayed from the app-process BluetoothStateMonitor via Automations.publishExternalEvent,
+    // with BluetoothEvent's daemon poll as the backup (see both). btState is whether a phone is
+    // connected on the head unit's client profiles; btDeviceName is its friendly name (its
+    // address while the name is unknown, "" when disconnected) so a "connect to <name>"
+    // condition can match a specific phone — the BT analogue of WIFI_SSID.
     public static final EventData BT_STATE = new EventData("btState");
     public static final EventData BT_DEVICE_NAME = new EventData("btDeviceName");
     // Published by SafeLocationManager on a geofence transition: the name of the
