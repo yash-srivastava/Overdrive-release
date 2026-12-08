@@ -2206,10 +2206,11 @@ open class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Re-reads the new-interface flags (on resume, or after Appearance saved them) off the main
-     * thread, since a stale cache re-parses the config file, then redraws the rail.
+     * Re-reads the new-interface flags (on resume, after Appearance saved them, or from the
+     * WebView's syncUiMode bridge) off the main thread, since a stale cache re-parses the config
+     * file, then redraws the rail.
      * shortcut: a change from a phone browser while the app stays in front shows at the next
-     * resume (the in-car WebView has no web switch); re-read on destination change if needed.
+     * resume or WebView page load; re-read on destination change if needed.
      */
     fun refreshUiMode() {
         actionIoExecutor.execute {

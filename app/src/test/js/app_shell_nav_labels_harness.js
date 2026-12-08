@@ -140,12 +140,38 @@ async function run() {
     assert.deepStrictEqual(calls, [['main', 'od-ui-gap', 'page-body'], ['layout', 'od-ui-strip', true],
         ['applyUi', false, false], ['saveUi', '{"newInterface":false}']]);
     assert.strictEqual(render(false, { stored: 'bogus' }).root.getAttribute('data-od-ui'), null);
-    // The car app ignores the flag: no stamp and no switch rows.
+    // The car app stamps the cached mode for its strip, but has no switch rows (its native rail is the menu).
     const car = render(true, { stored: 'simple' });
-    assert.strictEqual(car.root.getAttribute('data-od-ui'), null);
-    assert.strictEqual(car.shell.uiMode(), '');
+    assert.strictEqual(car.root.getAttribute('data-od-ui'), 'simple');
+    assert.strictEqual(car.shell.uiMode(), 'simple');
     assert.ok(!car.html.includes('od-ui-row'));
-    assert.strictEqual(car.style, undefined);
+    assert.strictEqual(render(true).root.getAttribute('data-od-ui'), null);
+    // Car only: the button 64px clear of both edges, a 48px hit area without pointer:coarse, the stuck tabs below it.
+    const C = 'html[data-od-ui][data-android-embed="1"] ';
+    assert.ok(car.style.textContent.includes(C + '.od-ui-strip{padding:0 58px}'));
+    assert.ok(car.style.textContent.includes(C + '.od-ui-strip>button::after{content:"";position:absolute;left:0;right:0;top:-2px;bottom:-18px}'));
+    assert.ok(car.style.textContent.includes(C + 'body.ot-tabs-on .bottom-tabs.is-inflow{top:48px}'));
+    assert.ok(shell.includes("if (inCarApp()) window.addEventListener('overdrive:resume', syncUi);"));
+    // A reply older than a save is dropped, a confirmed save no longer mutes later syncs (the car
+    // re-reads on resume), and the car's native rail is told after each saved or applied change.
+    const replies = [], applied = [], natives = [], tick = () => new Promise(r => setImmediate(r));
+    const ui = { uiGen: 0, uiMode: '', uiAdv: false, embeddedInNativeApp: true,
+        AndroidBridge: { syncUiMode: () => natives.push('sync') },
+        applyUi: (on, adv) => { applied.push([on, adv]); ui.uiMode = on ? 'on' : ''; ui.uiAdv = adv; },
+        fetch: () => new Promise(res => replies.push(j => res({ ok: true, json: () => j }))) };
+    const api = vm.runInNewContext(shell.slice(shell.indexOf('function syncUi()'), shell.indexOf('// "Back to classic" strip'))
+        + '({ syncUi: syncUi, saveUi: saveUi })', ui);
+    api.syncUi();
+    ui.uiMode = 'on';
+    api.saveUi({ newInterface: true });
+    replies[0]({ newInterface: false });
+    replies[1]({ newInterface: true });
+    await tick();
+    assert.deepStrictEqual([applied, natives], [[], ['sync']]);
+    api.syncUi();
+    replies[2]({ newInterface: true, advanced: true });
+    await tick();
+    assert.deepStrictEqual([applied, natives], [[[true, true]], ['sync', 'sync']]);
     console.log('app_shell_nav_labels_harness: all assertions passed');
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });
