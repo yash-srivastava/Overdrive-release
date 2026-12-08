@@ -955,7 +955,9 @@ public class GpuSurveillancePipeline {
         // (Full reinit is reserved for codec changes — see applyCodecChange.)
         logger.info("Bitrate change: " + (applied / 1_000_000) + " Mbps (inline)");
         try {
-            encoder.setBitrateScaleNativePixels(0L);  // a custom bitrate is never scaled
+            // A custom bitrate is never scaled; a tier bitrate (0) keeps the driving-size scale.
+            encoder.setBitrateScaleNativePixels(bitrate <= 0 && drivingGeometry
+                ? (long) nativeEncoderWidth * nativeEncoderHeight : 0L);
             encoder.setBitrate(applied);
             if (bitrateController != null) {
                 bitrateController.setImmediateBitrate(applied);
@@ -1187,7 +1189,9 @@ public class GpuSurveillancePipeline {
             if (driving && (want[0] + "x" + want[1]).equals(rejectedDrivingSize)) {
                 want = new int[] {nativeEncoderWidth, nativeEncoderHeight};
             }
-            if (want[0] == encoderWidth && want[1] == encoderHeight && driving == drivingGeometry) {
+            // Native while driving is not a driving size: nothing to change or restore later.
+            boolean drivingSize = driving && (want[0] != nativeEncoderWidth || want[1] != nativeEncoderHeight);
+            if (want[0] == encoderWidth && want[1] == encoderHeight && drivingSize == drivingGeometry) {
                 return false;
             }
             // Car on: never while a recording runs or is about to start. Back to native for
@@ -1206,14 +1210,14 @@ public class GpuSurveillancePipeline {
                 + "x" + want[1] + (driving ? " (car on)" : " (surveillance)"));
             encoderWidth = want[0];
             encoderHeight = want[1];
-            drivingGeometry = driving;
+            drivingGeometry = drivingSize;
             if (sizeChanges) {
                 try {
                     reinitializeEncoder();
                 } catch (Exception e) {
                     // The encoder rejected the car-on size: remember it, and try native once so the
                     // drive still records.
-                    if (driving && (want[0] != nativeEncoderWidth || want[1] != nativeEncoderHeight)) {
+                    if (drivingSize && !com.overdrive.app.daemon.CameraDaemon.isProcessRestartPending()) {
                         rejectedDrivingSize = want[0] + "x" + want[1];
                         logger.error("Recording size " + rejectedDrivingSize + " rejected (" + e.getMessage()
                             + "); falling back to " + nativeEncoderWidth + "x" + nativeEncoderHeight, e);
