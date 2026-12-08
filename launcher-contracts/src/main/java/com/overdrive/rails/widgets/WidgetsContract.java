@@ -12,9 +12,10 @@ public final class WidgetsContract {
      * (WidgetsState.SECTION_WEATHER) and {@link #INTEREST_WEATHER}. 3 (lv2-aqi): {@link #INTEREST_AIR}. 4: the dashcam
      * recording (WidgetsState.SECTION_RECORDING, {@link #ACTION_RECORDING_MODE}, {@link #ACTION_STATUS_OVERLAY}).
      * 5 (lv2-widgetkeys): the Widget Builder readings the launcher's own vehicle model lacks
-     * (WidgetsState.SECTION_SIGNALS), asked for by group ({@link #INTEREST_SIGNALS}).
+     * (WidgetsState.SECTION_SIGNALS), asked for by group ({@link #INTEREST_SIGNALS}). 6 (lv2-power):
+     * {@link #INTEREST_POWER}.
      */
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -59,6 +60,14 @@ public final class WidgetsContract {
     public static final int INTEREST_SIGNALS_TERRAIN = 1 << 6;
     /** Every INTEREST_SIGNALS_* group. */
     public static final int INTEREST_SIGNALS = INTEREST_SIGNALS_PEDALS | INTEREST_SIGNALS_ROAD | INTEREST_SIGNALS_TERRAIN;
+
+    /**
+     * lv2-power (version 6): a card that shows the car's power is in sight (the Power or Drive card, or a Widget Builder
+     * widget that reads "power"). While the car is on, core then reads the drive power for the vehicle snapshot's
+     * packPowerKw twice a second, sharing a reading the cluster feed or core's own widgets just made; otherwise the
+     * snapshot keeps the 5 s telemetry poll's. An older core ignores it.
+     */
+    public static final int INTEREST_POWER = 1 << 7;
 
     // the catalog's keys of each group, in the order WidgetsState carries them
     private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};

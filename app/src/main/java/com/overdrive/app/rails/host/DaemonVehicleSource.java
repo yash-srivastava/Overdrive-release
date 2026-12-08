@@ -79,6 +79,14 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private static final long ADAS_MS = 100L;
     /** lv2-drive2: a plug-in hybrid's EV/HEV choice, read as Custom Layouts reads it (every second). */
     private static final long ENERGY_MODE_MS = 1_000L;
+    /**
+     * lv2-power: while a launcher shows the car's power (RailsHost.powerShown) and the car is on, the drive power is
+     * read this often, as the cluster feed and core's live widgets read it (a reading of theirs at most this old is
+     * reused). Otherwise the snapshot keeps the collector's 5 s poll's.
+     */
+    static final long POWER_LIVE_MS = 500L;
+    /** A live power reading older than this gives way to the poll's. */
+    static final long POWER_LIVE_MAX_AGE_MS = 1_500L;
 
     private final DaemonLogger log;
     private final RailsTrafficSource traffic = new RailsTrafficSource();
@@ -92,6 +100,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private long speedAt, turnAt, chargingAt, bodyAt, climateAt, sentryAt, eventsAt, thermalAt, energyAt, capAt,
             configAt, envAt;
     private long energyModeAt; // lv2-drive2
+    private long powerAt; // lv2-power
     private long lightAt, displayDayNightAt;
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
     private int loggedLightBand = Integer.MAX_VALUE, loggedDisplayDayNight = Integer.MAX_VALUE,
@@ -187,6 +196,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
         int brake = UNKNOWN;
         long brakeAtMs;
         int energyMode = UNKNOWN;
+        // lv2-power: the drive power read live while a launcher shows it (uptime; 0 while not read)
+        float livePowerKw = Float.NaN;
+        long livePowerAtMs;
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -205,6 +217,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             thermalLevel = o.thermalLevel; socTempC = o.socTempC; frontLow = o.frontLow; frontHigh = o.frontHigh;
             rearLow = o.rearLow; rearHigh = o.rearHigh; critical = o.critical;
             brake = o.brake; brakeAtMs = o.brakeAtMs; energyMode = o.energyMode; // lv2-drive2
+            livePowerKw = o.livePowerKw; livePowerAtMs = o.livePowerAtMs; // lv2-power
         }
     }
 
@@ -272,6 +285,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // lv2-drive2: the brakes only as fresh as the speed; the EV/HEV choice as last read
         out.brake = s.brakeAtMs > 0 && now - s.brakeAtMs <= SPEED_MAX_AGE_MS ? s.brake : UNKNOWN;
         out.energyMode = s.energyMode;
+        livePowerKw = liveOrNaN(s.livePowerKw, s.livePowerAtMs, now); // lv2-power
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -293,6 +307,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     // Feed-thread copy of the tyre limits.
     private int frontLow = UNKNOWN, frontHigh = UNKNOWN, rearLow = UNKNOWN, rearHigh = UNKNOWN, critical = UNKNOWN;
+    // Feed-thread copy of the live power reading while it is fresh, else NaN (lv2-power).
+    private float livePowerKw = Float.NaN;
 
     private void sampleDrive(VehicleSnapshot out, BydDataCollector collector, BydVehicleData vd) {
         out.gear = gear(vd);
@@ -306,8 +322,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
             acc = false;
         }
         out.acc = acc ? YES : NO;
-        float pack = Float.NaN;
-        if (vd != null && collector != null) {
+        float pack = livePowerKw; // lv2-power: read live while a launcher shows it, else the poll's below
+        boolean live = !Float.isNaN(pack);
+        if (!live && vd != null && collector != null) {
             try {
                 double kw = packOrBusKw(vd.hvBatteryPowerKw, vd.enginePowerKw, vd.enginePowerAtMs,
                         System.currentTimeMillis(), out.phev);
@@ -318,7 +335,20 @@ final class DaemonVehicleSource implements RailsHost.Source {
             }
         }
         out.packPowerKw = pack;
-        notePower(pack, vd, out.phev);
+        notePower(pack, live, vd, out.phev);
+    }
+
+    /** lv2-power: the live power reading while it is under {@link #POWER_LIVE_MAX_AGE_MS} old (uptime), else NaN. */
+    static float liveOrNaN(float kw, long atMs, long now) {
+        return atMs > 0 && now - atMs >= 0 && now - atMs <= POWER_LIVE_MAX_AGE_MS ? kw : Float.NaN;
+    }
+
+    /**
+     * lv2-power: whether the reader reads the drive power live: a launcher shows it and the car is on. Not on DiLink 5,
+     * whose pack reading the feed already takes from memory, nor on a plug-in hybrid (no pack power to read).
+     */
+    static boolean livePowerWanted(boolean shown, boolean acc, boolean di5, int phev) {
+        return shown && acc && !di5 && phev != YES;
     }
 
     /** The engine device's bus power counts as power now this long after its read, as in the HTTP summary. */
@@ -343,15 +373,16 @@ final class DaemonVehicleSource implements RailsHost.Source {
      * One line when the snapshot's power comes or goes, which is when the launcher's Power and Drive cards turn from
      * "–" to a figure or back: at ACC on and off, or when the engine device stops answering.
      */
-    private void notePower(float pack, BydVehicleData vd, int phev) {
+    private void notePower(float pack, boolean live, BydVehicleData vd, int phev) {
         int known = Float.isNaN(pack) ? NO : YES;
         if (known == powerKnown) return;
         powerKnown = known;
         boolean packRead = vd != null && !Double.isNaN(vd.hvBatteryPowerKw);
         long age = vd != null && vd.enginePowerAtMs > 0 ? System.currentTimeMillis() - vd.enginePowerAtMs : -1L;
         if (known == YES) {
-            log.info("Launcher power: " + pack + " kW, from " + (packRead ? "the pack reading"
-                    : age >= 0 && age < ENGINE_FRESH_MS && phev != YES ? "the engine device's bus power"
+            log.info("Launcher power: " + pack + " kW, from " + (live ? "the live read (a power card is in sight)"
+                    : packRead ? "the pack reading"
+                    : age >= 0 && age < ENGINE_FRESH_MS && phev != YES ? "the engine device's bus power (5 s poll)"
                     : "the DiLink 5 power fallback"));
             return;
         }
@@ -681,6 +712,19 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readEnergyMode(collector, acc);
             changed = true;
         }
+        if (livePowerWanted(RailsHost.powerShown(), acc, di5, next.phev)) { // lv2-power
+            if (due(now, powerAt, POWER_LIVE_MS)) {
+                powerAt = now;
+                readPowerLive(collector);
+                changed = true;
+            }
+        } else if (next.livePowerAtMs != 0L) {
+            // out of sight, or the car went off: the poll's reading again at once
+            next.livePowerAtMs = 0L;
+            next.livePowerKw = Float.NaN;
+            powerAt = 0L;
+            changed = true;
+        }
         if (due(now, turnAt, acc ? TURN_MS : SPEED_PARKED_MS)) {
             turnAt = now;
             readTurn(collector, now);
@@ -765,6 +809,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         speedAt = turnAt = chargingAt = bodyAt = climateAt = sentryAt = eventsAt = thermalAt = energyAt = capAt =
                 configAt = envAt = 0L;
         energyModeAt = 0L; // lv2-drive2
+        powerAt = 0L; // lv2-power
         lightAt = displayDayNightAt = 0L;
         eventsTotal = -1L;
         latestEvent = null; // lv2-sentry
@@ -804,6 +849,22 @@ final class DaemonVehicleSource implements RailsHost.Source {
         if ((pedalKnown && pct > 0) || lamp == YES) next.brake = YES;
         else if (pedalKnown || lamp == NO) next.brake = NO;
         else next.brake = UNKNOWN;
+    }
+
+    /**
+     * lv2-power: the drive power now, kW (+ drawing, − regen): on DiLink 3/4 the engine device's bus power, a reading
+     * the cluster feed or core's live widgets made at most {@link #POWER_LIVE_MS} ago reused. NaN without an answer, and
+     * then the feed takes the poll's.
+     */
+    private void readPowerLive(BydDataCollector collector) {
+        double kw;
+        try {
+            kw = collector != null ? collector.readDrivePowerNowKw(POWER_LIVE_MS) : Double.NaN;
+        } catch (Throwable unavailable) {
+            kw = Double.NaN;
+        }
+        next.livePowerKw = finite(kw) && Math.abs(kw) < 1_000 ? round(kw, 10f) : Float.NaN;
+        next.livePowerAtMs = SystemClock.uptimeMillis();
     }
 
     /** A plug-in hybrid's EV/HEV choice as its cluster shows it; never on a car without an engine. */
