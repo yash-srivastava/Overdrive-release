@@ -129,7 +129,7 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
                 cellsBottom = st.bottom(iCells)
             }
         }
-        if (cellCount > 0) cellFill.shader = LinearGradient(0f, cellsTop, 0f, cellsBottom, t.glow, t.good, Shader.TileMode.CLAMP)
+        if (cellCount > 0) cellFill.shader = LinearGradient(0f, cellsTop, 0f, cellsBottom, t.glow, t.partner, Shader.TileMode.CLAMP)
         fuelFaint.set(faint)
         fuelSecondary.set(secondary)
         rebuild()
@@ -426,7 +426,7 @@ class ChargingFace(ctx: Context) : CardFace(ctx) {
                 now.set(t.glow, t.glow, 7f * u, if (t.flat) 0f else 10f * u)
             }
         }
-        barShader = goodGlowShader(pad, w - pad)
+        barShader = partnerGlowShader(pad, w - pad)
         marker.color = t.ink
         rebuild()
     }

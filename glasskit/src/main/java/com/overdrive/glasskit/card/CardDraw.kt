@@ -226,7 +226,7 @@ class SoftGlow {
     }
 }
 
-/** Colour maths on packed ARGB ints. */
+/** Colour maths on packed ARGB ints (plain bit maths, so it runs on the JVM too). */
 object CardColor {
     fun alpha(c: Int, a: Float): Int = (c and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24)
 
@@ -248,6 +248,110 @@ object CardColor {
             return (((t * ta + b * ba * (1f - ta)) / oa) * 255f + 0.5f).toInt().coerceIn(0, 255)
         }
         return ((oa * 255f + 0.5f).toInt() shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /** WCAG 2's relative luminance of [c]'s colour (its alpha ignored), 0 (black) to 1 (white). */
+    fun luminance(c: Int): Float =
+        0.2126f * linear(c shr 16 and 0xFF) + 0.7152f * linear(c shr 8 and 0xFF) + 0.0722f * linear(c and 0xFF)
+
+    /**
+     * [c] cast in [of]'s hue, for the faintly tinted neutrals (ink, grounds, glass, plates) when an accent sets their
+     * cast: the hue is [of]'s (none, a neutral grey, when [of] is a grey), and [c] keeps its luminance (so every
+     * contrast it makes), its alpha and its small HSL saturation. A grey [c] has no cast and stays as it is.
+     */
+    fun inHueOf(c: Int, of: Int): Int {
+        if (chroma(c) == 0) return c
+        val hsl = FloatArray(3)
+        val grey = chroma(of) == 0
+        if (!grey) toHsl(of, hsl)
+        val h = if (grey) 0f else hsl[0]
+        toHsl(c, hsl)
+        val s = if (grey) 0f else hsl[1]
+        val target = luminance(c)
+        // luminance rises with lightness at a fixed hue and saturation: halve towards the lightness that matches it
+        var lo = 0f
+        var hi = 1f
+        repeat(18) {
+            val mid = (lo + hi) / 2f
+            if (luminance(fromHsl(h, s, mid)) < target) lo = mid else hi = mid
+        }
+        return (c and 0xFF000000.toInt()) or (nearer(fromHsl(h, s, lo), fromHsl(h, s, hi), target) and 0xFFFFFF)
+    }
+
+    /**
+     * [c]'s own hue made deeper, its channels scaled together, until its luminance is [k] (0..1) of [c]'s; its alpha
+     * kept. The far end of an accent's gradients is its glow made deeper so (Mint's is its green).
+     */
+    fun deeper(c: Int, k: Float): Int {
+        val target = luminance(c) * k.coerceIn(0f, 1f)
+        var lo = 0f
+        var hi = 1f
+        repeat(18) {
+            val mid = (lo + hi) / 2f
+            if (luminance(scaled(c, mid)) < target) lo = mid else hi = mid
+        }
+        return (c and 0xFF000000.toInt()) or (nearer(scaled(c, lo), scaled(c, hi), target) and 0xFFFFFF)
+    }
+
+    private fun linear(v: Int): Float {
+        val s = v / 255.0
+        return (if (s <= 0.04045) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)).toFloat()
+    }
+
+    private fun chroma(c: Int): Int {
+        val r = c shr 16 and 0xFF
+        val g = c shr 8 and 0xFF
+        val b = c and 0xFF
+        return max(r, max(g, b)) - min(r, min(g, b))
+    }
+
+    private fun nearer(a: Int, b: Int, target: Float): Int = if (abs(luminance(a) - target) <= abs(luminance(b) - target)) a else b
+
+    private fun scaled(c: Int, k: Float): Int {
+        fun ch(shift: Int) = ((c shr shift and 0xFF) * k + 0.5f).toInt().coerceIn(0, 255)
+        return 0xFF000000.toInt() or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /** [c] as hue (degrees), saturation and lightness (0..1) into [out]. */
+    private fun toHsl(c: Int, out: FloatArray) {
+        val r = (c shr 16 and 0xFF) / 255f
+        val g = (c shr 8 and 0xFF) / 255f
+        val b = (c and 0xFF) / 255f
+        val mx = max(r, max(g, b))
+        val mn = min(r, min(g, b))
+        val l = (mx + mn) / 2f
+        val d = mx - mn
+        var h = 0f
+        var s = 0f
+        if (d > 1e-6f) {
+            s = d / (1f - abs(2f * l - 1f))
+            h = when (mx) {
+                r -> ((g - b) / d).mod(6f)
+                g -> (b - r) / d + 2f
+                else -> (r - g) / d + 4f
+            } * 60f
+        }
+        out[0] = h; out[1] = s.coerceIn(0f, 1f); out[2] = l
+    }
+
+    /** An opaque colour from hue (degrees), saturation and lightness (0..1). */
+    private fun fromHsl(h: Float, s: Float, l: Float): Int {
+        val c = (1f - abs(2f * l - 1f)) * s
+        val x = c * (1f - abs((h / 60f).mod(2f) - 1f))
+        val m = l - c / 2f
+        val r: Float
+        val g: Float
+        val b: Float
+        when {
+            h < 60f -> { r = c; g = x; b = 0f }
+            h < 120f -> { r = x; g = c; b = 0f }
+            h < 180f -> { r = 0f; g = c; b = x }
+            h < 240f -> { r = 0f; g = x; b = c }
+            h < 300f -> { r = x; g = 0f; b = c }
+            else -> { r = c; g = 0f; b = x }
+        }
+        fun ch(v: Float) = ((v + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return 0xFF000000.toInt() or (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
     }
 }
 
