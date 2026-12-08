@@ -312,6 +312,13 @@
                         </label>
                     </div>
                 </div>
+                <!-- BYD100F only (#1911): parked Surveillance keeps the camera closed unless the
+                     experimental opt-in below is on. Visibility driven by
+                     SurvSettings.applyByd100fParkedSentryUI(). -->
+                <div class="info-box-note" id="byd100fParkedSentryNotice" style="display:none;margin-top:8px;">
+                    <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <div class="info-note" data-i18n="surveillance.byd100f_parked_sentry_off_note">On this head unit (DiLink 100, BYD100F) Surveillance does not use the cameras while parked: a parked camera stream can freeze the car's own cameras until a reboot. Driving recording is not affected. See "Experimental: Surveillance while parked on BYD100F" below.</div>
+                </div>
                 <div class="info-box surv-stats r-hero-stats">
                     <div class="info-row r-hero-stat"><span class="label r-hero-stat-label" data-i18n="surveillance.status_label">Status</span><span class="value r-hero-stat-value" id="survState" data-i18n="common.idle">Idle</span></div>
                     <div class="info-row r-hero-stat surv-stat-link">
@@ -484,6 +491,24 @@
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survDi5ParkedKeepAlive" disabled onchange="SurvSettings.toggleDi5ParkedKeepAlive()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- BYD100F only (#1911): experimental opt-in for parked Surveillance
+                             opening the camera. Hidden on other head units
+                             (byd100fParkedSentrySupported from /api/surveillance/config). The
+                             daemon enforces the gate; this row only persists the choice.
+                             Turning ON asks for confirmation. -->
+                        <div class="setting-row" id="survByd100fParkedSentryRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Surveillance while parked on BYD100F</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Surveillance use the cameras while the car is parked. Warning: on BYD100F head units the car powers its cameras down a few minutes after locking, and OverDrive's parked camera stream can then freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survByd100fParkedSentry" disabled onchange="SurvSettings.toggleByd100fParkedSentry()">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -1989,7 +2014,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>

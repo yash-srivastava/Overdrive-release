@@ -190,6 +190,28 @@ public class Byd100fCameraRecoveryTest {
     }
 
     @Test
+    public void parkedUnlockWithoutTheOptInIsConsumedAndAccOnStillEndsTheStandDown() {
+        // #1911: while parked on BYD100F without the opt-in an unlock must not reopen.
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(UNKNOWN, 0L, 500L, 1_000L);
+        assertNull(s.poll(UNKNOWN, 0L, 9_000L, false, 9_000L));
+        assertTrue(s.active());
+        // The parked unlock is not remembered for later either.
+        assertNull(s.poll(UNKNOWN, 0L, 9_000L, true, 10_000L));
+        assertTrue(s.active());
+        assertEquals("ACC ON after 19s", s.poll(UNKNOWN, 20_000L, 9_000L, false, 20_000L));
+        assertFalse(s.active());
+    }
+
+    @Test
+    public void unlockAfterTheParkedOneStillEndsTheStandDownOnceAllowed() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(UNKNOWN, 0L, 0L, 0L);
+        assertNull(s.poll(UNKNOWN, 0L, 1_000L, false, 1_000L));
+        assertTrue(s.poll(UNKNOWN, 0L, 5_000L, true, 5_000L).startsWith("unlock"));
+    }
+
+    @Test
     public void gearChangeEndsTheStandDownButAFirstKnownGearDoesNot() {
         Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
         s.enter(UNKNOWN, 0L, 0L, 0L);

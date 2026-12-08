@@ -2810,6 +2810,17 @@ object UnifiedConfigManager {
         try { (loadConfig().optJSONObject("surveillance")?.optBoolean("di5ParkedKeepAlive", false)) ?: false }
         catch (t: Throwable) { false }
 
+    /** BYD100F only (#1911): whether the owner opted in to parked Surveillance opening the
+     *  camera. Fail-CLOSED (false): on that head unit a stalled parked stream can freeze the
+     *  car's own cameras until a reboot. Only read when the head unit is a BYD100F
+     *  ([com.overdrive.app.camera.Byd100fParkedSentryGate]). */
+    @JvmStatic
+    fun isByd100fParkedSentryEnabled(): Boolean =
+        try {
+            (loadConfig().optJSONObject("surveillance")?.optBoolean(
+                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false)) ?: false
+        } catch (t: Throwable) { false }
+
     /** The hotspot config section — the USER'S INTENT for the WiFi hotspot:
      *  {enabled, ssid, password, dataCapMb, dataUsedBytes, proxySystemWide,
      *   proxyForClients, autoStartBoot, keepAlive, suppressedByHotspot,

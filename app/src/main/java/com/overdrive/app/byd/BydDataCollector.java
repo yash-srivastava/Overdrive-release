@@ -15629,17 +15629,19 @@ public class BydDataCollector {
 
     /**
      * #1911: the Energy device re-sends unchanged values about 6 times a second, which filled most
-     * of a 1.5 MB log upload. Each id's first event, every value change and the first event after
-     * 30 s of silence still log in full; plain repeats become one count line per minute.
+     * of a 1.5 MB log upload. Each id's first event and the first event after 30 s of silence still
+     * log in full; plain repeats become one count line per minute. On BYD100F two ids
+     * (0x36d00020, 0x36d00028) also CHANGE value ~10 times a second (87% of a fresh upload), so a
+     * value change logs at most once per 10 s per id; held-back changes are counted in that line.
      */
     private final com.overdrive.app.logging.LogFloodGate energyDiagnosticGate =
-            new com.overdrive.app.logging.LogFloodGate(60_000L, 30_000L, 64);
+            new com.overdrive.app.logging.LogFloodGate(60_000L, 30_000L, 10_000L, 64);
 
     private void logEnergyDiagnostic(String key, String value, String line) {
         com.overdrive.app.logging.LogFloodGate.Verdict verdict =
                 energyDiagnosticGate.offer(key, value, System.nanoTime() / 1_000_000L);
         if (verdict.summary != null) {
-            logger.info("[mode-diag] energy events unchanged: " + verdict.summary);
+            logger.info("[mode-diag] energy events not logged: " + verdict.summary);
         }
         if (verdict.log) logger.info(line);
     }

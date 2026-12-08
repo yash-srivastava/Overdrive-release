@@ -2463,6 +2463,8 @@ public class HttpServer {
             com.overdrive.app.surveillance.SafeLocationManager.getInstance();
         status.put("safeZoneSuppressed", CameraDaemon.isSafeZoneSuppressed());
         status.put("inSafeZone", safeMgr.isInSafeZone());
+        // BYD100F (#1911): parked Surveillance held off (no opt-in) — shown as unavailable.
+        status.put("byd100fParkedSentryBlocked", CameraDaemon.isByd100fParkedSentryBlocked());
         if (safeMgr.getCurrentZoneName() != null) {
             status.put("safeZoneName", safeMgr.getCurrentZoneName());
         }
