@@ -206,6 +206,16 @@
 .wb-docstate[data-state="status_new"], .wb-docstate[data-state="status_unsaved"] { background: var(--warning-soft); color: var(--status-warning); }
 .wb-docstate[data-state="status_saved"], .wb-docstate[data-state="status_saved_shown"] { background: var(--status-success-container); color: var(--status-success); }
 .wb-mtabs-row { display: none; }
+/* Pinned, the preview reads as one block with the bars above it: a band in the page colour from the page header down,
+   under the section tabs and behind the card (its surface moves onto ::after, above the band), so nothing scrolls by in
+   the gaps or at the card's corners. The band takes taps too, so none land on a control hidden under it. */
+.wb .wb-preview { overflow: visible; background: none; box-shadow: none; }
+.wb-preview::before, .wb-preview::after { content: ''; position: absolute; z-index: -1; }
+.wb-preview::before { left: -16px; right: -16px; top: calc(-1px - var(--tabs-h, 48px) - 16px); bottom: -1px; background: var(--page); }
+.wb-preview::after {
+    left: -1px; top: -1px; right: -1px; bottom: -1px; border-radius: inherit; box-shadow: var(--tile-shadow); pointer-events: none;
+    background-color: var(--tile); background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+}
 
 /* the car screen: the overlay's own look, night or day */
 .wb-stage {
@@ -477,8 +487,16 @@
 .wb.wb-narrow .wb-sim { margin-top: 0; }
 .wb.wb-narrow[data-panel="layers"] .wb-left, .wb.wb-narrow[data-panel="edit"] .wb-right { display: flex; }
 .wb.wb-narrow[data-panel="data"] .wb-sim { display: block; }
-.wb.wb-narrow .wb-stagehead { grid-template-areas: "ctl save"; padding: 12px 12px 10px 14px; }
+/* the saved state takes its own row, on one line, so the card keeps its height as it changes (a jump moved layers off the finger) */
+.wb.wb-narrow .wb-stagehead { grid-template-areas: "ctl save" "state state"; padding: 12px 12px 10px 14px; }
 [dir="rtl"] .wb.wb-narrow .wb-stagehead { padding: 12px 14px 10px 12px; }
+.wb.wb-narrow .wb-st-ctl { display: contents; }
+.wb.wb-narrow .wb-st-ctl > * { margin: 0; }
+.wb.wb-narrow #wbTheme { grid-area: ctl; justify-self: start; }
+.wb.wb-narrow .wb-docstate { grid-area: state; justify-self: start; display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (min-width: 600px) {
+    .wb.wb-narrow .wb-stagehead { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ctl state save"; }
+}
 .wb.wb-narrow .wb-st-title, .wb.wb-narrow .wb-zoom, .wb.wb-narrow .wb-meter { display: none; }
 .wb.wb-narrow .wb-save-long { display: none; }
 .wb.wb-narrow .wb-save-short { display: inline; }
