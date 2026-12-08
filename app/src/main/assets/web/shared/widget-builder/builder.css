@@ -2,6 +2,12 @@
    the car-screen stage with its glass shell, the layer list and the community grid. Colours come from the design
    tokens only; the stage and the template thumbnails draw the car's own night/day look. */
 
+/* The car's widget faces (GlassFonts: Barlow 500/600/700 with tabular digits), from glasskit's APK assets through
+   the daemon's /shared/fonts/ route. Only the canvases use them: engine.js draws text in Barlow. */
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-feature-settings: "tnum"; src: url('../fonts/barlow-500.ttf?v=1') format('truetype'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-feature-settings: "tnum"; src: url('../fonts/barlow-600.ttf?v=1') format('truetype'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 700; font-feature-settings: "tnum"; src: url('../fonts/barlow-700.ttf?v=1') format('truetype'); }
+
 .wb-page .main-content > .page-body { overflow: visible; }   /* the pinned preview sticks to the page, not this box */
 .wb-page { --wb-stage-bg: linear-gradient(160deg, #13212A 0%, #0B141A 55%, #070D10 100%); }
 .wb-page[data-wb-look="day"] { --wb-stage-bg: linear-gradient(160deg, #E9EEEA 0%, #D9E2DD 55%, #C9D4CE 100%); }

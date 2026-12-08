@@ -1135,7 +1135,7 @@
     if (mineRaf) return;
     mineRaf = requestAnimationFrame(() => {
       mineRaf = 0;
-      const sh = shownOpts(), look = S.theme + '/' + S.units.distance + '/' + S.units.tyre + '/' + sh.lang;
+      const sh = shownOpts(), look = S.theme + '/' + S.units.distance + '/' + S.units.tyre + '/' + sh.lang + '/' + ODW.facesLoaded();
       $$('#wbMine canvas.wb-item-preview').forEach(cv => {
         if (cv._painted === look || !cv._doc) return;
         if (ODW.renderStill(cv, cv._doc, Object.assign({ theme: S.theme, units: S.units }, sh))) cv._painted = look;
@@ -2622,6 +2622,15 @@
     setTheme(S.theme);
     renderStageText();
     renderMine();
+    // the car's Barlow (builder.css) loads on first use: once it's in, the stage and every preview draw again
+    ODW.loadFaces().then(ok => {
+      if (!ok) return;
+      dirty = true;
+      kick();
+      renderTemplates();
+      paintMine();
+      if (window.WidgetCommunity && WidgetCommunity.repaint) WidgetCommunity.repaint();
+    });
     const catalog = withTimeout(api('GET', '/api/widgets/signals'), 8000).then(r => (r && r.ok ? r.data : null));
     const tpls = fetchJson('/shared/widget-builder/templates/index.json').then(list => {
       if (!Array.isArray(list)) return [];
