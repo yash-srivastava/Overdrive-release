@@ -40,6 +40,9 @@ BYD.recording = {
         // recording.rectifyStrength. Default 0 here so the dirty-diff
         // baseline is a real number even before loadConfig() fires.
         rectifyStrength: 0,
+        // Car-on recording width (0 = native): recording.outputWidth, saved on Apply like the
+        // other Quality settings.
+        outputWidth: 0,
         // Clip segment length in minutes (2/5/10). Shared with the
         // surveillance page via recording.segmentDurationMinutes — one control
         // governs both ACC-on dashcam and ACC-off surveillance rotation.
@@ -279,6 +282,12 @@ BYD.recording = {
             } else if (!reload) {
                 this.config.rectifyStrength = 0;
             }
+            if (recording) {
+                const outputWidth = this.normalizeDrivingOutput(recording).outputWidth;
+                this.config.outputWidth = outputWidth;
+                if (reload && this.savedConfig) this.savedConfig.outputWidth = outputWidth;
+                this.renderDrivingOutput(this.config);
+            }
             if (reload && recording && typeof recording.segmentDurationMinutes === 'number') {
                 let duration = recording.segmentDurationMinutes;
                 if (duration !== 2 && duration !== 5 && duration !== 10) duration = 2;
@@ -458,6 +467,27 @@ BYD.recording = {
         }, 200);
     },
 
+    /** recording.outputWidth as the page keeps it (unknown width = native). */
+    normalizeDrivingOutput(rec) {
+        var w = parseInt(rec.outputWidth);
+        if ([1920, 1600, 1280, 960].indexOf(w) < 0) w = 0;
+        return { outputWidth: w };
+    },
+
+    /** Marks the button for the given outputWidth. */
+    renderDrivingOutput(cfg) {
+        var d = this.normalizeDrivingOutput(cfg || {});
+        document.querySelectorAll('#outputWidthBtns .btn-toggle').forEach(btn =>
+            btn.classList.toggle('active', btn.dataset.value === String(d.outputWidth)));
+    },
+
+    /** Car-on recording width (0 = native); Apply saves it, it applies at the next drive. */
+    setOutputWidth(width) {
+        this.config.outputWidth = this.normalizeDrivingOutput({ outputWidth: width }).outputWidth;
+        this.renderDrivingOutput(this.config);
+        this.markChanged();
+    },
+
     /** Renders the DiLink 5 fisheye slider + label for a 0..100 value. */
     showDl5FisheyeStrength(value) {
         var v = parseInt(value);
@@ -504,7 +534,8 @@ BYD.recording = {
      */
     _recTabFieldMap: {
         capture: ['recordingMode', 'proximityGuard'],
-        quality: ['recordingQuality', 'recordingCodec', 'cameraFps', 'rectifyStrength', 'segmentDurationMinutes'],
+        quality: ['recordingQuality', 'recordingCodec', 'cameraFps', 'rectifyStrength', 'segmentDurationMinutes',
+                  'outputWidth'],
         oem:     ['oemRecordingMode', 'oemFpsMode', 'oemFps', 'oemProximityIdle']
     },
 
@@ -628,6 +659,8 @@ BYD.recording = {
             postValue.textContent = BYD.i18n.t('recording.unit_seconds', {n: postSlider.value});
             document.getElementById('timelinePost').textContent = BYD.i18n.t('recording.unit_seconds', {n: postSlider.value});
         }
+
+        this.renderDrivingOutput(this.config);
 
         // Lens-dewarp slider (shared with surveillance flow).
         var rectifySlider = document.getElementById('rectifySlider');
@@ -988,7 +1021,8 @@ BYD.recording = {
                     ? this.config.rectifyStrength : 0;
                 if (rectifyToSave < 0) rectifyToSave = 0;
                 if (rectifyToSave > 100) rectifyToSave = 100;
-                const unifiedData = { rectifyStrength: rectifyToSave };
+                const unifiedData = { rectifyStrength: rectifyToSave,
+                    outputWidth: this.normalizeDrivingOutput(this.config).outputWidth };
                 if (qualityRejectedFields.indexOf('recordingCodec') === -1) {
                     unifiedData.codec = this.config.recordingCodec;
                 }

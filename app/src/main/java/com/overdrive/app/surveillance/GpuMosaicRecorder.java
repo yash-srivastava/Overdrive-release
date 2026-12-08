@@ -392,8 +392,9 @@ public class GpuMosaicRecorder {
     // with these constants baked in — no per-frame uniform write needed.
     private final float[] quadrantStripOffsetX;
     private final String fragmentShader;
-    private final int viewportWidth;
-    private final int viewportHeight;
+    // The encoder size; changes only through setViewportSize while no encoder surface is bound.
+    private volatile int viewportWidth;
+    private volatile int viewportHeight;
     private static final float[] DEFAULT_QUADRANT_STRIP_OFFSET_X = {
         0.75f, 0.50f, 0.00f, 0.25f
     };
@@ -1962,6 +1963,22 @@ public class GpuMosaicRecorder {
         this.rectifyK1 = k1;
         this.rectifyK2 = k2;
         this.uniformsDirty.set(true);
+    }
+
+    /**
+     * Draws the mosaic at a new encoder size (the car-on recording size, RecordingOutput). Call
+     * only between releaseEncoderSurface() and init() with the new encoder, so no frame is drawn
+     * at a size that does not match the surface. The size keeps the profile's aspect, so the
+     * shader (windshield crop) built at construction stays valid. The CPU engine follows it too:
+     * below the native size its frames go through the resampling path (nativeRemap), since the
+     * native-size tile copy needs srcW == 2 * viewportWidth.
+     */
+    public void setViewportSize(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        if (width == viewportWidth && height == viewportHeight) return;
+        logger.info("Mosaic size: " + viewportWidth + "x" + viewportHeight + " -> " + width + "x" + height);
+        viewportWidth = width;
+        viewportHeight = height;
     }
 
     /** Mosaic width in pixels. */
