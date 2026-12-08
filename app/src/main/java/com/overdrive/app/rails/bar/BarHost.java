@@ -358,6 +358,9 @@ public final class BarHost {
         watchPackages();
         watchDisplay(dm);
         watchSystem();
+        RotateSupport.get().addListener(rotateChanged);
+        long rotateMs = RotateSupport.get().msUntilForgotten();
+        if (rotateMs > 0L) state.postDelayed(rotateForget, rotateMs + 1_000L);
         RailsExtensions.register(BarContract.EXTENSION, stub);
         if (spec.enabled && platform == BarContract.PLATFORM_OK) {
             setPhase(BarContract.PHASE_WAITING, "start");
@@ -371,6 +374,7 @@ public final class BarHost {
         if (ended) return;
         ended = true;
         RailsExtensions.unregister(BarContract.EXTENSION, stub);
+        RotateSupport.get().removeListener(rotateChanged);
         CountDownLatch done = new CountDownLatch(1);
         Handler s = state;
         if (s != null) {
@@ -1752,8 +1756,26 @@ public final class BarHost {
             s.reason = reason;
             s.sinceMs = phaseSince;
             s.screenOff = screenOff != null ? screenOff.capability() : BarContract.SCREEN_OFF_NONE;
+            s.screenRotate = RotateSupport.get().unsupported() ? BarContract.SCREEN_ROTATE_NONE
+                    : BarContract.SCREEN_ROTATE_TOGGLE;
         }
     }
+
+    // lv2-rotate: the launcher hears at once when core finds the screen doesn't turn, and again when it forgets that.
+    private final Runnable rotateChanged = () -> {
+        Handler s = state;
+        if (s != null && !ended) s.post(this::rotateRepublish);
+    };
+
+    private void rotateRepublish() {
+        if (ended) return;
+        publishAndSend();
+        state.removeCallbacks(rotateForget);
+        long ms = RotateSupport.get().msUntilForgotten();
+        if (ms > 0L) state.postDelayed(rotateForget, ms + 1_000L);
+    }
+
+    private final Runnable rotateForget = this::rotateRepublish;
 
     private void publishAndSend() {
         publish();

@@ -45,8 +45,10 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
  * Fan-only, max cooling and purify have no verified read-back on these cars: the path's acceptance confirms them.
  * The screen's rotation runs the vehicle-control catalog's {@code infotainment_rotation} in this process with a
- * "toggle" ({@link #CATALOG}), as key mapping and automations do: the catalog's command cache picks the orientation
- * and keeps the next one, and the car has no orientation to read back.
+ * "toggle" ({@link #CATALOG}), as key mapping and automations do: the toggle turns from where the screen stands
+ * ({@code ScreenOrientation}), else from the catalog's command cache, and the turn is confirmed when the screen reads
+ * the other way within {@link #ROTATE_READBACK_MS} (accepted only, where it can't be read). A setter that fails, or no
+ * route, marks the screen as one that doesn't turn ({@code RotateSupport}), for the bar's key.
  */
 final class RailsCommandRunner {
     private static final long POLL_MS = 300L;
@@ -572,9 +574,9 @@ final class RailsCommandRunner {
                         "{\"action\":\"set_temp\",\"zone\":%d,\"temp\":%.1f}", c.intArg, t), null, 6_000L, false);
             }
             case VehicleCommand.ROTATE_SCREEN:
-                // The bar's Rotate screen key: the catalog's toggle, whose command cache key mapping shares.
+                // The bar's Rotate screen key: the catalog's toggle, as key mapping's, confirmed when the screen turns.
                 if (c.intArg != 0 || c.intArg2 != 0) throw new IllegalArgumentException("rotate");
-                return new Route(CATALOG + ROTATION_CONTROL, TOGGLE, null, 0L, false);
+                return new Route(ROTATION_ROUTE, TOGGLE, null, ROTATE_READBACK_MS, false);
             // ── The full climate controls (100..113): the climate and seat actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
@@ -641,7 +643,13 @@ final class RailsCommandRunner {
     static final String CATALOG = "catalog:";
     /** The catalog's centre-screen orientation (horizontal, vertical, or a toggle between them). */
     static final String ROTATION_CONTROL = "infotainment_rotation";
+    static final String ROTATION_ROUTE = CATALOG + ROTATION_CONTROL;
     static final String TOGGLE = "toggle";
+    /**
+     * How long a turn may take to show on display 0 (BYD's screen moves for a few seconds before Android turns its
+     * display), before a screen that can be read and didn't turn counts as not turned.
+     */
+    static final long ROTATE_READBACK_MS = 10_000L;
 
     /** How long a climate control's new state may take to read back. */
     private static final long READBACK_MS = 6_000L;
@@ -677,8 +685,8 @@ final class RailsCommandRunner {
         public JSONObject execute(Route route) throws Exception {
             // the emulator's scripted car (debug builds only)
             com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
+            if (ROTATION_ROUTE.equals(route.path)) return rotate(route.body, debug != null && debug.active() ? debug : null);
             if (debug != null && debug.active()) return debug.execute(route.path, route.body);
-            if (route.path.startsWith(CATALOG)) return runCatalog(route.path.substring(CATALOG.length()), route.body);
             ByteArrayOutputStream buf = new ByteArrayOutputStream(512);
             com.overdrive.app.server.VehicleControlApiHandler.handle("POST", route.path, route.body, buf);
             JSONObject body = jsonBody(buf.toByteArray());
@@ -687,14 +695,18 @@ final class RailsCommandRunner {
         }
 
         /**
-         * Catalog entity {@code key} with {@code payload}, as key mapping runs one: the entity builds the command from
-         * the car's snapshot (a "toggle" from its command cache), the router runs it on the car's local path with its
-         * driving gates, and the cache keeps what reached the car. The reply is shaped like the API paths' replies.
+         * The rotation toggle ({@code payload}), as key mapping runs it: the catalog's entity picks the orientation from
+         * where the screen stands now (else its command cache), the router runs it on the car's local path with its
+         * driving gates (the debug car instead, in a debug build), the cache keeps what reached the car, and the
+         * outcome marks or clears the screen as one that doesn't turn. The reply is shaped like the API paths' replies,
+         * with the orientation asked for ({@code rotation}) for the read-back.
          */
-        static JSONObject runCatalog(String key, String payload) {
+        static JSONObject rotate(String payload, @androidx.annotation.Nullable
+                com.overdrive.app.rails.widgets.DebugCarHooks debug) {
             com.overdrive.app.mqtt.VehicleControlCatalog.ControlEntity entity =
-                    com.overdrive.app.mqtt.VehicleControlCatalog.get(key);
-            if (entity == null) return catalogReply(false, "not_supported", "no control " + key);
+                    com.overdrive.app.mqtt.VehicleControlCatalog.get(ROTATION_CONTROL);
+            if (entity == null) return catalogReply(false, "not_supported", "no control " + ROTATION_CONTROL);
+            int before = com.overdrive.app.byd.ScreenOrientation.read();
             BydVehicleData snap = null;
             try {
                 BydDataCollector col = BydDataCollector.getInstance();
@@ -703,13 +715,71 @@ final class RailsCommandRunner {
                 // The entity builds without it.
             }
             com.overdrive.app.mqtt.VehicleControlCatalog.ControlAction action = entity.toAction(null, payload, snap);
-            if (action == null || action.command == null) return catalogReply(false, "not_supported", "no action");
-            com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult r =
-                    com.overdrive.app.byd.routing.VehicleCommandRouter.getInstance().executeSdkOnly(action.command);
-            // What reached the car is where the next toggle starts (not a press a gate refused).
-            action.commitIfAttempted(r.outcome);
-            return catalogReply(r.outcome == com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome.SUCCESS,
-                    r.outcome.name().toLowerCase(Locale.ROOT), r.displayMessage);
+            if (action == null || !(action.command
+                    instanceof com.overdrive.app.byd.routing.VehicleCommandRouter.InfotainmentRotationCommand)) {
+                return catalogReply(false, "not_supported", "no action");
+            }
+            int rotation = ((com.overdrive.app.byd.routing.VehicleCommandRouter.InfotainmentRotationCommand)
+                    action.command).rotation;
+            JSONObject reply;
+            com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome outcome;
+            if (debug != null) {
+                reply = debug.execute(ROTATION_ROUTE, "{\"rotation\":" + rotation + "}");
+                outcome = outcomeOf(reply.optString("outcome", ""));
+            } else {
+                com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult r =
+                        com.overdrive.app.byd.routing.VehicleCommandRouter.getInstance().executeSdkOnly(action.command);
+                outcome = r.outcome;
+                reply = catalogReply(r.outcome == com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome.SUCCESS,
+                        r.outcome.name().toLowerCase(Locale.ROOT), r.displayMessage);
+            }
+            // What reached the car is where the next toggle starts when the screen can't be read (not a refused press).
+            action.commitIfAttempted(outcome);
+            String out = outcome != null ? outcome.name().toLowerCase(Locale.ROOT) : reply.optString("outcome", "");
+            com.overdrive.app.rails.bar.RotateSupport.get().record(out, reply.optString("message", ""));
+            try {
+                reply.put("rotation", rotation);
+            } catch (org.json.JSONException impossible) {
+                // A plain int.
+            }
+            LOG.info("Rotate screen: " + orientationName(before) + " now, asked for "
+                    + (rotation == BydDataCollector.PAD_ROTATION_VERTICAL ? "vertical" : "horizontal")
+                    + (before == com.overdrive.app.byd.ScreenOrientation.UNKNOWN ? " (from the last one asked for)" : "")
+                    + ": " + out);
+            return reply;
+        }
+
+        private static final DaemonLogger LOG = DaemonLogger.getInstance("LauncherRails");
+
+        private static String orientationName(int o) {
+            return o == com.overdrive.app.byd.ScreenOrientation.UPRIGHT ? "upright"
+                    : o == com.overdrive.app.byd.ScreenOrientation.LANDSCAPE ? "landscape" : "orientation unknown";
+        }
+
+        /** The router's outcome a debug car's reply names ("success", "failed", "not_supported", …), or null. */
+        @androidx.annotation.Nullable
+        static com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome outcomeOf(String name) {
+            for (com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome o
+                    : com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome.values()) {
+                if (o.name().equalsIgnoreCase(name)) return o;
+            }
+            return null;
+        }
+
+        /**
+         * A turn to {@code rotation} (the catalog's orientation code) as the screen reads now ({@code orientation}, a
+         * {@code ScreenOrientation} value): YES once it stands that way, NO while it stands the other way, UNKNOWN when
+         * either is unknown (the turn then counts as accepted).
+         */
+        static int rotationReadback(int rotation, int orientation) {
+            if (orientation == com.overdrive.app.byd.ScreenOrientation.UNKNOWN) return UNKNOWN;
+            if (rotation == BydDataCollector.PAD_ROTATION_VERTICAL) {
+                return orientation == com.overdrive.app.byd.ScreenOrientation.UPRIGHT ? YES : NO;
+            }
+            if (rotation == BydDataCollector.PAD_ROTATION_HORIZONTAL) {
+                return orientation == com.overdrive.app.byd.ScreenOrientation.LANDSCAPE ? YES : NO;
+            }
+            return UNKNOWN;
         }
 
         /** {@code success}, {@code outcome} (the router's, in lower case) and {@code message}, as the API paths reply. */
@@ -740,6 +810,11 @@ final class RailsCommandRunner {
 
         @Override
         public int readback(VehicleCommand c, JSONObject reply) {
+            if (c.type == VehicleCommand.ROTATE_SCREEN) {
+                // display 0 itself (the debug car turns the emulator's): the screen stands the way asked for
+                return rotationReadback(reply != null ? reply.optInt("rotation", 0) : 0,
+                        com.overdrive.app.byd.ScreenOrientation.read());
+            }
             com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
             if (debug != null && debug.active()) return debug.readback(c, reply);
             if (c.type < VehicleCommand.CLIMATE_SET_FAN) return readback(c);

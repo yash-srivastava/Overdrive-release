@@ -13,7 +13,8 @@ public final class BarContract {
     /**
      * Contract version. Parcels only ever append fields; IRailsBar only ever appends calls. 2: launchCore. 3:
      * renewSurface. 4: {@link BarState#screenOff}. 5: core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}
-     * (the bar's Rotate screen key), so a launcher shows that key only with a core this new or newer.
+     * (the bar's Rotate screen key), so a launcher shows that key only with a core this new or newer, and says in
+     * {@link BarState#screenRotate} whether this head unit's screen turns.
      */
     public static final int VERSION = 5;
 
@@ -124,6 +125,15 @@ public final class BarContract {
      * front, a blind-spot or camera view, ACC on, and after a while.
      */
     public static final int SCREEN_OFF_BACKLIGHT = 1;
+
+    // ── Rotate screen ({@link BarState#screenRotate}) ──────────────────────────────────────────────────────────────
+    /** The Rotate screen key can't turn the screen here: a core older than VERSION 5, or one that found it doesn't. */
+    public static final int SCREEN_ROTATE_NONE = 0;
+    /**
+     * {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN} turns the screen the other way. Core goes back to this a
+     * day after it found the screen didn't, or with a new core version.
+     */
+    public static final int SCREEN_ROTATE_TOGGLE = 1;
 
     // ── Auto-hide ──────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int AUTOHIDE_OFF = 0;

@@ -21,8 +21,9 @@ import java.util.Calendar;
  * followed by {@code offline} to make the feed stop). lv2-drive2: the words {@code phev} (a plug-in hybrid: fuel, its
  * electric and fuel ranges, EV and HEV in turn while driving) and {@code rhd} (a right-hand-drive car) may follow, and
  * lv2-units: {@code fahrenheit} (a car whose climate shows °F), lv2-daynight: {@code day} (the sun up; it is down otherwise)
- * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a screen
- * that doesn't turn: the Rotate screen key is unsupported). It feeds the snapshot the mocks' values, moves while driving,
+ * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a car with
+ * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
+ * put); otherwise a turn turns the emulator's display. It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -305,15 +306,29 @@ public final class DebugCar implements DebugCarHooks {
             }
             return reply(true, "success", "Climate");
         }
-        // lv2-rotate: the bar's Rotate screen key reaches the catalog's orientation toggle; a car whose screen doesn't
-        // turn ("park norotate") has no route for it
+        // lv2-rotate: the bar's Rotate screen key, after the catalog chose the orientation from the screen ({"rotation":
+        // 1 horizontal, 2 vertical}): the emulator's display turns a moment later as a rotating screen's does (display 0
+        // upright at 1080x1920), so core's read-back sees it. "norotate" after the scene: a car with no route for it;
+        // "rotatefail": the setter refuses; "rotatestuck": the car takes it and the screen stays where it is.
         if (path.equals("catalog:infotainment_rotation")) {
             if (has("norotate")) return reply(false, "not_supported", "This screen doesn't turn");
-            // what the car was asked, for the emulator check
-            android.util.Log.i("DebugCar", "rotate screen " + body);
+            if (has("rotatefail")) return reply(false, "failed", "The setter refused it");
+            int rotation = req.optInt("rotation", 0);
+            android.util.Log.i("DebugCar", "rotate screen to " + (rotation == 2 ? "vertical" : "horizontal"));
+            if (!has("rotatestuck")) later(() -> turnDisplay(rotation == 2));
             return reply(true, "success", "Screen");
         }
         return reply(false, "not_supported", "Not on the debug car");
+    }
+
+    /** lv2-rotate: display 0 upright (1080x1920) or back to the emulator's own landscape size. */
+    private static void turnDisplay(boolean upright) {
+        try {
+            Process p = new ProcessBuilder("wm", "size", upright ? "1080x1920" : "reset").redirectErrorStream(true).start();
+            p.waitFor();
+        } catch (Throwable t) {
+            android.util.Log.w("DebugCar", "the display didn't turn: " + t);
+        }
     }
 
     /** Carries the change out a moment later, as a car's actuators do. */
