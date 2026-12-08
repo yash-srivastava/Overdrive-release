@@ -309,11 +309,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         float pack = Float.NaN;
         if (vd != null && collector != null) {
             try {
-                double kw = vd.hvBatteryPowerKw;
-                boolean engineFresh = vd.enginePowerAtMs > 0
-                        && System.currentTimeMillis() - vd.enginePowerAtMs < 15_000L;
-                // As the HTTP summary: without a pack reading a battery-electric car's engine device reports the bus.
-                if (Double.isNaN(kw) && engineFresh && out.phev == NO) kw = vd.enginePowerKw;
+                double kw = packOrBusKw(vd.hvBatteryPowerKw, vd.enginePowerKw, vd.enginePowerAtMs,
+                        System.currentTimeMillis(), out.phev);
                 kw = collector.displayPackPowerKw(kw);
                 pack = finite(kw) && Math.abs(kw) < 1_000 ? round(kw, 10f) : Float.NaN;
             } catch (Throwable unavailable) {
@@ -321,6 +318,46 @@ final class DaemonVehicleSource implements RailsHost.Source {
             }
         }
         out.packPowerKw = pack;
+        notePower(pack, vd, out.phev);
+    }
+
+    /** The engine device's bus power counts as power now this long after its read, as in the HTTP summary. */
+    private static final long ENGINE_FRESH_MS = 15_000L;
+
+    /**
+     * The pack power before the display fallbacks, kW, or NaN: the pack reading (DiLink 5's voltage × current), else,
+     * on a car not known to be a plug-in hybrid, the engine device's net bus power while its read is under 15 s old, as
+     * the HTTP summary takes it. DiLink 3/4 have no pack reading, and the collector's poll reads the engine device every
+     * 5 s with the car on. A plug-in hybrid's ENGINE_POWER is its drive power, which the engine flow shows instead.
+     */
+    static double packOrBusKw(double packKw, double engineKw, long engineAtMs, long nowMs, int phev) {
+        if (!Double.isNaN(packKw)) return packKw;
+        boolean fresh = engineAtMs > 0 && nowMs - engineAtMs < ENGINE_FRESH_MS;
+        return fresh && phev != YES ? engineKw : Double.NaN;
+    }
+
+    // Feed thread: whether the last snapshot had a power reading (YES/NO), for the line that says when that changes.
+    private int powerKnown = UNKNOWN;
+
+    /**
+     * One line when the snapshot's power comes or goes, which is when the launcher's Power and Drive cards turn from
+     * "–" to a figure or back: at ACC on and off, or when the engine device stops answering.
+     */
+    private void notePower(float pack, BydVehicleData vd, int phev) {
+        int known = Float.isNaN(pack) ? NO : YES;
+        if (known == powerKnown) return;
+        powerKnown = known;
+        boolean packRead = vd != null && !Double.isNaN(vd.hvBatteryPowerKw);
+        long age = vd != null && vd.enginePowerAtMs > 0 ? System.currentTimeMillis() - vd.enginePowerAtMs : -1L;
+        if (known == YES) {
+            log.info("Launcher power: " + pack + " kW, from " + (packRead ? "the pack reading"
+                    : age >= 0 && age < ENGINE_FRESH_MS && phev != YES ? "the engine device's bus power"
+                    : "the DiLink 5 power fallback"));
+            return;
+        }
+        log.info("Launcher power: none (" + (vd == null ? "no vehicle data" : packRead ? "pack reading out of range"
+                : phev == YES ? "a plug-in hybrid without a pack reading"
+                : age < 0 ? "no engine power reading" : "engine power read " + (age / 1000) + " s ago") + ")");
     }
 
     private int gear(BydVehicleData vd) {
@@ -693,7 +730,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         configSoon = false;
         if (configDue(configAsked, now, configAt)) {
             configAt = now;
-            readConfig();
+            readConfig(collector);
             changed = true;
         }
         if (due(now, envAt, ENV_MS)) {
@@ -1127,7 +1164,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         }
     }
 
-    private void readConfig() {
+    private void readConfig(BydDataCollector collector) {
         try {
             JSONObject v = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
             String id = v.optString("modelId", "");
@@ -1140,12 +1177,10 @@ final class DaemonVehicleSource implements RailsHost.Source {
             // driveSide defaults to "rhd", so it decides only for a car that says neither.
             boolean configRhd = !"lhd".equalsIgnoreCase(v.optString("driveSide", "rhd"));
             next.rightHandDrive = com.overdrive.app.byd.DriveSide.rightHandDrive(configRhd) ? YES : NO;
-            // The manifest only: the collector's live PHEV probe takes locks that its SOH estimator also takes in
-            // the other order, so the reader stays out of it.
             JSONObject model = ModelManifest.find(id);
             String name = model != null ? model.optString("name", "") : "";
             next.modelName = name.isEmpty() ? null : name;
-            next.phev = model != null && model.has("phev") ? (model.optBoolean("phev", false) ? YES : NO) : UNKNOWN;
+            next.phev = phevOf(model, collector != null ? collector.fuelCapableHybridAsProbed() : null);
         } catch (Throwable unavailable) {
             // Keeps the last reading.
         }
@@ -1159,6 +1194,17 @@ final class DaemonVehicleSource implements RailsHost.Source {
         } catch (Throwable unavailable) {
             // Defaults apply in the feed.
         }
+    }
+
+    /**
+     * Whether the car is a plug-in hybrid, for the snapshot: the model manifest flags only its plug-in hybrids
+     * ({@code "phev": true}), so a model it lists without the flag is battery-electric. Without such a model (none
+     * picked, or one the manifest doesn't list) the collector's drivetrain verdict as it last probed it
+     * ({@code probedHybrid}, a field read), else unknown.
+     */
+    static int phevOf(JSONObject model, Boolean probedHybrid) {
+        if (model != null) return model.optBoolean("phev", false) ? YES : NO;
+        return probedHybrid == null ? UNKNOWN : probedHybrid ? YES : NO;
     }
 
     private void readEnv() {
