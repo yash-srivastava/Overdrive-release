@@ -161,4 +161,54 @@ class StatusPillModelTest {
         assertTrue(none.isEmpty)
         assertFalse(model { cameraVisible = false }.anyShown())
     }
+
+    @Test
+    fun theHomeKeepsItsRecordingChipsWithTheFloatingCameraSwitchOff() {
+        // the camera switch is the floating pill's, over other apps: the home's REC chip (its recording panel's way in)
+        // stays, and the microphone and clip with it by their own rules
+        val off = input {
+            mode = "CONTINUOUS"; isRecording = true; audioEnabled = true; capturing = true
+            replayConfigured = true; replay = "recording"; tripEnabled = true; tripActive = true; cameraVisible = false
+        }
+        assertFalse(StatusPillModel.of(off).recShown)
+        val home = StatusPillModel.home(off)
+        assertTrue(home.recShown)
+        assertTrue(home.micShown)
+        assertTrue(home.clipShown)
+        val chips = home.homeStatus(labels)
+        assertEquals(4, chips.size())
+        assertEquals(HomeStatus.KIND_REC, chips.kind(0))
+        assertEquals(HomeStatus.TONE_LIVE, chips.tone(0))
+        // the floating pill's input is left as it was
+        assertFalse(off.cameraVisible)
+        // with nothing set the home still has the OFF anchor
+        assertEquals("OFF", StatusPillModel.home(input { mode = "NONE"; cameraVisible = false }).homeStatus(labels).label(0))
+    }
+
+    @Test
+    fun theHomeStillFollowsTheClipAndTripSwitches() {
+        val home = StatusPillModel.home(input {
+            mode = "CONTINUOUS"; isRecording = true; replayConfigured = true; tripEnabled = true; tripActive = true
+            cameraVisible = false; replayVisible = false; tripVisible = false
+        })
+        assertTrue(home.recShown)
+        assertFalse(home.clipShown)
+        assertFalse(home.tripShown)
+        assertEquals(1, home.homeStatus(labels).size())
+    }
+
+    @Test
+    fun aCopyHasEveryField() {
+        val a = input {
+            cameraVisible = false; tripVisible = false; replayVisible = false; actionBarOpen = true; mode = "DRIVE_MODE"
+            isRecording = true; modeActive = true; pipelineRunning = true; wedged = true; gear = "R"
+            audioEnabled = true; capturing = true; audioFailedRecently = true; replayConfigured = true; replay = "saved"
+            tripEnabled = true; tripActive = true
+        }
+        val b = a.copy()
+        for (f in StatusPillModel.Input::class.java.declaredFields) {
+            if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+            assertEquals(f.name, f.get(a), f.get(b))
+        }
+    }
 }

@@ -10,7 +10,9 @@ import java.util.Arrays;
 /**
  * The main app's status chips for the home's header ({@link BarContract#ACTION_HOME_STATUS}): one per segment its
  * floating pill shows, in the pill's order, each a kind, a tone and the pill's own label (already in the app's
- * language). Immutable; {@link #of} drops anything malformed, so a bad extra shows nothing rather than garbage.
+ * language). The recording chip is always there while the car is on: Settings → Status overlay's camera switch is the
+ * floating pill's, over other apps, and the chip is the way into the home's recording controls. Immutable; {@link #of}
+ * drops anything malformed, so a bad extra shows nothing rather than garbage.
  */
 public final class HomeStatus {
     /** Dashcam recording (its label is the mode: off, recording or proximity). */

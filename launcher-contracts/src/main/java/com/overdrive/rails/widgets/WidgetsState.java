@@ -12,8 +12,8 @@ import java.util.Objects;
 /**
  * What the launcher's home widgets need beyond the vehicle snapshot, in sections ({@code SECTION_*}): the last or live
  * trip, the charging session, the next departure, the learned range, destinations, the shortcut keys, the seat
- * positions and the weather. Core sends only the sections that changed ({@link #changed}), a few times a minute at
- * most; a client merges them with {@link #copyFrom}.
+ * positions, the weather and the dashcam recording. Core sends only the sections that changed ({@link #changed}), a
+ * few times a minute at most; a client merges them with {@link #copyFrom}.
  *
  * <p>Unknown values: ints are {@link #UNKNOWN}, floats NaN, times 0, strings null. Yes/no fields hold {@link #YES},
  * {@link #NO} or {@link #UNKNOWN}. Nothing is guessed. Wire format: a header (seq, atMs, changed), then one
@@ -36,7 +36,13 @@ public final class WidgetsState implements Parcelable {
      * a newer launcher keeps {@link #weatherStatus} UNKNOWN; an older launcher skips it by its size prefix.
      */
     public static final int SECTION_WEATHER = 1 << 7;
-    public static final int SECTION_COUNT = 8;
+    /**
+     * Core's dashcam recording (WidgetsContract.VERSION 4): its recording mode, what that mode does now, and Settings →
+     * Status overlay's switches for the floating status pill. An older core never sends it, so a newer launcher keeps
+     * {@link #recMode} null and {@link #recStatus} UNKNOWN; an older launcher skips it by its size prefix.
+     */
+    public static final int SECTION_RECORDING = 1 << 8;
+    public static final int SECTION_COUNT = 9;
     public static final int SECTIONS_ALL = (1 << SECTION_COUNT) - 1;
 
     public static final int SPARK_MAX = 32;
@@ -67,6 +73,12 @@ public final class WidgetsState implements Parcelable {
      * position to ask for; LOADING: the first is on its way; UNAVAILABLE: fetches fail (offline) and none is cached.
      */
     public static final int WEATHER_READY = 1, WEATHER_NO_LOCATION = 2, WEATHER_LOADING = 3, WEATHER_UNAVAILABLE = 4;
+    /**
+     * recStatus: what the recording mode does now, by the floating status pill's rules. OFF: no mode is set; RECORDING:
+     * a recording is being written; ARMED: Proximity Guard waits for the radar; STANDBY: a mode is set and nothing is
+     * due now (Drive mode in P or R, or the car is off); FAULT: it should be recording and isn't.
+     */
+    public static final int REC_OFF = 0, REC_RECORDING = 1, REC_ARMED = 2, REC_STANDBY = 3, REC_FAULT = 4;
 
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     public long seq;
@@ -209,6 +221,17 @@ public final class WidgetsState implements Parcelable {
     /** The place's name from OverDrive's own geocoder (the owner's zone, or a cached town), or null. */
     @Nullable public String weatherPlace;
 
+    // ── RECORDING: core's dashcam recording, as its floating status pill shows and sets it ───────────────────────
+    /** The recording mode (WidgetsContract.REC_MODE_*; REC_MODE_NONE is off), or null when core can't say. */
+    @Nullable public String recMode;
+    /** REC_* or UNKNOWN. */
+    public int recStatus;
+    /**
+     * Settings → Status overlay: YES while the floating pill over other apps shows its camera (REC, with the microphone
+     * and clip), clip and trip segments; NO when the owner switched one off; UNKNOWN when core can't say.
+     */
+    public int overlayCamera, overlayReplay, overlayTrip;
+
     public WidgetsState() {
         reset(SECTIONS_ALL);
     }
@@ -265,6 +288,10 @@ public final class WidgetsState implements Parcelable {
             Arrays.fill(weatherHourPrecipPct, UNKNOWN); Arrays.fill(weatherHourIsDay, UNKNOWN);
             airAtMs = 0L; airPm25 = Float.NaN; airUsAqi = UNKNOWN; airEuAqi = UNKNOWN;
             weatherPlace = null;
+        }
+        if ((sections & SECTION_RECORDING) != 0) {
+            recMode = null; recStatus = UNKNOWN;
+            overlayCamera = UNKNOWN; overlayReplay = UNKNOWN; overlayTrip = UNKNOWN;
         }
     }
 
@@ -343,6 +370,10 @@ public final class WidgetsState implements Parcelable {
             airAtMs = o.airAtMs; airPm25 = o.airPm25; airUsAqi = o.airUsAqi; airEuAqi = o.airEuAqi;
             weatherPlace = o.weatherPlace;
         }
+        if ((sections & SECTION_RECORDING) != 0) {
+            recMode = o.recMode; recStatus = o.recStatus;
+            overlayCamera = o.overlayCamera; overlayReplay = o.overlayReplay; overlayTrip = o.overlayTrip;
+        }
     }
 
     /** The sections whose fields differ from {@code o}. */
@@ -389,6 +420,10 @@ public final class WidgetsState implements Parcelable {
             mask |= SECTION_SEATS;
         }
         if (weatherDiffers(o)) mask |= SECTION_WEATHER;
+        if (!Objects.equals(recMode, o.recMode) || recStatus != o.recStatus || overlayCamera != o.overlayCamera
+                || overlayReplay != o.overlayReplay || overlayTrip != o.overlayTrip) {
+            mask |= SECTION_RECORDING;
+        }
         return mask;
     }
 
@@ -513,6 +548,10 @@ public final class WidgetsState implements Parcelable {
                 p.writeString(weatherPlace);
                 break;
             }
+            case SECTION_RECORDING:
+                p.writeString(recMode); p.writeInt(recStatus);
+                p.writeInt(overlayCamera); p.writeInt(overlayReplay); p.writeInt(overlayTrip);
+                break;
             default:
                 break;
         }
@@ -614,6 +653,11 @@ public final class WidgetsState implements Parcelable {
             case SECTION_WEATHER:
                 readWeather(p, end);
                 break;
+            case SECTION_RECORDING:
+                recMode = WidgetParcels.readString(p, end); recStatus = WidgetParcels.readInt(p, end, u);
+                overlayCamera = WidgetParcels.readInt(p, end, u); overlayReplay = WidgetParcels.readInt(p, end, u);
+                overlayTrip = WidgetParcels.readInt(p, end, u);
+                break;
             default:
                 break;
         }
@@ -703,6 +747,6 @@ public final class WidgetsState implements Parcelable {
         return "WidgetsState{seq=" + seq + " changed=0x" + Integer.toHexString(changed) + " trip=" + tripKm + "km live="
                 + tripLive + " charge=" + chargeActive + " " + chargeAddedKwh + "kWh depart=" + departAtMs + " range="
                 + calibratedKm + " places=" + placeCount + " seats=" + seatCount + " weather=" + weatherStatus + "/"
-                + weatherCode + "}";
+                + weatherCode + " rec=" + recMode + "/" + recStatus + "}";
     }
 }

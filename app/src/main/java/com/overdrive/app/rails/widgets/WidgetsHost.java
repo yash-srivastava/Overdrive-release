@@ -35,11 +35,11 @@ import java.util.concurrent.Executors;
  *
  * <p>Feed: while a launcher is attached, a worker reads each section on its own period (the charging session every
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
- * climate bookings from the cloud every 15 min, the weather cache every few seconds) and sends only the sections that
- * changed, one way. With no client, nothing runs. The forecast itself is refreshed only while a launcher shows a
- * weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while the card shows that too
- * ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). Widget Builder docs: an index and one doc per call, so no
- * transaction grows large; a change of the store's version or of the app's language is announced.
+ * climate bookings from the cloud every 15 min, the weather cache every few seconds, the dashcam recording every
+ * second) and sends only the sections that changed, one way. With no client, nothing runs. The forecast itself is refreshed
+ * only while a launcher shows a weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while
+ * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). Widget Builder docs: an index and one doc
+ * per call, so no transaction grows large; a change of the store's version or of the app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
@@ -66,6 +66,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long DOCS_MS = 3_000L;
     /** lv2-weather: the weather cache (memory only; the fetch runs on its own thread when due). */
     private static final long WEATHER_MS = 5_000L;
+    /** The dashcam recording: a few field reads and the cached settings, so a change shows within a second. */
+    private static final long RECORDING_MS = 1_000L;
     private static final int MAX_CLIENTS = 4;
 
     private static WidgetsHost instance;
@@ -118,6 +120,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long tripAt, chargeAt, departAt, bookingsAt, rangeAt, placesAt, shortcutsAt, seatsAt, docsAt;
     private long unitsAt; // lv2-units
     private long weatherAt; // lv2-weather
+    private long recordingAt;
     private long docsVersion = Long.MIN_VALUE;
     @Nullable private String docsLang;
     private int interest;
@@ -331,6 +334,11 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // lv2-weather: the weather is the real one for the emulator's position, not the scripted car's
             sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0,
                     (interest & WidgetsContract.INTEREST_AIR) != 0, wall);
+            // the dashcam recording is core's own, not the scripted car's
+            if (all || due(now, recordingAt, RECORDING_MS)) {
+                recordingAt = now;
+                RecordingControls.fill(RecordingControls.DAEMON, scratch);
+            }
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -350,6 +358,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 weatherAt = now;
                 sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0,
                         (interest & WidgetsContract.INTEREST_AIR) != 0, wall); // lv2-aqi
+            }
+            if (all || due(now, recordingAt, RECORDING_MS)) {
+                recordingAt = now;
+                RecordingControls.fill(RecordingControls.DAEMON, scratch);
             }
         }
         int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;
@@ -404,7 +416,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     /** Read everything on the next tick (an action changed something). */
     private void refreshSoon() {
         worker.post(() -> {
-            tripAt = chargeAt = departAt = shortcutsAt = seatsAt = 0L;
+            tripAt = chargeAt = departAt = shortcutsAt = seatsAt = recordingAt = 0L;
             readAll(false);
         });
     }
@@ -429,6 +441,9 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 return true;
             case WidgetsContract.ACTION_SET_SHORTCUT: // lv2-fixmisc
                 return arg >= 0 && arg < com.overdrive.rails.widgets.WidgetsState.SHORTCUTS && (text == null || text.length() <= 128);
+            case WidgetsContract.ACTION_RECORDING_MODE:
+            case WidgetsContract.ACTION_STATUS_OVERLAY:
+                return RecordingControls.valid(action, arg, text);
             default:
                 return false;
         }
@@ -443,7 +458,14 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         String why = "";
         try {
             DebugCarHooks debug = DebugCarHooks.get();
-            if (action == WidgetsContract.ACTION_SET_SHORTCUT) {
+            if (RecordingControls.handles(action)) {
+                // the floating status pill's own controls: core's settings, not a car action, so for real with the
+                // debug car too
+                RecordingControls.Outcome o = RecordingControls.run(RecordingControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (action == WidgetsContract.ACTION_SET_SHORTCUT) {
                 // lv2-fixmisc: a setting, not a car action: saved for real with the debug car too
                 String why2 = setShortcut(arg, text);
                 if (why2 == null) { phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "saved"; }
