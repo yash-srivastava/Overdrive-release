@@ -268,12 +268,7 @@ class DaemonLauncher(
             "        if [ -f \"\$LOG_FILE\" ]; then",
             "          LOG_SZ=\$(stat -c%s \"\$LOG_FILE\" 2>/dev/null || echo 0)",
             "          if [ \"\$LOG_SZ\" -gt $LOG_MAX_BYTES ]; then",
-            // Keep one previous generation before truncating; cp, not mv, so the
-            // daemon's O_APPEND fd stays on this inode.
-            "            cp -f \"\$LOG_FILE\" \"\$LOG_FILE.1\" 2>/dev/null",
-            // Not `: >`: a failed redirect on a special builtin would end this poller.
-            "            true 2>/dev/null > \"\$LOG_FILE\"",
-            "            echo \"[\$(date)] Log truncated in place (was \${LOG_SZ} bytes)\" >> \"\$LOG_FILE\"",
+            *logArchiveLines("            ").toTypedArray(),
             "          fi",
             "        fi",
             "      fi",
@@ -350,12 +345,11 @@ class DaemonLauncher(
         )
 
         /**
-         * One-shot size guard for the TOP of a watchdog loop: truncates
-         * `$LOG_FILE` in place if it is already over [LOG_MAX_BYTES] before the
-         * daemon (re)starts. Complements [logRotateCoprocessLines] by catching a
-         * log left oversized by a prior run / SIGKILL before the next launch.
-         * Uses in-place truncate for the same O_APPEND-fd safety reason. A log this
-         * user cannot write is removed instead: no daemon of ours can hold it open.
+         * One-shot guard for the TOP of a watchdog loop, before the daemon (re)starts:
+         * archives what the last run wrote ([logArchiveBeforeStartLines]), so no restart,
+         * crash or redeploy loses it. Complements [logRotateCoprocessLines], which bounds
+         * the log while the daemon runs. A log this user cannot write is removed instead:
+         * no daemon of ours can hold it open.
          */
         fun logRotateGuardLines(): List<String> = listOf(
             "  if [ -f \"\$LOG_FILE\" ]; then",
@@ -363,15 +357,79 @@ class DaemonLauncher(
             // `>> $LOG_FILE`; the scratch dir is ours, so replace it.
             "    [ -w \"\$LOG_FILE\" ] || rm -f \"\$LOG_FILE\" 2>/dev/null",
             "    LOG_SZ=\$(stat -c%s \"\$LOG_FILE\" 2>/dev/null || echo 0)",
-            "    if [ \"\$LOG_SZ\" -gt $LOG_MAX_BYTES ]; then",
-            // Keep one previous generation, as in logRotateCoprocessLines.
-            "      cp -f \"\$LOG_FILE\" \"\$LOG_FILE.1\" 2>/dev/null",
-            // Not `: >`: a failed redirect on a special builtin exits the whole watchdog.
-            "      true 2>/dev/null > \"\$LOG_FILE\"",
-            "      echo \"[\$(date)] Log truncated in place (was \${LOG_SZ} bytes)\" >> \"\$LOG_FILE\"",
+            // Every (re)start archives what the last run wrote, so no restart, crash or
+            // redeploy loses the log history.
+            "    if [ \"\$LOG_SZ\" -gt 0 ]; then",
+            *logArchiveBeforeStartLines("      ").toTypedArray(),
             "    fi",
             "  fi"
         )
+
+        /** Where rotated logs go: dated gzip files in "logs/" beside the live log. */
+        // The cap counts the daemon archives only, not the whole logs/ folder: anything else
+        // stored there would otherwise push the folder over the cap and delete every archive.
+        const val LOG_ARCHIVE_DAYS = 3
+        const val LOG_ARCHIVE_MAX_KB = 307_200   // 300 MB for the daemon archives together
+
+        /** Sets `$LOG_GZIP` to 1 or 0, once per shell: toybox on API 28 head units has no gzip. */
+        private fun gzipProbeLine(): String =
+            "[ -n \"\$LOG_GZIP\" ] || { command -v gzip >/dev/null 2>&1 && LOG_GZIP=1 || LOG_GZIP=0; }"
+
+        /** The behaviour without archives: one previous copy (.1), then empty the live log in place. */
+        private fun logTruncateLines(): List<String> = listOf(
+            "cp -f \"\$LOG_FILE\" \"\$LOG_FILE.1\" 2>/dev/null",
+            // Not `: >`: a failed redirect on a special builtin would end the shell.
+            "true 2>/dev/null > \"\$LOG_FILE\"",
+            "echo \"[\$(date)] Log truncated in place (was \${LOG_SZ} bytes)\" >> \"\$LOG_FILE\"",
+        )
+
+        /** Drops archives older than [LOG_ARCHIVE_DAYS], then the oldest while over [LOG_ARCHIVE_MAX_KB]. */
+        private fun logPruneLines(): List<String> = listOf(
+            "find \"\$LOG_ARCH_DIR\" -name '*.log.gz' -mtime +$LOG_ARCHIVE_DAYS -exec rm -f {} \\; 2>/dev/null",
+            "while [ \"\$(ls -l \"\$LOG_ARCH_DIR\"/*.log.gz 2>/dev/null | awk '{s+=\$5} END {print int(s/1024)}')\" -gt $LOG_ARCHIVE_MAX_KB ] 2>/dev/null; do",
+            "  LOG_OLDEST=\$(ls -tr \"\$LOG_ARCH_DIR\"/*.log.gz 2>/dev/null | head -1)",
+            "  [ -n \"\$LOG_OLDEST\" ] || break",
+            "  rm -f \"\$LOG_OLDEST\"",
+            "done",
+        )
+
+        /**
+         * While the daemon runs (needs `$LOG_SZ`; called past [LOG_MAX_BYTES]): gzip the live log to
+         * logs/<name>-<stamp>.log.gz and empty it in place only when that archive was written, so
+         * the daemon's O_APPEND fd stays on this inode. Without gzip, or when it fails: the .1 copy
+         * and truncate, as before. Then prune.
+         */
+        fun logArchiveLines(indent: String): List<String> = (listOf(
+            "LOG_ARCH_DIR=\"\$(dirname \"\$LOG_FILE\")/logs\"",
+            "mkdir -p \"\$LOG_ARCH_DIR\" 2>/dev/null",
+            gzipProbeLine(),
+            "LOG_ARCH=\"\$LOG_ARCH_DIR/\$(basename \"\$LOG_FILE\" .log)-\$(date +%Y%m%d-%H%M%S).log.gz\"",
+            "if [ \"\$LOG_GZIP\" = 1 ] && gzip -c \"\$LOG_FILE\" > \"\$LOG_ARCH\" 2>/dev/null && [ -s \"\$LOG_ARCH\" ]; then",
+            "  true 2>/dev/null > \"\$LOG_FILE\"",
+            "  echo \"[\$(date)] Log archived to \$LOG_ARCH (was \${LOG_SZ} bytes)\" >> \"\$LOG_FILE\"",
+            "else",
+            "  rm -f \"\$LOG_ARCH\" 2>/dev/null",
+        ) + logTruncateLines().map { "  $it" } + listOf("fi") + logPruneLines()).map { indent + it }
+
+        /**
+         * Before a daemon (re)start, while it is not running (needs `$LOG_SZ` > 0): move the last
+         * run's log aside to logs/<name>-<stamp>.log and gzip that copy in the background, so the
+         * daemon starts at once. If the gzip fails, the copy becomes the .1 file. Without gzip: as
+         * before, the .1 copy and truncate, only past [LOG_MAX_BYTES].
+         */
+        fun logArchiveBeforeStartLines(indent: String): List<String> = (listOf(
+            "LOG_ARCH_DIR=\"\$(dirname \"\$LOG_FILE\")/logs\"",
+            "mkdir -p \"\$LOG_ARCH_DIR\" 2>/dev/null",
+            gzipProbeLine(),
+            "LOG_MOVED=\"\$LOG_ARCH_DIR/\$(basename \"\$LOG_FILE\" .log)-\$(date +%Y%m%d-%H%M%S).log\"",
+            "if [ \"\$LOG_GZIP\" = 1 ] && mv -f \"\$LOG_FILE\" \"\$LOG_MOVED\" 2>/dev/null; then",
+            "  echo \"[\$(date)] Last run's log moved to \$LOG_MOVED for archiving (was \${LOG_SZ} bytes)\" >> \"\$LOG_FILE\"",
+            "  (",
+            "    gzip -f \"\$LOG_MOVED\" 2>/dev/null || mv -f \"\$LOG_MOVED\" \"\$LOG_FILE.1\" 2>/dev/null",
+        ) + logPruneLines().map { "    $it" } + listOf(
+            "  ) </dev/null >/dev/null 2>&1 &",
+            "elif [ \"\$LOG_SZ\" -gt $LOG_MAX_BYTES ]; then",
+        ) + logTruncateLines().map { "  $it" } + listOf("fi")).map { indent + it }
 
         /**
          * Build the command used by the UI path to deploy a watchdog script.
