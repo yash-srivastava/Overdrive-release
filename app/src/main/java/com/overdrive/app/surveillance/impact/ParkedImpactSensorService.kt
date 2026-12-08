@@ -32,6 +32,8 @@ import java.util.concurrent.Executors
  * sidecar — this is a dumb pump whose lifecycle the daemon owns ([start]/[stop]). Unlike the
  * sidecar it streams nothing: detection runs here and only a confirmed hit crosses to the daemon,
  * as one HTTP call. Refuses to run on the stub accelerometer, whose canned waveform would fire.
+ * On DiLink 5 (no stub, one real 10 Hz accelerometer) the daemon passes [EXTRA_PLATFORM] and the
+ * watch uses that sensor with the detector tuned to its period.
  */
 class ParkedImpactSensorService : Service(), SensorEventListener {
 
@@ -45,6 +47,9 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
     private var samplesSinceHeartbeat = 0L
     private var lastHeartbeatMs = 0L
     private var sensorName = ""
+    private var pathLabel = ""
+    private var periodMs = ImpactDetector.NOMINAL_PERIOD_MS
+    private var diLink5Requested = false
     private val statusExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "parked-impact-status").apply { isDaemon = true }
     }
@@ -61,6 +66,7 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val sensitivity = intent?.getStringExtra(EXTRA_SENSITIVITY)
+        if (intent?.getStringExtra(EXTRA_PLATFORM) == PLATFORM_DILINK5) diLink5Requested = true
         ioHandler?.post { applySensitivity(sensitivity) }
         // The daemon's reconcile restarts us if the OS kills the process.
         return START_NOT_STICKY
@@ -83,7 +89,7 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
         val threshold = ImpactDetector.thresholdFor(sensitivity)
         if (registered && sensitivity == appliedSensitivity) return
         appliedSensitivity = sensitivity
-        detector = ImpactDetector(threshold)
+        detector = ImpactDetector(threshold, samplePeriodMs = periodMs)
         if (registered) {
             Log.i(TAG, "sensitivity=$sensitivity threshold=${threshold}m/s² (listener kept)")
             return
@@ -97,18 +103,27 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
         }
         sensorManager = sm
         val resolved = ImuSource.resolve(sm)
-        val accel = resolved.accelerometer
-        if (accel == null || !resolved.usableForDetection) {
-            Log.w(TAG, "no real inertial accelerometer — impact detection unavailable on this trim")
+        val single = if (!resolved.usableForDetection && diLink5Requested) {
+            ImuSource.resolveDiLink5(sm)
+        } else null
+        val path = ImpactSensorPath.select(resolved.usableForDetection, diLink5Requested, single != null)
+        val accel = if (path == ImpactSensorPath.DILINK5_SINGLE) single?.accelerometer
+            else resolved.accelerometer
+        if (path == null || accel == null) {
+            Log.w(TAG, "no real inertial accelerometer — impact detection unavailable on this trim " +
+                    "(dilink5=$diLink5Requested)")
             reportStatus("unavailable", 0L, "")
             stopSelf()
             return
         }
         sensorName = accel.name ?: "Accelerometer"
+        pathLabel = path.label
+        periodMs = ImpactDetector.effectivePeriodMs(SAMPLE_PERIOD_US, accel.minDelay)
+        detector = ImpactDetector(threshold, samplePeriodMs = periodMs)
         registered = sm.registerListener(this, accel, SAMPLE_PERIOD_US, ioHandler)
         lastHeartbeatMs = SystemClock.elapsedRealtime()
         samplesSinceHeartbeat = 0L
-        Log.i(TAG, "watching ${accel.name} at ${1_000_000 / SAMPLE_PERIOD_US} Hz, " +
+        Log.i(TAG, "watching ${accel.name} via $pathLabel at period=${periodMs}ms, " +
                 "sensitivity=$sensitivity threshold=${threshold}m/s² registered=$registered")
         if (registered) reportStatus("registered", 0L, sensorName)
         else { reportStatus("unavailable", 0L, sensorName); stopSelf() }
@@ -122,8 +137,9 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
             // Proves the sensor still delivers with the car off — the one thing not yet
             // confirmed on-car. A heartbeat with 0 samples means the HAL went quiet.
             val count = samplesSinceHeartbeat
+            val rateHz = count * 1000.0 / (now - lastHeartbeatMs)
             Log.i(TAG, "heartbeat: $count samples in ${(now - lastHeartbeatMs) / 1000}s")
-            reportStatus("sampling", count, sensorName)
+            reportStatus("sampling", count, sensorName, rateHz)
             samplesSinceHeartbeat = 0L
             lastHeartbeatMs = now
         }
@@ -137,7 +153,7 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    private fun reportStatus(state: String, samples: Long, name: String) {
+    private fun reportStatus(state: String, samples: Long, name: String, rateHz: Double = 0.0) {
         try {
             statusExecutor.execute {
                 try {
@@ -145,7 +161,9 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
                     conn.doOutput = true
                     conn.setRequestProperty("Content-Type", "application/json")
                     val body = JSONObject().put("state", state).put("samples", samples)
-                        .put("sensor", name).put("timestamp", System.currentTimeMillis()).toString()
+                        .put("sensor", name).put("timestamp", System.currentTimeMillis())
+                        .put("path", pathLabel).put("rateHz", Math.round(rateHz * 10) / 10.0)
+                        .toString()
                     conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                     val code = conn.responseCode
                     if (code !in 200..299) Log.w(TAG, "status report rejected: HTTP $code")
@@ -215,6 +233,9 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
         private const val STATUS_PATH = "/api/surveillance/impact/status"
 
         const val EXTRA_SENSITIVITY = "sensitivity"
+        /** Same contract as the RoadSense sidecar: [PLATFORM_DILINK5] enables the single-IMU path. */
+        const val EXTRA_PLATFORM = "platform"
+        const val PLATFORM_DILINK5 = "dilink5"
 
         private const val COMPONENT =
             "com.overdrive.app/com.overdrive.app.surveillance.impact.ParkedImpactSensorService"
@@ -223,7 +244,10 @@ class ParkedImpactSensorService : Service(), SensorEventListener {
         @JvmStatic
         fun start(sensitivity: String) {
             val safe = when (sensitivity) { "low", "high" -> sensitivity; else -> "medium" }
-            exec("am start-foreground-service -n $COMPONENT --es $EXTRA_SENSITIVITY $safe")
+            val platform = if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                " --es $EXTRA_PLATFORM $PLATFORM_DILINK5"
+            } else ""
+            exec("am start-foreground-service -n $COMPONENT --es $EXTRA_SENSITIVITY $safe$platform")
         }
 
         @JvmStatic

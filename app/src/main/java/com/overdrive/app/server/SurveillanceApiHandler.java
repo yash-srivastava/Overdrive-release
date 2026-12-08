@@ -47,7 +47,8 @@ public class SurveillanceApiHandler {
                 JSONObject report = new JSONObject(body == null ? "{}" : body);
                 com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
                         report.optString("state", ""), report.optLong("samples", 0L),
-                        report.optString("sensor", ""));
+                        report.optString("sensor", ""), report.optString("path", ""),
+                        report.optDouble("rateHz", 0.0));
             } catch (Exception e) {
                 HttpResponse.sendJsonError(out, "Invalid JSON");
                 return true;
