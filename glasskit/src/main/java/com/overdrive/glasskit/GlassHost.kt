@@ -354,8 +354,24 @@ class GlassHost(
         val now = android.os.SystemClock.uptimeMillis()
         val expired = env.ambientUntilMs != 0L && now >= env.ambientUntilMs
         env.ambientUntilMs = now + holdMs
+        ambientHoldMs = holdMs
         if (expired) for (i in hosted.indices) hosted[i].view.envChanged()
     }
+
+    // lv2-weather: the last wake's hold, given again when a drive ends (nobody touches the screen while driving)
+    private var ambientHoldMs = 0L
+
+    /**
+     * lv2-weather: ambient scenes such as the weather sky keep moving while driving, at their slowest rate (on by
+     * default); off, they hold still while driving.
+     */
+    var ambientWhileDriving: Boolean
+        get() = env.ambientWhileDriving
+        set(v) {
+            if (env.ambientWhileDriving == v) return
+            env.ambientWhileDriving = v
+            for (i in hosted.indices) hosted[i].view.envChanged()
+        }
 
     /** The glass body's opacity, 0.7–0.95 as the overlay offers it (0.82 by default). */
     var tint: Float
@@ -402,6 +418,10 @@ class GlassHost(
         env.driving = driving
         env.coreOffline = stale
         env.lastSeenMin = seen
+        // lv2-weather: a drive's end counts as use, so a sky that moved all the way doesn't stop as the car parks
+        if (drivingChanged && !driving && ambientHoldMs > 0L && env.ambientUntilMs != 0L) {
+            env.ambientUntilMs = android.os.SystemClock.uptimeMillis() + ambientHoldMs
+        }
         for (i in hosted.indices) {
             val v = hosted[i].view
             when {

@@ -28,10 +28,11 @@ import kotlin.math.roundToInt
  * sun's arc drawn). A tap on a square or a card turns it to its details and back; a large card already shows them all.
  *
  * Cost: the sky moves at its own low rate ([frameIntervalMs]: 6 to 15 frames a second, 3 to 8 when the host is short
- * of GPU) only while parked, in sight, live and in use (a few minutes after a touch); driving, reduce motion and a
- * hidden home hold a still sky. The text layer is baked into one bitmap when it changes (a new forecast, the hour,
- * the ink), so a frame draws the sky and one bitmap. Times follow the wall clock: the hours strip moves on as the
- * hours pass, without new data.
+ * of GPU) while parked, in sight, live and in use (a few minutes after a touch). Driving, it keeps moving at its
+ * slowest (3 to 6 frames a second, [WeatherPace]) unless the host turned that off; reduce motion and a hidden home hold
+ * a still sky. The text layer is baked into one bitmap when it changes (a new forecast, the hour, the ink), so a frame
+ * draws the sky and one bitmap. Times follow the wall clock: the hours strip moves on as the hours pass, without new
+ * data.
  */
 class WeatherFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.WEATHER
@@ -518,12 +519,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
 
     // ── frames ───────────────────────────────────────────────────────────────────────────────
 
-    override fun frameIntervalMs(): Long {
-        if (!ready || !env.allows(GlassEnv.Loop.AMBIENT, false)) return 0L
-        // a home left alone holds its sky still, until the next touch
-        if (env.ambientUntilMs != 0L && SystemClock.uptimeMillis() >= env.ambientUntilMs) return 0L
-        return scene.frameMs(env.lowFidelity)
-    }
+    override fun frameIntervalMs(): Long =
+        if (!ready) 0L else WeatherPace.intervalMs(env, SystemClock.uptimeMillis(), scene.frameMs(false), scene.frameMs(true))
 
     override fun draw(c: Canvas) {
         if (w <= 0f || h <= 0f) return // not laid out yet
@@ -810,5 +807,26 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
 
         /** Debug builds and previews only: the first scene time from [fromMs] at which a [cols]×[rows] card's storm flashes. */
         @JvmStatic fun debugFlashAt(fromMs: Long, cols: Int, rows: Int): Long = WeatherScene.nextFlash(fromMs, cols * 31 + rows)
+    }
+}
+
+/**
+ * lv2-weather: how often the Weather card's sky draws a frame, in ms (0: it holds still). Parked, it runs at the
+ * scene's own rate ([parkedMs], or [slowMs] while the host is short of GPU) while the home is in use, and holds still
+ * once the home is left alone ([GlassEnv.ambientUntilMs]). Driving, nobody touches the screen, so that rule doesn't
+ * apply: the sky keeps moving at its slowest rate, never faster than [DRIVE_MIN_MS], unless the host turned it off
+ * ([GlassEnv.ambientWhileDriving]). Reduce motion and a hidden home always hold it still.
+ */
+object WeatherPace {
+    /** The fastest the sky moves while driving: about six frames a second. */
+    const val DRIVE_MIN_MS = 166L
+
+    /** [parkedMs] and [slowMs]: the scene's own intervals at full and at low fidelity (0 for a sky with nothing to move). */
+    fun intervalMs(env: GlassEnv, nowMs: Long, parkedMs: Long, slowMs: Long): Long = when {
+        env.hidden || env.reduceMotion -> 0L
+        env.driving -> if (env.ambientWhileDriving && slowMs > 0L) max(slowMs, DRIVE_MIN_MS) else 0L
+        env.ambientUntilMs != 0L && nowMs >= env.ambientUntilMs -> 0L
+        env.lowFidelity -> slowMs
+        else -> parkedMs
     }
 }
