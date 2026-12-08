@@ -11212,6 +11212,15 @@ public class BydDataCollector {
         return computeIsPhev();
     }
 
+    /**
+     * The drivetrain as last probed, without probing (a field read, any thread): TRUE for a fuel-capable hybrid, FALSE
+     * for a battery-electric car, null before a verdict was cached.
+     */
+    public Boolean fuelCapableHybridAsProbed() {
+        int d = cachedDrivetrain;
+        return d == DRIVETRAIN_PHEV ? Boolean.TRUE : d == DRIVETRAIN_BEV ? Boolean.FALSE : null;
+    }
+
     private static final int DRIVETRAIN_VERDICT_BEV = 0;
     private static final int DRIVETRAIN_VERDICT_PHEV = 1;
     private static final int DRIVETRAIN_VERDICT_PROBE = 2;

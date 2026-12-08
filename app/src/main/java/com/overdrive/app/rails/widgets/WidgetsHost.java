@@ -40,7 +40,8 @@ import java.util.concurrent.Executors;
  * only while a launcher shows a weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while
  * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). The Widget Builder readings the home's own
  * car feed lacks (the pedals and motor speeds, RoadSense's hazard, the terrain) are read once a second, and only for the
- * groups a widget on screen reads ({@link WidgetsContract#INTEREST_SIGNALS}, lv2-widgetkeys). Widget Builder docs: an
+ * groups a widget on screen reads ({@link WidgetsContract#INTEREST_SIGNALS}, lv2-widgetkeys). While a launcher shows the
+ * car's power ({@link WidgetsContract#INTEREST_POWER}, lv2-power), the rails read it live. Widget Builder docs: an
  * index and one doc per call, so no transaction grows large; a change of the store's version or of the app's language
  * is announced.
  *
@@ -128,6 +129,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     @Nullable private String docsLang;
     private int interest;
     private int signalsLogged; // lv2-widgetkeys
+    private boolean powerLogged; // lv2-power
 
     private final class Client implements IBinder.DeathRecipient {
         final IWidgetsCallback callback;
@@ -318,6 +320,13 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                     + ((signals & WidgetsContract.INTEREST_SIGNALS_TERRAIN) != 0 ? " terrain" : "")
                     + ": core reads them while they show");
         }
+        // lv2-power: a launcher shows the car's power (a Power or Drive card in sight): the rails read it live
+        boolean power = (i & WidgetsContract.INTEREST_POWER) != 0;
+        if (power && !powerLogged) {
+            powerLogged = true;
+            logger.info("Widgets: the home shows the car's power: the rails read it live while the car is on");
+        }
+        com.overdrive.app.rails.host.RailsHost.setPowerShown(power);
         interest = i;
     }
 
