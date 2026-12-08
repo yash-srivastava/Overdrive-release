@@ -3648,23 +3648,49 @@ var VC = {
         // seat's current position into that slot (mirrors the physical door memory
         // buttons). Two distinct SDK feature ids back these — see BydDataCollector
         // setSeatMemoryPosition (WAKE/recall) vs setSeatMemorySave (SET/store).
+        // The toast is the car's answer, so it waits for the reply: on a refusal,
+        // the server's reason, else a plain failure for the slot.
+        function seatMemoryHeldText(reason) {
+            // Held back on purpose (Sealion 7, #2018): nothing was sent, so it's not an error.
+            switch (reason) {
+                case 'seat_memory_moving': return BYD.i18n.t('vehicle.seat_memory_held_moving');
+                case 'seat_memory_just_sent': return BYD.i18n.t('vehicle.seat_memory_held_just_sent');
+                case 'seat_memory_unreadable': return BYD.i18n.t('vehicle.seat_memory_held_unreadable');
+                case 'seat_memory_busy': return BYD.i18n.t('vehicle.seat_memory_held_busy');
+                default: return null;
+            }
+        }
+        function submitSeatMemory(pos, save) {
+            self.apiPost('/api/vehicle/seat', { action: save ? 'save' : 'position', position: pos }).then(function(result) {
+                var okText = BYD.i18n.t(save ? 'vehicle.seat_memory_saved' : 'vehicle.seat_memory_position', {pos: pos});
+                var failText = BYD.i18n.t(save ? 'vehicle.seat_memory_save_failed' : 'vehicle.seat_memory_recall_failed', {pos: pos});
+                var held = result && !result.success ? seatMemoryHeldText(result.reason) : null;
+                if (result && result.success) {
+                    // The slot's own words with the path badge; the server's message is a generic "sent".
+                    self.toastFromResult({ success: true, path: result.path, message: okText }, okText, failText);
+                } else if (held) {
+                    self.toast(held, 'info');
+                } else {
+                    self.toastFromResult(result || { success: false }, okText, failText);
+                }
+            });
+        }
         for (var smi = 1; smi <= 2; smi++) {
             (function(pos) {
                 self.bindTileTapHold('btnSeatMemory' + pos,
                     function() {
-                        // TAP → recall. Blue sonar at the driver seat.
+                        // TAP → recall. Blue sonar at the driver seat, after the send: the
+                        // effect is decoration and must not keep the command from going out.
+                        submitSeatMemory(pos, false);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00BFFF));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_position', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'position', position: pos });
                     },
                     function() {
                         // LONG-PRESS → save current position. Green sonar to signal
                         // "stored" (distinct from the blue recall pulse).
+                        submitSeatMemory(pos, true);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00D4AA));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_saved', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
                     });
             })(smi);
         }

@@ -637,7 +637,7 @@ public class VehicleControlAssetTest {
                 + count(html, "data-state=\"3\" disabled")
                 + count(html, "data-state=\"4\" disabled")
                 + count(html, "data-state=\"5\" disabled"));
-        assertTrue(html.contains("vehicle-control.js?v=vclite63"));
+        assertTrue(html.contains("vehicle-control.js?v=vclite64"));
         assertTrue(script.contains("fetch('/api/vehicle/ac-charge-current-limit')"));
         assertTrue(script.contains("fetch('/api/vehicle/v2l')"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/v2l'"));

@@ -3118,7 +3118,9 @@ public class VehicleControlApiHandler {
      *
      * <p>"position" recalls a stored driver-seat memory slot (1-2); "save" stores
      * the seat's current physical position into that slot. Both are driver-only,
-     * SDK-only (no BYD cloud equivalent for seat memory).
+     * SDK-only (no BYD cloud equivalent for seat memory). One held back on purpose
+     * fails with a {@code reason}: seat_memory_moving, seat_memory_just_sent,
+     * seat_memory_unreadable (Sealion 7, #2018) or seat_memory_busy.
      */
     private static void handleSeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
@@ -3195,13 +3197,18 @@ public class VehicleControlApiHandler {
                             localSeatStateFresh ? snap.seatClimateAtMs : 0L);
                 }
             }
-            CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
             // "position"/"save" carry a memory slot, not a seat (#1794).
             boolean memory = "position".equals(action) || "save".equals(action);
+            // Only this request's hold counts: drop one an earlier command left on this thread.
+            if (memory) takeSeatMemoryHold();
+            CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
+            String hold = memory ? takeSeatMemoryHold() : null;
+            if (r.outcome != VehicleCommandRouter.Outcome.FAILED) hold = null;
             logger.info("Seat: action=" + action
                     + (memory ? " slot=" + position : " pos=" + seatPosName(position))
-                    + " level=" + levelValue + " " + r.outcome);
+                    + " level=" + levelValue + " " + r.outcome + (hold != null ? " (" + hold + ")" : ""));
             JSONObject resp = routedResponse(r, action);
+            if (hold != null) resp.put("reason", hold);
             resp.put("position", position);
             if (levelValue != null) resp.put("level", levelValue.intValue());
             HttpResponse.sendJson(out, resp.toString());
@@ -5059,6 +5066,16 @@ public class VehicleControlApiHandler {
         int index = position == 1 ? (ventilation ? 1 : 0) : (ventilation ? 3 : 2);
         state[index] = level;
         return state;
+    }
+
+    /**
+     * Why a seat-memory write on this thread was held back, or null: the app process's answer on a
+     * DiLink 5 (through the bridge), else this process's own collector. Reading clears both.
+     */
+    private static String takeSeatMemoryHold() {
+        String bridged = com.overdrive.app.byd.VehicleActuatorBridge.takeLastDiLink5SeatMemoryHold();
+        String local = BydDataCollector.getInstance().takeSeatMemoryHold();
+        return bridged != null ? bridged : local;
     }
 
     private static String seatPosName(int pos) {

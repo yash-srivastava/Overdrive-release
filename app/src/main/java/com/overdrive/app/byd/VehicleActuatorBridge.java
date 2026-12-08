@@ -63,6 +63,10 @@ public final class VehicleActuatorBridge {
             new ThreadLocal<>();
     /** Daemon side, per dispatching thread: the app's lock outcome of the last DI5 dispatch. */
     private static final ThreadLocal<String> LAST_DILINK5_LOCK_OUTCOME = new ThreadLocal<>();
+    /** App → daemon: why a seat-memory write was held back ({@code BydDataCollector#takeSeatMemoryHold}). */
+    public static final String DILINK5_RESULT_SEAT_MEMORY_HOLD = "seatMemoryHold";
+    /** Daemon side, per dispatching thread: the seat-memory hold reason of the last DI5 dispatch. */
+    private static final ThreadLocal<String> LAST_DILINK5_SEAT_MEMORY_HOLD = new ThreadLocal<>();
     /** Same freshness the daemon applies to bridged DI5 dynamics. */
     private static final long DILINK5_SCOPED_DYNAMICS_MAX_AGE_MS =
             CarSvcTelemetry.DUMP_TTL_MS + 1_000L;
@@ -312,6 +316,13 @@ public final class VehicleActuatorBridge {
         else LAST_DILINK5_LOCK_OUTCOME.set(outcome);
     }
 
+    /** Daemon side: get-and-clear of why the app held the last seat-memory dispatch on this thread back, or null. */
+    public static String takeLastDiLink5SeatMemoryHold() {
+        String hold = LAST_DILINK5_SEAT_MEMORY_HOLD.get();
+        LAST_DILINK5_SEAT_MEMORY_HOLD.remove();
+        return hold;
+    }
+
     public static final class NativeWriteOutcome {
         public final com.overdrive.app.byd.dilink5.NativeVehicleWriteBoundary.Kind kind;
         public final boolean hasStatus;
@@ -473,6 +484,7 @@ public final class VehicleActuatorBridge {
             com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand command) {
         RemoteKeyControl.takeLastAbort();
         LAST_NATIVE_WRITE.remove();
+        LAST_DILINK5_SEAT_MEMORY_HOLD.remove();
         if (command == null) return false;
         android.content.Intent intent = newDiLink5BridgeIntent(DILINK5_VEHICLE_COMMAND);
         intent.putExtra(DILINK5_VEHICLE_COMMAND, command);
@@ -551,6 +563,8 @@ public final class VehicleActuatorBridge {
         }
         // Always (re)set: a previous dispatch's outcome must not survive into this one.
         noteDiLink5LockOutcome(result == null ? null : result.getString(DILINK5_RESULT_LOCK_OUTCOME));
+        String seatMemoryHold = result == null ? null : result.getString(DILINK5_RESULT_SEAT_MEMORY_HOLD);
+        if (seatMemoryHold != null) LAST_DILINK5_SEAT_MEMORY_HOLD.set(seatMemoryHold);
         if (success && result.getString(DILINK5_RESULT_DETAIL) != null) {
             logger.info("DI5 app-process '" + command.name() + "': "
                     + result.getString(DILINK5_RESULT_DETAIL));

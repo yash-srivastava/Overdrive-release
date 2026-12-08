@@ -23079,6 +23079,23 @@ public class BydDataCollector {
         return raw.append(']').toString();
     }
 
+    /** Another seat-memory recall or save was still running, so this one was not sent. */
+    static final String SEAT_MEMORY_HOLD_BUSY = "seat_memory_busy";
+
+    /**
+     * Why the last seat-memory write on this thread was held back on purpose, as the seat API's
+     * {@code reason}; null when it was sent or failed otherwise. The app process hands it to the
+     * daemon in the bridge result ({@code VehicleActuatorService}).
+     */
+    private final ThreadLocal<String> seatMemoryHold = new ThreadLocal<>();
+
+    /** Get-and-clear of the hold reason left by the last seat-memory write on this thread. */
+    public String takeSeatMemoryHold() {
+        String hold = seatMemoryHold.get();
+        seatMemoryHold.remove();
+        return hold;
+    }
+
     /**
      * Recall a stored driver-side seat memory position (slot 1 or 2) — moves the
      * seat to whatever was previously saved into that slot.
@@ -23092,6 +23109,7 @@ public class BydDataCollector {
     */
     public boolean setSeatMemoryPosition(int position) {
         DiLink5Confirmation confirmation = null;
+        seatMemoryHold.remove();
         try {
             if (position < 1 || position > 2) return false;
             if (drivingSafetyBlocked(DrivingSafetyGuard.GUARD_POSITIONING)) return false;
@@ -23128,6 +23146,7 @@ public class BydDataCollector {
                 if (!diLink5SeatMemoryConfirmation.compareAndSet(
                         null, confirmation)) {
                     logger.warn("setSeatMemoryPosition: another seat-memory operation is pending");
+                    seatMemoryHold.set(SEAT_MEMORY_HOLD_BUSY);
                     return false;
                 }
                 // #1844: DiLink 5 has no SET_LF_MEMORY_LOCATION_WAKE_SET; its setting adapter
@@ -23196,6 +23215,7 @@ public class BydDataCollector {
     */
     public boolean setSeatMemorySave(int position) {
         DiLink5Confirmation confirmation = null;
+        seatMemoryHold.remove();
         try {
             if (position < 1 || position > 2) return false;
             if (isDiLink5Vehicle()) {
@@ -23210,6 +23230,7 @@ public class BydDataCollector {
                 if (!diLink5SeatMemoryConfirmation.compareAndSet(
                         null, confirmation)) {
                     logger.warn("setSeatMemorySave: another seat-memory operation is pending");
+                    seatMemoryHold.set(SEAT_MEMORY_HOLD_BUSY);
                     return false;
                 }
                 // #1844: the SL7 adapter has no saveSeatParamsAll(int, int); it saves the
@@ -23298,6 +23319,7 @@ public class BydDataCollector {
                 Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()))) {
             logger.warn(tag + ": not sent, "
                     + Sealion7SeatMemory.reason(Sealion7SeatMemory.Gate.JUST_SENT));
+            seatMemoryHold.set(Sealion7SeatMemory.holdCode(Sealion7SeatMemory.Gate.JUST_SENT));
             return false;
         }
         Object body = null;
@@ -23329,6 +23351,7 @@ public class BydDataCollector {
         if (gate != Sealion7SeatMemory.Gate.SEND) {
             logger.warn(tag + ": not sent, " + Sealion7SeatMemory.reason(gate) + "; seat "
                     + Sealion7SeatMemory.describe(first) + " -> " + Sealion7SeatMemory.describe(before));
+            seatMemoryHold.set(Sealion7SeatMemory.holdCode(gate));
             return false;
         }
         final Object[] raw = new Object[1];

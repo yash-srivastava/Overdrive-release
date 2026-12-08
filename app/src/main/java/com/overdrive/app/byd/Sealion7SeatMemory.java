@@ -117,6 +117,16 @@ public final class Sealion7SeatMemory {
         }
     }
 
+    /** The seat API's {@code reason} for a gate that holds a send back (shown on the tile), else null. */
+    static String holdCode(Gate gate) {
+        switch (gate) {
+            case JUST_SENT: return "seat_memory_just_sent";
+            case MOVING: return "seat_memory_moving";
+            case UNKNOWN_RECENT: return "seat_memory_unreadable";
+            default: return null;
+        }
+    }
+
     /** TRUE when any axis read on both sides changed, FALSE when they all agree, null when none was read. */
     static Boolean moved(double[] before, double[] after) {
         if (before == null || after == null || before.length != after.length) return null;

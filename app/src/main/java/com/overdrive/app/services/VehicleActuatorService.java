@@ -523,6 +523,11 @@ public class VehicleActuatorService extends Service {
             if (lockOutcome != null) {
                 result.putString(VehicleActuatorBridge.DILINK5_RESULT_LOCK_OUTCOME, lockOutcome);
             }
+            // Why a seat-memory recall or save was held back on this thread (the seat moves, one just went out).
+            String seatMemoryHold = collector.takeSeatMemoryHold();
+            if (seatMemoryHold != null) {
+                result.putString(VehicleActuatorBridge.DILINK5_RESULT_SEAT_MEMORY_HOLD, seatMemoryHold);
+            }
             if (command instanceof VehicleCommandRouter.ClimateStepTempCommand) {
                 result.putInt(
                         VehicleActuatorBridge.DILINK5_RESULT_SETPOINT,
