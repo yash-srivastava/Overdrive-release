@@ -367,7 +367,10 @@
 .wb-group > .wb-note:first-of-type { margin-top: 4px; }
 .wb-group > .wb-seg { margin: 10px 0 2px; }
 .wb-prop { min-width: 0; }
-.setting-name > .wb-mode { flex: none; margin-inline-start: auto; }
+/* choices here keep inside the card: a long label wraps in its pill, and Fixed value · From car data drops under the name */
+.wb-edit .filter-tab, .wb-sim .filter-tab { flex-shrink: 1; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: center; }
+.wb-prop .setting-name { flex-wrap: wrap; }
+.setting-name > .wb-mode { flex: 0 1 auto; max-width: 100%; margin-inline-start: auto; }
 .wb-mode .filter-tab { min-height: 32px; padding: 0 12px; }
 .wb-row { display: flex; align-items: center; min-width: 0; }
 .wb-row > * + * { margin-inline-start: 10px; }
@@ -512,6 +515,8 @@
 .wb.wb-narrow .wb-act .btn.btn-icon { width: 40px; height: 40px; min-height: 40px; }
 .wb.wb-narrow .wb-cm-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .wb.wb-narrow .text-input, .wb.wb-narrow .wb-select { font-size: 16px; }
+/* toasts show over the section tabs, not over the few controls left in view under the pinned preview */
+body.wb-is-narrow #toastContainer { top: calc(var(--page-header-h, 64px) + 8px); bottom: auto; }
 /* short screens: the preview scrolls with the page instead of covering it */
 @media (max-height: 699px) {
     .wb.wb-narrow .wb-preview { position: relative; top: auto; }
