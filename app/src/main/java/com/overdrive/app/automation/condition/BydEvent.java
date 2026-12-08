@@ -112,6 +112,11 @@ public class BydEvent {
     // Published as-is so a condition can gate on magnitude (abs handled UI-side by
     // offering a symmetric range) or direction.
     public static final EventData STEERING_ANGLE = new EventData("steeringAngle");
+    // Hard braking and hard acceleration, one change per episode (HardMotionDetector, fed by DynamicsEvent's
+    // 250 ms poll only while a rule references them). The value is the episode's peak in HUNDREDTHS of a g, as a
+    // magnitude (57 = 0.57 g, slowing down or speeding up). It reads 0 when no episode was seen in the last minute.
+    public static final EventData HARD_BRAKE = new EventData("hardBrake");
+    public static final EventData HARD_ACCEL = new EventData("hardAccel");
     // Turn indicators. Sourced from the reliable combined getTurnLightFlashState
     // (readTurnNow), NOT the per-side getTurnLightState which is dead on this
     // firmware. Published on/off per side (see updateTurnSignals).
@@ -1322,6 +1327,53 @@ public class BydEvent {
         if (Double.isNaN(speedKmh) || Double.isInfinite(speedKmh) || speedKmh < 0.0) return;
         Automations.update(SPEED_KMPH, (int) Math.round(speedKmh));
         Automations.update(SPEED_MPH, (int) Math.round(speedKmh * 0.621371));
+    }
+
+    /** How long an episode's peak stays readable before {@link #HARD_BRAKE} / {@link #HARD_ACCEL} read 0 again. */
+    static final long HARD_MOTION_SHOWN_MS = 60_000L;
+    // When each key last showed an episode (the poll's clock); 0: it reads 0. The DynamicsEvent poll thread only.
+    private static long hardBrakeShownAt;
+    private static long hardAccelShownAt;
+
+    /**
+     * One speed reading for {@code detector}, and its episode published, for DynamicsEvent's poll while a rule
+     * references hard braking or acceleration. Reuses the speed poll's recent reading.
+     */
+    static void pollHardMotion(HardMotionDetector detector, long nowMs) {
+        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        double speedKmh = com.overdrive.app.byd.BydDataCollector.getInstance()
+                .readSpeedNowKmh(SHARED_SIGNAL_MAX_AGE_MS);
+        publishHardMotion(detector.feed(speedKmh, nowMs), nowMs);
+    }
+
+    /**
+     * Publishes an episode's peak g (negative braking, positive acceleration; null for none) as hundredths of a g.
+     *
+     * <p>The engine fires on a change, so each key rests at 0: it is seeded with 0, an episode's peak goes over it
+     * (one trigger), and a minute later it is quietly set back to 0, so the next episode is a change even with the
+     * same peak, and a condition read during the trigger, or the delay after it, still sees the peak. Each rest is
+     * stored silently: it never runs a rule.
+     */
+    static void publishHardMotion(Double peakG, long nowMs) {
+        hardBrakeShownAt = rest(HARD_BRAKE, hardBrakeShownAt, nowMs);
+        hardAccelShownAt = rest(HARD_ACCEL, hardAccelShownAt, nowMs);
+        if (peakG == null || Double.isNaN(peakG) || peakG == 0) return;
+        EventData key = peakG < 0 ? HARD_BRAKE : HARD_ACCEL;
+        int hundredths = (int) Math.min(1_000, Math.round(Math.abs(peakG) * 100.0));
+        Automations.runSilentSeed(() -> Automations.update(key, 0));
+        Automations.update(key, hundredths);
+        if (key == HARD_BRAKE) hardBrakeShownAt = nowMs; else hardAccelShownAt = nowMs;
+        logger.info((key == HARD_BRAKE ? "Hard braking" : "Hard acceleration") + ": "
+                + String.format(java.util.Locale.ROOT, "%.2f", Math.abs(peakG)) + " g");
+    }
+
+    /** Seeds {@code key} with 0, or sets it back to 0 once its episode is a minute old; returns its new shown time. */
+    private static long rest(EventData key, long shownAt, long nowMs) {
+        boolean seed = Automations.getStateValue(key) == null;
+        boolean old = shownAt != 0 && nowMs - shownAt >= HARD_MOTION_SHOWN_MS;
+        if (!seed && !old) return shownAt;
+        Automations.runSilentSeed(() -> Automations.update(key, 0));
+        return 0;
     }
 
     /**

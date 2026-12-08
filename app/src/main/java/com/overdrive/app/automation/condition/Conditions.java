@@ -289,6 +289,17 @@ public class Conditions {
                 new Label("steeringAngle", "automation.steering_angle"),
                 "automation.steering_angle_description",
                 new IntType(new Label("degrees", "automation.degrees"), -540, 540)));
+        // Hard braking / hard acceleration: one change per episode (0.45 g slowing down, 0.35 g speeding up,
+        // held 300 ms), valued as the episode's peak in hundredths of a g. A condition on the same signal sets a
+        // higher bar ("at least 60" = 0.60 g).
+        addCondition(new EventCondition(
+                new Label("hardBrake", "automation.hard_brake"),
+                "automation.hard_brake_description",
+                new IntType(new Label("hundredthsG", "automation.hundredths_g"), 0, 150)));
+        addCondition(new EventCondition(
+                new Label("hardAccel", "automation.hard_accel"),
+                "automation.hard_accel_description",
+                new IntType(new Label("hundredthsG", "automation.hundredths_g"), 0, 150)));
         // Turn indicators, per side, as an on/off edge (blink-debounced). The `side`
         // sub-variable selects left vs right so one condition schema serves both.
         addCondition(new EventCondition(

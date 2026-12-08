@@ -31,10 +31,11 @@ final class IpcCallerPolicy {
     static final Set<String> SHELL_COMMANDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             // AccSentryDaemon: the surveillance state at ACC edges, its status, battery notices.
             "SET_CONFIG", "STATUS", "POWER_NOTICE",
-            // TelegramBotDaemon: /start, /stop, /status, /where, /update, /backup, /log.
+            // TelegramBotDaemon: /start, /stop, /status, /where, /update, /backup, /log, and a feature's own
+            // commands (TelegramCommands).
             "START", "STOP", "PARKING_STATUS",
             "CHECK_UPDATE", "LIST_VERSIONS", "SET_CHANNEL", "INSTALL_UPDATE",
-            "EXPORT_CONFIG", "UPLOAD_LOG")));
+            "EXPORT_CONFIG", "UPLOAD_LOG", "FEATURE_COMMAND")));
 
     /**
      * Of {@link #SHELL_COMMANDS}, those a shell caller may send only with a valid session JWT: all the
@@ -42,7 +43,8 @@ final class IpcCallerPolicy {
      * and SET_CONFIG keys need none: arming at ACC off must not depend on a session).
      */
     static final Set<String> SHELL_COMMANDS_NEEDING_SESSION = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "INSTALL_UPDATE", "SET_CHANNEL", "EXPORT_CONFIG", "UPLOAD_LOG", "START", "STOP", "PARKING_STATUS")));
+            "INSTALL_UPDATE", "SET_CHANNEL", "EXPORT_CONFIG", "UPLOAD_LOG", "START", "STOP", "PARKING_STATUS",
+            "FEATURE_COMMAND")));
 
     /** The SET_CONFIG keys AccSentryDaemon sends; any other key needs the main app. */
     static final Set<String> SHELL_SET_CONFIG_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(

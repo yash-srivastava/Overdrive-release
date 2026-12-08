@@ -1222,6 +1222,15 @@ public class HttpServer {
                 client.close();
                 return;
             }
+            // A feature's phone control (FeatureControls): a session, loopback callers included, and changes only
+            // from this site's own pages.
+            boolean featureRequest = FeatureControls.matches(pathOnly);
+            if (featureRequest && !method.equals("GET") && !method.equals("OPTIONS")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
             // Service Mode disables apps: changes only from this site's own pages.
             if (pathOnly.startsWith("/api/service-mode/")
                     && !method.equals("GET") && !method.equals("OPTIONS")
@@ -1273,7 +1282,7 @@ public class HttpServer {
                     || remoteAccessRequest
                     || widgetWriteRequest || dashboardBuilderRequest || briefingRequest || secretRequest || sessionsRequest
                     || factoryDvrRequest || rangeCalibrationWrite || serviceModeRequest || storageFormatApi
-                    || adasCaptureWrite
+                    || adasCaptureWrite || featureRequest
                 ? AuthMiddleware.checkJwtOnly(path, cookieHeader, authHeader, out)
                 : AuthMiddleware.checkAuth(path, cookieHeader, authHeader, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
@@ -1803,6 +1812,10 @@ public class HttpServer {
      */
     private boolean routeToHandlers(String method, String path, String body, String rangeHeader,
                                      String ifNoneMatchHeader, OutputStream out) throws Exception {
+        // A feature's phone control: false (the 404 below) when no feature has that name.
+        if (FeatureControls.matches(path)) {
+            return FeatureControls.handle(method, path, body, out);
+        }
         if (path.startsWith("/api/service-mode/")) {
             return ServiceModeApiHandler.handle(method, path, body, out);
         }

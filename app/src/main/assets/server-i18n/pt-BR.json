@@ -362,7 +362,9 @@
       "caller_refused": "OverDrive refused this request from the bot. Restart OverDrive and try again."
     },
     "router": {
-      "unknown_command": "Comando desconhecido. Use /help para comandos disponíveis."
+      "unknown_command": "Comando desconhecido. Use /help para comandos disponíveis.",
+      "feature_unavailable": "Comando desconhecido, ou o carro não está respondendo agora. Use /help para comandos disponíveis.",
+      "feature_failed": "Não funcionou. Tente de novo em instantes."
     },
     "daemon_names": {
       "camera": "Câmera",
