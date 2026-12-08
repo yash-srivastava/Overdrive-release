@@ -12,9 +12,13 @@ package com.overdrive.rails.bar;
 public final class BarContract {
     /**
      * Contract version. Parcels only ever append fields; IRailsBar only ever appends calls. 2: launchCore. 3:
-     * renewSurface. 4: {@link BarState#screenOff}.
+     * renewSurface. 4: {@link BarState#screenOff}. 5: core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}
+     * (the bar's Rotate screen key), so a launcher shows that key only with a core this new or newer.
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
+
+    /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
+    public static final int VERSION_ROTATE_SCREEN = 5;
 
     /** {@link IRailsBar#launchCore}: the extra the main app's MainActivity reads its page from. */
     public static final String EXTRA_CORE_PAGE = "navigate_to";

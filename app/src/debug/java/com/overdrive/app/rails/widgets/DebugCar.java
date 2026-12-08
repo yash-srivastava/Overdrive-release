@@ -21,7 +21,8 @@ import java.util.Calendar;
  * followed by {@code offline} to make the feed stop). lv2-drive2: the words {@code phev} (a plug-in hybrid: fuel, its
  * electric and fuel ranges, EV and HEV in turn while driving) and {@code rhd} (a right-hand-drive car) may follow, and
  * lv2-units: {@code fahrenheit} (a car whose climate shows °F), lv2-daynight: {@code day} (the sun up; it is down otherwise)
- * and {@code light1} … {@code light5} (the light sensor's level, bright to dark). It feeds the snapshot the mocks' values, moves while driving,
+ * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a screen
+ * that doesn't turn: the Rotate screen key is unsupported). It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -303,6 +304,14 @@ public final class DebugCar implements DebugCarHooks {
                     return reply(false, "not_supported", "Unknown action");
             }
             return reply(true, "success", "Climate");
+        }
+        // lv2-rotate: the bar's Rotate screen key reaches the catalog's orientation toggle; a car whose screen doesn't
+        // turn ("park norotate") has no route for it
+        if (path.equals("catalog:infotainment_rotation")) {
+            if (has("norotate")) return reply(false, "not_supported", "This screen doesn't turn");
+            // what the car was asked, for the emulator check
+            android.util.Log.i("DebugCar", "rotate screen " + body);
+            return reply(true, "success", "Screen");
         }
         return reply(false, "not_supported", "Not on the debug car");
     }

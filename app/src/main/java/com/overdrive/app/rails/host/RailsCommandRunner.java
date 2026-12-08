@@ -44,6 +44,9 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * (VehicleCommand 100..113) go to the same climate and seat actions as the app's vehicle controls, and read back
  * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
  * Fan-only, max cooling and purify have no verified read-back on these cars: the path's acceptance confirms them.
+ * The screen's rotation runs the vehicle-control catalog's {@code infotainment_rotation} in this process with a
+ * "toggle" ({@link #CATALOG}), as key mapping and automations do: the catalog's command cache picks the orientation
+ * and keeps the next one, and the car has no orientation to read back.
  */
 final class RailsCommandRunner {
     private static final long POLL_MS = 300L;
@@ -568,6 +571,10 @@ final class RailsCommandRunner {
                 return new Route("/api/vehicle/climate", String.format(Locale.ROOT,
                         "{\"action\":\"set_temp\",\"zone\":%d,\"temp\":%.1f}", c.intArg, t), null, 6_000L, false);
             }
+            case VehicleCommand.ROTATE_SCREEN:
+                // The bar's Rotate screen key: the catalog's toggle, whose command cache key mapping shares.
+                if (c.intArg != 0 || c.intArg2 != 0) throw new IllegalArgumentException("rotate");
+                return new Route(CATALOG + ROTATION_CONTROL, TOGGLE, null, 0L, false);
             // ── The full climate controls (100..113): the climate and seat actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
@@ -627,6 +634,15 @@ final class RailsCommandRunner {
         }
     }
 
+    /**
+     * A route's path prefix for a vehicle-control catalog entity run in this process (its key follows, the payload is
+     * the body), instead of a VehicleControlApiHandler path.
+     */
+    static final String CATALOG = "catalog:";
+    /** The catalog's centre-screen orientation (horizontal, vertical, or a toggle between them). */
+    static final String ROTATION_CONTROL = "infotainment_rotation";
+    static final String TOGGLE = "toggle";
+
     /** How long a climate control's new state may take to read back. */
     private static final long READBACK_MS = 6_000L;
     /** The highest seat heat or ventilation level the car has. */
@@ -662,11 +678,52 @@ final class RailsCommandRunner {
             // the emulator's scripted car (debug builds only)
             com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
             if (debug != null && debug.active()) return debug.execute(route.path, route.body);
+            if (route.path.startsWith(CATALOG)) return runCatalog(route.path.substring(CATALOG.length()), route.body);
             ByteArrayOutputStream buf = new ByteArrayOutputStream(512);
             com.overdrive.app.server.VehicleControlApiHandler.handle("POST", route.path, route.body, buf);
             JSONObject body = jsonBody(buf.toByteArray());
             if (body == null) throw new IllegalStateException("no reply from the vehicle path");
             return body;
+        }
+
+        /**
+         * Catalog entity {@code key} with {@code payload}, as key mapping runs one: the entity builds the command from
+         * the car's snapshot (a "toggle" from its command cache), the router runs it on the car's local path with its
+         * driving gates, and the cache keeps what reached the car. The reply is shaped like the API paths' replies.
+         */
+        static JSONObject runCatalog(String key, String payload) {
+            com.overdrive.app.mqtt.VehicleControlCatalog.ControlEntity entity =
+                    com.overdrive.app.mqtt.VehicleControlCatalog.get(key);
+            if (entity == null) return catalogReply(false, "not_supported", "no control " + key);
+            BydVehicleData snap = null;
+            try {
+                BydDataCollector col = BydDataCollector.getInstance();
+                if (col.isInitialized()) snap = col.getData();
+            } catch (Throwable unavailable) {
+                // The entity builds without it.
+            }
+            com.overdrive.app.mqtt.VehicleControlCatalog.ControlAction action = entity.toAction(null, payload, snap);
+            if (action == null || action.command == null) return catalogReply(false, "not_supported", "no action");
+            com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult r =
+                    com.overdrive.app.byd.routing.VehicleCommandRouter.getInstance().executeSdkOnly(action.command);
+            // What reached the car is where the next toggle starts (not a press a gate refused).
+            action.commitIfAttempted(r.outcome);
+            return catalogReply(r.outcome == com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome.SUCCESS,
+                    r.outcome.name().toLowerCase(Locale.ROOT), r.displayMessage);
+        }
+
+        /** {@code success}, {@code outcome} (the router's, in lower case) and {@code message}, as the API paths reply. */
+        static JSONObject catalogReply(boolean success, String outcome, String message) {
+            JSONObject r = new JSONObject();
+            try {
+                r.put("success", success);
+                r.put("outcome", outcome);
+                r.put("message", message);
+                if (!success) r.put("error", message);
+            } catch (org.json.JSONException impossible) {
+                // Plain keys and values.
+            }
+            return r;
         }
 
         @Override

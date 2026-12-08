@@ -29,6 +29,13 @@ public final class VehicleCommand implements Parcelable {
     public static final int CLIMATE_ON = 9;
     public static final int CLIMATE_OFF = 10;
     public static final int CLIMATE_SET_TEMP = 11;
+    /**
+     * Turns the centre screen between landscape and portrait, as the rotate key of BYD's own bar does (a car with a
+     * rotating screen). No arguments. The car reports no orientation, so core turns it from the one it last asked
+     * for; the outcome says the car accepted the request, not that the screen turned. A core older than this command
+     * answers UNSUPPORTED ({@code BarContract.VERSION} 5 and later run it).
+     */
+    public static final int ROTATE_SCREEN = 12;
 
     // ── Full climate controls (100..199) ──────────────────────────────────────────────────────────────────────────
     /** Fan speed: {@link #intArg} 1..7. */
@@ -167,6 +174,7 @@ public final class VehicleCommand implements Parcelable {
             case CLIMATE_ON: return "climate-on";
             case CLIMATE_OFF: return "climate-off";
             case CLIMATE_SET_TEMP: return "climate-set-temp";
+            case ROTATE_SCREEN: return "rotate-screen";
             case CLIMATE_SET_FAN: return "climate-set-fan";
             case CLIMATE_STEP_FAN: return "climate-step-fan";
             case CLIMATE_STEP_TEMP: return "climate-step-temp";
