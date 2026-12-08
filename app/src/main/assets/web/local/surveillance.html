@@ -388,7 +388,7 @@
                         <div class="setting-hint" id="armModeHint" data-i18n="surveillance.arm_hint_lock">Arms when you lock the doors and disarms when you unlock (so it won't record you). If your car can't report lock status, it arms 60s after power-off as a fallback.</div>
 
                         <!-- ACC-OFF mode: Smart (motion + AI events) vs Continuous (plain rolling) -->
-                        <div class="setting-row r-choice-row">
+                        <div class="setting-row r-choice-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.accoff_mode">ACC-OFF Mode</div>
                                 <div class="setting-desc" data-i18n="surveillance.accoff_mode_desc">Smart records motion-triggered events. Continuous records the whole time the car is parked, with no filters and no AI.</div>
@@ -400,7 +400,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="setting-hint r-choice-hint" id="accOffModeHint" data-i18n="surveillance.accoff_hint_smart">Motion + AI gating. Recordings begin only when something moves and AI confirms a person, vehicle, or other relevant object.</div>
+                        <div class="setting-hint r-choice-hint" data-advanced="1" id="accOffModeHint" data-i18n="surveillance.accoff_hint_smart">Motion + AI gating. Recordings begin only when something moves and AI confirms a person, vehicle, or other relevant object.</div>
 
                         <!-- Keep USB ports powered while parked. Default ON. Off lets the
                              head unit sleep on the next ACC-OFF cycle to save the 12V
@@ -428,7 +428,7 @@
                              When ON the daemon re-asserts the mobile-data master switch
                              each parked tick. Only armed if mobile data was already on
                              at park entry, so it never enables data by itself. -->
-                        <div class="setting-row">
+                        <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.mobile_data_keepalive">Keep mobile data awake while parked</div>
                                 <div class="setting-desc" data-i18n="surveillance.mobile_data_keepalive_desc">On some models the mobile data module goes to sleep a while after the car is switched off, so the car drops off the network while parked. Turn this on to keep it awake. It is recommended to leave this off unless you actually lose cellular while parked, because keeping the connection alive uses extra battery and mobile data. Only takes effect if mobile data is already on when you park. Takes effect the next time the car is switched off.</div>
@@ -441,7 +441,7 @@
                             </div>
                         </div>
 
-                        <div class="setting-row">
+                        <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.bluetooth_keepalive">Keep Bluetooth on while parked</div>
                                 <div class="setting-desc" data-i18n="surveillance.bluetooth_keepalive_desc">Shared with Proximity, Automations and key bindings. Saves immediately, independently of surveillance and proximity monitoring. Turning this off disables Bluetooth while vehicle power is off.</div>
@@ -459,7 +459,7 @@
                              on other camera modes; disabled until BYD Cloud is verified.
                              The daemon owns the runtime lifecycle and cancels the
                              schedule + active HTTP request on ACC ON or shutdown. -->
-                        <div class="setting-row" id="survDi5CloudKeepAliveRow" style="display:none;">
+                        <div class="setting-row" data-advanced="1" id="survDi5CloudKeepAliveRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.di5_cloud_keepalive">Experimental: Keep DI5 awake using BYD Cloud</div>
                                 <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While ACC is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops on ACC-on or when the daemon stops.</div>
@@ -471,7 +471,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-hint" id="survDi5CloudKeepAliveCloudNote" style="display:none;" data-i18n="surveillance.di5_cloud_keepalive_requires_cloud">Connect and verify your BYD Cloud account before enabling this option.</div>
+                        <div class="setting-hint" data-advanced="1" id="survDi5CloudKeepAliveCloudNote" style="display:none;" data-i18n="surveillance.di5_cloud_keepalive_requires_cloud">Connect and verify your BYD Cloud account before enabling this option.</div>
 
                         <!-- Opt-in DiLink 5 parked keep-alive. ONE master
                              switch; the individual keep-alive levers are
@@ -483,7 +483,7 @@
                              disabled (hydration lock) and is enabled by
                              applyDi5ParkedKeepAliveUI(). Turning ON asks for
                              confirmation (12 V battery cost). -->
-                        <div class="setting-row" id="survDi5ParkedKeepAliveRow">
+                        <div class="setting-row" data-advanced="1" id="survDi5ParkedKeepAliveRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.di5_parked_keepalive">DiLink 5 parked keep-alive</div>
                                 <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.</div>
@@ -526,10 +526,10 @@
                              rows are NOT part of the onOnly dimming: they act at ignition ON. -->
                         <!-- Wrapped so app-shell's inlineHints() doesn't take this section label
                              (a .setting-hint right after a .setting-row) as the keep-alive row's subtitle. -->
-                        <div class="assist-off-section">
+                        <div class="assist-off-section" data-advanced="1">
                             <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off at every ignition</div>
                         </div>
-                        <div class="setting-row" id="survAssistOffCpdRow">
+                        <div class="setting-row" data-advanced="1" id="survAssistOffCpdRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_cpd">Child presence detection off at every ignition</div>
                                 <div class="setting-desc" data-i18n="surveillance.assist_off_cpd_desc">For cars with no cabin-camera CPD switch, such as the Sealion 7 model: the DiPilot CPD setting is written to off once the car's assist service is ready after each power-on, then read back to confirm. Only applied while the car is stationary, unless &quot;Apply even when already driving&quot; is on.</div>
@@ -541,7 +541,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" id="survAssistOffLdaRow">
+                        <div class="setting-row" data-advanced="1" id="survAssistOffLdaRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_lda">Lane departure assist mode off at every ignition</div>
                                 <div class="setting-desc" data-i18n="surveillance.assist_off_lda_desc">Sets the lane departure assist mode (the car calls it LKA in its own dialog) to off after each power-on and reads it back to confirm. The car resets this mode at every power cycle, so the write repeats each ignition. Only applied while stationary, unless &quot;Apply even when already driving&quot; is on.</div>
@@ -553,7 +553,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" id="survAssistOffElkaRow">
+                        <div class="setting-row" data-advanced="1" id="survAssistOffElkaRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_elka">Emergency lane keeping assist off at every ignition</div>
                                 <div class="setting-desc" data-i18n="surveillance.assist_off_elka_desc">Turns emergency lane keeping assist (ELKA) off after each power-on and reads it back to confirm. ELKA can steer the car; disable it only if you accept that. Only applied while stationary, unless &quot;Apply even when already driving&quot; is on.</div>
@@ -565,7 +565,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" id="survAssistOffDmsRow">
+                        <div class="setting-row" data-advanced="1" id="survAssistOffDmsRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_dms">Driver monitoring (Cabin Perception) off at every ignition</div>
                                 <div class="setting-desc" data-i18n="surveillance.assist_off_dms_desc">Asks the car's settings service to turn the driver monitoring switches (monitoring, fatigue, attention) off after each power-on. This route has no readback, so the status can only say the request was sent; check Settings › Cabin Perception on the car.</div>
@@ -577,7 +577,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" id="survAssistOffSlwRow">
+                        <div class="setting-row" data-advanced="1" id="survAssistOffSlwRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_slw">Speed-limit warning off at every ignition</div>
                                 <div class="setting-desc" data-i18n="surveillance.assist_off_slw_desc">Turns the speed-limit warning (SLW) off after each power-on, then reads it back to confirm. Only applied while the car is stationary, unless &quot;Apply even when already driving&quot; is on.</div>
@@ -589,7 +589,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" id="survAssistOffWhileDrivingRow">
+                        <div class="setting-row" data-advanced="1" id="survAssistOffWhileDrivingRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_while_driving">Apply even when already driving</div>
                                 <div class="setting-desc" data-i18n="surveillance.assist_off_while_driving_desc">Switches the features selected above off as soon as the car is ready after each power-on, even if you have already pulled away, so you don't have to do it in the car's settings while driving. When off, an ignition where the car moves before it is ready is skipped.</div>
@@ -601,7 +601,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-hint" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.assist_off_unavailable_hint">Available only in DiLink 5 mode with the vehicle model set to Sealion 7 in Settings.</div>
+                        <div class="setting-hint" data-advanced="1" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.assist_off_unavailable_hint">Available only in DiLink 5 mode with the vehicle model set to Sealion 7 in Settings.</div>
 
                         <!-- Shown only while USB power is OFF: SD card is unpowered while
                              parked, so surveillance records to Internal. Visibility driven
@@ -620,7 +620,7 @@
                              Drives BOTH the surveillance camera (camera.surveillanceIdleThrottle)
                              and the OEM dashcam (oemDashcam.idleThrottleWhenParked) together.
                              Persisted immediately (no Apply) via toggleLowPowerMode(). -->
-                        <div class="setting-row">
+                        <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.low_power_mode">Low-power mode while parked</div>
                                 <div class="setting-desc" data-i18n="surveillance.low_power_mode_desc">Saves battery while parked by running the camera at a low frame rate (about 5 fps) when nothing is happening, then instantly ramping back to full quality the moment motion is detected. Motion and object detection are unaffected — the same events are caught — but the recorded footage during quiet periods is choppier to save power. Takes effect while the car is parked and surveillance is armed.</div>
@@ -726,7 +726,7 @@
                 </div>
 
                 <!-- Detection Settings -->
-                <div class="card" data-tab="detection">
+                <div class="card" data-advanced="1" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -987,7 +987,7 @@
                      Advanced tab; folded back into Detection (the motion-detection
                      diagnostics are conceptually adjacent). Input IDs preserved so
                      SurvSettings.updateV2Dev() / loadConfig() bindings keep working. -->
-                <div class="card" data-tab="detection">
+                <div class="card" data-advanced="1" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -1023,7 +1023,7 @@
                 </div>
 
                 <!-- Detection Zones (Per-Camera ROI) -->
-                <div class="card" data-tab="detection">
+                <div class="card" data-advanced="1" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M3 9h18"/></svg>
@@ -1122,7 +1122,7 @@
                      daemon's ParkingController starts/stops live on the flip.
                      Deliberately separate from the sentry toggles above: it
                      never changes detection, triggers or recording. -->
-                <div class="card" data-tab="general" id="parking">
+                <div class="card" data-advanced="1" data-tab="general" id="parking">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
@@ -1252,7 +1252,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row">
+                        <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.screen_deterrent_duration">Tail duration</div>
                                 <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues, the warning stays up.</div>
@@ -1267,7 +1267,7 @@
                         <!-- Custom content: message OR image (mutually exclusive).
                              Stacked with explicit OR divider + override banner so
                              the mutex is unmissable. -->
-                        <div class="surv-panel">
+                        <div class="surv-panel" data-advanced="1">
                             <div class="surv-panel-title" data-i18n="surveillance.screen_deterrent_content_heading">Custom content</div>
                             <div class="surv-panel-help" data-i18n="surveillance.screen_deterrent_content_help">Pick ONE: a custom message overlaid on the default red screen, OR your own image, GIF or MP4 clip. The uploaded asset always wins if both are set.</div>
 
@@ -1372,7 +1372,7 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="setting-row" id="deterrentTriggerRow" style="display:none;">
+                        <div class="setting-row" data-advanced="1" id="deterrentTriggerRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.deterrent_trigger">Fire on</div>
                                 <div class="setting-desc" data-i18n="surveillance.deterrent_trigger_desc">Hold the lights and horn back until detection confirms what moved. "Any motion" keeps the previous behaviour.</div>
@@ -1385,7 +1385,7 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="setting-row" id="deterrentZoneRow" style="display:none;">
+                        <div class="setting-row" data-advanced="1" id="deterrentZoneRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.deterrent_zone">Deterrent zone</div>
                                 <div class="setting-desc" data-i18n="surveillance.deterrent_zone_desc">Only flash or honk when motion is this close. Recording still uses the detection zone.</div>
@@ -1399,7 +1399,7 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="setting-row" id="deterrentScheduleRow" style="display:none;">
+                        <div class="setting-row" data-advanced="1" id="deterrentScheduleRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.deterrent_schedule">Only at set hours</div>
                                 <div class="setting-desc" data-i18n="surveillance.deterrent_schedule_desc">Outside these hours the lights and horn stay off. Recording and notifications continue. Hours can cross midnight.</div>
@@ -1411,7 +1411,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" id="deterrentScheduleTimesRow" style="display:none;">
+                        <div class="setting-row" data-advanced="1" id="deterrentScheduleTimesRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.deterrent_schedule_hours">Active hours</div>
                             </div>
@@ -1421,7 +1421,7 @@
                                 <input type="time" class="select-control" id="deterrentScheduleEnd" value="06:00" aria-label="End" data-i18n-attr="aria-label:surveillance.deterrent_schedule_end_aria" onchange="SurvSettings.updateDeterrentSchedule()">
                             </div>
                         </div>
-                        <div class="setting-hint" data-i18n="surveillance.deterrent_hint_v2">Flash Lights and Horn + Lights use BYD's cloud API. BYD Cloud account setup required — set it up on the BYD Cloud page (sidebar → Integrations → BYD Cloud).</div>
+                        <div class="setting-hint" data-advanced="1" data-i18n="surveillance.deterrent_hint_v2">Flash Lights and Horn + Lights use BYD's cloud API. BYD Cloud account setup required — set it up on the BYD Cloud page (sidebar → Integrations → BYD Cloud).</div>
                         <div id="deterrentWarning" class="info-box surv-warn" style="display:none; margin-top:8px;">
                             <div class="surv-warn-row">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;flex-shrink:0;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -1462,7 +1462,7 @@
                                 <div class="setting-desc" id="impactSensorStatus" aria-live="polite"></div>
                             </div>
                         </div>
-                        <div class="setting-row" id="impactSensitivityRow" style="display:none;">
+                        <div class="setting-row" data-advanced="1" id="impactSensitivityRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_sensitivity">Sensitivity</div>
                                 <div class="setting-desc" data-i18n="surveillance.impact_sensitivity_desc">Higher sensitivity catches lighter knocks but may react to heavy traffic or wind.</div>
@@ -1504,7 +1504,7 @@
                      shared between both pages and surfaces here too so a
                      privacy-paranoid user setting up sentry surveillance
                      can find it without bouncing between pages. -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1552,7 +1552,7 @@
                 </div>
 
                 <!-- Recording Settings -->
-                <div class="card" data-tab="recording">
+                <div class="card" data-advanced="1" data-tab="recording">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>
@@ -1699,7 +1699,7 @@
                      immediately (not via the Apply button), mirroring the
                      dashcam layout card. Reuses the recording.layout_* i18n
                      strings (already translated everywhere). -->
-                <div class="card" data-tab="recording">
+                <div class="card" data-advanced="1" data-tab="recording">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1747,7 +1747,7 @@
                 <!-- Surveillance telemetry overlay. Separate master toggle AND
                      separate field selection from the ACC-on recording overlay;
                      both live in the same `telemetry-overlay` API. -->
-                <div class="card" data-tab="recording">
+                <div class="card" data-advanced="1" data-tab="recording">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1782,7 +1782,7 @@
                 </div>
 
                 <!-- Floating status-pill preferences shared with Android Settings → Overlay. -->
-                <div class="card" data-tab="recording" id="statusOverlaySettings">
+                <div class="card" data-advanced="1" data-tab="recording" id="statusOverlaySettings">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1843,7 +1843,7 @@
                      Hidden on dilink4 cars: HAL emits a clean 2x2 mosaic
                      natively and the legacy-mode shader branch is not
                      exercised on those firmwares. -->
-                <div class="card" data-tab="recording" id="survRectifyCard">
+                <div class="card" data-advanced="1" data-tab="recording" id="survRectifyCard">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1891,7 +1891,7 @@
                      Off | Continuous | Smart. Smart = follow pano motion
                      detection (write dvr_*.mp4 alongside event_*.mp4 on
                      each surveillance trigger). -->
-                <div class="card" data-tab="oem" id="oemDashcamMainCard">
+                <div class="card" data-advanced="1" data-tab="oem" id="oemDashcamMainCard">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1969,7 +1969,7 @@
                 </div>
 
                 <!-- Native DVR (com.byd.cdr) — same surface as recording.html. -->
-                <div class="card" data-tab="oem" id="oemNativeDvrCard" style="display:none;">
+                <div class="card" data-advanced="1" data-tab="oem" id="oemNativeDvrCard" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
