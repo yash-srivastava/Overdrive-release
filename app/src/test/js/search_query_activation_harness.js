@@ -40,7 +40,9 @@ function browser(cached, mode) {
         { type: 'page', href: 'mqtt.html', label: 'MQTT', adv: true }
     ];
     // A live-harvested setting carries the served path, without .html.
-    const entries = pages.concat([{ type: 'setting', href: 'mqtt', label: 'Broker host', pageLabel: 'MQTT' }]);
+    const entries = pages.concat([{ type: 'setting', href: 'mqtt', label: 'Broker host', pageLabel: 'MQTT' },
+        { type: 'setting', href: 'charging.html', label: 'Charge limit', pageLabel: 'Charging' },
+        { type: 'setting', href: 'charging.html', label: 'Charge curve', pageLabel: 'Charging', adv: 1 }]);
     const window = {
         location: { pathname: '/index.html', href: '/index.html' },
         OverdriveAppShell: { getPages: () => pages, uiMode: () => mode || '' },
@@ -131,7 +133,8 @@ function browser(cached, mode) {
     b.enter();
     assert.strictEqual(b.window.location.href, 'charging.html');
 }
-// Simple mode of the new interface leaves advanced pages and their settings out.
+// Simple mode of the new interface leaves advanced pages, their settings and
+// advanced rows of other pages out.
 for (const mode of ['', 'simple', 'advanced']) {
     const b = browser(true, mode);
     const shown = mode !== 'simple';
@@ -139,6 +142,10 @@ for (const mode of ['', 'simple', 'advanced']) {
     b.type('broker');
     b.flushQuery();
     assert.strictEqual(b.results.innerHTML.includes('Broker host'), shown, mode + ' setting');
+    b.type('charge');
+    b.flushQuery();
+    assert.ok(b.results.innerHTML.includes('Charge limit'), mode + ' row');
+    assert.strictEqual(b.results.innerHTML.includes('Charge curve'), shown, mode + ' advanced row');
     b.type('mqtt');
     b.flushQuery();
     b.enter();
