@@ -99,7 +99,8 @@ public class DiLink5SeatsTest {
         // The launcher's snapshot: heat from the car's heating levels, vent from its ventilation (cool) levels.
         String source = read("app/src/main/java/com/overdrive/app/rails/host/DaemonVehicleSource.java");
         assertTrue(source.contains("seat(out.seatHeat, vd.seatHeat);"));
-        assertTrue(source.contains("seat(out.seatVent, vd.seatCool);"));
+        // (a DiLink 3/4 zero counts only from a complete seat read: SeatVentReadingTest)
+        assertTrue(source.contains("seatVent(out.seatVent, vd.seatCool, di5, vd.seatClimateAtMs);"));
         // The seat route: ventilation is the vent command, anything else (heating) the heat command.
         String handler = read("app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
         String seat = between(handler, "private static void handleSeat(OutputStream out, String body)",

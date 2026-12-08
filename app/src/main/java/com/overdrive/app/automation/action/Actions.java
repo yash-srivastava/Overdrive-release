@@ -1179,7 +1179,7 @@ public class Actions {
                 "/api/system/ivi-reboot",
                 "{\"confirm\":\"REBOOT\"}"));
         // Centre-screen orientation through the same catalog entity used by key mapping.
-        // Toggle alternates horizontal/vertical using the catalog's readback-less select cache.
+        // Toggle turns from where the screen stands now, else from the catalog's command cache.
         addAction(new VehicleControlAction(
                 new Label("infotainment_rotation", "automation.rotate_infotainment"),
                 "automation.rotate_infotainment_description",

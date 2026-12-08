@@ -429,7 +429,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
                 ? (vd.acCycleMode == 1 ? YES : NO) : UNKNOWN;
         out.airDirection = vd.acWindMode != BydVehicleData.UNAVAILABLE ? vd.acWindMode : UNKNOWN;
         seat(out.seatHeat, vd.seatHeat);
-        seat(out.seatVent, vd.seatCool);
+        seatVent(out.seatVent, vd.seatCool, di5, vd.seatClimateAtMs);
         out.steeringHeat = vd.steeringWheelHeat == 2 ? YES : vd.steeringWheelHeat == 1 ? NO : UNKNOWN;
         out.cabinTempC = vd.hasFreshCabinTemperature() && finite(vd.insideTempC) ? round(vd.insideTempC, 2f)
                 : Float.NaN;
@@ -455,6 +455,21 @@ final class DaemonVehicleSource implements RailsHost.Source {
         for (int i = 0; i < 2; i++) {
             int v = in != null && in.length > i ? in[i] : BydVehicleData.UNAVAILABLE;
             out[i] = v >= 0 && v <= 3 ? v : UNKNOWN;
+        }
+    }
+
+    /**
+     * The seats' ventilation levels ({@code cool}) for the rails. A DiLink 3/4 collector writes 0 for a level it couldn't
+     * read (its zero fallback: a car without ventilated seats answers 65535), so such a car said "off" and the
+     * launcher's bar took its seats for ventilated ones. There a 0 counts only from a complete seat read
+     * ({@code seatClimateAtMs}, set when all four levels answered). A level above off is always a reading, and DiLink 5
+     * leaves a level it couldn't read unavailable.
+     */
+    static void seatVent(int[] out, int[] cool, boolean di5, long seatClimateAtMs) {
+        seat(out, cool);
+        if (di5 || seatClimateAtMs > 0L) return;
+        for (int i = 0; i < 2; i++) {
+            if (out[i] == 0) out[i] = UNKNOWN;
         }
     }
 
