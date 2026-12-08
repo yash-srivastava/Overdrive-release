@@ -159,6 +159,10 @@ final class BydBar {
         }
         if (!deadman.arm(journal)) log.warn("BYD bar: dead-man's switch unavailable; clean stops still restore");
 
+        if (!eq(policyNow, policyTarget) || !overscanNow.equals(overscanTarget)) {
+            // For the BYD camera view watch's line: display 0 reconfigured (a camera view up then is relaunched).
+            com.overdrive.app.camera.BydCameraViewActions.barWrite();
+        }
         try {
             // Never a frame with BYD's bar shown above ours. Parking: move its frame down into the band first (it is
             // still hidden), then let it show there. Unparking: hide it first (it is under our bar), then move it up.
@@ -200,6 +204,7 @@ final class BydBar {
         }
         boolean ok = true;
         String policyTarget = journal.policyOriginal;
+        if (journal.policyTouched || journal.overscanTouched) com.overdrive.app.camera.BydCameraViewActions.barWrite();
         try {
             if (journal.policyTouched) {
                 String now = BarSystem.globalGet(BarSystem.POLICY_CONTROL);
@@ -262,6 +267,7 @@ final class BydBar {
                 found |= hides;
                 d.append("policy_control \"").append(policy).append("\"; ");
                 if ((flags & BarContract.REPAIR_FACTORY) != 0) {
+                    com.overdrive.app.camera.BydCameraViewActions.barWrite();
                     String clean = withoutNavigationHiding(policy);
                     BarSystem.globalPut(BarSystem.POLICY_CONTROL, clean);
                     if (navigationHiding(BarSystem.globalGet(BarSystem.POLICY_CONTROL)) == 0) fixed |= hides;
@@ -273,6 +279,7 @@ final class BydBar {
                 found |= BarContract.ITEM_OVERSCAN;
                 d.append("overscan ").append(o.toShortString()).append("; ");
                 if ((flags & BarContract.REPAIR_FACTORY) != 0) {
+                    com.overdrive.app.camera.BydCameraViewActions.barWrite();
                     BarSystem.setOverscan(0, new Rect());
                     BarSystem.overscanOf(display, o);
                     if (o.isEmpty() && o.left == 0 && o.top == 0) fixed |= BarContract.ITEM_OVERSCAN;

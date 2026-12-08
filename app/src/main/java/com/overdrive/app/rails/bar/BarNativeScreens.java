@@ -78,6 +78,16 @@ final class BarNativeScreens {
         return !accKnownOff && lastChange == GearMonitor.GEAR_R;
     }
 
+    /**
+     * R by a reading of now (a debug build's scripted gear first), not by the last change heard: while it holds, a BYD
+     * bar write that waits for the camera view is never forced ({@link BarBydDefer}). A stale R doesn't count, so a
+     * gear monitor that stopped can't keep BYD's bar waiting for good.
+     */
+    static boolean freshReverse(int debugGear, int freshGear) {
+        if (isGear(debugGear)) return debugGear == GearMonitor.GEAR_R;
+        return freshGear == GearMonitor.GEAR_R;
+    }
+
     static boolean isGear(int g) {
         return g >= GearMonitor.GEAR_P && g <= GearMonitor.GEAR_S;
     }

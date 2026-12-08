@@ -17,6 +17,11 @@ import com.overdrive.app.monitor.AccMonitor;
  * {@link PanoramicCameraGpu}'s callback/rebind/reopen ladder.
  *
  * <p>DiLink 5 also bypasses this legacy facility.
+ *
+ * <p>Every start, force-stop and bring-to-front of {@code com.byd.avc} here asks {@link AvcLaunchGate} first: only
+ * parked (ACC off or P) and never over BYD's camera view, and to the front only with ACC off. Started while driving,
+ * BYD's view would stay up until the steering-wheel camera key; the camera then opens without the warmup, as when the
+ * launch fails.
  */
 public class AvcHalWarmup {
 
@@ -179,6 +184,8 @@ public class AvcHalWarmup {
     private long keepAliveLaunchBackoffMs =
             AVC_RELAUNCH_BACKOFF_INITIAL_MS;
     private boolean keepAliveLaunchAwaitingStableTick = false;
+    /** The keep-alive's last refusal by AvcLaunchGate (logged once until it changes); keep-alive thread. */
+    private String lastKeepAliveRefusal;
 
     /** Last forceRestartAvcStatic time (static scope). 0 = never. */
     private static volatile long lastForceRestartStaticMs = 0L;
@@ -326,10 +333,19 @@ public class AvcHalWarmup {
                         + "suppressing launcher Activity");
                     return false;
                 }
-                // Re-checked after the probe: the car may have left P meanwhile.
-                final boolean recoveryLaunch = recoveryRequested && isParkedForRecoveryLaunch();
-                boolean launchAttempted = recoveryLaunch
-                        || beforeLaunch.state != AvcProbeState.RUNNING;
+                // Decided after the probe, the car as it is now (it may have left P meanwhile): com.byd.avc is
+                // started only parked and never over BYD's camera view, and brought to the front only with ACC off.
+                // Started out of R, BYD's view would stay up until the steering-wheel camera key (AvcLaunchGate).
+                final AvcLaunchGate.ColdOpen start = AvcLaunchGate.coldOpen(
+                        beforeLaunch.state != AvcProbeState.RUNNING, recoveryRequested, AvcLaunchGate.Car.now());
+                final boolean recoveryLaunch = start.bringToFront;
+                boolean launchAttempted = start.start;
+                if (start.refusal != null) {
+                    logger.warn(start.recoveryRefused
+                            ? "AVC warmup: not bringing com.byd.avc to the front (" + start.refusal + ")"
+                            : "AVC warmup: not starting com.byd.avc (" + start.refusal + "; probe "
+                                    + beforeLaunch.detail + ") — the camera opens without it");
+                }
                 boolean launched = false;
                 if (launchAttempted) {
                     if (beforeLaunch.state == AvcProbeState.UNKNOWN) {
@@ -349,7 +365,7 @@ public class AvcHalWarmup {
                     if (recoveryLaunch && launched) {
                         noteRecoveryLaunch(android.os.SystemClock.elapsedRealtime());
                     }
-                } else {
+                } else if (beforeLaunch.state == AvcProbeState.RUNNING) {
                     logger.info("AVC already running (" + beforeLaunch.detail
                             + "); skipping foreground Activity launch");
                     consecutiveLaunchFailures = 0;
@@ -481,7 +497,8 @@ public class AvcHalWarmup {
         if (last > 0L && last <= nowMs && nowMs - last < RECOVERY_LAUNCH_MIN_INTERVAL_MS) {
             return false;
         }
-        return isParkedForRecoveryLaunch();
+        // Only with ACC off may it come to the front (AvcLaunchGate, decided again after the probe).
+        return AvcLaunchGate.accKnownOff();
     }
 
     /** WARMUP_LANE. The marker holds "bootId elapsedMs" of the last launch. */
@@ -522,17 +539,6 @@ public class AvcHalWarmup {
             writer.write(bootId() + " " + nowMs);
         } catch (Exception e) {
             logger.warn("AVC recovery marker not written: " + e.getMessage());
-        }
-    }
-
-    /** ACC known off, or a fresh gear reading of P: never over a reverse or driving view. */
-    private static boolean isParkedForRecoveryLaunch() {
-        try {
-            if (AccMonitor.isAccStateAuthoritative() && !AccMonitor.isAccOn()) return true;
-            return com.overdrive.app.monitor.GearMonitor.getInstance().getCurrentGearIfFresh()
-                    == com.overdrive.app.monitor.GearMonitor.GEAR_P;
-        } catch (Throwable t) {
-            return false;
         }
     }
 
@@ -683,6 +689,18 @@ public class AvcHalWarmup {
                                 - nowElapsed) + "ms");
                         continue;
                     }
+                    // Parked only, never over BYD's camera view (AvcLaunchGate); the next tick tries again.
+                    String refused = AvcLaunchGate.refusal(AvcLaunchGate.Kind.KEEP_ALIVE,
+                            AvcLaunchGate.Car.now());
+                    if (refused != null) {
+                        if (!refused.equals(lastKeepAliveRefusal)) {
+                            logger.info("Keep-alive: com.byd.avc confirmed absent twice, not started ("
+                                    + refused + "); it is started once the car is parked");
+                        }
+                        lastKeepAliveRefusal = refused;
+                        continue;
+                    }
+                    lastKeepAliveRefusal = null;
                     logger.info("Keep-alive: com.byd.avc confirmed absent twice "
                         + "— re-launching (accOn=" + AccMonitor.isAccOn() + ")");
                     keepAliveLaunchAwaitingStableTick = false;
@@ -915,6 +933,7 @@ public class AvcHalWarmup {
         // triggers the legacy force-restart escalation a few ticks later).
         Process process = null;
         try {
+            BydCameraViewActions.avcLaunch();
             process = Runtime.getRuntime().exec(avcLaunchCmd());
             boolean finished = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
             if (!finished) {
@@ -976,6 +995,12 @@ public class AvcHalWarmup {
             logger.info("forceRestartAvc: owner retired before force-stop");
             return false;
         }
+        // Parked only, never over BYD's camera view (AvcLaunchGate). Once stopped it is always started again.
+        String refused = AvcLaunchGate.refusal(AvcLaunchGate.Kind.FORCE_RESTART, AvcLaunchGate.Car.now());
+        if (refused != null) {
+            logger.warn("forceRestartAvc: skipped (" + refused + "); com.byd.avc is only stopped and restarted parked");
+            return false;
+        }
         long now = android.os.SystemClock.elapsedRealtime();
         long sinceLast = now - lastForceRestartMs;
         if (lastForceRestartMs > 0L && sinceLast < FORCE_RESTART_COOLDOWN_MS) {
@@ -991,6 +1016,7 @@ public class AvcHalWarmup {
         logger.warn("forceRestartAvc: force-stopping com.byd.avc and restarting");
         Process forceStop = null;
         try {
+            BydCameraViewActions.avcLaunch();
             forceStop = Runtime.getRuntime().exec(
                 new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("am force-stop com.byd.avc")});
             if (!forceStop.waitFor(
@@ -1041,6 +1067,13 @@ public class AvcHalWarmup {
                 + "force-stop");
             return;
         }
+        // Parked only, never over BYD's camera view (AvcLaunchGate). Once stopped it is always started again.
+        String refused = AvcLaunchGate.refusal(AvcLaunchGate.Kind.FORCE_RESTART, AvcLaunchGate.Car.now());
+        if (refused != null) {
+            logger.warn("forceRestartAvcStatic: skipped (" + refused
+                    + "); com.byd.avc is only stopped and restarted parked");
+            return;
+        }
         long now = android.os.SystemClock.elapsedRealtime();
         long sinceLast = now - lastForceRestartStaticMs;
         if (lastForceRestartStaticMs > 0L && sinceLast < FORCE_RESTART_COOLDOWN_MS) {
@@ -1054,6 +1087,7 @@ public class AvcHalWarmup {
         logger.warn("forceRestartAvcStatic: force-stopping com.byd.avc and restarting");
         Process forceStop = null;
         try {
+            BydCameraViewActions.avcLaunch();
             forceStop = Runtime.getRuntime().exec(
                 new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("am force-stop com.byd.avc")});
             if (!forceStop.waitFor(
@@ -1078,6 +1112,7 @@ public class AvcHalWarmup {
         }
         Process relaunch = null;
         try {
+            BydCameraViewActions.avcLaunch();
             relaunch = Runtime.getRuntime().exec(avcLaunchCmd());
             if (!relaunch.waitFor(
                     AVC_COMMAND_TIMEOUT_SECONDS,
@@ -1308,10 +1343,17 @@ public class AvcHalWarmup {
                     + (nextStaticLaunchAllowedElapsedMs - nowElapsed) + "ms");
             return false;
         }
+        // Parked only, never over BYD's camera view (AvcLaunchGate); the next caller tick tries again.
+        String refused = AvcLaunchGate.refusal(AvcLaunchGate.Kind.KEEP_ALIVE, AvcLaunchGate.Car.now());
+        if (refused != null) {
+            logger.info("AVC keep-alive: com.byd.avc confirmed absent, not started (" + refused + ")");
+            return false;
+        }
         staticLaunchAwaitingStableTick = false;
         boolean launched = false;
         Process launch = null;
         try {
+            BydCameraViewActions.avcLaunch();
             launch = Runtime.getRuntime().exec(avcLaunchCmd());
             if (!launch.waitFor(
                     AVC_COMMAND_TIMEOUT_SECONDS,

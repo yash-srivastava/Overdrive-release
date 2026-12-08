@@ -5662,6 +5662,7 @@ public class PanoramicCameraGpu {
         }
         try {
             startCameraViaAvmReflection(cameraId);
+            if (cameraObj != null) BydCameraViewActions.cameraOpen();
             // A refused Camera2 open is retried by the camera2 health tick.
             if (USE_CAMERA2_AVM_PATH && cameraObj == null) {
                 return;
