@@ -1333,6 +1333,7 @@
     "map_cluster_bars_active": "פעיל · OverDrive משתמש בכל לוח המחוונים",
     "map_cluster_bars_error": "שגיאה · לא ניתן להגדיר את לוח המחוונים המלא. נסה שוב.",
     "map_cluster_bars_not_installed": "עדיין לא הוגדר",
+    "map_cluster_bars_foreign": "נבחרה פריסת לוח מחוונים של אפליקציה אחרת · כבה והפעל שוב את לוח מחוונים מלא כדי להשתמש בפריסה של OverDrive",
     "map_cluster_bars_working": "מגדיר את לוח המחוונים…",
     "map_cluster_bars_off": "כבוי · הפסים העליון והתחתון של BYD נשארים",
     "map_cluster_bars_restored": "לוח המחוונים של BYD שוחזר · הפעל מחדש את לוח המחוונים כדי לסיים",

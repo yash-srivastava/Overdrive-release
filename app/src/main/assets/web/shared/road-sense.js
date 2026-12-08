@@ -2103,8 +2103,11 @@ BYD.roadSense = {
             error: ['road_sense.map_cluster_bars_error', 'Error \u00b7 couldn\u2019t set up the full cluster. Try again.'],
             notInstalled: ['road_sense.map_cluster_bars_not_installed', 'Not set up yet'],
         };
+        // Another app's cluster layout is selected: sessions leave it, turning the switch off and on replaces it.
+        const foreign = barsOn && c.state === 'notInstalled' && c.reason === 'foreign_carrier';
         let line = c.busy ? ['road_sense.map_cluster_bars_working', 'Setting up the cluster\u2026']
             : (!barsOn && !c.restartRecommended) ? ['road_sense.map_cluster_bars_off', 'Off \u00b7 the BYD top and bottom bars stay']
+            : foreign ? ['road_sense.map_cluster_bars_foreign', 'Another app\u2019s cluster layout is selected \u00b7 turn Full cluster off and on again to use OverDrive\u2019s']
             : (c.restartRecommended && c.state !== 'pendingRestart') ? ['road_sense.map_cluster_bars_restored', 'BYD cluster restored \u00b7 restart the cluster to finish']
             : (lines[c.state] || lines.unknown);
         const status = document.getElementById('rsClusterBarsStatus');

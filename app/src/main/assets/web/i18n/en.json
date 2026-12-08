@@ -1330,6 +1330,7 @@
     "map_cluster_bars_active": "Active · OverDrive uses the whole cluster",
     "map_cluster_bars_error": "Error · couldn’t set up the full cluster. Try again.",
     "map_cluster_bars_not_installed": "Not set up yet",
+    "map_cluster_bars_foreign": "Another app’s cluster layout is selected · turn Full cluster off and on again to use OverDrive’s",
     "map_cluster_bars_working": "Setting up the cluster…",
     "map_cluster_bars_off": "Off · the BYD top and bottom bars stay",
     "map_cluster_bars_restored": "BYD cluster restored · restart the cluster to finish",

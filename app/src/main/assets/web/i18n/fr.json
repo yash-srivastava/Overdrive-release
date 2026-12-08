@@ -417,6 +417,7 @@
     "map_cluster_bars_active": "Actif · OverDrive utilise tout le combiné",
     "map_cluster_bars_error": "Erreur · impossible de configurer le combiné plein écran. Réessayez.",
     "map_cluster_bars_not_installed": "Pas encore configuré",
+    "map_cluster_bars_foreign": "La disposition du combiné d’une autre app est sélectionnée · désactivez puis réactivez Combiné plein écran pour utiliser celle d’OverDrive",
     "map_cluster_bars_working": "Configuration du combiné…",
     "map_cluster_bars_off": "Désactivé · les bandeaux BYD du haut et du bas restent affichés",
     "map_cluster_bars_restored": "Combiné BYD restauré · redémarrez le combiné pour terminer",

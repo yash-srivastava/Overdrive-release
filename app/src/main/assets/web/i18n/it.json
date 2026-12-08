@@ -417,6 +417,7 @@
     "map_cluster_bars_active": "Attivo · OverDrive usa l'intero quadro strumenti",
     "map_cluster_bars_error": "Errore · impossibile configurare il quadro strumenti completo. Riprova.",
     "map_cluster_bars_not_installed": "Non ancora configurato",
+    "map_cluster_bars_foreign": "È selezionato il layout del quadro strumenti di un’altra app · disattiva e riattiva Quadro strumenti completo per usare quello di OverDrive",
     "map_cluster_bars_working": "Configurazione del quadro strumenti…",
     "map_cluster_bars_off": "Disattivato · le barre superiore e inferiore BYD restano",
     "map_cluster_bars_restored": "Quadro strumenti BYD ripristinato · riavvia il quadro strumenti per terminare",
