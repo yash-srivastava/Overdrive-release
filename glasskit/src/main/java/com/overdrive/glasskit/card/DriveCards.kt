@@ -333,7 +333,7 @@ class PowerFace(ctx: Context) : CardFace(ctx) {
         val l = pad
         val r = if (shape == GlassShape.STRIP) w - pad else w - pad
         val zero = l + (r - l) * ZERO
-        driveShader = LinearGradient(zero, 0f, r, 0f, t.good, t.glow, Shader.TileMode.CLAMP)
+        driveShader = LinearGradient(zero, 0f, r, 0f, t.partner, t.glow, Shader.TileMode.CLAMP)
         regenShader = LinearGradient(l, 0f, zero, 0f, CardColor.alpha(t.regen, .7f), t.regen, Shader.TileMode.CLAMP)
         glowFull.set(zero, barT, r, barB)
         driveGlow.layout(glowFull, (barB - barT) / 2f, 28f * u, CardColor.alpha(t.glow, .6f))

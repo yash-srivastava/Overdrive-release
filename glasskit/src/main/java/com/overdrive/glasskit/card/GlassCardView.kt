@@ -227,7 +227,8 @@ class GlassCardView internal constructor(
         val h = height.toFloat()
         if (!fogReady) {
             fogReady = true
-            val fog = if (t.light) 0xFFFFFFFF.toInt() else 0xFFB2C2BC.toInt()
+            val fog = if (t.light) 0xFFFFFFFF.toInt() else t.tint(0xFFB2C2BC.toInt())
+            fogPlate.color = CardColor.alpha(if (t.light) 0xFFFFFFFF.toInt() else t.tint(0xFF08100D.toInt()), .84f)
             val a = if (t.light) .5f else .26f
             fogPaint.shader = RadialGradient(w * .3f, h * .2f, max(w, h) * 1.1f,
                 intArrayOf(CardColor.alpha(fog, a * .8f), CardColor.alpha(fog, a * 1.2f)), null, Shader.TileMode.CLAMP)
@@ -244,7 +245,6 @@ class GlassCardView internal constructor(
         val pw = min(w - 16f * unit, tw + (12f + 16f + 8f + 14f) * unit)
         val cy = if (shape == GlassShape.PILL || shape == GlassShape.STRIP) h / 2f else h - 14f * unit - ph / 2f
         fogRect.set(w / 2f - pw / 2f, cy - ph / 2f, w / 2f + pw / 2f, cy + ph / 2f)
-        fogPlate.color = CardColor.alpha(if (t.light) 0xFFFFFFFF.toInt() else 0xFF08100D.toInt(), .84f)
         c.drawRoundRect(fogRect, ph / 2f, ph / 2f, fogPlate)
         fogIcon.color = CardColor.alpha(t.ink, .75f)
         val ix = fogRect.left + 12f * unit + 8f * unit

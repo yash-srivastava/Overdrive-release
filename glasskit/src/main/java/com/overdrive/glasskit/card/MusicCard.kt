@@ -112,7 +112,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         playFill.shader = LinearGradient(0f, ctl[1].top, 0f, ctl[1].bottom, t.playTop, t.accent, Shader.TileMode.CLAMP)
         playGlow.set(CardColor.clear(t.glow), t.glow, ctl[1].height() / 2f, if (t.flat) 0f else 30f * u, glowAlpha = .35f)
         for (i in 0..2) if (!ctl[i].isEmpty) region(i, ctl[i])
-        trackShader = goodGlowShader(trackL, max(trackL + 1f, trackR))
+        trackShader = partnerGlowShader(trackL, max(trackL + 1f, trackR))
         rebuild()
     }
 

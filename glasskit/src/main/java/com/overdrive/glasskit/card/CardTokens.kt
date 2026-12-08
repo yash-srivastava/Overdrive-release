@@ -3,6 +3,7 @@ package com.overdrive.glasskit.card
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import kotlin.math.max
 
 /**
  * The colours, glass and type a home grid's cards draw with. A host builds one from its own theme (the launcher
@@ -12,6 +13,10 @@ import android.graphics.Typeface
  * @property flat Clear's flat cards: no sheen, no label dots, no glows (by day, and at night where [light] is false).
  * @property light the light looks (Glass Day and Clear by day), for the parts that pick a light or dark variant.
  * @property depth glass depth: scales the sheen and the lit edge; 1 is the reference.
+ * @property partner the accent's gradient partner, the deep end of its bars and cells (the glow is the bright end):
+ *   [good] in the reference looks, as the mock's mint pairs its glow with green; another accent's own hue, made deeper.
+ * @property cast what the neutrals the cards draw themselves (fog, plates, a camera frame's stand-in) are cast in, by
+ *   [tint]: 0 keeps the reference looks' faint mint; else a colour whose hue they take (a grey: none).
  */
 class GlassCardTokens(
     val ink: Int, val ink2: Int, val ink3: Int, val ink4: Int,
@@ -31,38 +36,49 @@ class GlassCardTokens(
     val depth: Float = 1f,
     /** Barlow 500, 600 and 700 (or the owner's typeface); null: the engine's bundled Barlow. */
     val faces: Array<Typeface>? = null,
+    val partner: Int = good,
+    val cast: Int = 0,
 ) {
     /** One `box-shadow` layer in design px: offset y, blur, spread, and the alpha of [shadowColor]. */
     class Shadow(val dy: Float, val blur: Float, val spread: Float, val alpha: Float)
 
-    /** The same look with another accent (its glow, chip and play button follow). */
+    /**
+     * The same look with another accent: its glow, chip and play button follow, and its gradients' partner becomes the
+     * new glow made as much deeper as this look's partner is than its glow (so no green shows under another accent).
+     * The neutrals keep their cast.
+     */
     fun withAccent(accent: Int, glow: Int): GlassCardTokens = GlassCardTokens(
         ink, ink2, ink3, ink4, accent, glow, good, warn, warnGlow, danger, dangerGlow, regen, fuel,
         glassTop, glassBot, edgeHi, edgeLo, etch, shadowColor, shadowFar, shadowNear, sheen, sheenStop, onAccent,
         fillOn, fillCtl, fillTog, alpha(accent, if (light) .08f else .10f), alpha(accent, if (light) .20f else .22f),
         if (light) playTop else lighten(accent, .45f), playInk, light, flat, radius, depth, faces,
+        if (accent == this.accent && glow == this.glow) partner
+        else CardColor.deeper(glow, CardColor.luminance(partner) / max(CardColor.luminance(this.glow), 1e-4f)),
+        cast,
     )
 
     fun withFaces(faces: Array<Typeface>?): GlassCardTokens = GlassCardTokens(
         ink, ink2, ink3, ink4, accent, glow, good, warn, warnGlow, danger, dangerGlow, regen, fuel,
         glassTop, glassBot, edgeHi, edgeLo, etch, shadowColor, shadowFar, shadowNear, sheen, sheenStop, onAccent,
-        fillOn, fillCtl, fillTog, chipFill, chipRing, playTop, playInk, light, flat, radius, depth, faces,
+        fillOn, fillCtl, fillTog, chipFill, chipRing, playTop, playInk, light, flat, radius, depth, faces, partner, cast,
     )
 
     fun withGlass(radius: Float, depth: Float): GlassCardTokens = GlassCardTokens(
         ink, ink2, ink3, ink4, accent, glow, good, warn, warnGlow, danger, dangerGlow, regen, fuel,
         glassTop, glassBot, edgeHi, edgeLo, etch, shadowColor, shadowFar, shadowNear, sheen, sheenStop, onAccent,
-        fillOn, fillCtl, fillTog, chipFill, chipRing, playTop, playInk, light, flat, radius, depth, faces,
+        fillOn, fillCtl, fillTog, chipFill, chipRing, playTop, playInk, light, flat, radius, depth, faces, partner, cast,
     )
 
+    /** [c], a neutral the cards draw in the reference looks' faint mint, in this look's [cast]: itself when there is none. */
+    fun tint(c: Int): Int = if (cast == 0) c else CardColor.inHueOf(c, cast)
+
     companion object {
-        private fun rgba(r: Int, g: Int, b: Int, a: Float) = Color.argb((a * 255f + 0.5f).toInt(), r, g, b)
+        // plain bit maths, as Color.argb and Color.rgb, so the reference looks build on the JVM too (they are unit tested)
+        private fun rgba(r: Int, g: Int, b: Int, a: Float) = ((a * 255f + 0.5f).toInt() shl 24) or (r shl 16) or (g shl 8) or b
         private fun alpha(c: Int, a: Float) = (c and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24)
         private fun lighten(c: Int, t: Float): Int {
-            val r = Color.red(c) + ((255 - Color.red(c)) * t).toInt()
-            val g = Color.green(c) + ((255 - Color.green(c)) * t).toInt()
-            val b = Color.blue(c) + ((255 - Color.blue(c)) * t).toInt()
-            return Color.rgb(r, g, b)
+            fun ch(shift: Int): Int = (c shr shift and 0xFF).let { it + ((255 - it) * t).toInt() }
+            return 0xFF000000.toInt() or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
         }
 
         /** Glass, night: the reference tokens. */
@@ -90,7 +106,7 @@ class GlassCardTokens(
             regen = 0xFF1C6FD6.toInt(), fuel = 0xFFCF9410.toInt(),
             glassTop = rgba(255, 255, 255, .80f), glassBot = rgba(236, 243, 239, .70f),
             edgeHi = Color.WHITE, edgeLo = rgba(24, 48, 38, .16f), etch = rgba(11, 40, 30, .07f),
-            shadowColor = Color.rgb(18, 41, 31), shadowFar = Shadow(30f, 60f, -28f, .35f), shadowNear = Shadow(10f, 22f, -14f, .25f),
+            shadowColor = 0xFF12291F.toInt(), shadowFar = Shadow(30f, 60f, -28f, .35f), shadowNear = Shadow(10f, 22f, -14f, .25f),
             sheen = rgba(255, 255, 255, .85f), sheenStop = .40f,
             onAccent = Color.WHITE,
             fillOn = rgba(11, 40, 30, .05f), fillCtl = rgba(11, 40, 30, .05f), fillTog = rgba(11, 40, 30, .045f),

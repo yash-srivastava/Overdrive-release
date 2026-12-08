@@ -449,7 +449,8 @@ abstract class CardFace(protected val ctx: Context) {
         fill.shader = null
     }
 
-    protected fun goodGlowShader(l: Float, r: Float): Shader = LinearGradient(l, 0f, r, 0f, t.good, t.glow, Shader.TileMode.CLAMP)
+    /** An accent bar's fill from [l] to [r]: the accent's partner (Mint's green) brightening to its glow. */
+    protected fun partnerGlowShader(l: Float, r: Float): Shader = LinearGradient(l, 0f, r, 0f, t.partner, t.glow, Shader.TileMode.CLAMP)
 
     /** Fits [s] in [maxW] by trying [sizes] (design px) on [paint], then ellipsizing. Layout and bind only. */
     protected fun fit(s: CharSequence, paint: Paint, weight: Int, maxW: Float, vararg sizes: Float): CharSequence {
