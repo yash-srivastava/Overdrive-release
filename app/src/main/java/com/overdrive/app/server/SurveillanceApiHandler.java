@@ -746,6 +746,12 @@ public class SurveillanceApiHandler {
         // the user's own platform declaration.
         config.put("di5ParkedKeepAlive",
                 survConfig.optBoolean("di5ParkedKeepAlive", false));
+        // BYD100F (#1911): parked Surveillance opens the camera only with this experimental
+        // opt-in (default off). The row is shown only where the gate applies.
+        config.put("byd100fParkedSentrySupported",
+                com.overdrive.app.camera.DiLink100Platform.isByd100f());
+        config.put("byd100fParkedSentry", survConfig.optBoolean(
+                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false));
         // Opt-in DiLink 5 assist-off profile (per control, all default OFF). The
         // preferences live in the "vehicle" section next to the model selection
         // they depend on. assistOffAvailable is true only in DiLink 5 mode with
@@ -1798,6 +1804,37 @@ public class SurveillanceApiHandler {
                 CameraDaemon.log("DI5 BYD-cloud keep-alive set to: "
                         + cloudKeepAlive);
                 reconcileDi5CloudKeepAlive = true;
+            }
+
+            // BYD100F parked Surveillance opt-in (#1911, Experimental). Pure persist: the
+            // ACC-OFF dispatch and every parked arm path read it fresh, so it applies from the
+            // next switch-off (or daemon restart while parked). Only a real boolean is accepted.
+            if (configJson.has(com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN)) {
+                Object raw = configJson.opt(
+                        com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN);
+                if (!(raw instanceof Boolean)) {
+                    HttpResponse.sendJsonError(out,
+                            "BYD100F parked surveillance setting must be a boolean");
+                    return;
+                }
+                boolean optIn = (Boolean) raw;
+                boolean persisted =
+                        com.overdrive.app.config.UnifiedConfigManager.updateValues(
+                                "surveillance",
+                                java.util.Collections.singletonMap(
+                                        com.overdrive.app.camera.Byd100fParkedSentryGate
+                                                .KEY_OPT_IN,
+                                        optIn));
+                if (!persisted) {
+                    CameraDaemon.log("Failed to persist "
+                            + com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN
+                            + "=" + optIn);
+                    HttpResponse.sendJsonError(out,
+                            "Failed to save BYD100F parked surveillance setting");
+                    return;
+                }
+                CameraDaemon.log("BYD100F parked surveillance opt-in (Experimental, #1911) set to: "
+                        + optIn + " (applies from the next switch-off)");
             }
 
             // DiLink 5 parked keep-alive (Experimental). Pure persist: the lease
