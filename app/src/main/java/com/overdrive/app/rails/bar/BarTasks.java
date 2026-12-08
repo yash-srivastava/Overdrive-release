@@ -26,14 +26,15 @@ import java.util.List;
  * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms later
  * coalesces a transition's burst of notices into one {@code getTasks} call. The listener is a plain Binder that answers
  * every ITaskStackListener call the same way, so it works whatever methods this Android version's interface has.
- * Bar state thread.
+ * Bar state thread; {@link com.overdrive.app.foreground.ForegroundTracker} runs its own on its thread, for features
+ * that need the app in front whether or not the bar is drawn.
  */
-final class BarTasks {
+public final class BarTasks {
     private static final long COALESCE_MS = 80L;
     private static final int MAX_TASKS = 32;
     private static final String DESCRIPTOR = "android.app.ITaskStackListener";
 
-    private final Handler handler;
+    @Nullable private final Handler handler;
     private final Runnable onChange;
     private final DaemonLogger log;
     private Object atm;
@@ -41,6 +42,8 @@ final class BarTasks {
     private boolean registered;
     @Nullable private String homePackage;
     private long homeCheckedAt = -1L;
+    /** The top activity's class in display 0's front task at the last {@link #read}; null when unknown. */
+    @Nullable private volatile String frontActivity;
 
     private final Runnable changed = new Runnable() {
         @Override
@@ -53,6 +56,7 @@ final class BarTasks {
         @Override
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
             if (code >= FIRST_CALL_TRANSACTION && code <= LAST_CALL_TRANSACTION) {
+                if (handler == null) return true;
                 handler.removeCallbacks(changed);
                 handler.postDelayed(changed, COALESCE_MS);
                 return true;
@@ -65,15 +69,20 @@ final class BarTasks {
         }
     };
 
-    BarTasks(Handler handler, Runnable onChange, DaemonLogger log) {
+    /**
+     * {@code onChange} runs on {@code handler}'s thread, a moment after the tasks change. Without a handler it only
+     * {@link #read}s.
+     */
+    public BarTasks(@Nullable Handler handler, Runnable onChange, DaemonLogger log) {
         this.handler = handler;
         this.onChange = onChange;
         this.log = log;
         binder.attachInterface(null, DESCRIPTOR);
     }
 
-    void start() {
-        if (registered) return;
+    /** Starts listening for task changes. Its handler's thread. */
+    public void start() {
+        if (registered || handler == null) return;
         try {
             Object a = service();
             Class<?> itf = Class.forName(DESCRIPTOR);
@@ -93,8 +102,9 @@ final class BarTasks {
         }
     }
 
-    void stop() {
-        handler.removeCallbacks(changed);
+    /** Stops listening. Its handler's thread. */
+    public void stop() {
+        if (handler != null) handler.removeCallbacks(changed);
         if (!registered) return;
         registered = false;
         try {
@@ -106,10 +116,11 @@ final class BarTasks {
     }
 
     /** Reads the tasks now into out (fullscreen is the caller's). */
-    void read(Context context, BarApps out) {
+    public void read(Context context, BarApps out) {
         out.foreground = null;
         out.foregroundHome = false;
         out.running = new String[0];
+        frontActivity = null;
         try {
             Object a = service();
             Object raw = a.getClass().getMethod("getTasks", int.class).invoke(a, MAX_TASKS);
@@ -120,7 +131,10 @@ final class BarTasks {
                 String pkg = packageOf(t);
                 if (pkg == null) continue;
                 int display = intField(t, "displayId", 0);
-                if (out.foreground == null && display == 0) out.foreground = pkg;
+                if (out.foreground == null && display == 0) {
+                    out.foreground = pkg;
+                    frontActivity = activityOf(t);
+                }
                 boolean live = boolField(t, "isRunning", intField(t, "numRunning", 1) > 0);
                 if (live && !running.contains(pkg)) running.add(pkg);
             }
@@ -153,6 +167,12 @@ final class BarTasks {
         homeCheckedAt = -1L;
     }
 
+    /** The top activity's class in display 0's front task at the last {@link #read}, or null when unknown. */
+    @Nullable
+    public String frontActivity() {
+        return frontActivity;
+    }
+
     private Object service() throws Exception {
         Object a = atm;
         if (a != null) return a;
@@ -173,6 +193,12 @@ final class BarTasks {
         if (a == null) a = BarSystem.activityManager();
         atm = a;
         return a;
+    }
+
+    @Nullable
+    private static String activityOf(Object task) {
+        Object top = field(task, "topActivity");
+        return top instanceof ComponentName ? ((ComponentName) top).getClassName() : null;
     }
 
     @Nullable

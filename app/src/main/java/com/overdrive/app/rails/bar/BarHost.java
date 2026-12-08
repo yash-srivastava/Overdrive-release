@@ -25,6 +25,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.foreground.ForegroundTracker;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.rails.host.RailsExtensions;
 import com.overdrive.rails.ProjectionApps;
@@ -176,6 +177,29 @@ public final class BarHost {
         if (!Objects.equals(before, reason)) onHomeHoldChanged();
     }
 
+    /** The features holding BYD's own bar hidden ({@link #holdBydBarHidden}). */
+    private static final BydHideHolds HIDE_HOLDS = new BydHideHolds();
+
+    /**
+     * Keeps BYD's own bar hidden while {@code owner} holds it, the opposite of {@link #setHold}: when our bar goes away
+     * meanwhile (the launcher died, hangs, detached or was replaced, or another feature's hold takes ours down), BYD's
+     * bar stays hidden with no band instead of coming back, and our bar coming back puts its band in force again.
+     * Releasing the last hold brings BYD's bar back if ours is still away (after BYD's camera view, like every write to
+     * BYD's bar). It never outlives our bar for good (turned off, the launcher or OverDrive removed), core stopping or
+     * power off ({@link BydHideHolds}). Only where core's bar runs. Any thread; returns at once.
+     */
+    public static void holdBydBarHidden(@NonNull String owner, boolean hold) {
+        if (!HIDE_HOLDS.set(owner, hold)) return;
+        BarHost h = instance;
+        if (h == null || h.ended || h.state == null) return;
+        h.state.post(h::hideHoldChanged);
+    }
+
+    /** Whether a feature holds BYD's bar hidden now. */
+    static boolean bydHideHeld() {
+        return HIDE_HOLDS.any();
+    }
+
     /** Why our bar waits now: the bundle's HOME restore first, then any other hold; null when nothing holds it. */
     @Nullable
     static String currentHold() {
@@ -318,6 +342,15 @@ public final class BarHost {
     /** The car was in R by a fresh reading at the last look (a waiting BYD write is never forced then). */
     private boolean reverseFresh;
 
+    // ── BYD's bar held hidden for a feature (holdBydBarHidden) ──────────────────────────────────────────────────
+    /** Our bar is away and BYD's is held hidden instead of restored: no band, no park. */
+    private boolean hiddenForHold;
+    /**
+     * Meanwhile, with no launcher drawing ours, the app in front ({@link ForegroundTracker}): the bar's own task
+     * watcher only runs with a renderer, and BYD's camera view still holds BYD's bar writes back.
+     */
+    @Nullable private ForegroundTracker.Listener frontWatch;
+
     /** Read by the window thread to forward input with no hop. */
     private volatile IBarCallback inputTarget;
 
@@ -407,6 +440,7 @@ public final class BarHost {
         }
         publish();
         log.info("Bar host up: platform " + platform + ", " + spec + (journal.held ? ", journal held" : ""));
+        if (HIDE_HOLDS.any()) hideHoldChanged();
     }
 
     private void end(String why) {
@@ -430,6 +464,7 @@ public final class BarHost {
                         }
                     }
                     clearRenderer();
+                    stopFrontWatch();
                     if (byd != null) byd.restore("core stopping (" + why + ")", display);
                     deadman.disarm();
                     unwatch();
@@ -501,6 +536,7 @@ public final class BarHost {
             state.removeCallbacks(ping);
             state.postDelayed(ping, PING_MS);
             tasks.start();
+            updateFrontWatch();
             log.info("Bar renderer attached: uid " + uid + ", " + s);
         }
         sentApps = null;
@@ -684,6 +720,9 @@ public final class BarHost {
 
     private void bringUp() {
         if (systemDied) return;
+        // (BYD's bar held hidden for a feature stays hidden until our first frame puts the band in force.)
+        hiddenForHold = false;
+        updateFrontWatch();
         detectByd();
         readDisplay();
         refreshMargins();
@@ -789,9 +828,16 @@ public final class BarHost {
 
     /** {@link #applyByd} now, whatever holds the bar away. */
     private boolean applyBydNow() {
-        int band = autoHidden ? 0 : marginFor(apps.foreground);
+        // Held hidden with ours away: no band and no park. While a feature holds it, it is hidden even in cover mode.
+        boolean away = hiddenForHold;
+        int band = autoHidden || away ? 0 : marginFor(apps.foreground);
         appliedMargin = band;
-        boolean ok = byd.apply(spec, band, parked && !autoHidden, display);
+        BarSpec s = spec;
+        if (HIDE_HOLDS.any() && !s.hideByd) {
+            s = spec.copy();
+            s.hideByd = true;
+        }
+        boolean ok = byd.apply(s, band, parked && !autoHidden && !away, display);
         if (parked && !byd.parked) {
             // Not parkable after all (the band changed, the write failed): hidden it is.
             parked = false;
@@ -801,10 +847,87 @@ public final class BarHost {
         return ok;
     }
 
-    /** BYD's bar back as it was before ours (the journal's originals); waits like {@link #applyByd}. */
+    /**
+     * BYD's bar back as it was before ours (the journal's originals); waits like {@link #applyByd}. While a feature
+     * holds it hidden and ours is only away ({@link #keepBydHidden}), hidden it stays, with no band.
+     */
     private void restoreByd(String why) {
+        if (keepBydHidden()) {
+            hideBydForHold(why);
+            return;
+        }
+        hiddenForHold = false;
+        updateFrontWatch();
         if (bydWaits(BarBydDefer.RESTORE, why)) return;
         byd.restore(why, display);
+    }
+
+    /** Our bar is away while a feature holds BYD's bar hidden: hidden it stays, with no band. */
+    private void hideBydForHold(String why) {
+        if (!hiddenForHold) log.info("Bar: BYD's bar stays hidden for " + HIDE_HOLDS.describe() + " (" + why + ")");
+        hiddenForHold = true;
+        detectByd();
+        applyByd(why);
+        updateFrontWatch();
+    }
+
+    /**
+     * A feature holds BYD's bar hidden and ours is only away: the bar on and supported, the launcher installed and on,
+     * OverDrive still installed. A few package manager calls; only on BYD bar restores.
+     */
+    private boolean keepBydHidden() {
+        if (!HIDE_HOLDS.any() || systemDied || byd == null || display == null) return false;
+        return HIDE_HOLDS.keepsHidden(spec.enabled && spec.bandPx > 0, platform == BarContract.PLATFORM_OK,
+                launcherEnabled(), installed(com.overdrive.rails.RailsContract.CORE_PACKAGE));
+    }
+
+    /** A feature started or stopped holding BYD's bar hidden ({@link #holdBydBarHidden}). State thread. */
+    private void hideHoldChanged() {
+        if (ended || byd == null || systemDied) return;
+        String owners = HIDE_HOLDS.describe();
+        log.info(owners != null ? "Bar: BYD's bar held hidden for " + owners : "Bar: BYD's bar no longer held hidden");
+        if (phase == BarContract.PHASE_UP) {
+            // Ours covers it already; applied again so an auto-hidden bar hides it in cover mode too (and back after).
+            applyByd(owners != null ? "hide hold" : "hide hold released");
+            updatePark();
+            publishAndSend();
+            return;
+        }
+        if (phase == BarContract.PHASE_STARTING) return; // its first frame puts the band in force
+        if (keepBydHidden()) {
+            hideBydForHold("hide hold");
+        } else if (hiddenForHold) {
+            restoreByd(owners != null ? "hide hold not kept" : "hide hold released");
+        }
+        publish();
+    }
+
+    /** Watches the app in front while BYD's bar is held hidden with no renderer; stops otherwise. State thread. */
+    private void updateFrontWatch() {
+        boolean want = hiddenForHold && renderer == null && !ended;
+        if (want == (frontWatch != null)) return;
+        if (!want) {
+            stopFrontWatch();
+            return;
+        }
+        Handler s = state;
+        ForegroundTracker.Listener l = (pkg, icon, preinstalled) -> s.post(() -> onFrontWithoutRenderer(pkg));
+        frontWatch = l;
+        ForegroundTracker.addListener(l);
+    }
+
+    private void stopFrontWatch() {
+        ForegroundTracker.Listener l = frontWatch;
+        frontWatch = null;
+        if (l != null) ForegroundTracker.removeListener(l);
+    }
+
+    /** The app in front changed with no renderer, BYD's bar held hidden: BYD's camera view may have come or gone. */
+    private void onFrontWithoutRenderer(@Nullable String pkg) {
+        if (frontWatch == null || renderer != null || ended || Objects.equals(apps.foreground, pkg)) return;
+        apps.foreground = pkg;
+        topWindowPkg = null;
+        evaluateNativeHold("front");
     }
 
     /**
@@ -845,8 +968,15 @@ public final class BarHost {
                 + " (" + bydDefer.takenCount() + " change" + (bydDefer.takenCount() == 1 ? "" : "s") + " deferred over "
                 + waited + " s; latest: " + why + ")";
         if (by == BarBydDefer.BY_BOUND) log.warn(line); else log.info(line);
-        if (restore) {
+        if (restore && keepBydHidden()) {
+            // Held hidden for a feature: hidden it stays (with ours away, no band).
+            hiddenForHold = phase != BarContract.PHASE_UP;
+            applyBydNow();
+            updateFrontWatch();
+        } else if (restore) {
             // (An apply that waited for a bar that is down since: BYD's bar back instead.)
+            hiddenForHold = false;
+            updateFrontWatch();
             if (journal.held) byd.restore(why, display);
         } else {
             applyBydNow();
