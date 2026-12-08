@@ -1010,7 +1010,7 @@
   const CAR_PART_NAMES = ['body', 'pack', 'motors', 'tyres', 'pressures', 'flow', 'port'];
   const PART_BOX = dict({
     body: [158, 45, 233, 94], pack: [235, 76, 82, 38], motors: [167, 51, 214, 76], tyres: [155, 6, 246, 172],
-    pressures: [198, 23, 152, 138], flow: [191, 45, 166, 94], port: [267, 101, 14, 44],
+    pressures: [196, 23, 156, 138], flow: [191, 45, 166, 94], port: [267, 101, 14, 44],
   });
   const ROAD_LEFT = [0, 21, 357, 163], ROAD_RIGHT = [43, 21, 357, 163];
   // GlassPowerView's layout: centre line, front and rear axles, wheel rows, wheel size, pack
