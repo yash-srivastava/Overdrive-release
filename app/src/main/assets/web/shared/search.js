@@ -28,7 +28,7 @@
 (function () {
     'use strict';
 
-    var SCHEMA_VERSION = 3;
+    var SCHEMA_VERSION = 4;
     var CACHE_KEY = 'overdrive.searchIndex.v1';
     var MAX_RESULTS = 30;
     // Cross-navigation handoff for a setting deep-link. We can't put the target
@@ -110,12 +110,19 @@
     function pageId(href) { return basename(href).replace(/\.html$/, ''); }
 
     // Simple mode of the new interface leaves advanced pages, with their tabs
-    // and settings, out of results. Read per query, so the cache is unchanged.
-    function hiddenPages() {
-        var hide = {};
+    // and settings, and advanced rows out of results. Read per query, so the
+    // cache is unchanged.
+    function simpleMode() {
         try {
             var shell = window.OverdriveAppShell;
-            if (!shell || typeof shell.uiMode !== 'function' || shell.uiMode() !== 'simple') return hide;
+            return !!shell && typeof shell.uiMode === 'function' && shell.uiMode() === 'simple';
+        } catch (e) { return false; }
+    }
+
+    function hiddenPages() {
+        var hide = {};
+        if (!simpleMode()) return hide;
+        try {
             var ps = getPages();
             for (var i = 0; i < ps.length; i++) if (ps[i].adv) hide[pageId(ps[i].href)] = true;
         } catch (e) { /* ignore */ }
@@ -166,6 +173,15 @@
         return null;
     }
 
+    // Same test as the CSS rule html[data-od-ui="simple"] [data-advanced]: the
+    // row or a parent carries the attribute, even empty.
+    function isAdvanced(el) {
+        for (var n = el; n && n.getAttribute; n = n.parentNode) {
+            if (n.getAttribute('data-advanced') != null) return true;
+        }
+        return false;
+    }
+
     function extractFromDoc(page, html, doc) {
         var entries = [];
         var tabKeys = extractTabLabels(html);
@@ -202,6 +218,8 @@
                 tabI18n: (tabId && tabKeys[tabId]) ? tabKeys[tabId] : null,
                 tabLabel: tabId ? humanize(tabId) : null
             });
+            // The row or its card is hidden in Simple mode.
+            if (isAdvanced(el)) entries[entries.length - 1].adv = 1;
         }
         return entries;
     }
@@ -421,6 +439,7 @@
                 tabI18n: (tabId && tabKeyById[tabId]) ? tabKeyById[tabId] : null,
                 tabLabel: tabId ? humanize(tabId) : null
             });
+            if (isAdvanced(el)) entries[entries.length - 1].adv = 1;
         }
         return { href: href, entries: entries };
     }
@@ -704,7 +723,7 @@
             // The input may have changed while the index was being built.
             if (!openRequested || request !== openRequest || q !== norm(trim(dom.input.value))) return;
             var list, i;
-            var hide = hiddenPages();
+            var hide = hiddenPages(), simple = simpleMode();
             if (!q) {
                 list = [];
                 for (i = 0; i < entries.length; i++) {
@@ -714,7 +733,7 @@
                 var scored = [];
                 var match = queryScorer(q);
                 for (i = 0; i < entries.length; i++) {
-                    if (hide[pageId(entries[i].href)]) continue;
+                    if (hide[pageId(entries[i].href)] || (simple && entries[i].adv)) continue;
                     var label = resolveLabel(entries[i]);
                     var sc = scoreEntry(match, entries[i], label);
                     // Stash the resolved-label length now so the comparator
