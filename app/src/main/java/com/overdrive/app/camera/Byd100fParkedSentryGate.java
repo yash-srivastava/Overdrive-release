@@ -23,12 +23,7 @@ public final class Byd100fParkedSentryGate {
     public static final String BLOCKED_LOG =
             "Surveillance parked on BYD100F: camera not opened (opt-in off, #1911)";
 
-    /** One log line per parked cycle when AccSentryDaemon skips the camera power vote. */
-    public static final String HOLD_SKIPPED_LOG =
-            "Surveillance parked on BYD100F: camera/ISP power vote (409) not cast (opt-in off, #1911)";
-
     private static final OncePerCycle BLOCK_LOG = new OncePerCycle();
-    private static final OncePerCycle HOLD_LOG = new OncePerCycle();
 
     private Byd100fParkedSentryGate() {
     }
@@ -78,11 +73,6 @@ public final class Byd100fParkedSentryGate {
      */
     public static boolean shouldLogBlock(long accOffGeneration) {
         return BLOCK_LOG.first(accOffGeneration);
-    }
-
-    /** As {@link #shouldLogBlock} for {@link #HOLD_SKIPPED_LOG} (sentry transition generation). */
-    public static boolean shouldLogHoldSkip(long sentryGeneration) {
-        return HOLD_LOG.first(sentryGeneration);
     }
 
     private static boolean isParkedNow() {

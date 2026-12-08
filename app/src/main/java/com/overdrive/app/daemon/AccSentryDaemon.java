@@ -1285,29 +1285,11 @@ public class AccSentryDaemon {
                 return batch.abortResult();
             }
         }
-        // BYD100F (#1911): the 409 vote only keeps the camera/ISP rail up for a parked camera
-        // stream. Without the owner's opt-in parked Surveillance never opens the camera there,
-        // so the vote is not cast (the 5-min re-assert lands here too). The USB/data/MCU
-        // writes above serve other parked features and are unchanged.
-        if (skipParkedCameraPowerVote(generation)) {
-            return batch.finish();
-        }
         if (!batch.writeSpecial(SENTRY_ISP_NEED_409_SET, 1)
                 || !batch.writeSpecial(SENTRY_ISP_WORK_STATE_SET, 1)) {
             return batch.abortResult();
         }
         return batch.finish();
-    }
-
-    /** True on BYD100F without the parked opt-in (#1911); logs once per parked cycle. */
-    private static boolean skipParkedCameraPowerVote(long generation) {
-        if (!com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
-            return false;
-        }
-        if (com.overdrive.app.camera.Byd100fParkedSentryGate.shouldLogHoldSkip(generation)) {
-            log(com.overdrive.app.camera.Byd100fParkedSentryGate.HOLD_SKIPPED_LOG);
-        }
-        return true;
     }
 
     // ==================== OEM-PARITY MCU POWER HOLD (DILINK 4) ====================

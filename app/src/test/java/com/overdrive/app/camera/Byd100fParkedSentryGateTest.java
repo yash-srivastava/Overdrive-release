@@ -81,44 +81,19 @@ public class Byd100fParkedSentryGateTest {
         assertTrue(recovery.contains("Byd100fParkedSentryGate.allowsUnlockReopenNow()"));
     }
 
-    @Test
-    public void holdSkipIsLoggedOncePerCycleIndependentlyOfTheBlockLog() {
-        long cycle = 4_242_424L;
-        assertTrue(Byd100fParkedSentryGate.shouldLogHoldSkip(cycle));
-        assertFalse(Byd100fParkedSentryGate.shouldLogHoldSkip(cycle));
-        assertTrue(Byd100fParkedSentryGate.shouldLogBlock(cycle));
-        assertTrue(Byd100fParkedSentryGate.shouldLogHoldSkip(cycle + 1));
-    }
-
     /**
-     * AccSentryDaemon: only the camera-only 409 vote is skipped (in the ENABLE branch, after the
-     * USB/data/MCU rail writes), and the surveillance intent asks for no arm. The keep-awake
-     * reconcilers, which serve other parked features, are not gated.
+     * AccSentryDaemon: only the surveillance arm intent is gated. The parked holds, including the
+     * 409 camera/ISP vote, stay exactly as in the owner's "Sentry off" baseline (#1911).
      */
     @Test
-    public void accSentryDaemonSkipsOnlyTheCameraVoteAndTheArmIntent() throws Exception {
+    public void accSentryDaemonGatesOnlyTheArmIntent() throws Exception {
         String daemon = read("src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
-        int batch = daemon.indexOf("private static boolean applyPeripheralPowerBatch(");
-        int batchEnd = daemon.indexOf("private static boolean skipParkedCameraPowerVote(", batch);
-        String body = daemon.substring(batch, batchEnd);
-        int disable = body.indexOf("if (!enable) {");
-        int disableVote = body.indexOf("SENTRY_ISP_NEED_409_SET, 0");
-        int rails = body.indexOf("SPECIAL_CONFIG_DATA_MODULE_POWER, 1");
-        int skip = body.indexOf("if (skipParkedCameraPowerVote(generation)) {");
-        int enableVote = body.indexOf("SENTRY_ISP_NEED_409_SET, 1");
-        assertTrue(disable > 0 && disableVote > disable);
-        assertTrue(rails > disableVote && skip > rails && enableVote > skip);
-        assertEquals(1, count(body, "skipParkedCameraPowerVote("));
-
         int intent = daemon.indexOf("private static Boolean desiredSurveillanceState(boolean parked)");
         int intentEnd = daemon.indexOf("private static boolean applySurveillanceIntentReconciliation(", intent);
         assertTrue(daemon.substring(intent, intentEnd).contains(
                 "Byd100fParkedSentryGate.blocksParkedSurveillance()"));
-
-        int transition = daemon.indexOf("private static void requestTransitionReconciliation(");
-        int transitionEnd = daemon.indexOf("\n    }\n", transition);
-        assertFalse(daemon.substring(transition, transitionEnd).contains("Byd100fParkedSentryGate"));
-        assertEquals(4, count(daemon, "Byd100fParkedSentryGate."));
+        assertEquals(1, count(daemon, "Byd100fParkedSentryGate."));
+        assertTrue(daemon.contains("SENTRY_ISP_NEED_409_SET, 1"));
     }
 
     @Test
