@@ -23242,6 +23242,9 @@ public class BydDataCollector {
      */
     private boolean diLink5SeatMemoryWrite(String method, int slot,
             DiLink5Confirmation confirmation, String action) {
+        if (Sealion7SeatMemory.applies()) {
+            return sealion7SeatMemoryWrite(method, slot, confirmation, action);
+        }
         final Object[] raw = new Object[1];
         DiLink5VehicleReadiness.Outcome outcome = dispatchDiLink5SdkWrite(
                 settingDevice,
@@ -23272,6 +23275,126 @@ public class BydDataCollector {
         logger.info("seat memory " + action + ": " + method + "(" + slot + ") -> " + raw[0]
                 + (confirmed ? " callback code=" + confirmation.code : " sent, no confirmation"));
         return seatMemoryWriteSucceeded(raw[0], confirmed, confirmation.code);
+    }
+
+    /**
+     * Sealion 7 ({@link Sealion7SeatMemory}): the car answers a recall with nothing, and a second recall while
+     * the seat moves stops it. So nothing is sent while the seat moves or just after a recall, the slot is sent
+     * once, and the seat position is then watched for the confirmation budget. A sent recall reports success
+     * (sent), moved or not; a callback that comes still counts, and its non-zero code with no move fails it.
+     */
+    private boolean sealion7SeatMemoryWrite(String method, int slot,
+            DiLink5Confirmation confirmation, String action) {
+        boolean recall = "recall".equals(action);
+        String tag = "seat memory " + action + " (Sealion 7) slot=" + slot;
+        if (Sealion7SeatMemory.justSent(
+                Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()))) {
+            logger.warn(tag + ": not sent, "
+                    + Sealion7SeatMemory.reason(Sealion7SeatMemory.Gate.JUST_SENT));
+            return false;
+        }
+        Object body = null;
+        try {
+            body = BydDeviceHelper.awaitDiLink5CarAdapter(
+                    context, null, "getCarBodyManager", "body", 10, 100L);
+        } catch (Throwable unreadable) {
+            // No position: only the time since the last recall can hold this one back.
+        }
+        int checks = Sealion7SeatMemory.stillChecks(
+                Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()));
+        long deadline = VehicleActuatorBridge.currentDiLink5RequestDeadline();
+        if (deadline > 0L && deadline - SystemClock.elapsedRealtime()
+                <= checks * Sealion7SeatMemory.STILL_CHECK_MS) {
+            logger.warn(tag + ": not sent, no time left to check that the seat is still");
+            return false;
+        }
+        double[][] reads = new double[checks + 1][];
+        reads[0] = Sealion7SeatMemory.sample(body);
+        for (int i = 1; i <= checks; i++) {
+            SystemClock.sleep(Sealion7SeatMemory.STILL_CHECK_MS);
+            reads[i] = Sealion7SeatMemory.sample(body);
+        }
+        double[] first = reads[0];
+        double[] before = reads[checks];
+        Sealion7SeatMemory.Gate gate = Sealion7SeatMemory.gate(
+                Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()),
+                Sealion7SeatMemory.movedAcross(reads));
+        if (gate != Sealion7SeatMemory.Gate.SEND) {
+            logger.warn(tag + ": not sent, " + Sealion7SeatMemory.reason(gate) + "; seat "
+                    + Sealion7SeatMemory.describe(first) + " -> " + Sealion7SeatMemory.describe(before));
+            return false;
+        }
+        final Object[] raw = new Object[1];
+        final Object[] used = new Object[2]; // route, setting adapter
+        DiLink5VehicleReadiness.Outcome outcome = dispatchDiLink5SdkWrite(
+                settingDevice,
+                "getSettingAdapterManager",
+                "setting",
+                () -> !drivingSafetyBlocked(DrivingSafetyGuard.GUARD_POSITIONING),
+                adapter -> {
+                    used[1] = adapter;
+                    Sealion7SeatMemory.Call call = Sealion7SeatMemory.resolve(adapter, method);
+                    if (call == null) {
+                        raw[0] = "missing";
+                        return DiLink5VehicleReadiness.Outcome.REJECTED;
+                    }
+                    used[0] = call.route;
+                    try {
+                        raw[0] = call.invoke(slot);
+                    } catch (Throwable failure) {
+                        raw[0] = failure.getClass().getSimpleName();
+                        return DiLink5VehicleReadiness.Outcome.UNCERTAIN;
+                    }
+                    return seatMemoryDispatchOutcome(raw[0]);
+                });
+        String sent = (used[0] != null ? used[0] + " " : "") + method + "(" + slot + ") -> " + raw[0];
+        // An uncertain dispatch may have reached the car, so it holds the next recall like a sent one.
+        if (recall && (outcome == DiLink5VehicleReadiness.Outcome.ACCEPTED
+                || outcome == DiLink5VehicleReadiness.Outcome.UNCERTAIN)) {
+            Sealion7SeatMemory.noteRecallSent(SystemClock.elapsedRealtime());
+        }
+        if (outcome != DiLink5VehicleReadiness.Outcome.ACCEPTED) {
+            logger.warn(tag + ": " + sent + " outcome=" + outcome);
+            return false;
+        }
+        long timeoutMs = diLink5CommandConfirmationTimeoutMs(
+                VehicleActuatorBridge.currentDiLink5RequestDeadline(),
+                SystemClock.elapsedRealtime());
+        if (!recall) {
+            boolean confirmed = confirmation.await(timeoutMs);
+            logger.info(tag + ": " + sent
+                    + (confirmed ? "; callback code=" + confirmation.code : "; no callback"));
+            return seatMemoryWriteSucceeded(raw[0], confirmed, confirmation.code);
+        }
+        long until = SystemClock.elapsedRealtime() + timeoutMs;
+        double[] after = before;
+        boolean moved = false;
+        boolean called = false;
+        while (!Thread.currentThread().isInterrupted()) {
+            long left = until - SystemClock.elapsedRealtime();
+            if (left <= 0L) break;
+            long step = Math.min(Sealion7SeatMemory.OBSERVE_POLL_MS, left);
+            if (called) {
+                SystemClock.sleep(step);
+            } else {
+                called = confirmation.await(step);
+            }
+            double[] now = Sealion7SeatMemory.sample(body);
+            if (now != null) after = now;
+            if (Boolean.TRUE.equals(Sealion7SeatMemory.moved(before, now))) {
+                moved = true;
+                break;
+            }
+        }
+        boolean refused = called && !moved && !isDiLink5SeatMemorySuccess(confirmation.code);
+        // Not moving can mean the seat is already there; the line keeps both readings to tell.
+        logger.info(tag + ": " + sent
+                + (moved ? "; moving" : "; not moved in " + timeoutMs + " ms")
+                + (called ? "; callback code=" + confirmation.code : "; no callback")
+                + "; seatWork=" + Sealion7SeatMemory.workStatus(used[1])
+                + "; seat " + Sealion7SeatMemory.describe(before)
+                + " -> " + Sealion7SeatMemory.describe(after));
+        return !refused;
     }
 
     /** A void adapter call that returned normally was dispatched; an int answer is classified. */
