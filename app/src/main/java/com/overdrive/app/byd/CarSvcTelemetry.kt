@@ -1,5 +1,6 @@
 package com.overdrive.app.byd
 
+import com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics
 import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.monitor.ChargingStateData
@@ -884,6 +885,8 @@ object CarSvcTelemetry {
         if (direct != null || DiLink5DirectTelemetry.ownsDynamics()) {
             return direct
         }
+        // #1869: a fresh relayed car adapter sample (daemon only) replaces the dump.
+        if (isActive()) DiLink5AdapterDynamics.currentObservation()?.let { return it }
         val snapshot = dumpSnapshot() ?: return null
         return dynamicObservation(
             snapshot.text,
@@ -900,6 +903,7 @@ object CarSvcTelemetry {
         if (direct != null || DiLink5DirectTelemetry.ownsDynamics()) {
             return direct
         }
+        if (isActive()) DiLink5AdapterDynamics.currentObservation()?.let { return it }
         val snapshot = dumpSnapshot() ?: return null
         val parsed = healthyDynamicObservation(snapshot.text, 0L) ?: return null
         // Aged after parsing so the caller's clock sees the dump's true age.
@@ -1155,5 +1159,6 @@ object CarSvcTelemetry {
         lastDumpFailureAtNanos = 0L
         propertyIndex = PropertyIndex(null, emptyMap(), emptyMap())
         DiLink5DirectTelemetry.clearForTest()
+        DiLink5AdapterDynamics.clearForTest()
     }
 }
