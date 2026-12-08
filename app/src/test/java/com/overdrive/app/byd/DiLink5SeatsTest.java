@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.overdrive.app.rails.host.RailsSeatRouteAccess;
+import com.overdrive.rails.CommandResult;
 import com.overdrive.rails.VehicleCommand;
 
 import org.junit.Test;
@@ -87,6 +88,29 @@ public class DiLink5SeatsTest {
                 RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 0, 1)));
         assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"ventilation\",\"position\":2,\"level\":0}"},
                 RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 1, 0)));
+        // The bar's Seat memory key: the Vehicle screen's memory tiles' own request (a memory position, not a seat).
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"position\",\"position\":1}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seatMemory(false, 1)));
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"save\",\"position\":2}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seatMemory(true, 2)));
+    }
+
+    @Test
+    public void aSeatMemoryHoldReachesTheLauncherAsWhyNothingWasSent() {
+        // The seat route's hold codes, as the bar's Seat memory key hears them over the rails.
+        assertEquals(CommandResult.REASON_MOVING,
+                RailsSeatRouteAccess.holdReason(Sealion7SeatMemory.holdCode(Sealion7SeatMemory.Gate.MOVING)));
+        assertEquals(CommandResult.REASON_BUSY,
+                RailsSeatRouteAccess.holdReason(Sealion7SeatMemory.holdCode(Sealion7SeatMemory.Gate.JUST_SENT)));
+        assertEquals(CommandResult.REASON_BUSY,
+                RailsSeatRouteAccess.holdReason(Sealion7SeatMemory.holdCode(Sealion7SeatMemory.Gate.UNKNOWN_RECENT)));
+        assertEquals(CommandResult.REASON_BUSY, RailsSeatRouteAccess.holdReason(BydDataCollector.SEAT_MEMORY_HOLD_BUSY));
+        assertEquals(CommandResult.REASON_NEEDS_POWER,
+                RailsSeatRouteAccess.holdReason(BydDataCollector.SEAT_MEMORY_HOLD_CAR_OFF));
+        // Any other reply keeps its usual reason (blocked, unsupported, failed).
+        assertEquals(-1, RailsSeatRouteAccess.holdReason(""));
+        assertEquals(-1, RailsSeatRouteAccess.holdReason(null));
+        assertEquals(-1, RailsSeatRouteAccess.holdReason("not_confirmed_parked"));
     }
 
     @Test

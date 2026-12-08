@@ -14,12 +14,17 @@ public final class BarContract {
      * Contract version. Parcels only ever append fields; IRailsBar only ever appends calls. 2: launchCore. 3:
      * renewSurface. 4: {@link BarState#screenOff}. 5: core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}
      * (the bar's Rotate screen key), so a launcher shows that key only with a core this new or newer, and says in
-     * {@link BarState#screenRotate} whether this head unit's screen turns.
+     * {@link BarState#screenRotate} whether this head unit's screen turns. 6: core runs
+     * {@link com.overdrive.rails.VehicleCommand#SEAT_MEMORY_RECALL} and {@code SEAT_MEMORY_SAVE} (the bar's Seat memory
+     * key) and says in {@link BarState#seatMemory} whether this car has seat memory.
      */
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
+
+    /** The first {@link #VERSION} whose core runs the seat-memory commands and fills {@link BarState#seatMemory}. */
+    public static final int VERSION_SEAT_MEMORY = 6;
 
     /** {@link IRailsBar#launchCore}: the extra the main app's MainActivity reads its page from. */
     public static final String EXTRA_CORE_PAGE = "navigate_to";
@@ -134,6 +139,19 @@ public final class BarContract {
      * day after it found the screen didn't, or with a new core version.
      */
     public static final int SCREEN_ROTATE_TOGGLE = 1;
+
+    // ── Seat memory ({@link BarState#seatMemory}) ──────────────────────────────────────────────────────────────────
+    /**
+     * No seat memory the launcher can reach: a core older than VERSION 6, or a car that says it has none (the Vehicle
+     * screen's seat-memory tiles are off there too).
+     */
+    public static final int SEAT_MEMORY_NONE = 0;
+    /**
+     * The driver's seat recalls and saves memory positions 1 and 2 through
+     * {@link com.overdrive.rails.VehicleCommand#SEAT_MEMORY_RECALL} and {@code SEAT_MEMORY_SAVE}: the car hasn't said
+     * it has none.
+     */
+    public static final int SEAT_MEMORY_DRIVER = 1;
 
     // ── Auto-hide ──────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int AUTOHIDE_OFF = 0;

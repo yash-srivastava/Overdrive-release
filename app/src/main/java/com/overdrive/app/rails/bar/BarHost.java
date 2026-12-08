@@ -1850,6 +1850,8 @@ public final class BarHost {
     }
 
     private void publish() {
+        // the Vehicle screen's seat-memory signal (its probe reads the car once; outside the lock)
+        int seatMemory = SeatMemorySupport.capability();
         synchronized (publishedLock) {
             BarState s = published;
             s.phase = phase;
@@ -1872,6 +1874,7 @@ public final class BarHost {
             s.screenOff = screenOff != null ? screenOff.capability() : BarContract.SCREEN_OFF_NONE;
             s.screenRotate = RotateSupport.get().unsupported() ? BarContract.SCREEN_ROTATE_NONE
                     : BarContract.SCREEN_ROTATE_TOGGLE;
+            s.seatMemory = seatMemory;
         }
     }
 

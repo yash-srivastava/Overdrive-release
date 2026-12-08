@@ -22,9 +22,15 @@ class BarStateRotateParcelTest {
     @Test
     fun aNewCoreSaysWhetherTheScreenTurns() {
         for (v in intArrayOf(BarContract.SCREEN_ROTATE_TOGGLE, BarContract.SCREEN_ROTATE_NONE)) {
-            val s = BarState().apply { screenRotate = v; screenOff = BarContract.SCREEN_OFF_BACKLIGHT; sinceMs = 42L }
+            val s = BarState().apply {
+                screenRotate = v; screenOff = BarContract.SCREEN_OFF_BACKLIGHT; sinceMs = 42L
+                seatMemory = BarContract.SEAT_MEMORY_DRIVER
+            }
             val back = roundTrip { s.writeToParcel(it, 0) }
             assertEquals(v, back.screenRotate)
+            // lv2-seatmem: whether the car has seat memory, after it
+            assertEquals(BarContract.SEAT_MEMORY_DRIVER, back.seatMemory)
+            assertEquals(BarContract.SEAT_MEMORY_DRIVER, back.copy().seatMemory)
             assertEquals(BarContract.SCREEN_OFF_BACKLIGHT, back.screenOff)
             assertEquals(42L, back.sinceMs)
             assertEquals(v, back.copy().screenRotate)
@@ -50,5 +56,7 @@ class BarStateRotateParcelTest {
         assertEquals(7L, back.sinceMs)
         assertEquals(BarContract.SCREEN_OFF_BACKLIGHT, back.screenOff)
         assertEquals(BarContract.SCREEN_ROTATE_NONE, back.screenRotate)
+        // lv2-seatmem: and as a car whose seat memory the launcher can't reach (the key keeps its Saved seats page)
+        assertEquals(BarContract.SEAT_MEMORY_NONE, back.seatMemory)
     }
 }

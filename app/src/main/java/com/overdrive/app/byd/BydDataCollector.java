@@ -23081,6 +23081,8 @@ public class BydDataCollector {
 
     /** Another seat-memory recall or save was still running, so this one was not sent. */
     static final String SEAT_MEMORY_HOLD_BUSY = "seat_memory_busy";
+    /** A DiLink 5 recall needs the car on (fresh ACC on) and it wasn't, so it was not sent. */
+    static final String SEAT_MEMORY_HOLD_CAR_OFF = "seat_memory_car_off";
 
     /**
      * Why the last seat-memory write on this thread was held back on purpose, as the seat API's
@@ -23132,6 +23134,7 @@ public class BydDataCollector {
                 if (!accReady) {
                     logger.warn("setSeatMemoryPosition: fresh ACC-on state is required"
                             + (sealion7 ? " (daemon=" + requestAccOn + ", live=" + liveAccOn + ")" : ""));
+                    seatMemoryHold.set(SEAT_MEMORY_HOLD_CAR_OFF);
                     return false;
                 }
                 // Sealion 7: the adapter binds asynchronously after the app process starts; wait briefly.

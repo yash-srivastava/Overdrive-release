@@ -3120,7 +3120,8 @@ public class VehicleControlApiHandler {
      * the seat's current physical position into that slot. Both are driver-only,
      * SDK-only (no BYD cloud equivalent for seat memory). One held back on purpose
      * fails with a {@code reason}: seat_memory_moving, seat_memory_just_sent,
-     * seat_memory_unreadable (Sealion 7, #2018) or seat_memory_busy.
+     * seat_memory_unreadable (Sealion 7, #2018), seat_memory_busy, or
+     * seat_memory_car_off (a DiLink 5 recall while the car isn't on).
      */
     private static void handleSeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
