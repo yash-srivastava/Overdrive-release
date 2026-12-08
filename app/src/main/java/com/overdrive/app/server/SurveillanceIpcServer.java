@@ -469,6 +469,7 @@ public class SurveillanceIpcServer implements Runnable {
                         String signedCommand = request.optString("command", "");
                         if (!"DILINK5_TELEMETRY".equals(signedCommand)
                                 && !"DILINK5_VEHICLE_EVENT".equals(signedCommand)
+                                && !"DILINK5_DYNAMICS".equals(signedCommand)
                                 && !"DILINK5_HELLO".equals(signedCommand)) {
                             throw new SecurityException("signed command is not a vehicle ingress");
                         }
@@ -685,6 +686,24 @@ public class SurveillanceIpcServer implements Runnable {
                                                 .decodeDiLink5LockReadings(
                                                         request.optJSONArray("lockReadings")));
                     }
+                    return null;
+                }
+
+                case "DILINK5_DYNAMICS": {
+                    // #1869: app-process car adapter speed/gear sample; preferred over the
+                    // car_service dump while fresh (CarSvcTelemetry), never stored in the app.
+                    if (!diLink5Authenticated
+                            || !hasCurrentDiLink5IngressSession(request)
+                            || !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        return null;
+                    }
+                    long receivedAt = android.os.SystemClock.elapsedRealtime();
+                    com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics.accept(
+                            request.optLong("sourceEpoch", 0L),
+                            request.optLong("sequence", 0L),
+                            com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics.decode(
+                                    request, receivedAt),
+                            receivedAt);
                     return null;
                 }
 

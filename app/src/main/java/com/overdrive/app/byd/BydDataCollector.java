@@ -623,6 +623,7 @@ public class BydDataCollector {
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!isDiLink5Vehicle()) {
                 if (collector.diLink5ProducerActive) collector.stop();
+                com.overdrive.app.byd.dilink5.DiLink5CarAdapterDynamicsFeed.stop();
                 com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.stop();
                 return;
             }
@@ -3325,6 +3326,7 @@ public class BydDataCollector {
         startPolling();
         if (isDiLink5ProducerActive()) {
             startFastDynamicsPoll();
+            startDiLink5AdapterDynamicsFeed();
         }
         com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance()
                 .addSnapshotListener(cloudCabinPollTrigger);
@@ -5914,6 +5916,7 @@ public class BydDataCollector {
         unregisterPlugEdgeReceiver();
         if (stopDiLink5Bridge) {
             snapshot.set(null);
+            com.overdrive.app.byd.dilink5.DiLink5CarAdapterDynamicsFeed.stop();
             com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.stop();
             com.overdrive.app.byd.dilink5.Dilink5RadarBridge.resetProducer();
         }
@@ -6445,7 +6448,20 @@ public class BydDataCollector {
                 com.overdrive.app.byd.assist.D50fDmsOffApplier.onProducerStarted(context);
             }
         }
-        if (isDiLink5ProducerActive()) startFastDynamicsPoll();
+        if (isDiLink5ProducerActive()) {
+            startFastDynamicsPoll();
+            startDiLink5AdapterDynamicsFeed();
+        }
+    }
+
+    /** #1869: car adapter speed/gear for the daemon while this producer runs with ACC on. */
+    private void startDiLink5AdapterDynamicsFeed() {
+        try {
+            com.overdrive.app.byd.dilink5.DiLink5CarAdapterDynamicsFeed.start(
+                    context, () -> isDiLink5ProducerActive() && accIsOn);
+        } catch (Throwable t) {
+            logger.debug("DI5 car adapter feed start failed: " + t.getMessage());
+        }
     }
 
     /**
