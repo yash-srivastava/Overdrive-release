@@ -24,7 +24,9 @@ import java.util.Calendar;
  * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a car with
  * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
  * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
- * (no ventilation level, and the command not supported). It feeds the snapshot the mocks' values, moves while driving,
+ * (no ventilation level, and the command not supported). lv2-seatmem: {@code nomemory} is a car without seat memory,
+ * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
+ * last is "just sent". It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -254,6 +256,10 @@ public final class DebugCar implements DebugCarHooks {
             int pos = req.optInt("position", 1);
             int level = req.optInt("level", 0);
             boolean heat = "heating".equals(action);
+            // lv2-seatmem: the Seat memory key, the Vehicle screen's memory tiles' request
+            if ("position".equals(action) || "save".equals(action)) {
+                return seatMemory("save".equals(action), pos, drive);
+            }
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
             if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
             // what the car was asked, for the emulator check of seats and sides
@@ -322,6 +328,32 @@ public final class DebugCar implements DebugCarHooks {
             return reply(true, "success", "Screen");
         }
         return reply(false, "not_supported", "Not on the debug car");
+    }
+
+    // lv2-seatmem: when the debug car last sent a recall, for the Sealion 7's one recall at a time
+    private volatile long recallAt;
+
+    /**
+     * lv2-seatmem: a seat-memory recall or save as the real seat path answers it: "not_supported" on a car without seat
+     * memory, "blocked_driving" for a recall while driving, one held back (the car off, the seat moving, a recall
+     * within 2 s of the last) with its "reason", else sent.
+     */
+    private JSONObject seatMemory(boolean save, int pos, boolean drive) {
+        android.util.Log.i("DebugCar", "seat memory " + (save ? "save" : "recall") + " position=" + pos);
+        if (has("nomemory")) return reply(false, "not_supported", "This car has no seat memory");
+        if (!save && drive) return reply(false, "blocked_driving", "Not while driving");
+        long now = SystemClock.uptimeMillis();
+        String hold = !save && has("seatoff") ? "seat_memory_car_off"
+                : has("seatmoving") ? "seat_memory_moving"
+                : !save && recallAt > 0L && now - recallAt < 2_000L ? "seat_memory_just_sent"
+                : null;
+        if (hold != null) {
+            JSONObject r = reply(false, "failed", "Not sent");
+            try { r.put("reason", hold); } catch (Throwable ignored) { }
+            return r;
+        }
+        if (!save) recallAt = now;
+        return reply(true, "success", save ? "Saved" : "Sent");
     }
 
     /** lv2-rotate: display 0 upright (1080x1920) or back to the emulator's own landscape size. */
