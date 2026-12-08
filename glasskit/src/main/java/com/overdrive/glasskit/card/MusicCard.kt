@@ -222,7 +222,8 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         }
         rawTitle = m.title?.takeIf { it.isNotBlank() } ?: str(R.string.glass_card_nothing_playing)
         rawArtist = when {
-            m.title.isNullOrBlank() -> str(R.string.glass_card_open_music)
+            // nothing plays: the music app a tap opens, by name, when the source names one
+            m.title.isNullOrBlank() -> if (!src.isNullOrEmpty() && !m.bluetooth) str(R.string.glass_card_open_app, src) else str(R.string.glass_card_open_music)
             shape == GlassShape.SQUARE || m.album.isNullOrBlank() -> m.artist.orEmpty()
             m.artist.isNullOrBlank() -> m.album.orEmpty()
             else -> m.artist + " · " + m.album

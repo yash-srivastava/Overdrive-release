@@ -100,6 +100,8 @@
     <string name="glass_card_bt">BT</string>
     <string name="glass_card_nothing_playing">Nothing playing</string>
     <string name="glass_card_open_music">Tap to open your music</string>
+    <!-- Nothing playing, with the music app the card opens: "Tap to open Radio" -->
+    <string name="glass_card_open_app">Tap to open %1$s</string>
 
     <!-- Trip -->
     <string name="glass_card_live">Live</string>
