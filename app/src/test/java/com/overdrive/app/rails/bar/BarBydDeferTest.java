@@ -1,0 +1,232 @@
+package com.overdrive.app.rails.bar;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.overdrive.app.monitor.GearMonitor;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * BYD's bar writes while BYD's camera view holds the bar away (R, com.byd.avc in front or its window on top): none at
+ * all, whatever asks (the R step-aside, an auto-hide flip, park/unpark, a visibility edge, the launcher dying or
+ * hanging), and exactly one after the hold, the latest; the cap lets one go after a minute out of R, never in R.
+ *
+ * <p>Driven the way {@link BarHost} drives it: every write asks {@link BarBydDefer#defer} first, every look feeds
+ * {@link BarBydDefer#update}, and a due write runs after the look's own work ({@code state.post(bydFlush)}).
+ */
+public class BarBydDeferTest {
+    private static final long T0 = 1_000_000L;
+    private static final long SETTLE = BarNativeScreens.SETTLE_MS;
+
+    private final BarBydDefer defer = new BarBydDefer();
+    /** What reached BYD's bar. */
+    private final List<String> writes = new ArrayList<>();
+    /** The reasons BarHost logs ("BYD's bar left as it is ... (deferred: why)"). */
+    private final List<String> said = new ArrayList<>();
+    private boolean flushPosted;
+
+    private void apply(String why, long at) {
+        ask(BarBydDefer.APPLY, why, at);
+    }
+
+    private void restore(String why, long at) {
+        ask(BarBydDefer.RESTORE, why, at);
+    }
+
+    private void ask(int kind, String why, long at) {
+        int d = defer.defer(kind, why, T0 + at);
+        if (d == BarBydDefer.GO) writes.add(name(kind) + ": " + why);
+        if (d == BarBydDefer.WAIT_NEW) said.add(why);
+    }
+
+    private void look(boolean hold, boolean freshReverse, long at) {
+        if (defer.update(hold, freshReverse, T0 + at)) flushPosted = true;
+    }
+
+    /** The posted flush runs (after the look's own work). */
+    private void runPosted() {
+        if (!flushPosted) return;
+        flushPosted = false;
+        int kind = defer.take();
+        if (kind != BarBydDefer.NONE) writes.add(name(kind) + ": " + defer.takenWhy());
+    }
+
+    private static String name(int kind) {
+        return kind == BarBydDefer.APPLY ? "apply" : kind == BarBydDefer.RESTORE ? "restore" : "none";
+    }
+
+    /** Looks every second from {@code from} to {@code to} (ms after T0), held, R fresh or not; the flush runs each time. */
+    private void looksEverySecond(long from, long to, boolean freshReverse) {
+        for (long at = from; at <= to; at += 1_000L) {
+            look(true, freshReverse, at);
+            runPosted();
+        }
+    }
+
+    // ── Nothing during the hold, one write after it ──────────────────────────────────────────────────────────────
+
+    @Test
+    public void noWriteWhileTheCameraViewHoldsWhateverAsksAndTheLatestGoesOnceAfter() {
+        look(true, true, 0L); // R: the hold begins (OverDrive hears R after BYD started its view)
+        apply("steps aside for BYD's screen: reverse", 10L); // the R step-aside
+        look(true, false, 4_000L); // R -> D, com.byd.avc in front
+        apply("auto-hide off", 4_100L); // an auto-hide flip
+        apply("unpark", 4_200L);
+        apply("park", 4_300L);
+        apply("the app in front hid the navigation bar", 4_400L); // a visibility edge
+        apply("settings changed by someone else", 4_500L); // heal
+        restore("launcher died", 5_000L);
+        restore("launcher not answering for 6 s", 6_000L);
+        looksEverySecond(7_000L, 11_000L + SETTLE - 1L, false); // view closed at 11 s; the settle runs
+        assertEquals("nothing reached BYD's bar during the hold", Collections.emptyList(), writes);
+        assertTrue(defer.held());
+        assertTrue(defer.waiting());
+
+        look(false, false, 11_000L + SETTLE); // the hold ends 1.5 s after the view closed
+        assertTrue(flushPosted);
+        runPosted();
+        assertEquals(Collections.singletonList("restore: launcher not answering for 6 s"), writes);
+        assertEquals(8, defer.takenCount());
+        assertEquals(T0 + 10L, defer.takenFirstAt());
+        assertFalse(defer.takenByCap());
+        assertFalse(defer.waiting());
+    }
+
+    @Test
+    public void theLatestWinsABarBackUpAfterTheLauncherDiedIsApplied() {
+        look(true, false, 0L);
+        restore("launcher died", 100L);
+        apply("bar up", 3_000L);
+        look(false, false, 10_000L);
+        runPosted();
+        assertEquals(Collections.singletonList("apply: bar up"), writes);
+    }
+
+    @Test
+    public void aWriteTheHoldsEndMakesItselfGoesInsteadExactlyOneWrite() {
+        look(true, true, 0L);
+        apply("steps aside for BYD's screen: reverse", 0L);
+        look(false, false, 9_000L); // the hold ends: the flush is posted...
+        apply("auto-hide off", 9_000L); // ...and the same look brings the bar back first
+        runPosted();
+        assertEquals(Collections.singletonList("apply: auto-hide off"), writes);
+    }
+
+    @Test
+    public void aNewHoldBeforeTheFlushRunsKeepsTheWriteWaiting() {
+        look(true, false, 0L);
+        restore("launcher died", 100L);
+        look(false, false, 9_000L); // the hold ends: the flush is posted...
+        look(true, true, 9_050L); // ...but a gear change to R queued before it runs first
+        runPosted();
+        assertEquals("never under the new hold", Collections.emptyList(), writes);
+        assertTrue(defer.waiting());
+        look(false, false, 20_000L);
+        runPosted();
+        assertEquals(Collections.singletonList("restore: launcher died"), writes);
+    }
+
+    @Test
+    public void nothingWaitedNothingGoes() {
+        look(true, true, 0L);
+        looksEverySecond(1_000L, 20_000L, false);
+        look(false, false, 21_500L);
+        assertFalse(flushPosted);
+        assertEquals(Collections.emptyList(), writes);
+    }
+
+    @Test
+    public void writesOutsideTheHoldGoAtOnce() {
+        apply("auto-hide on", 0L);
+        look(true, true, 1_000L);
+        look(false, false, 5_000L);
+        restore("turned off", 6_000L);
+        assertEquals(java.util.Arrays.asList("apply: auto-hide on", "restore: turned off"), writes);
+        assertFalse(flushPosted);
+    }
+
+    // ── The cap ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    public void aWriteWaitsAMinuteAtMostOutOfRThenGoesWithTheViewStillUp() {
+        look(true, false, 0L); // a 360 view opened in P, say
+        restore("launcher died", 500L);
+        looksEverySecond(1_000L, 60_000L, false);
+        assertEquals(Collections.emptyList(), writes);
+        look(true, false, 60_500L);
+        assertTrue(flushPosted);
+        runPosted();
+        assertEquals(Collections.singletonList("restore: launcher died"), writes);
+        assertTrue(defer.takenByCap());
+
+        // The view still up: the next write waits again, its own minute.
+        apply("bar up", 61_000L);
+        assertTrue(defer.waiting());
+        looksEverySecond(62_000L, 120_000L, false);
+        assertEquals(1, writes.size());
+        look(true, false, 121_000L);
+        runPosted();
+        assertEquals("apply: bar up", writes.get(1));
+    }
+
+    @Test
+    public void rNeverForcesAWriteTheMinuteCountsFromTheEndOfR() {
+        look(true, true, 0L);
+        restore("launcher died", 1_000L);
+        looksEverySecond(2_000L, 150_000L, true); // a long R
+        assertEquals("never in R", Collections.emptyList(), writes);
+        looksEverySecond(151_000L, 209_000L, false); // R ended at 150 s; BYD's view still up
+        assertEquals(Collections.emptyList(), writes);
+        look(true, false, 210_000L);
+        runPosted();
+        assertEquals(Collections.singletonList("restore: launcher died"), writes);
+    }
+
+    @Test
+    public void aWriteTheCapLetThroughIsNotRepeatedWhenAnotherWentFirst() {
+        look(true, false, 0L);
+        apply("auto-hide off", 0L);
+        look(true, false, 60_000L);
+        assertTrue(flushPosted);
+        apply("margin for com.byd.avc", 60_000L); // goes, as the cap lets writes through until the flush runs
+        runPosted();
+        assertEquals(Collections.singletonList("apply: margin for com.byd.avc"), writes);
+    }
+
+    @Test
+    public void aStaleRDoesNotCountOnlyAFreshReading() {
+        int unavailable = Integer.MIN_VALUE;
+        assertTrue(BarNativeScreens.freshReverse(-1, GearMonitor.GEAR_R));
+        assertFalse("the monitor's reading went stale", BarNativeScreens.freshReverse(-1, unavailable));
+        assertFalse(BarNativeScreens.freshReverse(-1, GearMonitor.GEAR_D));
+        assertTrue("a debug build's scripted gear first", BarNativeScreens.freshReverse(GearMonitor.GEAR_R,
+                GearMonitor.GEAR_D));
+        assertFalse(BarNativeScreens.freshReverse(GearMonitor.GEAR_P, GearMonitor.GEAR_R));
+    }
+
+    // ── The log ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    public void eachReasonIsSaidOncePerHold() {
+        look(true, true, 0L);
+        apply("steps aside for BYD's screen: reverse", 0L);
+        apply("auto-hide off", 100L);
+        apply("auto-hide off", 200L);
+        apply("auto-hide on", 300L);
+        apply("auto-hide off", 400L); // another reason came between: said again
+        assertEquals(java.util.Arrays.asList("steps aside for BYD's screen: reverse", "auto-hide off",
+                "auto-hide on", "auto-hide off"), said);
+        look(false, false, 5_000L);
+        runPosted();
+        said.clear();
+        look(true, false, 6_000L);
+        apply("auto-hide off", 6_000L);
+        assertEquals("a new hold says it again", Collections.singletonList("auto-hide off"), said);
+    }
+}
