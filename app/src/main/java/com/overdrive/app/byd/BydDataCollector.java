@@ -23110,12 +23110,17 @@ public class BydDataCollector {
                                         .isAccStateFreshForSafety()
                                 && com.overdrive.app.monitor.AccMonitor.isAccOn();
                 accReady = accReady && !Boolean.FALSE.equals(liveAccOn);
+                boolean sealion7 = Sealion7SeatMemory.applies();
                 if (!accReady) {
-                    logger.warn("setSeatMemoryPosition: fresh ACC-on state is required");
+                    logger.warn("setSeatMemoryPosition: fresh ACC-on state is required"
+                            + (sealion7 ? " (daemon=" + requestAccOn + ", live=" + liveAccOn + ")" : ""));
                     return false;
                 }
-                if (!BydDeviceHelper.isDiLink5AdapterReady(
-                        context, settingDevice, "getSettingAdapterManager")) {
+                // Sealion 7: the adapter binds asynchronously after the app process starts; wait briefly.
+                if (!(sealion7
+                        ? awaitDiLink5Adapter(settingDevice, "getSettingAdapterManager", "setSeatMemoryPosition")
+                        : BydDeviceHelper.isDiLink5AdapterReady(
+                                context, settingDevice, "getSettingAdapterManager"))) {
                     logger.warn("setSeatMemoryPosition: setting adapter is not ready");
                     return false;
                 }
@@ -23194,8 +23199,10 @@ public class BydDataCollector {
         try {
             if (position < 1 || position > 2) return false;
             if (isDiLink5Vehicle()) {
-                if (!BydDeviceHelper.isDiLink5AdapterReady(
-                        context, settingDevice, "getSettingAdapterManager")) {
+                if (!(Sealion7SeatMemory.applies()
+                        ? awaitDiLink5Adapter(settingDevice, "getSettingAdapterManager", "setSeatMemorySave")
+                        : BydDeviceHelper.isDiLink5AdapterReady(
+                                context, settingDevice, "getSettingAdapterManager"))) {
                     logger.warn("setSeatMemorySave: setting adapter is not ready");
                     return false;
                 }

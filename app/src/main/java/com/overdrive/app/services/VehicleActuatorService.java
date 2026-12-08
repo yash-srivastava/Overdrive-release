@@ -346,6 +346,9 @@ public class VehicleActuatorService extends Service {
         return VehicleActuatorBridge.isDiLink5CabinLightCommand(command)
                 || command instanceof VehicleCommandRouter.AcChargeCurrentLimitCommand
                 || command instanceof VehicleCommandRouter.DiLink5DiPilotCpdCommand
+                // Sealion 7 seat memory: whether the seat moved is only in this log line.
+                || (command instanceof VehicleCommandRouter.SeatMemoryCommand
+                        && com.overdrive.app.byd.Sealion7SeatMemory.applies())
                 || (proximity != null && (command instanceof VehicleCommandRouter.LockCommand
                         || command instanceof VehicleCommandRouter.UnlockCommand));
     }
