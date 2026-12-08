@@ -36,6 +36,17 @@ public final class VehicleCommand implements Parcelable {
      * answers UNSUPPORTED ({@code BarContract.VERSION} 5 and later run it).
      */
     public static final int ROTATE_SCREEN = 12;
+    /**
+     * The driver's seat memory, as the car's door buttons and the app's Vehicle screen: {@link #intArg} is the memory
+     * position, 1 or 2. RECALL moves the seat to it, SAVE stores where the seat is now (it moves nothing). Core runs
+     * them on the Vehicle screen's own seat path, so its driving gate and the car's own rules apply; CONFIRMED means
+     * the car took the request (or it was sent), not that the seat has arrived. REVERTED says why: BLOCKED (driving),
+     * NEEDS_POWER, MOVING (the seat is moving), BUSY (one was just sent), UNSUPPORTED (no seat memory on this car). A
+     * core older than these answers UNSUPPORTED ({@code BarContract.VERSION} 6 and later run them, and say in
+     * {@code BarState.seatMemory} whether this car has seat memory).
+     */
+    public static final int SEAT_MEMORY_RECALL = 13;
+    public static final int SEAT_MEMORY_SAVE = 14;
 
     // ── Full climate controls (100..199) ──────────────────────────────────────────────────────────────────────────
     /** Fan speed: {@link #intArg} 1..7. */
@@ -119,6 +130,14 @@ public final class VehicleCommand implements Parcelable {
         return c;
     }
 
+    /** Recalls ({@code save} false) or saves the driver's seat memory position {@code position} (1 or 2). */
+    @NonNull
+    public static VehicleCommand seatMemory(boolean save, int position) {
+        VehicleCommand c = new VehicleCommand(save ? SEAT_MEMORY_SAVE : SEAT_MEMORY_RECALL);
+        c.intArg = position;
+        return c;
+    }
+
     @Override
     public void writeToParcel(@NonNull Parcel p, int flags) {
         int start = ParcelGroups.begin(p);
@@ -175,6 +194,8 @@ public final class VehicleCommand implements Parcelable {
             case CLIMATE_OFF: return "climate-off";
             case CLIMATE_SET_TEMP: return "climate-set-temp";
             case ROTATE_SCREEN: return "rotate-screen";
+            case SEAT_MEMORY_RECALL: return "seat-memory-recall";
+            case SEAT_MEMORY_SAVE: return "seat-memory-save";
             case CLIMATE_SET_FAN: return "climate-set-fan";
             case CLIMATE_STEP_FAN: return "climate-step-fan";
             case CLIMATE_STEP_TEMP: return "climate-step-temp";

@@ -48,7 +48,10 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * "toggle" ({@link #CATALOG}), as key mapping and automations do: the toggle turns from where the screen stands
  * ({@code ScreenOrientation}), else from the catalog's command cache, and the turn is confirmed when the screen reads
  * the other way within {@link #ROTATE_READBACK_MS} (accepted only, where it can't be read). A setter that fails, or no
- * route, marks the screen as one that doesn't turn ({@code RotateSupport}), for the bar's key.
+ * route, marks the screen as one that doesn't turn ({@code RotateSupport}), for the bar's key. The driver's seat memory
+ * (recall and save, VehicleCommand 13 and 14) goes to the Vehicle screen's own seat path with nothing to read back
+ * (the car reports no memory position): the path's acceptance is the answer, and a request it held back on purpose
+ * ({@code "reason"}: the seat moving, a recall just sent, the car off) says why ({@link #holdReason}).
  */
 final class RailsCommandRunner {
     private static final long POLL_MS = 300L;
@@ -304,11 +307,15 @@ final class RailsCommandRunner {
             String message = reply.optString("message", reply.optString("error", ""));
             if (!ok) {
                 String error = reply.optString("error", "");
+                String hold = reply.optString("reason", "");
+                int held = holdReason(hold);
                 int reason = error.startsWith("step_up_") ? CommandResult.REASON_STEP_UP
+                        : held >= 0 ? held
                         : "blocked_driving".equals(outcome) ? CommandResult.REASON_BLOCKED
                         : "not_supported".equals(outcome) ? CommandResult.REASON_UNSUPPORTED
                         : CommandResult.REASON_FAILED;
-                end(job, CommandResult.PHASE_REVERTED, reason, message.isEmpty() ? outcome : message,
+                String text = message.isEmpty() ? outcome : message;
+                end(job, CommandResult.PHASE_REVERTED, reason, held >= 0 ? text + " (" + hold + ")" : text,
                         CommandResult.EVIDENCE_NONE, job.started);
                 return;
             }
@@ -471,6 +478,10 @@ final class RailsCommandRunner {
                 return 50 + (c.intArg == 1 ? 1 : 0);
             case VehicleCommand.SEAT_SET_VENT:
                 return 60 + (c.intArg == 1 ? 1 : 0);
+            case VehicleCommand.SEAT_MEMORY_RECALL:
+            case VehicleCommand.SEAT_MEMORY_SAVE:
+                // One seat memory: a recall and a save of either position are one request at a time.
+                return 70;
             default:
                 // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat: one each.
                 return 1000 + c.type;
@@ -577,6 +588,16 @@ final class RailsCommandRunner {
                 // The bar's Rotate screen key: the catalog's toggle, as key mapping's, confirmed when the screen turns.
                 if (c.intArg != 0 || c.intArg2 != 0) throw new IllegalArgumentException("rotate");
                 return new Route(ROTATION_ROUTE, TOGGLE, null, ROTATE_READBACK_MS, false);
+            case VehicleCommand.SEAT_MEMORY_RECALL:
+            case VehicleCommand.SEAT_MEMORY_SAVE: {
+                // The bar's Seat memory key: the Vehicle screen's memory tiles' own request, so VehicleCommandRouter
+                // keeps the driving gate and a car without seat memory out, and the collector its rules (one recall
+                // at a time on a Sealion 7). No read-back: the car says nothing of a memory position.
+                if (c.intArg != 1 && c.intArg != 2) throw new IllegalArgumentException("seat memory position");
+                if (c.intArg2 != 0) throw new IllegalArgumentException("seat memory");
+                return new Route("/api/vehicle/seat", String.format(Locale.ROOT, "{\"action\":\"%s\",\"position\":%d}",
+                        c.type == VehicleCommand.SEAT_MEMORY_SAVE ? "save" : "position", c.intArg), null, 0L, false);
+            }
             // ── The full climate controls (100..113): the climate and seat actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
@@ -650,6 +671,27 @@ final class RailsCommandRunner {
      * display), before a screen that can be read and didn't turn counts as not turned.
      */
     static final long ROTATE_READBACK_MS = 10_000L;
+
+    /**
+     * The launcher's reason for a seat-memory request the car's path held back on purpose: the seat route's
+     * {@code "reason"} (BydDataCollector's hold codes), or -1 for any other reply. Nothing was sent then.
+     */
+    static int holdReason(String hold) {
+        if (hold == null) return -1;
+        switch (hold) {
+            case "seat_memory_moving":
+                return CommandResult.REASON_MOVING;
+            // a recall went out a moment ago (or may still be moving the seat), or another one is still running
+            case "seat_memory_just_sent":
+            case "seat_memory_unreadable":
+            case "seat_memory_busy":
+                return CommandResult.REASON_BUSY;
+            case "seat_memory_car_off":
+                return CommandResult.REASON_NEEDS_POWER;
+            default:
+                return -1;
+        }
+    }
 
     /** How long a climate control's new state may take to read back. */
     private static final long READBACK_MS = 6_000L;

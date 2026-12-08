@@ -87,6 +87,11 @@ public class DiLink5SeatsTest {
                 RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 0, 1)));
         assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"ventilation\",\"position\":2,\"level\":0}"},
                 RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 1, 0)));
+        // The bar's Seat memory key: the Vehicle screen's memory tiles' own request (a memory position, not a seat).
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"position\",\"position\":1}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seatMemory(false, 1)));
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"save\",\"position\":2}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seatMemory(true, 2)));
     }
 
     @Test
