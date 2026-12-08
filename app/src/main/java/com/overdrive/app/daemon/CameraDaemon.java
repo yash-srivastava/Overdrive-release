@@ -838,6 +838,9 @@ public class CameraDaemon {
                         + action.substring(action.lastIndexOf('.') + 1))) == null) {
             log("BYD ignition broadcast receiver could not be registered");
         }
+        // Whether BYD's camera view closes by itself after R, and what OverDrive did since R when it doesn't (idle
+        // between R exits).
+        com.overdrive.app.camera.BydCameraViewWatch.start();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -9546,6 +9549,10 @@ public class CameraDaemon {
         try {
             // dock-native: OverDrive's bar steps aside in R for BYD's reverse view (posts and returns).
             com.overdrive.app.rails.bar.BarHost.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // After each R: does BYD's camera view close by itself (posts and returns).
+            com.overdrive.app.camera.BydCameraViewWatch.onGearChanged(gear);
         } catch (Throwable ignored) {}
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);

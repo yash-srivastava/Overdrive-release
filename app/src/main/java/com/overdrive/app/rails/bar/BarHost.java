@@ -2056,6 +2056,10 @@ public final class BarHost {
         }
         if (launch == null) return BarContract.LAUNCH_NOT_FOUND;
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        // (A tap on BYD's camera app in the dock opens its view by hand: counted for the camera view watch's line.)
+        if (com.overdrive.app.camera.FactoryCameraView.PACKAGE.equals(pkg)) {
+            com.overdrive.app.camera.BydCameraViewActions.avcLaunch();
+        }
         try {
             int user = BarSystem.currentUser();
             int r = BarSystem.startActivity(launch, displayZero(), user);

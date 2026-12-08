@@ -8253,6 +8253,7 @@ public class GpuSurveillancePipeline {
             }, "passive-apa-view-broadcast");
             drain.setDaemon(true);
             drain.start();
+            com.overdrive.app.camera.BydCameraViewActions.viewKey();
             logger.info("CamView: passive-APA OEM view select mode=" + mode + " code=" + code);
         } catch (Throwable t) {
             logger.debug("requestPassiveNativeView(" + mode + ") failed: " + t.getMessage());

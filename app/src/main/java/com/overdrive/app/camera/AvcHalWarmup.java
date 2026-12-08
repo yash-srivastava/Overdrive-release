@@ -915,6 +915,7 @@ public class AvcHalWarmup {
         // triggers the legacy force-restart escalation a few ticks later).
         Process process = null;
         try {
+            BydCameraViewActions.avcLaunch();
             process = Runtime.getRuntime().exec(avcLaunchCmd());
             boolean finished = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
             if (!finished) {
@@ -991,6 +992,7 @@ public class AvcHalWarmup {
         logger.warn("forceRestartAvc: force-stopping com.byd.avc and restarting");
         Process forceStop = null;
         try {
+            BydCameraViewActions.avcLaunch();
             forceStop = Runtime.getRuntime().exec(
                 new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("am force-stop com.byd.avc")});
             if (!forceStop.waitFor(
@@ -1054,6 +1056,7 @@ public class AvcHalWarmup {
         logger.warn("forceRestartAvcStatic: force-stopping com.byd.avc and restarting");
         Process forceStop = null;
         try {
+            BydCameraViewActions.avcLaunch();
             forceStop = Runtime.getRuntime().exec(
                 new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("am force-stop com.byd.avc")});
             if (!forceStop.waitFor(
@@ -1078,6 +1081,7 @@ public class AvcHalWarmup {
         }
         Process relaunch = null;
         try {
+            BydCameraViewActions.avcLaunch();
             relaunch = Runtime.getRuntime().exec(avcLaunchCmd());
             if (!relaunch.waitFor(
                     AVC_COMMAND_TIMEOUT_SECONDS,
@@ -1312,6 +1316,7 @@ public class AvcHalWarmup {
         boolean launched = false;
         Process launch = null;
         try {
+            BydCameraViewActions.avcLaunch();
             launch = Runtime.getRuntime().exec(avcLaunchCmd());
             if (!launch.waitFor(
                     AVC_COMMAND_TIMEOUT_SECONDS,
