@@ -162,6 +162,29 @@ public final class BarHost {
         h.state.post(h::homeHoldChanged);
     }
 
+    /** Named holds other features put on our bar ({@link #setHold}): name to reason. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> HOLDS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Holds our bar down while {@code reason} is set, as the bundle's HOME restore does: BYD's bar comes back, ours
+     * waits, and it comes up again once no hold is left. {@code reason} is logged; null lifts the hold {@code name}.
+     * Any thread; returns at once.
+     */
+    public static void setHold(@NonNull String name, @Nullable String reason) {
+        String before = reason == null ? HOLDS.remove(name) : HOLDS.put(name, reason);
+        if (!Objects.equals(before, reason)) onHomeHoldChanged();
+    }
+
+    /** Why our bar waits now: the bundle's HOME restore first, then any other hold; null when nothing holds it. */
+    @Nullable
+    static String currentHold() {
+        String home = com.overdrive.app.rails.bundle.LauncherBundle.barHold();
+        if (home != null) return home;
+        for (String r : HOLDS.values()) return r;
+        return null;
+    }
+
     /**
      * dock-native: the gear changed (the daemon's gear edges, GearMonitor's five-a-second poll): R holds the bar away
      * from BYD's camera view ({@link BarNativeScreens}). Any thread; returns at once.
@@ -620,10 +643,11 @@ public final class BarHost {
 
     /**
      * lv2-boothome: after a restart, while core puts the launcher back as the home, our bar waits (BYD's bar stays): it
-     * is never brought up over BYD's home while the launcher is wanted there. True when it holds (the phase is WAITING).
+     * is never brought up over BYD's home while the launcher is wanted there. So it does while another feature holds it
+     * ({@link #setHold}). True when it holds (the phase is WAITING).
      */
     private boolean holdForHome() {
-        String hold = com.overdrive.app.rails.bundle.LauncherBundle.barHold();
+        String hold = currentHold();
         if (hold == null) return false;
         if (phase != BarContract.PHASE_WAITING) setPhase(BarContract.PHASE_WAITING, hold);
         if (!Objects.equals(reason, hold)) {
@@ -634,10 +658,10 @@ public final class BarHost {
         return true;
     }
 
-    /** lv2-boothome: the bundle's hold changed: our bar down while it holds, up again once it doesn't. State thread. */
+    /** lv2-boothome: a hold changed: our bar down while one holds, up again once none does. State thread. */
     private void homeHoldChanged() {
         if (ended || byd == null) return;
-        String hold = com.overdrive.app.rails.bundle.LauncherBundle.barHold();
+        String hold = currentHold();
         if (hold != null) {
             if (phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING) {
                 bringDown(hold);
@@ -654,7 +678,7 @@ public final class BarHost {
                 || platform != BarContract.PLATFORM_OK || spec.bandPx <= 0 || systemDied) {
             return;
         }
-        log.info("Bar: the launcher's HOME is settled; bringing the bar up");
+        log.info("Bar: nothing holds it any more; bringing the bar up");
         bringUp();
     }
 
