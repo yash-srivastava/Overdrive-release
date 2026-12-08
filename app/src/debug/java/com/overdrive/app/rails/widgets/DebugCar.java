@@ -4,6 +4,7 @@ import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.rails.VehicleCommand;
 import com.overdrive.rails.VehicleSnapshot;
 import com.overdrive.rails.widgets.WidgetsContract;
@@ -26,7 +27,9 @@ import java.util.Calendar;
  * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
  * (no ventilation level, and the command not supported). lv2-seatmem: {@code nomemory} is a car without seat memory,
  * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
- * last is "just sent". It feeds the snapshot the mocks' values, moves while driving,
+ * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
+ * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
+ * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -149,7 +152,8 @@ public final class DebugCar implements DebugCarHooks {
         o.acc = VehicleSnapshot.YES;
         o.powerLevel = drive ? VehicleSnapshot.POWER_OK : VehicleSnapshot.POWER_ON;
         o.speedKmh = drive ? (float) (Math.round((86 + 6 * Math.sin(t / 3.0)) * 10) / 10.0) : 0f;
-        o.packPowerKw = drive ? (float) (Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0) : charging ? -142f : 0.4f;
+        // lv2-power: a "bus" car's power is core's own, worked out from vehicleData() below
+        if (!has("bus")) o.packPowerKw = drive ? (float) (Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0) : charging ? -142f : 0.4f;
         o.socPct = charging ? Math.min(90f, 61f + (float) ((now - t0) / 60_000.0)) : 78f;
         o.rangeKm = charging ? 326 : 412;
         o.elecRangeKm = o.rangeKm;
@@ -228,6 +232,24 @@ public final class DebugCar implements DebugCarHooks {
         o.recording = VehicleSnapshot.NO;
         o.thermalLevel = VehicleSnapshot.THERMAL_NORMAL;
         o.socTempC = 52f;
+    }
+
+    // lv2-power: the "bus" car's collector readings, made again at the collector's 5 s poll (feed thread only)
+    private static final long POLL_MS = 5_000L;
+    private BydVehicleData busData;
+    private long busAt;
+
+    @Override
+    public BydVehicleData vehicleData(BydVehicleData vd, long now) {
+        if (!has("bus")) return vd;
+        if (busData == null || now - busAt >= POLL_MS || now < busAt) {
+            busAt = now;
+            double t = (now - t0) / 1000.0;
+            double kw = driving() ? Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0 : 0.4;
+            // no pack reading (DiLink 3/4), and the engine device's reading stamped now, as the poll stamps it
+            busData = new BydVehicleData.Builder().enginePowerKw(kw).build();
+        }
+        return busData;
     }
 
     // ── commands ─────────────────────────────────────────────────────────────────────────────────────────────────

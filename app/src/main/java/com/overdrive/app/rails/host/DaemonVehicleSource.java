@@ -227,6 +227,10 @@ final class DaemonVehicleSource implements RailsHost.Source {
     public void sample(VehicleSnapshot out, long now) {
         BydDataCollector collector = collector();
         BydVehicleData vd = data(collector);
+        // lv2-widgets: an emulator's scripted car (debug builds, while its scene file exists); inert otherwise
+        com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
+        boolean scripted = debug != null && debug.active();
+        if (scripted) vd = debug.vehicleData(vd, now); // lv2-power: a scene's collector readings, worked out as a car's
         boolean di5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
         synchronized (shared) {
             applySlow(out, shared, now);
@@ -238,9 +242,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         sampleClimate(out, vd, di5);
         sampleLamps(out, vd, di5);
         sampleAdas(out, collector, now);
-        // lv2-widgets: an emulator's scripted car (debug builds, while its scene file exists); inert otherwise
-        com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
-        if (debug != null && debug.active()) debug.sample(out, now);
+        if (scripted) debug.sample(out, now);
     }
 
     private void applySlow(VehicleSnapshot out, Slow s, long now) {
