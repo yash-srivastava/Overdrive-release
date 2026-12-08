@@ -139,6 +139,8 @@ public class Automations {
         runIsolatedStartupStep("time poller", () -> TimeEvent.refresh());
         runIsolatedStartupStep("network poller",
                 () -> com.overdrive.app.automation.condition.NetworkEvent.refresh());
+        runIsolatedStartupStep("bluetooth poller",
+                () -> com.overdrive.app.automation.condition.BluetoothEvent.refresh());
         runIsolatedStartupStep("turn-signal poller",
                 () -> com.overdrive.app.automation.condition.TurnSignalEvent.refresh());
         runIsolatedStartupStep("drive-mode poller",
@@ -2150,12 +2152,14 @@ public class Automations {
                 return false;
             case "btState":
                 // Bluetooth connection edge, relayed from the app-process
-                // BluetoothStateMonitor (the daemon can't reliably read BT from UID 2000).
+                // BluetoothStateMonitor (broadcast-driven; the daemon's own BluetoothEvent poll
+                // is the backup for when that process is not running).
                 // Only the two real states; anything else is dropped (no spurious edge).
                 // forceStore so the map is seeded even before the first BT rule is enabled
                 // and survives a daemon-only restart (the relay won't re-send otherwise).
                 if ("on".equals(value) || "off".equals(value)) {
                     update(com.overdrive.app.automation.condition.BydEvent.BT_STATE, value, true);
+                    com.overdrive.app.automation.condition.BluetoothEvent.noteAppRelay(event, value);
                     return true;
                 }
                 return false;
@@ -2168,6 +2172,7 @@ public class Automations {
                 if (value == null) value = "";
                 if (value.length() > 64) value = value.substring(0, 64);
                 update(com.overdrive.app.automation.condition.BydEvent.BT_DEVICE_NAME, value, true);
+                com.overdrive.app.automation.condition.BluetoothEvent.noteAppRelay(event, value);
                 return true;
             default:
                 return false;
@@ -2839,11 +2844,10 @@ public class Automations {
         runIsolatedStartupStep("saved automation load", Automations::loadFromFile);
         runIsolatedStartupStep("action-group load", ActionGroups::loadFromFile);
 
-        // NOTE: btState / btDeviceName are NOT polled here. Bluetooth can't be read
-        // reliably from the daemon (UID 2000) — Bluetooth is only readable from a normal
-        // app process, not the shell-UID daemon. The app-process BluetoothStateMonitor
-        // watches ACL connect/disconnect and relays those events to the daemon via
-        // Automations.publishExternalEvent, exactly like callState.
+        // btState / btDeviceName come first from the app-process BluetoothStateMonitor
+        // (broadcasts and profile proxies, which the shell-UID daemon can't have), relayed via
+        // publishExternalEvent like callState. BluetoothEvent's conditional poll below reads
+        // the adapter-level profile states as the backup for when that process is not running.
 
         // Door callbacks are event-driven and stay subscribed. Every periodic source below is
         // configuration-driven: no enabled reference means no scheduled task and no parked
