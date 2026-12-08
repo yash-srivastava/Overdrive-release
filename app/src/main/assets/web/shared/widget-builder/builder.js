@@ -1025,7 +1025,7 @@
           S.sel = S.doc.layers.length - 1;
           changed();
           renderInspector();
-          if (S.narrow) showPanel('edit');
+          if (S.narrow) showPanel('edit', true);
         });
         b.setAttribute('role', 'menuitem');
         if (isObj && objectsFull) b.disabled = true;
@@ -1282,7 +1282,8 @@
     renderInspector();
     dirty = true;
     kick();
-    if (S.narrow && i >= 0) showPanel('edit');
+    if (S.narrow && i >= 0) showPanel('edit', true);
+    else if (S.panel === 'edit') revealPanel(true);
   }
 
   // ── right: inspector ──────────────────────────────────────────────────────
@@ -2420,10 +2421,21 @@
     if (v === 'props') updateResults();
   }
 
-  function showPanel(p) {
+  function showPanel(p, picked) {
     S.panel = p === 'edit' || p === 'data' ? p : 'layers';
     root.setAttribute('data-panel', S.panel);
     $$('#wbMtabs button').forEach(b => { const on = b.getAttribute('data-p') === S.panel; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    revealPanel(picked);
+  }
+
+  // narrow: a panel just opened starts at its top under the pinned preview, not hidden behind it; a layer just picked
+  // starts at its properties
+  function revealPanel(picked) {
+    const pv = $('#wbPreview');
+    const host = S.panel === 'edit' ? $(picked ? '#wbRight .wb-pane.on' : '#wbRight') : S.panel === 'data' ? $('#wbSim') : $('#wbLeft');
+    if (!S.narrow || !pv || !host || getComputedStyle(pv).position.indexOf('sticky') < 0) return;
+    const hidden = pv.getBoundingClientRect().bottom + 16 - host.getBoundingClientRect().top;
+    if (hidden > 1) window.scrollBy(0, -hidden);
   }
 
   // Design and Community are the page's section tabs (app-tabs.js); without them the sections switch here
@@ -2542,7 +2554,8 @@
     $$('#wbBackLive').forEach(b => b.addEventListener('click', () => goLive(true)));
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') closeAddMenu();
-      if (S.mode !== 'design' || S.sel < 0 || !S.doc || !/^Arrow/.test(e.key)) return;
+      // arrows a control already used (the section tabs move between tabs with them) don't also nudge the layer
+      if (e.defaultPrevented || S.mode !== 'design' || S.sel < 0 || !S.doc || !/^Arrow/.test(e.key)) return;
       const tag = (e.target && e.target.tagName) || '';
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable) || document.querySelector('.modal-backdrop')) return;
       const src = S.doc.layers[S.sel];
