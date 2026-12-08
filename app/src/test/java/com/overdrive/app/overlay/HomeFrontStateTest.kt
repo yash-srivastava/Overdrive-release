@@ -6,7 +6,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What the main app's floating windows take from OverDrive's home: only while it is in front, and only what it said. */
+/**
+ * What the main app's floating windows take from OverDrive's home: only while it is in front, and only what it said; and
+ * the look it said last, kept away from the front for what the home shows outside its window.
+ */
 class HomeFrontStateTest {
 
     @Test
@@ -46,6 +49,27 @@ class HomeFrontStateTest {
         assertTrue(s.night(true))
         assertFalse(s.night(false))
         assertFalse(s.showsStatus)
+    }
+
+    @Test
+    fun theHomesLookIsKeptWhetherInFrontOrAway() {
+        // what a map in a pane or a layout slot keeps to: the look as the home said it last, in front or not
+        val l = HomeFront.LastLook()
+        assertNull(l.night())
+        assertTrue(l.take(true))
+        assertEquals(true, l.night())
+        // the same look again (the home left the front, saying it) changes nothing
+        assertFalse(l.take(true))
+        // it turned to day while away
+        assertTrue(l.take(false))
+        assertEquals(false, l.night())
+        // an older home says nothing of its look: what was said stays
+        assertFalse(l.take(null))
+        assertEquals(false, l.night())
+        // its process died: nothing is known any more, and once only
+        assertTrue(l.forget())
+        assertNull(l.night())
+        assertFalse(l.forget())
     }
 
     @Test

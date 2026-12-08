@@ -9,8 +9,8 @@ import android.graphics.Typeface
  * from its palette, so an accent the owner picks reaches the cards); [NIGHT], [DAY] and [CLEAR] are the reference
  * looks. Colours are packed ARGB. Immutable: a theme switch hands the host a new instance.
  *
- * @property flat Clear's flat cards: no sheen, no label dots, no glows.
- * @property light the light looks (Glass Day and Clear), for the parts that pick a light or dark variant.
+ * @property flat Clear's flat cards: no sheen, no label dots, no glows (by day, and at night where [light] is false).
+ * @property light the light looks (Glass Day and Clear by day), for the parts that pick a light or dark variant.
  * @property depth glass depth: scales the sheen and the lit edge; 1 is the reference.
  */
 class GlassCardTokens(
