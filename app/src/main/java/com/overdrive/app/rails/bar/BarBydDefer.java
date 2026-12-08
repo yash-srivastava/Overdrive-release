@@ -14,9 +14,15 @@ import androidx.annotation.Nullable;
  * so a write in R lands while the view is being created, and the one car log with writes while {@code com.byd.avc} was
  * in front (2026-12-05 21:14:59.9, in R) had the view stay up past P.
  *
- * <p>The cap: a write waits at most {@link #CAP_MS} out of R, then goes with the view still up, so a view that never
- * closes can't keep BYD's bar as it was for good. R never forces one: the wait counts from R's end, since BYD's view
- * stays up a few seconds after every R anyway.
+ * <p>How long a write waits depends on what the latest waiting one is:
+ * <ul>
+ *   <li>a restore (our bar gone: the launcher died or hangs, the bar turned off, no launcher after start, the launcher
+ *   package changed) waits at most {@link #RESTORE_CAP_MS} from when it was asked, so BYD's bar always comes back;</li>
+ *   <li>any other write (the step-aside, auto-hide, park, margins, heal) waits for the view to close, however long:
+ *   BYD's turn-signal side view can stay up for minutes at a light, and a write under it would make it stick. Only
+ *   {@link #BOUND_MS}, a sanity bound for a hold that never ends, lets one go with the view up, and the caller logs it.</li>
+ * </ul>
+ * Neither is ever forced in R: both clocks count from R's end.
  *
  * <p>OverDrive's own windows still step aside at once ({@link BarHost}); only BYD's display writes wait. Pure (every
  * time is passed in), so it runs in a plain JVM test. Bar state thread.
@@ -32,18 +38,28 @@ final class BarBydDefer {
     static final int WAIT = 1;
     static final int WAIT_NEW = 2;
 
-    /** The longest a write waits out of R. */
-    static final long CAP_MS = 60_000L;
+    /** What let a taken write go. */
+    static final int BY_HOLD_END = 0;
+    static final int BY_RESTORE_CAP = 1;
+    static final int BY_BOUND = 2;
+
+    /** The longest a restore waits out of R: BYD's bar must come back when ours is gone. */
+    static final long RESTORE_CAP_MS = 60_000L;
+    /** The longest any write waits out of R: a sanity bound for a hold that never ends. */
+    static final long BOUND_MS = 10L * 60_000L;
 
     private boolean held;
     private int pending = NONE;
     @Nullable private String pendingWhy;
     private int deferred;
     private long firstDeferredAt;
-    /** The cap's clock: the first deferred write's time, moved on while the car is in R. */
+    /** The bound's clock: the first write's wait in this run of waiting writes, moved on while the car is in R. */
     private long waitFrom;
-    /** The cap let the pending write go: writes go until it is taken. */
+    /** The cap's clock: when the waiting write last became a restore, moved on while the car is in R. */
+    private long restoreFrom;
+    /** A limit let the waiting write go ({@link #forcedBy} says which): writes go until it is taken. */
     private boolean forced;
+    private int forcedBy = BY_HOLD_END;
     /** The last reason said in this hold. */
     @Nullable private String lastSaid;
 
@@ -51,7 +67,7 @@ final class BarBydDefer {
     @Nullable private String takenWhy;
     private int takenCount;
     private long takenFirstAt;
-    private boolean takenByCap;
+    private int takenBy = BY_HOLD_END;
 
     /** BYD's camera view (or R) holds the bar away: BYD's writes wait. */
     boolean held() {
@@ -64,9 +80,9 @@ final class BarBydDefer {
     }
 
     /**
-     * The hold as it is now; call at every look. True when the waiting write is due now (the hold ended, or it waited
-     * {@link #CAP_MS} out of R): the caller then {@link #take}s it once its own work is done, so a write that work makes
-     * goes instead of it.
+     * The hold as it is now; call at every look. True when the waiting write is due now: the hold ended, or out of R a
+     * restore waited {@link #RESTORE_CAP_MS} or any write {@link #BOUND_MS}. The caller then {@link #take}s it once its
+     * own work is done, so a write that work makes goes instead of it.
      */
     boolean update(boolean hold, boolean freshReverse, long now) {
         if (hold) {
@@ -78,11 +94,20 @@ final class BarBydDefer {
             if (pending == NONE || forced) return false;
             if (freshReverse) {
                 waitFrom = now;
+                restoreFrom = now;
                 return false;
             }
-            if (now - waitFrom < CAP_MS) return false;
-            forced = true;
-            return true;
+            if (pending == RESTORE && now - restoreFrom >= RESTORE_CAP_MS) {
+                forced = true;
+                forcedBy = BY_RESTORE_CAP;
+                return true;
+            }
+            if (now - waitFrom >= BOUND_MS) {
+                forced = true;
+                forcedBy = BY_BOUND;
+                return true;
+            }
+            return false;
         }
         if (!held) return false;
         held = false;
@@ -104,6 +129,7 @@ final class BarBydDefer {
             waitFrom = now;
             deferred = 0;
         }
+        if (kind == RESTORE && pending != RESTORE) restoreFrom = now;
         pending = kind;
         pendingWhy = why;
         deferred++;
@@ -122,8 +148,9 @@ final class BarBydDefer {
         takenWhy = pendingWhy;
         takenCount = deferred;
         takenFirstAt = firstDeferredAt;
-        takenByCap = forced && held;
+        takenBy = forced && held ? forcedBy : BY_HOLD_END;
         forced = false;
+        forcedBy = BY_HOLD_END;
         clearPending();
         return kind;
     }
@@ -144,9 +171,9 @@ final class BarBydDefer {
         return takenFirstAt;
     }
 
-    /** It went because of the cap, the hold still on. */
-    boolean takenByCap() {
-        return takenByCap;
+    /** What let it go: {@link #BY_HOLD_END}, or with the hold still on {@link #BY_RESTORE_CAP} or {@link #BY_BOUND}. */
+    int takenBy() {
+        return takenBy;
     }
 
     private void clearPending() {

@@ -15,7 +15,9 @@ import java.util.List;
 /**
  * BYD's bar writes while BYD's camera view holds the bar away (R, com.byd.avc in front or its window on top): none at
  * all, whatever asks (the R step-aside, an auto-hide flip, park/unpark, a visibility edge, the launcher dying or
- * hanging), and exactly one after the hold, the latest; the cap lets one go after a minute out of R, never in R.
+ * hanging), and exactly one after the hold, the latest. Out of R a restore goes after a minute at most, so BYD's bar
+ * always comes back; any other write waits for the view to close (a turn-signal view may stay up for minutes), with a
+ * ten-minute sanity bound. Nothing is ever forced in R.
  *
  * <p>Driven the way {@link BarHost} drives it: every write asks {@link BarBydDefer#defer} first, every look feeds
  * {@link BarBydDefer#update}, and a due write runs after the look's own work ({@code state.post(bydFlush)}).
@@ -94,7 +96,7 @@ public class BarBydDeferTest {
         assertEquals(Collections.singletonList("restore: launcher not answering for 6 s"), writes);
         assertEquals(8, defer.takenCount());
         assertEquals(T0 + 10L, defer.takenFirstAt());
-        assertFalse(defer.takenByCap());
+        assertEquals(BarBydDefer.BY_HOLD_END, defer.takenBy());
         assertFalse(defer.waiting());
     }
 
@@ -151,10 +153,10 @@ public class BarBydDeferTest {
         assertFalse(flushPosted);
     }
 
-    // ── The cap ──────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── How long a write waits: a restore a minute at most, any other write until the view closes ───────────────
 
     @Test
-    public void aWriteWaitsAMinuteAtMostOutOfRThenGoesWithTheViewStillUp() {
+    public void aRestoreWaitsAMinuteAtMostOutOfRSoBydsBarAlwaysComesBack() {
         look(true, false, 0L); // a 360 view opened in P, say
         restore("launcher died", 500L);
         looksEverySecond(1_000L, 60_000L, false);
@@ -163,20 +165,84 @@ public class BarBydDeferTest {
         assertTrue(flushPosted);
         runPosted();
         assertEquals(Collections.singletonList("restore: launcher died"), writes);
-        assertTrue(defer.takenByCap());
+        assertEquals(BarBydDefer.BY_RESTORE_CAP, defer.takenBy());
 
-        // The view still up: the next write waits again, its own minute.
+        // The view still up and the bar back: that write waits for the view, with no cap.
         apply("bar up", 61_000L);
-        assertTrue(defer.waiting());
-        looksEverySecond(62_000L, 120_000L, false);
+        looksEverySecond(62_000L, 300_000L, false);
         assertEquals(1, writes.size());
-        look(true, false, 121_000L);
-        runPosted();
-        assertEquals("apply: bar up", writes.get(1));
+        assertTrue(defer.waiting());
     }
 
     @Test
-    public void rNeverForcesAWriteTheMinuteCountsFromTheEndOfR() {
+    public void anyOtherWriteWaitsForTheViewToCloseHoweverLong() {
+        // BYD's turn-signal side view at a long light: up for five minutes, never in R.
+        look(true, false, 0L);
+        apply("steps aside for BYD's screen: com.byd.avc in front", 0L);
+        apply("auto-hide off", 30_000L);
+        apply("the app in front hid the navigation bar", 90_000L);
+        looksEverySecond(1_000L, 300_000L + SETTLE - 1L, false); // the indicator off at 300 s: the view closes
+        assertEquals("nothing under the view, however long it stays", Collections.emptyList(), writes);
+
+        look(false, false, 300_000L + SETTLE);
+        runPosted();
+        assertEquals(Collections.singletonList("apply: the app in front hid the navigation bar"), writes);
+        assertEquals(BarBydDefer.BY_HOLD_END, defer.takenBy());
+        assertEquals(3, defer.takenCount());
+    }
+
+    @Test
+    public void aWriteWaitsTenMinutesAtMostTheSanityBoundForAHoldThatNeverEnds() {
+        look(true, false, 0L);
+        apply("auto-hide off", 0L);
+        looksEverySecond(1_000L, BarBydDefer.BOUND_MS - 1_000L, false);
+        assertEquals(Collections.emptyList(), writes);
+        look(true, false, BarBydDefer.BOUND_MS);
+        assertTrue(flushPosted);
+        runPosted();
+        assertEquals(Collections.singletonList("apply: auto-hide off"), writes);
+        assertEquals("BarHost logs it as the sanity bound", BarBydDefer.BY_BOUND, defer.takenBy());
+
+        // Still up: the next write waits again, its own bound.
+        apply("margin for com.byd.avc", BarBydDefer.BOUND_MS + 1_000L);
+        looksEverySecond(BarBydDefer.BOUND_MS + 2_000L, 2 * BarBydDefer.BOUND_MS, false);
+        assertEquals(1, writes.size());
+        look(true, false, 2 * BarBydDefer.BOUND_MS + 1_000L);
+        runPosted();
+        assertEquals("apply: margin for com.byd.avc", writes.get(1));
+    }
+
+    @Test
+    public void theRestoreCapCountsFromTheRestoreNotFromAnEarlierWrite() {
+        look(true, true, 0L);
+        apply("steps aside for BYD's screen: reverse", 0L);
+        look(true, false, 3_000L); // R -> D, the view up
+        restore("launcher died", 30_000L);
+        looksEverySecond(31_000L, 89_000L, false);
+        assertEquals(Collections.emptyList(), writes);
+        look(true, false, 90_000L);
+        runPosted();
+        assertEquals(Collections.singletonList("restore: launcher died"), writes);
+        assertEquals(BarBydDefer.BY_RESTORE_CAP, defer.takenBy());
+    }
+
+    @Test
+    public void aBarBackUpBeforeTheCapWaitsForTheViewInstead() {
+        look(true, false, 0L);
+        restore("launcher not answering for 6 s", 0L);
+        apply("bar up", 30_000L); // the launcher answers again: the latest is an apply, no cap
+        looksEverySecond(31_000L, 400_000L, false);
+        assertEquals(Collections.emptyList(), writes);
+        restore("launcher died", 401_000L); // and a restore again: its own minute from now
+        looksEverySecond(402_000L, 460_000L, false);
+        assertEquals(Collections.emptyList(), writes);
+        look(true, false, 461_000L);
+        runPosted();
+        assertEquals(Collections.singletonList("restore: launcher died"), writes);
+    }
+
+    @Test
+    public void rNeverForcesAWriteBothClocksCountFromTheEndOfR() {
         look(true, true, 0L);
         restore("launcher died", 1_000L);
         looksEverySecond(2_000L, 150_000L, true); // a long R
@@ -186,17 +252,26 @@ public class BarBydDeferTest {
         look(true, false, 210_000L);
         runPosted();
         assertEquals(Collections.singletonList("restore: launcher died"), writes);
+
+        // An apply through an R longer than the bound: its ten minutes count from R's end too.
+        apply("bar up", 211_000L);
+        looksEverySecond(212_000L, 212_000L + BarBydDefer.BOUND_MS, true);
+        looksEverySecond(213_000L + BarBydDefer.BOUND_MS, 211_000L + 2 * BarBydDefer.BOUND_MS, false);
+        assertEquals(1, writes.size());
+        look(true, false, 212_000L + 2 * BarBydDefer.BOUND_MS);
+        runPosted();
+        assertEquals("apply: bar up", writes.get(1));
     }
 
     @Test
-    public void aWriteTheCapLetThroughIsNotRepeatedWhenAnotherWentFirst() {
+    public void aWriteALimitLetThroughIsNotRepeatedWhenAnotherWentFirst() {
         look(true, false, 0L);
-        apply("auto-hide off", 0L);
-        look(true, false, 60_000L);
+        restore("launcher died", 0L);
+        look(true, false, BarBydDefer.RESTORE_CAP_MS);
         assertTrue(flushPosted);
-        apply("margin for com.byd.avc", 60_000L); // goes, as the cap lets writes through until the flush runs
+        restore("turned off", BarBydDefer.RESTORE_CAP_MS); // goes: the cap lets writes through until the flush runs
         runPosted();
-        assertEquals(Collections.singletonList("apply: margin for com.byd.avc"), writes);
+        assertEquals(Collections.singletonList("restore: turned off"), writes);
     }
 
     @Test

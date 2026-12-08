@@ -70,7 +70,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * opens it until a moment after the screen has closed. BYD's own bar is left exactly as it is meanwhile: every write to
  * display 0 (overscan, policy_control) waits and the latest goes once, a moment after the screen has closed
  * ({@link BarBydDefer}), because a reconfigured display 0 relaunches BYD's camera view, and BYD then never closes it by
- * itself.
+ * itself. Only a restore with our bar gone goes earlier, a minute out of R at most, so BYD's bar always comes back.
  *
  * <p>Never leaves the car without a bar. BYD's bar goes only after our bar's first frame is on screen, and comes back
  * when the bar is turned off, when core stops cleanly, when the launcher dies or stops answering for
@@ -794,7 +794,8 @@ public final class BarHost {
     }
 
     /**
-     * The BYD bar write that waited, once its hold ended (or {@link BarBydDefer#CAP_MS} out of R passed): posted after
+     * The BYD bar write that waited, once its hold ended (or, out of R, a restore after
+     * {@link BarBydDefer#RESTORE_CAP_MS}, any write after the {@link BarBydDefer#BOUND_MS} sanity bound): posted after
      * the look that saw it, so a write that look made itself (the bar back after BYD's screen) went instead.
      */
     private final Runnable bydFlush = () -> {
@@ -804,11 +805,18 @@ public final class BarHost {
         String why = bydDefer.takenWhy();
         long waited = (SystemClock.uptimeMillis() - bydDefer.takenFirstAt()) / 1000L;
         boolean restore = kind == BarBydDefer.RESTORE || phase != BarContract.PHASE_UP;
-        log.info("Bar: BYD's bar " + (restore ? "restored" : "applied")
-                + (bydDefer.takenByCap() ? " anyway, " + (holdPkg != null ? holdPkg : "BYD's camera view")
-                        + " still up after " + (BarBydDefer.CAP_MS / 1000L) + " s" : " after BYD's camera view")
+        int by = bydDefer.takenBy();
+        String view = holdPkg != null ? holdPkg : "BYD's camera view";
+        String line = "Bar: BYD's bar " + (restore ? "restored" : "applied")
+                + (by == BarBydDefer.BY_RESTORE_CAP
+                        ? " anyway, " + view + " still up " + (BarBydDefer.RESTORE_CAP_MS / 1000L) + " s after ours went"
+                        : by == BarBydDefer.BY_BOUND
+                        ? " anyway, " + view + " still up after " + (BarBydDefer.BOUND_MS / 60_000L)
+                                + " min (sanity bound)"
+                        : " after BYD's camera view")
                 + " (" + bydDefer.takenCount() + " change" + (bydDefer.takenCount() == 1 ? "" : "s") + " deferred over "
-                + waited + " s; latest: " + why + ")");
+                + waited + " s; latest: " + why + ")";
+        if (by == BarBydDefer.BY_BOUND) log.warn(line); else log.info(line);
         if (restore) {
             // (An apply that waited for a bar that is down since: BYD's bar back instead.)
             if (journal.held) byd.restore(why, display);
@@ -821,7 +829,8 @@ public final class BarHost {
 
     /**
      * Brings our bar down: BYD's bar back first, then our windows a moment later, so there is never a frame without a
-     * bar (while BYD's camera view holds the bar away, BYD's bar comes back once it has closed; ours is away then).
+     * bar (while BYD's camera view holds the bar away, BYD's bar comes back once it has closed, or a minute out of R
+     * after ours went; ours is away then).
      */
     private void bringDown(String why) {
         reason = why;
@@ -1096,8 +1105,9 @@ public final class BarHost {
         } else if (held && (reasons & BarNativeScreens.WINDOW) != 0) {
             holdPkg = topWindowPkg;
         }
-        // BYD's bar writes wait while this holds; the latest goes once it has ended (or after the cap, out of R),
-        // posted so that a write the caller makes for the same look (the bar back) goes instead.
+        // BYD's bar writes wait while this holds; the latest goes once it has ended (out of R also a restore after
+        // its cap, any write after the sanity bound), posted so that a write the caller makes for the same look (the
+        // bar back) goes instead.
         if (bydDefer.update(held, reverseFresh, now)) {
             state.removeCallbacks(bydFlush);
             state.post(bydFlush);
