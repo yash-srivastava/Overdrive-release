@@ -45,6 +45,43 @@ public final class LogUploader {
 
     private LogUploader() {}
 
+    /** A line a feature puts at the top of every uploaded log, as "name: value". It must never carry a secret. */
+    public interface HeaderLine {
+        /** The line now, or null for none. */
+        String line();
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<HeaderLine> HEADER_LINES =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Adds a header line to every upload from this process. Any thread. */
+    public static void addHeaderLine(HeaderLine source) {
+        if (source != null) HEADER_LINES.addIfAbsent(source);
+    }
+
+    /** The header lines now, each kept to one line of at most 200 characters; "" when there are none. */
+    static String header() {
+        StringBuilder b = new StringBuilder();
+        for (HeaderLine h : HEADER_LINES) {
+            String l;
+            try {
+                l = h.line();
+            } catch (Throwable broken) {
+                continue;
+            }
+            if (l == null) continue;
+            l = l.replace('\r', ' ').replace('\n', ' ').trim();
+            if (l.isEmpty()) continue;
+            b.append(l.length() > 200 ? l.substring(0, 200) : l).append('\n');
+        }
+        return b.toString();
+    }
+
+    /** The log as uploaded: the header lines, then the log, redacted together. */
+    static String withHeader(String content) {
+        return redact(header() + content);
+    }
+
     /** True when this build has a Worker URL configured (braveheart). */
     public static boolean isUploadConfigured() {
         return BuildConfig.LOG_UPLOAD_URL != null && !BuildConfig.LOG_UPLOAD_URL.isEmpty();
@@ -83,7 +120,7 @@ public final class LogUploader {
         if (content == null || content.trim().isEmpty()) {
             return Result.failure("empty", "Log is empty or missing");
         }
-        content = redact(content);
+        content = withHeader(content);
 
         try {
             return doUpload(content, daemonLabel, appVersion);
