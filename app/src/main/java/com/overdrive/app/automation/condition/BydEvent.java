@@ -360,6 +360,10 @@ public class BydEvent {
     // republish fire a false power flip — a wrong action, which is worse than a late one.
     // Written only inside the POWER latest-state mutation, same as the latch it accompanies.
     private static volatile long lastPowerEdgeAtNanos = 0;
+    // Whether this daemon process has delivered (or deliberately restated) any power edge yet.
+    // The first edge after a daemon start is compared with the side the rules last saw before the
+    // restart (RestartMemory), so a restart is not reported as the car powering on or off.
+    private static volatile boolean powerEdgeHandledThisProcess = false;
 
     // How long a contradicting SNAPSHOT publish is dropped after an ACC edge. The stale-field
     // window the suppression exists for is bounded: after an edge, partial toBuilder().build()
@@ -461,11 +465,29 @@ public class BydEvent {
                     // A plain update() made boot-time power rules a race between this handler
                     // and the telemetry seed (see Automations.updateObservedEdge).
                     String word = powerEdgeWord(accOn);
+                    java.io.File memory = RestartMemory.dir();
+                    String bootId = RestartMemory.currentBootId();
+                    if (!powerEdgeHandledThisProcess
+                            && Boolean.valueOf(accOn).equals(RestartMemory.lastPowerOn(memory, bootId))) {
+                        // A daemon restart re-observing the side the car was already on, which
+                        // the rules saw before the restart: store it for conditions, fire nothing,
+                        // and count it as delivered so a replay stays silent too.
+                        Automations.updateEdgeRestatement(POWER, word);
+                        powerEdgeDelivered = true;
+                        powerEdgeHandledThisProcess = true;
+                        logger.info("Power edge '" + word + "' after daemon start matches the state"
+                                + " before the restart; power rules not run");
+                        return;
+                    }
                     Automations.updateObservedEdge(POWER, word);
                     // Did this occurrence actually reach triggers? Ask the engine rather than
                     // assuming: it is false while automations are disabled, and false when a
                     // racing sampler had already delivered the same value.
                     powerEdgeDelivered = Automations.isLastDelivered(POWER, word);
+                    if (powerEdgeDelivered) {
+                        powerEdgeHandledThisProcess = true;
+                        RestartMemory.rememberPowerOn(memory, accOn, bootId);
+                    }
                 });
     }
 

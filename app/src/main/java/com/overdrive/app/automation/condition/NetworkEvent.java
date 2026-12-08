@@ -77,6 +77,17 @@ public class NetworkEvent {
      */
     private static void publishBoot() {
         try {
+            // Once per HEAD-UNIT boot, not per daemon start: the daemon also restarts on app
+            // updates, crashes and watchdog relaunches while the head unit keeps running, and
+            // "on boot" rules (warm-up launches and the like) must not re-run for those. The
+            // kernel's boot id changes only with a real boot, however late the daemon starts.
+            java.io.File dir = RestartMemory.dir();
+            String bootId = RestartMemory.currentBootId();
+            if (RestartMemory.bootAlreadyFired(dir, bootId)) {
+                logger.info("Boot event skipped: daemon restart within the same head-unit boot");
+                return;
+            }
+            RestartMemory.markBootFired(dir, bootId);
             // Fire once per daemon process. We do NOT gate on device uptime
             // (SystemClock.elapsedRealtime): the daemon is launched by the app, often well
             // after the head unit powered on (and again after an OTA / watchdog restart), so
