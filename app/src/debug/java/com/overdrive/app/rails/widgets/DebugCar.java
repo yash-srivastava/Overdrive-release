@@ -23,7 +23,8 @@ import java.util.Calendar;
  * lv2-units: {@code fahrenheit} (a car whose climate shows °F), lv2-daynight: {@code day} (the sun up; it is down otherwise)
  * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a car with
  * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
- * put); otherwise a turn turns the emulator's display. It feeds the snapshot the mocks' values, moves while driving,
+ * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
+ * (no ventilation level, and the command not supported). It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -192,6 +193,7 @@ public final class DebugCar implements DebugCarHooks {
         o.airDirection = 2;
         o.seatHeat[0] = seatHeatDriver; o.seatHeat[1] = seatHeatPassenger;
         o.seatVent[0] = seatVentDriver; o.seatVent[1] = seatVentPassenger;
+        if (has("novent")) { o.seatVent[0] = VehicleSnapshot.UNKNOWN; o.seatVent[1] = VehicleSnapshot.UNKNOWN; }
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -253,6 +255,7 @@ public final class DebugCar implements DebugCarHooks {
             int level = req.optInt("level", 0);
             boolean heat = "heating".equals(action);
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
+            if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
             // what the car was asked, for the emulator check of seats and sides
             android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
             later(() -> {
