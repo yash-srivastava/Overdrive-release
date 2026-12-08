@@ -515,8 +515,9 @@
 .wb.wb-narrow .wb-act .btn.btn-icon { width: 40px; height: 40px; min-height: 40px; }
 .wb.wb-narrow .wb-cm-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .wb.wb-narrow .text-input, .wb.wb-narrow .wb-select { font-size: 16px; }
-/* toasts show over the section tabs, not over the few controls left in view under the pinned preview */
-body.wb-is-narrow #toastContainer { top: calc(var(--page-header-h, 64px) + 8px); bottom: auto; }
+/* toasts show over the section tabs, not over the few controls left in view under the pinned preview: the page's width
+   (not half of it) so a long message stays a line or two, and taps pass through to the tabs */
+body.wb-is-narrow #toastContainer { top: calc(var(--page-header-h, 64px) + 8px); bottom: auto; left: 16px; right: 16px; transform: none; pointer-events: none; }
 /* short screens: the preview scrolls with the page instead of covering it */
 @media (max-height: 699px) {
     .wb.wb-narrow .wb-preview { position: relative; top: auto; }
