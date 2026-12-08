@@ -287,7 +287,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     /**
      * Per-map day/night override, persisted independently of the app theme.
-     * [MAP_THEME_AUTO] (default) = follow the Overdrive app theme; [MAP_THEME_LIGHT]
+     * [MAP_THEME_AUTO] (default) = follow the Overdrive app theme (in one of the home's panes
+     * or a layout slot, the home's look: [MapDayNight]); [MAP_THEME_LIGHT]
      * / [MAP_THEME_DARK] = the user pinned the map to that scheme regardless of the
      * app. Cycled by the in-map theme FAB; honored by [isNightTheme] /
      * [styleUrlForTheme]. Loaded in onCreate.
@@ -621,6 +622,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // style URL is resolved so the basemap opens in the persisted scheme.
         mapThemeMode = getSharedPreferences(PREFS_NAVMAP, MODE_PRIVATE)
             .getInt(KEY_MAP_THEME, MAP_THEME_AUTO)
+        // In the home's pane or a layout slot, Auto keeps to the home's look, live (the first ensure asks the home).
+        if (shownByHome) {
+            com.overdrive.app.overlay.HomeFront.ensure(this)
+            com.overdrive.app.overlay.HomeFront.addLookListener(homeLookListener)
+        }
         findViewById<FloatingActionButton>(R.id.fabMapTheme)?.let { fab ->
             // The theme control is irrelevant on the glanceable non-touch cluster.
             if (clusterMode) fab.visibility = View.GONE
@@ -1525,6 +1531,30 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      *  the Activity). Seeded on first style load. */
     private var lastAppliedNight: Boolean = false
 
+    // ---- The home's look (a pane or a layout slot) ---------------------------
+    // The home said its look changed (or it is gone): an AUTO map it shows reloads its style on a real flip, as on a
+    // system day/night change. While a style is still loading (the first one, or another theme reload: a second
+    // setStyle is dropped by reloadStyleForTheme's in-flight guard), it looks again shortly, a few times at most.
+    private val homeLookListener = com.overdrive.app.overlay.HomeFront.LookListener { homeLookTries = 0; followHomeLook() }
+    private val followHomeLookAgain = Runnable { followHomeLook() }
+    private var homeLookTries = 0
+
+    private fun followHomeLook() {
+        if (isFinishing || isDestroyed || !::mapView.isInitialized) return
+        val m = map ?: return
+        if (mapThemeMode != MAP_THEME_AUTO) return
+        if (styleReloadInFlight || m.style?.isFullyLoaded != true) {
+            mainHandler.removeCallbacks(followHomeLookAgain)
+            if (++homeLookTries <= HOME_LOOK_TRIES) mainHandler.postDelayed(followHomeLookAgain, HOME_LOOK_RETRY_MS)
+            return
+        }
+        val nightNow = isNightTheme()
+        if (nightNow == lastAppliedNight) return
+        Log.i("RoadSenseMap", "home look ${if (nightNow) "night" else "day"}: the map follows it")
+        lastAppliedNight = nightNow
+        reloadStyleForTheme()
+    }
+
     // ---------------------------------------------------------------------
     // Map setup
     // ---------------------------------------------------------------------
@@ -1742,17 +1772,29 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     /**
-     * Active day/night state for the BASEMAP. A per-map override
+     * Active day/night state for the BASEMAP ([MapDayNight]). A per-map override
      * ([mapThemeMode]) wins when the user has explicitly pinned light/dark from the
-     * in-map theme control; otherwise (AUTO, the default) it mirrors the source the
-     * rest of the app uses (AppCompatDelegate runtime mode, then the Configuration
-     * uiMode fallback) so the map follows the same theme as the WebView shell.
+     * in-map theme control; otherwise (AUTO, the default) a map in one of the home's panes
+     * or a layout slot keeps to the home's look ([shownByHome]), and any other map mirrors
+     * the source the rest of the app uses ([appNight]) so it follows the same theme as the
+     * WebView shell.
      */
-    private fun isNightTheme(): Boolean {
-        when (mapThemeMode) {
-            MAP_THEME_LIGHT -> return false
-            MAP_THEME_DARK -> return true
-        }
+    private fun isNightTheme(): Boolean = MapDayNight.night(
+        pin = when (mapThemeMode) {
+            MAP_THEME_LIGHT -> false
+            MAP_THEME_DARK -> true
+            else -> null
+        },
+        shownByHome = shownByHome,
+        homeNight = com.overdrive.app.overlay.HomeFront.look(),
+        appNight = appNight(),
+    )
+
+    /** OverDrive's home shows this map outside its own window: one of its panes, or a layout slot (not the cluster mirror). */
+    private val shownByHome: Boolean get() = this is RoadSensePaneMapActivity || this is RoadSenseLayoutMapActivity
+
+    /** The app's own day/night: AppCompatDelegate's runtime mode, then the Configuration uiMode fallback. */
+    private fun appNight(): Boolean {
         when (androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode()) {
             androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES -> return true
             androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO -> return false
@@ -7164,6 +7206,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             } catch (_: Throwable) {}
         }
         clusterThemeListener = null
+        com.overdrive.app.overlay.HomeFront.removeLookListener(homeLookListener)
         // Dismiss any open place-action sheet so its Activity-parented window doesn't
         // leak if the Activity is finished out from under a showing sheet (e.g. the
         // cluster-finish poll's finishAndRemoveTask). Null the listener first so the
@@ -7558,8 +7601,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
         const val KEY_MAP_3D = "map_3d_enabled" // persisted 2D/3D choice (default 3D)
 
+        /** How soon, and how many times, a home look that came while a style was loading is looked at again. */
+        private const val HOME_LOOK_RETRY_MS = 300L
+        private const val HOME_LOOK_TRIES = 20
+
         // Per-map day/night override (independent of the app theme). AUTO follows
-        // the Overdrive app theme; LIGHT/DARK pin the basemap regardless.
+        // the Overdrive app theme (in the home's pane or a layout slot, the home's look);
+        // LIGHT/DARK pin the basemap regardless.
         const val MAP_THEME_AUTO = 0
         const val MAP_THEME_LIGHT = 1
         const val MAP_THEME_DARK = 2

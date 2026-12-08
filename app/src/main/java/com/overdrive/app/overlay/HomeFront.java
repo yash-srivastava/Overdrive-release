@@ -26,7 +26,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * look, the room its own bar takes, and whether it shows the status chips itself. One per process, so every overlay
  * reads the same state: the first {@link #ensure} registers on the application context and asks the home once (it
  * may have come to the front first, at boot). The home's process dying while in front reads as the home leaving.
- * Listeners and state changes run on the main thread; {@link #state} may be read from any thread.
+ *
+ * <p>Apart from that state, {@link #look} keeps the home's look as it said it last, in front or not (it says it when it
+ * leaves the front, and when it changes while away), for what the home shows outside its own window: a map in one of
+ * its panes or in a layout slot keeps to it ({@link LookListener}). It goes with the home's process.
+ *
+ * <p>Listeners and state changes run on the main thread; {@link #state} and {@link #look} may be read from any thread.
  */
 public final class HomeFront {
     private static final String TAG = "HomeFront";
@@ -34,6 +39,36 @@ public final class HomeFront {
     /** Hears every change of {@link #state}. Main thread. */
     public interface Listener {
         void onHomeFront(@NonNull State state);
+    }
+
+    /** Hears every change of {@link #look}. Main thread. */
+    public interface LookListener {
+        /** The home's look: dark true, light false; null once nothing is known of it any more. */
+        void onHomeLook(@Nullable Boolean night);
+    }
+
+    /** The home's look as it said it last, in front or not. Pure, so it is tested on the JVM. */
+    static final class LastLook {
+        @Nullable private Boolean night;
+
+        @Nullable
+        Boolean night() {
+            return night;
+        }
+
+        /** What one broadcast said of the look ([said] null: nothing, an older home); true when the look changed. */
+        boolean take(@Nullable Boolean said) {
+            if (said == null || said.equals(night)) return false;
+            night = said;
+            return true;
+        }
+
+        /** The home's process is gone: nothing is known of its look; true when something was. */
+        boolean forget() {
+            if (night == null) return false;
+            night = null;
+            return true;
+        }
     }
 
     /** What the home said last. Immutable. */
@@ -88,7 +123,16 @@ public final class HomeFront {
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private static final CopyOnWriteArrayList<LookListener> lookListeners = new CopyOnWriteArrayList<>();
     private static volatile State state = State.AWAY;
+    private static final LastLook lastLook = new LastLook();
+    private static volatile Boolean look;
+    /** The home's process, for {@link #look}: it said its look from there, front or not. */
+    private static IBinder lookAlive;
+    private static final IBinder.DeathRecipient lookDied = () -> main.post(() -> {
+        lookAlive = null;
+        if (lastLook.forget()) tellLook();
+    });
     /** The home has spoken at least once in this process: it is installed, on and running. */
     private static volatile boolean heard;
     private static boolean registered;
@@ -101,7 +145,11 @@ public final class HomeFront {
             if (intent == null || !BarContract.ACTION_HOME_FRONT.equals(intent.getAction())) return;
             Messenger m = intent.getParcelableExtra(BarContract.EXTRA_HOME_ALIVE);
             heard = true;
-            apply(parse(intent), m != null ? m.getBinder() : null);
+            IBinder binder = m != null ? m.getBinder() : null;
+            apply(parse(intent), binder);
+            Boolean said = intent.hasExtra(BarContract.EXTRA_HOME_NIGHT)
+                    ? intent.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
+            takeLook(said, binder);
         }
     };
 
@@ -160,6 +208,57 @@ public final class HomeFront {
         if (mode == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO) return false;
         return (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * The home's look as it said it last, in front or not: dark true, light false; null until it said one (an older
+     * home, or none has run in this process), and again once its process died. Any thread.
+     */
+    @Nullable
+    public static Boolean look() {
+        return look;
+    }
+
+    /** Hears every change of {@link #look} from now on (not the current one). */
+    public static void addLookListener(@NonNull LookListener l) {
+        lookListeners.addIfAbsent(l);
+    }
+
+    public static void removeLookListener(@NonNull LookListener l) {
+        lookListeners.remove(l);
+    }
+
+    @MainThread
+    private static void takeLook(@Nullable Boolean said, @Nullable IBinder binder) {
+        if (said == null) return;
+        if (binder != null && binder != lookAlive) {
+            if (lookAlive != null) {
+                try { lookAlive.unlinkToDeath(lookDied, 0); } catch (Throwable ignored) {}
+            }
+            lookAlive = null;
+            try {
+                binder.linkToDeath(lookDied, 0);
+                lookAlive = binder;
+            } catch (RemoteException dead) {
+                if (lastLook.forget()) tellLook();
+                return;
+            }
+        }
+        if (lastLook.take(said)) tellLook();
+    }
+
+    @MainThread
+    private static void tellLook() {
+        Boolean night = lastLook.night();
+        look = night;
+        Log.i(TAG, "OverDrive's home look: " + (night == null ? "unknown" : night ? "night" : "day"));
+        for (LookListener l : lookListeners) {
+            try {
+                l.onHomeLook(night);
+            } catch (Throwable t) {
+                Log.w(TAG, "look listener failed: " + t.getMessage());
+            }
+        }
     }
 
     /** Px a bottom-anchored floating window rises by now: the home's own bar while it is in front. Any thread. */
