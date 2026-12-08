@@ -11,8 +11,10 @@ public final class WidgetsContract {
      * This contract's version; sections and actions are only ever added. 2 (lv2-weather): the weather section
      * (WidgetsState.SECTION_WEATHER) and {@link #INTEREST_WEATHER}. 3 (lv2-aqi): {@link #INTEREST_AIR}. 4: the dashcam
      * recording (WidgetsState.SECTION_RECORDING, {@link #ACTION_RECORDING_MODE}, {@link #ACTION_STATUS_OVERLAY}).
+     * 5 (lv2-widgetkeys): the Widget Builder readings the launcher's own vehicle model lacks
+     * (WidgetsState.SECTION_SIGNALS), asked for by group ({@link #INTEREST_SIGNALS}).
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -38,6 +40,49 @@ public final class WidgetsContract {
     public static int interestOf(int clientVersion, int interest) {
         if (clientVersion < 3 && (interest & INTEREST_WEATHER) != 0) return interest | INTEREST_AIR;
         return interest;
+    }
+
+    // ── lv2-widgetkeys: Widget Builder readings the launcher can't make itself (version 5) ───────────────────────
+    // A launcher's Widget Builder widgets read the builder's catalog (CustomSignals). The launcher fills most of it from
+    // its own vehicle snapshot; these groups only core reads. A launcher asks for a group while a widget on screen
+    // reads one of its keys, and core then sends the group in WidgetsState.SECTION_SIGNALS with the values the builder's
+    // /api/widgets/values gives them. Nothing is read for a group no one asks for. An older core ignores the bits.
+
+    /**
+     * The pedals and the motors' speeds (accel_pct, brake_pct, motor_front_rpm, motor_rear_rpm): core reads them once
+     * a second, with the live sample only while the car drives forward, as the builder's values.
+     */
+    public static final int INTEREST_SIGNALS_PEDALS = 1 << 4;
+    /** RoadSense's hazard ahead: hazard_ahead, hazard_type, hazard_m, hazard_sev, hazard_count. */
+    public static final int INTEREST_SIGNALS_ROAD = 1 << 5;
+    /** The altitude and the road's grade while driving: altitude_m, grade_pct. */
+    public static final int INTEREST_SIGNALS_TERRAIN = 1 << 6;
+    /** Every INTEREST_SIGNALS_* group. */
+    public static final int INTEREST_SIGNALS = INTEREST_SIGNALS_PEDALS | INTEREST_SIGNALS_ROAD | INTEREST_SIGNALS_TERRAIN;
+
+    // the catalog's keys of each group, in the order WidgetsState carries them
+    private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};
+    private static final String[] ROAD_KEYS = {"hazard_ahead", "hazard_type", "hazard_m", "hazard_sev", "hazard_count"};
+    private static final String[] TERRAIN_KEYS = {"altitude_m", "grade_pct"};
+    private static final String[] NO_KEYS = new String[0];
+
+    /** The INTEREST_SIGNALS_* group that carries the builder's catalog key {@code key}; 0 for one the launcher reads itself. */
+    public static int signalGroup(String key) {
+        if (key == null) return 0;
+        for (int g = INTEREST_SIGNALS_PEDALS; g <= INTEREST_SIGNALS_TERRAIN; g <<= 1) {
+            for (String k : keysOf(g)) if (k.equals(key)) return g;
+        }
+        return 0;
+    }
+
+    /** The keys of {@code group} (one INTEREST_SIGNALS_* bit), none for anything else; not to be changed. */
+    static String[] keysOf(int group) {
+        switch (group) {
+            case INTEREST_SIGNALS_PEDALS: return PEDAL_KEYS;
+            case INTEREST_SIGNALS_ROAD: return ROAD_KEYS;
+            case INTEREST_SIGNALS_TERRAIN: return TERRAIN_KEYS;
+            default: return NO_KEYS;
+        }
     }
 
     // ── Actions (IRailsWidgets.act) ──────────────────────────────────────────────────────────────────────────────

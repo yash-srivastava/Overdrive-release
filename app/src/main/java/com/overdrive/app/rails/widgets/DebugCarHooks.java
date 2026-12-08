@@ -31,6 +31,12 @@ public interface DebugCarHooks {
     /** Widgets worker: the scene's trip, charging session, departure, range, places, shortcuts and seats. */
     void fill(WidgetsState out, long nowWallMs);
 
+    /**
+     * lv2-widgetkeys, widgets worker: the scene's Widget Builder readings for the groups in {@code interest}
+     * (WidgetsContract.INTEREST_SIGNALS_*), as core's feed would give them for such a car. None by default.
+     */
+    default void signals(WidgetsState out, int interest, long nowUptimeMs) {}
+
     /** Widgets action thread: an extension action against the scene. */
     void act(int action, int arg, @Nullable String text);
 

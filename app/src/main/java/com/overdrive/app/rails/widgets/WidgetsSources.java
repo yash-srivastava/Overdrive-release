@@ -699,6 +699,28 @@ final class WidgetsSources {
         return dLat * dLat + dLon * dLon <= km * km;
     }
 
+    // ── SIGNALS (lv2-widgetkeys) ─────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * The Widget Builder readings of the groups in [interest] (WidgetsContract.INTEREST_SIGNALS_*) for the home's custom
+     * widgets, with the values the builder's own /api/widgets/values gives them: its feed, from only the reads those
+     * groups need ({@link com.overdrive.app.server.CustomWidgetsApiHandler#homeValues}). No group: an empty section, and
+     * nothing is read.
+     */
+    void signals(WidgetsState out, int interest) {
+        out.reset(WidgetsState.SECTION_SIGNALS);
+        if ((interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS) == 0) return;
+        try {
+            java.util.Map<String, ?> m = com.overdrive.app.server.CustomWidgetsApiHandler.homeValues(
+                    (interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS_PEDALS) != 0,
+                    (interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS_ROAD) != 0,
+                    (interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS_TERRAIN) != 0);
+            out.putSignals(m, interest);
+        } catch (Throwable t) {
+            warnOnce("widget readings", t);
+        }
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static final long CURVE_STEP_MS = 30_000L;

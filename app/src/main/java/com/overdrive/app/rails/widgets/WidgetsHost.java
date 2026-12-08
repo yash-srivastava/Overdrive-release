@@ -38,8 +38,11 @@ import java.util.concurrent.Executors;
  * climate bookings from the cloud every 15 min, the weather cache every few seconds, the dashcam recording every
  * second) and sends only the sections that changed, one way. With no client, nothing runs. The forecast itself is refreshed
  * only while a launcher shows a weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while
- * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). Widget Builder docs: an index and one doc
- * per call, so no transaction grows large; a change of the store's version or of the app's language is announced.
+ * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). The Widget Builder readings the home's own
+ * car feed lacks (the pedals and motor speeds, RoadSense's hazard, the terrain) are read once a second, and only for the
+ * groups a widget on screen reads ({@link WidgetsContract#INTEREST_SIGNALS}, lv2-widgetkeys). Widget Builder docs: an
+ * index and one doc per call, so no transaction grows large; a change of the store's version or of the app's language
+ * is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
@@ -124,6 +127,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long docsVersion = Long.MIN_VALUE;
     @Nullable private String docsLang;
     private int interest;
+    private int signalsLogged; // lv2-widgetkeys
 
     private final class Client implements IBinder.DeathRecipient {
         final IWidgetsCallback callback;
@@ -304,6 +308,16 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         if ((i & WidgetsContract.INTEREST_CHARGING) != 0 && (interest & WidgetsContract.INTEREST_CHARGING) == 0) chargeAt = 0L;
         // lv2-weather: a card came into sight: look at the cache (and kick a due refresh) on the next tick
         if ((i & WidgetsContract.INTEREST_WEATHER) != 0 && (interest & WidgetsContract.INTEREST_WEATHER) == 0) weatherAt = 0L;
+        // lv2-widgetkeys: which readings the home's widgets have core make, once per new set (not at every show and hide)
+        int signals = i & WidgetsContract.INTEREST_SIGNALS;
+        if (signals != 0 && signals != signalsLogged) {
+            signalsLogged = signals;
+            logger.info("Widgets: the home's Widget Builder widgets read"
+                    + ((signals & WidgetsContract.INTEREST_SIGNALS_PEDALS) != 0 ? " pedals" : "")
+                    + ((signals & WidgetsContract.INTEREST_SIGNALS_ROAD) != 0 ? " road" : "")
+                    + ((signals & WidgetsContract.INTEREST_SIGNALS_TERRAIN) != 0 ? " terrain" : "")
+                    + ": core reads them while they show");
+        }
         interest = i;
     }
 
@@ -339,6 +353,9 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 recordingAt = now;
                 RecordingControls.fill(RecordingControls.DAEMON, scratch);
             }
+            // lv2-widgetkeys: the scripted car's pedals, terrain and hazards, for the groups asked (fill emptied the rest)
+            int signals = interest & WidgetsContract.INTEREST_SIGNALS;
+            if (signals != 0) debug.signals(scratch, signals, now);
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -363,6 +380,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 recordingAt = now;
                 RecordingControls.fill(RecordingControls.DAEMON, scratch);
             }
+            // lv2-widgetkeys: the home's Widget Builder readings its own car feed lacks, every tick (the live rate) while
+            // a widget on screen reads them; once more to empty them when that stops; otherwise nothing at all
+            int signals = interest & WidgetsContract.INTEREST_SIGNALS;
+            if (signals != 0 || scratch.signalCount != 0) sources.signals(scratch, signals);
         }
         int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;
         primed = true;

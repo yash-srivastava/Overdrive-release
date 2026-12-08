@@ -471,6 +471,44 @@ public final class DebugCar implements DebugCarHooks {
         o.seatsBlockReason = drive ? "Seats can't move while driving" : null;
     }
 
+    /**
+     * lv2-widgetkeys: the readings core's feed gives a car like the scene's. Driving: the pedals as the speed rises and
+     * falls (the brake while it falls, as the snapshot's brakes), both motors turning with the wheels, a gentle hill and a
+     * speed breaker coming closer, then the next hazard. Parked: no live sample, so no pedals; the motors at rest; no
+     * terrain once parked a while; no hazard feed.
+     */
+    @Override
+    public void signals(WidgetsState out, int interest, long now) {
+        double t = (now - t0) / 1000.0;
+        boolean drive = driving();
+        java.util.HashMap<String, Object> m = new java.util.HashMap<>();
+        if (drive) {
+            double kmh = 86 + 6 * Math.sin(t / 3.0);
+            boolean braking = Math.cos(t / 3.0) < -0.4;
+            // the speed's slope: rising in the first half of each swing
+            boolean rising = Math.cos(t / 3.0) > 0;
+            m.put("accel_pct", braking ? 0.0 : rising ? (double) Math.round(24 + 30 * Math.cos(t / 3.0)) : 9.0);
+            m.put("brake_pct", braking ? (double) Math.round(-40 * Math.cos(t / 3.0)) : 0.0);
+            double rpm = Math.round(kmh * 92 / 10.0) * 10.0;
+            m.put("motor_front_rpm", rpm);
+            m.put("motor_rear_rpm", rpm);
+            // up the hill while the altitude climbs
+            m.put("altitude_m", (double) Math.round(214 + 18 * Math.sin(t / 40.0)));
+            m.put("grade_pct", Math.round(30 * Math.cos(t / 40.0)) / 10.0);
+            // a speed breaker, then a pothole, each closing in from 340 m over half a minute
+            int lap = (int) (t / 30) % 2;
+            m.put("hazard_ahead", true);
+            m.put("hazard_type", lap == 0 ? 0.0 : 1.0);
+            m.put("hazard_m", (double) Math.round(340 - (t % 30) * 11));
+            m.put("hazard_sev", lap == 0 ? 2.0 : 3.0);
+            m.put("hazard_count", 1.0);
+        } else {
+            m.put("motor_front_rpm", 0.0);
+            m.put("motor_rear_rpm", 0.0);
+        }
+        out.putSignals(m, interest);
+    }
+
     @Override
     public void act(int action, int arg, @Nullable String text) {
         try {
