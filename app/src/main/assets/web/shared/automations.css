@@ -402,6 +402,72 @@
     -webkit-transform: scale(1.1); transform: scale(1.1);
 }
 .form-grid .cond-value-body > .colour-swatches { margin: 0; }
+/* lv2-ambientaccent: the Launcher accent picker — chips (match the ambient light, the car's paint), the launcher's
+   colours, then the car's ambient colours, on a line of its own. */
+.form-grid .row .inputs > .accent-picker {
+    flex: 1 1 100%;
+    height: auto;
+    padding: 4px 0;
+    border: none;
+    background: none;
+}
+.accent-picker .accent-chips,
+.accent-picker .accent-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.accent-picker .accent-chip {
+    display: inline-flex;
+    align-items: center;
+    margin: 3px 8px 3px 0;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color, rgba(255,255,255,.18));
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.accent-picker .accent-chip.active {
+    border-color: var(--vc-text-primary, #fff);
+    box-shadow: 0 0 0 1px var(--vc-text-primary, #fff) inset;
+}
+.accent-dot {
+    display: inline-block;
+    width: 12px; height: 12px;
+    margin-right: 6px;
+    border-radius: 50%;
+    vertical-align: -1px;
+}
+.accent-picker .accent-ambient .accent-dot {
+    background: -webkit-linear-gradient(left, #CF39FF, #00E1F2, #FFFE99, #FF0049);
+    background: linear-gradient(90deg, #CF39FF, #00E1F2, #FFFE99, #FF0049);
+}
+.accent-picker .accent-paint .accent-dot {
+    background: -webkit-linear-gradient(135deg, #DDE3E8, #6B7C8C);
+    background: linear-gradient(135deg, #DDE3E8, #6B7C8C);
+}
+.accent-picker .colour-swatch {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    margin: 3px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.accent-picker .colour-swatch.active {
+    border-color: var(--vc-text-primary, #fff);
+    box-shadow: 0 0 6px currentColor;
+    -webkit-transform: scale(1.1); transform: scale(1.1);
+}
+.accent-picker .accent-caption {
+    margin: 8px 0 2px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
 .description-tooltip.visible {
     opacity: 1;
 }
