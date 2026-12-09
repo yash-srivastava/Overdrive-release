@@ -3079,7 +3079,39 @@
     "playlist_unwatched_only": "Skip watched clips",
     "playlist_no_unwatched": "No matching unwatched clips",
     "playlist_end": "End of playlist",
-    "playlist_failed": "Could not continue playlist. Try again."
+    "playlist_failed": "Could not continue playlist. Try again.",
+    "view_videos": "Videos",
+    "view_events": "Events",
+    "view_events_desc": "Shows each moment once, with its dashcam front video",
+    "view_group_aria": "Recordings view",
+    "view_events_first": "Dashcam front videos are now inside their events",
+    "view_save_failed": "Couldn't save this choice. Try again.",
+    "event_count": {
+      "one": "{count} event",
+      "other": "{count} events"
+    },
+    "event_badge": "+ Dashcam front",
+    "event_badge_aria": "Includes the dashcam front video",
+    "event_pending": "Dashcam front · joins its event shortly",
+    "download_event": "Download both videos",
+    "delete_event_title": "Delete this event?",
+    "delete_event_body": "Deletes the 360° video and its dashcam front video. This can't be undone.",
+    "delete_event_body_overlap": "Deletes the 360° video and its dashcam front video. The next event also loses its first few seconds of dashcam front. This can't be undone.",
+    "delete_event_confirm": "Delete event",
+    "delete_events_title": {
+      "one": "Delete {count} event?",
+      "other": "Delete {count} events?"
+    },
+    "delete_events_body": "Their dashcam front videos are deleted too. Where one runs into the next event, that event loses its first few seconds of dashcam front. This can't be undone.",
+    "delete_events_body_plain": "Their dashcam front videos are deleted too. This can't be undone.",
+    "event_deleted": "Event deleted",
+    "events_deleted": {
+      "one": "{count} event deleted",
+      "other": "{count} events deleted"
+    },
+    "event_delete_failed": "Couldn't delete this event. Try again.",
+    "event_front_left": "Couldn't delete the dashcam front video. It now shows on its own.",
+    "select_limit": "You can select up to {max} events at a time."
   },
   "surveillance": {
     "deterrent_zone": "Deterrent zone",

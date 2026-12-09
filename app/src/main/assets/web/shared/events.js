@@ -31,6 +31,16 @@ BYD.events = {
     // Multi-select state
     selectMode: false,
     selectedFiles: new Set(),
+    // Selected rows by key, so an Events delete reaches picks made on other pages.
+    _selRows: new Map(),
+    _EVENT_SELECT_MAX: 100,
+
+    // Videos | Events: saved = recordings.listGroupBy, dash = the car has dashcam clips (null: not known yet),
+    // effective = the last list reply grouped (null: one is on its way). Local copies serve the first paint.
+    _group: { saved: 'video', dash: null, loaded: false, writing: false, effective: null },
+    _GROUP_LS: 'byd.events.groupBy',
+    _DASH_LS: 'byd.events.hasDashcam',
+    _EVENTS_TOLD_LS: 'byd.events.eventsTold',
 
     // In-flight recording state. Populated only when the user is deep-linked
     // (?file=…) from a fresh notification AND the referenced file isn't yet
@@ -897,7 +907,9 @@ BYD.events = {
             listHidden = !listHidden;
             if (listHidden) this._cancelPlaylistRequest();
             else this._resumeHeldPolls();
+            if (this._groupActive) this._paintGroup();
         }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        this._initGroupMode();
         const urlParams = new URLSearchParams(window.location.search);
         const filterParam = urlParams.get('filter');
         if (filterParam && ['all', 'sentry', 'normal', 'proximity', 'replay'].includes(filterParam)) {
@@ -962,9 +974,11 @@ BYD.events = {
             const found = this.findRecording(idParam);
             if (found) this.playVideo(idParam);
         } else if (fileParam) {
-            const found = this.recordings.find(r => r.filename === fileParam);
+            // In Events a dashcam front video is inside its event's row.
+            const found = this.recordings.find(r => r.filename === fileParam
+                || this._eventPartners(r).some(p => p.filename === fileParam));
             if (found) {
-                this.playVideo(fileParam);
+                this.playVideo(found.filename === fileParam ? fileParam : this.recordingKey(found));
             } else {
                 this.checkAndPollInflight(fileParam);
             }
@@ -1065,6 +1079,165 @@ BYD.events = {
         if (indexDown && this._indexDown && !this._indexDownRetryTimer) this.scheduleIndexDownRetry(0);
         if (held.warming && !this._warmingPollTimer && this.loadStorageStats) this.loadStorageStats();
         this._refreshWatchHistory();
+    },
+
+    // ========================================================================
+    // Videos | Events (#1656): in Events, a 360° video carries its dashcam front videos (rec.partners).
+    // ========================================================================
+
+    _lsGet(key) {
+        try { return localStorage.getItem(key); } catch (e) { return null; }
+    },
+
+    _lsSet(key, value) {
+        try { localStorage.setItem(key, value); } catch (e) { /* private mode */ }
+    },
+
+    /** plural() has no English fallback for a key a locale lacks yet; t() has. */
+    _plural(key, count, vars) {
+        const v = BYD.i18n.plural(key, count, vars);
+        return v !== key ? v : BYD.i18n.t(key + (count === 1 ? '.one' : '.other'), Object.assign({ count: count }, vars || {}));
+    },
+
+    _eventPartners(rec) {
+        return rec && Array.isArray(rec.partners) ? rec.partners : [];
+    },
+
+    /** The list shows events: the saved choice, dashcam clips on the car, and a reply that grouped. */
+    _isEventList() {
+        const g = this._group;
+        return g.dash === true && g.saved === 'event' && g.effective === true;
+    },
+
+    /** The request's group: an Events choice applies once the car has dashcam clips (unknown counts as yes). */
+    _groupParam() {
+        const g = this._group;
+        return g.saved === 'event' && g.dash !== false ? 'event' : 'video';
+    },
+
+    /** The local copy first (the head script painted it), then the saved value, which wins. */
+    _initGroupMode() {
+        const g = this._group;
+        this._groupActive = true;
+        g.saved = this._lsGet(this._GROUP_LS) === 'event' ? 'event' : 'video';
+        const dash = this._lsGet(this._DASH_LS);
+        g.dash = dash === '1' ? true : dash === '0' ? false : null;
+        // After the Timeline's own handler (bound on the buttons), which has already shown the list.
+        const sw = document.getElementById('tlvModeSwitch');
+        if (sw) sw.addEventListener('click', (e) => {
+            const b = e.target && e.target.closest ? e.target.closest('[data-tlv-mode="list"]') : null;
+            if (b) this.setListGroup(b.getAttribute('data-list-group') === 'event' ? 'event' : 'video');
+        });
+        // Long press (touch has no tooltip): what Events means.
+        const evBtn = sw ? sw.querySelector('[data-list-group="event"]') : null;
+        if (evBtn) evBtn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            BYD.core.toast(this._evLabel('events.view_events_desc', 'Shows each moment once, with its dashcam front video'), 'info');
+        });
+        this._paintGroup();
+        this._readGroupSetting(0);
+    },
+
+    /** Videos and Events stay locked until the saved value is read: a failed or stalled read is tried again. */
+    async _readGroupSetting(attempt) {
+        const g = this._group;
+        let rec = null;
+        try {
+            const res = await Promise.race([fetch('/api/settings/unified', { cache: 'no-store' }),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000))]);
+            const data = await res.json();
+            rec = data && data.success && data.config ? data.config.recordings || {} : null;
+        } catch (e) { rec = null; }
+        if (!rec) {
+            if (attempt < 4) setTimeout(() => this._readGroupSetting(attempt + 1), 3000 * (attempt + 1));
+            return;
+        }
+        if (!g.writing) {
+            const saved = rec.listGroupBy === 'event' ? 'event' : 'video';
+            if (saved !== g.saved) {
+                g.saved = saved;
+                g.effective = null;
+                this._lsSet(this._GROUP_LS, saved);
+                if (this._listSeq) { this.currentPage = 1; this.loadRecordings(); }
+            }
+        }
+        g.loaded = true;
+        this._paintGroup();
+    },
+
+    _setHasDashcam(on) {
+        const g = this._group;
+        if (g.dash === on) return;
+        const before = this._groupParam();
+        g.dash = on;
+        this._lsSet(this._DASH_LS, on ? '1' : '0');
+        this._paintGroup();
+        if (this._listSeq && before !== this._groupParam()) { this.currentPage = 1; this.loadRecordings(); }
+    },
+
+    /** Videos or Events, saved for every client: one write at a time; a failed one is undone. */
+    async setListGroup(group) {
+        const g = this._group;
+        if (g.dash !== true || !g.loaded || g.writing) return;
+        if (group === g.saved) { this._paintGroup(); return; }
+        const before = g.saved;
+        // Page 1 of the other list (OFFSET paging), faded in over 120 ms.
+        const show = (value) => {
+            g.saved = value;
+            g.effective = null;
+            this._lsSet(this._GROUP_LS, value);
+            if (this.selectMode) this.exitSelectMode();
+            this.currentPage = 1;
+            const list = document.getElementById('recordingsList');
+            this.loadRecordings().then(() => {
+                if (!list) return;
+                list.classList.remove('ev-fadein');
+                void list.offsetWidth;
+                list.classList.add('ev-fadein');
+            });
+        };
+        g.writing = true;
+        show(group);
+        this._paintGroup();
+        let ok = false;
+        try {
+            const res = await fetch('/api/settings/unified', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ section: 'recordings', data: { listGroupBy: group } })
+            });
+            const data = await res.json();
+            ok = res.ok && !!data && data.success === true;
+        } catch (e) { ok = false; }
+        g.writing = false;
+        if (!ok) {
+            show(before);
+            BYD.core.toast(this._evLabel('events.view_save_failed', "Couldn't save this choice. Try again."), 'error');
+        } else if (group === 'event' && !this._lsGet(this._EVENTS_TOLD_LS)) {
+            this._lsSet(this._EVENTS_TOLD_LS, '1');
+            BYD.core.toast(this._evLabel('events.view_events_first', 'Dashcam front videos are now inside their events'), 'info', 5000);
+        }
+        this._paintGroup();
+    },
+
+    /** Shows Events once the car has dashcam clips, and presses the button of the view in effect. */
+    _paintGroup() {
+        const g = this._group, html = document.documentElement;
+        html.classList.toggle('ev-dashcam', g.dash === true);
+        // While a reply is on its way the saved choice shows, so the switch doesn't flicker.
+        const event = g.dash === true && g.saved === 'event' && g.effective !== false;
+        if (event) html.setAttribute('data-list-group', 'event');
+        else html.removeAttribute('data-list-group');
+        const timeline = html.classList.contains('tlv-on');
+        document.querySelectorAll('#tlvModeSwitch [data-tlv-mode]').forEach(b => {
+            const mode = b.getAttribute('data-tlv-mode'), isEvents = b.getAttribute('data-list-group') === 'event';
+            const on = timeline ? mode === 'timeline' : mode === 'list' && isEvents === event;
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            b.classList.toggle('tlv-on', on);
+            // Back from the Timeline to the saved list needs no write, so that button never waits.
+            const back = timeline && isEvents === (g.saved === 'event');
+            if (mode === 'list') b.disabled = g.dash === true ? (!g.loaded || g.writing) && !back : isEvents;
+        });
     },
 
     /**
@@ -1722,6 +1895,8 @@ BYD.events = {
                 return;
             }
             if (data.success) {
+                // Absent while the index warms: the last known value stands.
+                if (this._groupActive && typeof data.hasDashcamClips === 'boolean') this._setHasDashcam(data.hasDashcamClips);
                 document.getElementById('storageUsed').textContent = this._sizeText(data.totalSize, data.totalSizeFormatted);
                 const usedPercent = data.totalSpace > 0 ? (data.totalSize / data.totalSpace) * 100 : 0;
                 document.getElementById('storageFill').style.width = Math.min(usedPercent, 100) + '%';
@@ -1976,6 +2151,8 @@ BYD.events = {
         // Parking Intelligence deep-link (?parkingSessionId=…): only the
         // sentry clips stamped with that session.
         if (this.parkingSessionId)                          params.push('parkingSessionId=' + encodeURIComponent(this.parkingSessionId));
+        // Always sent on the Recordings page: replies then echo it and say whether the car has dashcam clips.
+        if (this._groupActive)                              params.push('group=' + this._groupParam());
         return params;
     },
 
@@ -2064,6 +2241,13 @@ BYD.events = {
                     if (this.loadStorageStats) this.loadStorageStats();
                     if (this.loadDatesWithRecordings) this.loadDatesWithRecordings();
                 }
+                if (this._groupActive) {
+                    if (typeof data.hasDashcamClips === 'boolean') this._setHasDashcam(data.hasDashcamClips);
+                    // A reconciling reply carries no group: the last mode stands.
+                    if (data.group) this._group.effective = data.group === 'event';
+                    else if (!data.reconciling) this._group.effective = false;
+                    this._paintGroup();
+                }
                 const recordings = data.recordings || [];
                 const unchanged = quiet && JSON.stringify(this.recordings) === JSON.stringify(recordings);
                 this.recordings = recordings;
@@ -2077,8 +2261,10 @@ BYD.events = {
                 this._listShowsStatus = false;
                 this.updatePagination();
                 if (this._activeRecordingKey) this._refreshRecordingNav();
-                document.getElementById('recordingsCount').textContent =
-                    BYD.i18n.plural('events.video_count', this.totalCount);
+                // Events count moments (a lone video is one); the storage tiles keep counting files.
+                document.getElementById('recordingsCount').textContent = this._isEventList()
+                    ? this._plural('events.event_count', this.totalCount)
+                    : BYD.i18n.plural('events.video_count', this.totalCount);
                 // Server signal: the recordings index was empty but the
                 // filesystem actually has files (storage hot-plug, fresh
                 // boot, type-switch). The daemon kicked an async reconcile;
@@ -2156,7 +2342,14 @@ BYD.events = {
         vehicle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17H3v-5l2.2-5.1A2 2 0 0 1 7 5.7h10a2 2 0 0 1 1.8 1.2L21 12v5h-2M3 12h18M9.5 17h5"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/></svg>',
         bike: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6h2l1.5 11.5M5.5 17.5 9 9h7.5l-5 8.5M9 9 8 6H6"/></svg>',
         animal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.8 1C6.5 17.5 6.5 17.5 4.5 16.8A3.5 3.5 0 0 1 5.5 10Z"/></svg>',
-        place: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>'
+        place: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
+        pending: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+    },
+
+    /** "1:05" from milliseconds. */
+    _durText(ms) {
+        const s = Math.round(ms / 1000), r = s % 60;
+        return Math.floor(s / 60) + ':' + (r < 10 ? '0' : '') + r;
     },
 
     renderRecordings() {
@@ -2209,6 +2402,9 @@ BYD.events = {
             const thumbId = this._thumbDomId(recordingKey);
             const badge = rec.type === 'sentry' ? BYD.i18n.t('events.badge_sentry') : rec.type === 'proximity' ? BYD.i18n.t('events.badge_proximity') : rec.type === 'replay' ? BYD.i18n.t('events.badge_replay') : BYD.i18n.t('events.badge_normal');
             const isSelected = this.selectedFiles.has(recordingKey);
+            // Events mode: the row is the 360° video and its dashcam front videos, acted on together.
+            const partners = this._eventPartners(rec);
+            const isEvent = partners.length > 0;
             const day = this._recDate(rec);
             const dayHead = day && day !== lastDay ? '<h2 class="day-head">' + day + '</h2>' : '';
             lastDay = day;
@@ -2300,19 +2496,32 @@ BYD.events = {
                     .replace(/"/g, '&quot;');
                 placeRow = '<div class="recording-place">' + icons.place + escaped + '</div>';
             }
+            // A dashcam front video that its event takes in shortly (the daemon pairs it within about 90 s).
+            if (rec.pairPending) {
+                placeRow = '<div class="recording-place">' + icons.pending + this._esc(BYD.i18n.t('events.event_pending')) + '</div>';
+            }
 
             // Thumbnail meta (mock .clip-dur): duration when the server sends one, and the file size.
-            const thumbMeta = (rec.duration ? '<span class="duration-badge">' + rec.duration + '</span>' : '') +
-                (rec.sizeFormatted ? '<span>' + this._sizeText(rec.size, rec.sizeFormatted) + '</span>' : '');
+            // Events list: every row's length from its own span; an event adds both videos' size.
+            const span = (isEvent || this._isEventList()) && rec.end > rec.start ? rec.end - rec.start : 0;
+            const duration = span ? this._durText(span) : rec.duration;
+            const sizeText = isEvent && typeof rec.eventSize === 'number' ? this._sizeText(rec.eventSize, rec.eventSizeFormatted)
+                : rec.sizeFormatted ? this._sizeText(rec.size, rec.sizeFormatted) : '';
+            const thumbMeta = (duration ? '<span class="duration-badge">' + duration + '</span>' : '') +
+                (sizeText ? '<span>' + sizeText + '</span>' : '');
+            const fileName = '<span class="recording-name" title="' + this._esc(rec.filename) + '">' + this._esc(rec.filename) + '</span>';
+            const skFiles = isEvent ? ' data-sk-partners="' + this._esc(partners.map(p => p.filename).join('/'))
+                + '" data-sk-sizes="' + this._esc([rec].concat(partners).map(r => r.size || 0).join('/')) + '"' : '';
 
-            return dayHead + '<div class="recording-card' + (isSelected ? ' selected' : '') + (sevClass ? ' ' + sevClass : '') + (rec.watched ? ' watched' : '') + '" data-recording-key="' + this._esc(recordingKey) + '" data-filename="' + this._esc(rec.filename) + '" onclick="' + this._esc(cardClick) + '">' +
+            return dayHead + '<div class="recording-card' + (isEvent ? ' is-event' : '') + (isSelected ? ' selected' : '') + (sevClass ? ' ' + sevClass : '') + (rec.watched ? ' watched' : '') + '" data-recording-key="' + this._esc(recordingKey) + '" data-filename="' + this._esc(rec.filename) + '" onclick="' + this._esc(cardClick) + '">' +
                 checkbox +
                 '<div class="recording-thumbnail" id="' + thumbId + '" data-thumb="' + thumbUrl + '">' +
                 '<div class="thumb-placeholder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg></div>' +
                 '<div class="play-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>' +
                 '<span class="recording-badge clip-type ' + rec.type + '">' + badge + '</span>' +
+                (isEvent ? '<span class="clip-pair" title="' + this._esc(BYD.i18n.t('events.event_badge_aria')) + '">' + this._esc(BYD.i18n.t('events.event_badge')) + '</span>' : '') +
                 (thumbMeta ? '<span class="thumb-meta">' + thumbMeta + '</span>' : '') +
-                '<span class="sk-badge" data-sk-file="' + this._esc(rec.filename) + '" hidden></span>' +
+                '<span class="sk-badge" data-sk-file="' + this._esc(rec.filename) + '"' + skFiles + ' hidden></span>' +
                 '</div>' +
                 '<div class="recording-info">' +
                 '<span class="clip-watch-state clip-watch-state--unwatched"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>' + this._esc(BYD.i18n.t('events.unwatched_clip')) + '</span>' +
@@ -2321,12 +2530,12 @@ BYD.events = {
                 placeRow +
                 actorRow +
                 '<div class="recording-foot">' +
-                '<span class="recording-name" title="' + this._esc(rec.filename) + '">' + this._esc(rec.filename) + '</span>' +
+                fileName +
                 (this.selectMode ? '' : 
                 '<div class="recording-actions">' +
                 '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.createIncidentPack(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(this._evLabel('events.pack_create_title', 'Create AI evidence pack')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><path d="M5 5l14 14"/></svg></button>' +
-                '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.downloadVideo(\'' + this._jsStr(recordingKey) + '\')" title="' + BYD.i18n.t('common.download') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>' +
-                '<button class="action-btn delete" onclick="event.stopPropagation(); BYD.events.deleteRecording(\'' + this._jsStr(recordingKey) + '\')" title="' + BYD.i18n.t('common.delete') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
+                '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.downloadVideo(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(BYD.i18n.t(isEvent ? 'events.download_event' : 'common.download')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>' +
+                '<button class="action-btn delete" onclick="event.stopPropagation(); BYD.events.deleteRecording(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(BYD.i18n.t(isEvent ? 'events.delete_event_confirm' : 'common.delete')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
                 '</div>') +
                 '</div>' +
                 '</div>' +
@@ -2745,12 +2954,17 @@ BYD.events = {
     downloadVideo(recordingKey) {
         const rec = this.findRecording(recordingKey);
         if (!rec) return;
-        const a = document.createElement('a');
-        a.href = rec.videoUrl;
-        a.download = rec.filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        const save = (file) => {
+            const a = document.createElement('a');
+            a.href = file.videoUrl;
+            a.download = file.filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        };
+        save(rec);
+        // An event saves its dashcam front videos too, spaced so each download starts.
+        this._eventPartners(rec).forEach((p, i) => setTimeout(() => save(p), 700 * (i + 1)));
     },
 
     async createIncidentPack(recordingKey) {
@@ -2811,9 +3025,69 @@ BYD.events = {
             : Promise.resolve(confirm(title));
     },
 
+    /** Events mode: the 360° video and its dashcam front videos go together, in one call (the 360° one first). */
+    async _deleteEvents(recs) {
+        const t = (key, vars) => BYD.i18n.t(key, vars);
+        const one = recs.length === 1;
+        const overlap = recs.some(r => r.overlapsNext || this._eventPartners(r).some(p => p.overlapsNext));
+        const ok = await BYD.utils.confirmDialog({
+            title: one ? t('events.delete_event_title') : this._plural('events.delete_events_title', recs.length),
+            body: one ? t(overlap ? 'events.delete_event_body_overlap' : 'events.delete_event_body')
+                : t(overlap ? 'events.delete_events_body' : 'events.delete_events_body_plain'),
+            confirmLabel: t(one ? 'events.delete_event_confirm' : 'common.delete'),
+            cancelLabel: t('common.cancel'),
+            danger: true
+        });
+        if (!ok) return;
+        const urls = [];
+        recs.forEach(r => [r].concat(this._eventPartners(r)).forEach(f => urls.push(f.videoUrl)));
+        try {
+            const player = document.getElementById('videoPlayer');
+            if (player && urls.indexOf(player.getAttribute('src')) >= 0) this.closeVideo();
+        } catch (_) {}
+        // The dashcam front videos on screen: one that joined after this list was drawn stays.
+        const partnerIds = [];
+        recs.forEach(r => this._eventPartners(r).forEach(p => { if (p.id) partnerIds.push(p.id); }));
+        let data = null;
+        try {
+            const res = await fetch('/api/recordings/delete-events', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: recs.map(r => r.id), partnerIds: partnerIds })
+            });
+            data = await res.json();
+        } catch (e) {
+            console.error('Event delete failed:', e);
+        }
+        if (!data || data.success !== true) {
+            BYD.core.toast(t('events.event_delete_failed'), 'error');
+            return;
+        }
+        const results = data.results || [];
+        const partial = results.some(r => r.status === 'partial');
+        if (one) {
+            const status = results[0] && results[0].status;
+            if (status === 'failed') BYD.core.toast(t('events.event_delete_failed'), 'error');
+            else if (status === 'partial') BYD.core.toast(t('events.event_front_left'), 'warning', 5000);
+            else BYD.core.toast(t('events.event_deleted'), 'success');
+        } else {
+            const deleted = (data.deleted || 0) + (data.gone || 0);
+            if (data.failed > 0) BYD.core.toast(t('events.batch_deleted_with_failures', { deleted: deleted, failed: data.failed }), 'warning');
+            else BYD.core.toast(this._plural('events.events_deleted', deleted), 'success');
+            if (partial) BYD.core.toast(t('events.event_front_left'), 'warning', 5000);
+        }
+        // From the select bar, even with one event picked.
+        if (this.selectMode) this.exitSelectMode();
+        this._invalidatePlaceMemo();
+        await this.loadDatesWithRecordings();
+        await this.loadStorageStats();
+        await this.loadRecordings();
+    },
+
     async deleteRecording(recordingKey) {
         const rec = this.findRecording(recordingKey);
         if (!rec) return;
+        if (this._eventPartners(rec).length && rec.id) return this._deleteEvents([rec]);
         if (!(await this._confirmDelete(BYD.i18n.t('events.confirm_delete_one', {filename: rec.filename})))) return;
 
         // If the modal player is currently showing this recording, pause it
@@ -2857,6 +3131,7 @@ BYD.events = {
     toggleSelectMode() {
         this.selectMode = !this.selectMode;
         this.selectedFiles.clear();
+        this._selRows.clear();
         this.updateSelectUI();
         this.renderRecordings();
     },
@@ -2864,6 +3139,7 @@ BYD.events = {
     exitSelectMode() {
         this.selectMode = false;
         this.selectedFiles.clear();
+        this._selRows.clear();
         this.updateSelectUI();
         this.renderRecordings();
     },
@@ -2873,21 +3149,37 @@ BYD.events = {
         
         if (this.selectedFiles.has(recordingKey)) {
             this.selectedFiles.delete(recordingKey);
-        } else {
+            this._selRows.delete(recordingKey);
+        } else if (!this._selectFull()) {
             this.selectedFiles.add(recordingKey);
+            const rec = this.findRecording(recordingKey);
+            if (rec) this._selRows.set(recordingKey, rec);
         }
         this.updateSelectUI();
         this.updateCardSelection(recordingKey);
     },
     
+    /** Events are deleted in one call of at most 100: the next pick is refused with a note. */
+    _selectFull() {
+        if (!this._isEventList() || this.selectedFiles.size < this._EVENT_SELECT_MAX) return false;
+        BYD.core.toast(BYD.i18n.t('events.select_limit', { max: this._EVENT_SELECT_MAX }), 'info');
+        return true;
+    },
+
     selectAll() {
-        this.recordings.forEach(rec => this.selectedFiles.add(this.recordingKey(rec)));
+        for (const rec of this.recordings) {
+            const key = this.recordingKey(rec);
+            if (!this.selectedFiles.has(key) && this._selectFull()) break;
+            this.selectedFiles.add(key);
+            this._selRows.set(key, rec);
+        }
         this.updateSelectUI();
         this.renderRecordings();
     },
     
     deselectAll() {
         this.selectedFiles.clear();
+        this._selRows.clear();
         this.updateSelectUI();
         this.renderRecordings();
     },
@@ -2919,6 +3211,10 @@ BYD.events = {
     async batchDelete() {
         const count = this.selectedFiles.size;
         if (count === 0) return;
+        const picked = Array.from(this.selectedFiles).map(key => this.findRecording(key) || this._selRows.get(key)).filter(Boolean);
+        if (picked.some(rec => this._eventPartners(rec).length) && picked.every(rec => rec.id)) {
+            return this._deleteEvents(picked);
+        }
         
         if (!(await this._confirmDelete(BYD.i18n.plural('events.confirm_delete_n', count)))) return;
         
