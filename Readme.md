@@ -490,8 +490,110 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 ## Changelog
 
-The latest release in full, then earlier highlights. APKs and per-release notes are on
+The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v70.0: OverDrive Launcher Pro, Modes for Valet, Kids & More, Driving Alerts & 70+ Improvements
+
+v70.0 is the first published release since v68.1, so it also brings everything in v69.0 below.
+
+#### ⭐ OverDrive Launcher Pro
+
+- **Free 14-day trial** — Try every Pro feature of the OverDrive Launcher free for 14 days on each car. No card and no account, and nothing is charged when it ends.
+- **Founders get 21 days** — Install v70.0 in its first 30 days and turn on the OverDrive Launcher within 2 days of installing it, and your trial is 21 days.
+- **Pricing** — USD 2 a month or USD 16.99 a year, plus tax, sold by Dodo Payments. Subscriptions open shortly after this release, and your trial runs in the meantime.
+- **Never locks while you drive** — Without Pro, the launcher asks you to subscribe only while parked. Shift out of P and it works as before, and Use BYD launcher is always there.
+- **Works offline** — Once the car has connected to verify, Pro works offline. If the car can't check in when a period ends, Pro keeps working for 2 more days.
+- **Supporter codes** — Ko-fi supporters and GitHub contributors up to 7 December 2026 will get a personal code for a discounted Pro Lifetime licence, to enter on the Subscribe screen.
+- **OverDrive stays free** — The OverDrive app stays free and open source, including Sentry, recording, the cameras, trips, automations and the web dashboard. Pro is only for the OverDrive Launcher.
+
+#### 🛡️ Modes in OverDrive Launcher
+
+A mode changes what the home shows and what can be touched until you end it. Turn one on from the dock's Modes key or the home menu.
+
+- **Valet** — Only Maps and Music. Continuous recording comes on and Sentry goes off. Settings, personal data and car controls are locked, while climate stays usable. When it ends, your recording mode comes back and the trip summary goes to your phone.
+- **Kids** — Only the apps you pick, on big tiles, with the volume capped at 60%. Parked only: it ends when the car leaves P.
+- **Guest** — Everything works, but personal data, OverDrive's pages, editing and uninstalling are locked.
+- **Car wash** — For 20 minutes it locks the screen, closes the windows, folds the mirrors, turns on recirculation and pauses Sentry and proximity recording. Everything goes back when it ends.
+- **Pet** — Locks the screen, keeps the cabin at 22 °C and shows the live cabin temperature. Your phone is told if the cabin gets too hot or cold, or the battery runs low.
+- **Screen clean** — Locks the screen for 30 seconds while you wipe it.
+- **Your own modes** — Duplicate and edit any preset, or build your own, up to 12: the layout, the allowed apps, what's locked, what happens at the start and the end, and how it ends. In Customise › Modes, while parked.
+- **Stays on until you end it** — A mode stays on through car off and on and reboots, until your owner PIN, Telegram or its timer ends it. Each wrong PIN makes you wait longer.
+- **Locked means locked** — Apps that aren't allowed go straight back to the home, and apps can't be uninstalled, hidden or moved.
+- **Safety first** — The reverse camera, BYD's camera views and phone calls always work, and defrost stays usable through the screen lock.
+- **From Telegram** — Send /mode for your modes, /mode on followed by a name to start one, and /mode off to end it.
+- **A Pro feature** — Turning on a mode needs Pro or the trial.
+
+#### 🔔 Driving Alerts
+
+- **Alerts on your phone** — Speeding, hard braking and acceleration, leaving or arriving, doors, long stops, and Pet's cabin and battery, through OverDrive's notifications.
+- **Always or per mode** — Set standing alerts in Customise › Alerts, or let a mode switch them on, as Valet does.
+- **Hard braking and acceleration in automations** — Two new triggers fire once each time the car brakes or accelerates hard.
+
+#### 🏠 OverDrive Launcher
+
+- **Clear at night** — Clear gets a dark look that follows Day / night.
+- **Both temperatures in Clear** — With two climate zones, Clear shows the driver's and the passenger's temperature.
+- **Seat ventilation keys** — Beside each seat heat key, on cars that report ventilation.
+- **Seat memory key** — Tap to recall Position 1 or 2 and hold to save, while parked.
+- **Rotate screen key** — A new bar shortcut, off by default.
+- **REC panel** — Tap the REC chip for a recording switch, the recording mode, the floating REC overlay and Open recordings.
+- **Choose your Music, Maps and Phone apps** — In Customise › Bar & dock › Dock apps, or hold the tile.
+- **Switch layouts while driving** — The menu chip lists your saved layouts, and one tap applies one. Editing stays parked-only.
+- **A handle on every live pane** — A grip on its top edge opens Change app, Full screen, Float, Swap and Close.
+- **Weather while driving** — The weather sky keeps moving, at its slowest rate. Turn it off in Customise › Widgets.
+- **Your accent everywhere** — Other accents no longer leave a green tinge. Green stays only for the call key, the good air quality dot and the live chip.
+- **Widgets keep their size** — Dragging the divider beside a Live app moves widgets aside instead of squeezing them, and it stops with a soft bounce when there's no more room.
+- **Phone card** — Finds the connected phone and shows its name, live.
+- **Top strip connections** — The 4G, Wi-Fi and Bluetooth icons now show.
+- **Wallpaper under the bar** — On DiLink 3 and 4, the wallpaper reaches the bottom edge behind the bar.
+- **Widget Builder widgets on the home** — Tyres in your tyre unit with a Check tyres warning, plus the pedals, motor speeds, hazards, altitude and grade.
+- **Live power reading** — The Power card and power widgets no longer stay at "–" on battery-electric cars, and update live.
+- **Spanish** — The launcher's settings and home cards are now in Spanish.
+
+#### ✨ New
+
+- **New interface (experimental)** — An opt-in Simple view hides advanced settings, starting with Surveillance, and search follows it. Turn it on in Appearance.
+- **Wake word switch** — Turn off "Listen for the wake word" on the Assistant page to use push-to-talk only, such as the steering-wheel voice button.
+- **Driving resolution** — Record car-on clips at Native, 1920×1440, 1600×1200, 1280×960 or 960×720, with the bitrate scaled to match.
+- **Recording engine** — Pick GPU or CPU on the Recording page's Quality tab, which shows the engine in use.
+- **Assist-off while driving (DiLink 5)** — An opt-in applies your assist-off profile even when the car is already moving.
+- **Parked impact on DiLink 5** — The parked impact watch now works with DiLink 5's single accelerometer.
+- **Full cluster on more firmwares** — Two more firmwares get Custom Layouts' full cluster without the experimental opt-in.
+- **Log archives** — Every restart of OverDrive's service keeps a dated, compressed copy of its log for 3 days.
+- **Remote start in /status** — The status API reports the vehicle state and whether the car was started remotely.
+
+#### ⚡ Optimizations
+
+- **Fewer recording wake-ups** — The encoder and the disk writer wake only when there is work.
+- **Lighter Sentinel** — Its object detector runs on one thread.
+
+#### 🛠️ Fixes
+
+- **BYD's camera view closes again** — The 360° and reverse view closes by itself after reverse, as before v68.
+- **Cluster after ACC off** — BYD's ADAS box no longer stays over the custom layout's speed gauge after the car is switched off and on.
+- **Atto 2 DM-i black cameras** — On BYD100F head units, parked Surveillance keeps the camera closed unless you opt in, which stops the cameras going black until a hard reset.
+- **Sealion 7 speed and gear** — The overlay no longer drops speed and gear to "--" for 5–13 seconds while driving.
+- **Sealion 7 walk-up unlock** — The car is no longer locked again a moment after a proximity unlock.
+- **Sealion 7 door locks** — A lock or unlock waits for the car's own confirmation before falling back to BYD's cloud, and armed unlocks still use the cloud straight away.
+- **Sealion 7 seat memory** — One recall at a time, and a sent recall no longer shows as failed. The Vehicle screen's seat-memory tiles show the car's real answer.
+- **DiLink 5 mobile data** — Turning off Traffic Monitor also clears its saved mobile-data blocks, so apps get mobile data again.
+- **Bluetooth automations** — Phone connected and disconnected rules now see the phone on the head unit.
+- **Boot and power automations** — They no longer fire again when only OverDrive's service restarts.
+- **Interrupted clips** — Clips cut short by a removed SD card or USB drive are recovered when it comes back.
+- **OverDrive Map in panes** — A map in a launcher pane or a Custom Layouts slot follows the home's day and night.
+- **OverDrive Map sheets** — On Android 10, the hazard, place and search sheets sit on OverDrive's bar and open fully.
+- **Map widget with other apps** — A dashboard's map widget gives Waze and other map apps the whole widget.
+- **Another app's cluster layout** — Custom Layouts leaves it alone, and the map page says when one is selected.
+- **Rotate screen** — The command starts from the screen's real orientation, in key mapping and automations too.
+- **Seat ventilation levels** — No longer offered on cars that can't report them.
+- **Glass Music card** — Names the app a tap opens when nothing is playing.
+- **Widget Builder on phones** — Editing holds still, scrolls and resizes, and the preview uses the car's Barlow font.
+- **Translations** — More French and Hebrew across the app, the web pages and server messages.
+
+#### 🙏 Thanks
+
+Special thanks to [Kiroha](https://github.com/Kiroha) for the new interface, the French and Spanish translations, clip recovery and the recording and Sentinel optimizations; [paalkr](https://github.com/paalkr) for driving resolution, the recording engine choice, the wake word switch, log archives and the automation and status fixes; [phantasma2983](https://github.com/phantasma2983) for the Sealion 7 lock, unlock and mobile data fixes; [batista16](https://github.com/batista16) for parked impact and assist-off while driving on DiLink 5; and [HTTPS1121](https://github.com/HTTPS1121) for the Hebrew translations.
 
 ### v69.0: Your Car Comes Alive on the Home Screen & 30+ Improvements
 
