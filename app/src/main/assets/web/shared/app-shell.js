@@ -834,7 +834,21 @@
         var R = 'html:not([data-android-embed="1"]) ', C = 'html[data-od-ui][data-android-embed="1"] ';
         var s = document.createElement('style');
         s.id = 'odUiStyle';
-        s.textContent = 'html[data-od-ui="simple"] [data-advanced]{display:none!important}'
+        s.textContent = 'html[data-od-ui="simple"] [data-advanced]:not([data-od-reveal]){display:none!important}'
+            // "Custom settings active" note: Simple only; the page's slot places it.
+            + '.od-custom-note{display:none}'
+            + 'html[data-od-ui="simple"] .od-custom-note{display:flex;align-items:center;padding:6px 6px 6px 16px;border-radius:var(--radius-md);'
+            +   'background:var(--well);color:var(--on-surface-variant);font-size:var(--fs-label);line-height:1.45}'
+            + '.od-custom-note>svg{flex:none;width:18px;height:18px;margin-right:10px;color:var(--tertiary)}'
+            + '.od-custom-note>p{flex:1;min-width:0;margin:0}'
+            + '.od-custom-note b{font-weight:600;color:var(--on-surface)}'
+            + '.od-custom-note>button{flex:none;min-height:44px;margin-left:8px;padding:0 16px;border:0;border-radius:var(--radius-full);'
+            +   'background:transparent;color:var(--primary);font:inherit;font-weight:600;cursor:pointer}'
+            + '.od-custom-note>button:hover,.od-custom-note>button:focus{background:var(--primary-soft)}'
+            + '[dir="rtl"] .od-custom-note{padding:6px 16px 6px 6px}'
+            + '[dir="rtl"] .od-custom-note>svg{margin-right:0;margin-left:10px}'
+            + '[dir="rtl"] .od-custom-note>button{margin-left:0;margin-right:8px}'
+            + C + '.od-custom-note>button{min-height:56px}'
             + '.sidebar-nav label.od-ui-row{padding-top:0;padding-bottom:0;font-size:14px;cursor:pointer}'
             + '.od-ui-row>span{overflow-wrap:normal;word-break:normal}'
             + '.od-ui-row>.toggle-switch{flex:none}'
@@ -898,6 +912,8 @@
         // Rows the mode reveals get their More / Less folds measured.
         var main = document.querySelector('.main-content');
         if (main) requestAnimationFrame(function () { refreshFolds(main); });
+        // Pages that read hidden settings only in the new interface learn the mode here (it may arrive after boot).
+        try { window.dispatchEvent(new CustomEvent('od:ui-mode')); } catch (e) {}
     }
 
     function syncUi() {
@@ -959,6 +975,64 @@
         main.insertBefore(gap, ref);
         main.parentNode.insertBefore(strip, main);
         syncHeaderHeight();
+    }
+
+    // "Custom settings active" (#1944 D3): pages report, per source, the [data-advanced] elements
+    // whose setting differs from its default. In Simple a note in the page's [data-od-custom-slot]
+    // counts them, and Show reveals just those elements for this visit.
+    var customSets = {}, customShown = false, customI18n = false;
+
+    function renderCustom() {
+        var slot = document.querySelector('[data-od-custom-slot]');
+        if (!slot) return;
+        var els = [], k, i;
+        for (k in customSets) {
+            for (i = 0; i < customSets[k].length; i++) {
+                if (els.indexOf(customSets[k][i]) < 0) els.push(customSets[k][i]);
+            }
+        }
+        if (!els.length) customShown = false;
+        var shown = document.querySelectorAll('[data-od-reveal]');
+        for (i = 0; i < shown.length; i++) shown[i].removeAttribute('data-od-reveal');
+        if (customShown) for (i = 0; i < els.length; i++) els[i].setAttribute('data-od-reveal', '');
+        var note = document.getElementById('odCustomNote');
+        if (!els.length) {
+            if (note) note.parentNode.removeChild(note);
+            return;
+        }
+        if (!note) {
+            note = document.createElement('div');
+            note.id = 'odCustomNote';
+            note.className = 'od-custom-note';
+            note.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>'
+                + '<p></p><button type="button"></button>';
+            note.lastChild.addEventListener('click', function () {
+                customShown = !customShown;
+                renderCustom();
+                // The revealed element may sit below the fold (the car's first screen) or off a scrolled tab row.
+                var first = customShown && document.querySelector('[data-od-reveal]');
+                if (first) requestAnimationFrame(function () {
+                    var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    try { first.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: still ? 'auto' : 'smooth' }); } catch (e) {}
+                });
+            });
+            slot.appendChild(note);
+        }
+        if (!customI18n && window.BYD && window.BYD.i18n && window.BYD.i18n.onChange) {
+            customI18n = true;
+            window.BYD.i18n.onChange(renderCustom);
+        }
+        var p = note.children[1], b = document.createElement('b'), count = '';
+        try { count = window.BYD.i18n.plural('ui_mode.custom_count', els.length); } catch (e) {}
+        if (!count || count === 'ui_mode.custom_count') {
+            count = els.length + (els.length === 1 ? ' advanced setting differs from default' : ' advanced settings differ from default');
+        }
+        b.textContent = i18nText('ui_mode.custom_title', 'Custom settings active');
+        p.textContent = '';
+        p.appendChild(b);
+        p.appendChild(document.createTextNode(' · ' + count));
+        note.lastChild.textContent = customShown ? i18nText('ui_mode.custom_hide', 'Hide') : i18nText('ui_mode.custom_show', 'Show');
+        note.lastChild.setAttribute('aria-expanded', customShown ? 'true' : 'false');
     }
 
     function wireUiRows(aside) {
@@ -1724,6 +1798,12 @@
     };
     // '' (classic), 'simple' or 'advanced'; search hides advanced pages in 'simple'.
     window.OverdriveAppShell.uiMode = function () { return uiMode; };
+    // setCustomized('remoteKey', [el]) lists that source's [data-advanced] elements whose setting
+    // differs from its default; an empty list clears it.
+    window.OverdriveAppShell.setCustomized = function (source, els) {
+        customSets[source] = els ? Array.prototype.slice.call(els) : [];
+        renderCustom();
+    };
 
     // Mount an additional OverdriveEvCard3D on a custom canvas (e.g. the
     // Live View camera selector). Reuses the sidebar's vendor download —

@@ -517,6 +517,8 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
 .vc-dock.is-open .vc-tabs {
     border-top: 1px solid var(--vc-border-subtle);
 }
+/* Simple mode: the "Custom settings active" note sits above the tabs it reveals. */
+.vc-dock .od-custom-note { margin: 8px 10px 0; }
 
 /* Expanded panel — slides up above tabs */
 .vc-panel {
