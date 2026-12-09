@@ -2,11 +2,15 @@ package com.overdrive.app.surveillance;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.overdrive.app.byd.assist.DiLink5AssistOffProfile;
 import com.overdrive.app.config.BluetoothKeepAlivePolicy;
 import com.overdrive.app.config.UnifiedConfigManager;
+import com.overdrive.app.overlay.StatusOverlayIconAppearance;
+import com.overdrive.app.parking.ParkingConfig;
+import com.overdrive.app.server.QualitySettingsApiHandler;
 
 import java.io.File;
 import java.lang.reflect.Method;
@@ -27,8 +31,8 @@ import org.json.JSONTokener;
 import org.junit.Test;
 
 /**
- * SurvSettings.HIDDEN_DEFAULTS (surveillance.js) drives the Simple-mode "Custom settings active"
- * note. Each default must equal what a fresh install's config endpoints return for that key.
+ * SurvSettings.HIDDEN_DEFAULTS and HIDDEN_STORE_DEFAULTS (surveillance.js) drive the Simple-mode
+ * "Custom settings active" note. Each default must equal what a fresh install's endpoints return.
  */
 public class SurveillanceHiddenDefaultsTest {
 
@@ -38,6 +42,21 @@ public class SurveillanceHiddenDefaultsTest {
             "app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java";
     private static final String UCM =
             "app/src/main/java/com/overdrive/app/config/UnifiedConfigManager.kt";
+    private static final String QSH =
+            "app/src/main/java/com/overdrive/app/server/QualitySettingsApiHandler.java";
+
+    /** HIDDEN_STORE_DEFAULTS entries that are false by construction, with why. */
+    private static final Map<String, String> RELATIONAL = new HashMap<>();
+    static {
+        RELATIONAL.put("sideCamBoost", "on when Q1/Q3 carry a quadrant override; a fresh install has none");
+        RELATIONAL.put("roiZones", "on when a camera's detection zone is enabled; none is on a fresh install");
+        RELATIONAL.put("screenDeterrentImage", "on when an uploaded asset exists; a fresh install has none");
+        RELATIONAL.put("surveillanceQualityCustom", "on when the parked tier differs from the driving tier it follows");
+        RELATIONAL.put("surveillanceCameraFpsCustom", "on when the parked fps differs from the driving fps it follows");
+        RELATIONAL.put("surveillanceLayoutCustom", "on when the sentry layout differs from the dashcam layout it follows");
+        RELATIONAL.put("surveillanceUseWindshieldCustom", "on when sentry's windshield choice differs from the dashcam one");
+        RELATIONAL.put("telemetryFieldsCustom", "on when the sentry fields differ from the legacy default an absent list means");
+    }
 
     /** Keys sendConfig reads from the saved "surveillance" section with an optX fallback. */
     private static final String[] SURVEILLANCE_SECTION_KEYS = {
@@ -48,32 +67,38 @@ public class SurveillanceHiddenDefaultsTest {
     };
 
     @Test
-    public void tableParsesWithUniqueKeys() throws Exception {
-        JSONArray table = hiddenDefaults();
-        assertTrue("HIDDEN_DEFAULTS is empty", table.length() > 0);
+    public void tablesParseWithKeysUniqueAcrossBoth() throws Exception {
         Set<String> keys = new HashSet<>();
-        for (int i = 0; i < table.length(); i++) {
-            JSONArray row = table.getJSONArray(i);
-            assertEquals("row " + i + " must be [key, default, elementId, rule]", 4, row.length());
-            assertTrue("duplicate key " + row.getString(0), keys.add(row.getString(0)));
+        for (String name : new String[] {"HIDDEN_DEFAULTS", "HIDDEN_STORE_DEFAULTS"}) {
+            JSONArray table = table(name);
+            assertTrue(name + " is empty", table.length() > 0);
+            for (int i = 0; i < table.length(); i++) {
+                JSONArray row = table.getJSONArray(i);
+                assertEquals(name + " row " + i + " must be [key, default, elementId, rule]", 4, row.length());
+                assertTrue("duplicate key " + row.getString(0), keys.add(row.getString(0)));
+            }
         }
+        assertTrue("RELATIONAL lists a key the store table no longer has",
+                keys.containsAll(RELATIONAL.keySet()));
     }
 
     @Test
     public void everyElementIdExistsInThePage() throws Exception {
         String html = readRepositoryFile(HTML);
-        JSONArray table = hiddenDefaults();
-        for (int i = 0; i < table.length(); i++) {
-            String id = table.getJSONArray(i).getString(2);
-            assertTrue("surveillance.html has no id=\"" + id + "\"",
-                    html.contains("id=\"" + id + "\""));
+        for (String name : new String[] {"HIDDEN_DEFAULTS", "HIDDEN_STORE_DEFAULTS"}) {
+            JSONArray table = table(name);
+            for (int i = 0; i < table.length(); i++) {
+                String id = table.getJSONArray(i).getString(2);
+                assertTrue("surveillance.html has no id=\"" + id + "\"",
+                        html.contains("id=\"" + id + "\""));
+            }
         }
     }
 
     @Test
     public void everyDefaultMatchesTheFreshInstallValue() throws Exception {
         Map<String, Object> fresh = freshInstallValues();
-        JSONArray table = hiddenDefaults();
+        JSONArray table = table("HIDDEN_DEFAULTS");
         for (int i = 0; i < table.length(); i++) {
             JSONArray row = table.getJSONArray(i);
             String key = row.getString(0);
@@ -84,10 +109,136 @@ public class SurveillanceHiddenDefaultsTest {
         }
     }
 
-    /** What GET /api/surveillance/config (plus the unified and OEM reads the page merges) returns. */
-    private static Map<String, Object> freshInstallValues() throws Exception {
+    @Test
+    public void everyStoreDefaultMatchesTheJavaSide() throws Exception {
+        Map<String, Object> fresh = freshStoreValues();
+        JSONArray table = table("HIDDEN_STORE_DEFAULTS");
+        for (int i = 0; i < table.length(); i++) {
+            JSONArray row = table.getJSONArray(i);
+            String key = row.getString(0);
+            if (RELATIONAL.containsKey(key)) {
+                assertEquals(key + " is a comparison, so its default is false", Boolean.FALSE, row.get(1));
+                continue;
+            }
+            assertTrue("no Java-side default checked for " + key, fresh.containsKey(key));
+            assertEquals("HIDDEN_STORE_DEFAULTS[" + key + "] vs Java effective default",
+                    String.valueOf(fresh.get(key)), String.valueOf(row.get(1)));
+        }
+    }
+
+    /** The relational entries are false on a fresh install, through the fallbacks storeValues() mirrors. */
+    @Test
+    public void relationalEntriesFollowTheJavaFallbacks() throws Exception {
+        JSONObject root = freshRoot();
+        JSONObject surv = root.getJSONObject("surveillance");
+        String qsh = stripSpaces(readRepositoryFile(QSH));
+        String js = readRepositoryFile(JS);
+
+        SurveillanceConfig c = parseSurveillanceSection(surv);
+        for (int q = 0; q < 4; q++) assertFalse("ROI enabled for Q" + q, c.isRoiEnabled(q));
+        for (int q : new int[] {1, 3}) {
+            assertNull(c.getQuadrantSensitivityOverride(q));
+            assertNull(c.getQuadrantDetectionZoneOverride(q));
+        }
+        assertEquals("", surv.getString("screenDeterrentImagePath"));
+
+        // Parked tier: recording.surveillanceQuality, else the driving tier, parsed like tier() in storeValues().
+        assertFalse(root.getJSONObject("recording").has("surveillanceQuality"));
+        assertTrue(qsh.contains("recCfg.optString(\"surveillanceQuality\",recCfg.optString(\"recordingQuality\",null))"));
+        StringBuilder tiers = new StringBuilder();
+        for (GpuPipelineConfig.RecordingQuality t : GpuPipelineConfig.RecordingQuality.values()) {
+            tiers.append(tiers.length() == 0 ? "['" : "', '").append(t.name());
+        }
+        assertTrue("storeValues() tier list differs from RecordingQuality", js.contains(tiers + "']"));
+        assertEquals(GpuPipelineConfig.RecordingQuality.STANDARD, GpuPipelineConfig.RecordingQuality.fromString(null));
+
+        // Parked fps: camera.surveillanceTargetFps, else targetFps, else 15.
+        assertFalse(root.getJSONObject("camera").has("surveillanceTargetFps"));
+        assertTrue(qsh.contains("currentFps=cameraConfig.optInt(\"targetFps\",15);"));
+        assertTrue(qsh.contains("currentSurveillanceFps=cameraConfig.optInt(\"surveillanceTargetFps\",currentFps);"));
+
+        // Sentry layout and windshield: unset keys inherit the dashcam ones.
+        assertFalse(surv.has("recordingLayout"));
+        assertFalse(surv.has("useWindshield"));
+        assertTrue(qsh.contains("Stringlayout=recording.optString(\"recordingLayout\",\"standard\");"));
+        assertTrue(qsh.contains("booleanuseWindshield=recording.optBoolean(\"dashcamUseWindshield\",false);"));
+        assertTrue(qsh.contains("layout=surveillance.optString(\"recordingLayout\",layout);"));
+        assertTrue(qsh.contains("if(surveillance.has(\"useWindshield\"))"));
+
+        // Telemetry fields: an absent list resolves to the catalog's legacyDefault keys.
+        assertFalse(root.getJSONObject("telemetryOverlay").has("fields"));
+        assertTrue(qsh.contains("o.put(\"legacyDefault\",f.isLegacyDefault());"));
+        assertTrue(qsh.contains(".fromJsonArray(arr).toJsonArray()"));
+    }
+
+    /** What the stores behind HIDDEN_STORE_DEFAULTS return on a fresh install. */
+    private static Map<String, Object> freshStoreValues() throws Exception {
+        JSONObject root = freshRoot();
+        Map<String, Object> v = new HashMap<>();
+
+        // GET /api/parking/status: ParkingConfig.fromSection(saved parking section).
+        ParkingConfig park = ParkingConfig.fromSection(root.optJSONObject(ParkingConfig.SECTION));
+        v.put("parkingEnabled", park.enabled);
+        v.put("parkingSnapshots", park.snapshots);
+        v.put("parkingNeighbours", park.neighbours);
+        v.put("parkingSignage", park.signage);
+        v.put("parkingRetentionDays", park.retentionDays);
+        v.put("parkingStorageCapMb", park.storageCapMb);
+        // The parking place-name rows count only once the card has its own choice (not inherited).
+        Method view = QualitySettingsApiHandler.class.getDeclaredMethod("parkingGeocodingView", JSONObject.class);
+        view.setAccessible(true);
+        JSONObject own = (JSONObject) view.invoke(null, new JSONObject().put("parking", new JSONObject()));
+        assertFalse(own.getBoolean("inherited"));
+        v.put("parkingGeocodingEnabled", own.get("enabled"));
+        v.put("parkingGeocodingOnline", own.get("allowOnline"));
+
+        // GET /api/settings/geocoding echoes the seeded surveillance and advanced sections.
+        JSONObject geo = root.getJSONObject("geocoding");
+        v.put("survGeocodingEnabled", geo.getJSONObject("surveillance").get("enabled"));
+        v.put("survGeocodingOnline", geo.getJSONObject("surveillance").get("allowOnline"));
+        v.put("geocodingCustomUrl", geo.getJSONObject("advanced").get("customNominatimBase"));
+
+        // GET /api/settings/status-overlay: the seeded value, else the handler's fallback, clamped.
+        String qsh = stripSpaces(readRepositoryFile(QSH));
+        int getStart = qsh.indexOf("voidsendStatusOverlaySettings(");
+        assertFalse("no sendStatusOverlaySettings", getStart < 0);
+        String get = qsh.substring(getStart, qsh.indexOf("HttpResponse.sendJson", getStart));
+        JSONObject so = root.getJSONObject("statusOverlay");
+        for (String k : new String[] {"cameraVisible", "replayVisible", "tripVisible"}) {
+            v.put("statusOverlay." + k, so.has(k) ? so.get(k) : optFallback(get, "saved", k));
+        }
+        assertTrue(get.contains("clampStoredOpacity(saved.optInt(\"chipOpacity\","));
+        assertTrue(get.contains("clampStoredOpacity(saved.optInt(\"iconOpacity\","));
+        assertTrue(get.contains("clampStoredSizeDp(saved.optInt(\"iconSizeDp\","));
+        v.put("statusOverlay.chipOpacity", StatusOverlayIconAppearance.clampStoredOpacity(
+                so.optInt("chipOpacity", ((Number) optFallback(get, "saved", "chipOpacity")).intValue())));
+        v.put("statusOverlay.iconOpacity", StatusOverlayIconAppearance.clampStoredOpacity(
+                so.optInt("iconOpacity", ((Number) optFallback(get, "saved", "iconOpacity")).intValue())));
+        v.put("statusOverlay.iconSizeDp", StatusOverlayIconAppearance.clampStoredSizeDp(
+                so.optInt("iconSizeDp", ((Number) optFallback(get, "saved", "iconSizeDp")).intValue())));
+
+        // GET /api/settings/telemetry-overlay -> UnifiedConfigManager.isTelemetryOverlayEnabledFor("surveillance").
+        JSONObject tel = root.getJSONObject("telemetryOverlay");
+        Matcher m = Pattern.compile("\"surveillance\"->tel\\.optBoolean\\(\"surveillanceEnabled\",([^)]+)\\)")
+                .matcher(stripSpaces(readRepositoryFile(UCM)));
+        assertTrue("isTelemetryOverlayEnabledFor no longer reads surveillanceEnabled", m.find());
+        v.put("survTelemetryOverlay", tel.has("surveillanceEnabled")
+                ? tel.get("surveillanceEnabled") : new JSONArray("[" + m.group(1) + "]").get(0));
+
+        // The car's own DVR app stays on until it is switched off here (oemDashcam.disableNativeDvr).
+        v.put("nativeDvrDisabled", root.getJSONObject("oemDashcam").get("disableNativeDvr"));
+        return v;
+    }
+
+    private static JSONObject freshRoot() throws Exception {
         JSONObject root = new JSONObject();
         UnifiedConfigManager.ensureDefaults(root);
+        return root;
+    }
+
+    /** What GET /api/surveillance/config (plus the unified and OEM reads the page merges) returns. */
+    private static Map<String, Object> freshInstallValues() throws Exception {
+        JSONObject root = freshRoot();
         JSONObject surv = root.getJSONObject("surveillance");
         JSONObject recording = root.getJSONObject("recording");
         JSONObject vehicle = root.getJSONObject("vehicle");
@@ -161,9 +312,14 @@ public class SurveillanceHiddenDefaultsTest {
 
     /** The default of the handler's survConfig.optX("key", default) call. */
     private static Object handlerFallback(String handler, String key) throws Exception {
-        Matcher m = Pattern.compile("survConfig\\.opt(?:String|Int|Boolean)\\(\"" + key + "\",([^)]+)\\)")
-                .matcher(handler);
-        assertTrue("sendConfig has no survConfig.optX(\"" + key + "\", ...)", m.find());
+        return optFallback(handler, "survConfig", key);
+    }
+
+    /** The default of a receiver.optX("key", default) call in space-stripped source. */
+    private static Object optFallback(String source, String receiver, String key) throws Exception {
+        Matcher m = Pattern.compile(receiver + "\\.opt(?:String|Int|Boolean)\\(\"" + key + "\",([^)]+)\\)")
+                .matcher(source);
+        assertTrue("no " + receiver + ".optX(\"" + key + "\", ...)", m.find());
         return new JSONArray("[" + m.group(1) + "]").get(0);
     }
 
@@ -180,10 +336,10 @@ public class SurveillanceHiddenDefaultsTest {
         return (SurveillanceConfig) parse.invoke(new SurveillanceConfigManager(new File("unused")), surv);
     }
 
-    private static JSONArray hiddenDefaults() throws Exception {
+    private static JSONArray table(String name) throws Exception {
         String js = readRepositoryFile(JS);
-        int start = js.indexOf("HIDDEN_DEFAULTS: [");
-        assertFalse("surveillance.js has no HIDDEN_DEFAULTS", start < 0);
+        int start = js.indexOf(name + ": [");
+        assertFalse("surveillance.js has no " + name, start < 0);
         // The tokener stops at the bracket that closes the array.
         return new JSONArray(new JSONTokener(js.substring(js.indexOf('[', start))));
     }
