@@ -1451,10 +1451,14 @@ public class BydEvent {
             if (v != BydVehicleData.UNAVAILABLE) Automations.update(AUTO_WIPER, v == 1 ? "on" : "off");
         }
         if (Automations.isEventReferenced(WIPER_ACTIVE) || Automations.editorSeedActive()) {
-            int v = collector.readWiperActiveNow();
+            // Held across the still motor between intermittent strokes (WiperActivityHold).
+            int v = WIPER_HOLD.next(collector.readWiperActiveNow());
             if (v != BydVehicleData.UNAVAILABLE) Automations.update(WIPER_ACTIVE, v == 1 ? "on" : "off");
         }
     }
+
+    private static final WiperActivityHold WIPER_HOLD =
+            new WiperActivityHold(android.os.SystemClock::elapsedRealtime);
 
     /**
      * Publish documented safety/ADAS states. The raw bodywork "emergency alarm" enum is

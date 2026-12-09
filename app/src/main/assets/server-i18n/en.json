@@ -1734,7 +1734,7 @@
     "auto_wiper": "Auto-Wiper (Rain)",
     "auto_wiper_description": "Fires when automatic rain-sensing wiper mode is enabled or disabled. This does not indicate current rain or blade movement.",
     "wiper_active": "Wipers Active",
-    "wiper_active_description": "Fires when the windscreen wipers start or stop (any speed).",
+    "wiper_active_description": "Fires when the windscreen wipers start, and when they have been still for 30 seconds (any speed). Intermittent and automatic wiping stay on between strokes.",
     "auto_lights": "Auto-Headlights",
     "auto_lights_description": "Fires when automatic headlight mode is enabled or disabled. This does not indicate darkness or whether the lamps are currently on.",
     "occupant": "Seat Occupancy",
