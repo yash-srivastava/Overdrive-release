@@ -1,7 +1,12 @@
 package com.overdrive.app.keygrab;
 
+import android.os.SystemClock;
+
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -11,25 +16,32 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Exclusive steering-wheel key capture, daemon side (UID 2000, the only process allowed
  * to open the input device).
  *
  * <p>When {@code keymap.enabled} and {@code keymap.exclusiveCapture} are both on, this grabs
- * the BYD "simulate-keys" evdev device and clones it through uinput. Each key goes to the
- * app's {@link KeyGrabBridge}, which runs it through
- * {@code KeyMapDispatcher.onKey} exactly as the accessibility filter would and answers
- * consume or pass. Passed keys are written to the clone, so the car's own handling sees
- * them unchanged; consumed keys never reach Android, including the actions BYD runs before
- * the accessibility filter (Phone, Mode, Mute, Voice long).
+ * the BYD "simulate-keys" evdev device and clones it through uinput. A key with a binding goes
+ * to the app's {@link KeyGrabBridge}, which runs it through {@code KeyMapDispatcher.onKey}
+ * exactly as the accessibility filter would and answers consume or pass; any other key is
+ * passed here without asking. Passed keys are written to the clone, so the car's own handling
+ * sees them unchanged; consumed keys never reach Android, including the actions BYD runs before
+ * the accessibility filter (Phone, Mode, Mute, Voice long). {@link KeyFlow} keeps every
+ * forwarded DOWN paired with its UP.
  *
- * <p>The grab follows the car: on while keymap.exclusiveCapture is on and ACC is on, off
- * otherwise. It does not depend on the app: if the bridge drops (app process restarted by
- * BYD or the a11y watchdog), the grab is kept and every key is forwarded unchanged until the
- * connector thread has the bridge back (retry every 250 ms). A stalled loop (watchdog) or a
- * read error releases the grab; the kernel releases it and removes the clone if this process
- * dies.
+ * <p>With the setting off nothing runs: no threads, no device opened. {@link #refresh} is called
+ * at daemon start and after every key mapping save. With it on, the grab follows the car (on
+ * while ACC is on) and does not depend on the app: if the bridge drops, every key is forwarded
+ * unchanged until the connector has it back. A stalled loop (watchdog) or a read error releases
+ * the grab, and after a watchdog release the next grab waits (30 s, doubling to 10 min); the
+ * kernel releases the grab and removes the clone if this process dies.
  */
 public final class KeyGrabDaemon {
 
@@ -41,9 +53,12 @@ public final class KeyGrabDaemon {
     private static final int DECIDE_TIMEOUT_MS = 150;
     private static final int READ_TIMEOUT_MS = 250;
     private static final long CONFIG_POLL_MS = 3000;
+    /** key_observer.json (press counts) is written at most this often, off the key loop. */
+    private static final long FLUSH_MS = 30_000;
     /** How often the connector retries the app bridge while it is away. */
     private static final long BRIDGE_RETRY_MS = 250;
     private static final long RETRY_MS = 10000;
+    private static final long BACKOFF_FIRST_MS = 30_000, BACKOFF_MAX_MS = 600_000;
     /**
      * The read loop ticks at least every READ_TIMEOUT_MS + DECIDE_TIMEOUT_MS. 2 s released the
      * grab five times in one drive (2026-11-23) under ordinary load; the watchdog is only a
@@ -54,43 +69,99 @@ public final class KeyGrabDaemon {
     private static final long SLOW_ITERATION_MS = 500;
     /** Lets Android's EventHub open the clone before the source goes quiet. */
     private static final long CLONE_SETTLE_MS = 500;
+    private static final int EOPNOTSUPP = 95;
 
-    private static volatile boolean started;
+    /** keymap.enabled && keymap.exclusiveCapture, from the config. Threads run only while true. */
+    private static volatile boolean settingOn;
+    private static Thread runThread, watcherThread, watchdogThread;
     private static volatile boolean active;
+    /** elapsedRealtime of the loop's last tick, for the watchdog. */
     private static volatile long lastTick;
     private static volatile boolean stalled;
-    /** Wall time the watchdog released the grab; keys read after a stall from before it are forwarded. */
+    /** uptimeMillis (the event clock) when the watchdog released the grab. */
     private static volatile long releasedAt;
+    private static long backoffMs;
     /** What the loop is doing right now, for the watchdog's report. */
     private static volatile String phase = "idle";
     private static volatile Thread loopThread;
     /**
-     * keymap.enabled && keymap.exclusiveCapture, refreshed by its own thread. Reading the config
+     * Setting on, car on and model allowed, refreshed by the watcher thread. Reading the config
      * file took up to 4 s on the car (2026-11-23, "slow iteration ... config=4068"), so the key
      * loop must never read it itself.
      */
     private static volatile boolean wantedFlag;
+    /** Android keycodes with an enabled binding, refreshed by the watcher thread. */
+    private static volatile Set<Integer> boundCodes = Collections.emptySet();
     private static String nativeLibDir;
     private static String lastError = "";
 
+    /** Log lines from the key loop go through here, so a slow log write never holds a key. */
+    private static final ThreadPoolExecutor LOG = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(256), r -> {
+                Thread t = new Thread(r, "KeyGrabLog");
+                t.setDaemon(true);
+                return t;
+            }, new ThreadPoolExecutor.DiscardPolicy());
+
     private KeyGrabDaemon() {}
 
-    /** Idempotent. Called once from CameraDaemon startup. */
-    public static synchronized void start(String libDir) {
-        if (started) return;
-        started = true;
+    /** Called once from CameraDaemon startup. Reads the setting off the startup thread. */
+    public static void start(String libDir) {
         nativeLibDir = libDir;
-        Thread t = new Thread(KeyGrabDaemon::run, "KeyGrab");
+        Thread t = new Thread(KeyGrabDaemon::refresh, "KeyGrabStart");
         t.setDaemon(true);
         t.start();
-        Thread c = new Thread(KeyGrabDaemon::configWatcher, "KeyGrabConfig");
-        c.setDaemon(true);
-        c.start();
-        Thread w = new Thread(KeyGrabDaemon::watchdog, "KeyGrabWatchdog");
-        w.setDaemon(true);
-        w.start();
-        // Passive key logger, on every car and whatever the settings (never grabs).
-        KeyObserver.start(libDir);
+    }
+
+    /**
+     * Re-reads the setting and starts or stops the capture threads. Called at start and after a
+     * key mapping save; with the setting off it starts nothing.
+     */
+    public static synchronized void refresh() {
+        boolean on;
+        try {
+            on = UnifiedConfigManager.isKeymapEnabled()
+                    && UnifiedConfigManager.getKeymap().optBoolean("exclusiveCapture", false);
+        } catch (Throwable t) {
+            on = false;
+        }
+        if (on != settingOn) log.info("exclusive capture setting " + (on ? "on" : "off"));
+        settingOn = on;
+        if (!on) {
+            wantedFlag = false;   // the loop and the threads end within a poll
+            return;
+        }
+        readConfig();
+        watcherThread = startIfDead(watcherThread, KeyGrabDaemon::configWatcher, "KeyGrabConfig");
+        watchdogThread = startIfDead(watchdogThread, KeyGrabDaemon::watchdog, "KeyGrabWatchdog");
+        runThread = startIfDead(runThread, KeyGrabDaemon::run, "KeyGrab");
+    }
+
+    /**
+     * True while the setting is on. When it is off, clears the calling thread's slot under the
+     * same lock as {@link #refresh}, so an off-and-on-again toggle starts a fresh thread.
+     */
+    private static synchronized boolean keepRunning() {
+        if (settingOn) return true;
+        Thread me = Thread.currentThread();
+        if (runThread == me) runThread = null;
+        if (watcherThread == me) watcherThread = null;
+        return false;
+    }
+
+    /** Like keepRunning, for the watchdog: it also stays while a grab is still held. */
+    private static synchronized boolean keepWatching() {
+        if (settingOn || active) return true;
+        if (watchdogThread == Thread.currentThread()) watchdogThread = null;
+        return false;
+    }
+
+    private static Thread startIfDead(Thread t, Runnable r, String name) {
+        if (t != null && t.isAlive()) return t;
+        Thread n = new Thread(r, name);
+        n.setDaemon(true);
+        n.start();
+        return n;
     }
 
     /** True while the device is grabbed (keys are decided by the app when its bridge is up). */
@@ -115,20 +186,33 @@ public final class KeyGrabDaemon {
     /**
      * Setting on, the car model confirmed or acknowledged by the owner ({@link
      * SteeringKeys#modelAllowed}), and the car on. Keys are only pressed with the car on, so the
-     * grab follows ACC.
-     * Before AccSentryDaemon has reported ACC once (not authoritative), assume on: a key pressed
-     * then means the car is on.
+     * grab follows ACC. Before AccSentryDaemon has reported ACC once (not authoritative), assume
+     * on: a key pressed then means the car is on.
      */
     private static boolean wanted() {
         try {
-            boolean setting = UnifiedConfigManager.isKeymapEnabled()
-                    && UnifiedConfigManager.getKeymap().optBoolean("exclusiveCapture", false);
             boolean acc = com.overdrive.app.monitor.AccMonitor.isAccOn()
                     || !com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative();
-            return setting && acc && SteeringKeys.modelAllowed();
+            return settingOn && acc && SteeringKeys.modelAllowed();
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /** Reads wantedFlag and the bound keycodes. Watcher thread and refresh only. */
+    private static void readConfig() {
+        wantedFlag = wanted();
+        Set<Integer> codes = new HashSet<>();
+        try {
+            JSONArray arr = UnifiedConfigManager.getKeymapBindings();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject b = arr.optJSONObject(i);
+                if (b != null && b.optBoolean("enabled", true) && b.optInt("keycode", -1) > 0) {
+                    codes.add(b.optInt("keycode"));
+                }
+            }
+        } catch (Throwable ignored) { }
+        boundCodes = Collections.unmodifiableSet(codes);
     }
 
     /** The connection to the app's KeyGrabBridge. Replaced by the connector thread when it drops. */
@@ -160,7 +244,7 @@ public final class KeyGrabDaemon {
                     if ("OK".equals(send(b.out, b.in, "H"))) {
                         sock.setSoTimeout(DECIDE_TIMEOUT_MS);
                         bridge = b;
-                        long gone = bridgeLostAt == 0 ? 0 : System.currentTimeMillis() - bridgeLostAt;
+                        long gone = bridgeLostAt == 0 ? 0 : SystemClock.elapsedRealtime() - bridgeLostAt;
                         log.info(gone == 0 ? "app bridge connected" : "app bridge back after " + gone + " ms");
                         bridgeLostAt = 0;
                     } else {
@@ -177,15 +261,14 @@ public final class KeyGrabDaemon {
     private static void dropBridge(Bridge b, String why) {
         if (bridge == b) bridge = null;
         b.close();
-        if (bridgeLostAt == 0) bridgeLostAt = System.currentTimeMillis();
-        log.warn("app bridge lost (" + why + "); grab kept, keys pass unchanged until it is back");
+        if (bridgeLostAt == 0) bridgeLostAt = SystemClock.elapsedRealtime();
+        logLater("app bridge lost (" + why + "); grab kept, keys pass unchanged until it is back");
     }
 
     private static void run() {
-        while (true) {
+        while (keepRunning()) {
             try {
-                if (!wanted()) { Thread.sleep(CONFIG_POLL_MS); continue; }
-                wantedFlag = true;   // just read; the watcher thread keeps it current from here
+                if (!wantedFlag) { Thread.sleep(CONFIG_POLL_MS); continue; }
                 String err = session();
                 if (err != null) {
                     // Log a repeating failure once, not every retry.
@@ -195,6 +278,11 @@ public final class KeyGrabDaemon {
                 } else {
                     lastError = "";
                 }
+                if (backoffMs > 0) {
+                    log.warn("watchdog released the grab; next grab in " + backoffMs / 1000 + " s");
+                    long until = SystemClock.elapsedRealtime() + backoffMs;
+                    while (settingOn && SystemClock.elapsedRealtime() < until) Thread.sleep(CONFIG_POLL_MS);
+                }
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable t) {
@@ -202,6 +290,7 @@ public final class KeyGrabDaemon {
                 try { Thread.sleep(RETRY_MS); } catch (InterruptedException e) { return; }
             }
         }
+        log.info("capture threads stopped (setting off)");
     }
 
     /**
@@ -216,6 +305,7 @@ public final class KeyGrabDaemon {
         if (device == null) return "no input device named " + DEVICE_NAME;
 
         int rc = KeyGrabNative.nativeOpen(device);
+        if (rc == -EOPNOTSUPP) return device + " also reports a dial or axis (EV_REL/EV_ABS); not grabbing it";
         if (rc != 0) return "open " + device + " failed errno " + -rc;
         Thread.sleep(CLONE_SETTLE_MS);
         rc = KeyGrabNative.nativeGrab(true);
@@ -223,8 +313,10 @@ public final class KeyGrabDaemon {
             KeyGrabNative.nativeClose();
             return "grab failed errno " + -rc;
         }
+        // Keys pressed between open and grab reached Android directly; KeyFlow drops them.
+        KeyFlow flow = new KeyFlow(SystemClock.uptimeMillis());
         stalled = false;
-        lastTick = System.currentTimeMillis();
+        lastTick = SystemClock.elapsedRealtime();
         bridge = null;
         bridgeLostAt = 0;
         active = true;
@@ -234,7 +326,7 @@ public final class KeyGrabDaemon {
         c.start();
         String why;
         try {
-            why = loop(layout);
+            why = loop(layout, flow);
         } finally {
             active = false;
             KeyGrabNative.nativeGrab(false);
@@ -247,18 +339,23 @@ public final class KeyGrabDaemon {
             KeyGrabNative.nativeClose();
         }
         log.info("GRAB OFF (" + why + ")");
+        if (why.startsWith("watchdog")) {
+            backoffMs = backoffMs == 0 ? BACKOFF_FIRST_MS : Math.min(backoffMs * 2, BACKOFF_MAX_MS);
+        } else {
+            backoffMs = 0;
+        }
         return null;
     }
 
-    private static String loop(KeyLayout layout) throws Exception {
+    private static String loop(KeyLayout layout, KeyFlow flow) throws Exception {
         int[] ev = new int[4];
         loopThread = Thread.currentThread();
         try {
             while (true) {
-                long now = System.currentTimeMillis();
+                long now = SystemClock.elapsedRealtime();
                 lastTick = now;
-                if (stalled) return "watchdog: loop stalled (" + forwardHeld(ev) + ")";
-                long tRead, tDecide = 0, tForward = 0, tLog = 0;
+                if (stalled) return "watchdog: loop stalled (" + forwardHeld(ev, flow) + ")";
+                long tRead, tDecide = 0, tForward = 0;
                 if (!wantedFlag) return "setting off or car off";
                 phase = "read";
                 long r0 = System.nanoTime();
@@ -268,58 +365,67 @@ public final class KeyGrabDaemon {
                 String what = "timeout";
                 if (rc > 0) {
                     int raw = ev[0], value = ev[1];
+                    long evMs = ev[2] * 1000L + ev[3] / 1000;
                     int code = layout.toAndroid(raw);
-                    if (SteeringKeys.record(DEVICE_NAME, raw, code, layout.label(raw), value,
-                            ev[2] * 1000L + ev[3] / 1000)) {
-                        log.info("first key on '" + DEVICE_NAME + "': raw=" + raw + " key=" + code
+                    if (SteeringKeys.record(DEVICE_NAME, raw, code, layout.label(raw), value)) {
+                        logLater("first key on '" + DEVICE_NAME + "': raw=" + raw + " key=" + code
                                 + " label=" + layout.label(raw));
                     }
+                    // A key is bound when it has a binding or a steering-key automation trigger.
+                    KeyFlow.Verdict verdict = flow.decide(raw, value, evMs, SystemClock.uptimeMillis(),
+                            code >= 0 && (boundCodes.contains(code) || KeyAutomations.hasTrigger(code)));
                     Bridge b = bridge;
-                    boolean consume = false;
-                    phase = "automations key " + code;
-                    String auto = code < 0 ? null : KeyAutomations.handle(code, value);
-                    if (auto != null) {
-                        consume = true;
-                        what = auto;
-                    } else if (code < 0) {
-                        what = "raw=" + raw + " " + valueName(value) + " unmapped -> pass";
-                    } else if (b == null) {
-                        what = "raw=" + raw + " key=" + code + " " + valueName(value) + " pass (app away)";
-                    } else {
-                        phase = "decide key " + code;
-                        long d0 = System.nanoTime();
-                        String answer = null;
-                        String lost = null;
-                        try {
-                            answer = send(b.out, b.in, "K " + code + " " + (value != 0 ? 1 : 0)
-                                    + " " + (value == 2 ? 1 : 0));
-                            if (answer == null) lost = "closed";
-                        } catch (SocketTimeoutException e) {
-                            lost = "no answer within " + DECIDE_TIMEOUT_MS + " ms";
-                        } catch (java.io.IOException e) {
-                            lost = e.getMessage();
-                        }
-                        tDecide = (System.nanoTime() - d0) / 1_000_000;
-                        consume = "C".equals(answer);
-                        what = "raw=" + raw + " key=" + code + " " + valueName(value)
-                                + (consume ? " consume" : " pass") + " " + tDecide + "ms";
-                        if (lost != null) dropBridge(b, lost + ", key " + code);
+                    boolean forward = verdict == KeyFlow.Verdict.FORWARD || verdict == KeyFlow.Verdict.TELL_AND_FORWARD;
+                    String why = verdict.name().toLowerCase(java.util.Locale.ROOT);
+                    // Automations first: a matched trigger consumes the DOWN, and then its repeats and UP.
+                    String auto = null;
+                    if (verdict == KeyFlow.Verdict.ASK && code >= 0) {
+                        phase = "automations key " + code;
+                        auto = KeyAutomations.handle(code, value);
                     }
-                    if (!consume) {
+                    if (auto != null) {
+                        forward = false;
+                        why = auto;
+                    } else if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL_AND_FORWARD) && code >= 0) {
+                        if (b == null) {
+                            if (verdict == KeyFlow.Verdict.ASK) { forward = true; why = "pass (app away)"; }
+                        } else {
+                            phase = "decide key " + code;
+                            long d0 = System.nanoTime();
+                            String answer = null;
+                            String lost = null;
+                            try {
+                                answer = send(b.out, b.in, "K " + code + " " + (value != 0 ? 1 : 0)
+                                        + " " + (value == 2 ? 1 : 0));
+                                if (answer == null) lost = "closed";
+                            } catch (SocketTimeoutException e) {
+                                lost = "no answer within " + DECIDE_TIMEOUT_MS + " ms";
+                            } catch (java.io.IOException e) {
+                                lost = e.getMessage();
+                            }
+                            tDecide = (System.nanoTime() - d0) / 1_000_000;
+                            if (verdict == KeyFlow.Verdict.ASK) {
+                                forward = !"C".equals(answer);
+                                why = (forward ? "pass" : "consume") + " " + tDecide + "ms";
+                            }
+                            if (lost != null) dropBridge(b, lost + ", key " + code);
+                        }
+                    }
+                    if (forward) {
                         phase = "forward";
                         long f0 = System.nanoTime();
                         KeyGrabNative.nativeForward(raw, value);
                         tForward = (System.nanoTime() - f0) / 1_000_000;
                     }
-                    phase = "log";
-                    long l0 = System.nanoTime();
-                    log.info(what);
-                    tLog = (System.nanoTime() - l0) / 1_000_000;
+                    flow.done(raw, value, verdict, forward);
+                    what = "raw=" + raw + " key=" + code + " " + valueName(value) + " " + why
+                            + (forward ? " -> forwarded" : "");
+                    logLater(what);
                 }
-                long total = System.currentTimeMillis() - now;
+                long total = SystemClock.elapsedRealtime() - now;
                 if (total > SLOW_ITERATION_MS) {
-                    log.warn("slow iteration " + total + " ms: read=" + tRead
-                            + " decide=" + tDecide + " forward=" + tForward + " log=" + tLog + " (" + what + ")");
+                    logLater("slow iteration " + total + " ms: read=" + tRead
+                            + " decide=" + tDecide + " forward=" + tForward + " (" + what + ")");
                 }
             }
         } finally {
@@ -330,29 +436,35 @@ public final class KeyGrabDaemon {
 
     /**
      * After a watchdog release: keys that arrived while the device was still grabbed reached
-     * nobody, so forward them now. Keys stamped after the release were already delivered to
-     * Android directly and are skipped, so nothing is doubled.
+     * nobody. The UP of a key whose DOWN was forwarded is always sent; other events only when
+     * younger than {@link KeyFlow#MAX_AGE_MS}, so nothing fires late. Keys stamped after the
+     * release were already delivered to Android directly and are skipped.
      */
-    private static String forwardHeld(int[] ev) {
+    private static String forwardHeld(int[] ev, KeyFlow flow) {
         long cutoff = releasedAt;
-        int forwarded = 0, skipped = 0;
+        int forwarded = 0, dropped = 0, skipped = 0;
         while (KeyGrabNative.nativeRead(ev, 0) > 0) {
+            int raw = ev[0], value = ev[1];
             long tMs = ev[2] * 1000L + ev[3] / 1000;
-            if (tMs <= cutoff) {
-                KeyGrabNative.nativeForward(ev[0], ev[1]);
-                forwarded++;
-                log.info("held during stall: raw=" + ev[0] + " " + valueName(ev[1]) + " -> forwarded");
-            } else {
-                skipped++;
-            }
+            if (tMs > cutoff) { skipped++; continue; }
+            // Unbound: the stock behaviour (pass), within the age limit.
+            KeyFlow.Verdict v = flow.decide(raw, value, tMs, SystemClock.uptimeMillis(), false);
+            boolean send = v == KeyFlow.Verdict.FORWARD || v == KeyFlow.Verdict.TELL_AND_FORWARD;
+            if (send) { KeyGrabNative.nativeForward(raw, value); forwarded++; } else dropped++;
+            flow.done(raw, value, v, send);
         }
-        return forwarded + " held key events forwarded, " + skipped + " after release skipped";
+        return forwarded + " held key events forwarded, " + dropped + " too old or consumed dropped, "
+                + skipped + " after release skipped";
     }
 
     private static String send(OutputStream out, BufferedReader in, String line) throws java.io.IOException {
         out.write((line + "\n").getBytes(StandardCharsets.US_ASCII));
         out.flush();
         return in.readLine();
+    }
+
+    private static void logLater(String line) {
+        LOG.execute(() -> log.info(line));
     }
 
     private static String valueName(int v) { return v == 1 ? "DOWN" : v == 0 ? "UP" : "REPEAT"; }
@@ -377,27 +489,42 @@ public final class KeyGrabDaemon {
         return null;
     }
 
-    /** Keeps [wantedFlag] current, off the key loop; logs when a config read is slow. */
+    /**
+     * Keeps [wantedFlag] and the bound keys current, off the key loop, and writes the press
+     * counts now and then. Runs only while the setting is on.
+     */
     private static void configWatcher() {
-        while (true) {
+        long nextFlush = 0;
+        while (keepRunning()) {
             long c0 = System.nanoTime();
-            boolean w = wanted();
+            boolean before = wantedFlag;
+            readConfig();
             long ms = (System.nanoTime() - c0) / 1_000_000;
-            if (w != wantedFlag) log.info("wanted: " + (w ? "on" : "off") + " (setting and car on/off)");
-            wantedFlag = w;
+            if (wantedFlag != before) log.info("wanted: " + (wantedFlag ? "on" : "off") + " (setting and car on/off)");
             KeyAutomations.warmUp();
             if (ms > SLOW_ITERATION_MS) log.warn("config read took " + ms + " ms (off the key loop)");
+            long now = SystemClock.elapsedRealtime();
+            if (now >= nextFlush) {
+                nextFlush = now + FLUSH_MS;
+                SteeringKeys.flush();
+            }
             try { Thread.sleep(CONFIG_POLL_MS); } catch (InterruptedException e) { return; }
         }
+        wantedFlag = false;
+        SteeringKeys.flush();
     }
 
-    /** Releases the grab if the read loop stops ticking, so the wheel keys can't go dead. */
+    /**
+     * Releases the grab if the read loop stops ticking, so the wheel keys can't go dead. Uses
+     * elapsedRealtime, so a wall-clock change can't trip it. Runs while the setting is on or a
+     * grab is still held.
+     */
     private static void watchdog() {
-        while (true) {
+        while (keepWatching()) {
             try { Thread.sleep(500); } catch (InterruptedException e) { return; }
-            long idle = System.currentTimeMillis() - lastTick;
+            long idle = SystemClock.elapsedRealtime() - lastTick;
             if (active && !stalled && idle > STALL_MS) {
-                releasedAt = System.currentTimeMillis();
+                releasedAt = SystemClock.uptimeMillis();
                 stalled = true;
                 int rc = KeyGrabNative.nativeGrab(false);
                 StringBuilder where = new StringBuilder();

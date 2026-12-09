@@ -22604,6 +22604,16 @@ public class BydDataCollector {
         return setAmbientLightZoned(zone, colour) ? colour : -1;
     }
 
+    /**
+     * lv2-ambientaccent: how many ambient colours this DiLink 3/4 trim has (7, 31, 64 or 127), uncapped, through the
+     * collector's own setting handle; UNAVAILABLE without one, and on DiLink 5 (its count comes over the app bridge).
+     */
+    public int ambientColourCount() {
+        if (isDiLink5Vehicle() || settingDevice == null) return BydVehicleData.UNAVAILABLE;
+        int count = AmbientProbe.colourCountFor(settingDevice);
+        return count > 0 ? count : BydVehicleData.UNAVAILABLE;
+    }
+
     // DiLink 5 ambient: the setting adapter's per-zone IAL calls, front=1 and rear=2, the way the
     // SDK's own feature-id dispatch makes them. Runs in the app process (the adapter binds there).
 

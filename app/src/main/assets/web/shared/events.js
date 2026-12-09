@@ -41,6 +41,7 @@ BYD.events = {
     _GROUP_LS: 'byd.events.groupBy',
     _DASH_LS: 'byd.events.hasDashcam',
     _EVENTS_TOLD_LS: 'byd.events.eventsTold',
+    listAdvanced: false,
 
     // In-flight recording state. Populated only when the user is deep-linked
     // (?file=…) from a fresh notification AND the referenced file isn't yet
@@ -109,6 +110,8 @@ BYD.events = {
     _quadrantHideTimer: null,
     _activeRecordingKey: null,
     _activeRecording: null,
+    // Events: the dashcam front video is on screen; kept across Prev/Next, reset on close.
+    _srcFront: false,
     _recordingNavBusy: false,
     _recordingNavSerial: 0,
     _recordingNavBoundary: { '-1': false, '1': false },
@@ -1153,6 +1156,7 @@ BYD.events = {
             return;
         }
         if (!g.writing) {
+            this._setListAdvanced(rec.listAdvanced === true);
             const saved = rec.listGroupBy === 'event' ? 'event' : 'video';
             if (saved !== g.saved) {
                 g.saved = saved;
@@ -1163,6 +1167,14 @@ BYD.events = {
         }
         g.loaded = true;
         this._paintGroup();
+    },
+
+    /** Advanced options (Settings > Recording) add file names and single-video actions; never in the Simple interface. */
+    _setListAdvanced(on) {
+        on = on && document.documentElement.getAttribute('data-od-ui') !== 'simple';
+        if (on === this.listAdvanced) return;
+        this.listAdvanced = on;
+        if (this._initDone && this.recordings.length) this.renderRecordings();
     },
 
     _setHasDashcam(on) {
@@ -2530,7 +2542,9 @@ BYD.events = {
                 placeRow +
                 actorRow +
                 '<div class="recording-foot">' +
-                fileName +
+                (isEvent && this.listAdvanced
+                    ? '<span class="recording-names">' + fileName + partners.map(p => '<span class="recording-name" title="' + this._esc(p.filename) + '">' + this._esc(p.filename) + '</span>').join('') + '</span>'
+                    : fileName) +
                 (this.selectMode ? '' : 
                 '<div class="recording-actions">' +
                 '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.createIncidentPack(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(this._evLabel('events.pack_create_title', 'Create AI evidence pack')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><path d="M5 5l14 14"/></svg></button>' +
@@ -2818,9 +2832,10 @@ BYD.events = {
         document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
         document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + this._sizeText(rec.size, rec.sizeFormatted);
         
+        const file = this._sourceFile(rec);
         const downloadBtn = document.getElementById('downloadBtn');
-        downloadBtn.href = rec.videoUrl;
-        downloadBtn.download = rec.filename;
+        downloadBtn.href = file.videoUrl;
+        downloadBtn.download = file.filename;
         
         const player = document.getElementById('videoPlayer');
         this._cancelWatchedTimer();
@@ -2829,7 +2844,8 @@ BYD.events = {
         this._bindWatchedTracking(player);
         player.setAttribute('playsinline', '');
         player.setAttribute('webkit-playsinline', '');
-        player.src = rec.videoUrl;
+        player.src = file.videoUrl;
+        this._paintSource(rec);
         document.getElementById('videoModal').classList.add('active');
         player.load();
         this._activeRecordingKey = this.recordingKey(rec);
@@ -2860,9 +2876,92 @@ BYD.events = {
 
         // Load event-timeline marker overlay for this recording (the
         // scrubber itself stays visible even with no markers).
-        this.loadTimeline(rec, player);
+        this.loadTimeline(file, player);
+    },
+
+    /** The video of rec on screen: its dashcam front video when the user switched to it. */
+    _sourceFile(rec) {
+        const front = this._srcFront && this._eventPartners(rec)[0];
+        return front || rec;
+    },
+
+    _paintSource(rec) {
+        const partner = this._eventPartners(rec)[0];
+        const btn = document.getElementById('videoSourceBtn');
+        const wrap = document.getElementById('videoPlayerWrap');
+        if (wrap) wrap.classList.toggle('vp-front', !!(partner && this._srcFront));
+        const deleteOne = document.getElementById('videoDeleteOneBtn');
+        if (deleteOne) deleteOne.hidden = !(partner && this.listAdvanced);
+        if (!btn) return;
+        btn.hidden = !partner;
+        document.getElementById('videoSourceLabel').textContent =
+            BYD.i18n.t(partner && this._srcFront ? 'tlview.sourceOem' : 'tlview.sourceMosaic');
+    },
+
+    /** Events: switch between the 360° video and its dashcam front video at the same moment (front = 360° − offset). */
+    toggleSource() {
+        const rec = this._activeRecording;
+        const partner = rec && this._eventPartners(rec)[0];
+        if (!partner) return;
+        const player = document.getElementById('videoPlayer');
+        const offset = (partner.offsetMs || 0) / 1000;
+        const now = player.currentTime || 0;
+        const playing = !player.paused;
+        this._srcFront = !this._srcFront;
+        const at = this._srcFront ? Math.max(0, now - offset) : now + offset;
+        const file = this._sourceFile(rec);
+        const downloadBtn = document.getElementById('downloadBtn');
+        downloadBtn.href = file.videoUrl;
+        downloadBtn.download = file.filename;
+        this._paintSource(rec);
+        player.addEventListener('loadedmetadata', () => {
+            player.currentTime = Math.min(at, player.duration || at);
+            if (playing) Promise.resolve(player.play()).catch(function() {});
+        }, { once: true });
+        player.src = file.videoUrl;
+        player.load();
+        this.loadTimeline(file, player);
+        // Before the dashcam front video starts, it plays from 0:00 and says when it starts.
+        const hint = document.getElementById('videoSourceHint');
+        clearTimeout(this._sourceHintTimer);
+        if (hint) hint.hidden = true;
+        if (hint && this._srcFront && now < offset) {
+            hint.textContent = BYD.i18n.t('events.front_starts_later', { seconds: Math.round(offset - now) });
+            hint.hidden = false;
+            this._sourceHintTimer = setTimeout(() => { hint.hidden = true; }, 2000);
+        }
+        this.showQuadrantBar();
     },
     
+    /** Advanced options: delete only the video on screen; the other one stays and shows on its own. */
+    async deleteVideoOnScreen() {
+        const rec = this._activeRecording;
+        if (!rec || !this._eventPartners(rec).length) return;
+        const file = this._sourceFile(rec);
+        const front = file !== rec;
+        const t = (key) => BYD.i18n.t(key);
+        const ok = await BYD.utils.confirmDialog({
+            title: t(front ? 'events.delete_front_only_title' : 'events.delete_360_only_title'),
+            body: t(front ? 'events.delete_front_only_body' : 'events.delete_360_only_body'),
+            confirmLabel: t('events.delete_video_confirm'),
+            cancelLabel: t('common.cancel'),
+            danger: true
+        });
+        if (!ok) return;
+        this.closeVideo();
+        try {
+            const res = await fetch(file.deleteUrl || ('/api/recordings/' + encodeURIComponent(file.filename)), { method: 'DELETE' });
+            const data = await res.json();
+            BYD.core.toast(t(data.success ? 'events.toast_deleted' : 'events.alert_delete_failed_generic'), data.success ? 'success' : 'error');
+        } catch (e) {
+            BYD.core.toast(t('events.alert_delete_failed_generic'), 'error');
+        }
+        this._invalidatePlaceMemo();
+        await this.loadDatesWithRecordings();
+        await this.loadStorageStats();
+        await this.loadRecordings();
+    },
+
     _startClipPlayback(player) {
         const start = this._clipAudioStart = {};
         const current = () => this._clipAudioStart === start;
@@ -2916,6 +3015,12 @@ BYD.events = {
 
     closeVideo() {
         this._clipAudioStart = null;
+        this._srcFront = false;
+        clearTimeout(this._sourceHintTimer);
+        const sourceHint = document.getElementById('videoSourceHint');
+        if (sourceHint) sourceHint.hidden = true;
+        const sourceWrap = document.getElementById('videoPlayerWrap');
+        if (sourceWrap) sourceWrap.classList.remove('vp-front');
         this._cancelPlaylistRequest();
         const playlistSettings = document.getElementById('videoPlaylistSettings');
         if (playlistSettings) playlistSettings.open = false;

@@ -26,11 +26,12 @@ import java.util.Map;
  *       never sees how long a key was held (DOWN and UP arrive together).</li>
  *   <li><b>Names.</b> Known labels get a readable name; any other key that was actually pressed
  *       on this car is listed as "Key &lt;code&gt; (&lt;LABEL&gt;)".</li>
- *   <li><b>Keys seen.</b> Every key the grab loop or the passive {@link KeyObserver} saw, per
- *       device, with count and hold time, kept in {@code key_observer.json} across restarts.</li>
- *   <li><b>Model gate.</b> Exclusive capture is confirmed on the BYD Seal (DiLink 3). On any
- *       other model it runs only after the owner acknowledged it once, the same approach as
- *       seat positions.</li>
+ *   <li><b>Keys seen.</b> Which keys the grab loop saw on the steering device, with a press
+ *       count only (no times), kept in {@code key_observer.json} across restarts.</li>
+ *   <li><b>Model gate.</b> Exclusive capture is confirmed on the BYD Seal (DiLink 3), when the
+ *       owner picked that model or it was detected. On any other model, or a model that is only
+ *       a historic default, it runs only after the owner acknowledged it once, the same approach
+ *       as seat positions.</li>
  * </ul>
  */
 public final class SteeringKeys {
@@ -192,12 +193,10 @@ public final class SteeringKeys {
         return new Key(code, lab, nameId, longCodeOf(code), seen);
     }
 
-    // ── Keys seen (grab loop + passive observer) ─────────────────────────────────────────
+    // ── Keys seen (grab loop, steering device only) ──────────────────────────────────────
 
-    /** device name -> raw code -> {code,label,count,minHoldMs,maxHoldMs,first,last} */
+    /** device name -> raw code -> {code,label,count,repeats}. No times: this is not a key log. */
     private static final Map<String, Map<Integer, JSONObject>> seenByDevice = new LinkedHashMap<>();
-    /** device name -> inventory entry from the last scan */
-    private static final Map<String, JSONObject> devices = new LinkedHashMap<>();
     private static boolean loaded;
     private static boolean dirty;
 
@@ -212,15 +211,23 @@ public final class SteeringKeys {
             if (seen != null) {
                 for (java.util.Iterator<String> it = seen.keys(); it.hasNext(); ) {
                     String dev = it.next();
+                    // Earlier builds also counted keys of other input devices; keep the wheel only.
+                    if (!KeyGrabDaemon.DEVICE_NAME.equals(dev)) continue;
                     JSONObject codes = seen.optJSONObject(dev);
                     if (codes == null) continue;
                     Map<Integer, JSONObject> m = new LinkedHashMap<>();
                     for (java.util.Iterator<String> c = codes.keys(); c.hasNext(); ) {
                         String raw = c.next();
-                        try { m.put(Integer.parseInt(raw), codes.getJSONObject(raw)); } catch (Throwable ignored) { }
+                        try {
+                            JSONObject e = codes.getJSONObject(raw);
+                            // Files from earlier builds also held press times; drop them.
+                            for (String old : new String[]{"first", "last", "downAt", "minHoldMs", "maxHoldMs"}) e.remove(old);
+                            m.put(Integer.parseInt(raw), e);
+                        } catch (Throwable ignored) { }
                     }
                     seenByDevice.put(dev, m);
                 }
+                dirty = true;   // rewrite once so times from earlier builds leave the file
             }
             JSONObject acked = root.optJSONObject("ackedModels");
             if (acked != null) {
@@ -232,10 +239,10 @@ public final class SteeringKeys {
     }
 
     /**
-     * Records one key event. DOWN stamps the press; UP completes it with the hold time. Returns
-     * true the first time this raw code is seen on this device (the caller logs it).
+     * Records one key event: a press count per key, no times. Returns true the first time this
+     * raw code is seen on this device (the caller logs it).
      */
-    static synchronized boolean record(String device, int raw, int code, String label, int value, long tMs) {
+    static synchronized boolean record(String device, int raw, int code, String label, int value) {
         loadState();
         Map<Integer, JSONObject> m = seenByDevice.get(device);
         if (m == null) { m = new LinkedHashMap<>(); seenByDevice.put(device, m); }
@@ -247,32 +254,16 @@ public final class SteeringKeys {
                 e.put("code", code);
                 if (label != null) e.put("label", label);
                 e.put("count", 0);
-                e.put("first", tMs);
                 m.put(raw, e);
             }
             if (value == 1) {
                 e.put("count", e.optInt("count") + 1);
-                e.put("last", tMs);
-                e.put("downAt", tMs);
-            } else if (value == 0 && e.has("downAt")) {
-                long hold = Math.max(0, tMs - e.optLong("downAt"));
-                e.remove("downAt");
-                e.put("maxHoldMs", Math.max(e.optLong("maxHoldMs", 0), hold));
-                e.put("minHoldMs", e.has("minHoldMs") ? Math.min(e.optLong("minHoldMs"), hold) : hold);
             } else if (value == 2) {
                 e.put("repeats", e.optInt("repeats") + 1);
             }
         } catch (Throwable ignored) { }
         dirty = true;
         return first;
-    }
-
-    /** The device list of the last observer scan. */
-    static synchronized void setDevices(List<JSONObject> list) {
-        loadState();
-        devices.clear();
-        for (JSONObject d : list) devices.put(d.optString("path"), d);
-        dirty = true;
     }
 
     /** Keycodes seen on the grabbed device. */
@@ -320,8 +311,6 @@ public final class SteeringKeys {
                 JSONObject acked = new JSONObject();
                 for (String m : ackedModels) acked.put(m, true);
                 root.put("ackedModels", acked);
-            } else {
-                root.put("devices", new JSONArray(devices.values()));
             }
         } catch (Throwable ignored) { }
         return root;
@@ -366,11 +355,33 @@ public final class SteeringKeys {
         }
     }
 
+    /** How the model was set: user, auto, legacy (written before provenance existed) or unset. */
+    static String modelSource() {
+        try {
+            JSONObject v = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
+            return com.overdrive.app.config.VehicleModelSelection.normalizeSource(
+                    v.optString("modelSource", ""), v.optString("modelId", ""));
+        } catch (Throwable t) {
+            return com.overdrive.app.config.VehicleModelSelection.SOURCE_UNSET;
+        }
+    }
+
     /** Exclusive capture was tested on this model (the Seal, on DiLink 3). */
     public static boolean isModelConfirmed(String model) {
         boolean diLink5 = false;
         try { diLink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(); } catch (Throwable ignored) { }
+        return isModelConfirmed(model, modelSource(), diLink5);
+    }
+
+    /**
+     * A confirmed model counts only when the owner picked it or it was detected. Older installs
+     * carry "seal" as the historic default (source legacy or unset), which says nothing about
+     * the car, so those need the one-time acknowledgement like any other model.
+     */
+    static boolean isModelConfirmed(String model, String source, boolean diLink5) {
         if (diLink5) return false;
+        if (!com.overdrive.app.config.VehicleModelSelection.SOURCE_USER.equals(source)
+                && !com.overdrive.app.config.VehicleModelSelection.SOURCE_AUTO.equals(source)) return false;
         for (String c : CONFIRMED_MODELS) if (c.equals(model)) return true;
         return false;
     }

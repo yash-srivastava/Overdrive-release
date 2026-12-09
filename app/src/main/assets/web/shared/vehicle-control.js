@@ -200,6 +200,14 @@ var VC = {
         this.bindRemoteKeyDiagControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
+        // Simple hides the Diagnostics tab, so the new interface reads its options for the "Custom settings
+        // active" note: now with the cached mode, or when the car's answer arrives. Classic waits for the tab.
+        var vc = this, shellUi = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+        if (shellUi) {
+            var readDiag = function () { if (shellUi() && !vc._rkdiagLoaded) vc.fetchRemoteKeyDiag(); };
+            readDiag();
+            window.addEventListener('od:ui-mode', readDiag);
+        }
         this.startStateSync();
         this.startAcChargeCurrentSync();
         this.startCloudStatusSync();
@@ -5705,6 +5713,8 @@ var VC = {
         if (tab) {
             var nonDefault = (format && format.value === 'dynamic') || data.mcuReadyGate === false;
             if (nonDefault) tab.classList.add('has-active'); else tab.classList.remove('has-active');
+            var shell = window.OverdriveAppShell;
+            if (shell && shell.setCustomized) shell.setCustomized('remoteKey', nonDefault ? [tab] : []);
         }
         return true;
     },

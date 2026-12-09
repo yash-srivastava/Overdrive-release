@@ -1824,6 +1824,15 @@ public class Automations {
      *         microseconds); otherwise a {@link KeyMatch} whose {@code automation} is null
      *         when none of the candidates' conditions held
      */
+    /** True when an enabled automation has a trigger for this steering key. Conditions not checked. */
+    public static boolean hasKeyTrigger(int keycode) {
+        EventData key = com.overdrive.app.automation.condition.SteeringKeyTrigger.event(keycode);
+        for (Automation a : automations.values()) {
+            if (a != null && !a.isDisabled() && a.isTriggered(key)) return true;
+        }
+        return false;
+    }
+
     public static KeyMatch matchKeyNow(int keycode) {
         long t0 = System.nanoTime();
         EventData key = com.overdrive.app.automation.condition.SteeringKeyTrigger.event(keycode);
@@ -2059,6 +2068,11 @@ public class Automations {
     public static void updateExpiring(EventData key, Integer value, long expiresAtMs) {
         if (value == null) return;
         update(key, new IntValue(value), false, expiresAtMs);
+    }
+
+    /** Expiring external enum signal, stored even when no automation is enabled. */
+    public static void updateExpiring(EventData key, String value, long expiresAtMs) {
+        update(key, new StringValue(value), true, expiresAtMs);
     }
 
     /**

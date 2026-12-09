@@ -75,6 +75,19 @@ final class KeyAutomations {
     }
 
     /**
+     * True when an enabled automation has a steering-key trigger for this key (conditions not
+     * checked), so the daemon asks about the key instead of passing it. Microseconds; key loop.
+     */
+    static boolean hasTrigger(int code) {
+        if (!warm) return false;
+        try {
+            return Automations.hasKeyTrigger(code);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
      * Handles one key event. Returns a log text when an automation consumed it, or null when
      * the key should go on to the bindings. Runs on the key loop.
      */

@@ -889,6 +889,11 @@ object KeyMapDispatcher {
             // down. refresh() runs off the input thread, so registering/unhooking
             // the observer here never touches the input path.
             if (enabled) startWatching() else stopWatching()
+            // The exclusive-capture bridge listens only while that setting is on. Enabling it
+            // with keymap already on reaches us through the watcher at once; enabling both at
+            // the same time through the re-enable poll. Until then keys pass unchanged.
+            com.overdrive.app.keygrab.KeyGrabBridge.setListening(
+                enabled && keymap.optBoolean("exclusiveCapture", false))
             // Self-clean transient gesture state against the NEW snapshot. If a
             // config edit disabled keymap or removed/disabled the "long" for a
             // keycode mid-gesture, its suppressLongUntilUp entry would otherwise be
