@@ -48,6 +48,19 @@ public class MultiPhoneProximityPolicyAbsentPhoneTest {
     }
 
     @Test
+    public void strictWalkAwayRequiresConfirmedDepartureForEachPreviouslyConnectedPhone() {
+        for (boolean neverConnected : new boolean[]{true, false}) {
+            MultiPhoneProximityPolicy.Observation dropped = new MultiPhoneProximityPolicy.Observation(
+                    true, false, false, UNKNOWN, -1, false, true, true, neverConnected,
+                    NOW - GRACE, NOW, NOW - STALE - 1, true);
+            assertEquals(neverConnected, all(departing(), dropped));
+        }
+        MultiPhoneProximityPolicy.Observation confirmed = new MultiPhoneProximityPolicy.Observation(
+                true, false, false, AWAY, NOW, true, true, true, false, NOW - GRACE, NOW, -1, true);
+        assertTrue(all(departing(), confirmed));
+    }
+
+    @Test
     public void grace15sAndRadioOnBeforeANeverConnectedPhoneCountsAsAway() {
         // 20 Oct (snappy locks): 15 s, down from 60 s.
         assertEquals(15_000L, GRACE);

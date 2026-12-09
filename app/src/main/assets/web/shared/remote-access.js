@@ -24,7 +24,7 @@ var RemoteAccess = (function () {
     var fields = [
         'raDeviceSelect', 'raNearThreshold', 'raAwayThreshold', 'raMedianSeconds',
         'raDwellSeconds', 'raCooldownSeconds', 'raNearWindowSeconds', 'raNearDwellSeconds', 'raLearningMode',
-        'raUnlockOnArrival', 'raLockOnDeparture', 'raKeepBluetoothOn',
+        'raUnlockOnArrival', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
         'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment', 'raKeyFobD50fLock',
@@ -245,6 +245,7 @@ var RemoteAccess = (function () {
         el('raPhonePriority').checked = config.keyFobEnabled === true && config.phonePriority === true;
         el('raLockWithKeyInside').checked = config.keyFobEnabled === true && config.lockWithKeyInside === true;
         el('raLockOnDeparture').checked = !!config.lockEnabled;
+        el('raSealion7RequireAwayBeforeDisconnect').checked = config.sealion7RequireAwayBeforeDisconnect === true;
         el('raRestrictLockSafeZones').checked = config.restrictLockToOutsideSafeZones === true;
         el('raRestrictUnlockSafeZones').checked = config.restrictUnlockToOutsideSafeZones === true;
         el('raParkedBluetoothSafeZones').checked = config.parkedBluetoothSafeZoneEnabled === true;
@@ -718,6 +719,9 @@ var RemoteAccess = (function () {
             config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
             config.keyFobD50fLock = config.keyFobD50fExperiment && el('raKeyFobD50fLock').checked;
         }
+        if (sealion7WalkAwayOffered()) {
+            config.sealion7RequireAwayBeforeDisconnect = el('raSealion7RequireAwayBeforeDisconnect').checked;
+        }
         config.phones = state.phones.map(copy);
         if (!config.advancedMode) {
             // Basic mode runs server defaults while retaining the user's
@@ -807,6 +811,9 @@ var RemoteAccess = (function () {
         // 20 Oct: the phones' trigger is an Advanced control; normal mode runs the default (near).
         el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||
             !el('raAdvancedMode').checked;
+        var sealion7WalkAway = sealion7WalkAwayOffered();
+        el('raSealion7WalkAwayRule').hidden = !sealion7WalkAway;
+        el('raSealion7RequireAwayBeforeDisconnect').disabled = !state.ready || state.saving || !sealion7WalkAway;
         var fobDraft = el('raKeyFobEnabled').checked;
         el('raKeyFobD50fRule').hidden = !d50fExperimentOffered();
         el('raKeyFobD50fExperiment').disabled = !state.ready || state.saving || !d50fExperimentOffered();
@@ -881,10 +888,15 @@ var RemoteAccess = (function () {
             tr('lock_keyfob_priority_phone_detail', 'Confirmed keyfob departure takes priority over phone presence. Phone-only locking requires every active phone to be freshly Away and confirmed keyfob absence. Power and closures are checked.') :
             tr('lock_keyfob_priority_phone_nowait_detail', 'Confirmed keyfob departure takes priority over phone presence. Phone-only locking requires every active phone to be freshly Away; a fresh keyfob detection or a key found inside blocks it. Power and closures are checked.')) :
             tr('lock_keyfob_priority_detail', 'Lock after confirmed keyfob departure, independently of phone presence. Unknown keyfob results block locking. Power and closures are checked.');
-        return phones ?
-            tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.') +
+        var requireAway = sealion7WalkAwayOffered() && el('raSealion7RequireAwayBeforeDisconnect').checked;
+        return phones ? (requireAway ?
+            tr('sealion7_walk_away_lock_detail', 'Every active phone must be freshly Away. A disconnection can confirm departure only after an Away signal.') :
+            tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.')) +
                 (fob ? ' ' + tr('lock_keyfob_near_veto_detail', 'A fresh nearby keyfob also blocks phone-only locking.') : '') :
             tr('lock_no_active_sources', 'Departure locking is inactive. Enable parked Bluetooth with an approved phone, or enable keyfob departure locking.');
+    }
+    function sealion7WalkAwayOffered() {
+        return !!(state.status && state.status.capabilities && state.status.capabilities.sealion7WalkAwaySupported === true);
     }
     function d50fExperimentOffered() {
         return !!(state.status && state.status.capabilities && state.status.capabilities.keyFobD50fExperiment === true);
@@ -952,6 +964,8 @@ var RemoteAccess = (function () {
             return tr('phone_disconnection_pending', 'Disconnected · confirming departure');
         if (reason === 'connection_proof_unavailable')
             return tr('phone_connection_unconfirmed_detail', 'Vehicle Bluetooth connection state is unconfirmed. Automatic actions are paused.');
+        if (reason === 'disconnected_without_recent_away_signal')
+            return tr('phone_disconnection_without_away', 'Phone disconnected without repeated Away readings. Walk-away locking is paused.');
         if (reason === 'disconnected_without_connection_history')
             return tr('phone_disconnection_waiting_history', 'Phone disconnected · waiting for a verified connection');
         if (reason === 'missing_signal')

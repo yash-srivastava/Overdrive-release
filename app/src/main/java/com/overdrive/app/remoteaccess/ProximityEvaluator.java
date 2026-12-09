@@ -40,9 +40,8 @@ public final class ProximityEvaluator {
 
     /**
      * Native disconnection confirmation (20 Oct, snappy locks): a confirmed-disconnection departure needs
-     * this many consecutive not-connected native reads, spanning at least the greater of
-     * {@link #DISCONNECTION_CONFIRM_SPAN_MS} and the configured departure confirmation. Before 20 Oct the
-     * rule was three reads over six seconds; its shape is otherwise unchanged.
+     * this many consecutive not-connected native reads, spanning at least
+     * {@link #DISCONNECTION_CONFIRM_SPAN_MS}. The configured departure dwell must also be met.
      */
     public static final int DISCONNECTION_CONFIRM_READS = 2;
     public static final long DISCONNECTION_CONFIRM_SPAN_MS = 2_000;
@@ -219,6 +218,7 @@ public final class ProximityEvaluator {
     }
 
     private final Config config;
+    private final boolean requireAwayBeforeDisconnect;
     private final ArrayDeque<Sample> samples = new ArrayDeque<>();
     private final ArrayDeque<Sample> arrivalSamples = new ArrayDeque<>();
     private final ArrayDeque<Sample> nearRunSamples = new ArrayDeque<>();
@@ -243,11 +243,23 @@ public final class ProximityEvaluator {
     private long lastEvidenceMs = -1, lastConnectionProofMs = -1;
     private long disconnectedSinceMs = -1, lastDisconnectedMs = -1;
     private int disconnectionSamples;
+    private long connectedAwaySinceMs = -1;
+    private int connectedAwaySamples;
+    private boolean continuingRssiDeparture;
     private long nextEpisodeId, episodeId;
 
     public ProximityEvaluator(Config config) {
+        this(config, false);
+    }
+
+    /**
+     * If enabled, native disconnection must follow consecutive weak connected readings
+     * from a Near visit. Both phases contribute to the configured departure dwell.
+     */
+    public ProximityEvaluator(Config config, boolean requireAwayBeforeDisconnect) {
         if (config == null) throw new IllegalArgumentException("Config is required");
         this.config = config;
+        this.requireAwayBeforeDisconnect = requireAwayBeforeDisconnect;
     }
 
     /**
@@ -281,6 +293,7 @@ public final class ProximityEvaluator {
         }
         if (address == null) return unknown(nowMs, "no_device");
         if (!vehicleEligible) return unknown(nowMs, "vehicle_ineligible");
+        boolean freshConnectedProof = false;
         if (legacy) {
             if (connectionModeGeneration != null) clearSignal("connection_proof_unavailable");
             if (!connected) return unknown(nowMs, "disconnected");
@@ -299,6 +312,9 @@ public final class ProximityEvaluator {
             if (!connected) return observeDisconnection(proof, nowMs);
             if (lastConnectionProofMs >= 0 && proof.observedAtElapsedMs < lastConnectionProofMs)
                 return unknown(nowMs, "connection_proof_replayed");
+            if (lastConnectionProofMs >= 0 && nowMs - lastConnectionProofMs > config.staleMs)
+                clearConnectedAwayRun();
+            freshConnectedProof = proof.observedAtElapsedMs > lastConnectionProofMs;
             lastConnectionProofMs = proof.observedAtElapsedMs;
             trustedConnectionSeen = true;
             boolean returning = confirmedDisconnection || disconnectedSinceMs >= 0;
@@ -330,6 +346,7 @@ public final class ProximityEvaluator {
             samples.removeFirst();
         }
         medianRssi = median();
+        if (requireAwayBeforeDisconnect) observeConnectedAway(rssi, nowMs, freshConnectedProof);
         if (config.separateNearConfirmation) {
             arrivalSamples.addLast(new Sample(nowMs, rssi));
             while (arrivalSamples.size() > 3
@@ -395,8 +412,14 @@ public final class ProximityEvaluator {
             return unknown(nowMs, "connection_proof_replayed");
         if (proof.observedAtElapsedMs == lastConnectionProofMs)
             return result(nowMs, Event.NONE, "duplicate_connection_proof");
-        lastConnectionProofMs = proof.observedAtElapsedMs;
         if (!trustedConnectionSeen) return unknown(nowMs, "disconnected_without_connection_history");
+        if (requireAwayBeforeDisconnect && disconnectedSinceMs < 0) {
+            if (connectedAwaySamples < MIN_CONFIRMING_SAMPLES
+                    || nowMs - lastConnectionProofMs > config.staleMs)
+                return unknown(nowMs, "disconnected_without_recent_away_signal");
+            continuingRssiDeparture = stableState == State.AWAY && lockEpisodeEligible;
+        }
+        lastConnectionProofMs = proof.observedAtElapsedMs;
         boolean alreadyConfirmed = confirmedDisconnection;
         samples.clear();
         arrivalSamples.clear();
@@ -413,9 +436,10 @@ public final class ProximityEvaluator {
         }
         lastDisconnectedMs = lastEvidenceMs = proof.observedAtElapsedMs;
         if (disconnectionSamples < Integer.MAX_VALUE) disconnectionSamples++;
+        long departureSinceMs = requireAwayBeforeDisconnect ? connectedAwaySinceMs : disconnectedSinceMs;
         if (disconnectionSamples < DISCONNECTION_CONFIRM_READS
-                || lastDisconnectedMs - disconnectedSinceMs
-                        < Math.max(DISCONNECTION_CONFIRM_SPAN_MS, config.stableMs)) {
+                || lastDisconnectedMs - disconnectedSinceMs < DISCONNECTION_CONFIRM_SPAN_MS
+                || lastDisconnectedMs - departureSinceMs < config.stableMs) {
             stableState = State.UNKNOWN;
             lockEpisodeEligible = false;
             evidenceKind = "unknown";
@@ -428,8 +452,24 @@ public final class ProximityEvaluator {
         armed = true;
         confirmedNearVisit = false;
         evidenceKind = reason = "confirmed_disconnection";
-        if (!alreadyConfirmed) episodeId = ++nextEpisodeId;
-        return result(nowMs, alreadyConfirmed ? Event.NONE : Event.DEPARTURE, reason, true);
+        boolean newDeparture = !alreadyConfirmed && !continuingRssiDeparture;
+        if (newDeparture) episodeId = ++nextEpisodeId;
+        return result(nowMs, newDeparture ? Event.DEPARTURE : Event.NONE, reason, true);
+    }
+
+    private void observeConnectedAway(int rssi, long nowMs, boolean freshProof) {
+        if ((!confirmedNearVisit && !lockEpisodeEligible)
+                || rssi > config.awayThreshold || medianRssi > config.awayThreshold) {
+            clearConnectedAwayRun();
+        } else if (freshProof) {
+            if (connectedAwaySamples == 0) connectedAwaySinceMs = nowMs;
+            if (connectedAwaySamples < MIN_CONFIRMING_SAMPLES) connectedAwaySamples++;
+        }
+    }
+
+    private void clearConnectedAwayRun() {
+        connectedAwaySinceMs = -1;
+        connectedAwaySamples = 0;
     }
 
     private Snapshot observeSeparateNear(int rssi, long nowMs) {
@@ -574,6 +614,7 @@ public final class ProximityEvaluator {
         arrivalEpisodeEligible = lockEpisodeEligible = false;
         episodeId = 0;
         clearDisconnection();
+        clearConnectedAwayRun();
         evidenceKind = "unknown";
         stableState = State.UNKNOWN;
         clearCandidate();
@@ -593,6 +634,7 @@ public final class ProximityEvaluator {
         confirmedDisconnection = false;
         disconnectedSinceMs = lastDisconnectedMs = -1;
         disconnectionSamples = 0;
+        continuingRssiDeparture = false;
     }
 
     private void clearRssiForReconnect() {
@@ -608,6 +650,7 @@ public final class ProximityEvaluator {
         arrivalEpisodeEligible = lockEpisodeEligible = false;
         evidenceKind = "unknown";
         clearCandidate();
+        clearConnectedAwayRun();
     }
 
     private Snapshot result(long nowMs, Event event, String resultReason) {
