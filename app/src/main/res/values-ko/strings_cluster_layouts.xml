@@ -51,4 +51,20 @@
     <string name="cluster_layouts_choose_app">앱 선택</string>
     <string name="cluster_layouts_app_label">앱</string>
     <string name="cluster_layouts_dpi_help">기본값은 160 DPI입니다. 값이 클수록 앱 컨트롤이 더 커집니다.</string>
+    <string name="cluster_layouts_reason_stopped">멈췄습니다</string>
+    <string name="cluster_layouts_reason_preparing">레이아웃 준비</string>
+    <string name="cluster_layouts_reason_invalid_preset">이 레이아웃은 유효하지 않습니다.</string>
+    <string name="cluster_layouts_reason_cancelled">레이아웃 시작이 취소되었습니다.</string>
+    <string name="cluster_layouts_reason_projection_closed">클러스터 투영이 종료되었습니다.</string>
+    <string name="cluster_layouts_reason_projection_not_open">클러스터 프로젝션이 열리지 않았습니다.</string>
+    <string name="cluster_layouts_reason_display_not_ready">계기판 디스플레이가 준비되지 않았습니다.</string>
+    <string name="cluster_layouts_reason_previous_pending">이전 레이아웃은 아직 정리 중입니다.</string>
+    <string name="cluster_layouts_reason_presets_limit">레이아웃은 최대 16개까지 저장할 수 있습니다. 기존 레이아웃을 삭제하면 새로운 레이아웃이 저장됩니다.</string>
+    <string name="cluster_layouts_reason_save_failed">레이아웃을 저장할 수 없습니다.</string>
+    <string name="cluster_layouts_reason_preset_not_found">이 레이아웃은 더 이상 존재하지 않습니다.</string>
+    <string name="cluster_layouts_reason_app_not_started">앱이 해당 창에서 시작되지 않았습니다.</string>
+    <string name="cluster_layouts_reason_app_not_shown">앱이 화면에 계속 표시되지 않았습니다.</string>
+    <string name="cluster_layouts_reason_target_changed">계기판 표시가 변경되었거나 확인할 수 없었습니다.</string>
+    <string name="cluster_layouts_reason_car_off">차의 시동이 꺼져 있었다</string>
+    <string name="cluster_layouts_reason_unexpected">예기치 않은 오류(%1$s)</string>
 </resources>
