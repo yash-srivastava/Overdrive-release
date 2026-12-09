@@ -3111,7 +3111,8 @@
     },
     "event_delete_failed": "Couldn't delete this event. Try again.",
     "event_front_left": "Couldn't delete the dashcam front video. It now shows on its own.",
-    "select_limit": "You can select up to {max} events at a time."
+    "select_limit": "You can select up to {max} events at a time.",
+    "front_starts_later": "Dashcam front starts {seconds} s later"
   },
   "surveillance": {
     "deterrent_zone": "Deterrent zone",

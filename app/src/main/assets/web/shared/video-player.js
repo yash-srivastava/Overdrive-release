@@ -56,6 +56,11 @@
                         <svg viewBox="0 0 24 24"><g class="q2x2"><rect class="qcell" x="3" y="3" width="8" height="8"/><rect class="qcell" x="13" y="3" width="8" height="8"/><rect class="qcell" x="3" y="13" width="8" height="8"/><rect class="qcell lit" x="13" y="13" width="8" height="8"/></g><g class="qdash"><rect class="qcell" x="3" y="3" width="18" height="9"/><rect class="qcell lit" x="3" y="14" width="5" height="7"/><rect class="qcell" x="9.5" y="14" width="5" height="7"/><rect class="qcell" x="16" y="14" width="5" height="7"/></g></svg>
                     </button>
                 </div>
+                <!-- Events: the camera on screen; tap for the other one at the same moment (events.js toggleSource). -->
+                <button type="button" class="vp-src" id="videoSourceBtn" hidden onclick="BYD.events.toggleSource()" data-i18n-attr="title:tlview.sourceSwitch;aria-label:tlview.sourceSwitch" title="Switch camera source" aria-label="Switch camera source">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16H3m0 0 4 4m-4-4 4-4M17 8h4m0 0-4-4m4 4-4 4M3 16h13M21 8H8"/></svg><span id="videoSourceLabel"></span>
+                </button>
+                <div class="vp-src-hint" id="videoSourceHint" role="status" hidden></div>
             </div>
             <!-- ============================================================
                  Custom transport — lives OUTSIDE .video-player so quadrant

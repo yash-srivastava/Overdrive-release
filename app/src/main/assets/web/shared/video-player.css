@@ -1366,3 +1366,30 @@ html.video-modal-open #bydThemePicker {
 @media (prefers-reduced-motion: reduce) {
     .video-container { animation: none; }
 }
+
+/* Events (#1656): the camera on screen, top-left (the quadrant bar owns top-right); same glass, hides with the bar. */
+.vp-src {
+    position: absolute; top: 12px; left: 12px; z-index: 15;
+    display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px;
+    border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.65);
+    color: #FFFFFF; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); -webkit-tap-highlight-color: transparent;
+    transition: opacity 240ms cubic-bezier(0.05, 0.7, 0.1, 1), transform 240ms cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+.vp-src[hidden] { display: none; }
+.vp-src svg { width: 16px; height: 16px; }
+.quadrant-bar.hidden + .vp-src { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+@media (pointer: coarse) { .vp-src { min-height: 44px; } }
+:root[data-android-embed="1"] .vp-src { min-height: 56px; padding: 0 20px; font-size: 16px; }
+.video-container:fullscreen .vp-src,
+.video-container.is-fullscreen .vp-src {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px); left: calc(env(safe-area-inset-left, 0px) + 12px); z-index: 20;
+}
+.vp-src-hint {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 15; pointer-events: none;
+    padding: 10px 18px; border-radius: 999px; background: rgba(0, 0, 0, 0.65); color: #FFFFFF; font-size: 15px;
+}
+.vp-src-hint[hidden] { display: none; }
+/* The dashcam front video is one camera: no quadrant bar, no quadrant zoom. */
+.video-player.vp-front .quadrant-bar { visibility: hidden; }
+.video-player.vp-front video { transform: none; }

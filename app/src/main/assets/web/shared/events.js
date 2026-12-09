@@ -109,6 +109,8 @@ BYD.events = {
     _quadrantHideTimer: null,
     _activeRecordingKey: null,
     _activeRecording: null,
+    // Events: the dashcam front video is on screen; kept across Prev/Next, reset on close.
+    _srcFront: false,
     _recordingNavBusy: false,
     _recordingNavSerial: 0,
     _recordingNavBoundary: { '-1': false, '1': false },
@@ -2818,9 +2820,10 @@ BYD.events = {
         document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
         document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + this._sizeText(rec.size, rec.sizeFormatted);
         
+        const file = this._sourceFile(rec);
         const downloadBtn = document.getElementById('downloadBtn');
-        downloadBtn.href = rec.videoUrl;
-        downloadBtn.download = rec.filename;
+        downloadBtn.href = file.videoUrl;
+        downloadBtn.download = file.filename;
         
         const player = document.getElementById('videoPlayer');
         this._cancelWatchedTimer();
@@ -2829,7 +2832,8 @@ BYD.events = {
         this._bindWatchedTracking(player);
         player.setAttribute('playsinline', '');
         player.setAttribute('webkit-playsinline', '');
-        player.src = rec.videoUrl;
+        player.src = file.videoUrl;
+        this._paintSource(rec);
         document.getElementById('videoModal').classList.add('active');
         player.load();
         this._activeRecordingKey = this.recordingKey(rec);
@@ -2860,7 +2864,59 @@ BYD.events = {
 
         // Load event-timeline marker overlay for this recording (the
         // scrubber itself stays visible even with no markers).
-        this.loadTimeline(rec, player);
+        this.loadTimeline(file, player);
+    },
+
+    /** The video of rec on screen: its dashcam front video when the user switched to it. */
+    _sourceFile(rec) {
+        const front = this._srcFront && this._eventPartners(rec)[0];
+        return front || rec;
+    },
+
+    _paintSource(rec) {
+        const partner = this._eventPartners(rec)[0];
+        const btn = document.getElementById('videoSourceBtn');
+        const wrap = document.getElementById('videoPlayerWrap');
+        if (wrap) wrap.classList.toggle('vp-front', !!(partner && this._srcFront));
+        if (!btn) return;
+        btn.hidden = !partner;
+        document.getElementById('videoSourceLabel').textContent =
+            BYD.i18n.t(partner && this._srcFront ? 'tlview.sourceOem' : 'tlview.sourceMosaic');
+    },
+
+    /** Events: switch between the 360° video and its dashcam front video at the same moment (front = 360° − offset). */
+    toggleSource() {
+        const rec = this._activeRecording;
+        const partner = rec && this._eventPartners(rec)[0];
+        if (!partner) return;
+        const player = document.getElementById('videoPlayer');
+        const offset = (partner.offsetMs || 0) / 1000;
+        const now = player.currentTime || 0;
+        const playing = !player.paused;
+        this._srcFront = !this._srcFront;
+        const at = this._srcFront ? Math.max(0, now - offset) : now + offset;
+        const file = this._sourceFile(rec);
+        const downloadBtn = document.getElementById('downloadBtn');
+        downloadBtn.href = file.videoUrl;
+        downloadBtn.download = file.filename;
+        this._paintSource(rec);
+        player.addEventListener('loadedmetadata', () => {
+            player.currentTime = Math.min(at, player.duration || at);
+            if (playing) Promise.resolve(player.play()).catch(function() {});
+        }, { once: true });
+        player.src = file.videoUrl;
+        player.load();
+        this.loadTimeline(file, player);
+        // Before the dashcam front video starts, it plays from 0:00 and says when it starts.
+        const hint = document.getElementById('videoSourceHint');
+        clearTimeout(this._sourceHintTimer);
+        if (hint) hint.hidden = true;
+        if (hint && this._srcFront && now < offset) {
+            hint.textContent = BYD.i18n.t('events.front_starts_later', { seconds: Math.round(offset - now) });
+            hint.hidden = false;
+            this._sourceHintTimer = setTimeout(() => { hint.hidden = true; }, 2000);
+        }
+        this.showQuadrantBar();
     },
     
     _startClipPlayback(player) {
@@ -2916,6 +2972,12 @@ BYD.events = {
 
     closeVideo() {
         this._clipAudioStart = null;
+        this._srcFront = false;
+        clearTimeout(this._sourceHintTimer);
+        const sourceHint = document.getElementById('videoSourceHint');
+        if (sourceHint) sourceHint.hidden = true;
+        const sourceWrap = document.getElementById('videoPlayerWrap');
+        if (sourceWrap) sourceWrap.classList.remove('vp-front');
         this._cancelPlaylistRequest();
         const playlistSettings = document.getElementById('videoPlaylistSettings');
         if (playlistSettings) playlistSettings.open = false;
