@@ -1784,6 +1784,15 @@ public class Automations {
 
     public static Value getStateValue(EventData key) {
         if (key == null) return null;
+        // LIVE conditions: no publisher stores these in the state map; their value is read
+        // from the system at the moment a condition (or ${signal:...} reference) asks for it.
+        // Outside STATE_LOCK because it is a binder call.
+        if (com.overdrive.app.automation.condition.AppWindowCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.AppWindowCondition.liveValue(key);
+        }
+        if (com.overdrive.app.automation.condition.AudioModeCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.AudioModeCondition.liveValue(key);
+        }
         synchronized (STATE_LOCK) {
             if (isStateExpired(key, System.currentTimeMillis())) return null;
             return state.get(key);

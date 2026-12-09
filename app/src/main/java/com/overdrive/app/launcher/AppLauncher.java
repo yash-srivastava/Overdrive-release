@@ -1172,7 +1172,7 @@ public final class AppLauncher {
      * <p>Package-private so the same-package {@link ClusterCast} can reuse this
      * trusted resolver for the projection-aware driver-cluster launch.
      */
-    static String resolveLauncherComponent(String pkg) {
+    public static String resolveLauncherComponent(String pkg) {
         Context ctx = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
         if (ctx != null) {
             try {
