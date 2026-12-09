@@ -17,7 +17,7 @@ import java.util.concurrent.Executors;
  *
  * <p>On a key's DOWN, {@link Automations#matchKeyNow} picks the first automatic automation
  * with a "Steering-wheel key" trigger for that key whose conditions hold now. When one
- * matches, the DOWN is consumed, its top-level "Send media key to app" actions run here on
+ * matches, the DOWN is consumed, its top-level "Media key to app" actions run here on
  * the key thread (with the pressed key), and its other actions run in order on a separate
  * single-thread executor through {@link Automations#runKeyActions}. The keycode is remembered
  * so its REPEATs and its UP are consumed too. When none matches, the key goes on to the
