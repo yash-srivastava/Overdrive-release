@@ -60,6 +60,8 @@ public class BydEvent {
     public static final EventData LOCK = new EventData("lock");
     /** Trusted-phone proximity presence, independent of the vehicle lock actuator. */
     public static final EventData PROXIMITY_PRESENCE = new EventData("proximityPresence");
+    /** Physical key fob evidence, separate from trusted-phone proximity. */
+    public static final EventData KEY_FOB_PROXIMITY = new EventData("keyFobProximity");
     // "fob" for 2 minutes after a key-fob unlock press, and for the rest of a drive started in that
     // time; otherwise "none". DiLink 3 only (BydDataCollector key fob channel).
     public static final EventData UNLOCK_SOURCE = new EventData("unlockSource");

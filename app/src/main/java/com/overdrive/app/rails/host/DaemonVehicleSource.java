@@ -67,6 +67,21 @@ final class DaemonVehicleSource implements RailsHost.Source {
     static final long CONFIG_MS = 5_000L;
     private static final long ENV_MS = 60_000L;
     /**
+     * lv2-ambientaccent: the car's ambient palette is a fact of its trim. A DiLink 3/4 car's is one SDK getter: read again
+     * this often once known, and every minute until then. A DiLink 5 car's comes over the app bridge, read in the
+     * background by the vehicle page's handler, which keeps it: looked at every couple of seconds (a memory read) until
+     * that read lands, and never read again once it has.
+     */
+    static final long AMBIENT_PALETTE_MS = 10 * 60_000L;
+    static final long AMBIENT_PALETTE_RETRY_MS = 60_000L;
+    static final long AMBIENT_PALETTE_DI5_WAIT_MS = 2_000L;
+
+    /** lv2-ambientaccent: how often the reader looks at the ambient palette (Long.MAX_VALUE: not again). */
+    static long ambientPalettePeriod(boolean known, boolean di5) {
+        if (known) return di5 ? Long.MAX_VALUE : AMBIENT_PALETTE_MS;
+        return di5 ? AMBIENT_PALETTE_DI5_WAIT_MS : AMBIENT_PALETTE_RETRY_MS;
+    }
+    /**
      * The car's light sensor, for the launcher's Auto day/night: a new reading must hold 20 s there before it counts,
      * so this is fresh enough and cheap (one SDK getter).
      */
@@ -102,6 +117,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private long energyModeAt; // lv2-drive2
     private long powerAt; // lv2-power
     private long lightAt, displayDayNightAt;
+    private long ambientAt; // lv2-ambientaccent
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
     private int loggedLightBand = Integer.MAX_VALUE, loggedDisplayDayNight = Integer.MAX_VALUE,
             loggedSun = Integer.MAX_VALUE;
@@ -187,6 +203,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         String modelName;
         int paintArgb;
         int interiorArgb;
+        int[] ambientPalette; // lv2-ambientaccent: ARGB, shared, never changed; null unknown
         int phev = UNKNOWN;
         int rightHandDrive = UNKNOWN;
         int thermalLevel = UNKNOWN;
@@ -214,6 +231,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             sentryLastEventId = o.sentryLastEventId; sentryLastEventStill = o.sentryLastEventStill; // lv2-sentry
             modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev; rightHandDrive = o.rightHandDrive;
             interiorArgb = o.interiorArgb;
+            ambientPalette = o.ambientPalette; // lv2-ambientaccent
             thermalLevel = o.thermalLevel; socTempC = o.socTempC; frontLow = o.frontLow; frontHigh = o.frontHigh;
             rearLow = o.rearLow; rearHigh = o.rearHigh; critical = o.critical;
             brake = o.brake; brakeAtMs = o.brakeAtMs; energyMode = o.energyMode; // lv2-drive2
@@ -241,6 +259,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         sampleTyres(out, vd);
         sampleClimate(out, vd, di5);
         sampleLamps(out, vd, di5);
+        sampleAmbient(out, vd);
         sampleAdas(out, collector, now);
         if (scripted) debug.sample(out, now);
     }
@@ -279,6 +298,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.modelName = s.modelName;
         out.paintArgb = s.paintArgb;
         out.interiorArgb = s.interiorArgb;
+        out.ambientPalette = s.ambientPalette; // lv2-ambientaccent
         out.phev = s.phev;
         out.rightHandDrive = s.rightHandDrive;
         out.recording = s.recording;
@@ -577,6 +597,16 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.lampsKnown = known;
     }
 
+    /**
+     * lv2-ambientaccent: the colour the ambient light shows, for the launcher's accent: the colour index the collector
+     * holds (its poll and the car's colour events) in the palette the reader found; 0 while either is unknown or the
+     * light is switched off.
+     */
+    private static void sampleAmbient(VehicleSnapshot out, BydVehicleData vd) {
+        out.ambientArgb = vd == null ? 0 : com.overdrive.app.byd.light.AmbientPalette.shownArgb(
+                vd.ambientColourKnown, vd.ambientColour, vd.ambientEnabled, out.ambientPalette);
+    }
+
     private void sampleAdas(VehicleSnapshot out, BydDataCollector collector, long now) {
         AdasCanSnapshot s = adasSnapshot(collector, now);
         Fresh<AccState> acc = s.getAcc();
@@ -793,6 +823,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readLight(collector);
             changed = true;
         }
+        if (due(now, ambientAt, ambientPalettePeriod(next.ambientPalette != null, di5))) {
+            ambientAt = now;
+            readAmbientPalette(collector, di5);
+            changed = true;
+        }
         if (changed) {
             synchronized (shared) {
                 shared.copyFrom(next);
@@ -813,12 +848,32 @@ final class DaemonVehicleSource implements RailsHost.Source {
         energyModeAt = 0L; // lv2-drive2
         powerAt = 0L; // lv2-power
         lightAt = displayDayNightAt = 0L;
+        if (next.ambientPalette == null) ambientAt = 0L; // lv2-ambientaccent: a known palette is the trim's, kept
         eventsTotal = -1L;
         latestEvent = null; // lv2-sentry
     }
 
     private static boolean due(long now, long at, long period) {
         return at == 0L || now - at >= period || now < at;
+    }
+
+    /**
+     * lv2-ambientaccent: the palette the car's ambient colour index means (AmbientPalette.carPalette), kept when it is
+     * the same, so the feed's snapshots share one array; logged when it changes.
+     */
+    private void readAmbientPalette(BydDataCollector collector, boolean di5) {
+        int[] palette;
+        try {
+            palette = di5 ? com.overdrive.app.server.VehicleControlApiHandler.diLink5AmbientArgb()
+                    : collector == null ? null
+                    : com.overdrive.app.byd.light.AmbientPalette.carPalette(collector.ambientColourCount(), false, null);
+        } catch (Throwable unavailable) {
+            palette = null;
+        }
+        if (java.util.Arrays.equals(palette, next.ambientPalette)) return;
+        next.ambientPalette = palette;
+        LauncherAccent.carPalette(palette);
+        log.info("Launcher ambient palette: " + (palette == null ? "unknown" : palette.length + " colours"));
     }
 
     // ── lv2-drive2: the brakes and the EV/HEV choice ───────────────────────────────────────────────────────────────

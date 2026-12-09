@@ -3724,8 +3724,9 @@ object UnifiedConfigManager {
         )
     }
 
-    /** In-process selection for display-frame reads. Unloaded and unconfirmed models are unavailable. */
-    internal fun cachedUserSelectedVehicleModelIs(expected: String): Boolean {
+    /** Unloaded and unconfirmed models are unavailable. */
+    @JvmStatic
+    fun cachedUserSelectedVehicleModelIs(expected: String): Boolean {
         val vehicle = cachedConfig?.optJSONObject("vehicle") ?: return false
         val id = vehicle.optString("modelId")
         val source = VehicleModelSelection.normalizeSource(vehicle.optString("modelSource"), id)

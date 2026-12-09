@@ -734,9 +734,12 @@
         if (mode === 'timeline') enter(); else leave();
     }
     function paintToggle() {
+        // The list has two buttons, Videos and Events: html[data-list-group] (events.js) says which one is in effect.
         var btns = doc.querySelectorAll('[data-tlv-mode]');
+        var group = doc.documentElement.getAttribute('data-list-group') === 'event' ? 'event' : 'video';
         for (var i = 0; i < btns.length; i++) {
-            var on = btns[i].getAttribute('data-tlv-mode') === V.mode;
+            var on = btns[i].getAttribute('data-tlv-mode') === V.mode
+                && (V.mode !== 'list' || (btns[i].getAttribute('data-list-group') || 'video') === group);
             btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
             btns[i].classList.toggle('tlv-on', on);
         }
