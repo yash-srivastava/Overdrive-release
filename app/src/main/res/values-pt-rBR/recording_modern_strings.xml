@@ -31,4 +31,5 @@
     <string name="video_timeline_empty">Linha do tempo de eventos. Nenhum evento detectado.</string>
     <string name="video_timeline_events">Linha do tempo de eventos. %1$d eventos detectados. Toque para ir ao evento mais próximo.</string>
     <string name="video_timeline_selected">Evento %1$s às %2$s</string>
+    <string name="video_player_error_decoder_hint">Enquanto o OverDrive grava, a unidade central pode ficar sem decodificadores de vídeo. A visualização em linha do tempo ainda consegue reproduzir esse clipe, embora de forma mais lenta.</string>
 </resources>
