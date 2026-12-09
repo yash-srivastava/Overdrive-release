@@ -23,6 +23,17 @@
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
+        /* Multi-line variant (extra request headers): the floating label still works
+           because the textarea uses a single-space placeholder like the inputs. */
+        textarea.md-input {
+            height: auto;
+            min-height: 84px;
+            padding-top: 24px;
+            line-height: 1.45;
+            resize: vertical;
+            font-family: inherit;
+        }
+
         /* Summary tile: the existing status block styled as the mock's .r-hero.
            genai.js colours the icon inline, so its chip stays tonal instead of solid primary. */
         .ai-state { margin-bottom: var(--card-gap); }
@@ -965,6 +976,13 @@
                                     </div>
                                     <span class="md-supporting" data-i18n="genai.base_url_hint">HTTPS is recommended. HTTP is accepted for a trusted local compatible endpoint.</span>
                                 </div>
+                                <div class="md-field wide">
+                                    <div class="md-field-box">
+                                        <textarea class="md-input md-textarea" id="genAiHeaders" rows="3" maxlength="8192" placeholder=" "></textarea>
+                                        <label class="md-label" for="genAiHeaders" data-i18n="genai.custom_headers">Additional request headers</label>
+                                    </div>
+                                    <span class="md-supporting" data-i18n="genai.custom_headers_hint">Optional. One per line as Name: value, for compatible endpoints that need extra routing or session headers. Authorization and Content-Type are set automatically.</span>
+                                </div>
                                 <div class="md-field">
                                     <div class="md-field-box">
                                         <input class="md-input" id="genAiApiKey" type="password" maxlength="8192" autocomplete="off" placeholder=" ">
@@ -1313,7 +1331,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/genai.js?v=22"></script>
+    <script src="../shared/genai.js?v=23"></script>
     <script src="../shared/voice-assistant.js?v=14"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>

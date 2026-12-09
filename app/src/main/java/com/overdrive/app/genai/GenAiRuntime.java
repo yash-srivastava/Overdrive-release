@@ -668,6 +668,7 @@ public final class GenAiRuntime implements Closeable {
                     .url(url)
                     .header("User-Agent", "OverDrive/GenAI-Realtime");
             addAuthentication(config, request);
+            addCustomHeaders(config, request);
             synchronized (clientLock) {
                 ensureGenerationMatches(requestGeneration);
                 OkHttpClient base = getOrCreateClientLocked();
@@ -715,6 +716,7 @@ public final class GenAiRuntime implements Closeable {
                 .header("User-Agent", "OverDrive/GenAI")
                 .post(RequestBody.create(providerRequest.body.toString(), JSON));
         addAuthentication(config, request);
+        addCustomHeaders(config, request);
 
         Call call;
         synchronized (clientLock) {
@@ -775,6 +777,7 @@ public final class GenAiRuntime implements Closeable {
                 .header("User-Agent", "OverDrive/GenAI")
                 .post(RequestBody.create(providerRequest.body.toString(), JSON));
         addAuthentication(config, request);
+        addCustomHeaders(config, request);
 
         Call call;
         synchronized (clientLock) {
@@ -991,6 +994,26 @@ public final class GenAiRuntime implements Closeable {
             request.header("Api-Revision", "2026-05-20");
         } else if (!config.apiKey.isEmpty()) {
             request.header("Authorization", "Bearer " + config.apiKey);
+        }
+    }
+
+    /**
+     * Extra headers saved for the endpoint (routing/session headers some
+     * compatible providers need). Only the OpenAI-compatible provider gets
+     * them: the first-party runtimes own their auth and version headers, and
+     * {@code header()} would replace them.
+     */
+    private void addCustomHeaders(GenAiConfig config, Request.Builder request) {
+        if (!GenAiConfig.PROVIDER_OPENAI_COMPATIBLE.equals(config.provider)) return;
+        JSONObject headers = config.customHeaders;
+        if (headers == null || headers.length() == 0) return;
+        Iterator<String> names = headers.keys();
+        while (names.hasNext()) {
+            String name = names.next();
+            String value = headers.optString(name, "");
+            if (!name.isEmpty() && !value.isEmpty()) {
+                request.header(name, value);
+            }
         }
     }
 
