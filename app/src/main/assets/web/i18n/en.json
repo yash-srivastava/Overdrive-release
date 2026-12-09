@@ -2907,7 +2907,10 @@
     "telemetry_field_vin": "VIN",
     "values_rejected_all": "No changes applied — values rejected: {fields}",
     "kept_old_values": "{applied} — but kept old values for: {fields}",
-    "settings_not_loaded": "Could not read the saved recording settings — reload the page before changing them."
+    "settings_not_loaded": "Could not read the saved recording settings — reload the page before changing them.",
+    "list_card_title": "Recordings list",
+    "list_advanced": "Show advanced options",
+    "list_advanced_desc": "Shows file names, and lets you share, lock or delete each video of an event on its own."
   },
   "events": {
     "player_volume": "Volume",
@@ -3112,7 +3115,13 @@
     "event_delete_failed": "Couldn't delete this event. Try again.",
     "event_front_left": "Couldn't delete the dashcam front video. It now shows on its own.",
     "select_limit": "You can select up to {max} events at a time.",
-    "front_starts_later": "Dashcam front starts {seconds} s later"
+    "front_starts_later": "Dashcam front starts {seconds} s later",
+    "delete_this_video_only": "Delete this video only",
+    "delete_360_only_title": "Delete only the 360° video?",
+    "delete_360_only_body": "The dashcam front video stays and shows on its own. This can't be undone.",
+    "delete_front_only_title": "Delete only the dashcam front video?",
+    "delete_front_only_body": "The 360° video stays. This can't be undone.",
+    "delete_video_confirm": "Delete video"
   },
   "surveillance": {
     "deterrent_zone": "Deterrent zone",
@@ -6755,7 +6764,8 @@
     "line_360": "360° video",
     "line_front": "Dashcam front video",
     "is_locked": "Locked",
-    "not_locked": "Not locked"
+    "not_locked": "Not locked",
+    "lock_360_only": "Lock 360° only"
   },
   "voice_assistant": {
     "command_language": "Command language",

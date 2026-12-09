@@ -517,6 +517,33 @@
                     </div>
                 </div>
 
+                <!-- Recordings list (#1656): only once the car has dashcam clips. Advanced, so the Simple interface hides it. -->
+                <div class="card" data-tab="capture" id="recordingsListCard" data-advanced="1" style="display:none">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+                                <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                            </svg>
+                            <span data-i18n="recording.list_card_title">Recordings list</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="recording.list_advanced">Show advanced options</div>
+                                <div class="setting-desc" data-i18n="recording.list_advanced_desc">Shows file names, and lets you share, lock or delete each video of an event on its own.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="recordingsListAdvanced" disabled onchange="RecSettings.toggleListAdvanced()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Storage (location, limit, BYD CDR cleanup) lives on its own page. -->
                 <a class="card r-link-card" href="storage.html" data-tab="capture"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.storage_location_desc">Choose where to save recordings</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
 
@@ -1012,7 +1039,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

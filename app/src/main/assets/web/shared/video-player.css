@@ -1395,3 +1395,7 @@ html.video-modal-open #bydThemePicker {
 /* The dashcam front video is one camera: no quadrant bar, no quadrant zoom. */
 .video-player.vp-front .quadrant-bar { visibility: hidden; }
 .video-player.vp-front video { transform: none; }
+/* Advanced options: delete the event's video on screen, next to Download. */
+.vp-delete-one { min-height: 44px; margin: 4px 0 4px 8px; }
+[dir="rtl"] .vp-delete-one { margin: 4px 8px 4px 0; }
+.vp-delete-one[hidden] { display: none; }
