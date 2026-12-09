@@ -926,6 +926,19 @@ public final class ClusterCast {
         return castPkg != null ? castSessionGeneration : 0L;
     }
 
+    /**
+     * The display the running projection is shown on (for putting another app on top of it), or
+     * -1 when nothing is projected or the display is not known yet.
+     */
+    public static int projectionDisplayId() {
+        if (!isActive()) {
+            // An upstream cluster layout owns the projection: its physical cluster display.
+            return ClusterLayouts.isActive() ? ClusterLayouts.physicalDisplayId() : -1;
+        }
+        int d = castDisplayId;
+        return d > 0 ? d : resolveFissionDisplayId();
+    }
+
     public static synchronized boolean isActive() {
         if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.isActive();

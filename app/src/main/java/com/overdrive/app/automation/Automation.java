@@ -516,7 +516,7 @@ public class Automation {
             for (JSONObject triggerJson : migrateStaleOptions(triggersJson)) {
                 String key = triggerJson.getString("type");
                 EventCondition condition = Automations.getCondition(key);
-                if (condition == null) return null;
+                if (condition == null || !condition.canTrigger()) return null;
                 // eventData() returns null when a stored variable value is no longer a valid
                 // option (EventCondition.eventData → EnumType.isValid), e.g. an option that a
                 // later build removed. That null MUST NOT be added: it survives into the trigger
@@ -542,7 +542,7 @@ public class Automation {
                 for (JSONObject conditionJson : migrateStaleOptions(conditionsJson)) {
                     String key = conditionJson.getString("type");
                     EventCondition condition = Automations.getCondition(key);
-                    if (condition == null) return null;
+                    if (condition == null || !condition.canCondition()) return null;
                     // Same null contract as the triggers above (automationCondition() returns
                     // null on a stale option / comparator / value). A null here propagates to
                     // toJson()'s condition loop and to Automations.isEventReferenced, which

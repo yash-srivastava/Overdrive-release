@@ -1782,8 +1782,138 @@ public class Automations {
         }
     }
 
+    /** Result of {@link #matchKeyNow}: the matched automation (or none) and what was checked. */
+    public static final class KeyMatch {
+        /** Id of the first automation whose conditions held, or null when none did. */
+        public final String id;
+        /** That automation, or null. */
+        public final Automation automation;
+        /** One entry per candidate checked, in order: "name [id]: met 3ms" / "not met". */
+        public final String detail;
+        /** Wall time of the whole match, in microseconds. */
+        public final long micros;
+
+        KeyMatch(String id, Automation automation, String detail, long micros) {
+            this.id = id;
+            this.automation = automation;
+            this.detail = detail;
+            this.micros = micros;
+        }
+
+        public String label() {
+            if (automation == null) return "none";
+            String n = automation.getName();
+            return (n.isEmpty() ? "" : "'" + n + "' ") + "[" + id + "]";
+        }
+    }
+
+    /**
+     * Synchronous fast path for steering-key triggers, called from the key-grab loop on a
+     * key's DOWN. Walks the automatic-mode automations that have a
+     * {@link com.overdrive.app.automation.condition.SteeringKeyTrigger} for {@code keycode}
+     * (in id order, so the choice is stable) and returns the first whose conditions hold
+     * NOW: {@link Automation#conditionsMet} against the live condition view, i.e. the
+     * current state map plus live conditions such as the media session, read at this moment.
+     *
+     * <p>No queue, no delay, no file I/O and no else branch: the caller runs the actions. Key
+     * presses are never published into the state map, so the ordinary trigger path
+     * ({@link #stateChanged}) never sees them. Thread-safe: reads the concurrent automation
+     * map and the state under its lock only.
+     *
+     * @return null when no automation has a trigger for this key (the common case, a few
+     *         microseconds); otherwise a {@link KeyMatch} whose {@code automation} is null
+     *         when none of the candidates' conditions held
+     */
+    public static KeyMatch matchKeyNow(int keycode) {
+        long t0 = System.nanoTime();
+        EventData key = com.overdrive.app.automation.condition.SteeringKeyTrigger.event(keycode);
+        java.util.TreeMap<String, Automation> candidates = null;
+        for (Map.Entry<String, Automation> e : automations.entrySet()) {
+            Automation a = e.getValue();
+            if (a == null || a.isDisabled() || !a.isTriggered(key)) continue;
+            if (candidates == null) candidates = new java.util.TreeMap<>();
+            candidates.put(e.getKey(), a);
+        }
+        if (candidates == null) return null;
+        StringBuilder detail = new StringBuilder();
+        for (Map.Entry<String, Automation> e : candidates.entrySet()) {
+            Automation a = e.getValue();
+            long c0 = System.nanoTime();
+            boolean met;
+            String err = null;
+            try {
+                met = a.conditionsMet(conditionState);
+            } catch (Throwable t) {
+                met = false;
+                err = t.getClass().getSimpleName();
+            }
+            long cms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - c0);
+            if (detail.length() > 0) detail.append("; ");
+            String n = a.getName();
+            detail.append(n.isEmpty() ? "" : "'" + n + "' ").append('[').append(e.getKey()).append("]: ")
+                    .append(err != null ? "error " + err : met ? "met" : "not met")
+                    .append(' ').append(cms).append("ms");
+            if (met) {
+                return new KeyMatch(e.getKey(), a, detail.toString(),
+                        TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - t0));
+            }
+        }
+        return new KeyMatch(null, null, detail.toString(),
+                TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - t0));
+    }
+
+    /**
+     * Runs actions of an automation matched by {@link #matchKeyNow}, on the calling thread
+     * (the key fast path calls it from its own executor, never the key thread). Records the
+     * fire like the queue worker does (count, history, ownership token), and persists the
+     * stats every few fires.
+     */
+    public static void runKeyActions(String id, Automation automation, List<AutomationAction> actionList) {
+        if (id == null || automation == null) return;
+        automation.recordTriggered(System.currentTimeMillis());
+        long startedAt = System.nanoTime();
+        Long previousToken = CURRENT_EXECUTION_TOKEN.get();
+        String previousAutomation = CURRENT_EXECUTION_AUTOMATION.get();
+        CURRENT_EXECUTION_TOKEN.set(EXECUTION_TOKEN_SEQ.incrementAndGet());
+        CURRENT_EXECUTION_AUTOMATION.set(id);
+        try {
+            if (actionList != null && !actionList.isEmpty()) runActionList(actionList);
+            boolean succeeded = ACTION_CHAIN_SUCCEEDED.get();
+            AutomationExecutionHistory.record(id, "execution", succeeded ? "completed" : "action_failed",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt), "Steering key");
+        } catch (ThreadDeath | VirtualMachineError fatal) {
+            throw fatal;
+        } catch (Throwable t) {
+            AutomationExecutionHistory.record(id, "execution", "failed",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
+                    t.getClass().getSimpleName());
+            logger.error("Steering-key automation actions threw: " + id, t);
+        } finally {
+            if (previousToken != null) CURRENT_EXECUTION_TOKEN.set(previousToken);
+            else CURRENT_EXECUTION_TOKEN.remove();
+            if (previousAutomation != null) CURRENT_EXECUTION_AUTOMATION.set(previousAutomation);
+            else CURRENT_EXECUTION_AUTOMATION.remove();
+        }
+        if ((automation.getTriggerCount() % STATS_PERSIST_EVERY) == 0) saveToFile();
+    }
+
     public static Value getStateValue(EventData key) {
         if (key == null) return null;
+        // LIVE conditions: no publisher stores these in the state map; their value is read
+        // from the system at the moment a condition (or ${signal:...} reference) asks for it.
+        // Outside STATE_LOCK because it is a binder call.
+        if (com.overdrive.app.automation.condition.MediaSessionCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.MediaSessionCondition.liveValue(key);
+        }
+        if (com.overdrive.app.automation.condition.ClusterProjectionCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.ClusterProjectionCondition.liveValue(key);
+        }
+        if (com.overdrive.app.automation.condition.AppWindowCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.AppWindowCondition.liveValue(key);
+        }
+        if (com.overdrive.app.automation.condition.AudioModeCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.AudioModeCondition.liveValue(key);
+        }
         synchronized (STATE_LOCK) {
             if (isStateExpired(key, System.currentTimeMillis())) return null;
             return state.get(key);

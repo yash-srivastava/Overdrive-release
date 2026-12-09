@@ -406,6 +406,12 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
                 Log.d(TAG, "onKeyEvent keyCode=" + event.getKeyCode()
                         + " down=" + down + " repeat=" + event.getRepeatCount());
             }
+            // Exclusive capture: the daemon has grabbed the wheel-key device and already
+            // ran these keys through KeyMapDispatcher (via KeyGrabBridge). What reaches us
+            // from that device now is only what it forwarded on purpose, so pass it.
+            if (com.overdrive.app.keygrab.KeyGrabBridge.isForwardedEvent(event)) {
+                return false;
+            }
             return KeyMapDispatcher.INSTANCE.onKey(
                     event.getKeyCode(), down, event.getRepeatCount());
         } catch (Throwable t) {

@@ -5394,6 +5394,12 @@
     "batch_seat": "batch 2 · seat"
   },
   "keymap": {
+    "exclusive_capture": "Exclusive key capture",
+    "exclusive_capture_desc": "Take the steering-wheel keys before the car does, so a mapped key fully replaces its stock function (Phone, Mode, Mute and Voice long-press included). Unmapped keys still work as normal.",
+    "exclusive_capture_active": "Active",
+    "exclusive_capture_waiting": "Starting…",
+    "exclusive_unconfirmed": "Exclusive key capture has only been tested on a BYD Seal (DiLink 3). This car is set up as \"{0}\". Its buttons may use other codes, and some keys may not reach the head unit at all. If the wheel keys misbehave, switch this off again; turning the car off also gives the keys back to the car. Turn it on anyway?",
+    "exclusive_no_model": "no model selected",
     "act_voice_assistant": "Talk to OverDrive",
     "voice_assistant_hint": "Starts a voice command, the same as saying “OverDrive”. Works while the voice assistant is turned on in Assistant settings and the car is on.",
     "voice_assistant_direct_only": "“Talk to OverDrive” must be bound directly to a button. It can't be a sequence step or a dashboard button.",

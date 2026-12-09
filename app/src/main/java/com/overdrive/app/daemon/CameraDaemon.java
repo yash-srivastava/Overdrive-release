@@ -807,6 +807,8 @@ public class CameraDaemon {
         new Thread(httpServer::start, "HttpServer").start();
         new Thread(ipcServer, "SurveillanceIPC").start();
         new Thread(aacIngestServer, "AacIngest").start();
+        // Exclusive wheel-key capture (opt-in, keymap.exclusiveCapture). Idles until enabled.
+        com.overdrive.app.keygrab.KeyGrabDaemon.start(nativeLibDir);
 
         if (leavingDiLink5) {
             Thread avmCleanup = new Thread(() -> {

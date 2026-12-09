@@ -234,6 +234,13 @@ set_target_properties(od PROPERTIES
     LINK_FLAGS "-Wl,--gc-sections,--strip-all,--exclude-libs,ALL"
 )
 
+# ==================== keygrab library ====================
+# Exclusive steering-wheel key capture (EVIOCGRAB + uinput clone), loaded by the
+# daemon only. See keygrab/keygrab.c.
+add_library(keygrab SHARED keygrab/keygrab.c)
+target_link_libraries(keygrab log)
+target_compile_options(keygrab PRIVATE -O2 -Wall)
+
 # Optional private transport. Public builds package its verified prebuilt;
 # source builds must not also supply a jniLibs copy of the same library.
 set(OD_PRIVATE_PARKED "${CMAKE_CURRENT_SOURCE_DIR}/../../../../private/app/src/main/cpp/parked")

@@ -1512,6 +1512,25 @@ public class Actions {
                 "automation.mqtt_publish_description"));
 
         // Shell command — the free-text StringType variable is defined inside
+        // Send a command (a package-limited broadcast, in-process) to an app.
+        addAction(new AppCommandAction(
+                new Label(AppCommandAction.TYPE, "automation.app_command"),
+                "automation.app_command_description"));
+        // Open an app's window on the cluster while it projects, otherwise on the head unit.
+        addAction(new OpenAppWindowAction(
+                new Label(OpenAppWindowAction.TYPE, "automation.open_app_window"),
+                "automation.open_app_window_description"));
+
+        // Send a media key to one app's media session. From a steering-key automation the
+        // key-grab fast path runs it inline on the key thread with the pressed key.
+        addAction(new MediaKeyAction(
+                new Label(MediaKeyAction.TYPE, "automation.media_key_to_app"),
+                "automation.media_key_to_app_description"));
+        // Press a steering-wheel key on the car (through the key grab's clone when active).
+        addAction(new CarKeyAction(
+                new Label(CarKeyAction.TYPE, "automation.car_key"),
+                "automation.car_key_description"));
+
         // ShellAction. Autonomous exec, so it self-gates on the dedicated
         // automation.allowShell flag (toggle on the Automations page) at fire
         // time (off → logged no-op). Registered last so curated actions lead.
