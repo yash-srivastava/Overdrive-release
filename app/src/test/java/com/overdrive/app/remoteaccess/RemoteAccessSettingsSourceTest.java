@@ -180,10 +180,12 @@ public class RemoteAccessSettingsSourceTest {
         String body = handler.substring(refresh, handler.indexOf("\n    }\n", refresh));
         assertTrue(body.contains(
                 "if (matchedSource == null || matchedConfig != config || !matchedSource.isCurrent()\n"
+                + "                || requireAwayBeforeDisconnect != requireAwayBeforeDisconnect(config)\n"
                 + "                || !java.util.Objects.equals(presenceModeGeneration, "
                 + "DiLink5Platform.currentActiveModeGeneration())) {"));
         // Otherwise the comparison and reset are as before; only an equal comparison is remembered.
         int compare = body.indexOf("if (!disk.toString().equals(config.toString())\n"
+                + "                    || requireAwayBeforeDisconnect != requireAwayBeforeDisconnect(disk)\n"
                 + "                    || !java.util.Objects.equals(presenceModeGeneration, "
                 + "DiLink5Platform.currentActiveModeGeneration())) {\n"
                 + "                reset(disk);\n"

@@ -39,7 +39,8 @@ public class RemoteAccessApiHandlerMultiPhoneTest {
         String handler = readRepositoryFile(HANDLER);
         String reset = method(handler, RESET);
         assertTrue(reset.contains(
-                "boolean phoneRulesUnchanged = java.util.Objects.equals(presenceModeGeneration, nextModeGeneration)\n"
+                "boolean phoneRulesUnchanged = requireAwayBeforeDisconnect == nextRequireAway\n"
+                + "                && java.util.Objects.equals(presenceModeGeneration, nextModeGeneration)\n"
                 + "                && MultiPhoneProximityPolicy.canRetainPhoneRules(effectiveConfig, nextEffective);"));
         assertTrue(reset.contains("if (phoneRulesUnchanged) for (PhoneState phone : PHONES.values()) {"));
         assertTrue(reset.contains(
@@ -70,7 +71,7 @@ public class RemoteAccessApiHandlerMultiPhoneTest {
         String relay = method(handler, RELAY);
         assertTrue(relay.contains(
                 "            if (!instance.equals(phone.sourceInstance)) {\n"
-                + "                if (!adoptSourceInstance(phone, now)) {\n"
+                + "                if (!adoptSourceInstance(phone, now) || requireAwayBeforeDisconnect) {\n"
                 + "                    phone.evaluator.reset();\n"
                 + "                    phone.calibration.clear();\n"
                 + "                    phone.satisfiedEpisodeId = 0;\n"
@@ -136,7 +137,7 @@ public class RemoteAccessApiHandlerMultiPhoneTest {
                 "                    signal.optLong(\"observedAtElapsedMs\", -1), confirmedDisconnection,\n"
                 + "                    connectionKnown, radioOn, phone.firstConnectedElapsedMs < 0,\n"
                 + "                    phone.generationStartedElapsedMs, proofFresh ? phone.lastProofElapsedMs : -1,\n"
-                + "                    phone.lastNearEvidenceElapsedMs));"));
+                + "                    phone.lastNearEvidenceElapsedMs, requireAwayBeforeDisconnect));"));
         // The original conservative conversion of the departing phone's own evidence is still there.
         assertTrue(states.contains("state = ProximityEvaluator.State.TRANSITION;"));
         assertTrue(states.contains("boolean confirmedDisconnection = BluetoothProximityDecisionGuard.confirmedDisconnection("));
