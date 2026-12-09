@@ -500,7 +500,7 @@ v70.0 is the first published release since v68.1, so it also brings everything i
 #### ⭐ OverDrive Launcher Pro
 
 - **Free 14-day trial** — Try every Pro feature of the OverDrive Launcher free for 14 days on each car. No card and no account, and nothing is charged when it ends.
-- **Founders get 21 days** — Install v70.0 in its first 30 days and turn on the OverDrive Launcher within 2 days of installing it, and your trial is 21 days.
+- **Founders get 21 days** — Turn on the OverDrive Launcher by the end of 11 December 2026, wherever you are, and your trial is 21 days instead of 14. The car needs to be online by then to claim it.
 - **Pricing** — USD 2 a month or USD 16.99 a year, plus tax, sold by Dodo Payments. Subscriptions open shortly after this release, and your trial runs in the meantime.
 - **Never locks while you drive** — Without Pro, the launcher asks you to subscribe only while parked. Shift out of P and it works as before, and Use BYD launcher is always there.
 - **Works offline** — Once the car has connected to verify, Pro works offline. If the car can't check in when a period ends, Pro keeps working for 2 more days.
