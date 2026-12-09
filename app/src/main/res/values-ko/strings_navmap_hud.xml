@@ -99,4 +99,5 @@
     <string name="nav_hud_cd_trip">%1$s 도착 예정, %2$s, %3$s 남음</string>
     <!-- %1$s is a duration such as "4 min". -->
     <string name="nav_hud_cd_delay">교통 정체로 %1$s 지연</string>
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © OpenStreetMap 기여자</string>
 </resources>

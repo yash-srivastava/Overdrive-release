@@ -113,4 +113,13 @@
     <plurals name="timeline_day_cd_alerts">
         <item quantity="other">알림 %d개</item>
     </plurals>
+    <string name="timeline_source_dashcam_view">블랙박스 영상</string>
+    <string name="timeline_dashcam_view">블랙박스 영상</string>
+    <string name="timeline_dashcam_view_desc">위쪽에는 앞유리 카메라, 아래쪽에는 측면 및 후방 카메라가 배치되어 대시캠과 유사한 구성을 제공합니다. 녹화된 영상을 재생할 때 자동으로 구성되므로 주행 중에는 차량이 추가적인 작업을 수행하지 않습니다. 기능을 끄면 한 번에 하나의 카메라 영상만 볼 수 있습니다.</string>
+    <string name="timeline_cd_fullscreen">전체 화면</string>
+    <string name="timeline_cd_exit_fullscreen">전체 화면 종료</string>
+    <string name="timeline_cd_share">주식 부문</string>
+    <string name="timeline_share_unavailable">공유할 영상이 없습니다.</string>
+    <string name="timeline_share_failed">이 클립은 공유할 수 없었습니다.</string>
+    <string name="timeline_share_recording">이 영상은 아직 녹화 중입니다. 저장되면 공유해주세요.</string>
 </resources>
