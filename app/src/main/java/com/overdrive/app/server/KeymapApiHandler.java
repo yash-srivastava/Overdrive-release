@@ -493,6 +493,11 @@ public final class KeymapApiHandler {
             handleSaveConfig(out, body);
             return true;
         }
+        // Keys this car has: model gate, trigger key list, input devices, keys seen per device.
+        if (cleanPath.equals("/api/keymap/keys") && method.equals("GET")) {
+            HttpResponse.sendJson(out, com.overdrive.app.keygrab.SteeringKeys.describe().toString());
+            return true;
+        }
         if (cleanPath.equals("/api/keymap/fire") && method.equals("POST")) {
             handleFire(out, body);
             return true;
@@ -545,6 +550,13 @@ public final class KeymapApiHandler {
                 return;
             }
             if (!StepUpGate.requireBundle("keyInject", Messages.get("stepup.send_key_to_screen"), out)) return;
+            // Under exclusive capture, replay through the uinput clone: microseconds
+            // instead of an `input` process, and the a11y filter ignores it as forwarded.
+            if (com.overdrive.app.keygrab.KeyGrabDaemon.injectAndroidKey(keycode)) {
+                resp.put("success", true);
+                HttpResponse.sendJson(out, resp.toString());
+                return;
+            }
             // Fire-and-forget shell, exactly like the UI-nav keyevents in
             // VehicleControlApiHandler.handleSystem. The int is range-checked above.
             Runtime.getRuntime().exec(new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("input keyevent " + keycode)});
@@ -583,6 +595,11 @@ public final class KeymapApiHandler {
         resp.put("success", true);
         resp.put("enabled", enabled);
         resp.put("allowAdvanced", section.optBoolean("allowAdvanced", false));
+        resp.put("exclusiveCapture", section.optBoolean("exclusiveCapture", false));
+        resp.put("exclusiveCaptureActive", com.overdrive.app.keygrab.KeyGrabDaemon.isActive());
+        // Exclusive capture is confirmed on the Seal (DiLink 3); elsewhere it needs a one-time
+        // acknowledgement (modelId / modelConfirmed / modelAcknowledged), like seat positions.
+        com.overdrive.app.keygrab.SteeringKeys.putGate(resp);
         resp.put("doubleTapWindowMs",
                 com.overdrive.app.config.UnifiedConfigManager.getKeymapDoubleTapWindowMs());
         resp.put("bindings", section.optJSONArray("bindings") != null
@@ -695,9 +712,26 @@ public final class KeymapApiHandler {
             }
         }
 
+        // Exclusive capture on a model it was not confirmed on: allowed after one explicit
+        // acknowledgement (ack:true), the same approach as seat positions. Without it the flag
+        // is stored off and the reply says needsModelAck, so the page can explain and ask. The
+        // grab itself also checks the gate, so a hand-edited config can't bypass it.
+        boolean wantExclusive = req.optBoolean("exclusiveCapture", false);
+        boolean needsModelAck = false;
+        if (wantExclusive && !com.overdrive.app.keygrab.SteeringKeys.modelAllowed()) {
+            if (req.optBoolean("ack", false)) {
+                com.overdrive.app.keygrab.SteeringKeys.acknowledgeModel(
+                        com.overdrive.app.keygrab.SteeringKeys.modelId());
+            } else {
+                wantExclusive = false;
+                needsModelAck = true;
+            }
+        }
+
         JSONObject section = new JSONObject();
         section.put("enabled", req.optBoolean("enabled", false));
         section.put("allowAdvanced", wantAdvanced);
+        section.put("exclusiveCapture", wantExclusive);
         // Single-vs-double disambiguation window (ms). Persist only a sane value; the
         // accessor (getKeymapDoubleTapWindowMs) clamps on read too, so a hand-edited
         // config can't push it out of the 250..1500 band. Absent → the accessor's default.
@@ -772,6 +806,9 @@ public final class KeymapApiHandler {
         // actually stored rather than what it asked for; this is how the page learns that
         // an untrusted caller's allowAdvanced=true was dropped.
         response.put("allowAdvanced", wantAdvanced);
+        response.put("exclusiveCapture", wantExclusive);
+        if (needsModelAck) response.put("needsModelAck", true);
+        com.overdrive.app.keygrab.SteeringKeys.putGate(response);
         if (advancedRefused) {
             // Wording matters: the caller may well BE on the car with a stale cookie (e.g.
             // just after a token regenerate), so don't claim they are remote.

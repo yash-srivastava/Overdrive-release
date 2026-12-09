@@ -389,6 +389,18 @@
                         </div>
                         <div class="setting-row">
                             <div class="setting-info">
+                                <div class="setting-name"><span data-i18n="keymap.exclusive_capture">Exclusive key capture</span> <span id="kmExclusiveStatus" class="setting-desc"></span></div>
+                                <div class="setting-desc" data-i18n="keymap.exclusive_capture_desc">Take the steering-wheel keys before the car does, so a mapped key fully replaces its stock function (Phone, Mode, Mute and Voice long-press included). Unmapped keys still work as normal.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="kmExclusiveCapture" onchange="KM.saveConfig()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
                                 <div class="setting-name" data-i18n="keymap.double_tap_window">Double-tap speed</div>
                                 <div class="setting-desc" data-i18n="keymap.double_tap_window_desc">How long to wait for a second tap before a double-tap binding gives up and the single-tap fires. Raise it if your double-taps often trigger the single action; lower it if a single tap feels laggy.</div>
                             </div>
@@ -779,7 +791,7 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/key-mapping.js?v=50"></script>
+    <script src="../shared/key-mapping.js?v=51"></script>
     <script src="../shared/cluster-projection.js?v=3"></script>
     <script>
         function toggleSidebar() {
