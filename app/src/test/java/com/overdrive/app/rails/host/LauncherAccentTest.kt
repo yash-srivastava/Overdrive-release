@@ -25,6 +25,18 @@ class LauncherAccentTest {
     }
 
     @Test
+    fun aDiLink5PaletteIsWaitedForBrieflyAndNotReadAgainOnceKnown() {
+        // the vehicle page's handler reads it over the bridge in the background: look again soon (a memory read)
+        assertEquals(DaemonVehicleSource.AMBIENT_PALETTE_DI5_WAIT_MS, DaemonVehicleSource.ambientPalettePeriod(false, true))
+        assertTrue(DaemonVehicleSource.AMBIENT_PALETTE_DI5_WAIT_MS <= 2_000L)
+        // a fact of the trim: no bridge read (and the app service it starts) every few minutes
+        assertEquals(Long.MAX_VALUE, DaemonVehicleSource.ambientPalettePeriod(true, true))
+        // DiLink 3/4: one SDK getter
+        assertEquals(DaemonVehicleSource.AMBIENT_PALETTE_RETRY_MS, DaemonVehicleSource.ambientPalettePeriod(false, false))
+        assertEquals(DaemonVehicleSource.AMBIENT_PALETTE_MS, DaemonVehicleSource.ambientPalettePeriod(true, false))
+    }
+
+    @Test
     fun theLaunchersRepliesAreSaidPlainly() {
         val set = LauncherAccent.of("coral", AccentContract.STATUS_OK, false)
         assertTrue(set.ok())

@@ -121,8 +121,9 @@ public final class LauncherAccent {
             }
         }
         if (ai != null && !ai.enabled) return new Result(Outcome.OFF, "the OverDrive Launcher is turned off");
+        // installed and on, yet no provider: an older launcher, or one that didn't start in time (or runs in another user)
         return new Result(Outcome.TOO_OLD, ai != null
-                ? "this OverDrive Launcher is too old to take an accent from automations; update it"
+                ? "the OverDrive Launcher didn't take the accent: it is too old for automations (update it), or it didn't start in time"
                 : "the OverDrive Launcher isn't installed, is turned off, or is too old to take an accent");
     }
 }
