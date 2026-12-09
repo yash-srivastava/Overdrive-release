@@ -19,21 +19,62 @@ public class ParkedWifiRejoinTest {
 
     @Test
     public void checksAtOnceOnANewPark() {
-        assertTrue(ParkedWifiRejoin.checkDue(0L, -1L));
+        assertTrue(ParkedWifiRejoin.checkDue(0L, -1L, 0));
     }
 
     @Test
     public void checksEveryMinuteForTheFirstFifteenMinutes() {
-        assertFalse(ParkedWifiRejoin.checkDue(5 * MIN, 59_000L));
-        assertTrue(ParkedWifiRejoin.checkDue(5 * MIN, MIN));
-        assertTrue(ParkedWifiRejoin.checkDue(14 * MIN, MIN));
+        assertFalse(ParkedWifiRejoin.checkDue(5 * MIN, 59_000L, 0));
+        assertTrue(ParkedWifiRejoin.checkDue(5 * MIN, MIN, 0));
+        assertTrue(ParkedWifiRejoin.checkDue(14 * MIN, MIN, 0));
     }
 
     @Test
     public void slowsToEveryFiveMinutesAfterThat() {
-        assertFalse(ParkedWifiRejoin.checkDue(15 * MIN, MIN));
-        assertFalse(ParkedWifiRejoin.checkDue(3 * 60 * MIN, 4 * MIN));
-        assertTrue(ParkedWifiRejoin.checkDue(3 * 60 * MIN, 5 * MIN));
+        assertFalse(ParkedWifiRejoin.checkDue(15 * MIN, MIN, 0));
+        assertFalse(ParkedWifiRejoin.checkDue(3 * 60 * MIN, 4 * MIN, 0));
+        assertTrue(ParkedWifiRejoin.checkDue(3 * 60 * MIN, 5 * MIN, 0));
+    }
+
+    @Test
+    public void backsOffFromTheSixthMissInARowUpToThirtyMinutes() {
+        // the first five misses keep the normal pace
+        assertEquals(MIN, ParkedWifiRejoin.intervalFor(4 * MIN, 5));
+        assertEquals(5 * MIN, ParkedWifiRejoin.intervalFor(60 * MIN, 5));
+        // from the sixth the gap doubles each time
+        assertEquals(2 * MIN, ParkedWifiRejoin.intervalFor(5 * MIN, 6));
+        assertEquals(4 * MIN, ParkedWifiRejoin.intervalFor(7 * MIN, 7));
+        assertEquals(10 * MIN, ParkedWifiRejoin.intervalFor(60 * MIN, 6));
+        assertEquals(20 * MIN, ParkedWifiRejoin.intervalFor(60 * MIN, 7));
+        // and stops at 30 minutes however long the car sits
+        assertEquals(30 * MIN, ParkedWifiRejoin.intervalFor(60 * MIN, 8));
+        assertEquals(30 * MIN, ParkedWifiRejoin.intervalFor(24 * 60 * MIN, 500));
+        assertEquals(30 * MIN, ParkedWifiRejoin.intervalFor(2 * MIN, Integer.MAX_VALUE));
+        assertFalse(ParkedWifiRejoin.checkDue(60 * MIN, 29 * MIN, 40));
+        assertTrue(ParkedWifiRejoin.checkDue(60 * MIN, 30 * MIN, 40));
+        // a connected read puts the count back to zero, so the normal pace returns
+        assertTrue(ParkedWifiRejoin.checkDue(60 * MIN, 5 * MIN, 0));
+    }
+
+    @Test
+    public void noSavedNetworksMeansAnAnswerThatListsNone() {
+        assertTrue(ParkedWifiRejoin.noSavedNetworks("No networks\n"));
+        assertFalse(ParkedWifiRejoin.noSavedNetworks(
+                "Network Id      SSID                         Security type\n"
+                        + "0               Home Wifi                    wpa2\n"));
+        // a security type this build does not know still counts as a saved network
+        assertFalse(ParkedWifiRejoin.noSavedNetworks("3               Depot                        wapi-psk\n"));
+        // a failed read is not "none": the scan still runs
+        assertFalse(ParkedWifiRejoin.noSavedNetworks(null));
+        assertFalse(ParkedWifiRejoin.noSavedNetworks("  \n"));
+    }
+
+    @Test
+    public void logLinesNameTheScanAndTheJoin() {
+        assertEquals("Wi-Fi rejoin: scanned, parked 12 min, scan 3 this park, next check in 1 min",
+                ParkedWifiRejoin.describeScan(12 * MIN, 3, MIN));
+        assertEquals("Wi-Fi rejoin: joined after 1 scan, parked 13 min", ParkedWifiRejoin.describeJoin(13 * MIN, 1));
+        assertEquals("Wi-Fi rejoin: joined after 4 scans, parked 40 min", ParkedWifiRejoin.describeJoin(40 * MIN, 4));
     }
 
     @Test

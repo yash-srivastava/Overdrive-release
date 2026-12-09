@@ -40,6 +40,16 @@ public class ParkedWifiRejoinWiringTest {
         assertTrue(method.contains("UnifiedConfigManager.isWifiKeepAliveSuppressed()"));
         assertTrue(method.contains("ParkedWifiRejoin.CMD_STATUS"));
         assertTrue(method.contains("ParkedWifiRejoin.CMD_SCAN"));
+        // the saved list is read first, and a scan is only asked for when it holds a network
+        int savedRead = method.indexOf("ParkedWifiRejoin.CMD_SAVED");
+        int skip = method.indexOf("if (noSavedNetworks) {");
+        assertTrue(savedRead > 0);
+        assertTrue(skip > savedRead);
+        assertTrue(method.indexOf("ParkedWifiRejoin.CMD_SCAN,") > skip);
+        // misses back the checks off, and a connected read clears them
+        assertTrue(method.replaceAll("\\s+", " ")
+                .contains("checkDue( parkedForMs, sinceLastCheckMs, wifiRejoinMisses)"));
+        assertTrue(method.contains("wifiRejoinMisses = 0;"));
         for (String forbidden : new String[]{"svc wifi disable", "set-wifi-enabled", "forget-network",
                 "connect-network", "add-network"}) {
             assertFalse(forbidden, method.contains(forbidden));
