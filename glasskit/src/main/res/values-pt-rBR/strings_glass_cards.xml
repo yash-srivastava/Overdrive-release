@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="glass_card_not_confirmed">Não confirmado</string>
+    <string name="glass_card_not_on_car">Não disponível neste veículo</string>
+    <string name="glass_card_parked_only">Somente com o veículo estacionado</string>
+    <string name="glass_card_when_parked">Disponível quando estacionado</string>
+    <string name="glass_card_door_fl_open">porta dianteira esquerda aberta</string>
+    <string name="glass_card_door_fr_open">porta dianteira direita aberta</string>
+    <string name="glass_card_door_rl_open">porta traseira esquerda aberta</string>
+    <string name="glass_card_door_rr_open">porta traseira direita aberta</string>
+    <string name="glass_card_doors_open">portas abertas</string>
+</resources>
