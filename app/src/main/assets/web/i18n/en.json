@@ -4721,7 +4721,14 @@
   "ui_mode": {
     "new_interface": "New interface (experimental)",
     "back_to_classic": "Back to classic",
-    "show_advanced": "Show advanced options"
+    "show_advanced": "Show advanced options",
+    "custom_title": "Custom settings active",
+    "custom_count": {
+      "one": "{count} advanced setting differs from default",
+      "other": "{count} advanced settings differ from default"
+    },
+    "custom_show": "Show",
+    "custom_hide": "Hide"
   },
   "backup": {
     "section_title": "Backup & Restore",

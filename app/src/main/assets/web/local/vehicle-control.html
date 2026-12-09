@@ -35,10 +35,10 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=32"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=59">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
 </head>
 <body>
     <div class="app-layout">
@@ -863,6 +863,9 @@
                         </div>
                     </div>
 
+                    <!-- Simple mode: "Custom settings active" note (app-shell.js) -->
+                    <div data-od-custom-slot></div>
+
                     <!-- Category tabs — always visible -->
                     <div class="vc-tabs">
                         <button class="vc-tab has-active" data-panel="panelSecurity" onclick="VC.togglePanel('panelSecurity', this)">
@@ -980,7 +983,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite64');
+            chain.push('../shared/vehicle-control.js?v=vclite65');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];
