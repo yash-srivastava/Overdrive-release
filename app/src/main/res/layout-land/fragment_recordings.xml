@@ -80,6 +80,16 @@
                             android:layout_height="48dp"
                             android:text="@string/timeline_tab_list" />
 
+                        <!-- Shown, with List read as "Videos", only when the daemon reports dashcam clips. -->
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnViewEvents"
+                            style="@style/Widget.Overdrive.Rec.Segment"
+                            android:layout_width="wrap_content"
+                            android:layout_height="48dp"
+                            android:text="@string/rec_view_events"
+                            android:tooltipText="@string/rec_view_events_desc"
+                            android:visibility="gone" />
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnViewTimeline"
                             style="@style/Widget.Overdrive.Rec.Segment"
