@@ -849,6 +849,11 @@
             + '[dir="rtl"] .od-custom-note>svg{margin-right:0;margin-left:10px}'
             + '[dir="rtl"] .od-custom-note>button{margin-left:0;margin-right:8px}'
             + C + '.od-custom-note>button{min-height:56px}'
+            + '.od-custom-named{flex-wrap:wrap}.od-custom-tag{white-space:nowrap}'
+            // Pages with a summary tile in <main> (Surveillance): the note lines up with it.
+            + '.main-content>[data-od-custom-slot]>.od-custom-note{margin:16px var(--page-pad-x) 0}'
+            + '@media (max-width:768px){.main-content>[data-od-custom-slot]>.od-custom-note{margin:12px 16px 0}}'
+            + 'html:not([data-od-ui="simple"]) .od-custom-tag{display:none}'
             + '.sidebar-nav label.od-ui-row{padding-top:0;padding-bottom:0;font-size:14px;cursor:pointer}'
             + '.od-ui-row>span{overflow-wrap:normal;word-break:normal}'
             + '.od-ui-row>.toggle-switch{flex:none}'
@@ -977,9 +982,9 @@
         syncHeaderHeight();
     }
 
-    // "Custom settings active" (#1944 D3): pages report, per source, the [data-advanced] elements
-    // whose setting differs from its default. In Simple a note in the page's [data-od-custom-slot]
-    // counts them, and Show reveals just those elements for this visit.
+    // "Custom settings active" (#1944 D3): pages report, per source, the elements (a [data-advanced]
+    // element or a settings row inside one) whose setting differs from its default. In Simple a note in
+    // the page's [data-od-custom-slot] counts them, and Show reveals just those for this visit, tagging rows.
     var customSets = {}, customShown = false, customI18n = false;
 
     function renderCustom() {
@@ -992,9 +997,29 @@
             }
         }
         if (!els.length) customShown = false;
-        var shown = document.querySelectorAll('[data-od-reveal]');
-        for (i = 0; i < shown.length; i++) shown[i].removeAttribute('data-od-reveal');
-        if (customShown) for (i = 0; i < els.length; i++) els[i].setAttribute('data-od-reveal', '');
+        var old = document.querySelectorAll('[data-od-reveal],.od-custom-tag,.od-custom-named');
+        for (i = 0; i < old.length; i++) {
+            if (old[i].classList.contains('od-custom-tag')) old[i].parentNode.removeChild(old[i]);
+            else { old[i].removeAttribute('data-od-reveal'); old[i].classList.remove('od-custom-named'); }
+        }
+        var tabIds = [], n, name, tag;
+        for (i = 0; i < els.length; i++) {
+            n = els[i].closest ? els[i].closest('[data-tab]') : null;
+            if (n && tabIds.indexOf(n.getAttribute('data-tab')) < 0) tabIds.push(n.getAttribute('data-tab'));
+            if (!customShown) continue;
+            // Every hidden block around the setting opens; its row gets a "Changed from default" tag.
+            for (n = els[i]; n && n.hasAttribute; n = n.parentNode) {
+                if (n.hasAttribute('data-advanced')) n.setAttribute('data-od-reveal', '');
+            }
+            name = els[i].querySelector('.setting-name');
+            if (name) {
+                tag = document.createElement('span');
+                tag.className = 'setting-badge od-custom-tag';
+                tag.textContent = i18nText('ui_mode.custom_tag', 'Changed from default');
+                name.appendChild(tag);
+                name.classList.add('od-custom-named');
+            }
+        }
         var note = document.getElementById('odCustomNote');
         if (!els.length) {
             if (note) note.parentNode.removeChild(note);
@@ -1030,7 +1055,12 @@
         b.textContent = i18nText('ui_mode.custom_title', 'Custom settings active');
         p.textContent = '';
         p.appendChild(b);
-        p.appendChild(document.createTextNode(' · ' + count));
+        // Tabbed pages (app-tabs.js) name the tabs that hold them, in tab-bar order.
+        var tabNames = [], btns = document.querySelectorAll('.bottom-tab[data-tab-target]');
+        for (i = 0; i < btns.length; i++) {
+            if (tabIds.indexOf(btns[i].getAttribute('data-tab-target')) >= 0) tabNames.push(btns[i].textContent.replace(/\s+/g, ' ').trim());
+        }
+        p.appendChild(document.createTextNode(' · ' + count + (tabNames.length ? ' (' + tabNames.join(', ') + ')' : '')));
         note.lastChild.textContent = customShown ? i18nText('ui_mode.custom_hide', 'Hide') : i18nText('ui_mode.custom_show', 'Show');
         note.lastChild.setAttribute('aria-expanded', customShown ? 'true' : 'false');
     }

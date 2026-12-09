@@ -944,6 +944,99 @@ BYD.surveillance = {
         }
     },
 
+    // "Custom settings active" (Simple mode, #1944): the hidden settings saved in this page's config, as
+    // [key, default, id of an element in its row, rule]; "a.b" reads config.a.b. Kept as JSON so
+    // SurveillanceHiddenDefaultsTest can check the defaults against the Java side.
+    HIDDEN_DEFAULTS: [
+        ["accOffMode", "smart", "accOffModeBtns", "parked"],
+        ["mobileDataKeepAlive", false, "survMobileDataKeepAlive", "parked"],
+        ["bluetoothKeepAlive", false, "survBluetoothKeepAlive", null],
+        ["di5CloudKeepAlive", false, "survDi5CloudKeepAliveRow", "di5Cloud"],
+        ["di5ParkedKeepAlive", false, "survDi5ParkedKeepAliveRow", "parked"],
+        ["assistOff.cpd", false, "survAssistOffCpdRow", "assist"],
+        ["assistOff.lda", false, "survAssistOffLdaRow", "assist"],
+        ["assistOff.elka", false, "survAssistOffElkaRow", "assist"],
+        ["assistOff.dms", false, "survAssistOffDmsRow", "assistDms"],
+        ["assistOff.slw", false, "survAssistOffSlwRow", "assistDms"],
+        ["assistOff.whileDriving", false, "survAssistOffWhileDrivingRow", "assistDriving"],
+        ["lowPowerWhileParked", false, "survLowPowerMode", "parked"],
+        ["environmentPreset", "outdoor", "envPresetBtns", "smart"],
+        ["sensitivityLevel", 3, "v2SensitivitySlider", "smart"],
+        ["detectionZone", "normal", "detectionZoneBtns", "smart"],
+        ["loiteringTime", 3, "loiteringTimeSlider", "smart"],
+        ["approachTrigger", 2, "approachTriggerSlider", "smart"],
+        ["shadowFilter", 2, "shadowFilterSelect", "smart"],
+        ["motionSalienceEnabled", false, "v2MotionSalience", "smart"],
+        ["discardEmptyBrightMotionEvents", false, "v2DiscardEmptyMotion", "smart"],
+        ["discardEmptyMotionAtNight", false, "discardEmptyMotionNightRow", "night"],
+        ["cameraFront", true, "v2CameraFront", "smart"],
+        ["cameraRight", true, "v2CameraRight", "smart"],
+        ["cameraLeft", true, "v2CameraLeft", "smart"],
+        ["cameraRear", true, "v2CameraRear", "smart"],
+        ["detectPerson", true, "detectPerson", "smart"],
+        ["detectCar", true, "detectCar", "smart"],
+        ["detectBike", false, "detectBike", "smart"],
+        ["detectAnimal", false, "detectAnimal", "smart"],
+        ["motionHeatmap", false, "v2MotionHeatmap", "smart"],
+        ["filterDebugLog", false, "v2FilterDebugLog", "smart"],
+        ["screenDeterrentDurationSeconds", 8, "screenDeterrentDurationSlider", "screen"],
+        ["screenDeterrentMessage", "", "screenDeterrentMessage", "message"],
+        ["deterrentTrigger", "any", "deterrentTriggerRow", "deter"],
+        ["deterrentZone", "follow", "deterrentZoneRow", "deter"],
+        ["deterrentScheduleEnabled", false, "deterrentScheduleRow", "deter"],
+        ["deterrentScheduleStartMin", 1200, "deterrentScheduleTimesRow", "schedule"],
+        ["deterrentScheduleEndMin", 360, "deterrentScheduleTimesRow", "schedule"],
+        ["impactSensitivity", "medium", "impactSensitivityRow", "impact"],
+        ["preRecordSeconds", 5, "preRecSlider", null],
+        ["postRecordSeconds", 10, "postRecSlider", null],
+        ["recordingCodec", "H264", "codecBtns", null],
+        ["segmentDurationMinutes", 2, "survClipDurationBtns", null],
+        ["rectifyStrength", 0, "survRectifySlider", "rectify"],
+        ["oemSurveillanceMode", "off", "oemSurvModeRow", "oem"]
+    ],
+
+    // Lists the rows of hidden settings whose saved value is not the default. A rule skips a setting
+    // this car does not show, or one whose parent leaves it without effect (e.g. detection in Continuous).
+    reportCustomized() {
+        const shell = window.OverdriveAppShell, cfg = this.savedConfig, live = this.config || {};
+        if (!shell || !shell.setCustomized || !cfg) return;
+        const assist = live.assistOffAvailable === true;
+        const parked = (cfg.operatingMode || 'onAndOff') !== 'onOnly';
+        const smart = (cfg.accOffMode || 'smart') !== 'continuous';
+        const deter = (cfg.deterrentAction || 'silent') !== 'silent';
+        const screen = cfg.screenDeterrentEnabled === true;
+        const rules = {
+            parked: parked,
+            di5Cloud: parked && live.di5CloudKeepAliveSupported === true,
+            assist: assist,
+            assistDms: assist || live.assistOffDmsAvailable === true,
+            assistDriving: assist && ['cpd', 'lda', 'elka', 'dms', 'slw'].some(c => (cfg.assistOff || {})[c] === true),
+            smart: smart,
+            night: smart && cfg.discardEmptyBrightMotionEvents === true,
+            screen: screen,
+            message: screen && live.screenDeterrentHasImage !== true,
+            deter: deter,
+            schedule: deter && cfg.deterrentScheduleEnabled === true,
+            impact: cfg.impactDetection === true,
+            rectify: this._cameraMode !== 'dilink4',
+            oem: this._oemIdUnset !== true
+        };
+        const rows = [];
+        this.HIDDEN_DEFAULTS.forEach(d => {
+            if (d[3] && !rules[d[3]]) return;
+            const path = d[0].split('.');
+            let v = path[1] ? (cfg[path[0]] || {})[path[1]] : cfg[d[0]];
+            if (v == null || v === '') v = d[1];  // a missing value is the server's default
+            if (typeof d[1] === 'boolean') v = v === true;
+            if (String(v).trim() === String(d[1])) return;
+            // Object classes are chips under a shared "Detect Objects" row.
+            const el = document.getElementById(d[2]), chips = el && el.closest('.checkbox-row');
+            const row = chips ? chips.previousElementSibling : el && el.closest('.setting-row, .setting-stack');
+            if (row) rows.push(row);
+        });
+        shell.setCustomized('surveillance', rows);
+    },
+
     updateUI() {
         // Null-guard every top-level DOM read. updateUI is reused on
         // notifications.html (via initTelegramOnly) which only mounts the
@@ -1023,6 +1116,7 @@ BYD.surveillance = {
         if (btnApply) btnApply.disabled = true;
         var _du = document.getElementById('detectionUnsaved'); if (_du) _du.classList.remove('show');
         var _ru = document.getElementById('recordingUnsaved'); if (_ru) _ru.classList.remove('show');
+        this.reportCustomized();
     },
 
     updateCheckboxStyles() {

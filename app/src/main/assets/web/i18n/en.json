@@ -4729,7 +4729,8 @@
       "other": "{count} advanced settings differ from default"
     },
     "custom_show": "Show",
-    "custom_hide": "Hide"
+    "custom_hide": "Hide",
+    "custom_tag": "Changed from default"
   },
   "backup": {
     "section_title": "Backup & Restore",
