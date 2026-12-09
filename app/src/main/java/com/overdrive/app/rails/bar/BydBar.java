@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
  * covers instead (it cannot be hidden by policy).
  *
  * <p>How it goes: {@code policy_control} {@code immersive.navigation=*} hides the navigation bar for every window, and
- * display 0's overscan grows by the band so apps lay out above our bar and never under it. In "cover" mode (Hide BYD's
+ * display 0's overscan grows by the band so apps lay out above our bar and never under it (lv2-portrait2: on the edge
+ * that is the screen's bottom as it stands, {@link BarOverscan}). In "cover" mode (Hide BYD's
  * bar off) only the overscan changes, by whatever the band needs beyond the navigation bar's own height.
  *
  * <p>Parked: a hidden navigation bar is still laid out, above the overscan, so Android 10 slides it in right above our
@@ -153,8 +154,9 @@ final class BydBar {
         boolean hide = !parks && spec.hideByd && kind != BarContract.BYD_OTHER && kind != BarContract.BYD_NONE;
         String policyTarget = hide ? withNavigationHidden(journal.policyOriginal) : journal.policyOriginal;
         int extra = hide || kind != BarContract.BYD_NAVIGATION_BAR ? band : Math.max(0, band - heightPx);
-        Rect overscanTarget = new Rect(journal.overscanOriginal);
-        overscanTarget.bottom += Math.max(0, extra);
+        // lv2-portrait2: on the edge that is the screen's bottom as it stands (a side of the panel on a turned screen)
+        int rotation = BarOverscan.rotationOf(display);
+        Rect overscanTarget = BarOverscan.withBand(journal.overscanOriginal, extra, rotation);
 
         journal.policyTouched |= hide;
         journal.overscanTouched |= extra > 0;
@@ -200,7 +202,8 @@ final class BydBar {
         lastError = null;
         if (changed) {
             log.info("BYD bar: " + (parks ? "parked under the band" : hide ? "hidden" : "covered") + ", band " + band
-                    + " px (overscan " + overscanTarget.toShortString() + ", policy_control \"" + policyTarget + "\")");
+                    + " px (overscan " + overscanTarget.toShortString() + (rotation != 0 ? ", screen at " + rotation * 90
+                    + "°" : "") + ", policy_control \"" + policyTarget + "\")");
         }
         return true;
     }

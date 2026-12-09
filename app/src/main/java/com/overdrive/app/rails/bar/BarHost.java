@@ -311,6 +311,14 @@ public final class BarHost {
     private int dispW;
     private int dispH;
     private int dpi;
+    /** lv2-portrait2: display 0's rotation as last read (Surface.ROTATION_*): the band's overscan follows it. */
+    private int rotation;
+    /**
+     * lv2-portrait2: the origin the bar's windows were last placed from (the display less its overscan as the screen
+     * stood), to lay them out again when a BYD bar write moves it.
+     */
+    private int windowLeft;
+    private int windowTop;
     private long lastHealAt;
 
     // ── dock-native: BYD's own screens (BarNativeScreens) ───────────────────────────────────────────────────────
@@ -759,8 +767,9 @@ public final class BarHost {
         ui.removeCallbacks(removeWindows);
         windowBand = bandFor(apps.foreground);
         Rect frame = barFrame(windowBand);
-        int parentLeft = originalOverscan.left;
-        int parentTop = originalOverscan.top;
+        Point origin = windowOrigin();
+        int parentLeft = origin.x;
+        int parentTop = origin.y;
         // (A new window: no cover yet; updateCover puts it on once the bar is up and stepped aside.)
         coverOn = false;
         coverSwallows = false;
@@ -864,6 +873,9 @@ public final class BarHost {
             parkConfirming = false;
             state.removeCallbacks(parkUnconfirmed);
         }
+        // lv2-portrait2: the band went from a side of a turned screen to its bottom (a write that waited for BYD's camera
+        // view, say): the windows are placed from the display less its overscan, so they move with it
+        if (windowOriginMoved()) layoutBar();
         return ok;
     }
 
@@ -1049,8 +1061,9 @@ public final class BarHost {
         boolean covering = !edge && autoHidden && coverOn && byd != null && byd.bandInForce > 0;
         windowBand = edge ? 0 : covering ? byd.bandInForce : bandFor(apps.foreground);
         Rect frame = edge ? edgeFrame() : barFrame(windowBand);
-        int parentLeft = originalOverscan.left;
-        int parentTop = originalOverscan.top;
+        Point origin = windowOrigin();
+        int parentLeft = origin.x;
+        int parentTop = origin.y;
         // dock-native: over BYD's own screen the edge strip left takes no touches (a tap there is that screen's);
         // lv2-reverse: in R the cover takes them, so none reaches BYD's bar under it
         boolean touchable = BarNativeScreens.barTouchable(nativeHold.held(), coverSwallows);
@@ -1099,16 +1112,52 @@ public final class BarHost {
         }
     }
 
-    /** The band: full display width, spec's height, above the original bottom overscan. */
+    /**
+     * The band: full display width, spec's height, above the original bottom overscan (lv2-portrait2: the screen's
+     * bottom as it stands, which is a side of the panel on a turned screen).
+     */
     private Rect barFrame(int band) {
-        int bottom = dispH - originalOverscan.bottom;
-        return new Rect(originalOverscan.left, bottom - band, dispW - originalOverscan.right, bottom);
+        Rect o = BarOverscan.turned(originalOverscan, rotation);
+        int bottom = dispH - o.bottom;
+        return new Rect(o.left, bottom - band, dispW - o.right, bottom);
     }
 
     private Rect edgeFrame() {
-        int bottom = dispH - originalOverscan.bottom;
+        Rect o = BarOverscan.turned(originalOverscan, rotation);
+        int bottom = dispH - o.bottom;
         int edge = Math.max(8, spec.edgePx);
-        return new Rect(originalOverscan.left, bottom - edge, dispW - originalOverscan.right, bottom);
+        return new Rect(o.left, bottom - edge, dispW - o.right, bottom);
+    }
+
+    /**
+     * lv2-portrait2: where the window manager places the bar's windows from: the display less its overscan as the
+     * screen stands now. That is the original overscan's left and top while the band lies along the screen's bottom;
+     * on a screen just turned the band still lies along a side until it has been moved, and the windows must not
+     * follow it there. Remembered for {@link #windowOriginMoved}.
+     */
+    private Point windowOrigin() {
+        Point o = originNow();
+        windowLeft = o.x;
+        windowTop = o.y;
+        return o;
+    }
+
+    private Point originNow() {
+        Rect now = new Rect();
+        try {
+            BarSystem.overscanOf(display, now);
+        } catch (Throwable t) {
+            now.set(originalOverscan);
+        }
+        Rect o = BarOverscan.turned(now, BarOverscan.rotationOf(display));
+        return new Point(o.left, o.top);
+    }
+
+    /** lv2-portrait2: a BYD bar write moved the origin the bar's windows were placed from (the screen had turned). */
+    private boolean windowOriginMoved() {
+        if (display == null || (phase != BarContract.PHASE_UP && phase != BarContract.PHASE_STARTING)) return false;
+        Point now = originNow();
+        return now.x != windowLeft || now.y != windowTop;
     }
 
     private void captureOriginalOverscan() {
@@ -1132,6 +1181,7 @@ public final class BarHost {
         DisplayMetrics m = new DisplayMetrics();
         display.getRealMetrics(m);
         dpi = m.densityDpi;
+        rotation = BarOverscan.rotationOf(display);
     }
 
     // ── Auto-hide ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1670,10 +1720,11 @@ public final class BarHost {
             }
             Rect full = new Rect(0, 0, dispW, dispH);
             int sysUi = apps.fullscreen ? View.SYSTEM_UI_FLAG_FULLSCREEN : 0;
+            Point origin = originNow(); // lv2-portrait2
             ui.post(() -> {
                 try {
                     windows.setSystemUi(BarContract.SURFACE_SHEET, sysUi);
-                    windows.show(BarContract.SURFACE_SHEET, full, originalOverscan.left, originalOverscan.top);
+                    windows.show(BarContract.SURFACE_SHEET, full, origin.x, origin.y);
                 } catch (Throwable t) {
                     log.warn("Bar sheet refused: " + BarSystem.describe(t));
                     state.post(() -> {
@@ -1984,7 +2035,7 @@ public final class BarHost {
         log.info("Bar: " + dpi + " dpi; BYD's bar " + before + " -> " + byd.heightPx + " px");
         if (phase == BarContract.PHASE_UP && journal.held) {
             // Parked if it still fits under the band (else hidden), and parked again once it fits again.
-            applyByd("density changed");
+            applyByd("BYD's bar height changed"); // lv2-portrait2: after a density change or a turn
             updatePark();
             publishAndSend();
         }
@@ -2005,10 +2056,25 @@ public final class BarHost {
                 int w = dispW;
                 int h = dispH;
                 int d = dpi;
+                int r = rotation;
                 readDisplay();
-                if ((w != dispW || h != dispH) && phase == BarContract.PHASE_UP) {
-                    log.info("Bar: display now " + dispW + "x" + dispH);
+                boolean turned = r != rotation;
+                if ((w != dispW || h != dispH || turned) && phase == BarContract.PHASE_UP) {
+                    log.info("Bar: display now " + dispW + "x" + dispH + (turned ? ", turned to " + rotation * 90 + "°"
+                            : ""));
+                    // lv2-portrait2: the band's overscan goes to the edge that is the screen's bottom now (Android
+                    // turned it to a side with the screen), then the windows are laid out from it
+                    if (turned) applyByd("screen turned");
                     layoutBar();
+                } else if (turned && phase == BarContract.PHASE_STARTING) {
+                    // lv2-portrait2: turned while the bar comes up: its window follows now; the band goes on with its
+                    // first frame, on the screen's bottom as it stands then
+                    layoutBar();
+                }
+                // lv2-portrait2: BYD's bar may be another height upright, and a parked one sits on the band less it
+                if (turned && platform == BarContract.PLATFORM_OK) {
+                    state.removeCallbacks(redetectByd);
+                    state.postDelayed(redetectByd, REDETECT_MS);
                 }
                 // lv2-fixcore: BYD's bar is as tall as the density makes it (72 px at 240 dpi, 96 at 320), and a parked
                 // one sits on an overscan of the band less that height: measured again once the window manager has
