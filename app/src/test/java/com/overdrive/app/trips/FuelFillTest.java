@@ -11,6 +11,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
@@ -74,6 +75,8 @@ public class FuelFillTest {
                 new JSONObject().put("litres", 40).put("totalCost", 120).put("filledAt", now + HOUR),
                 new JSONObject().put("litres", 40).put("totalCost", 120).put("filledAt", 1_700_000_000L),
                 new JSONObject().put("litres", 40).put("totalCost", 120).put("odometerKm", -5),
+                // 0.01 L for 99,999 is millions a litre: over the fuel price setting's own ceiling
+                new JSONObject().put("litres", 0.01).put("totalCost", 99_999),
         };
         for (JSONObject body : bad) assertNotNull(body.toString(), FuelFill.parse(body, now, "", new FuelFill()));
 
@@ -146,6 +149,37 @@ public class FuelFillTest {
         assertEquals(35.0, database.getTrip(later.id).fuelCost, EPS);
         assertNull(database.deleteFuelFill(first.id, 2.0, "NZ$"));
         assertEquals(1, database.getFuelFills(10).size());
+    }
+
+    @Test
+    public void resetDataDropsTheFillACurrentTripWasPricedAt() {
+        assertNotNull(database.addFuelFill(fill(start, 40, 120, "NZ$")));
+        long generation = database.getFuelFillsGen();
+
+        assertTrue(database.resetAll() >= 1);
+
+        assertTrue("a cached fill must be looked up again after Reset Data",
+                database.getFuelFillsGen() > generation);
+        assertNull(database.getFuelFillAt(start + HOUR));
+    }
+
+    @Test
+    public void aStoredFillIsReportedSavedWhenRepricingItsTripsFails() throws Exception {
+        // with no trips table the repricing step throws after the fill row is written
+        try (Statement drop = connection.createStatement()) {
+            drop.execute("DROP TABLE trips");
+        }
+
+        FuelFill saved = database.addFuelFill(fill(start, 40, 120, "NZ$"));
+
+        assertNotNull("a stored fill reported as failed gets added a second time", saved);
+        assertTrue(saved.id > 0);
+        assertEquals(1, database.getFuelFills(10).size());
+
+        FuelFill deleted = database.deleteFuelFill(saved.id, 2.0, "NZ$");
+
+        assertNotNull(deleted);
+        assertEquals(0, database.getFuelFills(10).size());
     }
 
     private static FuelFill fill(long at, double litres, double total, String currency) {

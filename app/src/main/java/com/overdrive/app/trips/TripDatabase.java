@@ -1316,6 +1316,8 @@ public class TripDatabase {
     public synchronized long resetAll() {
         if (!ensureConnection()) return -1;
         tripsWriteGen++;
+        // the fills go too, so a cached fill must not keep pricing the trip under way
+        fuelFillsGen++;
         long total = 0;
         // Order matters only weakly here (no FK constraints in the schema),
         // but child-like tables before parent feels right and matches the
@@ -2704,16 +2706,23 @@ public class TripDatabase {
             try (ResultSet keys = pstmt.getGeneratedKeys()) {
                 if (keys.next()) fill.id = keys.getLong(1);
             }
-            fuelFillsGen++;
-            int repriced = repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), fill.pricePerL(),
-                    fill.currency, fill.currency);
-            logger.info("Fuel fill saved id=" + fill.id + ", " + repriced + " trip(s) repriced");
-            return fill;
         } catch (Exception e) {
             logger.error("Failed to save fuel fill", e);
             reconnect();
             return null;
         }
+        fuelFillsGen++;
+        // The fill is stored from here on, so it is reported as saved whatever repricing does:
+        // answering "failed" would have the owner add the same fill a second time.
+        try {
+            int repriced = repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), fill.pricePerL(),
+                    fill.currency, fill.currency);
+            logger.info("Fuel fill saved id=" + fill.id + ", " + repriced + " trip(s) repriced");
+        } catch (Exception e) {
+            logger.error("Fuel fill id=" + fill.id + " saved, but repricing its trips failed", e);
+            reconnect();
+        }
+        return fill;
     }
 
     /**
@@ -2729,18 +2738,24 @@ public class TripDatabase {
         try (PreparedStatement pstmt = connection.prepareStatement("DELETE FROM fuel_fills WHERE id = ?")) {
             pstmt.setLong(1, id);
             pstmt.executeUpdate();
-            fuelFillsGen++;
-            FuelFill before = getFuelFillAt(fill.filledAt);
-            double price = before != null ? before.pricePerL() : fallbackPricePerL;
-            String currency = before != null ? before.currency : fallbackCurrency;
-            // the trips the deleted fill priced, in its currency, take the price that applies without it
-            repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), price, fill.currency, currency);
-            return fill;
         } catch (Exception e) {
             logger.error("Failed to delete fuel fill id=" + id, e);
             reconnect();
             return null;
         }
+        fuelFillsGen++;
+        // The fill is gone from here on, so it is reported as deleted whatever repricing does.
+        try {
+            FuelFill before = getFuelFillAt(fill.filledAt);
+            double price = before != null ? before.pricePerL() : fallbackPricePerL;
+            String currency = before != null ? before.currency : fallbackCurrency;
+            // the trips the deleted fill priced, in its currency, take the price that applies without it
+            repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), price, fill.currency, currency);
+        } catch (Exception e) {
+            logger.error("Fuel fill id=" + id + " deleted, but repricing its trips failed", e);
+            reconnect();
+        }
+        return fill;
     }
 
     /** When the next fill after {@code timeMs} was made, or Long.MAX_VALUE when none. */

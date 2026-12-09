@@ -50,13 +50,20 @@
         }
         .settings-card .setting-row:first-child { padding-top: 0; }
         .settings-card .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
-        /* Fuel fills: the form wraps under its label, the list runs the full width below. */
+        /* Fuel fills: the form wraps under its label, the list runs the full width below.
+           Spacing is margins throughout: the car WebViews (Chrome 58 to 70) have no flex gap.
+           .trip-inline-ctl already sets the 8px between the form's fields. */
         .trip-fill-row { flex-wrap: wrap; }
-        .trip-fill-ctl { flex-wrap: wrap; gap: 8px; }
-        .trip-fill-full { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+        .trip-fill-ctl { flex-wrap: wrap; }
+        .trip-fill-ctl > * { margin-top: 4px; margin-bottom: 4px; }
+        .trip-fill-full { display: inline-flex; align-items: center; color: var(--text-secondary); }
+        .trip-fill-full input { margin: 0 6px 0 0; }
+        [dir="rtl"] .trip-fill-full input { margin: 0 0 0 6px; }
         .trip-fill-list { list-style: none; margin: 8px 0 0; padding: 0; width: 100%; }
-        .trip-fill-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        .trip-fill-list li { display: flex; align-items: center; justify-content: space-between;
             padding: 8px 0; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); }
+        .trip-fill-list li > * + * { margin-left: 12px; }
+        [dir="rtl"] .trip-fill-list li > * + * { margin-left: 0; margin-right: 12px; }
         .trip-fill-list li:first-child { border-top: none; }
         .trip-fill-list .trip-fill-main { color: var(--text-primary); }
 

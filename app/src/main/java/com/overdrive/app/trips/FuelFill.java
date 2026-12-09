@@ -12,6 +12,8 @@ public final class FuelFill {
     /** Bounds the API accepts. A tank is well under 200 L; the total uses the same cap as the rates. */
     static final double MAX_LITRES = 500;
     static final double MAX_TOTAL_COST = 100000;
+    /** The fuel price setting's own ceiling: a fill may not pay more per litre than that accepts. */
+    static final double MAX_PRICE_PER_L = 100000;
     static final double MAX_ODOMETER_KM = 2_000_000;
     /** A fill may be logged a little ahead of the car's clock, never further. */
     static final long MAX_FUTURE_MS = 5 * 60_000L;
@@ -41,6 +43,8 @@ public final class FuelFill {
         if (!(litres > 0 && litres <= MAX_LITRES)) return "litres must be more than 0 and at most 500";
         double total = body.optDouble("totalCost", Double.NaN);
         if (!(total > 0 && total < MAX_TOTAL_COST)) return "totalCost must be more than 0 and less than 100000";
+        // a slip such as 0.01 L for 99,999 would price every later trip at millions a litre
+        if (!(total / litres < MAX_PRICE_PER_L)) return "totalCost divided by litres must be less than 100000";
         long filledAt = now;
         if (body.has("filledAt") && !body.isNull("filledAt")) {
             filledAt = body.optLong("filledAt", -1);
