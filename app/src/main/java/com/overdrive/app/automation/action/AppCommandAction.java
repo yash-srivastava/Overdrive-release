@@ -18,6 +18,10 @@ import java.util.List;
  * daemon runs as the shell user, so the app can protect its receiver with
  * android.permission.DUMP and no ordinary app can send the same command.
  *
+ * <p>Because it is sent with the shell user's rights, it follows the automation shell switch
+ * (automation.allowShell), never targets Android or BYD system packages, and the action must be
+ * in the target's own namespace (it starts with the package name and a dot).
+ *
  * <p>Example: while a phone app's window is shown, send com.example.phone.UP to
  * com.example.phone.
  */
@@ -55,8 +59,13 @@ public class AppCommandAction extends BaseAction {
         Object p = a.getVariables().get("package"), act = a.getVariables().get("action");
         String pkg = p == null ? "" : p.toString().trim(), action = act == null ? "" : act.toString().trim();
         if (pkg.isEmpty() || action.isEmpty()) return "skipped: package and action are required";
+        String refused = refusal(pkg, action);
+        if (refused != null) return "skipped: " + refused;
+        if (!com.overdrive.app.config.UnifiedConfigManager.isAutomationShellAllowed())
+            return "skipped: automation shell is disabled (automation.allowShell=false)";
         Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
         if (ctx == null) return "failed: no daemon context";
+        if (isSystemApp(ctx, pkg)) return "skipped: " + pkg + " is a system app";
         try {
             long t0 = System.nanoTime();
             // Foreground queue: a command answers a key press now, and the background queue can
@@ -68,6 +77,27 @@ public class AppCommandAction extends BaseAction {
             return action + " -> " + pkg + " " + (System.nanoTime() - t0) / 1_000_000 + "ms";
         } catch (Throwable t) {
             return "failed: " + action + " -> " + pkg + ": " + t;
+        }
+    }
+
+    /** Why [pkg]/[action] may not be sent, or null when it may. Pure, for tests. */
+    static String refusal(String pkg, String action) {
+        if (pkg.equals("android") || pkg.startsWith("android.") || pkg.startsWith("com.android.")
+                || pkg.startsWith("com.byd."))
+            return pkg + " is a system package";
+        if (!action.startsWith(pkg + ".") || action.length() == pkg.length() + 1)
+            return "action " + action + " is not in " + pkg + "'s namespace";
+        return null;
+    }
+
+    /** True for a preinstalled (or updated preinstalled) app; false when it cannot be read. */
+    private static boolean isSystemApp(Context ctx, String pkg) {
+        try {
+            int flags = ctx.getPackageManager().getApplicationInfo(pkg, 0).flags;
+            return (flags & (android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                    | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
