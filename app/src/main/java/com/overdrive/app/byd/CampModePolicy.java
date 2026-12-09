@@ -18,7 +18,26 @@ import java.util.Set;
  * car's five hour discharge timer. Pure decisions, independent of Android and the vendor SDK; the
  * car sits behind {@link Port} and {@link CampMode} wires it up.
  *
- * <p>The rules, in the order {@link #tick} applies them:
+ * <p>Two power sources. {@link Source#V2L}, the default, is the V2L adapter at the charge port
+ * with the car off, under the rules below. {@link Source#SOCKET} is the tray (pickup bed) socket,
+ * which only works with the car on: camp mode then runs only while the car is on and confirmed in
+ * Park and stationary, switches off the chosen lights and, when the owner chose it, the climate,
+ * and puts everything back the moment the car is anything but on and confirmed in Park: out of
+ * Park, moving, switched off, or a reading that cannot be confirmed. The screen is never switched
+ * off with the car on: the display guard refuses to light it again once the car leaves Park. The
+ * climate is switched off but never switched back on, so it is off by default and the owner has
+ * to choose it. Below the battery floor it keeps a note and sends one alert, as the engine may
+ * start to keep the socket going; it never switches the car off.
+ * {@link Source#BOTH} follows the socket rules and also starts V2L once each time the car is
+ * confirmed in Park, keeps it going with the keep alive below, and leaves it alone when it stops
+ * with time left: a note says so and camp mode does not start it again until the next Park.
+ *
+ * <p>The car on sources are armed by hand each time: once the car is confirmed off, camp mode
+ * puts back what it changed and switches itself off ({@link Port#disarm}). A remote climate start
+ * with the car off reads exactly like the car on in Park, so camp mode left armed would switch off
+ * the climate the owner had just started. The V2L source stays on across sessions.
+ *
+ * <p>V2L source rules, in the order {@link #tick} applies them:
  * <ul>
  *   <li>The car switching on always wins: everything camp mode changed is put back at once, and
  *       the headlight switch is never left off with the car on.</li>
@@ -37,8 +56,8 @@ import java.util.Set;
  * An unknown ACC reading never switches anything off or touches V2L; an unknown V2L reading
  * holds everything as it is.
  *
- * <p>Passes run only as often as there is something to watch ({@link #nextPassMs}). With the car
- * off and V2L not running, they thin out to one every {@link #LONG_IDLE_LOOP_MS},
+ * <p>Passes run only as often as there is something to watch ({@link #nextPassMs}). With the V2L
+ * source, the car off and V2L not running, they thin out to one every {@link #LONG_IDLE_LOOP_MS},
  * and a 12 V battery below {@link #MIN_AUX_VOLTS} ends them until the car comes on or the owner
  * uses camp mode or the V2L switch. With camp mode off and nothing to put back there is no pass
  * at all.
@@ -72,7 +91,7 @@ public final class CampModePolicy {
     /** Longest wait for V2L to stop, and again to start, during a restart. */
     public static final long WAIT_MS = 15_000L;
     public static final long POLL_MS = 1_000L;
-    /** Car off, V2L not running: the passes stay at {@link #LOOP_MS} this long. */
+    /** V2L source, car off, V2L not running: the passes stay at {@link #LOOP_MS} this long. */
     public static final long IDLE_AFTER_MS = 10L * 60_000L;
     /** Then one pass this often. */
     public static final long IDLE_LOOP_MS = 5L * 60_000L;
@@ -83,10 +102,12 @@ public final class CampModePolicy {
     /** {@link #nextPassMs}: no pass until the car or the owner wakes camp mode. */
     public static final long NO_PASS = -1L;
     /**
-     * With V2L not running, a 12 V battery below this ends the passes. The parked keep alive's
-     * default cutoff.
+     * V2L source: with V2L not running, a 12 V battery below this ends the passes. The parked
+     * keep alive's default cutoff.
      */
     public static final double MIN_AUX_VOLTS = 11.8;
+    /** Socket source: the battery must climb this far above the floor before a new alert. */
+    static final int FLOOR_ALERT_RESET_POINTS = 2;
     /** Starts tried after V2L ran out before camp mode gives up until V2L runs again. */
     public static final int MAX_RESTART_ATTEMPTS = 3;
 
@@ -102,9 +123,63 @@ public final class CampModePolicy {
     public static final String NOTE_SOC_UNKNOWN = "vehicle_control.camp_soc_unknown";
     public static final String NOTE_ADAPTER_UNKNOWN = "vehicle_control.camp_adapter_unknown";
     public static final String NOTE_AUX_LOW = "vehicle_control.camp_aux_low";
+    public static final String NOTE_PARK_UNKNOWN = "vehicle_control.camp_park_unknown";
+    public static final String NOTE_SOCKET_SOC_LOW = "vehicle_control.camp_socket_soc_low";
+    public static final String NOTE_BOTH_V2L_OFF = "vehicle_control.camp_both_v2l_off";
+    public static final String NOTE_CAR_OFF_DISARMED = "vehicle_control.camp_car_off_disarmed";
+    public static final String NOTE_DISARM_FAILED = "vehicle_control.camp_disarm_failed";
+    /** Waiting in place of an owner stop time: the owner asked for V2L again. */
+    private static final long CLEAR_USER_STOP = -1L;
 
     /** The car's ignition as camp mode sees it. Unknown holds. */
     public enum Acc { ON, OFF, UNKNOWN }
+
+    /** Where camp power comes from, which decides when camp mode applies. */
+    public enum Source {
+        V2L("v2l"),
+        SOCKET("socket"),
+        BOTH("both");
+
+        public final String key;
+
+        /** The source with its API and config value. */
+        Source(String key) {
+            this.key = key;
+        }
+
+        /** The source for a config or API value; V2L for anything else. */
+        public static Source fromKey(String key) {
+            if (SOCKET.key.equals(key)) return SOCKET;
+            if (BOTH.key.equals(key)) return BOTH;
+            return V2L;
+        }
+
+        /** True when this source needs the car on in Park: the tray socket, alone or with V2L. */
+        public boolean carOn() {
+            return this != V2L;
+        }
+
+        /** True when the config or API value names a source. */
+        public static boolean isKey(Object value) {
+            for (Source source : values()) {
+                if (source.key.equals(value)) return true;
+            }
+            return false;
+        }
+    }
+
+    /** Whether the car is in Park and stationary, as the movement guard sees it. */
+    public enum Parked { YES, NO, UNKNOWN }
+
+    /**
+     * The Park reading from the movement guard: out of Park or moving is a firm no; Park counts
+     * only with no block reason and a fresh confirmation; anything else is unknown.
+     */
+    public static Parked parked(String blockReason, boolean confirmedParked) {
+        if ("not_park".equals(blockReason) || "moving".equals(blockReason)) return Parked.NO;
+        if (blockReason == null && confirmedParked) return Parked.YES;
+        return Parked.UNKNOWN;
+    }
 
     /** Everything camp mode may switch off, in the order it does so and reports it. */
     public enum Item {
@@ -113,7 +188,8 @@ public final class CampModePolicy {
         AMBIENT("ambient"),
         READING("reading"),
         WELCOME("welcome"),
-        SCREEN("screen");
+        SCREEN("screen"),
+        CLIMATE("climate");
 
         public final String key;
 
@@ -134,7 +210,10 @@ public final class CampModePolicy {
                 case WELCOME:
                     return settings.welcomeOff;
                 case SCREEN:
-                    return settings.screenOff;
+                    // Car off only: the display guard refuses a screen on outside Park.
+                    return settings.screenOff && !settings.source.carOn();
+                case CLIMATE:
+                    return settings.climateOff && settings.source.carOn();
                 default:
                     return false;
             }
@@ -171,6 +250,8 @@ public final class CampModePolicy {
         boolean startV2l();
         /** {@code CHARGING_VTOL_SET} stop, through the router: never blocked. */
         boolean stopV2l();
+        /** Car on sources: saves camp mode as switched off, as the owner switching it off would. */
+        boolean disarm();
         /** Waits between a write and its read back. */
         void sleep(long millis);
         /** One line in the daemon log. */
@@ -179,6 +260,15 @@ public final class CampModePolicy {
         /** The 12 V battery in volts as last read, or null when it cannot be read. */
         default Double auxVolts() {
             return null;
+        }
+
+        /** Socket and both sources: whether the car is in Park and stationary right now. */
+        default Parked parked() {
+            return Parked.UNKNOWN;
+        }
+
+        /** Socket and both sources: tells the owner the battery fell below the floor. */
+        default void alertBatteryFloor(int floorPercent, int socPercent) {
         }
     }
 
@@ -191,6 +281,8 @@ public final class CampModePolicy {
         public static final String KEY_SCREEN_OFF = "campScreenOff";
         public static final String KEY_KEEP_V2L_ON = "campKeepV2lOn";
         public static final String KEY_MIN_SOC = "campMinSocPercent";
+        public static final String KEY_SOURCE = "campSource";
+        public static final String KEY_CLIMATE_OFF = "campClimateOff";
         public static final int MIN_SOC = 10;
         public static final int MAX_SOC = 90;
         public static final int DEFAULT_MIN_SOC = 25;
@@ -204,11 +296,25 @@ public final class CampModePolicy {
         public final boolean screenOff;
         public final boolean keepV2lOn;
         public final int minSocPercent;
+        /** V2L with the car off, or the tray socket, alone or with V2L, with the car on. */
+        public final Source source;
+        /** Socket and both sources: switch the climate off. Off unless the owner chose it. */
+        public final boolean climateOff;
 
-        /** Settings as given, the battery floor held to 10 to 90. */
+        /** V2L settings as given, the battery floor held to 10 to 90. */
         public Settings(boolean enabled, boolean lightsOff, boolean interiorOff,
                         boolean welcomeOff, boolean screenOff, boolean keepV2lOn,
                         int minSocPercent) {
+            this(enabled, lightsOff, interiorOff, welcomeOff, screenOff, keepV2lOn,
+                    minSocPercent, Source.V2L, false);
+        }
+
+        /** Settings as given, the battery floor held to 10 to 90; a null source is V2L. */
+        public Settings(boolean enabled, boolean lightsOff, boolean interiorOff,
+                        boolean welcomeOff, boolean screenOff, boolean keepV2lOn,
+                        int minSocPercent, Source source, boolean climateOff) {
+            this.source = source != null ? source : Source.V2L;
+            this.climateOff = climateOff;
             this.enabled = enabled;
             this.lightsOff = lightsOff;
             this.interiorOff = interiorOff;
@@ -218,7 +324,10 @@ public final class CampModePolicy {
             this.minSocPercent = Math.max(MIN_SOC, Math.min(MAX_SOC, minSocPercent));
         }
 
-        /** Settings from the vehicle section; off, with every switch off choice but the screen. */
+        /**
+         * Settings from the vehicle section; off, with every switch off choice but the screen
+         * and the climate, which camp mode cannot put back.
+         */
         public static Settings from(JSONObject vehicle) {
             JSONObject v = vehicle == null ? new JSONObject() : vehicle;
             return new Settings(v.optBoolean(KEY_ENABLED, false),
@@ -227,7 +336,9 @@ public final class CampModePolicy {
                     v.optBoolean(KEY_WELCOME_OFF, true),
                     v.optBoolean(KEY_SCREEN_OFF, false),
                     v.optBoolean(KEY_KEEP_V2L_ON, true),
-                    v.optInt(KEY_MIN_SOC, DEFAULT_MIN_SOC));
+                    v.optInt(KEY_MIN_SOC, DEFAULT_MIN_SOC),
+                    Source.fromKey(v.optString(KEY_SOURCE, Source.V2L.key)),
+                    v.optBoolean(KEY_CLIMATE_OFF, false));
         }
 
         /** The settings as the API reports them. */
@@ -239,7 +350,9 @@ public final class CampModePolicy {
                     .put("welcomeOff", welcomeOff)
                     .put("screenOff", screenOff)
                     .put("keepV2lOn", keepV2lOn)
-                    .put("minSocPercent", minSocPercent);
+                    .put("minSocPercent", minSocPercent)
+                    .put("source", source.key)
+                    .put("climateOff", climateOff);
         }
 
         /**
@@ -266,6 +379,11 @@ public final class CampModePolicy {
                                     + MIN_SOC + " to " + MAX_SOC);
                         }
                         patch.put(KEY_MIN_SOC, percent);
+                    } else if ("source".equals(key)) {
+                        if (!Source.isKey(value)) {
+                            return Patch.fail("source must be v2l, socket or both");
+                        }
+                        patch.put(KEY_SOURCE, value);
                     } else {
                         return Patch.fail("unknown field: " + key);
                     }
@@ -285,6 +403,7 @@ public final class CampModePolicy {
                 case "welcomeOff": return KEY_WELCOME_OFF;
                 case "screenOff": return KEY_SCREEN_OFF;
                 case "keepV2lOn": return KEY_KEEP_V2L_ON;
+                case "climateOff": return KEY_CLIMATE_OFF;
                 default: return null;
             }
         }
@@ -378,10 +497,19 @@ public final class CampModePolicy {
         public final Boolean reading;
         public final Boolean welcome;
         public final Boolean screen;
+        /** The climate switched on, or null when unknown. */
+        public final Boolean climate;
+
+        /** A reading without the climate; a selector outside 1 to 4 becomes unknown. */
+        public Lights(int headlightMode, Boolean lowBeam, Boolean drl, Boolean ambient,
+                      Boolean reading, Boolean welcome, Boolean screen) {
+            this(headlightMode, lowBeam, drl, ambient, reading, welcome, screen, null);
+        }
 
         /** A reading; a selector outside 1 to 4 becomes unknown. */
         public Lights(int headlightMode, Boolean lowBeam, Boolean drl, Boolean ambient,
-                      Boolean reading, Boolean welcome, Boolean screen) {
+                      Boolean reading, Boolean welcome, Boolean screen, Boolean climate) {
+            this.climate = climate;
             this.headlightMode = headlightMode >= HEADLIGHT_OFF
                     && headlightMode <= HEADLIGHT_LOW_BEAM ? headlightMode : UNKNOWN;
             this.lowBeam = lowBeam;
@@ -394,7 +522,7 @@ public final class CampModePolicy {
 
         /** Nothing could be read. */
         public static Lights unknown() {
-            return new Lights(UNKNOWN, null, null, null, null, null, null);
+            return new Lights(UNKNOWN, null, null, null, null, null, null, null);
         }
 
         /**
@@ -411,6 +539,7 @@ public final class CampModePolicy {
                 case READING: return reading;
                 case WELCOME: return welcome;
                 case SCREEN: return screen;
+                case CLIMATE: return climate;
                 default: return null;
             }
         }
@@ -432,12 +561,18 @@ public final class CampModePolicy {
         boolean keepAliveOk;
         String noteKey;
         String noteArg;
+        /** The source of the session that switched things off. */
+        Source source = Source.V2L;
+        /** Socket source: the battery floor alert was sent and has not re-armed. */
+        boolean floorAlerted;
+        /** Both source: V2L was looked at this Park session, so it is not started again. */
+        boolean v2lStartTried;
         /** Not persisted: they change every pass and only matter for minutes. */
         long lastRemainingMs = -1L;
         long lastRemainingAt;
-        /** Since when nothing has needed watching, 0 while something does. */
+        /** V2L source: since when nothing has needed watching, 0 while something does. */
         long idleSince;
-        /** The 12 V battery read low with V2L not running. */
+        /** V2L source: the 12 V battery read low with V2L not running. */
         boolean auxLow;
 
         /** The persisted form; the time left tracking is left out on purpose. */
@@ -457,7 +592,10 @@ public final class CampModePolicy {
                     .put("userStoppedAt", userStoppedAt)
                     .put("restartAttempts", restartAttempts)
                     .put("keepAliveAt", keepAliveAt)
-                    .put("keepAliveOk", keepAliveOk);
+                    .put("keepAliveOk", keepAliveOk)
+                    .put("source", source.key)
+                    .put("floorAlerted", floorAlerted)
+                    .put("v2lStartTried", v2lStartTried);
             if (keepAliveMethod != null) json.put("keepAliveMethod", keepAliveMethod);
             if (noteKey != null) json.put("noteKey", noteKey);
             if (noteArg != null) json.put("noteArg", noteArg);
@@ -495,6 +633,9 @@ public final class CampModePolicy {
             state.keepAliveMethod = METHOD_RESTART.equals(method) ? method : null;
             state.noteKey = json.optString("noteKey", null);
             state.noteArg = json.optString("noteArg", null);
+            state.source = Source.fromKey(json.optString("source", Source.V2L.key));
+            state.floorAlerted = json.optBoolean("floorAlerted", false);
+            state.v2lStartTried = json.optBoolean("v2lStartTried", false);
             return state;
         }
     }
@@ -509,11 +650,14 @@ public final class CampModePolicy {
         final String noteKey;
         final String noteArg;
         final boolean userStopped;
+        final boolean watchingPark;
         final long nextPassMs;
 
         /** A copy of what the API shows from the current state, and when the next pass is due. */
         View(State state, long nextPassMs) {
             this.nextPassMs = nextPassMs;
+            this.watchingPark = state.engaged && state.source.carOn()
+                    && !state.saved.isEmpty();
             this.active = state.engaged;
             this.applied = savedKeys(state);
             this.keepAliveAt = state.keepAliveAt;
@@ -527,7 +671,10 @@ public final class CampModePolicy {
 
     private final State state;
     private volatile View view;
-    /** A stop by the owner, taken in at the next pass: when it was asked for, 0 when none. */
+    /**
+     * A stop by the owner, taken in at the next pass: the time it was asked for, {@link
+     * #CLEAR_USER_STOP} when the owner asked for V2L again, 0 when nothing is waiting.
+     */
     private final java.util.concurrent.atomic.AtomicLong userStopRequestAt =
             new java.util.concurrent.atomic.AtomicLong();
     /** The car or the owner did something: the next pass starts the idle clock again. */
@@ -535,6 +682,7 @@ public final class CampModePolicy {
             new java.util.concurrent.atomic.AtomicBoolean();
     /** What the last pass saw, for {@link #nextPass}. */
     private boolean passEnabled;
+    private Source passSource = Source.V2L;
     private Acc passAcc = Acc.UNKNOWN;
     private boolean passV2lBusy;
 
@@ -557,7 +705,9 @@ public final class CampModePolicy {
         try {
             JSONObject json = state.toJson();
             long requested = userStopRequestAt.get();
-            if (requested != 0L) {
+            if (requested == CLEAR_USER_STOP) {
+                json.put("userStopped", false).put("userStoppedAt", 0L);
+            } else if (requested != 0L) {
                 json.put("userStopped", true).put("userStoppedAt", requested);
             }
             return json;
@@ -566,9 +716,20 @@ public final class CampModePolicy {
         }
     }
 
-    /** True while camp mode is in effect: V2L running with the car off. */
+    /**
+     * True while camp mode is in effect: V2L running with the car off, or the socket or both
+     * source with the car on in Park.
+     */
     public boolean active() {
         return view.active;
+    }
+
+    /**
+     * True while the socket or both source has something switched off with the car on, so the
+     * car leaving Park has to be caught between passes.
+     */
+    public boolean watchingPark() {
+        return view.watchingPark;
     }
 
     /**
@@ -627,7 +788,9 @@ public final class CampModePolicy {
 
     /** True while V2L must not be started again because the owner stopped it. */
     public boolean userStopped() {
-        return userStopRequestAt.get() != 0L || view.userStopped;
+        long requested = userStopRequestAt.get();
+        if (requested == CLEAR_USER_STOP) return false;
+        return requested != 0L || view.userStopped;
     }
 
     /**
@@ -639,10 +802,21 @@ public final class CampModePolicy {
         userStopRequestAt.set(now > 0L ? now : 1L);
     }
 
-    /** Takes in a waiting owner stop. */
+    /**
+     * The owner asked for V2L again (camp mode switched on with the both source): an earlier
+     * owner stop no longer holds. Taken in at the next pass, like {@link #noteUserStop}.
+     */
+    public void clearUserStop() {
+        userStopRequestAt.set(CLEAR_USER_STOP);
+    }
+
+    /** Takes in a waiting owner stop, or a waiting clear. */
     private void takeUserStop() {
         long requested = userStopRequestAt.getAndSet(0L);
-        if (requested != 0L) {
+        if (requested == CLEAR_USER_STOP) {
+            state.userStopped = false;
+            state.userStoppedAt = 0L;
+        } else if (requested != 0L) {
             state.userStopped = true;
             state.userStoppedAt = requested;
         }
@@ -676,12 +850,13 @@ public final class CampModePolicy {
     }
 
     /**
-     * How long until the next pass. Every {@link #LOOP_MS} while something is switched off or V2L
-     * is running or changing. With V2L not running the passes thin out: every {@link #LOOP_MS}
-     * for {@link #IDLE_AFTER_MS} after the last wake, then every {@link #IDLE_LOOP_MS}, and after
-     * {@link #LONG_IDLE_AFTER_MS} every {@link #LONG_IDLE_LOOP_MS}. With the car on a pass reads
-     * nothing from the car, and the car switching off runs one at once, so {@link #IDLE_LOOP_MS}
-     * is only a backstop. {@link #NO_PASS} with camp mode off, and with the 12 V battery low.
+     * How long until the next pass. Every {@link #LOOP_MS} while something is switched off, V2L
+     * is running or changing, or a car on source waits for Park. With the V2L source and V2L not
+     * running the passes thin out: every {@link #LOOP_MS} for {@link #IDLE_AFTER_MS} after the
+     * last wake, then every {@link #IDLE_LOOP_MS}, and after {@link #LONG_IDLE_AFTER_MS} every
+     * {@link #LONG_IDLE_LOOP_MS}. With the car on a pass reads nothing from the car, and the car
+     * switching off runs one at once, so {@link #IDLE_LOOP_MS} is only a backstop.
+     * {@link #NO_PASS} with camp mode off, and with the 12 V battery low.
      */
     private long nextPass(long now) {
         if (state.engaged || !state.saved.isEmpty() || passV2lBusy) {
@@ -689,6 +864,8 @@ public final class CampModePolicy {
             return LOOP_MS;
         }
         if (!passEnabled) return NO_PASS;
+        // A car on source waits for Park with the car on; off, the car coming on runs a pass.
+        if (passSource.carOn()) return passAcc == Acc.OFF ? IDLE_LOOP_MS : LOOP_MS;
         if (state.auxLow) return NO_PASS;
         if (passAcc == Acc.ON) {
             state.idleSince = 0L;
@@ -704,11 +881,28 @@ public final class CampModePolicy {
     private void pass(Port port) {
         Settings settings = port.settings();
         passEnabled = settings.enabled;
+        passSource = settings.source;
+        // Switched on again: the note on why it switched itself off is done with.
+        if (settings.enabled && (NOTE_CAR_OFF_DISARMED.equals(state.noteKey)
+                || NOTE_DISARM_FAILED.equals(state.noteKey))) {
+            note(null, null);
+        }
         if (!settings.enabled && state.saved.isEmpty()) {
             disengage(port, "camp mode is off");
             return;
         }
         LazyLights lights = new LazyLights(port);
+        if (!state.saved.isEmpty() && state.source.carOn() != settings.source.carOn()) {
+            port.log("camp: power source is now " + settings.source.key + ", putting back "
+                    + savedKeys(state));
+            restoreAll(port, lights);
+            disengage(port, "the power source changed");
+            if (!state.saved.isEmpty()) return;
+        }
+        if (settings.source.carOn()) {
+            socketPass(port, settings, lights);
+            return;
+        }
         Acc acc = port.acc();
         passAcc = acc;
         if (acc == Acc.ON) {
@@ -747,7 +941,7 @@ public final class CampModePolicy {
     }
 
     /**
-     * With V2L not running and nothing switched off, a 12 V battery below
+     * V2L source: with V2L not running and nothing switched off, a 12 V battery below
      * {@link #MIN_AUX_VOLTS} ends the passes, so a parked car is not read again until it comes on
      * or the owner wakes camp mode. While V2L runs the car keeps the 12 V battery charged itself,
      * so it is not looked at then. A battery that cannot be read stops nothing: the idle passes
@@ -768,6 +962,136 @@ public final class CampModePolicy {
         state.auxLow = true;
         note(NOTE_AUX_LOW, null);
         return true;
+    }
+
+    // ── Socket source ───────────────────────────────────────────────────
+
+    /**
+     * The socket and both sources' rules: camp mode only while the car is on and confirmed in
+     * Park and stationary. Anything else puts everything back at once: out of Park, moving, the
+     * car off, camp mode off, or an ignition or Park reading that cannot be confirmed. The car
+     * confirmed off also switches camp mode itself off. The both source then looks after V2L too.
+     */
+    private void socketPass(Port port, Settings settings, LazyLights lights) {
+        if (!settings.enabled) {
+            if (!state.saved.isEmpty()) {
+                port.log("camp: camp mode is off, putting back " + savedKeys(state));
+            }
+            restoreAll(port, lights);
+            disengage(port, "camp mode is off");
+            return;
+        }
+        Acc acc = port.acc();
+        passAcc = acc;
+        if (acc == Acc.OFF) {
+            if (!state.saved.isEmpty()) {
+                port.log("camp: the car is off, putting back " + savedKeys(state));
+            }
+            restoreAll(port, lights);
+            disengage(port, "the car is off");
+            disarm(port, settings);
+            return;
+        }
+        Parked parked = port.parked();
+        if (acc != Acc.ON || parked != Parked.YES) {
+            // Not confirmed on and in Park: everything goes back now, never after a wait. A
+            // reading that cannot be confirmed counts the same as the car leaving Park.
+            boolean left = parked == Parked.NO;
+            String why = left ? "the car left Park" : "Park is not confirmed";
+            if (!state.saved.isEmpty()) {
+                port.log("camp: " + why + ", putting back " + savedKeys(state));
+            }
+            if (!left) {
+                note(NOTE_PARK_UNKNOWN, null);
+            } else if (NOTE_PARK_UNKNOWN.equals(state.noteKey)) {
+                note(null, null);
+            }
+            restoreAll(port, lights);
+            disengage(port, why);
+            return;
+        }
+        long now = port.now();
+        if (NOTE_PARK_UNKNOWN.equals(state.noteKey)) note(null, null);
+        checkFloor(port, settings);
+        engage(port, settings, lights);
+        if (settings.source == Source.BOTH) bothV2l(port, settings, now);
+    }
+
+    /**
+     * Car on sources, car confirmed off: camp mode switches itself off, so a later remote climate
+     * start in Park finds it off and the owner arms it again with the car on. Tried again every
+     * pass until the save takes.
+     */
+    private void disarm(Port port, Settings settings) {
+        state.floorAlerted = false;
+        if (port.disarm()) {
+            port.log("camp: the car is off, camp mode switched itself off (" + settings.source.key
+                    + ")");
+            note(NOTE_CAR_OFF_DISARMED, null);
+        } else {
+            port.log("camp: the car is off, but camp mode could not switch itself off");
+            note(NOTE_DISARM_FAILED, null);
+        }
+    }
+
+    /**
+     * Both source, car on in Park: V2L is started once this Park session when it is off, then
+     * kept going by the keep alive. Once looked at, V2L that stops is left stopped with a note,
+     * until the next Park. Never after the owner stopped it, never without the adapter plugged
+     * in, never below the battery floor, and an unknown or changing V2L reading waits.
+     */
+    private void bothV2l(Port port, Settings settings, long now) {
+        V2l v2l = track(port.readV2l(), now);
+        if (v2l.running()) {
+            state.v2lStartTried = true;
+            if (NOTE_BOTH_V2L_OFF.equals(state.noteKey)) note(null, null);
+            keepAlive(port, settings, v2l, now);
+            return;
+        }
+        if (v2l.state != V2L_OFF) return;
+        if (state.v2lStartTried) {
+            v2l = keepAlive(port, settings, v2l, now);
+            if (!v2l.running() && state.noteKey == null) note(NOTE_BOTH_V2L_OFF, null);
+            return;
+        }
+        takeUserStop();
+        if (state.userStopped) {
+            state.v2lStartTried = true;
+            port.log("camp: V2L was stopped by the owner, not starting it");
+            note(NOTE_BOTH_V2L_OFF, null);
+            return;
+        }
+        if (!Boolean.TRUE.equals(v2l.adapterConnected)) {
+            note(NOTE_ADAPTER_UNKNOWN, null);
+            return;
+        }
+        if (socRefused(port, settings)) return;
+        state.v2lStartTried = true;
+        port.log("camp: the car is in Park, starting V2L");
+        V2l started = restart(port, now, false);
+        if (!started.running()) note(NOTE_BOTH_V2L_OFF, null);
+    }
+
+    /**
+     * Socket source: below the floor, a note and one alert. The alert arms again once the battery
+     * is {@link #FLOOR_ALERT_RESET_POINTS} above the floor. An unknown battery says nothing.
+     */
+    private void checkFloor(Port port, Settings settings) {
+        Double soc = port.socPercent();
+        if (soc == null) return;
+        if (soc < settings.minSocPercent) {
+            note(NOTE_SOCKET_SOC_LOW, String.valueOf(settings.minSocPercent));
+            if (!state.floorAlerted) {
+                state.floorAlerted = true;
+                int percent = (int) Math.round(soc);
+                port.log("camp: battery " + percent + "% is below the floor of "
+                        + settings.minSocPercent + "%");
+                port.alertBatteryFloor(settings.minSocPercent, percent);
+            }
+        } else if (soc >= settings.minSocPercent + FLOOR_ALERT_RESET_POINTS) {
+            state.floorAlerted = false;
+            if (NOTE_SOCKET_SOC_LOW.equals(state.noteKey)) note(null, null);
+        }
     }
 
     // ── Running state ───────────────────────────────────────────────────
@@ -795,6 +1119,7 @@ public final class CampModePolicy {
         if (state.engaged) port.log("camp: camp mode no longer in effect (" + why + ")");
         state.engaged = false;
         state.handled.clear();
+        state.v2lStartTried = false;
     }
 
     // ── Lights ──────────────────────────────────────────────────────────
@@ -803,8 +1128,11 @@ public final class CampModePolicy {
     private void engage(Port port, Settings settings, LazyLights lights) {
         if (!state.engaged) {
             state.engaged = true;
-            port.log("camp: V2L is running with the car off, camp mode in effect");
+            port.log(settings.source.carOn()
+                    ? "camp: the car is on in Park, camp mode in effect (" + settings.source.key + ")"
+                    : "camp: V2L is running with the car off, camp mode in effect");
         }
+        state.source = settings.source;
         for (Item item : Item.values()) {
             if (!item.wanted(settings)) {
                 if (state.saved.containsKey(item)) restore(port, lights, item);
@@ -842,6 +1170,11 @@ public final class CampModePolicy {
      * the headlight selector goes back to its saved position, or AUTO when that is unknown.
      */
     private void restore(Port port, LazyLights lights, Item item) {
+        if (item == Item.CLIMATE) {
+            state.saved.remove(item);
+            port.log("camp: climate left off");
+            return;
+        }
         Integer prior = state.saved.get(item);
         boolean done;
         if (item == Item.HEADLIGHTS) {
@@ -934,6 +1267,7 @@ public final class CampModePolicy {
     private V2l restart(Port port, long now, boolean stopFirst) {
         state.restartAttempts++;
         if (stopFirst) {
+            watchParkWhileBusy(port);
             V2l stopped = port.stopV2l() ? waitFor(port, V2L_OFF) : port.readV2l();
             if (stopped.state != V2L_OFF) {
                 recordKeepAlive(now, METHOD_RESTART, false);
@@ -942,6 +1276,7 @@ public final class CampModePolicy {
                 return stopped;
             }
         }
+        watchParkWhileBusy(port);
         V2l started = port.startV2l() ? waitFor(port, V2L_RUNNING) : port.readV2l();
         boolean ok = started.running();
         recordKeepAlive(now, METHOD_RESTART, ok);
@@ -962,15 +1297,33 @@ public final class CampModePolicy {
         return started;
     }
 
-    /** Polls until V2L reads {@code wanted} or {@link #WAIT_MS} passes; the last reading. */
-    private static V2l waitFor(Port port, int wanted) {
+    /**
+     * Polls until V2L reads {@code wanted} or {@link #WAIT_MS} passes; the last reading. A car on
+     * source keeps watching Park between polls, as this wait holds up every other pass.
+     */
+    private V2l waitFor(Port port, int wanted) {
         long deadline = port.now() + WAIT_MS;
         V2l reading = port.readV2l();
         while (reading.state != wanted && port.now() < deadline) {
+            watchParkWhileBusy(port);
             port.sleep(POLL_MS);
             reading = port.readV2l();
         }
         return reading;
+    }
+
+    /**
+     * Car on sources, during a V2L restart: that can hold a pass for about half a minute, with
+     * no other pass and no Park check able to run. So the restart itself looks at Park before
+     * each command and between polls, and puts everything back the moment the car is not
+     * confirmed on and in Park.
+     */
+    private void watchParkWhileBusy(Port port) {
+        if (!state.source.carOn() || state.saved.isEmpty()) return;
+        if (port.acc() == Acc.ON && port.parked() == Parked.YES) return;
+        port.log("camp: Park is no longer confirmed during the V2L restart, putting back "
+                + savedKeys(state));
+        restoreAll(port, new LazyLights(port));
     }
 
     /** Records a keep alive; a good one clears the note. */

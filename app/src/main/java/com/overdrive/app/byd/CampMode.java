@@ -25,7 +25,9 @@ import java.util.concurrent.TimeoutException;
  * ({@link CampModePolicy#nextPassMs}): every {@link CampModePolicy#LOOP_MS} while there is
  * something to watch, further apart while V2L is off with the car parked, and none at all with
  * camp mode off or the 12 V battery low. An ACC edge, a camp settings save and the V2L switch each
- * run a pass at once. Light commands and the V2L start and stop
+ * run a pass at once. With the socket source engaged, a light Park
+ * check every {@link #PARK_WATCH_MS} runs a pass as soon as the car is not confirmed parked, so
+ * the lights come back before the car drives off. Light commands and the V2L start and stop
  * ({@link V2lCommand}) go through {@link VehicleCommandRouter}; the screen uses the same backlight
  * path as the screen power automation ({@link BydDataCollector#setScreenPower}). V2L reads come
  * from {@link V2lControl#status}. Settings live in {@code vehicle.camp*}; what camp mode switched
@@ -57,6 +59,10 @@ public final class CampMode {
     private static final long STATUS_CACHE_MS = 4_000L;
     /** How long a settings save waits for its pass (a restart takes up to about 32 s). */
     private static final long PASS_WAIT_MS = 45_000L;
+    /** Socket source engaged: how often the Park check runs between passes. */
+    static final long PARK_WATCH_MS = 2_000L;
+    /** Notification category for the socket source's battery floor alert. */
+    static final String CATEGORY_BATTERY_LOW = "vehicle.camp.battery_low";
     /** The daemon's battery reading counts only when its snapshot is this recent. */
     private static final long SNAPSHOT_SOC_MAX_AGE_MS = 60L * 60_000L;
 
@@ -68,9 +74,13 @@ public final class CampMode {
     private static volatile JSONObject cachedCar;
     private static volatile long cachedCarAtElapsedMs;
     private static volatile String lastLoggedV2l;
+    /** The movement guard's last answer for the socket source, for the status. */
+    private static volatile String lastParkReason;
     private static volatile boolean started;
     /** The pass that is waiting to run, if any. Guarded by the class lock. */
     private static ScheduledFuture<?> nextPass;
+    /** The Park check, running only while the policy asks for it. Guarded by the class lock. */
+    private static ScheduledFuture<?> parkWatch;
     private static boolean restingLogged;
     /** A wake came in and no pass has started since: the next pass runs at once. */
     private static final java.util.concurrent.atomic.AtomicBoolean wakePending =
@@ -161,8 +171,9 @@ public final class CampMode {
     }
 
     /**
-     * After a pass: books the next one when the policy wants one. A wake that came in while the
-     * pass ran gets its own pass at once. Never throws.
+     * After a pass: books the next one when the policy wants one, and runs the Park check only
+     * while a car on source has something switched off. A wake that came in while the pass ran
+     * gets its own pass at once. Never throws.
      */
     private static synchronized void afterPass(long nextMs) {
         try {
@@ -180,6 +191,14 @@ public final class CampMode {
             } else {
                 restingLogged = false;
                 schedule(nextMs);
+            }
+            boolean watch = policy().watchingPark();
+            if (watch && parkWatch == null) {
+                parkWatch = loop().scheduleWithFixedDelay(CampMode::watchPark, 0L, PARK_WATCH_MS,
+                        TimeUnit.MILLISECONDS);
+            } else if (!watch && parkWatch != null) {
+                parkWatch.cancel(false);
+                parkWatch = null;
             }
         } catch (Throwable t) {
             logger.warn("camp mode: next pass not booked: " + t.getMessage());
@@ -205,6 +224,15 @@ public final class CampMode {
         } catch (Throwable t) {
             logger.warn("camp mode: owner stop not saved: " + t.getMessage());
         }
+    }
+
+    /**
+     * Camp mode was switched on with the both source: an earlier owner stop of V2L no longer
+     * holds, so the next Park starts V2L. Saved by the pass the caller runs next.
+     */
+    public static void clearUserStop() {
+        policy().clearUserStop();
+        logger.info("camp mode: both source switched on, an earlier V2L stop no longer holds");
     }
 
     /** Current settings, defaults when the config cannot be read. */
@@ -266,7 +294,14 @@ public final class CampMode {
                 .put("readAt", car.optLong("readAt", now));
         CampModePolicy current = policy();
         JSONObject keepAlive = current.lastKeepAliveJson();
-        JSONObject camp = settings().toJson()
+        CampModePolicy.Settings settings = settings();
+        JSONObject socket = new JSONObject();
+        if (settings.source.carOn()) {
+            String reason = currentParkReason();
+            socket.put("parked", reason == null)
+                    .put("parkReason", reason != null ? reason : JSONObject.NULL);
+        }
+        JSONObject camp = settings.toJson()
                 .put("active", current.active())
                 .put("applied", new JSONArray(current.applied()))
                 .put("lastKeepAlive", keepAlive != null ? keepAlive : JSONObject.NULL)
@@ -274,7 +309,26 @@ public final class CampMode {
         return new JSONObject()
                 .put("success", true)
                 .put("v2l", v2lJson)
+                .put("socket", socket)
                 .put("camp", camp);
+    }
+
+    /** The movement guard's block reason now, null when parked; the last one if it throws. */
+    private static String currentParkReason() {
+        try {
+            String reason = DrivingSafetyGuard.getMovementBlockReason();
+            if (reason == null && !DrivingSafetyGuard.isAccConfirmedOn()) return "car_off";
+            return reason;
+        } catch (Throwable t) {
+            return lastParkReason != null ? lastParkReason : "unreadable";
+        }
+    }
+
+    /** A 1 or 0 reading as true or false, anything else as null. */
+    private static Boolean onOffValue(int value) {
+        if (value == 1) return Boolean.TRUE;
+        if (value == 0) return Boolean.FALSE;
+        return null;
     }
 
     /**
@@ -318,6 +372,22 @@ public final class CampMode {
         }
         persist();
         afterPass(next);
+    }
+
+    /**
+     * Socket source engaged: a pass at once when the movement guard no longer says parked, so
+     * the lights come back on before the car drives off. Does nothing otherwise. Never throws.
+     */
+    static void watchPark() {
+        try {
+            if (!policy().watchingPark()) return;
+            String reason = DrivingSafetyGuard.getMovementBlockReason();
+            if (reason == null) return;
+            logger.info("camp mode: Park check says " + reason + ", running a pass now");
+            pass();
+        } catch (Throwable t) {
+            logger.warn("camp mode: Park check failed: " + t.getMessage());
+        }
     }
 
     /** The policy, carried on from the persisted state on first use. */
@@ -573,6 +643,13 @@ public final class CampMode {
                 bool(json, "reading"), bool(json, "welcome"), screen);
     }
 
+    /** The same reading with the climate added. */
+    private static CampModePolicy.Lights withClimate(CampModePolicy.Lights lights,
+                                                     Boolean climate) {
+        return new CampModePolicy.Lights(lights.headlightMode, lights.lowBeam, lights.drl,
+                lights.ambient, lights.reading, lights.welcome, lights.screen, climate);
+    }
+
     /** A JSON boolean, or null. */
     private static Boolean bool(JSONObject json, String key) {
         Object value = json.opt(key);
@@ -652,8 +729,18 @@ public final class CampMode {
                 }
             } catch (Throwable ignored) {
             }
-            logger.info("camp mode: lights " + car.optJSONObject("lights") + " screenOn=" + screen);
-            return lightsFrom(car.optJSONObject("lights"), screen);
+            CampModePolicy.Lights lights = lightsFrom(car.optJSONObject("lights"), screen);
+            Boolean climate = null;
+            if (settings().source.carOn()) {
+                try {
+                    climate = onOffValue(collector().readAcPowerNow());
+                } catch (Throwable ignored) {
+                }
+                lights = withClimate(lights, climate);
+            }
+            logger.info("camp mode: lights " + car.optJSONObject("lights") + " screenOn=" + screen
+                    + " climateOn=" + climate);
+            return lights;
         }
 
         /** The headlight selector through the router. */
@@ -672,6 +759,9 @@ public final class CampMode {
                     return run(new VehicleCommandRouter.ReadingLightCommand(on));
                 case WELCOME:
                     return run(new VehicleCommandRouter.WelcomeLightCommand(on));
+                case CLIMATE:
+                    // Only ever switched off; camp mode never switches the climate back on.
+                    return !on && run(new VehicleCommandRouter.ClimateOffCommand());
                 case SCREEN:
                     // Not a router command: the same backlight path the screen automation uses.
                     if (on) return wakeScreen();
@@ -696,6 +786,20 @@ public final class CampMode {
             return run(new V2lCommand(false));
         }
 
+        /** Saves {@code vehicle.campEnabled} false, the same write as the owner's switch. */
+        public boolean disarm() {
+            try {
+                boolean saved = com.overdrive.app.config.UnifiedConfigManager.updateSection(
+                        "vehicle", new JSONObject()
+                                .put(CampModePolicy.Settings.KEY_ENABLED, false));
+                if (!saved) logger.warn("camp mode: switching itself off was not saved");
+                return saved;
+            } catch (Throwable t) {
+                logger.warn("camp mode: switching itself off failed: " + t.getMessage());
+                return false;
+            }
+        }
+
         /** Sleeps the loop thread. */
         public void sleep(long millis) {
             try {
@@ -707,6 +811,42 @@ public final class CampMode {
 
         /** Logs under CampMode. */
         public void log(String message) { logger.info(message); }
+
+        /**
+         * In Park and stationary as the movement guard sees it; on DiLink 5 Park also needs a
+         * fresh ACC on with a live Park read.
+         */
+        public CampModePolicy.Parked parked() {
+            try {
+                String reason = DrivingSafetyGuard.getMovementBlockReason();
+                lastParkReason = reason;
+                boolean confirmed = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                        ? DrivingSafetyGuard.isDiLink5AccOnAndParked()
+                        : DrivingSafetyGuard.isAccConfirmedOn();
+                return CampModePolicy.parked(reason, confirmed);
+            } catch (Throwable t) {
+                logger.debug("camp mode: Park unreadable: " + t.getMessage());
+                return CampModePolicy.Parked.UNKNOWN;
+            }
+        }
+
+        /** One push to the owner: the battery is below the camp floor. */
+        public void alertBatteryFloor(int floorPercent, int socPercent) {
+            try {
+                com.overdrive.app.notifications.NotificationBus.get().publish(
+                        new com.overdrive.app.notifications.NotificationEvent(
+                                CATEGORY_BATTERY_LOW,
+                                com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
+                                Messages.get("vehicle_control.camp_battery_floor_title"),
+                                Messages.get("vehicle_control.camp_battery_floor_body",
+                                        socPercent, floorPercent),
+                                "camp-battery", "/vehicle-control.html",
+                                new JSONObject().put("socPercent", socPercent)
+                                        .put("floorPercent", floorPercent)));
+            } catch (Throwable t) {
+                logger.warn("camp mode: battery alert not sent: " + t.getMessage());
+            }
+        }
 
         /** Every car command goes through the router, like every other local write. */
         private boolean run(VehicleCommandRouter.VehicleCommand command) {

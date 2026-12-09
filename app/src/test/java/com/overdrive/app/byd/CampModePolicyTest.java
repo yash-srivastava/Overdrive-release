@@ -9,8 +9,10 @@ import static org.junit.Assert.assertTrue;
 import com.overdrive.app.byd.CampModePolicy.Acc;
 import com.overdrive.app.byd.CampModePolicy.Item;
 import com.overdrive.app.byd.CampModePolicy.Lights;
+import com.overdrive.app.byd.CampModePolicy.Parked;
 import com.overdrive.app.byd.CampModePolicy.Patch;
 import com.overdrive.app.byd.CampModePolicy.Settings;
+import com.overdrive.app.byd.CampModePolicy.Source;
 import com.overdrive.app.byd.CampModePolicy.V2l;
 
 import java.util.ArrayList;
@@ -536,8 +538,310 @@ public class CampModePolicyTest {
         assertNotNull(Settings.patchFrom(null).error);
     }
 
+    // ── Tray socket source ──────────────────────────────────────────────
+
     @Test
-    public void campModeStaysOnAcrossCarSessions() {
+    public void theSocketSourceSwitchesOffOnlyWithTheCarOnAndConfirmedInPark() {
+        car.settings = socket(true);
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        assertFalse("armed with the car off: switched straight back off", car.settings.enabled);
+        assertEquals(CampModePolicy.NOTE_CAR_OFF_DISARMED, policy.noteKey());
+
+        car.settings = socket(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.UNKNOWN;
+        policy.tick(car);
+        car.parked = Parked.NO;
+        policy.tick(car);
+        assertTrue(car.commands.isEmpty());
+        assertFalse(policy.active());
+
+        car.parked = Parked.UNKNOWN;
+        policy.tick(car);
+        assertEquals(CampModePolicy.NOTE_PARK_UNKNOWN, policy.noteKey());
+
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertEquals(List.of("headlights 1", "drl off", "ambient off", "reading off",
+                "welcome off", "climate off"), car.commands);
+        assertTrue(policy.active());
+        assertTrue(policy.watchingPark());
+        assertNull(policy.noteKey());
+        assertEquals("the socket source never reads or touches V2L", 0, car.v2lReads);
+        assertEquals(0, car.starts + car.stops);
+    }
+
+    @Test
+    public void theSocketSourcePutsEverythingBackTheMomentTheCarLeavesPark() {
+        engagedOnSocket();
+        car.parked = Parked.NO;
+        policy.tick(car);
+        assertEquals(List.of("headlights 2", "drl on", "ambient on", "reading on", "welcome on"),
+                car.commands);
+        assertFalse("the climate is never switched back on", car.climate);
+        assertTrue(policy.applied().isEmpty());
+        assertFalse(policy.active());
+        assertFalse(policy.watchingPark());
+    }
+
+    @Test
+    public void theSocketSourcePutsEverythingBackWhenTheCarSwitchesOffOrCampModeGoesOff() {
+        engagedOnSocket();
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(policy.applied().isEmpty());
+
+        CampModePolicy second = new CampModePolicy();
+        car.settings = socket(true);
+        car.acc = Acc.ON;
+        car.headlightMode = CampModePolicy.HEADLIGHT_AUTO;
+        car.drl = true;
+        second.tick(car);
+        assertFalse(second.applied().isEmpty());
+        car.commands.clear();
+        car.settings = socket(false);
+        second.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(second.applied().isEmpty());
+    }
+
+    @Test
+    public void anUnknownParkReadingPutsEverythingBackAtOnce() {
+        engagedOnSocket();
+        car.parked = Parked.UNKNOWN;
+        policy.tick(car);
+        assertEquals(List.of("headlights 2", "drl on", "ambient on", "reading on", "welcome on"),
+                car.commands);
+        assertTrue(policy.applied().isEmpty());
+        assertFalse(policy.active());
+        assertFalse(policy.watchingPark());
+        assertEquals(CampModePolicy.NOTE_PARK_UNKNOWN, policy.noteKey());
+
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertTrue("a confirmed Park switches them off again", policy.active());
+        assertNull(policy.noteKey());
+    }
+
+    @Test
+    public void anUnknownIgnitionPutsEverythingBackAtOnce() {
+        engagedOnSocket();
+        car.acc = Acc.UNKNOWN;
+        policy.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(policy.applied().isEmpty());
+        assertEquals("only a confirmed off switches camp mode itself off", 0, car.disarms);
+    }
+
+    @Test
+    public void theScreenIsNeverSwitchedOffWithTheCarOn() {
+        car.settings = new Settings(true, true, true, true, true, true, 25, Source.SOCKET, true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        car.screen = true;
+        policy.tick(car);
+        assertFalse(car.commands.contains("screen off"));
+        assertFalse(policy.applied().contains("screen"));
+        assertTrue(policy.applied().contains("headlights"));
+    }
+
+    @Test
+    public void theClimateIsOnlySwitchedOffWhenTheOwnerChoseIt() throws Exception {
+        car.settings = Settings.from(new JSONObject()
+                .put(Settings.KEY_ENABLED, true).put(Settings.KEY_SOURCE, "socket"));
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertTrue(policy.active());
+        assertFalse(car.commands.contains("climate off"));
+        assertTrue(car.climate);
+    }
+
+    @Test
+    public void theBatteryFloorAlertsOnceAndArmsAgainWhenTheBatteryRecovers() {
+        car.settings = socket(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        car.soc = 20.0;
+        policy.tick(car);
+        policy.tick(car);
+        assertEquals(List.of("25/20"), car.alerts);
+        assertEquals(CampModePolicy.NOTE_SOCKET_SOC_LOW, policy.noteKey());
+        assertTrue("the floor never switches anything back on", policy.active());
+
+        car.soc = 26.0;
+        policy.tick(car);
+        assertEquals("not yet two points above the floor", CampModePolicy.NOTE_SOCKET_SOC_LOW,
+                policy.noteKey());
+        car.soc = 27.0;
+        policy.tick(car);
+        assertNull(policy.noteKey());
+        car.soc = 24.0;
+        policy.tick(car);
+        assertEquals(List.of("25/20", "25/24"), car.alerts);
+
+        car.soc = null;
+        policy.tick(car);
+        assertEquals(2, car.alerts.size());
+    }
+
+    @Test
+    public void changingTheSourcePutsBackWhatTheOldSourceSwitchedOff() {
+        car.settings = settings(true);
+        car.acc = Acc.OFF;
+        running(5 * 60 * MIN);
+        policy.tick(car);
+        assertFalse(policy.applied().isEmpty());
+
+        car.commands.clear();
+        car.settings = socket(true);
+        policy.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(car.commands.contains("drl on"));
+        assertTrue(policy.applied().isEmpty());
+    }
+
+    @Test
+    public void aSocketSessionCarriesOnAfterARestart() throws Exception {
+        engagedOnSocket();
+        CampModePolicy restarted = new CampModePolicy(policy.stateJson());
+        assertEquals("socket", restarted.stateJson().getString("source"));
+        car.parked = Parked.NO;
+        restarted.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(restarted.applied().isEmpty());
+    }
+
+    @Test
+    public void parkCountsOnlyWhenConfirmedAndOutOfParkIsFirm() {
+        assertEquals(Parked.YES, CampModePolicy.parked(null, true));
+        assertEquals(Parked.UNKNOWN, CampModePolicy.parked(null, false));
+        assertEquals(Parked.NO, CampModePolicy.parked("not_park", true));
+        assertEquals(Parked.NO, CampModePolicy.parked("moving", false));
+        assertEquals(Parked.UNKNOWN, CampModePolicy.parked("gear_unknown", true));
+        assertEquals(Parked.UNKNOWN, CampModePolicy.parked("speed_unknown", true));
+        assertEquals(Parked.UNKNOWN, CampModePolicy.parked("state_unknown", true));
+    }
+
+    @Test
+    public void theSourceAndClimateSettingsSaveAndRead() throws Exception {
+        Settings defaults = Settings.from(null);
+        assertEquals(Source.V2L, defaults.source);
+        assertFalse("the climate is never put back, so the owner has to choose it",
+                defaults.climateOff);
+        assertEquals("v2l", defaults.toJson().getString("source"));
+
+        Patch patch = Settings.patchFrom(new JSONObject("{\"source\":\"socket\",\"climateOff\":true}"));
+        assertNull(patch.error);
+        assertEquals("socket", patch.vehicle.getString(Settings.KEY_SOURCE));
+        assertTrue(patch.vehicle.getBoolean(Settings.KEY_CLIMATE_OFF));
+        Settings saved = Settings.from(patch.vehicle);
+        assertEquals(Source.SOCKET, saved.source);
+        assertTrue(saved.climateOff);
+        assertEquals(Source.V2L, Settings.from(new JSONObject().put(Settings.KEY_SOURCE, "x")).source);
+
+        Patch both = Settings.patchFrom(new JSONObject("{\"source\":\"both\"}"));
+        assertNull(both.error);
+        assertEquals(Source.BOTH, Settings.from(both.vehicle).source);
+        assertTrue(Source.BOTH.carOn());
+        assertTrue(Source.SOCKET.carOn());
+        assertFalse(Source.V2L.carOn());
+
+        refused("{\"source\":\"tray\"}");
+        refused("{\"source\":1}");
+        refused("{\"climateOff\":\"yes\"}");
+    }
+
+    @Test
+    public void theV2lSourceNeverTouchesTheClimate() {
+        car.settings = settings(true);
+        car.acc = Acc.OFF;
+        running(5 * 60 * MIN);
+        policy.tick(car);
+        assertFalse(car.commands.contains("climate off"));
+    }
+
+    // ── Car on sources are armed by hand ────────────────────────────────
+
+    @Test
+    public void theSocketSourceSwitchesItselfOffWhenTheCarGoesOff() {
+        engagedOnSocket();
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        assertTrue("what it changed goes back first", car.commands.contains("headlights 2"));
+        assertTrue(policy.applied().isEmpty());
+        assertFalse(car.settings.enabled);
+        assertEquals(1, car.disarms);
+        assertEquals(CampModePolicy.NOTE_CAR_OFF_DISARMED, policy.noteKey());
+
+        // A remote climate start with the car off reads like the car on in Park.
+        car.commands.clear();
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        car.climate = true;
+        policy.tick(car);
+        policy.tick(car);
+        assertTrue(car.commands.isEmpty());
+        assertFalse(policy.active());
+        assertTrue("the climate the owner started stays on", car.climate);
+        assertEquals(1, car.disarms);
+
+        // The owner arms it again with the car on.
+        car.settings = socket(true);
+        policy.tick(car);
+        assertTrue(policy.active());
+        assertTrue(car.commands.contains("climate off"));
+        assertNull(policy.noteKey());
+    }
+
+    @Test
+    public void theBothSourceSwitchesItselfOffWhenTheCarGoesOff() {
+        engagedOnBoth();
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        assertFalse(car.settings.enabled);
+        assertEquals("V2L is left as it is", 0, car.stops);
+
+        car.commands.clear();
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        car.state = CampModePolicy.V2L_OFF;
+        policy.tick(car);
+        assertTrue(car.commands.isEmpty());
+        assertEquals("V2L is not started again", 1, car.starts);
+        assertFalse(policy.active());
+    }
+
+    @Test
+    public void anUnknownIgnitionNeverSwitchesCampModeOff() {
+        engagedOnSocket();
+        car.acc = Acc.UNKNOWN;
+        policy.tick(car);
+        assertTrue(car.settings.enabled);
+        assertEquals(0, car.disarms);
+    }
+
+    @Test
+    public void aSwitchOffThatIsNotSavedIsNotedAndTriedAgain() {
+        engagedOnSocket();
+        car.disarmWorks = false;
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        assertTrue(car.settings.enabled);
+        assertEquals(CampModePolicy.NOTE_DISARM_FAILED, policy.noteKey());
+        assertTrue("still puts everything back", policy.applied().isEmpty());
+
+        car.disarmWorks = true;
+        policy.tick(car);
+        assertEquals(2, car.disarms);
+        assertFalse(car.settings.enabled);
+        assertEquals(CampModePolicy.NOTE_CAR_OFF_DISARMED, policy.noteKey());
+    }
+
+    @Test
+    public void theV2lSourceStaysOnAcrossCarSessions() {
         car.settings = settings(true);
         running(200 * MIN);
         policy.tick(car);
@@ -549,8 +853,149 @@ public class CampModePolicyTest {
         car.commands.clear();
         policy.tick(car);
         assertTrue(car.settings.enabled);
+        assertEquals(0, car.disarms);
         assertTrue("a new V2L session switches off again", policy.active());
         assertTrue(car.commands.contains("headlights 1"));
+    }
+
+    // ── Both source ─────────────────────────────────────────────────────
+
+    @Test
+    public void theBothSourceStartsV2lOnceWhenTheCarIsPutInPark() {
+        car.settings = both(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.UNKNOWN;
+        policy.tick(car);
+        assertEquals("nothing happens until Park is confirmed", 0, car.starts);
+
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertEquals(List.of("headlights 1", "drl off", "ambient off", "reading off",
+                "welcome off", "climate off"), car.commands);
+        assertEquals(1, car.starts);
+        assertEquals(CampModePolicy.V2L_RUNNING, car.state);
+        assertTrue(policy.active());
+        assertTrue(policy.watchingPark());
+
+        policy.tick(car);
+        assertEquals(1, car.starts);
+
+        car.parked = Parked.NO;
+        policy.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertEquals("leaving Park never stops V2L", 0, car.stops);
+        assertEquals(CampModePolicy.V2L_RUNNING, car.state);
+    }
+
+    @Test
+    public void theBothSourceLeavesV2lStoppedUntilTheNextPark() {
+        engagedOnBoth();
+        car.state = CampModePolicy.V2L_OFF;
+        car.remaining = null;
+        policy.tick(car);
+        car.now += CampModePolicy.NOT_RUNNING_GRACE_MS;
+        policy.tick(car);
+        assertEquals("stopped with time left: not started again this Park", 1, car.starts);
+        assertEquals(CampModePolicy.NOTE_BOTH_V2L_OFF, policy.noteKey());
+        assertTrue("the lights stay off", policy.active());
+
+        car.parked = Parked.NO;
+        policy.tick(car);
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertEquals("the next Park starts it again", 2, car.starts);
+        assertNull(policy.noteKey());
+    }
+
+    @Test
+    public void aV2lRestartPutsEverythingBackTheMomentTheCarLeavesPark() {
+        engagedOnBoth();
+        running(CampModePolicy.RESTART_AT_MS);
+        // V2L stops but is slow to come back, and the car is shifted out of Park meanwhile
+        car.startWorks = false;
+        car.onSleep = () -> {
+            if (car.sleeps == 2) car.parked = Parked.NO;
+        };
+        long before = car.now;
+        policy.tick(car);
+        assertTrue("put back inside the restart, not after it", car.headlightsBackAt > 0L);
+        assertTrue(car.headlightsBackAt - before <= 3 * CampModePolicy.POLL_MS);
+        assertTrue(car.now - before >= CampModePolicy.WAIT_MS);
+        assertTrue(policy.applied().isEmpty());
+    }
+
+    @Test
+    public void theBothSourceKeepsV2lGoingPastItsTimerWithTheCarOn() {
+        engagedOnBoth();
+        running(CampModePolicy.RESTART_AT_MS);
+        policy.tick(car);
+        assertEquals(1, car.stops);
+        assertEquals(2, car.starts);
+        assertEquals(CampModePolicy.METHOD_RESTART, policy.lastKeepAliveJson().optString("method"));
+        assertTrue(policy.active());
+    }
+
+    @Test
+    public void theBothSourceNeverStartsV2lTheOwnerStoppedUntilCampModeIsSwitchedOnAgain() {
+        car.settings = both(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        policy.noteUserStop(car.now);
+        policy.tick(car);
+        assertEquals(0, car.starts);
+        assertEquals(CampModePolicy.NOTE_BOTH_V2L_OFF, policy.noteKey());
+        assertTrue("the lights still go off", policy.active());
+
+        car.parked = Parked.NO;
+        policy.tick(car);
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertEquals("an owner stop holds across Park sessions", 0, car.starts);
+
+        car.settings = both(false);
+        policy.noteUserStop(car.now);
+        policy.tick(car);
+        car.settings = both(true);
+        policy.clearUserStop();
+        assertFalse(policy.userStopped());
+        policy.tick(car);
+        assertEquals(1, car.starts);
+    }
+
+    @Test
+    public void theBothSourceWaitsForTheAdapterAndTheBatteryFloor() {
+        car.settings = both(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        car.adapter = false;
+        policy.tick(car);
+        assertEquals(0, car.starts);
+        assertEquals(CampModePolicy.NOTE_ADAPTER_UNKNOWN, policy.noteKey());
+
+        car.adapter = true;
+        car.soc = 20.0;
+        policy.tick(car);
+        assertEquals(0, car.starts);
+        assertEquals(List.of("25/20"), car.alerts);
+
+        car.soc = 30.0;
+        policy.tick(car);
+        assertEquals(1, car.starts);
+    }
+
+    @Test
+    public void changingBetweenSocketAndBothKeepsTheLightsOff() throws Exception {
+        engagedOnSocket();
+        car.settings = both(true);
+        policy.tick(car);
+        assertTrue("nothing put back", car.commands.isEmpty());
+        assertEquals(1, car.starts);
+        assertEquals("both", new CampModePolicy(policy.stateJson()).stateJson().getString("source"));
+
+        car.settings = socket(true);
+        policy.tick(car);
+        assertTrue(car.commands.isEmpty());
+        assertFalse(policy.applied().isEmpty());
     }
 
     // ── Readings ────────────────────────────────────────────────────────
@@ -591,6 +1036,41 @@ public class CampModePolicyTest {
         return new Settings(enabled, true, true, true, false, true, 25);
     }
 
+    private static Settings socket(boolean enabled) {
+        return new Settings(enabled, true, true, true, false, true, 25, Source.SOCKET, true);
+    }
+
+    private static Settings both(boolean enabled) {
+        return new Settings(enabled, true, true, true, false, true, 25, Source.BOTH, true);
+    }
+
+    /** Both camp mode in effect: car on, in Park, everything switched off, V2L started. */
+    private void engagedOnBoth() {
+        car.settings = both(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertEquals(1, car.starts);
+        assertTrue(policy.watchingPark());
+        car.commands.clear();
+    }
+
+    /** Socket camp mode in effect: car on, in Park, everything switched off. */
+    private void engagedOnSocket() {
+        car.settings = socket(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        policy.tick(car);
+        assertTrue(policy.watchingPark());
+        car.commands.clear();
+    }
+
+    /** The same settings switched on or off. */
+    private static Settings withEnabled(Settings s, boolean enabled) {
+        return new Settings(enabled, s.lightsOff, s.interiorOff, s.welcomeOff, s.screenOff,
+                s.keepV2lOn, s.minSocPercent, s.source, s.climateOff);
+    }
+
     private static void refused(String json) throws Exception {
         Patch patch = Settings.patchFrom(new JSONObject(json));
         assertNull(json + " was accepted", patch.vehicle);
@@ -614,11 +1094,19 @@ public class CampModePolicyTest {
         Boolean reading = true;
         Boolean welcome = true;
         Boolean screen = false;
+        Boolean climate = true;
         Double aux;
+        int sleeps;
+        Runnable onSleep;
+        long headlightsBackAt;
+        Parked parked = Parked.UNKNOWN;
+        final List<String> alerts = new ArrayList<>();
         boolean startWorks = true;
+        boolean disarmWorks = true;
         int v2lReads;
         int stops;
         int starts;
+        int disarms;
         final List<String> commands = new ArrayList<>();
         final List<String> failing = new ArrayList<>();
         final List<String> log = new ArrayList<>();
@@ -640,13 +1128,20 @@ public class CampModePolicyTest {
 
         public Lights readLights() {
             return new Lights(modeReadable ? headlightMode : UNKNOWN, lowBeam, drl, ambient,
-                    reading, welcome, screen);
+                    reading, welcome, screen, climate);
+        }
+
+        public Parked parked() { return parked; }
+
+        public void alertBatteryFloor(int floorPercent, int socPercent) {
+            alerts.add(floorPercent + "/" + socPercent);
         }
 
         public boolean setHeadlightMode(int mode) {
             String command = "headlights " + mode;
             commands.add(command);
             if (failing.contains(command)) return false;
+            if (mode != CampModePolicy.HEADLIGHT_OFF && headlightsBackAt == 0L) headlightsBackAt = now;
             headlightMode = mode;
             lowBeam = mode != CampModePolicy.HEADLIGHT_OFF;
             return true;
@@ -662,6 +1157,7 @@ public class CampModePolicyTest {
                 case READING: reading = on; break;
                 case WELCOME: welcome = on; break;
                 case SCREEN: screen = on; break;
+                case CLIMATE: climate = on; break;
                 default: return false;
             }
             return true;
@@ -683,7 +1179,18 @@ public class CampModePolicyTest {
             return true;
         }
 
-        public void sleep(long millis) { now += millis; }
+        public boolean disarm() {
+            disarms++;
+            if (!disarmWorks) return false;
+            settings = withEnabled(settings, false);
+            return true;
+        }
+
+        public void sleep(long millis) {
+            now += millis;
+            sleeps++;
+            if (onSleep != null) onSleep.run();
+        }
 
         public void log(String message) { log.add(message); }
     }
