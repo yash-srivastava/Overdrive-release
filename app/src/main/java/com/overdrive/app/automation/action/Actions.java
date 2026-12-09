@@ -669,6 +669,11 @@ public class Actions {
                 "{\"target\":\"ambientColour\",\"value\":${colour},\"zone\":\"${zone}\"}",
                 new DynamicColourType(new Label("colour", "automation.colour"), LightConstants.AMBIENT_COLOURS),
                 ambientZoneType()));
+        // lv2-ambientaccent: the OverDrive Launcher's accent, or matching the ambient light again (in-process: core calls
+        // the launcher's own provider)
+        addAction(new LauncherAccentAction(
+                new Label("launcherAccent", "automation.launcher_accent"),
+                "automation.launcher_accent_description"));
         // Media volume (STREAM_MUSIC) as an ABSOLUTE step 0-40 — the same scale as the
         // car's own volume button. Routes through the allowlisted /api/vehicle/media
         // (AudioManager on the daemon context; the index is clamped to the stream max).

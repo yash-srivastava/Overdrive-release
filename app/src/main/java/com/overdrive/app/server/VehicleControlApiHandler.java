@@ -124,6 +124,17 @@ public class VehicleControlApiHandler {
         String[] palette = com.overdrive.app.byd.light.AmbientPalette.paletteFor(count, true);
         return palette != null ? palette : LightConstants.AMBIENT_COLOURS;
     }
+
+    /**
+     * lv2-ambientaccent: what this DiLink 5 car's colour numbers mean, as ARGB, from the same cached read as the
+     * vehicle page's swatches (made in the background when due); null while that isn't known.
+     */
+    public static int[] diLink5AmbientArgb() {
+        diLink5AmbientOptions();
+        return com.overdrive.app.byd.light.AmbientPalette.carPalette(
+                diLink5AmbientColours, true, diLink5AmbientCarPalette);
+    }
+
     static final long IVI_REBOOT_GUARD_MS = 5L * 60_000L;
     private static final String IVI_REBOOT_BOOT_ID_KEY = "iviRebootGuardBootId";
     private static final String IVI_REBOOT_ELAPSED_KEY = "iviRebootGuardElapsedMs";

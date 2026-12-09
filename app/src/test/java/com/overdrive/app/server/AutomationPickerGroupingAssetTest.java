@@ -33,7 +33,7 @@ public class AutomationPickerGroupingAssetTest {
         assertTrue(keyMapping.contains("BYD.i18n.onChange(refreshLocale)"));
         assertTrue(keyMapping.contains(
                 "action.textContent = describeAction(b.action) || b.label || '';"));
-        assertTrue(automationsPage.contains("automations.js?v=av81"));
+        assertTrue(automationsPage.contains("automations.js?v=av82"));
         assertTrue(keyMappingPage.contains("key-mapping.js?v=50"));
         // Saved bindings show the live picker name, not the one stored when they were saved.
         assertTrue(keyMapping.contains("automationNames[a.id] || a.name || a.id"));

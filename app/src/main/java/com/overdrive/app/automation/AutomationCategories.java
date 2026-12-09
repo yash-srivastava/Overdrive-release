@@ -105,7 +105,7 @@ public final class AutomationCategories {
         put(MEDIA, "mediaVolume", "channelVolume", "engineSound", "volumeStep", "mediaControl",
                 "playAudio", "playVideo", "stopAudio", "speak");
         // ── Displays ──
-        put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness",
+        put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness", "launcherAccent",
                 "hudPower", "screenPower");
         // ── System / apps / notification ──
         put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "openAppSplit",
