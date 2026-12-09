@@ -493,19 +493,46 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v70.1: Fan Control on the Bar, Smoother Reverse on DiLink 3 & 10+ Improvements
+
+#### 🏠 OverDrive Launcher
+
+- **Fan on the bar** — Turn the fan up or down with ‹ › on the bar, where there's room. The single fan key now goes up to the car's top level, then Off, then 1, and learns cars that stop at 6.
+- **Seat keys** — Choose Heating, Ventilation or Both in Customise › Bar & dock, for cars whose seats ventilate but don't heat.
+- **Dock while driving** — Every dock tile and shortcut now opens while driving, including Cameras and OverDrive's pages.
+- **Reverse on DiLink 3** — BYD's bar no longer shows over the camera view, and going back to the home screen no longer jumps.
+- **Upright screens** — On a screen turned to portrait, the bar runs along the bottom, with no dark strip down the side of apps.
+- **Clear at night** — Brake lights stand out on the car picture and in the drive view, and the headlight beam shows by day.
+
+#### ✨ New
+
+- **New interface preview** — Vehicle control hides its expert tabs (ADAS, System, Diagnostics), the per-window rows and the ambient colour bar. Turn on Advanced to see them.
+- **Korean** — An updated Korean translation across the app and OverDrive Launcher.
+
+#### ⚡ Optimizations
+
+- **D50F head units** — Recording uses the CPU engine by default: about 15 fps with BYD's map open, up from about 7. On DiLink 3 and D50F, the windshield camera in Dashcam recordings no longer repeats frames.
+
+#### 🛠️ Fixes
+
+- **Custom Layouts on the full cluster** — If the cluster's layout file goes missing, OverDrive puts it back within seconds instead of the cluster falling back to BYD's view. When a layout needs a cluster restart, OverDrive asks you while parked.
+- **Wipers Active** — The automation trigger stays on between the strokes of intermittent or automatic wiping, and turns off once the wipers have been still for 30 s.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the new interface's Vehicle control page and [kimrui9095-sketch](https://github.com/kimrui9095-sketch) for the Korean translation.
+
 ### v70.0: OverDrive Launcher Pro, Modes for Valet, Kids & More, Driving Alerts & 70+ Improvements
 
 v70.0 is the first published release since v68.1, so it also brings everything in v69.0 below.
 
 #### ⭐ OverDrive Launcher Pro
 
+- **OverDrive stays free** — The OverDrive app stays free and open source, including Sentry, recording, the cameras, trips, automations and the web dashboard. Pro is only for the OverDrive Launcher.
 - **Free 14-day trial** — Try every Pro feature of the OverDrive Launcher free for 14 days on each car. No card and no account, and nothing is charged when it ends.
 - **Founders get 21 days** — Turn on the OverDrive Launcher by the end of 11 December 2026, wherever you are, and your trial is 21 days instead of 14. The car needs to be online by then to claim it.
 - **Pricing** — USD 2 a month or USD 16.99 a year, plus tax, sold by Dodo Payments. Subscriptions open shortly after this release, and your trial runs in the meantime.
-- **Never locks while you drive** — Without Pro, the launcher asks you to subscribe only while parked. Shift out of P and it works as before, and Use BYD launcher is always there.
-- **Works offline** — Once the car has connected to verify, Pro works offline. If the car can't check in when a period ends, Pro keeps working for 2 more days.
 - **Supporter codes** — Ko-fi supporters and GitHub contributors up to 7 December 2026 will get a personal code for a discounted Pro Lifetime licence, to enter on the Subscribe screen.
-- **OverDrive stays free** — The OverDrive app stays free and open source, including Sentry, recording, the cameras, trips, automations and the web dashboard. Pro is only for the OverDrive Launcher.
 
 #### 🛡️ Modes in OverDrive Launcher
 
@@ -589,7 +616,6 @@ A mode changes what the home shows and what can be touched until you end it. Tur
 - **Seat ventilation levels** — No longer offered on cars that can't report them.
 - **Glass Music card** — Names the app a tap opens when nothing is playing.
 - **Widget Builder on phones** — Editing holds still, scrolls and resizes, and the preview uses the car's Barlow font.
-- **Translations** — More French and Hebrew across the app, the web pages and server messages.
 
 #### 🙏 Thanks
 
