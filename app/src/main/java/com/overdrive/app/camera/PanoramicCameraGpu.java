@@ -84,11 +84,12 @@ public class PanoramicCameraGpu {
     private final boolean PACE_LEGACY_RECORDER =
         !USE_DILINK5_QCARCAM_PATH && !USE_CAMERA2_AVM_PATH && !USE_OEM_SURFACE_TEXTURE_PATH;
     private final RecorderFramePacer recorderPacer = new RecorderFramePacer();
-    // DiLink 3 reader: the HAL stays at its native rate and frames are picked by
-    // capture time (BYD's own limiter spaces them unevenly). Kill switch:
-    // camera.evenCadence=false.
+    // Legacy CPU-reader head units (DiLink 3, D50F trinket on "default"): the HAL stays
+    // at its native rate and frames are picked by capture time (BYD's own limiter spaces
+    // them unevenly). The legacy windshield camera then stays at native rate too. Kill
+    // switch: camera.evenCadence=false.
     private final boolean EVEN_CADENCE = PACE_LEGACY_RECORDER && !USE_SURFACE_TEXTURE_CONSUMER
-        && com.overdrive.app.surveillance.RecordingEngine.defaultIsCpu()
+        && com.overdrive.app.surveillance.RecordingEngine.isLegacyCpuReaderHeadUnit()
         && resolveEvenCadenceFromConfig();
     private final CaptureCadenceGate cadenceGate = new CaptureCadenceGate();  // GL thread
     private final FrameCadenceStats cadenceStats = new FrameCadenceStats();   // GL thread
@@ -4941,9 +4942,11 @@ public class PanoramicCameraGpu {
             }
         }
         cpuFrameReaderActive = cpuReader;
-        // Every DiLink 3 reader: the clock checks each stamp and keeps pickup time
-        // for a reader whose stamps aren't capture times.
-        captureClockEligible = com.overdrive.app.surveillance.RecordingEngine.defaultIsCpu();
+        // Every legacy CPU-reader head unit's reader (DiLink 3, D50F trinket on "default"):
+        // the clock checks each stamp and keeps pickup time for a reader whose stamps
+        // aren't capture times.
+        captureClockEligible =
+            com.overdrive.app.surveillance.RecordingEngine.isLegacyCpuReaderHeadUnit();
         captureClockResetPending = true;
         gpuBindOptional = cpuReader && captureClockEligible && !USE_CAMERA2_AVM_PATH;
         if (!cpuReader) {
@@ -5123,15 +5126,15 @@ public class PanoramicCameraGpu {
     }
 
     private void onWindshieldImageAvailable(ImageReader r) {
+        // No GL-thread wake (#2039): the windshield frame is drained on the next primary
+        // frame, and renderLoop's wait only ends early for a primary frame, so a wake here
+        // was always an empty pass (acqNull).
         windshieldPending = true;
-        synchronized (frameSync) {
-            frameSync.notify();
-        }
     }
 
     private void updateWindshieldCameraOnGlThread() {
         if (windshieldEnabled && windshieldCameraId >= 0) {
-            int wantFps = targetFps;
+            int wantFps = legacyWindshieldFpsFor(targetFps);
             if (!windshieldStarted && !windshieldOpenFailed) {
                 startWindshieldCameraOnGlThread();
             } else if (windshieldStarted && windshieldAppliedFps > 0
@@ -5238,7 +5241,7 @@ public class PanoramicCameraGpu {
 
         final int requestedCameraId = windshieldCameraId;
         final long requestedStartEpoch = activeStartEpoch;
-        final int requestedFps = targetFps;
+        final int requestedFps = legacyWindshieldFpsFor(targetFps);
         final java.util.concurrent.atomic.AtomicReference<Object> openedCamera =
             new java.util.concurrent.atomic.AtomicReference<>();
         final java.util.concurrent.atomic.AtomicReference<Throwable> openFailure =
@@ -5441,8 +5444,18 @@ public class PanoramicCameraGpu {
             worker, "Legacy windshield camera close (" + phase + ")");
     }
 
-    /** Keeps the legacy windshield HAL at the pano target fps (it is only
-     *  consumed at pano cadence). Same bounded-worker discipline as open/close. */
+    /**
+     * Rate to ask the legacy windshield HAL for. With even cadence the 360 runs at its
+     * native rate and the windshield is polled once per kept 360 frame, so a windshield
+     * throttled by the same uneven BYD limiter repeats frames (#2039); it stays native
+     * too ({@link #halFpsFor}). Otherwise it follows the pano target fps.
+     */
+    private int legacyWindshieldFpsFor(int fps) {
+        return halFpsFor(fps);
+    }
+
+    /** Keeps the legacy windshield HAL at {@link #legacyWindshieldFpsFor} the pano target
+     *  fps (re-applied when the target changes). Same bounded-worker discipline as open/close. */
     private void applyLegacyWindshieldFpsWithHardTimeout(int fps) {
         final Object camera = windshieldCameraObj;
         if (camera == null
