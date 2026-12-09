@@ -737,6 +737,12 @@ object RecordingsApiClient {
         // adapter omits the badge.
         val storageType = rec.optString("storage").takeIf { it.isNotEmpty() }
 
+        // Events mode: the dashcam front videos a 360° video owns come as full rows.
+        val partnerArr = rec.optJSONArray("partners")
+        val partners = if (partnerArr == null) emptyList() else (0 until partnerArr.length()).mapNotNull { i ->
+            partnerArr.optJSONObject(i)?.let(::jsonToRecording)
+        }
+
         return RecordingFile(
             file = File(absPath),
             cameraId = cameraId,
@@ -766,7 +772,8 @@ object RecordingsApiClient {
             thumbnailUrl = thumbnailUrl?.let(::absoluteUrl),
             deleteUrl = rec.optString("deleteUrl").takeIf { it.isNotEmpty() }?.let(::absoluteUrl),
             eventUrl = rec.optString("eventUrl").takeIf { it.isNotEmpty() }?.let(::absoluteUrl),
-            available = rec.optBoolean("available", true)
+            available = rec.optBoolean("available", true),
+            partners = partners
         )
     }
 

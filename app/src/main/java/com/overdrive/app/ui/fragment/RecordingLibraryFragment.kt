@@ -665,6 +665,7 @@ class RecordingLibraryFragment : Fragment() {
         cancelPendingMenu()
         val request = menuRequest
         val name = recording.file.name
+        val names = listOf(name) + recording.partners.map { it.file.name }
         val executor = safeKeepExecutor?.takeUnless { it.isShutdown }
         if (!safeKeepActive || isSafeKeepStateFresh(name) || executor == null) {
             show()
@@ -684,10 +685,10 @@ class RecordingLibraryFragment : Fragment() {
         pendingMenuOpen = open
         mainHandler.postDelayed(open, SAFEKEEP_MENU_WAIT_MS)
         menuRead = executor.submit {
-            val result = SafeKeepClipClient.clipStates(listOf(name))
+            val result = SafeKeepClipClient.clipStates(names)
             mainHandler.post {
                 if (gen != safeKeepGeneration || view == null) return@post
-                applyClipState(name, result)
+                applyClipState(names, result)
                 if (request == menuRequest) {
                     mainHandler.removeCallbacks(open)
                     open.run()
@@ -712,18 +713,18 @@ class RecordingLibraryFragment : Fragment() {
         return SystemClock.uptimeMillis() - readAt < limit
     }
 
-    private fun applyClipState(name: String, result: SafeKeepClipClient.StatesResult?) {
+    private fun applyClipState(names: List<String>, result: SafeKeepClipClient.StatesResult?) {
         when {
             result?.disabled == true -> {
                 safeKeepActive = false
                 clearSafeKeep()
             }
             result != null && safeKeepActive -> {
-                mergeClipStates(listOf(name), result.states)
+                mergeClipStates(names, result.states)
                 recordingAdapter.setSafeKeepStates(true, HashMap(safeKeepStates))
                 // An upload found by this read keeps the pills polling like one found by a batch,
                 // without pushing back a poll that is already due.
-                if (safeKeepStates[name]?.inFlight == true && safeKeepResumed && !safeKeepPollScheduled) {
+                if (names.any { safeKeepStates[it]?.inFlight == true } && safeKeepResumed && !safeKeepPollScheduled) {
                     mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_POLL_MS)
                     safeKeepPollScheduled = true
                 }
@@ -758,10 +759,11 @@ class RecordingLibraryFragment : Fragment() {
         val gen = safeKeepGeneration
         // Only the latest previewed clip matters: drop a prefetch still waiting in the queue.
         prefetchRead?.cancel(false)
+        val names = listOf(name) + recording.partners.map { it.file.name }
         prefetchRead = executor.submit {
-            val result = SafeKeepClipClient.clipStates(listOf(name))
+            val result = SafeKeepClipClient.clipStates(names)
             mainHandler.post {
-                if (gen == safeKeepGeneration && view != null) applyClipState(name, result)
+                if (gen == safeKeepGeneration && view != null) applyClipState(names, result)
             }
         }
     }
@@ -1935,6 +1937,7 @@ class RecordingLibraryFragment : Fragment() {
         val out = LinkedHashSet<String>()
         for (i in from..to) {
             out.add(list[i].file.name)
+            list[i].partners.forEach { out.add(it.file.name) }
             if (out.size >= SafeKeepClipClient.MAX_FILES_PER_CALL) break
         }
         return out.toList()
@@ -1953,6 +1956,10 @@ class RecordingLibraryFragment : Fragment() {
             } catch (e: Exception) {
                 appToast?.show(getString(R.string.toast_safekeep_open_failed), AppToast.Kind.ERROR)
             }
+            return
+        }
+        if (recording.isEvent) {
+            onEventSafeKeepAction(recording, action)
             return
         }
         val executor = safeKeepExecutor?.takeUnless { it.isShutdown } ?: return
@@ -2018,6 +2025,59 @@ class RecordingLibraryFragment : Fragment() {
                         else -> getString(R.string.toast_safekeep_action_failed, safeKeepFailureText(result))
                     }
                     appToast?.show(msg, AppToast.Kind.ERROR)
+                }
+                cancelSafeKeepPoll()
+                mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_ACTION_REFRESH_MS)
+            }
+        }
+    }
+
+    /**
+     * The row acts on the event: lock and unlock take every video together (lock-clips: all or none),
+     * Upload now sends each video not saved yet. Lock-rest locks the video a partly locked event lacks.
+     */
+    private fun onEventSafeKeepAction(recording: RecordingFile, action: RecordingAdapter.SafeKeepAction) {
+        val executor = safeKeepExecutor?.takeUnless { it.isShutdown } ?: return
+        val gen = safeKeepGeneration
+        val names = listOf(recording.file.name) + recording.partners.map { it.file.name }
+        names.forEach { safeKeepReadAt.remove(it) }
+        // Read on the main thread, where the cache lives.
+        val unlocked = names.filter { safeKeepStates[it]?.locked != true }.ifEmpty { names }
+        val notSaved = names.filter { safeKeepStates[it]?.state != "saved" && safeKeepStates[it]?.inFlight != true }
+        executor.execute {
+            val result = when (action) {
+                RecordingAdapter.SafeKeepAction.LOCK -> SafeKeepClipClient.lockClips(names, true)
+                RecordingAdapter.SafeKeepAction.UNLOCK -> SafeKeepClipClient.lockClips(names, false)
+                RecordingAdapter.SafeKeepAction.LOCK_REST -> SafeKeepClipClient.lockClips(unlocked, true)
+                else -> notSaved.map { SafeKeepClipClient.uploadNow(it) }
+                    .firstOrNull { !it.ok } ?: SafeKeepClipClient.ActionResult(true, null, null)
+            }
+            mainHandler.post {
+                if (gen != safeKeepGeneration || view == null) return@post
+                if (result.error == "disabled") {
+                    safeKeepActive = false
+                    clearSafeKeep()
+                }
+                when {
+                    result.ok -> appToast?.show(getString(when (action) {
+                        RecordingAdapter.SafeKeepAction.UNLOCK -> R.string.toast_safekeep_unlocked
+                        RecordingAdapter.SafeKeepAction.UPLOAD_NOW -> R.string.toast_safekeep_upload_queued
+                        else -> R.string.toast_safekeep_event_locked
+                    }), AppToast.Kind.SUCCESS)
+                    // Some room, not enough for the event: nothing was locked.
+                    result.error == "lock_quota" && result.fits.isNotEmpty() && result.fits.size < result.needed ->
+                        MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
+                            .setIcon(R.drawable.ic_security_lock)
+                            .setTitle(getString(R.string.safekeep_event_no_room_title))
+                            .setMessage(getString(R.string.safekeep_event_no_room_body, result.needed, result.fits.size))
+                            .setPositiveButton(getString(R.string.dialog_ok), null)
+                            .show()
+                    result.error == "lock_quota" || result.error == "lock_full" ->
+                        appToast?.show(getString(R.string.toast_safekeep_lock_full), AppToast.Kind.ERROR)
+                    result.error == "no_destination" ->
+                        appToast?.show(getString(R.string.toast_safekeep_no_storage), AppToast.Kind.ERROR)
+                    else -> appToast?.show(
+                        getString(R.string.toast_safekeep_action_failed, safeKeepFailureText(result)), AppToast.Kind.ERROR)
                 }
                 cancelSafeKeepPoll()
                 mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_ACTION_REFRESH_MS)

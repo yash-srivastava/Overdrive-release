@@ -652,6 +652,8 @@
     <string name="recording_safekeep_failed">FAILED</string>
     <string name="recording_safekeep_uploading">UPLOADING %1$d%%</string>
     <string name="recording_safekeep_locked">LOCKED</string>
+    <!-- An event's pill when only one of its two videos is locked (#1656). -->
+    <string name="recording_safekeep_partly">PARTLY</string>
     <string name="cd_recording_safekeep_state">SafeKeep: %1$s</string>
     <string name="action_safekeep_upload_now">Upload now</string>
     <string name="action_safekeep_lock">Lock</string>
@@ -661,6 +663,14 @@
     <string name="toast_safekeep_no_storage">No storage connected yet</string>
     <string name="toast_safekeep_locked">Locked — kept on the car and uploaded first</string>
     <string name="toast_safekeep_unlocked">Unlocked</string>
+    <!-- An event = its 360° video and its dashcam front video, locked together or not at all (#1656). -->
+    <string name="action_safekeep_lock_event">Lock event</string>
+    <string name="action_safekeep_unlock_event">Unlock event</string>
+    <string name="action_safekeep_lock_front_too">Lock dashcam front video too</string>
+    <string name="action_safekeep_lock_360_too">Lock 360° video too</string>
+    <string name="toast_safekeep_event_locked">Event locked — both videos kept on the car and uploaded first</string>
+    <string name="safekeep_event_no_room_title">Can\'t lock this event</string>
+    <string name="safekeep_event_no_room_body">Locking an event keeps %1$d videos, but SafeKeep has room for only %2$d. Unlock a recording or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_lock_full">Locked-clip space is full — unlock something or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep couldn\'t do that: %1$s</string>
     <string name="safekeep_error_unreachable">The OverDrive service isn\'t responding</string>

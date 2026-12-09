@@ -54,7 +54,8 @@ class RecordingAdapter(
     private val onSafeKeepAction: ((RecordingFile, SafeKeepAction) -> Unit)? = null
 ) : ListAdapter<RecordingFile, RecordingAdapter.RecordingViewHolder>(RecordingDiffCallback()) {
 
-    enum class SafeKeepAction { UPLOAD_NOW, LOCK, UNLOCK, OPEN_CLOUD }
+    /** LOCK_REST: a partly locked event's other video. */
+    enum class SafeKeepAction { UPLOAD_NOW, LOCK, UNLOCK, OPEN_CLOUD, LOCK_REST }
 
     // SafeKeep pill state keyed by file name. Empty, with every pill hidden, while SafeKeep is off.
     var safeKeepEnabled = false
@@ -68,8 +69,8 @@ class RecordingAdapter(
         safeKeepEnabled = enabled
         safeKeepStates = if (enabled) states else emptyMap()
         for (i in 0 until itemCount) {
-            val name = getItem(i).file.name
-            if (flipped || previous[name] != safeKeepStates[name]) {
+            val rec = getItem(i)
+            if (flipped || safeKeepNames(rec).any { previous[it] != safeKeepStates[it] }) {
                 notifyItemChanged(i, PAYLOAD_SAFEKEEP)
             }
         }
@@ -77,6 +78,14 @@ class RecordingAdapter(
 
     fun safeKeepState(name: String): SafeKeepClipClient.ClipState? =
         if (safeKeepEnabled) safeKeepStates[name] else null
+
+    /** The row's pill: an event combines its 360° video and its dashcam front videos. */
+    fun safeKeepState(recording: RecordingFile): SafeKeepClipClient.EventState? =
+        if (!safeKeepEnabled) null
+        else SafeKeepClipClient.combine(
+            listOf(recording.file.name to recording.sizeBytes) + recording.partners.map { it.file.name to it.sizeBytes },
+            safeKeepStates
+        )
 
     /** When set, a row's ⋮ goes through the host, which may refresh SafeKeep state before calling show. */
     var actionsMenuGate: ((anchor: View, recording: RecordingFile, show: () -> Unit) -> Unit)? = null
@@ -186,12 +195,24 @@ class RecordingAdapter(
         val deleteTitle = anchor.context.getString(R.string.action_delete)
         // SafeKeep entries only while it is on; state comes from the last pill refresh.
         val skOn = onSafeKeepAction != null && safeKeepEnabled
-        val sk = if (skOn) safeKeepState(recording.file.name) else null
-        val skLocked = sk?.locked == true
+        val event = recording.isEvent
+        val combined = if (skOn) safeKeepState(recording) else null
+        val sk = combined?.state
+        val skLocked = sk?.locked == true || combined?.partly == true
         val uploadTitle = anchor.context.getString(R.string.action_safekeep_upload_now)
         val lockTitle = anchor.context.getString(
-            if (skLocked) R.string.action_safekeep_unlock else R.string.action_safekeep_lock
+            when {
+                event && skLocked -> R.string.action_safekeep_unlock_event
+                event -> R.string.action_safekeep_lock_event
+                skLocked -> R.string.action_safekeep_unlock
+                else -> R.string.action_safekeep_lock
+            }
         )
+        // Partly locked: offer the video that is not kept yet, above "Unlock event".
+        val restTitle = if (combined?.partly == true) anchor.context.getString(
+            if (safeKeepStates[recording.file.name]?.locked == true) R.string.action_safekeep_lock_front_too
+            else R.string.action_safekeep_lock_360_too
+        ) else null
         val cloudTitle = anchor.context.getString(R.string.action_safekeep_open_cloud)
         val timelineTitle = anchor.context.getString(R.string.timeline_show_in_timeline)
         val showInTimeline = onShowInTimeline
@@ -204,6 +225,7 @@ class RecordingAdapter(
             if (skOn) {
                 if (sk?.link != null) menu.add(cloudTitle)
                 if (sk?.state != "saved" && sk?.state != "uploading") menu.add(uploadTitle)
+                if (restTitle != null) menu.add(restTitle)
                 menu.add(lockTitle)
             }
             if (includeDelete) menu.add(deleteTitle)
@@ -220,6 +242,10 @@ class RecordingAdapter(
                     }
                     uploadTitle -> {
                         onSafeKeepAction?.invoke(recording, SafeKeepAction.UPLOAD_NOW)
+                        true
+                    }
+                    restTitle -> {
+                        onSafeKeepAction?.invoke(recording, SafeKeepAction.LOCK_REST)
                         true
                     }
                     lockTitle -> {
@@ -523,9 +549,11 @@ class RecordingAdapter(
         /** SafeKeep pill: cloud glyph (lock when locked) in the state's tone; saved shows the glyph alone. */
         fun bindSafeKeep(recording: RecordingFile) {
             val badge = tvSafeKeepBadge ?: return
-            val st = safeKeepState(recording.file.name)
+            val combined = safeKeepState(recording)
+            val st = combined?.state
+            val partly = combined?.partly == true
             val ctx = badge.context
-            val text = when (st?.state) {
+            val text = if (partly) ctx.getString(R.string.recording_safekeep_partly) else when (st?.state) {
                 "saved" -> ctx.getString(R.string.recording_safekeep_saved)
                 "uploading" -> ctx.getString(R.string.recording_safekeep_uploading, st.progress)
                 "queued" -> ctx.getString(R.string.recording_safekeep_queued)
@@ -539,7 +567,7 @@ class RecordingAdapter(
                 badge.contentDescription = null
                 return
             }
-            when (st.state) {
+            when (if (partly) "queued" else st.state) {
                 "saved" -> badge.tintAsStatusBadge(
                     R.color.overdrive_status_success_container, R.color.overdrive_status_success)
                 "uploading" -> badge.tintAsStatusBadge(
@@ -551,16 +579,17 @@ class RecordingAdapter(
                 else -> badge.tintAsNeutralBadge()
             }
             // Thumbnail-sized pill: the glyph carries "SafeKeep", uploading shows just the progress.
-            val glyphOnly = st.state == "saved" && !st.locked
+            val glyphOnly = st.state == "saved" && !st.locked && !partly
             badge.text = when {
                 glyphOnly -> ""
+                partly -> text
                 st.state == "uploading" ->
                     java.text.NumberFormat.getPercentInstance().format(st.progress / 100.0)
                 else -> text
             }
             val glyph = ContextCompat.getDrawable(
                 ctx,
-                if (st.locked) R.drawable.ic_security_lock else R.drawable.ic_cloud
+                if (st.locked || partly) R.drawable.ic_security_lock else R.drawable.ic_cloud
             )?.mutate()?.also {
                 val px = (badge.textSize * 1.3f).toInt()
                 it.setBounds(0, 0, px, px)
@@ -764,6 +793,10 @@ class RecordingAdapter(
         }
     }
     
+    /** The file names behind a row's pill: the 360° video, then its dashcam front videos. */
+    private fun safeKeepNames(recording: RecordingFile): List<String> =
+        listOf(recording.file.name) + recording.partners.map { it.file.name }
+
     private class RecordingDiffCallback : DiffUtil.ItemCallback<RecordingFile>() {
         override fun areItemsTheSame(oldItem: RecordingFile, newItem: RecordingFile): Boolean {
             return oldItem.path == newItem.path
