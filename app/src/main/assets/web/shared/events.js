@@ -41,6 +41,7 @@ BYD.events = {
     _GROUP_LS: 'byd.events.groupBy',
     _DASH_LS: 'byd.events.hasDashcam',
     _EVENTS_TOLD_LS: 'byd.events.eventsTold',
+    listAdvanced: false,
 
     // In-flight recording state. Populated only when the user is deep-linked
     // (?file=…) from a fresh notification AND the referenced file isn't yet
@@ -1155,6 +1156,7 @@ BYD.events = {
             return;
         }
         if (!g.writing) {
+            this._setListAdvanced(rec.listAdvanced === true);
             const saved = rec.listGroupBy === 'event' ? 'event' : 'video';
             if (saved !== g.saved) {
                 g.saved = saved;
@@ -1165,6 +1167,14 @@ BYD.events = {
         }
         g.loaded = true;
         this._paintGroup();
+    },
+
+    /** Advanced options (Settings > Recording) add file names and single-video actions; never in the Simple interface. */
+    _setListAdvanced(on) {
+        on = on && document.documentElement.getAttribute('data-od-ui') !== 'simple';
+        if (on === this.listAdvanced) return;
+        this.listAdvanced = on;
+        if (this._initDone && this.recordings.length) this.renderRecordings();
     },
 
     _setHasDashcam(on) {
@@ -2532,7 +2542,9 @@ BYD.events = {
                 placeRow +
                 actorRow +
                 '<div class="recording-foot">' +
-                fileName +
+                (isEvent && this.listAdvanced
+                    ? '<span class="recording-names">' + fileName + partners.map(p => '<span class="recording-name" title="' + this._esc(p.filename) + '">' + this._esc(p.filename) + '</span>').join('') + '</span>'
+                    : fileName) +
                 (this.selectMode ? '' : 
                 '<div class="recording-actions">' +
                 '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.createIncidentPack(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(this._evLabel('events.pack_create_title', 'Create AI evidence pack')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><path d="M5 5l14 14"/></svg></button>' +
@@ -2878,6 +2890,8 @@ BYD.events = {
         const btn = document.getElementById('videoSourceBtn');
         const wrap = document.getElementById('videoPlayerWrap');
         if (wrap) wrap.classList.toggle('vp-front', !!(partner && this._srcFront));
+        const deleteOne = document.getElementById('videoDeleteOneBtn');
+        if (deleteOne) deleteOne.hidden = !(partner && this.listAdvanced);
         if (!btn) return;
         btn.hidden = !partner;
         document.getElementById('videoSourceLabel').textContent =
@@ -2919,6 +2933,35 @@ BYD.events = {
         this.showQuadrantBar();
     },
     
+    /** Advanced options: delete only the video on screen; the other one stays and shows on its own. */
+    async deleteVideoOnScreen() {
+        const rec = this._activeRecording;
+        if (!rec || !this._eventPartners(rec).length) return;
+        const file = this._sourceFile(rec);
+        const front = file !== rec;
+        const t = (key) => BYD.i18n.t(key);
+        const ok = await BYD.utils.confirmDialog({
+            title: t(front ? 'events.delete_front_only_title' : 'events.delete_360_only_title'),
+            body: t(front ? 'events.delete_front_only_body' : 'events.delete_360_only_body'),
+            confirmLabel: t('events.delete_video_confirm'),
+            cancelLabel: t('common.cancel'),
+            danger: true
+        });
+        if (!ok) return;
+        this.closeVideo();
+        try {
+            const res = await fetch(file.deleteUrl || ('/api/recordings/' + encodeURIComponent(file.filename)), { method: 'DELETE' });
+            const data = await res.json();
+            BYD.core.toast(t(data.success ? 'events.toast_deleted' : 'events.alert_delete_failed_generic'), data.success ? 'success' : 'error');
+        } catch (e) {
+            BYD.core.toast(t('events.alert_delete_failed_generic'), 'error');
+        }
+        this._invalidatePlaceMemo();
+        await this.loadDatesWithRecordings();
+        await this.loadStorageStats();
+        await this.loadRecordings();
+    },
+
     _startClipPlayback(player) {
         const start = this._clipAudioStart = {};
         const current = () => this._clipAudioStart === start;

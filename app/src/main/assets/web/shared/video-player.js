@@ -195,6 +195,8 @@
                     </svg>
                     <span data-i18n="common.download">Download</span>
                 </a>
+                <!-- Advanced options (#1656): the event's video on screen alone. -->
+                <button type="button" class="btn btn-danger-ghost vp-delete-one" id="videoDeleteOneBtn" hidden onclick="BYD.events.deleteVideoOnScreen()" data-i18n="events.delete_this_video_only">Delete this video only</button>
             </div>
         </div>
     </div>

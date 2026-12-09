@@ -358,6 +358,10 @@ window.SafeKeepBadges = (function () {
         return { add: add, close: close, focus: focus };
     }
 
+    function advanced() {
+        return !!(window.BYD && BYD.events && BYD.events.listAdvanced === true);
+    }
+
     function openSheet(files, st) {
         var file = files[0], event = files.length > 1;
         st = st || states[file] || { state: 'none' };
@@ -365,7 +369,7 @@ window.SafeKeepBadges = (function () {
         var html = '<p>' + esc(statusText(st.own || st)) + '</p>';
         var locked = 0;
         if (event) {
-            // One line per video, named by camera, never by file.
+            // One line per video, named by camera; file names only with advanced options.
             var lines = '';
             for (var i = 0; i < files.length; i++) {
                 var s = states[files[i]] || { state: 'none' };
@@ -377,7 +381,7 @@ window.SafeKeepBadges = (function () {
             }
             html = '<ul class="sk-event-lines">' + lines + '</ul>' + html;
         }
-        var s = sheet(event ? t('safekeep.page_title', 'SafeKeep') : file, html);
+        var s = sheet(event && !advanced() ? t('safekeep.page_title', 'SafeKeep') : file, html);
         if (st.link && /^https?:\/\//i.test(st.link)) s.add(t('safekeep.open_cloud', 'Open in cloud'), 'btn-secondary', function () { window.open(st.link, '_blank'); s.close(); });
         if (st.state !== 'saved' && st.state !== 'uploading') {
             s.add(t('safekeep.upload_now', 'Upload now'), 'btn-primary', function () { upload(files, false, s.close); });
@@ -432,6 +436,9 @@ window.SafeKeepBadges = (function () {
         var s = sheet(t('safekeep.event_no_room_title', 'Can\'t lock this event'), '<p>' + esc(t('safekeep.event_no_room_body',
             'Locking an event keeps {needed} videos, but SafeKeep has room for only {fits}. Unlock a recording or raise the limit in SafeKeep.',
             { needed: r.needed, fits: r.fits.length })) + '</p>');
+        if (advanced() && r.fits.indexOf(files[0]) >= 0) {
+            s.add(t('safekeep.lock_360_only', 'Lock 360° only'), 'btn-secondary', function () { lockOne(files[0], true, s.close); });
+        }
         s.add(t('common.ok', 'OK'), 'btn-primary', s.close);
         s.focus();
     }
