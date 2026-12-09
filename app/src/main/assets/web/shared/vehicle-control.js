@@ -198,6 +198,7 @@ var VC = {
         this.bindSafetyControls();
         this.bindStepUpControls();
         this.bindRemoteKeyDiagControls();
+        this.bindCampControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
         this.startStateSync();
@@ -2439,6 +2440,7 @@ var VC = {
             this.fetchChargeCap();
             this.fetchAcChargeCurrentLimit();
             this.fetchV2l();
+            this.fetchCamp();
         }
         if (panelId === 'panelClimate') {
             this.fetchClimateSchedule();
@@ -3177,16 +3179,7 @@ var VC = {
         this.bindBtn('btnV2lToggle', function() {
             var v2l = self.vehicleState.v2l || {};
             if (self._v2lPending || !self._v2lSeen) return;
-            var start = v2l.state === 'off';
-            self._v2lPending = true;
-            self.updateV2lUI();
-            self.apiPost('/api/vehicle/v2l', { action: start ? 'start' : 'stop' }).then(function(result) {
-                self._v2lPending = false;
-                if (result && result.v2l) self.vehicleState.v2l = result.v2l;
-                self.updateV2lUI();
-                self.toastFromResult(result, null, null);
-                if (result && result.success) self.followV2l(start ? 'running' : 'off', 5);
-            });
+            self.sendV2l(v2l.state === 'off');
         });
 
         // === CLIMATE CONTROLS ===
@@ -4182,6 +4175,7 @@ var VC = {
             this.fetchChargingSchedule();
             this.fetchChargeCap();
             this.fetchV2l();
+            this.fetchCamp();
         } else if (panel === 'panelClimate') {
             this.fetchClimateSchedule();
         } else if (panel === 'panelSound') {
@@ -6575,6 +6569,262 @@ var VC = {
         setTimeout(function() {
             self.fetchV2l().then(function() { self.followV2l(want, tries - 1); });
         }, 2000);
+    },
+
+    /** Starts or stops V2L for the V2L switch and for camp mode, then follows it until it settles. */
+    sendV2l: function(start) {
+        var self = this;
+        this._v2lPending = true;
+        this.updateV2lUI();
+        return self.apiPost('/api/vehicle/v2l', { action: start ? 'start' : 'stop' }).then(function(result) {
+            self._v2lPending = false;
+            if (result && result.v2l) self.vehicleState.v2l = result.v2l;
+            self.updateV2lUI();
+            self.toastFromResult(result, null, null);
+            if (result && result.success) self.followV2l(start ? 'running' : 'off', 5);
+            return result;
+        });
+    },
+
+    // Camp mode (Charging panel, under the V2L row). Backed by /api/vehicle/camp; V2L itself is
+    // started and stopped by the V2L row. One write at a time; every answer repaints the whole
+    // card. Refreshes every 10 s while the page is visible and the Charging panel is open.
+    _campBusy: false,
+    _campState: null,
+    _campTimer: null,
+    // Shown once the car has shown V2L or camp mode is in use, so it can always be switched off.
+    _campSeen: false,
+    _campToggleIds: ['vcCampEnabled', 'vcCampLightsOff', 'vcCampInteriorOff', 'vcCampWelcomeOff',
+        'vcCampScreenOff', 'vcCampKeepOn', 'vcCampClimateOff'],
+
+    /** Wires the toggles, source and slider once. */
+    bindCampControls: function() {
+        var self = this;
+        this._campToggleIds.forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el && !el._vcBound) {
+                el._vcBound = true;
+                el.addEventListener('change', function() {
+                    var patch = {};
+                    patch[el.getAttribute('data-camp-key')] = !!el.checked;
+                    self.saveCamp(patch);
+                });
+            }
+        });
+        var source = document.getElementById('vcCampSource');
+        if (source && !source._vcBound) {
+            source._vcBound = true;
+            source.addEventListener('change', function() {
+                var picked = source.value === 'socket' || source.value === 'both'
+                    ? source.value : 'v2l';
+                self.saveCamp({ source: picked });
+            });
+        }
+        var slider = document.getElementById('vcCampMinSoc');
+        if (slider && !slider._vcBound) {
+            slider._vcBound = true;
+            slider.addEventListener('input', function() {
+                var readout = document.getElementById('vcCampMinSocValue');
+                if (readout) readout.textContent = slider.value + '%';
+            });
+            slider.addEventListener('change', function() {
+                self.saveCamp({ minSocPercent: parseInt(slider.value, 10) });
+            });
+        }
+    },
+
+    /**
+     * Starts the 10 s refresh the first time the Charging panel opens. It reads only while the
+     * page is visible and that panel is the one showing.
+     */
+    startCampSync: function() {
+        var self = this;
+        if (this._campTimer) return;
+        this._campTimer = setInterval(function() {
+            if (document.visibilityState === 'visible'
+                    && self._activePanel === 'panelCharging' && !self._campBusy) {
+                self.fetchCamp();
+            }
+        }, 10 * 1000);
+    },
+
+    /** Translated text with {name} placeholders, falling back to the English given. */
+    campText: function(key, fallback, params) {
+        var value = BYD.i18n && typeof BYD.i18n.t === 'function' ? BYD.i18n.t(key, params) : null;
+        if (!value || value === key) {
+            value = fallback;
+            if (params) {
+                Object.keys(params).forEach(function(name) {
+                    value = value.replace('{' + name + '}', params[name]);
+                });
+            }
+        }
+        return value;
+    },
+
+    /** Locks the card while a write runs. */
+    setCampDisabled: function(disabled) {
+        this._campToggleIds.concat(['vcCampMinSoc', 'vcCampSource']).forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el) el.disabled = disabled;
+        });
+    },
+
+    /**
+     * The status line: off, on, or what camp mode waits for (V2L to run, or the car in Park for
+     * the tray socket), then the battery. V2L's own state and time left are in the V2L row.
+     */
+    campStatusText: function(v2l, camp, socket) {
+        var parts = [];
+        var carOn = camp.source === 'socket' || camp.source === 'both';
+        if (camp.active === true) {
+            parts.push(this.campText('vehicle_control.camp_status_on', 'On'));
+        } else if (camp.enabled !== true) {
+            parts.push(this.campText('vehicle_control.camp_status_off', 'Off'));
+        } else if (!carOn) {
+            parts.push(this.campText('vehicle_control.camp_status_waiting_v2l', 'Waiting for V2L'));
+        } else {
+            var reason = socket && socket.parkReason;
+            if (socket && socket.parked === true) {
+                parts.push(this.campText('vehicle_control.camp_socket_parked', 'In Park'));
+            } else if (reason === 'car_off') {
+                parts.push(this.campText('vehicle_control.camp_socket_car_off', 'Car off'));
+            } else if (reason === 'not_park') {
+                parts.push(this.campText('vehicle_control.camp_socket_not_park', 'Not in Park'));
+            } else if (reason === 'moving') {
+                parts.push(this.campText('vehicle_control.camp_socket_moving', 'Moving'));
+            } else {
+                parts.push(this.campText('vehicle_control.camp_socket_waiting', 'Waiting for Park'));
+            }
+        }
+        if (typeof v2l.socPercent === 'number') {
+            parts.push(this.campText('vehicle_control.camp_battery', 'battery {pct}%',
+                { pct: v2l.socPercent }));
+        }
+        return parts.join(', ');
+    },
+
+    /** Paints a verified answer; returns false (painting nothing) when it is malformed. */
+    applyCamp: function(data) {
+        var camp = data && data.camp;
+        var v2l = data && data.v2l;
+        if (!camp || !v2l || typeof camp.enabled !== 'boolean'
+                || typeof camp.minSocPercent !== 'number' || typeof v2l.state !== 'string') {
+            return false;
+        }
+        this._campState = data;
+        if (v2l.supported === true || camp.enabled === true || camp.active === true
+                || (camp.applied && camp.applied.length > 0)) {
+            this._campSeen = true;
+        }
+        var card = document.getElementById('vcCamp');
+        if (card) card.style.display = this._campSeen ? '' : 'none';
+        var values = [camp.enabled, camp.lightsOff, camp.interiorOff, camp.welcomeOff,
+            camp.screenOff, camp.keepV2lOn, camp.climateOff];
+        this._campToggleIds.forEach(function(id, i) {
+            var el = document.getElementById(id);
+            if (el) el.checked = values[i] === true;
+        });
+        var sourceKey = camp.source === 'socket' || camp.source === 'both' ? camp.source : 'v2l';
+        var source = document.getElementById('vcCampSource');
+        if (source) source.value = sourceKey;
+        var climateRow = document.getElementById('vcCampClimateRow');
+        if (climateRow) climateRow.style.display = sourceKey !== 'v2l' ? '' : 'none';
+        // The screen is only ever switched off with the car off, so the row is the V2L source's.
+        var screenRow = document.getElementById('vcCampScreenRow');
+        if (screenRow) screenRow.style.display = sourceKey === 'v2l' ? '' : 'none';
+        var keepOnRow = document.getElementById('vcCampKeepOnRow');
+        if (keepOnRow) keepOnRow.style.display = sourceKey !== 'socket' ? '' : 'none';
+        var desc = document.getElementById('vcCampEnabledDesc');
+        if (desc) {
+            if (sourceKey === 'socket') {
+                desc.textContent = this.campText('vehicle_control.camp_mode_desc_socket', 'With the car on in Park, switch off what you pick below so only the tray socket stays on. It all goes back on when the car leaves Park. When the car switches off, camp mode turns itself off too, so turn it on again with the car on each time.');
+            } else if (sourceKey === 'both') {
+                desc.textContent = this.campText('vehicle_control.camp_mode_desc_both', 'With the car on in Park, switch off what you pick below and start V2L, so only the tray socket and V2L stay on. It all goes back on when the car leaves Park. When the car switches off, camp mode turns itself off too, so turn it on again with the car on each time.');
+            } else {
+                desc.textContent = this.campText('vehicle_control.camp_mode_desc', 'While V2L runs with the car off, switch off what you pick below. It all goes back on when V2L stops or the car comes on.');
+            }
+        }
+        var socLabel = document.getElementById('vcCampMinSocLabel');
+        if (socLabel) {
+            if (sourceKey === 'socket') {
+                socLabel.textContent = this.campText('vehicle_control.camp_min_soc_socket', 'Battery level for a low battery alert');
+            } else if (sourceKey === 'both') {
+                socLabel.textContent = this.campText('vehicle_control.camp_min_soc_both', 'Lowest battery for V2L and a low battery alert');
+            } else {
+                socLabel.textContent = this.campText('vehicle_control.camp_min_soc', 'Lowest battery for keep on');
+            }
+        }
+        var slider = document.getElementById('vcCampMinSoc');
+        if (slider) slider.value = String(camp.minSocPercent);
+        var readout = document.getElementById('vcCampMinSocValue');
+        if (readout) readout.textContent = camp.minSocPercent + '%';
+        var status = document.getElementById('vcCampStatus');
+        if (status) status.textContent = this.campStatusText(v2l, camp, data.socket);
+        var note = document.getElementById('vcCampNote');
+        if (note) {
+            note.textContent = typeof camp.note === 'string' ? camp.note : '';
+            note.style.display = typeof camp.note === 'string' && camp.note ? '' : 'none';
+        }
+        return true;
+    },
+
+    /** Reads /api/vehicle/camp and repaints; shows the error line when it fails. */
+    fetchCamp: function() {
+        var self = this;
+        this.startCampSync();
+        if (this._campBusy) return Promise.resolve();
+        var error = document.getElementById('vcCampError');
+        return fetch('/api/vehicle/camp', { cache: 'no-store' }).then(function(resp) {
+            return resp.json().then(function(data) {
+                if (!resp.ok || !data || data.success !== true || !self.applyCamp(data)) {
+                    throw new Error('invalid camp response');
+                }
+                if (error) error.style.display = 'none';
+                if (!self._campBusy) self.setCampDisabled(false);
+            });
+        }).catch(function(e) {
+            if (error) error.style.display = '';
+            console.warn('[VC] Failed to load camp mode:', e);
+        });
+    },
+
+    /**
+     * Saves one change. Switching camp mode on with the V2L source while V2L is off and the
+     * adapter is in also starts V2L, so one tap sets up the camp.
+     */
+    saveCamp: function(patch) {
+        var self = this;
+        var before = this._campState && this._campState.v2l;
+        var camp = this._campState && this._campState.camp;
+        var startAfter = patch.enabled === true && !!before && before.state === 'off'
+            && before.adapterConnected === true
+            && !(camp && (camp.source === 'socket' || camp.source === 'both'));
+        this._campBusy = true;
+        this.setCampDisabled(true);
+        return fetch('/api/vehicle/camp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch)
+        }).then(function(resp) {
+            return resp.json().then(function(data) {
+                if (!resp.ok || !data || data.success !== true || !self.applyCamp(data)) {
+                    throw new Error((data && data.error) || 'camp settings were not saved');
+                }
+            });
+        }).then(function() {
+            self._campBusy = false;
+            self.setCampDisabled(false);
+            if (startAfter) {
+                return self.sendV2l(true).then(function() { return self.fetchCamp(); });
+            }
+        }, function(e) {
+            console.warn('[VC] Failed to save camp mode:', e);
+            self._campBusy = false;
+            self.toast(self.translatedText('common.settings_save_failed',
+                'Failed to save settings'), 'error');
+            return self.fetchCamp();
+        });
     },
 
     startAcChargeCurrentSync: function() {

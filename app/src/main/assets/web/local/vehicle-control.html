@@ -627,6 +627,99 @@
                                         <button class="vc-charge-switch" id="btnV2lToggle" title="Power devices from the charge port" data-i18n-attr="title:vehicle_control.v2l_title" disabled><span data-i18n="vehicle.switch_on">On</span></button>
                                     </div>
                                 </section>
+                                <!-- Camp mode: switch off what the car leaves on while V2L runs with the car off and keep
+                                     V2L going past its timer; or, from the tray socket, switch off the lights with the car
+                                     on in Park (CampMode, /api/vehicle/camp). The screen row shows for the V2L source only
+                                     and the climate row for the tray socket only. V2L itself is the row above. -->
+                                <section class="vc-block vc-block--divider" id="vcCamp" style="display:none;">
+                                    <div class="vc-block-head">
+                                        <span class="vc-block-title" id="vcCampTitle" data-i18n="vehicle_control.camp_title">Camp mode</span>
+                                        <span class="vc-readout" id="vcCampStatus" role="status" aria-live="polite">&#8230;</span>
+                                    </div>
+                                    <div class="vc-safety-status is-error" id="vcCampError" role="alert" data-i18n="vehicle_control.camp_unavailable" style="display:none;">Camp mode is unavailable. Reload this page to try again.</div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampEnabledName" data-i18n="vehicle_control.camp_enabled">Use camp mode</span>
+                                            <span class="vc-safety-desc" id="vcCampEnabledDesc" data-i18n="vehicle_control.camp_mode_desc">While V2L runs with the car off, switch off what you pick below. It all goes back on when V2L stops or the car comes on.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampEnabled" data-camp-key="enabled" disabled aria-labelledby="vcCampEnabledName" aria-describedby="vcCampEnabledDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-rkdiag-row">
+                                        <span class="vc-safety-name" id="vcCampSourceLabel" data-i18n="vehicle_control.camp_source">Power from</span>
+                                        <select class="vc-rkdiag-select" id="vcCampSource" disabled aria-labelledby="vcCampSourceLabel">
+                                            <option value="v2l" data-i18n="vehicle_control.camp_source_v2l">V2L adapter, car off</option>
+                                            <option value="socket" data-i18n="vehicle_control.camp_source_socket">Tray socket, car on</option>
+                                            <option value="both" data-i18n="vehicle_control.camp_source_both">Tray socket and V2L, car on</option>
+                                        </select>
+                                    </div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampLightsOffName" data-i18n="vehicle_control.camp_lights_off">Switch off outside lights</span>
+                                            <span class="vc-safety-desc" id="vcCampLightsOffDesc" data-i18n="vehicle_control.camp_lights_off_desc">Headlights and daytime running lights.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampLightsOff" data-camp-key="lightsOff" disabled aria-labelledby="vcCampLightsOffName" aria-describedby="vcCampLightsOffDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampInteriorOffName" data-i18n="vehicle_control.camp_interior_off">Switch off inside lights</span>
+                                            <span class="vc-safety-desc" id="vcCampInteriorOffDesc" data-i18n="vehicle_control.camp_interior_off_desc">Ambient lights and reading lights.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampInteriorOff" data-camp-key="interiorOff" disabled aria-labelledby="vcCampInteriorOffName" aria-describedby="vcCampInteriorOffDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampWelcomeOffName" data-i18n="vehicle_control.camp_welcome_off">Switch off welcome lights</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampWelcomeOff" data-camp-key="welcomeOff" disabled aria-labelledby="vcCampWelcomeOffName">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row" id="vcCampScreenRow">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampScreenOffName" data-i18n="vehicle_control.camp_screen_off">Switch off the screen</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampScreenOff" data-camp-key="screenOff" disabled aria-labelledby="vcCampScreenOffName">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row" id="vcCampClimateRow" style="display:none;">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampClimateOffName" data-i18n="vehicle_control.camp_climate_off">Switch off the climate</span>
+                                            <span class="vc-safety-desc" id="vcCampClimateOffDesc" data-i18n="vehicle_control.camp_climate_off_desc">It stays off when camp mode ends.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampClimateOff" data-camp-key="climateOff" disabled aria-labelledby="vcCampClimateOffName" aria-describedby="vcCampClimateOffDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row" id="vcCampKeepOnRow">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampKeepOnName" data-i18n="vehicle_control.camp_keep_on">Keep V2L on past the 5 hour timer</span>
+                                            <span class="vc-safety-desc" id="vcCampKeepOnDesc" data-i18n="vehicle_control.camp_keep_on_desc">Just before the car's timer ends, stops V2L and starts it again, so power drops for a few seconds. Never after you stop V2L yourself, and never below the battery level set here.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampKeepOn" data-camp-key="keepV2lOn" disabled aria-labelledby="vcCampKeepOnName" aria-describedby="vcCampKeepOnDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-rkdiag-row">
+                                        <span class="vc-safety-name" id="vcCampMinSocLabel" data-i18n="vehicle_control.camp_min_soc">Lowest battery for keep on</span>
+                                        <span class="vc-readout" id="vcCampMinSocValue">25%</span>
+                                    </div>
+                                    <input type="range" id="vcCampMinSoc" class="vc-soc-slider" min="10" max="90" step="5" value="25" disabled aria-labelledby="vcCampMinSocLabel">
+                                    <div class="vc-safety-desc" id="vcCampNote" role="status" style="display:none;"></div>
+                                </section>
                             </div>
                         </div>
                         <!-- Driving-safety guards. The same settings as Automations → Safety, so
@@ -980,7 +1073,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite64');
+            chain.push('../shared/vehicle-control.js?v=vclite65');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];
