@@ -33,7 +33,7 @@ final class KeyGrabNative {
     static native int nativeGrab(boolean on);
 
     /**
-     * Next key event into out[0]=raw code, out[1]=value, out[2]/out[3]=event time (realtime
+     * Next key event into out[0]=raw code, out[1]=value, out[2]/out[3]=event time (monotonic
      * seconds / microseconds). 1 event, 0 timeout, <0 errno. out needs 4 slots.
      */
     static native int nativeRead(int[] out, int timeoutMs);
@@ -43,22 +43,4 @@ final class KeyGrabNative {
 
     /** Releases the grab, destroys the clone, closes both. Idempotent. */
     static native void nativeClose();
-
-    /**
-     * "name|phys|bus|vendor|product|version|flags" of an evdev node (ids hex; flags k=keys,
-     * a=abs, r=rel), or null if it can't be opened. For the passive observer.
-     */
-    static native String nativeDescribe(String device);
-
-    /** Passive observer: replaces the observed device set (read-only, no grab). Returns how many opened. */
-    static native int nativeObserveSet(String[] devices);
-
-    /**
-     * Passive observer: next key event, out[0]=device index (into the last set), out[1]=raw
-     * code, out[2]=value, out[3]/out[4]=event time sec/usec. 1 event, 0 timeout, <0 errno.
-     */
-    static native int nativeObserveRead(int[] out, int timeoutMs);
-
-    /** Passive observer: closes every observed device. */
-    static native void nativeObserveClose();
 }

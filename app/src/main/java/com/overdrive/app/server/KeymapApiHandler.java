@@ -806,6 +806,8 @@ public final class KeymapApiHandler {
         // actually stored rather than what it asked for; this is how the page learns that
         // an untrusted caller's allowAdvanced=true was dropped.
         response.put("allowAdvanced", wantAdvanced);
+        // Start or stop the capture threads: with the setting off nothing of it runs.
+        if (ok) com.overdrive.app.keygrab.KeyGrabDaemon.refresh();
         response.put("exclusiveCapture", wantExclusive);
         if (needsModelAck) response.put("needsModelAck", true);
         com.overdrive.app.keygrab.SteeringKeys.putGate(response);
