@@ -2804,10 +2804,17 @@ BYD.events = {
         }
     },
     
+    // Themed danger confirm, as on the other pages; native confirm only without core.js.
+    _confirmDelete(title) {
+        return window.BYD && BYD.utils && BYD.utils.confirmDialog
+            ? BYD.utils.confirmDialog({ title: title, confirmLabel: BYD.i18n.t('common.delete'), danger: true })
+            : Promise.resolve(confirm(title));
+    },
+
     async deleteRecording(recordingKey) {
         const rec = this.findRecording(recordingKey);
         if (!rec) return;
-        if (!confirm(BYD.i18n.t('events.confirm_delete_one', {filename: rec.filename}))) return;
+        if (!(await this._confirmDelete(BYD.i18n.t('events.confirm_delete_one', {filename: rec.filename})))) return;
 
         // If the modal player is currently showing this recording, pause it
         // and detach the source BEFORE the DELETE goes through. Otherwise
@@ -2833,15 +2840,13 @@ BYD.events = {
                 await this.loadDatesWithRecordings();
                 await this.loadStorageStats();
                 await this.loadRecordings();
-                if (BYD.core && BYD.core.showToast) {
-                    BYD.core.showToast(BYD.i18n.t('events.toast_deleted'), 'success');
-                }
+                BYD.core.toast(BYD.i18n.t('events.toast_deleted'), 'success');
             } else {
-                alert(BYD.i18n.t('events.alert_delete_failed', {error: data.error || BYD.i18n.t('errors.generic')}));
+                BYD.core.toast(BYD.i18n.t('events.alert_delete_failed', {error: data.error || BYD.i18n.t('errors.generic')}), 'error');
             }
         } catch (e) {
             console.error('Delete failed:', e);
-            alert(BYD.i18n.t('events.alert_delete_failed_generic'));
+            BYD.core.toast(BYD.i18n.t('events.alert_delete_failed_generic'), 'error');
         }
     },
     
@@ -2915,7 +2920,7 @@ BYD.events = {
         const count = this.selectedFiles.size;
         if (count === 0) return;
         
-        if (!confirm(BYD.i18n.plural('events.confirm_delete_n', count))) return;
+        if (!(await this._confirmDelete(BYD.i18n.plural('events.confirm_delete_n', count)))) return;
         
         const selected = Array.from(this.selectedFiles)
             .map(key => this.findRecording(key)).filter(Boolean);
@@ -2935,9 +2940,7 @@ BYD.events = {
                 const msg = data.failed > 0
                     ? BYD.i18n.t('events.batch_deleted_with_failures', {deleted: data.deleted, failed: data.failed})
                     : BYD.i18n.t('events.batch_deleted', {deleted: data.deleted});
-                if (BYD.core && BYD.core.showToast) {
-                    BYD.core.showToast(msg, data.failed > 0 ? 'warning' : 'success');
-                }
+                BYD.core.toast(msg, data.failed > 0 ? 'warning' : 'success');
                 // Same memo invalidation as single-delete — keeps the
                 // chip row in sync after a multi-clip purge.
                 this._invalidatePlaceMemo();
@@ -2946,11 +2949,11 @@ BYD.events = {
                 await this.loadStorageStats();
                 await this.loadRecordings();
             } else {
-                alert(BYD.i18n.t('events.batch_delete_failed', {error: data.error || BYD.i18n.t('errors.generic')}));
+                BYD.core.toast(BYD.i18n.t('events.batch_delete_failed', {error: data.error || BYD.i18n.t('errors.generic')}), 'error');
             }
         } catch (e) {
             console.error('Batch delete failed:', e);
-            alert(BYD.i18n.t('events.batch_delete_failed_generic'));
+            BYD.core.toast(BYD.i18n.t('events.batch_delete_failed_generic'), 'error');
         }
     },
     
