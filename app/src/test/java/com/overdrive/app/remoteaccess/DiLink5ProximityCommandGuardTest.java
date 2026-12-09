@@ -24,6 +24,25 @@ public class DiLink5ProximityCommandGuardTest {
         assertEquals(7L, copy.revision);
         assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(copy, settings(), 1200L, true, true, false));
     }
+    @Test public void poweredAndPreheatScopesRemainExclusiveWithBothSettingsEnabled() throws Exception {
+        DiLink5ProximityCommandGuard.Scope preheat = scope().forPreheatUnlock();
+        DiLink5ProximityCommandGuard.Scope powered = scope().forPoweredParked();
+        JSONObject consent = settings().put(RemoteAccessSettings.POWERED_PARKED, true)
+                .put(Sealion7Preheat.SETTING, true);
+        assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(preheat, consent, 1200L, true, true, false));
+        assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(powered, consent, 1200L, true, true, false));
+        assertThrows(IllegalArgumentException.class, preheat::forPoweredParked);
+        assertThrows(IllegalArgumentException.class, powered::forPreheatUnlock);
+        JSONObject mixed = preheat.toJson().put("poweredParked", true);
+        assertThrows(IllegalArgumentException.class, () -> DiLink5ProximityCommandGuard.Scope.parse(mixed.toString()));
+        assertFalse(DiLink5ProximityCommandGuard.validReply(preheat, reply(), "request-1", 1000L, 1200L));
+        assertFalse(DiLink5ProximityCommandGuard.validReply(powered,
+                reply().put("preheat", true), "request-1", 1000L, 1200L));
+        assertTrue(DiLink5ProximityCommandGuard.validReply(preheat,
+                reply().put("preheat", true), "request-1", 1000L, 1200L));
+        assertTrue(DiLink5ProximityCommandGuard.validReply(powered,
+                reply().put("poweredParked", true), "request-1", 1000L, 1200L));
+    }
     @Test public void masterOffAndChangedRevisionRevokeQueuedCommands() throws Exception {
         assertFalse(DiLink5ProximityCommandGuard.locallyAllowed(
                 scope(), settings().put("enabled", false), 1200L, true, true, false));

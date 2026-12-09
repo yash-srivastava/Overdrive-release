@@ -189,8 +189,8 @@
 .ra-unlock-trigger > .ra-hint { margin: 9px 0 0; line-height: 1.6; }
 .ra-keyfob-rule { margin: 18px 24px 0; padding-top: 16px; border-top: 1px solid var(--outline-variant); }
 .ra-keyfob-lock-rule { margin: 14px 24px 0; }
-.ra-keyfob-d50f-rule, .ra-sealion7-walk-away-rule { margin: 14px 24px 0; }
-.ra-keyfob-d50f-rule[hidden], .ra-sealion7-walk-away-rule[hidden] { display: none; }
+.ra-keyfob-d50f-rule, .ra-sealion7-rule { margin: 14px 24px 0; }
+.ra-keyfob-d50f-rule[hidden], .ra-sealion7-rule[hidden] { display: none; }
 /* Rows that sit straight in the card share the 24px inset of the rest of its content. */
 .ra-confirm-vehicle-rule { margin: 18px 24px 0; }
 .ra-cloud-fallback-rule, .ra-keyfob-unlock-rule, .ra-lock-waits-rule,

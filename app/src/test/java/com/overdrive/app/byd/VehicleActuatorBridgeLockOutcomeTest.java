@@ -96,6 +96,14 @@ public class VehicleActuatorBridgeLockOutcomeTest {
         assertTrue(body.contains("VehicleActuatorBridge.currentDiLink5ProximityScope();"));
         assertTrue(body.contains("DiLink5LockRail gateRail = scope == null ? null : scope.gateRailOrNull();"));
         assertTrue(body.contains("switch (DiLink5DoorLockControl.selectDiLink5LockMode(gateRail, readOta != null)) {"));
+        assertTrue(body.contains("if (scope != null && scope.preheat)"));
+        assertTrue(body.contains("writeDevice = BydDeviceHelper.invokeGetInstance(type, app);"));
+        String currency = body.substring(body.indexOf("BooleanSupplier requestCurrent"), body.indexOf("DiLink5LockRail gateRail"));
+        assertTrue(currency.contains("Sealion7Preheat.hasDoorGrants(context)"));
+        assertTrue(currency.contains("PoweredParkedCabin.doorPermission(context.getApplicationContext())"));
+        assertTrue(body.contains("boolean extendedAccess = poweredParked || (scope != null && scope.preheat);"));
+        assertTrue(body.contains("Object readOta = extendedAccess ? null : otaDevice;"));
+        assertTrue(body.contains("readOta = publicDoorSdkDevice(app,"));
         // Case (B) and (C) branches, and the default = today's typed call with the same guards.
         assertTrue(body.contains("case OTA:"));
         assertTrue(body.contains("DiLink5DoorLockControl.setLockedViaOta(writeDevice, readOta, locked,"));

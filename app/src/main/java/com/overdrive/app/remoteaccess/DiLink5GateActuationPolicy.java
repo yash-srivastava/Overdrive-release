@@ -323,11 +323,18 @@ public final class DiLink5GateActuationPolicy {
     public static String cloudLegSkipReason(boolean settingsCurrent, boolean switchOn, boolean dryRun,
             boolean decisionCurrent, String revokedReason, int powerLevel, boolean lock, int[] doors,
             int localLockState, int target, long cloudTimeoutMs) {
+        return cloudLegSkipReason(settingsCurrent, switchOn, dryRun, decisionCurrent, revokedReason,
+                powerLevel == 0, lock, doors, localLockState, target, cloudTimeoutMs);
+    }
+
+    public static String cloudLegSkipReason(boolean settingsCurrent, boolean switchOn, boolean dryRun,
+            boolean decisionCurrent, String revokedReason, boolean vehicleEligible, boolean lock, int[] doors,
+            int localLockState, int target, long cloudTimeoutMs) {
         if (!settingsCurrent) return "settings changed";
         if (!switchOn) return "cloud fallback switched off";
         if (dryRun) return "Learning mode";
         if (!decisionCurrent) return revokedReason == null ? "decision revoked" : revokedReason;
-        if (powerLevel != 0) return "vehicle no longer off";
+        if (!vehicleEligible) return "vehicle no longer off";
         if (lock) {
             if (doors == null || doors.length < 6) return "door and lid state unavailable";
             String block = doorBlockReason(doors);

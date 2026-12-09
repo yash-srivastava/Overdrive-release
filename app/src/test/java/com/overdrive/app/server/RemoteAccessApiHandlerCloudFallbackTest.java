@@ -108,6 +108,23 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         assertTrue(method(handler, FROZEN[1]).contains("for (int i = 0; i < 6; i++) if (doors[i] != 0) return false;"));
     }
 
+    @Test
+    public void poweredAndPreheatDecisionsKeepTheirOwnAuthorityThroughDispatchAndConfirmation() throws Exception {
+        String handler = readRepositoryFile(HANDLER);
+        assertTrue(handler.contains("Sealion7Preheat.permitsCandidate(visitId, preheatSession, evaluated.arrivalCandidate)"));
+        assertTrue(handler.contains("current.preheatSession == session && current.poweredVisitId == visit"));
+        assertTrue(handler.contains("captured.scope.preheat == scope.preheat && captured.scope.poweredParked() == scope.poweredParked()"));
+        String decision = method(handler, PERFORM);
+        assertTrue(decision.contains("if (decision.poweredVisitId() != 0) scope = scope.forPoweredParked();\n"
+                + "                else if (preheat) scope = scope.forPreheatUnlock();"));
+        assertTrue(decision.contains("if (decision.poweredVisitId() != 0 && !\"POWERED_WRITE_ACCEPTED\".equals(lockOutcome))"));
+        assertTrue(decision.contains("new VehicleCommandRouter.UnlockCommand(false, vin -> preheatCloudCurrent(decision, vin))"));
+        assertTrue(decision.contains("if (preheat || decision.poweredVisitId() != 0)"));
+        String cloudCurrent = method(handler, "    private static boolean preheatCloudCurrent(");
+        assertTrue(cloudCurrent.contains("Sealion7Preheat.cloudBlockReason(targetVin) == null && decision.vehicleEligible(live)"));
+        assertTrue(cloudCurrent.contains("decision.localUnlockAccepted ? decision.current() : decision.valid()"));
+    }
+
     /** Exactly four gated legs in performDecision, one definition, one router call, one bounded runner. */
     @Test
     public void oneCloudAttemptPerDecisionThroughOneBoundedRouterCall() throws Exception {
@@ -188,7 +205,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
                         + "                    SystemClock.elapsedRealtime(), reserveMs, command.cloudTimeoutMs());",
                 "skipped = DiLink5GateActuationPolicy.cloudLegSkipReason(settingsCurrent,\n"
                         + "                    RemoteAccessSettings.cloudFallback(liveNow), liveNow.optBoolean(\"dryRun\", true),\n"
-                        + "                    decisionCurrent, decision.blockedReason(\"decision revoked\"), power, lock, doors,\n"
+                        + "                    decisionCurrent, decision.blockedReason(\"decision revoked\"), vehicleEligible, lock, doors,\n"
                         + "                    local, target, cloudTimeoutMs);",
                 "} catch (Throwable t) {\n"
                         + "            skipped = \"re-validation failed: \" + t.getClass().getSimpleName();",
@@ -244,7 +261,9 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         assertEquals(3, count(handler, "@Override boolean sourceCurrent() throws Exception {"));
         // Bluetooth: the handler helper mirrors decisionStillValid with the age-free guard.
         assertTrue(handler.contains("            @Override boolean sourceCurrent() throws Exception {\n"
-                + "                return decisionStillCurrent(reading, settings, instance, serial, generation);\n"
+                + "                synchronized (STATE) {\n"
+                + "                    return visitCurrentLocked() && decisionStillCurrent(reading, settings, instance, serial, generation);\n"
+                + "                }\n"
                 + "            }"));
         String current = method(handler, "    private static boolean decisionStillCurrent(ProximityEvaluator.Snapshot reading, JSONObject settings,");
         assertTrue(current.contains("BluetoothProximityDecisionGuard.allowsIgnoringObservationAge(arriving ? \"unlock\" : \"lock\","));
@@ -260,7 +279,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         assertEquals(1, count(handler, "keyFob.decisionStillValid(reading, SystemClock.elapsedRealtime(), event)"));
         assertEquals(1, count(handler, "keyFobPresence.decisionStillValid(reading, SystemClock.elapsedRealtime())"));
         // Two decision overrides plus the 5-arg overload's own delegation, exactly as before.
-        assertEquals(3, count(handler, "return decisionStillValid(reading, settings, instance, serial, observed, generation);"));
+        assertEquals(2, count(handler, "return decisionStillValid(reading, settings, instance, serial, observed, generation);"));
         assertEquals(1, count(handler, "allowsIgnoringObservationAge("));
         assertEquals(1, count(handler, "= decision.current();"));
         String decision = decisionWithJob(handler);

@@ -521,15 +521,26 @@ public final class VehicleCommandRouter {
         private final boolean confirmLanded;
         public UnlockCommand() { this(true); }
         /** {@code confirmLanded=false} for callers that confirm and re-send on their own. */
-        public UnlockCommand(boolean confirmLanded) { this.confirmLanded = confirmLanded; }
+        public UnlockCommand(boolean confirmLanded) { this(confirmLanded, null); }
+        private final java.util.function.Predicate<String> cloudAuthority;
+        /** Optional authority is checked against the actual target on each remote-control post. */
+        public UnlockCommand(boolean confirmLanded, java.util.function.Predicate<String> cloudAuthority) {
+            this.confirmLanded = confirmLanded;
+            this.cloudAuthority = cloudAuthority;
+        }
         public String name() { return "unlock"; }
         public Capability cloudCapability() { return Capability.AVAILABLE; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_FIRST; }
         public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
+            if (cloudAuthority != null) {
+                return remoteCommand(client, vin, "OPENDOOR", null, () -> cloudAuthority.test(vin));
+            }
             return remoteCommand(client, vin, "OPENDOOR", null);
         }
         public boolean executeViaSdk(BydDataCollector c) {
+            // The preheat command can only cross the scoped DiLink 5 bridge. The app reconstructs it there.
+            if (cloudAuthority != null) return false;
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 return c.setDiLink5AllDoorsLocked(false);
             }

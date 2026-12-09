@@ -54,9 +54,10 @@ async function setup(browser, width = 390) {
             toasts: [], xhr: null, capabilities: {}
         };
         function snapshot() {
+            const effective = { cloudFallback: true, ...clone(fixture.config) };
             return {
                 success: true, sessionId: 'save-dom-test', sequence: ++fixture.sequence,
-                config: clone(fixture.config), savedConfig: clone(fixture.config),
+                config: effective, savedConfig: clone(effective),
                 devices: clone(phones), signals: [], signal: { state: 'UNKNOWN', connected: false },
                 events: [], runtime: { active: true }, capabilities: clone(fixture.capabilities),
                 keyFob: { active: true, fresh: false, reason: 'waiting_for_signal', state: 'UNKNOWN' },
@@ -206,45 +207,89 @@ async function refresh(page) {
         assert.deepStrictEqual(errors, [], 'No browser runtime errors');
         await page.close();
 
-        const walkAway = await setup(browser, 320);
-        const walkAwayPage = walkAway.page;
+        const sealion7 = await setup(browser, 320);
+        const settingsPage = sealion7.page;
+        const preheatRule = '#raPreheatRule';
+        const poweredRule = '#raPoweredParkedRule';
         const walkAwayRule = '#raSealion7WalkAwayRule';
-        const walkAwayInput = '#raSealion7RequireAwayBeforeDisconnect';
-        const walkAwayState = () => walkAwayPage.$eval(walkAwayInput, input => ({
-            visible: input.closest('label').getBoundingClientRect().height > 0,
-            checked: input.checked, disabled: input.disabled
-        }));
-        assert.deepStrictEqual(await walkAwayState(), { visible: false, checked: false, disabled: true });
-        await walkAwayPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = true; });
-        await refresh(walkAwayPage);
-        assert.deepStrictEqual(await walkAwayState(), { visible: true, checked: false, disabled: false });
-        assert.strictEqual(await walkAwayPage.$eval('#raPoweredParked', e => e.checked), false);
-        await walkAwayPage.click('#raPoweredParkedRule strong');
-        await walkAwayPage.click(walkAwayRule + ' strong');
-        await edit(walkAwayPage, 'raAdvancedMode', false);
-        assert.deepStrictEqual(await walkAwayState(), { visible: true, checked: true, disabled: false });
-        await submit(walkAwayPage);
-        await walkAwayPage.waitForFunction(() => window.__saveFixture.config.sealion7PoweredParked === true
-            && window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
-            && !document.getElementById('raSaveBtn').disabled);
+        const cloudRule = '.ra-cloud-fallback-rule';
+        const optionState = rule => settingsPage.$eval(rule, label => {
+            const input = label.querySelector('input');
+            return { visible: label.getBoundingClientRect().height > 0, checked: input.checked, disabled: input.disabled };
+        });
+        const activate = rule => settingsPage.click(rule + ' strong');
+        let saves = 0;
+        async function saveOptions(expected, cloudFallback) {
+            await settingsPage.click('#raSaveBtn');
+            await settingsPage.waitForFunction(count => window.__saveFixture.posts.length === count
+                && !document.getElementById('raSaveBtn').disabled, {}, ++saves);
+            const { config, post } = await settingsPage.evaluate(() => ({
+                config: window.__saveFixture.config, post: window.__saveFixture.posts.at(-1)
+            }));
+            for (const [key, value] of Object.entries(expected)) {
+                assert.strictEqual(config[key], value, key + ' persisted');
+            }
+            assert.strictEqual(config.cloudFallback, cloudFallback, 'Saved cloud choice');
+            return post;
+        }
+        for (const rule of [preheatRule, poweredRule, walkAwayRule]) {
+            assert.deepStrictEqual(await optionState(rule), { visible: false, checked: false, disabled: true });
+        }
+        await settingsPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = true; });
+        await refresh(settingsPage);
+        assert.strictEqual((await optionState(preheatRule)).visible, false);
+        await settingsPage.evaluate(() => { window.__saveFixture.capabilities.preheatPhoneUnlock = true; });
+        await refresh(settingsPage);
+        for (const rule of [preheatRule, poweredRule, walkAwayRule]) {
+            assert.deepStrictEqual(await optionState(rule), { visible: true, checked: false, disabled: false });
+        }
+        await edit(settingsPage, 'raUnlockOnArrival', false);
+        assert.strictEqual((await optionState(preheatRule)).disabled, true);
+        assert.strictEqual((await optionState(poweredRule)).disabled, false);
+        await edit(settingsPage, 'raUnlockOnArrival', true);
+        await edit(settingsPage, 'raAdvancedMode', false);
+        await activate(poweredRule);
+        await activate(walkAwayRule);
+        let post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: false,
+            sealion7RequireAwayBeforeDisconnect: true });
+        assert(!Object.hasOwn(post, 'cloudFallback'));
         for (const [access, message] of [['seat_permission', 'Android Settings'], ['door_permission', 'door-control']]) {
-            await walkAwayPage.evaluate(access => { window.__saveFixture.capabilities.poweredCabinAccess = access; }, access);
-            await refresh(walkAwayPage);
-            assert(await walkAwayPage.$eval('#raPoweredParkedUnavailable', (el, message) =>
+            await settingsPage.evaluate(access => { window.__saveFixture.capabilities.poweredCabinAccess = access; }, access);
+            await refresh(settingsPage);
+            assert(await settingsPage.$eval('#raPoweredParkedUnavailable', (el, message) =>
                 !el.hidden && el.textContent.includes(message), message));
         }
-        await walkAwayPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = false; });
-        await refresh(walkAwayPage);
-        assert.deepStrictEqual(await walkAwayState(), { visible: false, checked: true, disabled: true });
-        await submit(walkAwayPage);
-        await walkAwayPage.waitForFunction(() => window.__saveFixture.posts.length === 2
-            && !document.getElementById('raSaveBtn').disabled);
-        assert(await walkAwayPage.evaluate(() => window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
-            && !Object.prototype.hasOwnProperty.call(window.__saveFixture.posts[1], 'sealion7PoweredParked')
-            && !Object.prototype.hasOwnProperty.call(window.__saveFixture.posts[1], 'sealion7RequireAwayBeforeDisconnect')));
-        assert.deepStrictEqual(walkAway.errors, [], 'No walk-away settings browser runtime errors');
-        checks.push('Sealion 7 opt-in saves in Normal mode and is omitted when hidden on other vehicles');
-        await walkAwayPage.close();
+        await activate(poweredRule);
+        await activate(preheatRule);
+        post = await saveOptions({ sealion7PoweredParked: false, preheatPhoneUnlock: true,
+            sealion7RequireAwayBeforeDisconnect: true });
+        assert(!Object.hasOwn(post, 'cloudFallback'));
+        await activate(poweredRule);
+        await activate(cloudRule);
+        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true }, false);
+        assert.strictEqual(post.cloudFallback, false);
+        await activate(walkAwayRule);
+        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true,
+            sealion7RequireAwayBeforeDisconnect: false }, false);
+        assert(!Object.hasOwn(post, 'cloudFallback'));
+        await activate(cloudRule);
+        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true }, true);
+        assert.strictEqual(post.cloudFallback, true);
+        await settingsPage.evaluate(() => { window.__saveFixture.capabilities = {}; });
+        await refresh(settingsPage);
+        for (const rule of [preheatRule, poweredRule]) {
+            assert.deepStrictEqual(await optionState(rule), { visible: false, checked: true, disabled: true });
+        }
+        await edit(settingsPage, 'raAdvancedMode', true);
+        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true,
+            sealion7RequireAwayBeforeDisconnect: false }, true);
+        for (const key of ['sealion7PoweredParked', 'preheatPhoneUnlock', 'sealion7RequireAwayBeforeDisconnect', 'cloudFallback']) {
+            assert(!Object.hasOwn(post, key), key + ' omitted');
+        }
+        assert.deepStrictEqual(sealion7.errors, [], 'No Sealion 7 settings browser runtime errors');
+        checks.push('Sealion 7 options start off, save independently in Normal mode and are omitted when hidden');
+        checks.push('Unrelated saves preserve implicit, explicitly disabled and explicitly enabled cloud fallback');
+        await settingsPage.close();
 
         for (const width of [320, 375, 390, 768, 1280]) {
             const fixture = await setup(browser, width);

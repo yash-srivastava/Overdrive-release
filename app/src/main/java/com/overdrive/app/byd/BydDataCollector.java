@@ -19681,24 +19681,44 @@ public class BydDataCollector {
      */
     public boolean setDiLink5AllDoorsLocked(boolean locked) {
         if (!isDiLink5ProducerActive() || !RemoteKeyControl.isEnabled()) return false;
+        com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope scope =
+                VehicleActuatorBridge.currentDiLink5ProximityScope();
+        Object writeDevice = doorLockDevice;
+        if (scope != null && scope.preheat) {
+            if (locked || !isDiLink5LocalLockWriteVerified()
+                    || !com.overdrive.app.remoteaccess.Sealion7Preheat.hasDoorGrants(context)) return false;
+            try {
+                // Use the ordinary package context and the verified typed setter. No SDK permission wrapper.
+                Context app = context.createPackageContext("com.overdrive.app", 0);
+                Class<?> type = Class.forName("android.hardware.bydauto.doorlock.BYDAutoDoorLockDevice",
+                        true, com.overdrive.app.byd.dilink5.Dilink5SdkInjector.class.getClassLoader());
+                writeDevice = BydDeviceHelper.invokeGetInstance(type, app);
+                if (writeDevice == null) return false;
+            } catch (Exception | LinkageError unavailable) { return false; }
+        }
         java.util.function.BooleanSupplier requestCurrent = () -> isDiLink5ProducerActive()
                         && RemoteKeyControl.isEnabled()
+                        && (scope == null || !scope.preheat
+                                || com.overdrive.app.remoteaccess.Sealion7Preheat.hasDoorGrants(context))
+                        && (scope == null || !scope.poweredParked()
+                                || com.overdrive.app.remoteaccess.PoweredParkedCabin.doorPermission(context.getApplicationContext()))
                         && !VehicleActuatorBridge.isDiLink5RequestExpired()
                         && DrivingSafetyGuard.getActionBlockReason(
                                  DrivingSafetyGuard.GUARD_DOOR_LOCKS) == null;
-        com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope scope =
-                VehicleActuatorBridge.currentDiLink5ProximityScope();
         DiLink5LockRail gateRail = scope == null ? null : scope.gateRailOrNull();
         DiLink5DoorLockControl.Result result;
-        Object writeDevice = doorLockDevice;
-        Object readOta = otaDevice;
+        boolean poweredParked = scope != null && scope.poweredParked();
+        boolean extendedAccess = poweredParked || (scope != null && scope.preheat);
+        Object readOta = extendedAccess ? null : otaDevice;
         java.util.function.BooleanSupplier beforeWrite = VehicleActuatorBridge::confirmProximityBeforeDiLink5Write;
         java.util.concurrent.atomic.AtomicBoolean poweredWrite = null;
-        if (scope != null && scope.poweredParked()) {
+        if (extendedAccess) {
             Context app = context.getApplicationContext();
-            if (!com.overdrive.app.remoteaccess.PoweredParkedCabin.doorPermission(app)) return false;
             try {
-                writeDevice = publicDoorSdkDevice(app, "android.hardware.bydauto.doorlock.BYDAutoDoorLockDevice");
+                if (poweredParked) {
+                    if (!com.overdrive.app.remoteaccess.PoweredParkedCabin.doorPermission(app)) return false;
+                    writeDevice = publicDoorSdkDevice(app, "android.hardware.bydauto.doorlock.BYDAutoDoorLockDevice");
+                }
                 if (gateRail == DiLink5LockRail.OTA) {
                     if (app.checkSelfPermission("android.permission.BYDAUTO_OTA_COMMON") != PackageManager.PERMISSION_GRANTED
                             || app.checkSelfPermission("android.permission.BYDAUTO_OTA_GET") != PackageManager.PERMISSION_GRANTED)
@@ -19706,6 +19726,9 @@ public class BydDataCollector {
                     readOta = publicDoorSdkDevice(app, "android.hardware.bydauto.ota.BYDAutoOtaDevice");
                 }
             } catch (Exception | LinkageError unavailable) { return false; }
+        }
+        if (poweredParked) {
+            Context app = context.getApplicationContext();
             final java.util.concurrent.atomic.AtomicBoolean dispatched = new java.util.concurrent.atomic.AtomicBoolean();
             poweredWrite = dispatched;
             beforeWrite = () -> {

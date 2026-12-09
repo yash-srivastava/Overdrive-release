@@ -28,9 +28,33 @@ decision. Keep an independent way to access the vehicle during acceptance.
 
 ## Climate preconditioning presets
 
-Automatic proximity actions still require confirmed vehicle power-off. A dashboard
-climate preset can otherwise issue a full local power-on, making proximity unlock
-ineligible even while the car is locked. On supported legacy platforms, when
+On an explicitly selected DiLink 5 Sealion 7, **Unlock during BYD app preconditioning**
+opts the trusted phone into an additional arrival window. The car must report an active
+remote-start session, Park, zero speed, a released brake, a locked door and closed doors
+and lids. The READY indicators can stay low during climate operation or rise together
+with heating. A brake event or observed unlock during the session closes the window.
+A positive driver-presence reading also blocks an unlock.
+Phone pairing, arrival trigger, safe zones and Learning mode still apply.
+
+Local preconditioning unlock requires the OEM door-control permissions granted to
+the installed app, verified write polarity for this firmware and an unarmed alarm.
+With vehicle confirmation and the existing cloud fallback enabled, the authenticated
+BYD account can unlock only if the physical car reports the selected account vehicle's
+VIN. Unavailable properties, an expired phone decision or a mismatch block that route.
+This requires readable Android Car properties for the OEM session and safety inputs.
+The session property must retain its last-change timestamp and the speed reading must
+be fresh. A heating-only session is eligible when it reports the same remote-start
+state. The setting starts off and only extends phone unlock.
+
+**Allow phone locking while powered on in Park** is a separate opt-in on the
+Sealion 7. It requires a witnessed driver exit and a confirmed phone departure.
+Returning to a car left running can unlock it only after this option issued a
+lock and the vehicle confirmed it during the same parking session. Starting
+preconditioning alone does not establish that the driver left the car.
+
+On other models the ordinary phone rule requires confirmed vehicle power-off.
+A dashboard climate preset can issue a full local power-on, making proximity
+unlock ineligible even while the car is locked. On supported legacy platforms, when
 monitoring and automatic unlock are enabled outside Learning mode, a locked,
 confirmed-off vehicle prefers timed BYD cloud preconditioning if the cloud route
 is available and its existing safety checks pass. Local-only policies and normal
@@ -39,8 +63,8 @@ request is refused (including a rate limit), or the cloud attempt fails before
 OPENAIR could have been dispatched, the normal wake/routing path is restored.
 It may still power the vehicle on and proximity unlock may remain unavailable.
 A possibly dispatched OPENAIR is never followed by a local wake; cancellation
-also stops the fallback. Remote preconditioning must itself leave the vehicle reporting
-off for proximity to work; this varies by firmware. Optional local airflow, fan
+also stops the fallback. For those legacy platforms, remote preconditioning must
+leave the vehicle reporting off for proximity to work. Optional local airflow, fan
 and seat settings may not be available during a remote session. Keep an independent
 means of access and check the live power state and command route during acceptance.
 
