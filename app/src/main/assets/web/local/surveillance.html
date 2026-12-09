@@ -410,7 +410,7 @@
                              domain on this platform, so turning USB power off also powers
                              down the SD card while parked — surveillance must then record
                              to Internal storage. The toggle/confirm flow enforces this. -->
-                        <div class="setting-row">
+                        <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" id="survKeepUsbPowerName" data-i18n="surveillance.keep_usb_power">Keep USB powered while parked</div>
                                 <div class="setting-desc" id="survKeepUsbPowerDesc" data-i18n="surveillance.keep_usb_power_desc">Keeps the USB ports powered after the car is switched off (for example to charge a phone or power an accessory). Turn off to let the head unit sleep and save the 12V battery. Note: the SD-card slot shares the USB power rail, so turning this off also powers down the SD card while parked — surveillance will record to Internal storage instead. Takes effect the next time the car is switched off.</div>
@@ -1081,7 +1081,7 @@
                 </div>
 
                 <!-- Surveillance Schedule -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -1233,7 +1233,7 @@
 
                 <!-- Screen Deterrent — placed BEFORE cloud deterrent because
                      it works out-of-the-box without any external service. -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
@@ -1436,7 +1436,7 @@
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
                      the car is off and sentry is armed; confirmed detections create event clips,
                      send notifications and may trigger the independent impact deterrent. -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -2016,7 +2016,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
