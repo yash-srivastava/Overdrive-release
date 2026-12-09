@@ -9,6 +9,7 @@ import com.overdrive.app.automation.AutomationAction;
 import com.overdrive.app.automation.type.AppType;
 import com.overdrive.app.automation.type.Type;
 import com.overdrive.app.automation.value.Label;
+import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.launcher.AppLauncher;
 import com.overdrive.app.launcher.ClusterCast;
 import com.overdrive.app.launcher.ClusterLayouts;
@@ -21,6 +22,8 @@ import java.util.List;
  * Open an app's window where the driver is looking: on the driver cluster while a projection
  * is shown there (on top of it; the projection keeps running), otherwise on the head unit. For
  * small floating apps (a dialer, a quick control) that should appear over whatever is on screen.
+ * Over a running layout it is limited to the layout's projection area. While the car moves, a
+ * cluster window is refused unless the owner turned off the "App window on the cluster" guard.
  * Started in-process from the daemon with a launch display; `am start --display` as fallback.
  */
 public class OpenAppWindowAction extends BaseAction {
@@ -56,10 +59,19 @@ public class OpenAppWindowAction extends BaseAction {
         String comp = AppLauncher.resolveLauncherComponent(pkg);
         if (comp == null) return "failed: no launcher activity for " + pkg;
         int display = ClusterCast.projectionDisplayId();
-        // A running cluster layout covers every window of the cluster display: open over it instead.
+        if (display > 0) {
+            // The cluster shows speed and warnings: follow the owner's driving-safety guard.
+            String blocked = DrivingSafetyGuard.getActionBlockReason(DrivingSafetyGuard.GUARD_CLUSTER_APP_WINDOW);
+            if (blocked != null)
+                return "skipped: " + pkg + " not opened on the cluster, driving-safety guard ("
+                        + blocked + ")";
+        }
+        // A running cluster layout covers every window of the cluster display: open over its
+        // projection area instead. Without that display, use the head unit: behind the slots the
+        // app would be hidden, and it would stay on the cluster after the layout ends.
         if (display > 0 && !ClusterCast.isActive() && ClusterLayouts.isActive()) {
             int overlay = ClusterLayoutAppOverlay.displayForApp();
-            if (overlay > 0) display = overlay;
+            display = overlay > 0 ? overlay : 0;
         }
         if (display <= 0) display = 0;
         long t0 = System.nanoTime();
@@ -77,12 +89,29 @@ public class OpenAppWindowAction extends BaseAction {
             try {
                 Process pr = new ProcessBuilder("am", "start", "--user", "0", "--display", String.valueOf(display), "-n", comp)
                         .redirectErrorStream(true).start();
-                pr.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                if (!pr.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    pr.destroy();
+                    return "failed: " + comp + ": am start timed out (" + t + ")";
+                }
+                String out = readAll(pr.getInputStream());
+                // am start prints "Error: ..." and can still exit 0.
+                if (pr.exitValue() != 0 || out.contains("Error"))
+                    return "failed: " + comp + ": am start exit " + pr.exitValue() + ": " + out.trim()
+                            + " (" + t + ")";
                 return comp + " on display " + display + " via am (" + t.getClass().getSimpleName() + ") "
                         + (System.nanoTime() - t0) / 1_000_000 + "ms";
             } catch (Throwable t2) {
                 return "failed: " + comp + ": " + t2;
             }
         }
+    }
+
+    private static String readAll(java.io.InputStream in) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
+            for (String line; (line = r.readLine()) != null && sb.length() < 2000; ) sb.append(line).append('\n');
+        }
+        return sb.toString();
     }
 }

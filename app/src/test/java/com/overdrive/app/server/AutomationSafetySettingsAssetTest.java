@@ -51,7 +51,8 @@ public class AutomationSafetySettingsAssetTest {
         assertTrue(html.contains("id=\"safetySettingsStatusIcon\""));
         for (String key : new String[] {
                 "doorLocks", "trunk", "mirrorFold", "positioning",
-                "headlightOff", "displayBrightness", "displayPower", "screenMedia"
+                "headlightOff", "displayBrightness", "displayPower", "screenMedia",
+                "clusterAppWindow"
         }) {
             assertTrue(html.contains("data-safety-key=\"" + key + "\" checked"));
             assertTrue(guard.contains("\"" + key + "\""));

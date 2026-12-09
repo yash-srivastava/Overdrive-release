@@ -6,19 +6,26 @@ import com.overdrive.app.automation.type.EnumType;
 import com.overdrive.app.automation.value.Label;
 import com.overdrive.app.automation.value.StringValue;
 import com.overdrive.app.automation.value.Value;
+import com.overdrive.app.launcher.ClusterCast;
+import com.overdrive.app.launcher.ClusterLayouts;
+import com.overdrive.app.launcher.ClusterTask;
+import com.overdrive.app.launcher.ClusterTaskSnapshot;
+import com.overdrive.app.launcher.layout.ClusterLayoutAppOverlay;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Condition: where an app's window is visible right now: "head" (the head-unit screen),
- * "cluster" (any other display, i.e. the driver cluster) or "none". Read LIVE from the
- * activity task manager (getAllStackInfos: visible stacks and their top activity) when the
- * condition is evaluated; CONDITION-ONLY.
+ * "cluster" (the driver cluster) or "none". Read LIVE from the activity task manager
+ * (ClusterTaskSnapshot) when the condition is evaluated; no value when it cannot be read.
+ * CONDITION-ONLY.
  *
  * <p>Example: app window com.example.phone != none -> send the app a "scroll up" command, so a
  * key scrolls the app's list only while the app is shown.
@@ -81,36 +88,44 @@ public class AppWindowCondition extends EventCondition {
         return json;
     }
 
-    /** "head", "cluster" or "none" for the key's package; null only when the key is malformed. */
+    /**
+     * "head", "cluster" or "none" for the key's package; null (no value, so no rule matches) when
+     * the key is malformed or the task list cannot be read.
+     */
     public static Value liveValue(EventData key) {
         String pkg = key.getVariables().get(PACKAGE);
         if (pkg == null) return null;
-        return new StringValue(where(pkg));
+        String where = where(pkg);
+        return where == null ? null : new StringValue(where);
     }
 
-    /** Where [pkg] has a visible window: "head", "cluster" or "none" (also when the query fails). */
+    /** Where [pkg] has a visible window: "head", "cluster" or "none"; null when it cannot be read. */
     public static String where(String pkg) {
-        try {
-            Object svc = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
-            Object result;
-            try { result = svc.getClass().getMethod("getAllStackInfos").invoke(svc); }
-            catch (NoSuchMethodException e) { result = svc.getClass().getMethod("getAllRootTaskInfos").invoke(svc); }
-            String found = "none";
-            for (Object si : (List<?>) result) {
-                Class<?> k = si.getClass();
-                boolean visible;
-                try { visible = k.getField("visible").getBoolean(si); } catch (NoSuchFieldException e) { visible = true; }
-                if (!visible) continue;
-                Object top = k.getField("topActivity").get(si);
-                if (!(top instanceof android.content.ComponentName)) continue;
-                if (!pkg.equals(((android.content.ComponentName) top).getPackageName())) continue;
-                int display = k.getField("displayId").getInt(si);
-                if (display == 0) return "head";
-                found = "cluster";
-            }
-            return found;
-        } catch (Throwable t) {
-            return "none";
+        List<ClusterTask> tasks = ClusterTaskSnapshot.read();
+        return tasks == null ? null : where(tasks, pkg, clusterDisplays());
+    }
+
+    /** Pure: a visible task on display 0 is "head", one on a [cluster] display "cluster". */
+    static String where(List<ClusterTask> tasks, String pkg, Set<Integer> cluster) {
+        String found = "none";
+        for (ClusterTask t : tasks) {
+            if (!t.getVisible() || !pkg.equals(t.getPkg())) continue;
+            if (t.getDisplayId() == 0) return "head";
+            if (cluster.contains(t.getDisplayId())) found = "cluster";
         }
+        return found;
+    }
+
+    /**
+     * The driver-cluster displays: those named fission, the projection's, and a running layout's
+     * slots and app overlay. Other displays (OverDrive's own head-unit panes) are not the cluster.
+     */
+    private static Set<Integer> clusterDisplays() {
+        Set<Integer> out = new HashSet<>(ClusterTaskSnapshot.fissionByName());
+        out.add(ClusterCast.knownProjectionDisplayId());
+        for (ClusterLayouts.InputSlot s : ClusterLayouts.inputSlots()) out.add(s.displayId);
+        out.add(ClusterLayoutAppOverlay.currentDisplayId());
+        out.removeIf(d -> d == null || d <= 0);
+        return out;
     }
 }

@@ -1,31 +1,50 @@
 package com.overdrive.app.launcher.layout;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+
+import com.overdrive.app.launcher.ClusterTask;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 import org.junit.Test;
 
 public class ClusterLayoutAppOverlayTest {
-    private static final String LIST =
-            "Stack id=1 bounds=[0,0][1920,1080] displayId=0 userId=0\n"
-            + "  configuration={1.0 ?mcc?mnc [en_US] ldltr sw720dp w1920dp h1080dp 160dpi}\n"
-            + "  taskId=5: com.example.launcher/.MainActivity bounds=[0,0][1920,1080] userId=0 visible=true\n"
-            + "Stack id=9 bounds=[0,0][1920,720] displayId=7 userId=0\n"
-            + "  taskId=31: com.example.phone/.MainActivity bounds=[0,0][1920,720] userId=0 visible=true\n"
-            + "Stack id=8 bounds=[0,0][640,513] displayId=17 userId=0\n";
+    private static final List<ClusterTask> TASKS = Arrays.asList(
+            new ClusterTask(5, 0, "com.example.launcher", true),
+            new ClusterTask(31, 7, "com.example.phone", true));
 
     @Test public void taskOnDisplayIsFound() {
-        assertTrue(ClusterLayoutAppOverlay.stackListHasTask(LIST, 7));
-        assertTrue(ClusterLayoutAppOverlay.stackListHasTask(LIST, 0));
+        assertTrue(ClusterLayoutAppOverlay.hasTask(TASKS, 7));
+        assertTrue(ClusterLayoutAppOverlay.hasTask(TASKS, 0));
     }
 
     @Test public void emptyOrMissingDisplayHasNoTask() {
-        assertFalse(ClusterLayoutAppOverlay.stackListHasTask(LIST, 17));
-        assertFalse(ClusterLayoutAppOverlay.stackListHasTask(LIST, 70));
+        assertFalse(ClusterLayoutAppOverlay.hasTask(TASKS, 17));
+        assertFalse(ClusterLayoutAppOverlay.hasTask(Collections.emptyList(), 7));
     }
 
     @Test public void unreadableListKeepsTheOverlay() {
-        assertTrue(ClusterLayoutAppOverlay.stackListHasTask("", 7));
-        assertTrue(ClusterLayoutAppOverlay.stackListHasTask(null, 7));
+        assertTrue(ClusterLayoutAppOverlay.hasTask(null, 7));
+    }
+
+    @Test public void overlayCoversTheMapSlotOnly() {
+        List<int[]> boxes = Arrays.asList(
+                new int[] {0, 0, 1200, 720}, new int[] {1200, 0, 600, 720});
+        assertArrayEquals(new int[] {1200, 0, 600, 720}, ClusterLayoutAppOverlay.chooseArea(boxes, 1));
+    }
+
+    @Test public void withoutMapSlotTheLargestSlotIsUsed() {
+        List<int[]> boxes = Arrays.asList(
+                new int[] {0, 0, 400, 720}, new int[] {400, 0, 900, 720}, new int[] {1300, 0, 0, 720});
+        assertArrayEquals(new int[] {400, 0, 900, 720}, ClusterLayoutAppOverlay.chooseArea(boxes, -1));
+    }
+
+    @Test public void noSlotsNoArea() {
+        assertNull(ClusterLayoutAppOverlay.chooseArea(Collections.emptyList(), -1));
     }
 }
