@@ -43,6 +43,24 @@ public final class BluetoothAccessMonitor {
     private final AtomicInteger activeWorkers = new AtomicInteger();
     private final BluetoothPhoneReconnectController reconnect;
     private volatile boolean running = true;
+    private PoweredParkedCabin poweredCabin;
+
+    static JSONObject poweredCabinSample() {
+        BluetoothAccessMonitor monitor = instance;
+        if (monitor == null || !monitor.running || !monitor.config.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                || !DiLink5Platform.isSelected() || !UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7"))
+            return null;
+        synchronized (monitor) {
+            if (!monitor.running) return null;
+            String problem = PoweredParkedCabin.accessProblem(monitor.context);
+            if (problem != null) {
+                try { return new JSONObject().put("unavailable", problem); }
+                catch (org.json.JSONException invalid) { return null; }
+            }
+            if (monitor.poweredCabin == null) monitor.poweredCabin = new PoweredParkedCabin();
+            return monitor.poweredCabin.read(monitor.context);
+        }
+    }
 
     private BluetoothAccessMonitor(Context context, JSONObject config) {
         this.config = config;
@@ -172,6 +190,9 @@ public final class BluetoothAccessMonitor {
         BluetoothAccessMonitor current = instance;
         if (current == null) return;
         current.running = false;
+        synchronized (current) {
+            if (current.poweredCabin != null) current.poweredCabin.close();
+        }
         current.reconnect.stop();
         restoreParkedPhoneAudio(current.context);
         Log.i(TAG, "Monitoring stopping for " + current.workers.size() + " trusted phone(s)");
@@ -403,7 +424,7 @@ public final class BluetoothAccessMonitor {
                 if (!running || Thread.currentThread().isInterrupted()) break;
                 submitParkedPhoneAudio(persisted, radioPower, connected);
                 reportDiagnostic(reason);
-                boolean directiveReceived = publish(raw, connected, reason, observedAtElapsedMs, connectionProof);
+                boolean directiveReceived = publish(raw, connected, reason, observedAtElapsedMs, connectionProof, radioPower);
                 // A successful authenticated relay response refreshes the camera-daemon
                 // decision. Watchdog reconciles carry no decision and cannot overwrite it.
                 // Only a live directive or suppression lease needs this second reconcile,
@@ -437,6 +458,9 @@ public final class BluetoothAccessMonitor {
             releaseReader();
             if (activeWorkers.decrementAndGet() == 0) {
                 running = false;
+                synchronized (BluetoothAccessMonitor.this) {
+                    if (poweredCabin != null) poweredCabin.close();
+                }
                 reconnect.stop();
                 restoreParkedPhoneAudio(context);
                 Log.i(TAG, "Monitoring workers stopped");
@@ -474,7 +498,7 @@ public final class BluetoothAccessMonitor {
     }
 
     private boolean publish(Integer raw, boolean connected, String reason, long observedAtElapsedMs,
-            BluetoothConnectionStateReader.Snapshot connectionProof) {
+            BluetoothConnectionStateReader.Snapshot connectionProof, Integer power) {
         HttpURLConnection connection = null;
         try {
             JSONObject radio = SharedBluetoothKeepAliveController.runtime(context);
@@ -497,6 +521,8 @@ public final class BluetoothAccessMonitor {
                             .put("radioOwned", radio.optBoolean("radioOwned"))
                             .put("bluetoothKeepAlive", radio.optBoolean("enabled"))
                             .put("bluetoothRuntime", radio));
+            if (config.optBoolean(RemoteAccessSettings.POWERED_PARKED) && (power == null || power > 0))
+                observation.put("poweredCabin", poweredCabinSample());
             byte[] bytes = RemoteDevViewBridgeAuth.sign(observation).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 1500, 7000);
             relay = connection;

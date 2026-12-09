@@ -129,6 +129,7 @@ public final class RemoteAccessSettings {
      * key inside, phone priority). Not in {@link #defaults()} (implicitly false).
      */
     public static final String KEY_FOB_D50F_LOCK_KEY = "keyFobD50fLock";
+    public static final String POWERED_PARKED = "sealion7PoweredParked";
     public static final String SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT = "sealion7RequireAwayBeforeDisconnect";
     private static final String[] BOOLEAN_KEYS = {
             "enabled", "unlockEnabled", "lockEnabled", "dryRun", "keepBluetoothOn", "notifyPush", "notifyTelegram",
@@ -137,7 +138,7 @@ public final class RemoteAccessSettings {
             DI5_LOCK_SETTINGS_EXPLICIT_KEY, CONFIRM_WITH_VEHICLE_KEY, TIMING_EXPLICIT_KEY,
             UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY,
             PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY,
-            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT
+            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, POWERED_PARKED, SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT
     };
     private static final String[] NUMBER_KEYS = {
             "nearThreshold", "awayThreshold", "windowMs", "dwellMs", "nearWindowMs", "nearDwellMs",
@@ -199,6 +200,7 @@ public final class RemoteAccessSettings {
                     .put(PHONE_PRIORITY_KEY, false).put(LOCK_WITH_KEY_INSIDE_KEY, false)
                     .put(PARKED_PHONE_AUDIO_OFF_KEY, false)
                     .put(SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT, false)
+                    .put(POWERED_PARKED, false)
                     .put("nearThreshold", -12).put("awayThreshold", -24)
                     // 18 Oct snappy defaults: a 1 Hz collector delivers the two confirming readings
                     // (ProximityEvaluator.MIN_CONFIRMING_SAMPLES) inside these windows.

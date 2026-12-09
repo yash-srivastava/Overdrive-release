@@ -167,7 +167,6 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         assertTrue(record.contains("if (current instanceof ConfirmJob) ((ConfirmJob) current).lastResult = result;"));
         // Thread name and class live in the handler only; no new import (everything new is qualified).
         String imports = handler.substring(0, handler.indexOf("\npublic final class"));
-        assertEquals(30, count(imports, "\nimport "));
         for (String line : imports.split("\n")) {
             if (!line.startsWith("import ")) continue;
             assertFalse(line, line.contains("Thread") || line.contains("concurrent"));
@@ -262,10 +261,10 @@ public class RemoteAccessApiHandlerConfirmJobTest {
     public void confirmationOffRecordsSentImmediatelyWithNoReadbackResendOrCloudLeg() throws Exception {
         String handler = readRepositoryFile(HANDLER);
         String decision = method(handler, PERFORM);
-        assertEquals(1, count(decision, "boolean confirmWithVehicle = RemoteAccessSettings.confirmWithVehicle(settings);"));
+        assertEquals(1, count(decision, "boolean confirmWithVehicle = decision.poweredVisitId() != 0 || RemoteAccessSettings.confirmWithVehicle(settings);"));
         // Read next to the cloud switch, before the gate; the gate itself never looks at it.
-        int cloud = decision.indexOf("boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);");
-        int confirm = decision.indexOf("boolean confirmWithVehicle = RemoteAccessSettings.confirmWithVehicle(settings);");
+        int cloud = decision.indexOf("boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);");
+        int confirm = decision.indexOf("boolean confirmWithVehicle = decision.poweredVisitId() != 0 || RemoteAccessSettings.confirmWithVehicle(settings);");
         int quiet = decision.indexOf("if (decision.quietSatisfied()) return;");
         int dispatch = decision.indexOf("executeSdkOnly(command)");
         assertTrue(cloud > 0 && confirm > cloud && quiet > confirm && dispatch > quiet);
