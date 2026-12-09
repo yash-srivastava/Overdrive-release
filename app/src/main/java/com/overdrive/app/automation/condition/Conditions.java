@@ -627,6 +627,14 @@ public class Conditions {
         // Where an app's window is visible, and Android's audio mode: read live (condition-only).
         addCondition(new AppWindowCondition());
         addCondition(new AudioModeCondition());
+        // Steering-wheel key press (trigger-only). Never published into the state map:
+        // evaluated only by the key-grab fast path, Automations.matchKeyNow.
+        addCondition(new SteeringKeyTrigger());
+        // Another app's media session, read live when conditions are evaluated
+        // (condition-only; see MediaSessionCondition for how it plugs into getStateValue).
+        addCondition(new MediaSessionCondition());
+        // Whether an app is cast onto the driver cluster, read live (condition-only).
+        addCondition(new ClusterProjectionCondition());
         // ── SafeKeep backup signals (published only while SafeKeep is on) ──
         addCondition(new EventCondition(
                 new Label("safeKeepState", "automation.safekeep_state"),

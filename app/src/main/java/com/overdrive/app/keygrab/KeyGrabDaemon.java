@@ -276,7 +276,12 @@ public final class KeyGrabDaemon {
                     }
                     Bridge b = bridge;
                     boolean consume = false;
-                    if (code < 0) {
+                    phase = "automations key " + code;
+                    String auto = code < 0 ? null : KeyAutomations.handle(code, value);
+                    if (auto != null) {
+                        consume = true;
+                        what = auto;
+                    } else if (code < 0) {
                         what = "raw=" + raw + " " + valueName(value) + " unmapped -> pass";
                     } else if (b == null) {
                         what = "raw=" + raw + " key=" + code + " " + valueName(value) + " pass (app away)";
@@ -380,6 +385,7 @@ public final class KeyGrabDaemon {
             long ms = (System.nanoTime() - c0) / 1_000_000;
             if (w != wantedFlag) log.info("wanted: " + (w ? "on" : "off") + " (setting and car on/off)");
             wantedFlag = w;
+            KeyAutomations.warmUp();
             if (ms > SLOW_ITERATION_MS) log.warn("config read took " + ms + " ms (off the key loop)");
             try { Thread.sleep(CONFIG_POLL_MS); } catch (InterruptedException e) { return; }
         }
