@@ -5,7 +5,8 @@ import java.util.Locale;
 /**
  * Which engine builds the recording grid: the GPU mosaic shader, or the CPU
  * copy straight into the encoder's YUV input (camera.recordingEngine).
- * Unset = platform default: CPU on DiLink 3 head units, GPU elsewhere.
+ * Unset = platform default: CPU on {@link #isLegacyCpuReaderHeadUnit() legacy CPU-reader
+ * head units}, GPU elsewhere.
  */
 public final class RecordingEngine {
 
@@ -49,11 +50,48 @@ public final class RecordingEngine {
     }
 
     public static boolean defaultIsCpu() {
+        return isLegacyCpuReaderHeadUnit();
+    }
+
+    /**
+     * Head units whose camera reader records best on the CPU engine and is paced by
+     * capture time: every DiLink 3, and (#2039) a BYD D50F on the Snapdragon trinket
+     * board (SM6125, Adreno 610) while it runs the "default" legacy AVM ImageReader
+     * mode. On that GPU the mosaic engine falls to ~7 fps with BYD's map open; the CPU
+     * engine holds 15 fps. Drives the engine default and the camera's capture-clock,
+     * GPU-bind-skip and even-cadence gates. DiLink 3-only behaviour keeps
+     * {@link #isDiLink3HeadUnit}.
+     */
+    public static boolean isLegacyCpuReaderHeadUnit() {
         try {
-            return isDiLink3HeadUnit(android.os.Build.PRODUCT, android.os.Build.DEVICE);
+            return isLegacyCpuReaderHeadUnit(android.os.Build.PRODUCT, android.os.Build.DEVICE,
+                android.os.Build.MODEL,
+                com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode());
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    static boolean isLegacyCpuReaderHeadUnit(String product, String device, String model,
+            String cameraMode) {
+        if (isDiLink3HeadUnit(product, device)) return true;
+        return isD50fTrinketHeadUnit(model, device) && isLegacyReaderMode(cameraMode);
+    }
+
+    /**
+     * BYD D50F ({@code Build.MODEL} like "D50F_LC for BYD AUTO", same rule as
+     * D50fDmsOffApplier / KeyFobD50fExperiment, not loaded here to keep this class light)
+     * on the trinket board ({@code Build.DEVICE}).
+     */
+    static boolean isD50fTrinketHeadUnit(String model, String device) {
+        return model != null && model.trim().toUpperCase(Locale.ROOT).startsWith("D50F")
+            && device != null && "trinket".equals(device.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /** camera.cameraMode "default": the legacy AVMCamera ImageReader strip path. */
+    static boolean isLegacyReaderMode(String cameraMode) {
+        return cameraMode != null && com.overdrive.app.setup.VehicleSetupPlan.MODE_DEFAULT
+            .equals(cameraMode.trim().toLowerCase(Locale.ROOT));
     }
 
     public static boolean prefersCpu() {
