@@ -21,7 +21,11 @@ public final class BarState implements Parcelable {
     @Nullable public String bydOwner;
     /** BYD's bar's height in px when seen, else 0. */
     public int bydHeightPx;
-    /** The band reserved at the bottom of display 0 now, in px; 0 when apps have the whole screen. */
+    /**
+     * The band reserved at the bottom of display 0 now, in px; 0 when apps have the whole screen. Auto-hidden it is 0,
+     * but while the bar steps aside for BYD's own screen (the camera view, R), when BYD's bar is left as it is, it is
+     * the band still in force (older cores said 0 then too).
+     */
     public int bandPx;
     /** Slid away over a full-screen app. */
     public boolean autoHidden;

@@ -51,6 +51,8 @@ final class BydBar {
     int state = BarContract.BYD_SHOWN;
     /** The band now added to display 0's overscan (0 when none). */
     int bandApplied;
+    /** lv2-reverse: the band last put in force, in px (0 when none): what apps lose at the bottom of display 0. */
+    int bandInForce;
     /** BYD's navigation bar is parked: shown, laid out inside our band, and covered by our bar. */
     boolean parked;
     @Nullable String lastError;
@@ -102,6 +104,15 @@ final class BydBar {
     }
 
     // ── Hide, re-band, restore ───────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * lv2-reverse: BYD's navigation bar is shown now, laid out inside our band (parked, or covered in cover mode): our
+     * band window is all that keeps it out of sight. Not while our policy hides it, nor with our band off.
+     */
+    boolean shownInBand() {
+        return kind == BarContract.BYD_NAVIGATION_BAR && heightPx > 0 && journal.held && bandInForce > 0
+                && (parked || state == BarContract.BYD_COVERED);
+    }
 
     /** BYD's bar is a navigation bar our band of {@code band} px covers completely, so it can be parked under it. */
     boolean parkable(int band) {
@@ -184,6 +195,7 @@ final class BydBar {
         state = hide || (parks && spec.hideByd) ? BarContract.BYD_HIDDEN
                 : (kind == BarContract.BYD_NONE ? BarContract.BYD_SHOWN : BarContract.BYD_COVERED);
         bandApplied = Math.max(0, extra);
+        bandInForce = Math.max(0, band);
         parked = parks;
         lastError = null;
         if (changed) {
@@ -198,6 +210,7 @@ final class BydBar {
         if (!journal.held) {
             state = BarContract.BYD_SHOWN;
             bandApplied = 0;
+            bandInForce = 0;
             parked = false;
             deadman.disarm();
             return true;
@@ -243,6 +256,7 @@ final class BydBar {
         }
         state = BarContract.BYD_SHOWN;
         bandApplied = 0;
+        bandInForce = 0;
         parked = false;
         return ok;
     }
