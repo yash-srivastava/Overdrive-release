@@ -35,10 +35,10 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=31"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=58">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=59">
 </head>
 <body>
     <div class="app-layout">
@@ -980,7 +980,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite62');
+            chain.push('../shared/vehicle-control.js?v=vclite64');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

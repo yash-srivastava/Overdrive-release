@@ -67,6 +67,11 @@ public final class VoiceAssistantConfig {
     public final boolean shareVehicleState;
     public final String audioChannel;
     public final String commandLanguage;
+    /**
+     * Listen for the wake word (default). Off: the assistant is push-to-talk only, and the cabin
+     * microphones run only during a turn started by a mapped key.
+     */
+    public final boolean wakeWord;
     public final int uplinkFrameMs;
     /**
      * Far-field only: when the proxied realtime connect fails or hangs, the daemon may retry ONCE
@@ -164,7 +169,8 @@ public final class VoiceAssistantConfig {
                                  String enrollRequestName, double personalMediaCutoff,
                                  boolean wakeInputDenoised, boolean denoiseSpeech, boolean fullDuplex,
                                  String endOfSpeechPatience,
-                                 double echoRejectLikeness, double bargeInMinErleDb) {
+                                 double echoRejectLikeness, double bargeInMinErleDb,
+                                 boolean wakeWord) {
         this.enabled = enabled;
         this.mode = mode;
         this.sensitivity = sensitivity;
@@ -195,6 +201,7 @@ public final class VoiceAssistantConfig {
         this.endOfSpeechPatience = endOfSpeechPatience;
         this.echoRejectLikeness = echoRejectLikeness;
         this.bargeInMinErleDb = bargeInMinErleDb;
+        this.wakeWord = wakeWord;
     }
 
     /** Cheapest possible enabled check for the poll tick: no allocation beyond the lookup. */
@@ -250,7 +257,8 @@ public final class VoiceAssistantConfig {
                 clampDouble(section.optDouble("echoRejectLikeness", MediaWakeGate.ECHO_REJECT_DEFAULT),
                         ECHO_REJECT_MIN, ECHO_REJECT_MAX, MediaWakeGate.ECHO_REJECT_DEFAULT),
                 clampDouble(section.optDouble("bargeInMinErleDb", BARGE_IN_MIN_ERLE_DB_DEFAULT),
-                        BARGE_IN_MIN_ERLE_DB_MIN, BARGE_IN_MIN_ERLE_DB_MAX, BARGE_IN_MIN_ERLE_DB_DEFAULT));
+                        BARGE_IN_MIN_ERLE_DB_MIN, BARGE_IN_MIN_ERLE_DB_MAX, BARGE_IN_MIN_ERLE_DB_DEFAULT),
+                section.optBoolean("wakeWord", true));
     }
 
     /** One trained person: their lines, cutoffs and when they trained. */
@@ -488,6 +496,7 @@ public final class VoiceAssistantConfig {
             json.put("shareVehicleState", shareVehicleState);
             json.put("audioChannel", audioChannel);
             json.put("commandLanguage", commandLanguage);
+            json.put("wakeWord", wakeWord);
             json.put("uplinkFrameMs", uplinkFrameMs);
             json.put("realtimeDirectFallback", realtimeDirectFallback);
             json.put("pauseMediaWhileListening", pauseMediaWhileListening);
@@ -558,6 +567,11 @@ public final class VoiceAssistantConfig {
                 String c = patch.optString("audioChannel", "");
                 if (!isChannel(c)) throw new IllegalArgumentException("Unknown audioChannel: " + c);
                 out.put("audioChannel", c);
+            }
+            if (patch.has("wakeWord")) {
+                Object w = patch.opt("wakeWord");
+                if (!(w instanceof Boolean)) throw new IllegalArgumentException("wakeWord must be true or false");
+                out.put("wakeWord", w);
             }
             if (patch.has("commandLanguage")) {
                 String l = patch.optString("commandLanguage", "");
@@ -653,6 +667,7 @@ public final class VoiceAssistantConfig {
     public boolean sameRuntimeShape(VoiceAssistantConfig other) {
         return other != null
                 && enabled == other.enabled
+                && wakeWord == other.wakeWord
                 && mode.equals(other.mode)
                 && sensitivity.equals(other.sensitivity)
                 && commandLanguage.equals(other.commandLanguage)

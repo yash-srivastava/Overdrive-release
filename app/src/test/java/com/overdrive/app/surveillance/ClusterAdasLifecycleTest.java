@@ -735,4 +735,45 @@ public class ClusterAdasLifecycleTest {
         for (int op : new int[] {12, 13, 53}) assertTrue(isOverlayOpcode(op));
         for (int op : new int[] {-1, 0, 16, 18, 35}) assertFalse(isOverlayOpcode(op));
     }
+
+    @Test public void unansweredRestoreAtAccOffResumesHidingInTheNextSession() {
+        Fake f = new Fake(); f.state = legacy(1);
+        ClusterAdasLifecycle c = new ClusterAdasLifecycle(f);
+        firstHide(f, c);
+        f.state = idle(2, 0);
+        f.verdict = Result.UNKNOWN; // the restore batch gets no answer in time (#1991)
+        until(f, c, () -> f.logs.stream().anyMatch(l -> l.contains("paused: command outcome")));
+        assertTrue(f.owned && f.pending);
+        f.verdict = Result.COMPLETED;
+        int before = f.count(HIDE_FRAME);
+        f.state = legacy(3); // projection opens again two seconds later
+        ticks(f, c, 20);
+        assertEquals("No write before the settle time", before, f.count(HIDE_FRAME));
+        f.now += RESTORE_RECOVERY_SETTLE_MS;
+        until(f, c, () -> f.count(HIDE_FRAME) > before + 50);
+        assertFalse(f.pending);
+        assertTrue(f.logs.stream().anyMatch(l -> l.contains("resuming after an uncertain restore")));
+        f.state = idle(4, 0);
+        restore(f, c);
+        assertEquals(0, f.countEvent("clear") - 1);
+    }
+
+    @Test public void unansweredRestoreRecoveryIsBounded() {
+        Fake f = new Fake(); f.state = legacy(1);
+        ClusterAdasLifecycle c = new ClusterAdasLifecycle(f);
+        firstHide(f, c);
+        f.state = idle(2, 0);
+        f.verdict = Result.UNKNOWN;
+        for (int n = 0; n < MAX_RESTORE_RECOVERIES + 2; n++) {
+            ticks(f, c, 200);
+            f.now += RESTORE_RECOVERY_SETTLE_MS;
+            ticks(f, c, 200);
+        }
+        long resumed = f.logs.stream().filter(l -> l.contains("resuming after an uncertain restore")).count();
+        assertEquals(MAX_RESTORE_RECOVERIES, resumed);
+        int events = f.events.size();
+        f.now += 10 * RESTORE_RECOVERY_SETTLE_MS;
+        ticks(f, c, 400);
+        assertEquals(events, f.events.size());
+    }
 }

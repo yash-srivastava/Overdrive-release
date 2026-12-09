@@ -40,6 +40,17 @@ public final class BarState implements Parcelable {
     public long sinceMs;
     /** What {@link BarContract#KEY_SCREEN_OFF} does here: {@link BarContract#SCREEN_OFF_NONE} or SCREEN_OFF_BACKLIGHT. */
     public int screenOff;
+    /**
+     * What the bar's Rotate screen key can do here: {@link BarContract#SCREEN_ROTATE_TOGGLE}, or
+     * {@link BarContract#SCREEN_ROTATE_NONE} (an older core, or core found this head unit's screen doesn't turn).
+     */
+    public int screenRotate;
+    /**
+     * Whether the bar's Seat memory key can recall and save this car's memory positions:
+     * {@link BarContract#SEAT_MEMORY_DRIVER}, or {@link BarContract#SEAT_MEMORY_NONE} (an older core, or a car that
+     * says it has no seat memory).
+     */
+    public int seatMemory;
 
     public BarState() {}
 
@@ -69,6 +80,8 @@ public final class BarState implements Parcelable {
         reason = o.reason;
         sinceMs = o.sinceMs;
         screenOff = o.screenOff;
+        screenRotate = o.screenRotate;
+        seatMemory = o.seatMemory;
     }
 
     /** Our bar is the system bar now (BYD's bar hidden or covered). */
@@ -97,6 +110,8 @@ public final class BarState implements Parcelable {
         p.writeString(reason);
         p.writeLong(sinceMs);
         p.writeInt(screenOff);
+        p.writeInt(screenRotate);
+        p.writeInt(seatMemory);
         BarParcels.end(p, start);
     }
 
@@ -120,6 +135,8 @@ public final class BarState implements Parcelable {
         reason = BarParcels.readString(p, end);
         sinceMs = BarParcels.readLong(p, end, 0L);
         screenOff = BarParcels.readInt(p, end, BarContract.SCREEN_OFF_NONE);
+        screenRotate = BarParcels.readInt(p, end, BarContract.SCREEN_ROTATE_NONE);
+        seatMemory = BarParcels.readInt(p, end, BarContract.SEAT_MEMORY_NONE);
         BarParcels.close(p, end);
     }
 
@@ -150,6 +167,8 @@ public final class BarState implements Parcelable {
                 + (autoHidden ? " autoHidden" : "") + (revealed ? " revealed" : "") + (expanded ? " expanded" : "")
                 + (journalHeld ? " journal" : "") + " " + displayWidth + "x" + displayHeight + "@" + densityDpi
                 + (screenOff == BarContract.SCREEN_OFF_BACKLIGHT ? " screenOff=backlight" : "")
+                + (screenRotate == BarContract.SCREEN_ROTATE_TOGGLE ? " rotate" : "")
+                + (seatMemory == BarContract.SEAT_MEMORY_DRIVER ? " seatMemory" : "")
                 + (reason != null ? " reason=" + reason : "") + "}";
     }
 }

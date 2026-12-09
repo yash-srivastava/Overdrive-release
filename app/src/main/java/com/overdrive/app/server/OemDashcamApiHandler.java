@@ -645,6 +645,12 @@ public class OemDashcamApiHandler {
         if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) {
             survSuppressed = true;
         }
+        // BYD100F (#1911): without the owner's opt-in the parked surveillance axis must not
+        // keep a camera open either (same resolver-level placement as G5, so the 30 s ticker
+        // cannot bypass it). Only the !accOn clauses read survSuppressed.
+        if (!accOn && com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
+            survSuppressed = true;
+        }
 
         // The two axes are independent and ACC-gated symmetrically:
         //   recordingMode  = drive-time intent  (ACC ON  phase only)

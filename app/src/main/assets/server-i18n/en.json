@@ -164,6 +164,7 @@
     "vehicle_data_unavailable": "Vehicle data not available",
     "vehicle_trunk_unlock_failed": "Cannot open trunk: unlock failed. Car may still be locked.",
     "vehicle_window_target_requires_area": "targetPercent requires a specific area (1-6)",
+    "vehicle_seat_level_range": "Level must be a whole number from 0 to {0}",
     "vehicle_unknown_action_with_action": "Unknown action: {0}",
     "vehicle_drl_set_failed": "Daytime running lights setting failed",
     "vehicle_slw_set_failed": "Speed limit warning setting failed",
@@ -658,6 +659,7 @@
       "inactive_channel": "This version is not available on the active channel.",
       "no_update": "No update is available.",
       "unavailable_build": "This feature is not available in this build.",
+      "caller_refused": "OverDrive refused this request from the bot. Restart OverDrive and try again.",
       "permission_denied": "The device denied permission for this operation.",
       "storage_full": "The device does not have enough free storage.",
       "http_status": "The service returned HTTP {0}.",
@@ -669,7 +671,9 @@
       "generic": "See the device logs for details."
     },
     "router": {
-      "unknown_command": "Unknown command. Use /help for available commands."
+      "unknown_command": "Unknown command. Use /help for available commands.",
+      "feature_unavailable": "Unknown command, or the car isn't answering right now. Use /help for available commands.",
+      "feature_failed": "That didn't work. Try again in a moment."
     },
     "daemon_names": {
       "camera": "Camera",
@@ -1622,6 +1626,11 @@
     "brake_description": "How far the brake pedal is pressed, as a percentage from 0 to 100.",
     "steering_angle": "Steering Angle",
     "steering_angle_description": "The steering-wheel angle in degrees. Negative is left, positive is right; 0 is centred.",
+    "hard_brake": "Hard Braking",
+    "hard_brake_description": "Fires once each time the car brakes hard: it slows by at least 0.45 g for at least 0.3 seconds, worked out from the speed. The value is the hardest it braked, in hundredths of a g (57 = 0.57 g), and reads 0 again a minute later. Add a condition such as \"at least 60\" to fire only on harder braking.",
+    "hard_accel": "Hard Acceleration",
+    "hard_accel_description": "Fires once each time the car speeds up hard: by at least 0.35 g for at least 0.3 seconds, worked out from the speed. The value is the hardest it accelerated, in hundredths of a g (40 = 0.40 g), and reads 0 again a minute later. Add a condition such as \"at least 50\" to fire only on harder acceleration.",
+    "hundredths_g": "Hundredths of a g",
     "degrees": "Degrees",
     "turn_signal": "Turn Indicator",
     "turn_signal_description": "Whether a turn indicator is on. Choose the side (left or right); the blinking is smoothed so a signalling indicator reads as steadily on.",
@@ -2833,6 +2842,7 @@
   "service_mode": {
     "previous_still_restoring": "The previous Service Mode is still restoring. Try again shortly.",
     "already_active": "Service Mode is already active.",
+    "blocked": "Service Mode can't start now: {0}",
     "end_date_out_of_range": "Choose an end date in the future, within 366 days.",
     "nothing_selected": "Select at least one app or feature to pause.",
     "app_no_longer_eligible": "The selected app is no longer an eligible third-party app: {0}",

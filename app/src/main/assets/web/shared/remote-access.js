@@ -27,7 +27,7 @@ var RemoteAccess = (function () {
         'raUnlockOnArrival', 'raLockOnDeparture', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
-        'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment',
+        'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment', 'raKeyFobD50fLock',
         'raParkedBluetoothSafeZones', 'raParkedPhoneAudioOff',
         'raKeyFobLockSeconds', 'raRestrictLockSafeZones', 'raRestrictUnlockSafeZones', 'raCloudFallback',
         'raConfirmWithVehicle', 'raRelockGraceSeconds', 'raPostLockQuietSeconds',
@@ -240,6 +240,7 @@ var RemoteAccess = (function () {
         el('raUnlockTrigger').value = config.unlockTrigger === 'near' ? 'near' : 'away_to_near';
         el('raKeyFobEnabled').checked = config.keyFobEnabled === true;
         el('raKeyFobD50fExperiment').checked = config.keyFobD50fExperiment === true;
+        el('raKeyFobD50fLock').checked = config.keyFobD50fExperiment === true && config.keyFobD50fLock === true;
         el('raKeyFobLockEnabled').checked = config.keyFobEnabled === true && config.keyFobLockEnabled === true;
         el('raPhonePriority').checked = config.keyFobEnabled === true && config.phonePriority === true;
         el('raLockWithKeyInside').checked = config.keyFobEnabled === true && config.lockWithKeyInside === true;
@@ -713,7 +714,10 @@ var RemoteAccess = (function () {
         config.advancedMode = el('raAdvancedMode').checked;
         config.cloudFallback = el('raCloudFallback').checked;
         // #1860: sent only where the server offers the D50F experiment switch.
-        if (d50fExperimentOffered()) config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
+        if (d50fExperimentOffered()) {
+            config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
+            config.keyFobD50fLock = config.keyFobD50fExperiment && el('raKeyFobD50fLock').checked;
+        }
         config.phones = state.phones.map(copy);
         if (!config.advancedMode) {
             // Basic mode runs server defaults while retaining the user's
@@ -806,6 +810,9 @@ var RemoteAccess = (function () {
         var fobDraft = el('raKeyFobEnabled').checked;
         el('raKeyFobD50fRule').hidden = !d50fExperimentOffered();
         el('raKeyFobD50fExperiment').disabled = !state.ready || state.saving || !d50fExperimentOffered();
+        el('raKeyFobD50fLockRule').hidden = !d50fExperimentOffered();
+        el('raKeyFobD50fLock').disabled = !state.ready || state.saving || !d50fExperimentOffered()
+            || !el('raKeyFobD50fExperiment').checked;
         var fob = fobDraft && supports('keyFob');
         var fobLock = fob && supports('keyFobLock') && el('raKeyFobLockEnabled').checked;
         // Keep saved preferences intact, but allow unavailable sources to be turned off.

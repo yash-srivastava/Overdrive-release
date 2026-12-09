@@ -183,7 +183,7 @@ class PhoneFace(ctx: Context) : CardFace(ctx) {
             drawHeaderChip(c, chip, CardIcons.bt, if (s?.connected == YES) Tone.ACCENT else Tone.MUTED)
         }
         if (!callBtn.isEmpty) {
-            fill.color = t.good
+            fill.color = t.good // the call key is green whatever the accent: the universal colour for a call
             c.drawRoundRect(callBtn, callBtn.height() / 2f, callBtn.height() / 2f, fill)
             drawFeedback(c, callBtn, callBtn.height() / 2f, ID_OPEN, nowMs)
             icon.color = 0xFFFFFFFF.toInt()

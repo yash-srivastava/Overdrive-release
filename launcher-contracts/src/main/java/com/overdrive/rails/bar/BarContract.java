@@ -12,9 +12,19 @@ package com.overdrive.rails.bar;
 public final class BarContract {
     /**
      * Contract version. Parcels only ever append fields; IRailsBar only ever appends calls. 2: launchCore. 3:
-     * renewSurface. 4: {@link BarState#screenOff}.
+     * renewSurface. 4: {@link BarState#screenOff}. 5: core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}
+     * (the bar's Rotate screen key), so a launcher shows that key only with a core this new or newer, and says in
+     * {@link BarState#screenRotate} whether this head unit's screen turns. 6: core runs
+     * {@link com.overdrive.rails.VehicleCommand#SEAT_MEMORY_RECALL} and {@code SEAT_MEMORY_SAVE} (the bar's Seat memory
+     * key) and says in {@link BarState#seatMemory} whether this car has seat memory.
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 6;
+
+    /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
+    public static final int VERSION_ROTATE_SCREEN = 5;
+
+    /** The first {@link #VERSION} whose core runs the seat-memory commands and fills {@link BarState#seatMemory}. */
+    public static final int VERSION_SEAT_MEMORY = 6;
 
     /** {@link IRailsBar#launchCore}: the extra the main app's MainActivity reads its page from. */
     public static final String EXTRA_CORE_PAGE = "navigate_to";
@@ -49,6 +59,35 @@ public final class BarContract {
     public static final String EXTRA_HOME_ALIVE = "com.overdrive.app.extra.HOME_ALIVE";
     /** The main app asks again (its overlay service started while the home may be in front): sent to the launcher. */
     public static final String ACTION_HOME_FRONT_QUERY = "com.overdrive.launcher.action.HOME_FRONT_QUERY";
+    /**
+     * {@link #ACTION_HOME_FRONT}: the home's look is dark (Glass at night), so the main app's floating windows over it
+     * take their night look too. An older home leaves it out: they keep the app's own theme.
+     */
+    public static final String EXTRA_HOME_NIGHT = "com.overdrive.app.extra.HOME_NIGHT";
+    /**
+     * {@link #ACTION_HOME_FRONT}: px at the bottom of the home's window its own bar takes (DiLink 4/5, where core's bar
+     * is not supported; 0 while core's bar lies below the window), so the main app's bottom-anchored windows sit above
+     * it.
+     */
+    public static final String EXTRA_HOME_BOTTOM = "com.overdrive.app.extra.HOME_BOTTOM";
+    /**
+     * {@link #ACTION_HOME_FRONT}: px at the top of the screen the home's status strip takes while it shows (0 when the
+     * layout has none), so the main app's top-anchored windows (a top toast, the remote voice pill) start below it.
+     */
+    public static final String EXTRA_HOME_TOP = "com.overdrive.app.extra.HOME_TOP";
+    /**
+     * {@link #ACTION_HOME_FRONT}: the home shows the main app's status chips in its own header
+     * ({@link #ACTION_HOME_STATUS}), so the main app's floating status pill stays off it. An older home leaves it out:
+     * the pill then shows over it as over any app.
+     */
+    public static final String EXTRA_HOME_SHOWS_STATUS = "com.overdrive.app.extra.HOME_SHOWS_STATUS";
+    /**
+     * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
+     * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
+     * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
+     * the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
+     */
+    public static final String ACTION_HOME_STATUS = "com.overdrive.launcher.action.HOME_STATUS";
     public static final String OPEN_HOME = "home";
     public static final String OPEN_DRAWER = "drawer";
     public static final String OPEN_BAR_EDITOR = "bar_editor";
@@ -91,6 +130,28 @@ public final class BarContract {
      * front, a blind-spot or camera view, ACC on, and after a while.
      */
     public static final int SCREEN_OFF_BACKLIGHT = 1;
+
+    // ── Rotate screen ({@link BarState#screenRotate}) ──────────────────────────────────────────────────────────────
+    /** The Rotate screen key can't turn the screen here: a core older than VERSION 5, or one that found it doesn't. */
+    public static final int SCREEN_ROTATE_NONE = 0;
+    /**
+     * {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN} turns the screen the other way. Core goes back to this a
+     * day after it found the screen didn't, or with a new core version.
+     */
+    public static final int SCREEN_ROTATE_TOGGLE = 1;
+
+    // ── Seat memory ({@link BarState#seatMemory}) ──────────────────────────────────────────────────────────────────
+    /**
+     * No seat memory the launcher can reach: a core older than VERSION 6, or a car that says it has none (the Vehicle
+     * screen's seat-memory tiles are off there too).
+     */
+    public static final int SEAT_MEMORY_NONE = 0;
+    /**
+     * The driver's seat recalls and saves memory positions 1 and 2 through
+     * {@link com.overdrive.rails.VehicleCommand#SEAT_MEMORY_RECALL} and {@code SEAT_MEMORY_SAVE}: the car hasn't said
+     * it has none.
+     */
+    public static final int SEAT_MEMORY_DRIVER = 1;
 
     // ── Auto-hide ──────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int AUTOHIDE_OFF = 0;

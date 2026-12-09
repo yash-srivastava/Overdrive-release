@@ -86,6 +86,14 @@ jobs:
         run: node app/src/test/js/wireguard_file_order_harness.js
       - name: Storage index polling and recovery
         run: node app/src/test/js/storage_index_warming_harness.js
+      - name: App shell nav labels and interface mode
+        run: node app/src/test/js/app_shell_nav_labels_harness.js
+      - name: Search query activation and mode filter
+        run: node app/src/test/js/search_query_activation_harness.js
+      - name: Search index cache and advanced rows
+        run: node app/src/test/js/search_index_cache_harness.js
+      - name: Voice assistant push-to-talk label
+        run: node app/src/test/js/voice_assistant_state_harness.js
 
   build:
     name: OSS build

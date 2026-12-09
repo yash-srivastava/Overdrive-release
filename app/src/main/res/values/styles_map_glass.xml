@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The map controls' Glass kit (navmap/glass/MapGlassChrome.themed): Material colour roles from MapGlassColors,
+     night and day by the map's own day/night, for the map screen's popups, dialogs and bottom-sheet dialogs. -->
+<resources>
+    <!-- View tags: a styled view's restyle function, and that it has the kit's press animator. -->
+    <item name="map_glass_applier" type="id" />
+    <item name="map_glass_press" type="id" />
+
+    <style name="ThemeOverlay.Overdrive.MapGlass.Night" parent="">
+        <item name="colorPrimary">#FF5DDBB6</item>
+        <item name="colorOnPrimary">#FF021A12</item>
+        <item name="colorPrimaryContainer">#FF1B8B6D</item>
+        <item name="colorOnPrimaryContainer">#FFFFFFFF</item>
+        <item name="colorSecondaryContainer">#FF1E3A31</item>
+        <item name="colorOnSecondaryContainer">#FFE7F2ED</item>
+        <item name="colorSurface">#FF131D19</item>
+        <item name="colorSurfaceContainerLowest">#FF0C1411</item>
+        <item name="colorSurfaceContainerLow">#FF111A16</item>
+        <item name="colorSurfaceContainer">#FF16211C</item>
+        <item name="colorSurfaceContainerHigh">#FF1B2722</item>
+        <item name="colorSurfaceContainerHighest">#FF212E28</item>
+        <item name="colorOnSurface">#FFE7F2ED</item>
+        <item name="colorOnSurfaceVariant">#FFAAB6B1</item>
+        <item name="colorOutline">#FF4E5B56</item>
+        <item name="colorOutlineVariant">#FF2C3934</item>
+        <item name="colorError">#FFFF5A4F</item>
+        <item name="colorControlHighlight">#24FFFFFF</item>
+        <item name="android:colorBackground">#FF131D19</item>
+        <item name="android:textColorPrimary">#FFE7F2ED</item>
+        <item name="android:textColorSecondary">#FFAAB6B1</item>
+    </style>
+
+    <style name="ThemeOverlay.Overdrive.MapGlass.Day" parent="">
+        <item name="colorPrimary">#FF007A62</item>
+        <item name="colorOnPrimary">#FFFFFFFF</item>
+        <item name="colorPrimaryContainer">#FFCDEDE3</item>
+        <item name="colorOnPrimaryContainer">#FF00382C</item>
+        <item name="colorSecondaryContainer">#FFD8EEE6</item>
+        <item name="colorOnSecondaryContainer">#FF0B1A15</item>
+        <item name="colorSurface">#FFF7FAF8</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFFFF</item>
+        <item name="colorSurfaceContainerLow">#FFF3F7F5</item>
+        <item name="colorSurfaceContainer">#FFEEF3F0</item>
+        <item name="colorSurfaceContainerHigh">#FFE9F0EB</item>
+        <item name="colorSurfaceContainerHighest">#FFE2EAE5</item>
+        <item name="colorOnSurface">#FF0B1A15</item>
+        <item name="colorOnSurfaceVariant">#FF55625D</item>
+        <item name="colorOutline">#FF8A9792</item>
+        <item name="colorOutlineVariant">#FFCBD6D1</item>
+        <item name="colorError">#FFBA1A1A</item>
+        <item name="colorControlHighlight">#1A0B281E</item>
+        <item name="android:colorBackground">#FFF7FAF8</item>
+        <item name="android:textColorPrimary">#FF0B1A15</item>
+        <item name="android:textColorSecondary">#FF55625D</item>
+    </style>
+</resources>

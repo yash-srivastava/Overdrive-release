@@ -1076,8 +1076,9 @@ public final class RemoteAccessApiHandler {
                 if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
             }
         }
-        if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
-            // #1860: on D50F the key search is diagnostics only; its absence never locks the car.
+        if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()
+                && !com.overdrive.app.remoteaccess.RemoteAccessSettings.keyFobD50fLock(settings)) {
+            // #1860: on D50F the key search is diagnostics only unless the owner opted in to its lock.
             if (presence.event == ProximityEvaluator.Event.DEPARTURE)
                 recordAction("lock", "blocked", FOB_LOCK_D50F_EXPERIMENT_TEXT);
         } else if (presence.lockCandidate) {
@@ -1533,7 +1534,7 @@ public final class RemoteAccessApiHandler {
             // (the relockGraceMs setting, 10 s by default; S4). Only the dispatch sites write
             // lastActionKind/lastActionElapsed, so a manual fob unlock never arms this.
             long relockGraceMs = RemoteAccessSettings.relockGraceMs(settings);
-            if ("lock".equals(action) && !DiLink5Platform.isSelected()
+            if ("lock".equals(action)
                     && KeyFobPresenceEvaluator.relockGraceBlocks(lastActionKind, lastActionElapsed,
                             lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {
                 recordAction(action, "blocked", "Relock grace: a door must open or " + relockGraceMs / 1000
@@ -1704,6 +1705,9 @@ public final class RemoteAccessApiHandler {
             boolean cloudFallback, boolean legacyDispatch, long dispatchedAtElapsed) throws Exception {
         if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) return;
         String action = decision.action;
+        // #1860: off the ACTION monitor, so the shell read never delays a dispatch.
+        com.overdrive.app.daemon.CameraDaemon.log("Proximity: " + action + " attempt; head unit "
+                + com.overdrive.app.monitor.WifiStateProbe.describe());
         CloudLeg cloudLeg = null;                                  // at most ONE cloud attempt per decision
         try {
             if (result.outcome != VehicleCommandRouter.Outcome.SUCCESS) {
@@ -1730,7 +1734,8 @@ public final class RemoteAccessApiHandler {
             // Cloud fallback, Di5 immediate rule: the typed rail cannot read back its own write
             // (typed=none), so the cloud leg goes out right after the SDK write; both legs command
             // the same direction (idempotent), and the ONE carsvc window below confirms either.
-            if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null, typedEvidence)) {
+            if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null,
+                    typedEvidence, actuationRail, BydDataCollector.isDiLink5LocalLockWriteVerified(action))) {
                 // The rail's window below still runs after this leg: keep its length out of the cloud budget.
                 cloudLeg = dispatchCloudFallback(decision, settings, collector, command, true, actuationRail, target,
                         true, dispatchedAtElapsed, DiLink5GateActuationPolicy.confirmationWindowMs(actuationRail),
@@ -3299,12 +3304,12 @@ public final class RemoteAccessApiHandler {
     private static void noteProximityUnlockDispatched(BydDataCollector collector) {
         if (KEY_INSIDE.clear())
             com.overdrive.app.daemon.CameraDaemon.log("Proximity: key-inside lock cleared reason=unlock_sent");
-        if (DiLink5Platform.isSelected() || doorOpenObserverRegistered) return;
+        if (doorOpenObserverRegistered) return;
         try {
             collector.addDoorStateListener(DOOR_OPEN_OBSERVER);
             doorOpenObserverRegistered = true;
         } catch (Throwable ignored) {
-            // Without door edges the grace simply lasts the full 15 s.
+            // Without door edges the grace simply lasts the full configured relockGraceMs.
         }
     }
 

@@ -248,4 +248,28 @@ public class DiLink5AssistOffPlanTest {
         assertFalse(Action.WRITE.isTerminal());
         assertFalse(Action.WAIT.isTerminal());
     }
+
+    @Test
+    public void whileDrivingOptInLetsMovingAndUnknownMotionWrite() {
+        // Opt-in off: today's rule exactly. Only stationary writes; only a moving car ends the
+        // readiness wait (no evidence keeps waiting until the deadline).
+        assertTrue(DiLink5AssistOffPlan.motionAllowsWrite(Motion.STATIONARY, false));
+        assertFalse(DiLink5AssistOffPlan.motionAllowsWrite(Motion.MOVING, false));
+        assertFalse(DiLink5AssistOffPlan.motionAllowsWrite(Motion.NO_EVIDENCE, false));
+        assertTrue(DiLink5AssistOffPlan.motionEndsRun(Motion.MOVING, false));
+        assertFalse(DiLink5AssistOffPlan.motionEndsRun(Motion.NO_EVIDENCE, false));
+        assertFalse(DiLink5AssistOffPlan.motionEndsRun(Motion.STATIONARY, false));
+        // Opt-in on: moving and no evidence alike neither end the run nor block a write.
+        for (Motion m : Motion.values()) {
+            assertTrue(m.name(), DiLink5AssistOffPlan.motionAllowsWrite(m, true));
+            assertFalse(m.name(), DiLink5AssistOffPlan.motionEndsRun(m, true));
+        }
+        // The two logged cases: 4.0 and 7.3 km/h during the readiness wait.
+        for (double kmh : new double[] {4.0, 7.3}) {
+            Motion m = DiLink5AssistOffPlan.motion(kmh, Integer.MIN_VALUE);
+            assertEquals(Motion.MOVING, m);
+            assertTrue(DiLink5AssistOffPlan.motionEndsRun(m, false));
+            assertTrue(DiLink5AssistOffPlan.motionAllowsWrite(m, true));
+        }
+    }
 }

@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=31"></script>
     <link rel="stylesheet" href="../shared/leaflet.css">
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
@@ -2988,6 +2988,7 @@
                                         <label class="toggle-switch dash-wifi-switch" id="dashWifiSwitch"><input type="checkbox" id="dashWifiToggle" onchange="BYD.dashboard.toggleWifi(this.checked)"><span class="toggle-slider"></span></label>
                                     </div><strong id="dashNetwork">--</strong>
                                     <div class="dash-net-detail"><small id="dashNetworkIp" style="display:none"></small><small id="dashNetworkRssi" class="dash-net-rssi" style="display:none"></small><button type="button" class="dash-wifi-info" id="dashWifiInfoBtn" hidden aria-expanded="false" aria-controls="dashWifiNote" data-i18n-attr="title:dashboard.wifi_note_title;aria-label:dashboard.wifi_note_title" title="Wi-Fi and BYD connected services" aria-label="Wi-Fi and BYD connected services" onclick="BYD.dashboard.toggleWifiNote()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg></button></div>
+                                    <p class="dash-wifi-note" id="dashWifiHeld" hidden><a href="/daemons.html" data-i18n="dashboard.wifi_keepalive_held">Wi-Fi is kept off while parked. Change it in Daemons → Wi-Fi.</a></p>
                                     <p class="dash-wifi-note" id="dashWifiNote" hidden data-i18n="dashboard.wifi_cloud_note">Joining Wi-Fi can switch off the car's own SIM link to BYD, so BYD app remote controls may stop working until Wi-Fi is off.</p>
                                 </div>
                                 <div class="dash-metric dash-bluetooth-metric" id="dashBluetoothMetric" data-state="unknown">
@@ -3645,6 +3646,7 @@
             },
             // The car's Wi-Fi client radio (not the hotspot), via /api/network/wifi.
             wifiEnabled: null,
+            wifiKeepAliveHeld: false,
             wifiBusy: false,
             wifiText: function(key, fallback) {
                 var value = BYD.i18n.t(key);
@@ -3665,6 +3667,8 @@
                 }
                 input.checked = this.wifiEnabled === true;
                 input.disabled = this.wifiBusy;
+                var held = document.getElementById('dashWifiHeld');
+                if (held) held.hidden = ctrl.hidden || !this.wifiKeepAliveHeld;
                 var label = this.wifiEnabled
                     ? this.wifiText('dashboard.wifi_turn_off', 'Turn Wi-Fi off')
                     : this.wifiText('dashboard.wifi_turn_on', 'Turn Wi-Fi on');
@@ -3689,6 +3693,8 @@
                     var known = !!(data && data.success && typeof data.enabled === 'boolean');
                     if (!applies(known)) return;
                     self.wifiEnabled = known ? data.enabled : null;
+                    // #1860: the saved keep-alive intent can differ from the live radio the switch shows.
+                    self.wifiKeepAliveHeld = !!(known && data.autoEnable === false);
                     self.renderWifi();
                 }).catch(function() {
                     if (!applies(false)) return;
@@ -3720,6 +3726,7 @@
                     });
                 }).then(function() {
                     self.wifiEnabled = enable;
+                    self.wifiKeepAliveHeld = !enable;
                 }, function() {
                     if (BYD.utils && BYD.utils.toast) {
                         BYD.utils.toast(self.wifiText('dashboard.wifi_toggle_failed', "Couldn't switch Wi-Fi."), 'error');

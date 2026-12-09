@@ -26,6 +26,8 @@ import java.util.Map;
  *   <li>{@code GET /api/debug/seat/read} — read the 7 seat-geometry axes.</li>
  *   <li>{@code GET /api/debug/seat/read?group=seat|keyfob|all} — read a named
  *       group. {@code keyfob} = the 5 unlock-identity ids; {@code all} = both.</li>
+ *   <li>{@code GET /api/debug/seat/read?group=mirror} — debug builds: the mirror fold's candidate reads
+ *       ({@link com.overdrive.app.byd.MirrorFoldProbe}).</li>
  *   <li>{@code GET /api/debug/seat/read?ids=0x3E8FA010,988807176,...} — read an
  *       arbitrary comma-separated id list (decimal or {@code 0x}-hex). Lets the
  *       keyfob-per-person probe run against any id without a rebuild.</li>
@@ -99,6 +101,16 @@ public final class SeatDebugApiHandler {
             }
         } else {
             String group = q.getOrDefault("group", "seat").toLowerCase();
+            // The mirror fold's candidate reads (debug builds): no verified fold-state read exists yet
+            if ("mirror".equals(group)) {
+                if (!com.overdrive.app.BuildConfig.DEBUG) {
+                    HttpResponse.sendJsonError(out, "group=mirror is a debug-build probe");
+                    return true;
+                }
+                log("read group:mirror (fold-state candidates)");
+                HttpResponse.sendJson(out, com.overdrive.app.byd.MirrorFoldProbe.probe(ctx).toString());
+                return true;
+            }
             if ("dilink5".equals(group) || "di5".equals(group)) {
                 log("read group:" + group + " (DiLink 5 CarBodyManager + SettingAdapterManager)");
                 JSONObject result = BodyworkSeatProbe.probeDiLink5Adapters(ctx);

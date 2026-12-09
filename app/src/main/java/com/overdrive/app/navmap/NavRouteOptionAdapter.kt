@@ -8,6 +8,8 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 import com.overdrive.app.R
+import com.overdrive.app.navmap.glass.MapGlassChrome
+import com.overdrive.app.navmap.glass.RouteSheetGlass
 import com.overdrive.app.navmap.nav.NavRoute
 import com.overdrive.app.navmap.nav.RouteProvider
 
@@ -24,12 +26,18 @@ import com.overdrive.app.navmap.nav.RouteProvider
  * [onRouteSelected] AND repaints the previously- and newly-selected rows so
  * the leading glyph / label / check reflect the active choice.
  *
- * <p>All colors are resolved from theme attrs ([MaterialColors.getColor]) so
- * the sheet is correct in both day and night.
+ * <p>Colors come from the map's Glass kit when [glass] is set (the head unit), else from
+ * theme attrs ([MaterialColors.getColor]); both are correct in day and night.
  */
 class NavRouteOptionAdapter(
     private val onRouteSelected: (Int) -> Unit
 ) : RecyclerView.Adapter<NavRouteOptionAdapter.RouteViewHolder>() {
+
+    /**
+     * The map's Glass kit: rows bind in its colours (the chosen route on the accent wash and rim). The host
+     * re-binds on [MapGlassChrome.onChange]. Null (the cluster) keeps the theme colours.
+     */
+    var glass: MapGlassChrome? = null
 
     private val routes = ArrayList<NavRoute>()
 
@@ -149,15 +157,20 @@ class NavRouteOptionAdapter(
             val selected = position == selectedIndex
             ivCheck.visibility = if (selected) View.VISIBLE else View.INVISIBLE
 
-            // Selected row reads "active": primary-tinted glyph + label; the
-            // others stay muted. Theme attrs so both day/night are correct.
-            val primary = MaterialColors.getColor(itemView, androidx.appcompat.R.attr.colorPrimary)
-            val onSurface = MaterialColors.getColor(itemView, com.google.android.material.R.attr.colorOnSurface)
-            val onSurfaceVariant = MaterialColors.getColor(
-                itemView, com.google.android.material.R.attr.colorOnSurfaceVariant
-            )
-            ivIcon.setColorFilter(if (selected) primary else onSurfaceVariant)
-            tvLabel.setTextColor(if (selected) primary else onSurface)
+            val g = glass
+            if (g != null) {
+                bindGlass(g, selected)
+            } else {
+                // Selected row reads "active": primary-tinted glyph + label; the
+                // others stay muted. Theme attrs so both day/night are correct.
+                val primary = MaterialColors.getColor(itemView, androidx.appcompat.R.attr.colorPrimary)
+                val onSurface = MaterialColors.getColor(itemView, com.google.android.material.R.attr.colorOnSurface)
+                val onSurfaceVariant = MaterialColors.getColor(
+                    itemView, com.google.android.material.R.attr.colorOnSurfaceVariant
+                )
+                ivIcon.setColorFilter(if (selected) primary else onSurfaceVariant)
+                tvLabel.setTextColor(if (selected) primary else onSurface)
+            }
 
             itemView.setOnClickListener {
                 val pos = bindingAdapterPosition
@@ -170,6 +183,23 @@ class NavRouteOptionAdapter(
                 }
                 onRouteSelected(pos)
             }
+        }
+
+        /**
+         * The row on the glass: the chosen route takes the accent wash and rim, its glyph on the accent disc, the
+         * check and an accent ETA; the others stay clear with a neutral glyph and the ETA in the primary text.
+         */
+        private fun bindGlass(g: MapGlassChrome, selected: Boolean) {
+            val c = g.colors
+            g.row(itemView, selected, c)
+            ivIcon.clearColorFilter()
+            g.icon(ivIcon, secondary = !selected, accent = selected, disc = true, c = c)
+            g.text(tvLabel, c = c)
+            g.text(tvDistance, secondary = true, c = c)
+            g.text(tvEta, accent = selected, c = c)
+            g.icon(ivCheck, accent = true, c = c)
+            RouteSheetGlass.pill(tvHint, RouteSheetGlass.Pill.hint(c))
+            RouteSheetGlass.pill(pillStatus, RouteSheetGlass.Pill.neutral(c))
         }
 
         /** Traffic-delay pill: shown for traffic-aware (Google) routes, gone otherwise. */
@@ -187,19 +217,31 @@ class NavRouteOptionAdapter(
                         delay >= 180.0 -> R.drawable.bg_hazard_pill_moderate
                         else -> R.drawable.bg_route_status_pill
                     }
-                    pillTraffic.setBackgroundResource(bg)
-                    pillTraffic.setTextColor(
-                        if (bg == R.drawable.bg_route_status_pill) neutralText else android.graphics.Color.WHITE
-                    )
+                    paintTrafficPill(bg, neutralText)
                     pillTraffic.visibility = View.VISIBLE
                 }
                 route.provider == RouteProvider.GOOGLE -> {
                     pillTraffic.setText(R.string.navmap_google_no_delays)
-                    pillTraffic.setBackgroundResource(R.drawable.bg_route_status_pill)
-                    pillTraffic.setTextColor(neutralText)
+                    paintTrafficPill(R.drawable.bg_route_status_pill, neutralText)
                     pillTraffic.visibility = View.VISIBLE
                 }
                 else -> pillTraffic.visibility = View.GONE
+            }
+        }
+
+        /** The severity colours stay; a neutral pill takes the glass's neutral pill on the head unit. */
+        private fun paintTrafficPill(bg: Int, neutralText: Int) {
+            val g = glass
+            when {
+                bg != R.drawable.bg_route_status_pill -> {
+                    pillTraffic.setBackgroundResource(bg)
+                    pillTraffic.setTextColor(android.graphics.Color.WHITE)
+                }
+                g != null -> RouteSheetGlass.pill(pillTraffic, RouteSheetGlass.Pill.neutral(g.colors))
+                else -> {
+                    pillTraffic.setBackgroundResource(bg)
+                    pillTraffic.setTextColor(neutralText)
+                }
             }
         }
 

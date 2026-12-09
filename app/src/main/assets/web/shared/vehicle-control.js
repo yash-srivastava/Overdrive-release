@@ -70,6 +70,7 @@ var VC = {
         acFan: 3,
         seatHeat: [0, 0],  // [driver, passenger]; 0=off, 1=low, 2=high
         seatCool: [0, 0],
+        seatCoolTop: [2, 2],
         // null = not read yet. The wheel heater is on/off only (no low/high), and
         // an unread state must not render as "off" — see updateSteeringHeatUI.
         steeringHeat: null,
@@ -3486,7 +3487,9 @@ var VC = {
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
-                : (BYD.i18n.t('vehicle.level_high') || 'High');
+                : level === 3
+                    ? (BYD.i18n.t('vehicle.level_max') || 'Max')
+                    : (BYD.i18n.t('vehicle.level_high') || 'High');
             if (kind === 'heating') {
                 if (level > 0) {
                     return BYD.i18n.t('vehicle.seat_heat_level', {
@@ -3592,7 +3595,8 @@ var VC = {
                         cool: self.vehicleState.seatCool.slice(0)
                     };
                     var cur = self.vehicleState.seatCool[pos - 1] || 0;
-                    var next = (cur + 1) % 3;
+                    var top = self.vehicleState.seatCoolTop[pos - 1] === 3 ? 3 : 2;
+                    var next = cur >= top ? 0 : cur + 1;
                     self.vehicleState.seatCool[pos - 1] = next;
                     self.vehicleState.seatHeat[pos - 1] = 0;
                     self.updateSeatUI();
@@ -3644,23 +3648,49 @@ var VC = {
         // seat's current position into that slot (mirrors the physical door memory
         // buttons). Two distinct SDK feature ids back these — see BydDataCollector
         // setSeatMemoryPosition (WAKE/recall) vs setSeatMemorySave (SET/store).
+        // The toast is the car's answer, so it waits for the reply: on a refusal,
+        // the server's reason, else a plain failure for the slot.
+        function seatMemoryHeldText(reason) {
+            // Held back on purpose (Sealion 7, #2018): nothing was sent, so it's not an error.
+            switch (reason) {
+                case 'seat_memory_moving': return BYD.i18n.t('vehicle.seat_memory_held_moving');
+                case 'seat_memory_just_sent': return BYD.i18n.t('vehicle.seat_memory_held_just_sent');
+                case 'seat_memory_unreadable': return BYD.i18n.t('vehicle.seat_memory_held_unreadable');
+                case 'seat_memory_busy': return BYD.i18n.t('vehicle.seat_memory_held_busy');
+                default: return null;
+            }
+        }
+        function submitSeatMemory(pos, save) {
+            self.apiPost('/api/vehicle/seat', { action: save ? 'save' : 'position', position: pos }).then(function(result) {
+                var okText = BYD.i18n.t(save ? 'vehicle.seat_memory_saved' : 'vehicle.seat_memory_position', {pos: pos});
+                var failText = BYD.i18n.t(save ? 'vehicle.seat_memory_save_failed' : 'vehicle.seat_memory_recall_failed', {pos: pos});
+                var held = result && !result.success ? seatMemoryHeldText(result.reason) : null;
+                if (result && result.success) {
+                    // The slot's own words with the path badge; the server's message is a generic "sent".
+                    self.toastFromResult({ success: true, path: result.path, message: okText }, okText, failText);
+                } else if (held) {
+                    self.toast(held, 'info');
+                } else {
+                    self.toastFromResult(result || { success: false }, okText, failText);
+                }
+            });
+        }
         for (var smi = 1; smi <= 2; smi++) {
             (function(pos) {
                 self.bindTileTapHold('btnSeatMemory' + pos,
                     function() {
-                        // TAP → recall. Blue sonar at the driver seat.
+                        // TAP → recall. Blue sonar at the driver seat, after the send: the
+                        // effect is decoration and must not keep the command from going out.
+                        submitSeatMemory(pos, false);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00BFFF));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_position', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'position', position: pos });
                     },
                     function() {
                         // LONG-PRESS → save current position. Green sonar to signal
                         // "stored" (distinct from the blue recall pulse).
+                        submitSeatMemory(pos, true);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00D4AA));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_saved', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
                     });
             })(smi);
         }
@@ -4320,6 +4350,7 @@ var VC = {
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
                 if (data.seats && data.seats.heat) self.vehicleState.seatHeat = data.seats.heat;
                 if (data.seats && data.seats.cool) self.vehicleState.seatCool = data.seats.cool;
+                if (data.seats && data.seats.coolTopLevel) self.vehicleState.seatCoolTop = data.seats.coolTopLevel;
             }
             // Steering-wheel heat is omitted from the payload when neither the SDK
             // nor a fresh cloud snapshot could read it — leave the state null in
@@ -6133,7 +6164,7 @@ var VC = {
                 if (heatLvl > 0) heatBtn.classList.add('on' + heatLvl);
             }
             if (coolBtn) {
-                coolBtn.classList.remove('on1', 'on2');
+                coolBtn.classList.remove('on1', 'on2', 'on3');
                 if (coolLvl > 0) coolBtn.classList.add('on' + coolLvl);
             }
         }
@@ -6919,7 +6950,7 @@ var VC = {
                 if (heatLvl > 0) {
                     colorHex = heatLvl === 2 ? 0xFF4500 : 0xFF8C00;
                 } else {
-                    colorHex = coolLvl === 2 ? 0x00BFFF : 0x87CEEB;
+                    colorHex = coolLvl >= 2 ? 0x00BFFF : 0x87CEEB;
                 }
 
                 // If already running with same color, skip

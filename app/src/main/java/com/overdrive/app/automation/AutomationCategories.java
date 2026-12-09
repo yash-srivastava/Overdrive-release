@@ -96,7 +96,7 @@ public final class AutomationCategories {
         // ── Drive / powertrain dynamics ──
         put(DRIVE, "drive_mode", "driveMode", "powertrain_mode", "powertrainMode",
                 "hold_battery", "regen_level", "energyRegen", "steering_mode", "brake_feel",
-                "gear", "speed", "accelerator", "brake", "steeringAngle", "slope",
+                "gear", "speed", "accelerator", "brake", "steeringAngle", "hardBrake", "hardAccel", "slope",
                 // The real SOC-hold pair, alongside hold_battery so users comparing the two
                 // find them together (hold_battery is only an energy-mode HEV alias).
                 "charge_cap_enabled", "charge_cap_percent", "battery_hold", "target_soc",

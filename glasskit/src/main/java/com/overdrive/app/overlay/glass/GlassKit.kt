@@ -75,6 +75,11 @@ class GlassEnv {
      * moves it on while someone uses the screen ([com.overdrive.glasskit.GlassHost.wakeAmbient]).
      */
     var ambientUntilMs = 0L
+    /**
+     * lv2-weather: while driving, ambient scenes keep moving at their slowest rate
+     * ([com.overdrive.glasskit.card.WeatherPace]) instead of holding still; on unless the host turns it off.
+     */
+    var ambientWhileDriving = true
     var tint = 0.82f
     var scale = 1f
     /** Data the launcher summary doesn't carry yet renders in its degraded form. */
@@ -89,6 +94,7 @@ class GlassEnv {
         fahrenheit = o.fahrenheit // lv2-units
         lowFidelity = o.lowFidelity // lv2-weather
         ambientUntilMs = o.ambientUntilMs
+        ambientWhileDriving = o.ambientWhileDriving
         powerLive = o.powerLive; roadLive = o.roadLive; controlsLive = o.controlsLive
     }
 

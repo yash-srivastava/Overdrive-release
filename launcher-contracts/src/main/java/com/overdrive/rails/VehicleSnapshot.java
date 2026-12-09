@@ -45,7 +45,7 @@ public final class VehicleSnapshot implements Parcelable {
     public static final int GROUP_LAMPS = 1 << 6;
     /** Sentry state and the latest event. */
     public static final int GROUP_SENTRY = 1 << 7;
-    /** Environment: night. */
+    /** Environment: night by the sun, the car's light sensor. */
     public static final int GROUP_ENV = 1 << 8;
     /** The selected car model, its paint and name. */
     public static final int GROUP_VEHICLE = 1 << 9;
@@ -258,6 +258,11 @@ public final class VehicleSnapshot implements Parcelable {
     // ── ENV ──────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Between sunset and sunrise at the car's position. */
     public int night;
+    /**
+     * The car's light sensor as BYD reports it (appended on the wire): 1 brightest (over 230 lux) to 5 darkest (under
+     * 80 lux), or UNKNOWN (no sensor, or an older core).
+     */
+    public int lightLevel;
 
     // ── VEHICLE ──────────────────────────────────────────────────────────────────────────────────────────────────
     /** The selected model id (the car-model manifest's id). */
@@ -335,6 +340,7 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if ((groups & GROUP_ENV) != 0) {
             night = UNKNOWN;
+            lightLevel = UNKNOWN;
         }
         if ((groups & GROUP_VEHICLE) != 0) {
             modelId = null; modelName = null; paintArgb = 0; phev = UNKNOWN; rightHandDrive = UNKNOWN;
@@ -395,6 +401,7 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if ((groups & GROUP_ENV) != 0) {
             night = o.night;
+            lightLevel = o.lightLevel;
         }
         if ((groups & GROUP_VEHICLE) != 0) {
             modelId = o.modelId; modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev;
@@ -467,7 +474,7 @@ public final class VehicleSnapshot implements Parcelable {
                 || sentryLastEventStill != o.sentryLastEventStill) { // lv2-sentry
             mask |= GROUP_SENTRY;
         }
-        if (night != o.night) {
+        if (night != o.night || lightLevel != o.lightLevel) {
             mask |= GROUP_ENV;
         }
         if (!Objects.equals(modelId, o.modelId) || !Objects.equals(modelName, o.modelName)
@@ -566,6 +573,7 @@ public final class VehicleSnapshot implements Parcelable {
                 break;
             case GROUP_ENV:
                 p.writeInt(night);
+                p.writeInt(lightLevel); // appended: older readers skip it
                 break;
             case GROUP_VEHICLE:
                 p.writeString(modelId); p.writeString(modelName); p.writeInt(paintArgb); p.writeInt(phev);
@@ -645,6 +653,7 @@ public final class VehicleSnapshot implements Parcelable {
                 break;
             case GROUP_ENV:
                 night = ParcelGroups.readInt(p, end, u);
+                lightLevel = ParcelGroups.readInt(p, end, u); // appended: an older writer leaves it unknown
                 break;
             case GROUP_VEHICLE:
                 modelId = ParcelGroups.readString(p, end); modelName = ParcelGroups.readString(p, end);

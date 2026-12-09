@@ -1379,9 +1379,11 @@ public class StorageManager {
             // flip ever being observed.
             if (sdCameOnline || sdMoved) {
                 maybeMigrateActiveRecordingToExternal(StorageType.SD_CARD, reason);
+                requestInterruptedClipRecovery(StorageType.SD_CARD);
             }
             if (usbCameOnline || usbMoved) {
                 maybeMigrateActiveRecordingToExternal(StorageType.USB, reason);
+                requestInterruptedClipRecovery(StorageType.USB);
             }
             StorageType survType = surveillanceStorageType;
             if ((survType == StorageType.SD_CARD && (sdCameOnline || sdMoved))
@@ -1390,6 +1392,27 @@ public class StorageManager {
                         RECORDING_MIGRATION_RETRY_WINDOW_MS);
             }
         }
+    }
+
+    /**
+     * One interrupted-clip recovery pass over a volume that is back (mounted again, or taking
+     * writes again): the orphan sweep spares its journaled {@code .mp4.tmp} files only while
+     * their recovery is pending. The folders come from the mount path, as initVolumeDirectories
+     * builds them: some mount paths fire the edge before those fields are set. None while the
+     * volume refuses writes (the rebuild would fail and count as tried); clearing it asks again.
+     */
+    private void requestInterruptedClipRecovery(StorageType type) {
+        if (!daemonMaintenanceStarted.get()) return;
+        boolean sd = type == StorageType.SD_CARD;
+        com.overdrive.app.surveillance.SegmentRecovery.requestVolumePass(sd ? "SD card" : "USB drive", () -> {
+            String root = sd ? sdCardPath : usbPath;
+            if (!(sd ? sdCardAvailable : usbAvailable) || root == null || isWriteFaulted(type)) {
+                return java.util.Collections.<File>emptyList();
+            }
+            File base = new File(root, "Overdrive");
+            return java.util.Arrays.asList(new File(base, SURVEILLANCE_SUBDIR),
+                    new File(base, PROXIMITY_SUBDIR), new File(base, RECORDINGS_SUBDIR));
+        });
     }
 
     // ============ Post-mount internal→external recording migration ============
@@ -5675,6 +5698,7 @@ public class StorageManager {
             if (clearWriteFault(type, f, why, true)) {
                 // Move a drive recording that fell back to internal back onto the card.
                 maybeMigrateActiveRecordingToExternal(type, "write-fault-cleared");
+                requestInterruptedClipRecovery(type);
                 if (surveillanceStorageType == type) {
                     maybeMoveSurveillanceToExternal("write-fault-cleared",
                             SURV_MOVE_STABLE_MS + RECORDING_MIGRATION_SETTLE_MS,

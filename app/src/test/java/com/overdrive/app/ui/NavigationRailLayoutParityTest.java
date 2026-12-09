@@ -4,14 +4,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.app.ui.navigation.NavigationRailCatalog;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -139,6 +142,23 @@ public class NavigationRailLayoutParityTest {
             assertTrue(layout, xml.contains("android:id=\"@+id/navigationRailContainer\""));
             assertTrue(layout, brand >= 0 && brand < scroller);
             assertTrue(layout, collapseRow > scrollerEnd && scrollerEnd > 0);
+        }
+    }
+
+    @Test
+    public void simpleRailHidesTheRowsWhoseWebPagesAreAdvanced() throws Exception {
+        String shell = readProjectFile("src/main/assets/web/shared/app-shell.js");
+        Map<String, String> pages = new LinkedHashMap<>();
+        pages.put(NavigationRailCatalog.ASSISTANT, "assistant.html");
+        pages.put(NavigationRailCatalog.AUTOMATIONS, "automations.html");
+        pages.put(NavigationRailCatalog.KEY_MAPPING, "key-mapping.html");
+        pages.put(NavigationRailCatalog.ROAD_SENSE, "road-sense.html");
+        pages.put(NavigationRailCatalog.MAP, "road-sense.html");
+        pages.put(NavigationRailCatalog.NETWORK, "network.html");
+        pages.put(NavigationRailCatalog.DIAGNOSTICS, "module-faults.html");
+        assertEquals(pages.keySet(), NavigationRailCatalog.INSTANCE.getAdvancedKeys());
+        for (String href : pages.values()) {
+            assertTrue(href, shell.contains("href: '" + href + "', advanced: true"));
         }
     }
 

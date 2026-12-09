@@ -1,5 +1,7 @@
 package com.overdrive.app.ui.util
 
+import org.json.JSONObject
+
 /**
  * Pure policy kept separate from SharedPreferences so migrations and corrupt
  * stored values can be covered by local unit tests.
@@ -44,4 +46,17 @@ object NavigationVisibilityPolicy {
             if (visible) add(key) else remove(key)
         }
     }
+
+    /** New interface on, "Show advanced options" off. A missing section means classic. */
+    @JvmStatic
+    fun isSimple(appearance: JSONObject?): Boolean =
+        appearance != null && appearance.optBoolean("newInterface") && !appearance.optBoolean("advanced")
+
+    /**
+     * Simple is a draw-time mask over the pins, never written to prefs: fixed rows and
+     * the current destination always show, and turning it off brings the pins back.
+     */
+    @JvmStatic
+    fun isRowVisible(fixed: Boolean, pinned: Boolean, active: Boolean, hiddenBySimple: Boolean): Boolean =
+        fixed || active || (pinned && !hiddenBySimple)
 }

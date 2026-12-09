@@ -21,6 +21,8 @@ import java.util.Map;
 public class Actions {
     // Create LinkedHashMap to maintain the insertion order of actions to display in the frontend
     private final Map<String, Action> actions = new LinkedHashMap<>();
+    // Resolvable by id but never offered in the editor's catalog (a feature's own automations use them).
+    private final java.util.Set<String> hidden = new java.util.HashSet<>();
 
     /**
      * Preset "switch the AC off again after…" windows, in MINUTES, shared by the {@code setAc}
@@ -1179,7 +1181,7 @@ public class Actions {
                 "/api/system/ivi-reboot",
                 "{\"confirm\":\"REBOOT\"}"));
         // Centre-screen orientation through the same catalog entity used by key mapping.
-        // Toggle alternates horizontal/vertical using the catalog's readback-less select cache.
+        // Toggle turns from where the screen stands now, else from the catalog's command cache.
         addAction(new VehicleControlAction(
                 new Label("infotainment_rotation", "automation.rotate_infotainment"),
                 "automation.rotate_infotainment_description",
@@ -1516,6 +1518,9 @@ public class Actions {
         addAction(new ShellAction(
                 new Label("shell", "automation.run_shell"), "automation.run_shell_description"));
 
+        // A feature-owned automation telling its feature it fired (FeatureAutomations). Never in the catalog, and
+        // refused at run time in an owner's automation.
+        addHiddenAction(new FeatureEventAction());
     }
 
     /**
@@ -1549,6 +1554,11 @@ public class Actions {
      */
     private void addAction(Action action) {
         actions.put(action.getLabel().getId(), action);
+    }
+
+    private void addHiddenAction(Action action) {
+        addAction(action);
+        hidden.add(action.getLabel().getId());
     }
 
     /**
@@ -1599,6 +1609,7 @@ public class Actions {
                     com.overdrive.app.automation.AutomationCategories
                             .supportsHybridOnlyItemsOnCurrentVehicle();
             for (Action action : this.actions.values()) {
+                if (hidden.contains(action.getLabel().getId())) continue;
                 if (!includeHybridOnly
                         && com.overdrive.app.automation.AutomationCategories.isHybridOnly(
                                 action.getLabel().getId())) {

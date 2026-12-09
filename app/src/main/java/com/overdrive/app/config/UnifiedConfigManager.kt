@@ -1292,6 +1292,8 @@ object UnifiedConfigManager {
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)
         if (!vehicle.has("assistOffDms")) vehicle.put("assistOffDms", false)
         if (!vehicle.has("assistOffSlw")) vehicle.put("assistOffSlw", false)
+        // Owner opt-in, default OFF: apply the selected switch-offs even when already driving.
+        if (!vehicle.has("assistOffWhileDriving")) vehicle.put("assistOffWhileDriving", false)
         // Optional native vehicle writes remain unavailable until the owner explicitly selects
         // this compatibility-unverified manual profile. This key does not change route policy or
         // grant any automation surface access.
@@ -2807,6 +2809,17 @@ object UnifiedConfigManager {
     fun isDi5ParkedKeepAliveEnabled(): Boolean =
         try { (loadConfig().optJSONObject("surveillance")?.optBoolean("di5ParkedKeepAlive", false)) ?: false }
         catch (t: Throwable) { false }
+
+    /** BYD100F only (#1911): whether the owner opted in to parked Surveillance opening the
+     *  camera. Fail-CLOSED (false): on that head unit a stalled parked stream can freeze the
+     *  car's own cameras until a reboot. Only read when the head unit is a BYD100F
+     *  ([com.overdrive.app.camera.Byd100fParkedSentryGate]). */
+    @JvmStatic
+    fun isByd100fParkedSentryEnabled(): Boolean =
+        try {
+            (loadConfig().optJSONObject("surveillance")?.optBoolean(
+                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false)) ?: false
+        } catch (t: Throwable) { false }
 
     /** The hotspot config section — the USER'S INTENT for the WiFi hotspot:
      *  {enabled, ssid, password, dataCapMb, dataUsedBytes, proxySystemWide,

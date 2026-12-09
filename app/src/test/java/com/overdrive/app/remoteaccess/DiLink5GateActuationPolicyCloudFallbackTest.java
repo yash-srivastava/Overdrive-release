@@ -46,6 +46,72 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
         assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(false, null));
         assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(false,
                 BydDataCollector.DiLink5LockEvidence.unknown()));
+        // Verified local setAllDoorsLock + carsvc confirmation waits for the carsvc window first
+        // instead of firing a redundant parallel cloud command.
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, BydDataCollector.DiLink5LockEvidence.unknown(), DiLink5LockRail.CARSVC, true));
+        // Unverified Di5 firmware still keeps immediate fallback when typed=none.
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC, false));
+        // Verified firmware without carsvc confirmation rail keeps immediate fallback.
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, null, true));
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.OTA, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                false, null, DiLink5LockRail.CARSVC, false));
+    }
+
+    @Test
+    public void sealion7VerifiedWriteSkipsImmediateCloudForLockAndUnarmedUnlockOnly() {
+        // Lock on verified firmware always waits for carsvc regardless of ANTI_THEFT_STATUS_R.
+        assertTrue(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "lock", null));
+        assertTrue(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "lock", 0));
+        assertTrue(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "lock", 2));
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC,
+                BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "lock", 0)));
+
+        // Unlock when unarmed (ANTI_THEFT_STATUS_R == 0) confirms locally without cloud.
+        assertTrue(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "unlock", 0));
+        assertFalse(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC,
+                BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "unlock", 0)));
+
+        // Unlock when fob/handle/cloud-armed (2) or unknown (null) keeps immediate cloud fallback.
+        assertFalse(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "unlock", 2));
+        assertFalse(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "unlock", null));
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC,
+                BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "unlock", 2)));
+        assertTrue(DiLink5GateActuationPolicy.cloudFallbackImmediate(
+                true, null, DiLink5LockRail.CARSVC,
+                BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(true, "unlock", null)));
+
+        // Unverified firmware never skips immediate cloud fallback.
+        assertFalse(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(false, "lock", 0));
+        assertFalse(BydDataCollector.isDiLink5LocalLockWriteVerifiedForAction(false, "unlock", 0));
+    }
+
+    @Test
+    public void parseAntiTheftStatusReadsLatestHealthyCarServiceEvent() {
+        String armedDump = "event count:84, lastEvent:Property:0x21405052,status: 0,"
+                + "timestamp:198933350477340,zone:0x0,floatValues: [],int32Values: [2]\n";
+        assertEquals(Integer.valueOf(2), com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus(armedDump));
+
+        String unarmedDump = "event count:10, lastEvent:Property:0x21405052,status: 0,"
+                + "timestamp:100,zone:0x0,floatValues: [],int32Values: [2]\n"
+                + "event count:11, lastEvent:Property:0x21405052,status: 0,"
+                + "timestamp:200,zone:0x0,floatValues: [],int32Values: [0]\n";
+        assertEquals(Integer.valueOf(0), com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus(unarmedDump));
+
+        String unhealthyDump = "event count:12, lastEvent:Property:0x21405052,status: 2,"
+                + "timestamp:300,zone:0x0,floatValues: [],int32Values: [0]\n";
+        assertNull(com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus(unhealthyDump));
+        assertNull(com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus("no matching row"));
+        assertNull(com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus(null));
     }
 
     @Test

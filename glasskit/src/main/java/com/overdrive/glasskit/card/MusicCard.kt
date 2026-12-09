@@ -112,7 +112,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         playFill.shader = LinearGradient(0f, ctl[1].top, 0f, ctl[1].bottom, t.playTop, t.accent, Shader.TileMode.CLAMP)
         playGlow.set(CardColor.clear(t.glow), t.glow, ctl[1].height() / 2f, if (t.flat) 0f else 30f * u, glowAlpha = .35f)
         for (i in 0..2) if (!ctl[i].isEmpty) region(i, ctl[i])
-        trackShader = goodGlowShader(trackL, max(trackL + 1f, trackR))
+        trackShader = partnerGlowShader(trackL, max(trackL + 1f, trackR))
         rebuild()
     }
 
@@ -222,7 +222,8 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         }
         rawTitle = m.title?.takeIf { it.isNotBlank() } ?: str(R.string.glass_card_nothing_playing)
         rawArtist = when {
-            m.title.isNullOrBlank() -> str(R.string.glass_card_open_music)
+            // nothing plays: the music app a tap opens, by name, when the source names one
+            m.title.isNullOrBlank() -> if (!src.isNullOrEmpty() && !m.bluetooth) str(R.string.glass_card_open_app, src) else str(R.string.glass_card_open_music)
             shape == GlassShape.SQUARE || m.album.isNullOrBlank() -> m.artist.orEmpty()
             m.artist.isNullOrBlank() -> m.album.orEmpty()
             else -> m.artist + " · " + m.album

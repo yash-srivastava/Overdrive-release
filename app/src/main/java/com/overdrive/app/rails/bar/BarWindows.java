@@ -30,7 +30,8 @@ import com.overdrive.rails.bar.BarContract;
  * </ul>
  *
  * Touches and keys go straight to the {@link Sink} on this window thread, as the window's input queue batched them
- * (one MotionEvent per input frame). Window thread only.
+ * (one MotionEvent per input frame). A window can be made untouchable (FLAG_NOT_TOUCHABLE), passing every touch to the
+ * window under it: the bar's edge strip while BYD's own screen is up. Window thread only.
  */
 final class BarWindows {
     interface Sink {
@@ -69,7 +70,18 @@ final class BarWindows {
      * resizes it. Throws when the window manager refuses it.
      */
     void show(int id, Rect frame, int parentLeft, int parentTop) {
+        show(id, frame, parentLeft, parentTop, true);
+    }
+
+    /**
+     * {@link #show(int, Rect, int, int)}, taking touches or not: an untouchable window passes every touch through to
+     * the window under it (the bar's edge strip while BYD's own screen is up, see {@link BarNativeScreens}).
+     */
+    void show(int id, Rect frame, int parentLeft, int parentTop, boolean touchable) {
         Slot s = slots[id];
+        s.touchable = touchable;
+        s.parentLeft = parentLeft;
+        s.parentTop = parentTop;
         WindowManager.LayoutParams lp = s.params(frame, parentLeft, parentTop);
         if (!s.added) {
             if (s.root == null) s.build();
@@ -93,6 +105,21 @@ final class BarWindows {
         Slot s = slots[id];
         if (s.root == null) s.build();
         if (s.root.getSystemUiVisibility() != visibility) s.root.setSystemUiVisibility(visibility);
+    }
+
+    /**
+     * Window id takes touches again, or passes them through to the window under it, staying where it is and keeping
+     * its surface (a slide the launcher is drawing goes on undisturbed). Nothing to do for a window not added.
+     */
+    void setTouchable(int id, boolean touchable) {
+        Slot s = slots[id];
+        if (s.touchable == touchable) return;
+        s.touchable = touchable;
+        if (!s.added || s.root == null) return;
+        wm.updateViewLayout(s.root, s.params(s.frame, s.parentLeft, s.parentTop));
+        if (listenerFieldMissing && id == BarContract.SURFACE_BAR) {
+            s.root.setOnSystemUiVisibilityChangeListener(sink::systemUi);
+        }
     }
 
     /** Hides window id and frees its surface, keeping the window for a fast show. */
@@ -149,6 +176,10 @@ final class BarWindows {
         boolean added;
         int generation;
         final Rect frame = new Rect();
+        /** Takes touches (false: FLAG_NOT_TOUCHABLE, every touch goes to the window under it). */
+        boolean touchable = true;
+        int parentLeft;
+        int parentTop;
 
         Slot(int id) {
             this.id = id;
@@ -189,6 +220,7 @@ final class BarWindows {
             int flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                     | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH;
+            if (!touchable) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             if (id == BarContract.SURFACE_BAR) {
                 flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
             } else {

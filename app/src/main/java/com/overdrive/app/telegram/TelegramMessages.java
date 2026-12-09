@@ -115,6 +115,12 @@ public final class TelegramMessages {
         if (lower.contains("not available in this build")) {
             return get("error_details.unavailable_build");
         }
+        // The camera daemon's IPC refusal (SurveillanceIpcServer); not the OS's "Operation not permitted".
+        // A locale without this text yet gets the generic line below rather than English.
+        if (lower.contains("not permitted for this caller")
+                && Messages.hasOwnTranslation(PREFIX + "error_details.caller_refused")) {
+            return get("error_details.caller_refused");
+        }
         if (lower.contains("permission denied") || lower.contains("eacces")) {
             return get("error_details.permission_denied");
         }

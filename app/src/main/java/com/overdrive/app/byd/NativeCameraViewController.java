@@ -37,6 +37,7 @@ final class NativeCameraViewController {
 
         try {
             broadcaster.send(ACTION, EVENT_EXTRA, viewCode);
+            com.overdrive.app.camera.BydCameraViewActions.viewKey();
             logger.info("native panorama view=" + viewCode + " broadcast=true");
             return true;
         } catch (Throwable failed) {

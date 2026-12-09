@@ -110,12 +110,18 @@ BYD.surveillance = {
         // QCarCam camera stack, so the row is never tied to the camera-mode
         // selection (unlike di5CloudKeepAlive above).
         di5ParkedKeepAlive: false,
+        // BYD100F only (#1911): experimental opt-in for parked Surveillance opening
+        // the camera (default off). byd100fParkedSentrySupported comes from the
+        // server and is true only on a BYD100F head unit; the row is hidden elsewhere.
+        byd100fParkedSentry: false,
+        byd100fParkedSentrySupported: false,
         // Opt-in DiLink 5 assist-off profile: one toggle per driver-assistance
         // control (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF, each applied at
         // every ignition. assistOffAvailable comes from the server and is true only
         // in DiLink 5 mode with the model EXPLICITLY confirmed as the Sealion 7; the
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
-        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false },
+        // whileDriving: owner opt-in to apply even when the car is already moving.
+        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false, whileDriving: false },
         assistOffAvailable: false,
         // D50F head units: only the DMS and SLW rows apply (server flag).
         assistOffDmsAvailable: false,
@@ -1518,7 +1524,7 @@ BYD.surveillance = {
             if (h) { h.style.opacity = inert ? '0.45' : ''; }
         };
         // Post-OFF surveillance controls (all inert when onOnly).
-        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survLowPowerMode', 'lowSocCutoffSlider']
+        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
             .forEach(dimRow);
         dimHint('lowSocCutoffHint');
         // Arm-mode + ACC-off-mode are btn-groups (no single input id) — dim by their
@@ -1538,7 +1544,7 @@ BYD.surveillance = {
         dimHint('armModeHint');
         dimHint('accOffModeHint');
         // Disable the underlying inputs too (defensive — not touch-only).
-        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survLowPowerMode', 'lowSocCutoffSlider']
+        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
             .forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el) el.disabled = inert
@@ -1546,6 +1552,7 @@ BYD.surveillance = {
             });
         this.applyDi5CloudKeepAliveUI();
         this.applyDi5ParkedKeepAliveUI();
+        this.applyByd100fParkedSentryUI();
         // Explanatory note (shown only when inert).
         const note = document.getElementById('postOffDisabledNotice');
         if (note) note.style.display = inert ? '' : 'none';
@@ -2144,6 +2151,131 @@ BYD.surveillance = {
         note.style.display = show ? '' : 'none';
     },
 
+    /**
+     * BYD100F only (#1911): experimental opt-in for parked Surveillance opening the
+     * camera. Same immediate-save, optimistic/revert contract as the DI5 parked
+     * keep-alive toggle. Turning ON asks for confirmation because a parked camera
+     * stream can freeze the car's own cameras until a reboot; turning OFF persists
+     * directly. The daemon reads the setting at the next switch-off.
+     */
+    toggleByd100fParkedSentry() {
+        const el = document.getElementById('survByd100fParkedSentry');
+        if (!el) return;
+        if (el.disabled) {
+            el.checked = (this.config.byd100fParkedSentry === true);
+            return;
+        }
+        const on = el.checked;
+        const previous = this.config.byd100fParkedSentry === true;
+        const self = this;
+        const t = (k, fb) => (BYD.i18n && BYD.i18n.t
+            ? (BYD.i18n.t(k) || fb) : fb);
+
+        if (!on) {
+            this._persistByd100fParkedSentry(false, el, previous);
+            return;
+        }
+        // The dialog is the owner's consent to the camera-freeze risk. If it is
+        // unavailable, fail safe: do NOT enable — revert and warn.
+        if (!BYD.utils || !BYD.utils.confirmDialog) {
+            el.checked = previous;
+            self.config.byd100fParkedSentry = previous;
+            if (BYD.utils && BYD.utils.toast) {
+                BYD.utils.toast(t('surveillance.byd100f_parked_sentry_confirm_unavailable',
+                    'Confirmation unavailable — parked surveillance was not enabled'), 'error');
+            }
+            return;
+        }
+        const proceed = BYD.utils.confirmDialog({
+            title: t('surveillance.byd100f_parked_sentry_confirm_title',
+                'Use the cameras while parked?'),
+            body: t('surveillance.byd100f_parked_sentry_confirm_body',
+                'Experimental. On BYD100F head units a parked camera stream can freeze '
+                + 'the car\'s own cameras (360 and reverse view) until the head unit is '
+                + 'rebooted. Owners have seen this after a single night. Turn this on only '
+                + 'if you accept that risk.'),
+            confirmLabel: t('surveillance.byd100f_parked_sentry_confirm_ok', 'Enable anyway'),
+            cancelLabel: t('common.cancel', 'Cancel'),
+            danger: true
+        });
+        Promise.resolve(proceed).then(function (ok) {
+            if (!ok) {
+                if (el) el.checked = previous;
+                self.config.byd100fParkedSentry = previous;
+                return;
+            }
+            self._persistByd100fParkedSentry(true, el, previous);
+        }).catch(function () {
+            if (el) el.checked = previous;
+            self.config.byd100fParkedSentry = previous;
+            if (BYD.utils && BYD.utils.toast) {
+                BYD.utils.toast(t('surveillance.byd100f_parked_sentry_save_failed',
+                    'Could not save the parked surveillance setting'), 'error');
+            }
+        });
+    },
+
+    _persistByd100fParkedSentry(on, el, previous) {
+        const self = this;
+        const t = (k, fb) => (BYD.i18n && BYD.i18n.t
+            ? (BYD.i18n.t(k) || fb) : fb);
+        const writeVersion = this._nextImmediateWrite('byd100fParkedSentry');
+        this.config.byd100fParkedSentry = on;
+        this.applyByd100fParkedSentryUI();
+        this._writeJson('/api/surveillance/config', { byd100fParkedSentry: on })
+          .then(function () {
+              if (self.savedConfig) self.savedConfig.byd100fParkedSentry = on;
+              if (!self._isLatestImmediateWrite(
+                      'byd100fParkedSentry', writeVersion)) return;
+              self.config.byd100fParkedSentry = on;
+              self.applyByd100fParkedSentryUI();
+              if (BYD.utils && BYD.utils.toast) {
+                  const msg = on
+                      ? t('surveillance.byd100f_parked_sentry_saved_on',
+                          'Parked surveillance enabled (applies from the next switch-off)')
+                      : t('surveillance.byd100f_parked_sentry_saved_off',
+                          'Parked surveillance disabled (applies from the next switch-off)');
+                  BYD.utils.toast(msg, 'success');
+              }
+          }).catch(function (error) {
+              if (!self._isLatestImmediateWrite(
+                      'byd100fParkedSentry', writeVersion)) return;
+              const persisted = self.savedConfig
+                  && typeof self.savedConfig.byd100fParkedSentry === 'boolean'
+                  ? self.savedConfig.byd100fParkedSentry : previous;
+              self.config.byd100fParkedSentry = persisted;
+              if (el) el.checked = persisted;
+              self.applyByd100fParkedSentryUI();
+              if (BYD.utils && BYD.utils.toast) {
+                  const fallback = error && error.message
+                      ? error.message : 'Could not save the parked surveillance setting';
+                  BYD.utils.toast(t(
+                      'surveillance.byd100f_parked_sentry_save_failed',
+                      fallback), 'error');
+              }
+          });
+    },
+
+    /**
+     * BYD100F capability reflection (#1911): the opt-in row and the hero note are
+     * shown only when the server reports byd100fParkedSentrySupported. The note
+     * stays up while the opt-in is off; the toggle is inert in onOnly mode.
+     */
+    applyByd100fParkedSentryUI() {
+        const supported = this.config.byd100fParkedSentrySupported === true;
+        const enabled = this.config.byd100fParkedSentry === true;
+        const row = document.getElementById('survByd100fParkedSentryRow');
+        if (row) row.style.display = supported ? '' : 'none';
+        const toggle = document.getElementById('survByd100fParkedSentry');
+        if (toggle) {
+            toggle.checked = enabled;
+            toggle.disabled = !supported
+                || (this.config.operatingMode || 'onAndOff') === 'onOnly';
+        }
+        const note = document.getElementById('byd100fParkedSentryNotice');
+        if (note) note.style.display = (supported && !enabled) ? '' : 'none';
+    },
+
     /** Notice button: same path as switching the keep-alive toggle ON (consent dialog included). */
     enableDi5ParkedKeepAliveFromNotice() {
         const el = document.getElementById('survDi5ParkedKeepAlive');
@@ -2161,9 +2293,10 @@ BYD.surveillance = {
      * power cycle; a missing dialog fails safe and does NOT enable), turning OFF
      * persists directly. Persisted into the "vehicle" section through
      * POST /api/surveillance/config {assistOff: {<control>: on}}; the app
-     * process applies it on the next ACC-ON transition.
+     * process applies it on the next ACC-ON transition. 'whileDriving' is not a
+     * control: it lets the selected ones apply even when the car is already moving.
      */
-    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],
+    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving'],
 
     _assistOffInputId(control) {
         return 'survAssistOff' + control.charAt(0).toUpperCase() + control.slice(1);
@@ -2175,7 +2308,7 @@ BYD.surveillance = {
 
     _setAssistOffLocal(control, on) {
         if (!this.config.assistOff || typeof this.config.assistOff !== 'object') {
-            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false };
+            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false, whileDriving: false };
         }
         this.config.assistOff[control] = (on === true);
     },
@@ -2211,20 +2344,31 @@ BYD.surveillance = {
         }
         // Body = the row's own name (so the dialog says WHICH feature), then the shared
         // warning; for CPD also the cabin-switch-absent note from the row description.
-        const controlName = t('surveillance.assist_off_' + control, control.toUpperCase());
-        let body = controlName + '. ' + t('surveillance.assist_off_confirm_body',
+        const drive = control === 'whileDriving';
+        const controlName = drive
+            ? t('surveillance.assist_off_while_driving', 'Apply even when already driving')
+            : t('surveillance.assist_off_' + control, control.toUpperCase());
+        let body = controlName + '. ' + (drive ? t('surveillance.assist_off_while_driving_confirm_body',
+            'The selected features are switched off as soon as the car\'s assist service is '
+            + 'ready, even if you have already pulled away, instead of skipping that ignition. '
+            + 'This changes driver-assistance settings while the car is moving, as the car\'s own '
+            + 'settings allow.') : t('surveillance.assist_off_confirm_body',
             'This disables a driver-assistance feature at EVERY ignition, as soon as the '
-            + 'car\'s assist service is ready and only while the car is stationary. The car '
+            + 'car\'s assist service is ready and only while the car is stationary (unless '
+            + '"Apply even when already driving" is on). The car '
             + 'would otherwise keep or restore that feature on each power cycle. The write is '
             + 'read back to confirm where the car offers a readback. Enable it only if you '
-            + 'understand what this feature does on your car.');
+            + 'understand what this feature does on your car.'));
         if (control === 'cpd') {
             body += ' ' + t('surveillance.assist_off_cpd_desc',
                 'For cars with no cabin-camera CPD switch, such as the Sealion 7 model.');
         }
         const proceed = BYD.utils.confirmDialog({
-            title: t('surveillance.assist_off_confirm_title',
-                'Turn a driver-assistance feature off at every ignition?'),
+            title: drive
+                ? t('surveillance.assist_off_while_driving_confirm_title',
+                    'Apply the assist-off profile while driving?')
+                : t('surveillance.assist_off_confirm_title',
+                    'Turn a driver-assistance feature off at every ignition?'),
             body: body,
             confirmLabel: t('surveillance.assist_off_confirm_ok', 'Enable'),
             cancelLabel: t('common.cancel', 'Cancel'),
@@ -3176,6 +3320,9 @@ BYD.surveillance = {
         }
         this.applyDi5ParkedKeepAliveUI();
 
+        // BYD100F parked Surveillance opt-in (#1911; hidden on other head units).
+        this.applyByd100fParkedSentryUI();
+
         // Opt-in DI5 assist-off profile (per-control toggles; enabled only when the
         // server reports assistOffAvailable).
         this.applyAssistOffUI();
@@ -3764,7 +3911,11 @@ BYD.surveillance = {
         this.syncBluetoothKeepAlive(status.bluetoothKeepAlive);
         const survState = document.getElementById('survState');
         if (survState) {
-            if (status.safeZoneSuppressed || status.inSafeZone) {
+            if (status.byd100fParkedSentryBlocked === true) {
+                // BYD100F (#1911): parked, Surveillance on, camera held closed (no opt-in).
+                survState.textContent = BYD.i18n.t('surveillance.state_byd100f_parked_unavailable');
+                survState.style.color = 'var(--brand-secondary)';
+            } else if (status.safeZoneSuppressed || status.inSafeZone) {
                 survState.textContent = status.safeZoneName
                     ? BYD.i18n.t('surveillance.state_safe_zone_named', {name: status.safeZoneName})
                     : BYD.i18n.t('surveillance.state_safe_zone');

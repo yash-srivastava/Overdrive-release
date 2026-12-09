@@ -838,6 +838,9 @@ public class CameraDaemon {
                         + action.substring(action.lastIndexOf('.') + 1))) == null) {
             log("BYD ignition broadcast receiver could not be registered");
         }
+        // Whether BYD's camera view closes by itself after R, and what OverDrive did since R when it doesn't (idle
+        // between R exits).
+        com.overdrive.app.camera.BydCameraViewWatch.start();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -4389,17 +4392,11 @@ public class CameraDaemon {
                     if (delayMs > 0) Thread.sleep(delayMs);
                     com.overdrive.app.storage.StorageManager sm =
                             com.overdrive.app.storage.StorageManager.getInstance();
-                    java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
                     java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
                     dirs.addAll(sm.getAllSurveillanceDirs());
                     dirs.addAll(sm.getAllProximityDirs());
                     dirs.addAll(sm.getAllRecordingsDirs());
-                    int recovered = 0;
-                    for (java.io.File dir : dirs) {
-                        if (dir != null && seen.add(dir.getAbsolutePath())) {
-                            recovered += com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dir);
-                        }
-                    }
+                    int recovered = com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dirs);
                     if (recovered > 0) log("Interrupted-clip recovery: " + recovered + " clip(s) rebuilt");
                 }
             } catch (Throwable t2) {
@@ -5354,6 +5351,13 @@ public class CameraDaemon {
                     .isSurveillanceEnabled()) {
                 log("enableSurveillance() skipped (" + source
                     + ") — master preference is disabled");
+                return false;
+            }
+            // BYD100F (#1911): every parked arm path (lock/unlock re-arm, power arm, schedule,
+            // safe-zone exit, self-heal, API/IPC/TCP enable) lands here before the pipeline
+            // start, so this keeps the camera closed while parked without the opt-in.
+            if (com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
+                logByd100fParkedSentryBlocked(lease.generation, source);
                 return false;
             }
             com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
@@ -9016,6 +9020,14 @@ public class CameraDaemon {
                     log("Surveillance NOT enabled in config — skipping auto-start on ACC OFF");
                     return;  // SD card is mounted + watchdog running
                 }
+                // BYD100F (#1911): without the owner's opt-in, parked surveillance never opens
+                // the camera, exactly as with Surveillance off. No pipeline start, no lock gate,
+                // no schedule checker, no AVC keep-alive; the RMM ACC-OFF teardown above has
+                // already closed the driving camera.
+                if (com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
+                    logByd100fParkedSentryBlocked(transitionGeneration, "ACC OFF");
+                    return;  // SD card is mounted + watchdog running
+                }
 
                 // Safe zone check — don't start surveillance if parked at home/work
                 com.overdrive.app.surveillance.SafeLocationManager safeMgr =
@@ -9550,6 +9562,14 @@ public class CameraDaemon {
             com.overdrive.app.monitor.ParkedPosition.get().onGear(gear);
         } catch (Throwable ignored) {}
         try {
+            // dock-native: OverDrive's bar steps aside in R for BYD's reverse view (posts and returns).
+            com.overdrive.app.rails.bar.BarHost.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // After each R: does BYD's camera view close by itself (posts and returns).
+            com.overdrive.app.camera.BydCameraViewWatch.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
         } catch (Throwable ignored) {}
         try {
@@ -9652,6 +9672,28 @@ public class CameraDaemon {
         }
         com.overdrive.app.camera.OemDashcamPipeline oem = oemDashcamPipeline;
         return oem == null || !oem.isRecording();
+    }
+
+    /** Logs the BYD100F parked-surveillance block once per ACC OFF generation (#1911). */
+    private static void logByd100fParkedSentryBlocked(long accOffGeneration, String source) {
+        if (com.overdrive.app.camera.Byd100fParkedSentryGate.shouldLogBlock(accOffGeneration)) {
+            log(com.overdrive.app.camera.Byd100fParkedSentryGate.BLOCKED_LOG
+                + " [" + source + "]");
+        }
+    }
+
+    /**
+     * BYD100F (#1911): true while parked with Surveillance on but held off because the owner has
+     * not opted in, so the UI shows "unavailable while parked" instead of armed. False elsewhere.
+     */
+    public static boolean isByd100fParkedSentryBlocked() {
+        try {
+            return isAccOffAdmitted()
+                && com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled()
+                && com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** True if surveillance was requested but suppressed because car is in a safe zone. */
@@ -10171,6 +10213,9 @@ public class CameraDaemon {
             status.put("totalEventsToday", 0);
             status.put("events", new java.util.ArrayList<>());
         }
+
+        // BYD100F (#1911): Surveillance on, parked, camera held closed (no opt-in).
+        status.put("byd100fParkedSentryBlocked", isByd100fParkedSentryBlocked());
 
         // SOTA: Safe Location status
         com.overdrive.app.surveillance.SafeLocationManager safeMgr =

@@ -4,6 +4,7 @@ import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.rails.VehicleCommand;
 import com.overdrive.rails.VehicleSnapshot;
 import com.overdrive.rails.widgets.WidgetsContract;
@@ -20,7 +21,15 @@ import java.util.Calendar;
  * {@code lv2_debug_car} holding a scene name ({@code park}, {@code charging} or {@code drive}; optionally
  * followed by {@code offline} to make the feed stop). lv2-drive2: the words {@code phev} (a plug-in hybrid: fuel, its
  * electric and fuel ranges, EV and HEV in turn while driving) and {@code rhd} (a right-hand-drive car) may follow, and
- * lv2-units: {@code fahrenheit} (a car whose climate shows °F). It feeds the snapshot the mocks' values, moves while driving,
+ * lv2-units: {@code fahrenheit} (a car whose climate shows °F), lv2-daynight: {@code day} (the sun up; it is down otherwise)
+ * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a car with
+ * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
+ * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
+ * (no ventilation level, and the command not supported). lv2-seatmem: {@code nomemory} is a car without seat memory,
+ * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
+ * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
+ * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
+ * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -113,6 +122,16 @@ public final class DebugCar implements DebugCarHooks {
         return fahrenheit() ? Math.round(c * 9f / 5f + 32f) : Math.round(c);
     }
 
+    /** lv2-daynight: the level a "light1" … "light5" word gives the car's light sensor, else unknown. */
+    private int lightLevel() {
+        String sc = scene;
+        if (sc == null) return VehicleSnapshot.UNKNOWN;
+        for (String w : sc.split("\\s+")) {
+            if (w.length() == 6 && w.startsWith("light") && w.charAt(5) >= '1' && w.charAt(5) <= '5') return w.charAt(5) - '0';
+        }
+        return VehicleSnapshot.UNKNOWN;
+    }
+
     /** lv2-drive2: a modifier word after the scene ("drive phev rhd"). */
     private boolean has(String word) {
         String sc = scene;
@@ -133,7 +152,8 @@ public final class DebugCar implements DebugCarHooks {
         o.acc = VehicleSnapshot.YES;
         o.powerLevel = drive ? VehicleSnapshot.POWER_OK : VehicleSnapshot.POWER_ON;
         o.speedKmh = drive ? (float) (Math.round((86 + 6 * Math.sin(t / 3.0)) * 10) / 10.0) : 0f;
-        o.packPowerKw = drive ? (float) (Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0) : charging ? -142f : 0.4f;
+        // lv2-power: a "bus" car's power is core's own, worked out from vehicleData() below
+        if (!has("bus")) o.packPowerKw = drive ? (float) (Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0) : charging ? -142f : 0.4f;
         o.socPct = charging ? Math.min(90f, 61f + (float) ((now - t0) / 60_000.0)) : 78f;
         o.rangeKm = charging ? 326 : 412;
         o.elecRangeKm = o.rangeKm;
@@ -179,6 +199,7 @@ public final class DebugCar implements DebugCarHooks {
         o.airDirection = 2;
         o.seatHeat[0] = seatHeatDriver; o.seatHeat[1] = seatHeatPassenger;
         o.seatVent[0] = seatVentDriver; o.seatVent[1] = seatVentPassenger;
+        if (has("novent")) { o.seatVent[0] = VehicleSnapshot.UNKNOWN; o.seatVent[1] = VehicleSnapshot.UNKNOWN; }
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -199,7 +220,10 @@ public final class DebugCar implements DebugCarHooks {
         o.sentryLastEventKind = VehicleSnapshot.EVENT_PERSON;
         o.sentryLastEventAtMs = sentryAtMs;
         o.sentryLastEventLabel = "person";
-        o.night = VehicleSnapshot.YES;
+        // lv2-daynight: the sun is down unless the scene says "day"; the light sensor's level from "light1" (bright) to
+        // "light5" (dark), unknown without one (as a car without the sensor)
+        o.night = has("day") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+        o.lightLevel = lightLevel();
         o.modelId = "seal"; o.modelName = "Seal"; o.paintArgb = 0xFFD8E6EC; o.phev = VehicleSnapshot.NO;
         o.rightHandDrive = VehicleSnapshot.NO;
         // lv2-drive2: the modifiers
@@ -208,6 +232,24 @@ public final class DebugCar implements DebugCarHooks {
         o.recording = VehicleSnapshot.NO;
         o.thermalLevel = VehicleSnapshot.THERMAL_NORMAL;
         o.socTempC = 52f;
+    }
+
+    // lv2-power: the "bus" car's collector readings, made again at the collector's 5 s poll (feed thread only)
+    private static final long POLL_MS = 5_000L;
+    private BydVehicleData busData;
+    private long busAt;
+
+    @Override
+    public BydVehicleData vehicleData(BydVehicleData vd, long now) {
+        if (!has("bus")) return vd;
+        if (busData == null || now - busAt >= POLL_MS || now < busAt) {
+            busAt = now;
+            double t = (now - t0) / 1000.0;
+            double kw = driving() ? Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0 : 0.4;
+            // no pack reading (DiLink 3/4), and the engine device's reading stamped now, as the poll stamps it
+            busData = new BydVehicleData.Builder().enginePowerKw(kw).build();
+        }
+        return busData;
     }
 
     // ── commands ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -236,7 +278,12 @@ public final class DebugCar implements DebugCarHooks {
             int pos = req.optInt("position", 1);
             int level = req.optInt("level", 0);
             boolean heat = "heating".equals(action);
+            // lv2-seatmem: the Seat memory key, the Vehicle screen's memory tiles' request
+            if ("position".equals(action) || "save".equals(action)) {
+                return seatMemory("save".equals(action), pos, drive);
+            }
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
+            if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
             // what the car was asked, for the emulator check of seats and sides
             android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
             later(() -> {
@@ -290,7 +337,55 @@ public final class DebugCar implements DebugCarHooks {
             }
             return reply(true, "success", "Climate");
         }
+        // lv2-rotate: the bar's Rotate screen key, after the catalog chose the orientation from the screen ({"rotation":
+        // 1 horizontal, 2 vertical}): the emulator's display turns a moment later as a rotating screen's does (display 0
+        // upright at 1080x1920), so core's read-back sees it. "norotate" after the scene: a car with no route for it;
+        // "rotatefail": the setter refuses; "rotatestuck": the car takes it and the screen stays where it is.
+        if (path.equals("catalog:infotainment_rotation")) {
+            if (has("norotate")) return reply(false, "not_supported", "This screen doesn't turn");
+            if (has("rotatefail")) return reply(false, "failed", "The setter refused it");
+            int rotation = req.optInt("rotation", 0);
+            android.util.Log.i("DebugCar", "rotate screen to " + (rotation == 2 ? "vertical" : "horizontal"));
+            if (!has("rotatestuck")) later(() -> turnDisplay(rotation == 2));
+            return reply(true, "success", "Screen");
+        }
         return reply(false, "not_supported", "Not on the debug car");
+    }
+
+    // lv2-seatmem: when the debug car last sent a recall, for the Sealion 7's one recall at a time
+    private volatile long recallAt;
+
+    /**
+     * lv2-seatmem: a seat-memory recall or save as the real seat path answers it: "not_supported" on a car without seat
+     * memory, "blocked_driving" for a recall while driving, one held back (the car off, the seat moving, a recall
+     * within 2 s of the last) with its "reason", else sent.
+     */
+    private JSONObject seatMemory(boolean save, int pos, boolean drive) {
+        android.util.Log.i("DebugCar", "seat memory " + (save ? "save" : "recall") + " position=" + pos);
+        if (has("nomemory")) return reply(false, "not_supported", "This car has no seat memory");
+        if (!save && drive) return reply(false, "blocked_driving", "Not while driving");
+        long now = SystemClock.uptimeMillis();
+        String hold = !save && has("seatoff") ? "seat_memory_car_off"
+                : has("seatmoving") ? "seat_memory_moving"
+                : !save && recallAt > 0L && now - recallAt < 2_000L ? "seat_memory_just_sent"
+                : null;
+        if (hold != null) {
+            JSONObject r = reply(false, "failed", "Not sent");
+            try { r.put("reason", hold); } catch (Throwable ignored) { }
+            return r;
+        }
+        if (!save) recallAt = now;
+        return reply(true, "success", save ? "Saved" : "Sent");
+    }
+
+    /** lv2-rotate: display 0 upright (1080x1920) or back to the emulator's own landscape size. */
+    private static void turnDisplay(boolean upright) {
+        try {
+            Process p = new ProcessBuilder("wm", "size", upright ? "1080x1920" : "reset").redirectErrorStream(true).start();
+            p.waitFor();
+        } catch (Throwable t) {
+            android.util.Log.w("DebugCar", "the display didn't turn: " + t);
+        }
     }
 
     /** Carries the change out a moment later, as a car's actuators do. */
@@ -428,6 +523,44 @@ public final class DebugCar implements DebugCarHooks {
         o.seatCount = seats.length;
         o.seatsBlocked = drive ? WidgetsState.YES : WidgetsState.NO;
         o.seatsBlockReason = drive ? "Seats can't move while driving" : null;
+    }
+
+    /**
+     * lv2-widgetkeys: the readings core's feed gives a car like the scene's. Driving: the pedals as the speed rises and
+     * falls (the brake while it falls, as the snapshot's brakes), both motors turning with the wheels, a gentle hill and a
+     * speed breaker coming closer, then the next hazard. Parked: no live sample, so no pedals; the motors at rest; no
+     * terrain once parked a while; no hazard feed.
+     */
+    @Override
+    public void signals(WidgetsState out, int interest, long now) {
+        double t = (now - t0) / 1000.0;
+        boolean drive = driving();
+        java.util.HashMap<String, Object> m = new java.util.HashMap<>();
+        if (drive) {
+            double kmh = 86 + 6 * Math.sin(t / 3.0);
+            boolean braking = Math.cos(t / 3.0) < -0.4;
+            // the speed's slope: rising in the first half of each swing
+            boolean rising = Math.cos(t / 3.0) > 0;
+            m.put("accel_pct", braking ? 0.0 : rising ? (double) Math.round(24 + 30 * Math.cos(t / 3.0)) : 9.0);
+            m.put("brake_pct", braking ? (double) Math.round(-40 * Math.cos(t / 3.0)) : 0.0);
+            double rpm = Math.round(kmh * 92 / 10.0) * 10.0;
+            m.put("motor_front_rpm", rpm);
+            m.put("motor_rear_rpm", rpm);
+            // up the hill while the altitude climbs
+            m.put("altitude_m", (double) Math.round(214 + 18 * Math.sin(t / 40.0)));
+            m.put("grade_pct", Math.round(30 * Math.cos(t / 40.0)) / 10.0);
+            // a speed breaker, then a pothole, each closing in from 340 m over half a minute
+            int lap = (int) (t / 30) % 2;
+            m.put("hazard_ahead", true);
+            m.put("hazard_type", lap == 0 ? 0.0 : 1.0);
+            m.put("hazard_m", (double) Math.round(340 - (t % 30) * 11));
+            m.put("hazard_sev", lap == 0 ? 2.0 : 3.0);
+            m.put("hazard_count", 1.0);
+        } else {
+            m.put("motor_front_rpm", 0.0);
+            m.put("motor_rear_rpm", 0.0);
+        }
+        out.putSignals(m, interest);
     }
 
     @Override

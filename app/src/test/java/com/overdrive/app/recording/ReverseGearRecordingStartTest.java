@@ -88,9 +88,10 @@ public class ReverseGearRecordingStartTest {
 
     @Test
     public void statusPillsDoNotFlagRAsAFault() throws Exception {
-        String overlay = read("app/src/main/java/com/overdrive/app/overlay/StatusOverlayService.java");
+        // the pill's rules (over other apps and on OverDrive's home) live in StatusPillModel
+        String overlay = read("app/src/main/java/com/overdrive/app/overlay/StatusPillModel.java");
         assertTrue(overlay.contains(
-                "return isDrivingGear(currentGear) && !\"R\".equals(currentGear);"));
+                "return isDrivingGear(gear) && !\"R\".equals(gear);"));
         String web = read("app/src/main/assets/web/shared/recording.js");
         assertTrue(web.contains(
                 "var driving = (gear === 'D' || gear === 'S' || gear === 'M' || gear === 'N');"));

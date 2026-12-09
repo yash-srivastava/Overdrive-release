@@ -2,7 +2,6 @@ package com.overdrive.app.server;
 
 import com.overdrive.app.byd.RadioControl;
 import com.overdrive.app.config.UnifiedConfigManager;
-import com.overdrive.app.monitor.BoundedShell;
 import com.overdrive.app.monitor.NetworkMonitor;
 import com.overdrive.app.network.ParkedWifiRejoin;
 import com.overdrive.app.util.ScratchRoot;
@@ -26,7 +25,6 @@ import java.util.List;
  */
 final class WifiClientApiHandler {
 
-    private static final long SHELL_DEADLINE_MS = 1500L;
     private static final long DIAGNOSTICS_DEADLINE_MS = 3000L;
 
     private WifiClientApiHandler() {}
@@ -56,11 +54,13 @@ final class WifiClientApiHandler {
         if ("GET".equals(method)) {
             NetworkMonitor.getNetworkInfo(); // Refresh stale cache before reading the network type.
             boolean connected = "wifi".equals(NetworkMonitor.getNetworkType());
-            Boolean enabled = connected ? Boolean.TRUE : readWifiOn();
+            Boolean enabled = connected ? Boolean.TRUE : com.overdrive.app.monitor.WifiStateProbe.readWifiOn();
             HttpResponse.sendJsonNoCors(out, new JSONObject()
                     .put("success", true)
                     .put("connected", connected)
-                    .put("enabled", enabled == null ? JSONObject.NULL : enabled).toString());
+                    .put("enabled", enabled == null ? JSONObject.NULL : enabled)
+                    // #1860: the saved keep-alive intent, so the dashboard can say when it holds Wi-Fi off.
+                    .put("autoEnable", UnifiedConfigManager.isWifiAutoEnableEnabled()).toString());
             return true;
         }
         if ("POST".equals(method)) {
@@ -150,13 +150,4 @@ final class WifiClientApiHandler {
         return result != null && result.ok() ? result.output : null;
     }
 
-    /** settings global wifi_on: 1/2 on, 0 off; null when it can't be read. */
-    private static Boolean readWifiOn() {
-        BoundedShell.Result result = BoundedShell.run("settings get global wifi_on", SHELL_DEADLINE_MS);
-        if (result == null || !result.ok() || result.output == null) return null;
-        String value = result.output.trim();
-        if ("1".equals(value) || "2".equals(value)) return Boolean.TRUE;
-        if ("0".equals(value)) return Boolean.FALSE;
-        return null;
-    }
 }

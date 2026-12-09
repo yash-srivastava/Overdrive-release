@@ -6,7 +6,7 @@
     <title data-i18n="app.recordings_title">Recordings - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=31"></script>
     <!--
       Bottom-tab manifest. 4 tabs grouping the settings cards:
         Status      — live recording status pill
@@ -762,6 +762,41 @@
                                 </div>
                             </div>
                         </div>
+                        <!-- Driving resolution (recording.outputWidth): car-on recordings only. -->
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name">
+                                    <span data-i18n="recording.driving_resolution">Driving resolution</span>
+                                </div>
+                                <div class="setting-desc" data-i18n="recording.driving_resolution_desc">Size of the recorded mosaic while the car is on. Smaller means less work for the head unit and smoother video; parked surveillance always records at native size. Applies from the next drive.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="btn-group" id="outputWidthBtns">
+                                    <button class="btn-toggle active" data-value="0" onclick="RecSettings.setOutputWidth(0)" data-i18n="recording.driving_resolution_native">Native</button>
+                                    <button class="btn-toggle" data-value="1920" onclick="RecSettings.setOutputWidth(1920)">1920×1440</button>
+                                    <button class="btn-toggle" data-value="1600" onclick="RecSettings.setOutputWidth(1600)">1600×1200</button>
+                                    <button class="btn-toggle" data-value="1280" onclick="RecSettings.setOutputWidth(1280)">1280×960</button>
+                                    <button class="btn-toggle" data-value="960" onclick="RecSettings.setOutputWidth(960)">960×720</button>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Recording engine (camera.recordingEngine): saved on Apply; a change
+                             restarts the camera service, like the app's Camera Mapping switch. -->
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name">
+                                    <span data-i18n="recording.recording_engine">Recording engine</span>
+                                </div>
+                                <div class="setting-desc" data-i18n="recording.recording_engine_desc">What builds the recording while the car is on. When the car is off, Sentry always records on the GPU. Applying a change restarts the camera service: about a minute without recording.</div>
+                                <div class="setting-desc" id="recordingEngineStatus"></div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="btn-group" id="recordingEngineBtns">
+                                    <button class="btn-toggle" data-value="gpu" onclick="RecSettings.setRecordingEngine('gpu')">GPU</button>
+                                    <button class="btn-toggle" data-value="cpu" onclick="RecSettings.setRecordingEngine('cpu')">CPU</button>
+                                </div>
+                            </div>
+                        </div>
                         <!-- Clip Duration — shared key (recording.segmentDurationMinutes)
                              read by BOTH the ACC-on dashcam and ACC-off / OEM
                              surveillance axes, so this one control governs both. -->
@@ -977,7 +1012,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

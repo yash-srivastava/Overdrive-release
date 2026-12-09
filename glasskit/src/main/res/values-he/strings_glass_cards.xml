@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!-- Home grid cards (com.overdrive.glasskit.card): the launcher's widgets in the grid's look. -->
+<resources>
+    <!-- Card names (the header label and the editor's tray) -->
+    <string name="glass_card_battery">סוללה</string>
+    <string name="glass_card_charging">טעינה</string>
+    <string name="glass_card_dc_charging">טעינה DC</string>
+    <string name="glass_card_ac_charging">טעינה AC</string>
+    <string name="glass_card_plugged_in">מחובר</string>
+    <string name="glass_card_last_trip">נסיעה אחרונה</string>
+    <string name="glass_card_this_trip">נסיעה נוכחית</string>
+    <string name="glass_card_drive_live">נהיגה חיה</string>
+    <string name="glass_card_dynamics">דינמיקת נהיגה</string>
+    <string name="glass_card_roadsense">RoadSense</string>
+    <string name="glass_card_power">הספק</string>
+    <string name="glass_card_controls">בקרת רכב</string>
+    <string name="glass_card_shortcuts">קיצורי דרך</string>
+    <string name="glass_card_seats">מצבי מושב</string>
+    <string name="glass_card_climate">מיזוג</string>
+    <string name="glass_card_music">מוזיקה</string>
+    <string name="glass_card_phone">טלפון</string>
+    <string name="glass_card_where_to">לאן נוסעים</string>
+    <string name="glass_card_departure">יציאה</string>
+    <string name="glass_card_sentry">שומר</string>
+    <string name="glass_card_speed">מהירות</string>
+    <string name="glass_card_session">ההפעלה הנוכחית</string>
+    <string name="glass_card_wait">בזמן ההמתנה</string>
+    <string name="glass_card_target">יעד טעינה</string>
+    <string name="glass_card_lock">נעילה</string>
+    <string name="glass_card_boot">תא מטען</string>
+    <string name="glass_card_windows">חלונות</string>
+    <string name="glass_card_find_car">מציאת רכב</string>
+    <string name="glass_card_app">אפליקציה</string>
+
+    <!-- Battery -->
+    <string name="glass_card_12v_ok">12 וולט תקין</string>
+    <string name="glass_card_12v_low">12 וולט נמוך</string>
+    <string name="glass_card_12v">12 וולט</string>
+    <string name="glass_card_at_driving">%1$d %2$s בנהיגה שלך</string>
+    <string name="glass_card_fuel">דלק %1$d%%</string>
+    <!-- lv2-fixmisc: a plug-in hybrid's battery card: the range beside the charge is the electric one -->
+    <string name="glass_card_ev">EV</string>
+    <string name="glass_card_fuel_tank">דלק</string>
+    <string name="glass_card_fuel_described">דלק %1$s</string>
+    <string name="glass_card_charging_now">בטעינה כרגע</string>
+    <string name="glass_card_cells">תאים %1$s וולט</string>
+    <string name="glass_card_pack">מארז %1$d°</string>
+    <string name="glass_card_soh">SoH %1$d%%</string>
+
+    <!-- Charging -->
+    <string name="glass_card_now">עכשיו</string>
+    <string name="glass_card_min_to">דק׳ עד %1$d%%</string>
+    <string name="glass_card_min_to_full">דק׳ עד מלא</string>
+    <string name="glass_card_not_charging">לא בטעינה</string>
+    <string name="glass_card_unplugged">לא מחובר</string>
+    <string name="glass_card_km_so_far">%1$s %2$s עד כה</string>
+    <string name="glass_card_peak_power">הספק שיא</string>
+    <string name="glass_card_added">נוסף</string>
+    <string name="glass_card_cost">עלות עד כה</string>
+    <string name="glass_card_range_added">טווח שנוסף</string>
+    <string name="glass_card_started">החל ב-%1$s</string>
+    <string name="glass_card_climate_on">מיזוג פועל</string>
+    <string name="glass_card_battery_warm">סוללה חמה</string>
+    <string name="glass_card_battery_warm_t">סוללה חמה %1$d°</string>
+    <string name="glass_card_sentry_armed">שומר פעיל</string>
+    <string name="glass_card_reached_by">יושג עד %1$s</string>
+    <!-- lv2-fixmisc: the Tyres card -->
+    <string name="glass_card_tyres">צמיגים</string>
+    <!-- The Tyres strip's corner tags before each pressure: front left, front right, rear left, rear right -->
+    <string name="glass_card_tyre_fl">ק״ש</string>
+    <string name="glass_card_tyre_fr">ק״י</string>
+    <string name="glass_card_tyre_rl">א״ש</string>
+    <string name="glass_card_tyre_rr">א״י</string>
+    <!-- lv2-fixmisc: the Charge target card when the car doesn't report its charge limit -->
+    <string name="glass_card_target_unknown">הרכב לא מדווח</string>
+    <string name="glass_card_keep_cabin">ואז שמור על %1$d° בתא הנוסעים</string>
+    <string name="glass_card_until_back">עד שתחזור</string>
+
+    <!-- Climate -->
+    <string name="glass_card_on_auto">פועל · אוטומטי</string>
+    <string name="glass_card_on">פועל</string>
+    <string name="glass_card_off">כבוי</string>
+    <string name="glass_card_cabin">תא נוסעים %1$s°</string>
+    <string name="glass_card_outside">בחוץ %1$d°</string>
+    <string name="glass_card_climate_word">מיזוג</string>
+
+    <!-- Departure -->
+    <string name="glass_card_scheduled">מתוכנן</string>
+    <string name="glass_card_not_scheduled">לא מתוכנן</string>
+    <string name="glass_card_today">היום</string>
+    <string name="glass_card_tomorrow">מחר</string>
+    <string name="glass_card_yesterday">אתמול</string>
+    <string name="glass_card_cabin_short">תא נוסעים %1$d°</string>
+    <string name="glass_card_battery_warm_short">סוללה חמה</string>
+    <string name="glass_card_charged_to">נטען עד %1$d%%</string>
+    <string name="glass_card_charged">נטען</string>
+
+    <!-- Music -->
+    <string name="glass_card_bluetooth">בלוטות׳</string>
+    <string name="glass_card_bt">BT</string>
+    <string name="glass_card_nothing_playing">שום דבר לא מתנגן</string>
+    <string name="glass_card_open_music">הקש לפתיחת המוזיקה</string>
+
+    <!-- Trip -->
+    <string name="glass_card_live">חי</string>
+    <string name="glass_card_day_at">%1$s %2$s</string>
+    <string name="glass_card_minutes">%1$d דק׳</string>
+    <string name="glass_card_regen_kwh">רגנרציה %1$s קוט״ש</string>
+    <string name="glass_card_top_speed">שיא %1$d %2$s</string>
+
+    <!-- Drive -->
+    <string name="glass_card_acc">ACC %1$d</string>
+    <string name="glass_card_regen">רגנרציה</string>
+    <string name="glass_card_drive">נהיגה</string>
+    <string name="glass_card_trace_hint">הגרף מתחיל כשנוסעים</string>
+    <string name="glass_card_peak">שיא</string>
+
+    <!-- Sentry -->
+    <string name="glass_card_armed">פעיל</string>
+    <string name="glass_card_sentry_off">כבוי</string>
+    <string name="glass_card_armed_word">פעיל</string>
+    <string name="glass_card_off_word">כבוי</string>
+    <string name="glass_card_ev_person">אדם</string>
+    <string name="glass_card_ev_vehicle">רכב</string>
+    <string name="glass_card_ev_bike">אופניים</string>
+    <string name="glass_card_ev_animal">חיה</string>
+    <string name="glass_card_ev_motion">תנועה</string>
+    <string name="glass_card_event_near">%1$s ליד %2$s</string>
+    <string name="glass_card_event_seen">זוהה %1$s</string>
+    <string name="glass_card_no_events">אין אירועים היום</string>
+    <string name="glass_card_one_event">אירוע אחד היום</string>
+    <string name="glass_card_events_today">%1$d אירועים היום</string>
+    <string name="glass_card_clip_saved">%1$s · הקליפ נשמר</string>
+
+    <!-- Car controls -->
+    <string name="glass_card_locked">נעול</string>
+    <string name="glass_card_unlocked">לא נעול</string>
+    <string name="glass_card_tap_lock">הקש לנעילה</string>
+    <string name="glass_card_tap_unlock">הקש לפתיחת נעילה</string>
+    <string name="glass_card_unlock">פתח נעילה</string>
+    <string name="glass_card_open">פתח</string>
+    <string name="glass_card_closed">סגור</string>
+    <string name="glass_card_vented">מאוורר</string>
+    <!-- The Windows key's state words, apart from the boot's above so a language can agree them with "Windows" -->
+    <string name="glass_card_windows_closed_word">סגורים</string>
+    <string name="glass_card_windows_vented_word">מאווררים</string>
+    <string name="glass_card_windows_open_word">פתוחים</string>
+    <string name="glass_card_close">סגור</string>
+    <string name="glass_card_open_action">פתח</string>
+    <string name="glass_card_vent">אוורר</string>
+    <string name="glass_card_flash">הבהוב</string>
+    <string name="glass_card_find">מצא</string>
+    <string name="glass_card_find_hint">הבהוב וצופר</string>
+    <string name="glass_card_unknown">לא ידוע</string>
+    <!-- The Flash key's state line: it flashes the lights only (Find car adds the horn) -->
+    <string name="glass_card_lights">אורות</string>
+    <!-- The Find car key's state line beside the Flash key's "Lights": it flashes them and sounds the horn -->
+    <string name="glass_card_with_horn">עם צופר</string>
+    <!-- A key's state line while its command is on its way to the car -->
+    <string name="glass_card_locking">נועל…</string>
+    <string name="glass_card_unlocking">פותח נעילה…</string>
+    <string name="glass_card_opening">פותח…</string>
+    <string name="glass_card_closing">סוגר…</string>
+    <string name="glass_card_venting">מאוורר…</string>
+    <string name="glass_card_turning_on">מפעיל…</string>
+    <string name="glass_card_turning_off">מכבה…</string>
+    <string name="glass_card_arming">מפעיל…</string>
+    <string name="glass_card_sending">שולח…</string>
+    <!-- A key's state line for a few seconds after its command did not happen -->
+    <string name="glass_card_not_confirmed">לא אושר</string>
+    <string name="glass_card_not_on_car">לא קיים ברכב זה</string>
+    <!-- The car's own controls (locks, boot, windows, lights) work only in P: a short form on a key, a full one on the card -->
+    <string name="glass_card_parked_only">בחניה בלבד</string>
+    <string name="glass_card_when_parked">זמין בחניה</string>
+    <!-- The Vehicle controls card's state line joins these with " · ", e.g. "Locked · windows closed · boot shut".
+         Keep them lowercase: only the line's first word is capitalised. -->
+    <string name="glass_card_door_fl_open">דלת קדמית שמאלית פתוחה</string>
+    <string name="glass_card_door_fr_open">דלת קדמית ימנית פתוחה</string>
+    <string name="glass_card_door_rl_open">דלת אחורית שמאלית פתוחה</string>
+    <string name="glass_card_door_rr_open">דלת אחורית ימנית פתוחה</string>
+    <string name="glass_card_doors_open">דלתות פתוחות</string>
+    <string name="glass_card_bonnet_open">מכסה מנוע פתוח</string>
+    <string name="glass_card_boot_open">תא מטען פתוח</string>
+    <string name="glass_card_boot_shut">תא מטען סגור</string>
+    <string name="glass_card_windows_closed">חלונות סגורים</string>
+    <string name="glass_card_windows_vented">חלונות מאווררים</string>
+    <string name="glass_card_windows_open">חלונות פתוחים</string>
+    <string name="glass_card_port_open">פתח טעינה פתוח</string>
+    <!-- The short form when the line doesn't fit: doors, boot and windows all closed -->
+    <string name="glass_card_all_shut">הכול סגור</string>
+
+    <!-- RoadSense -->
+    <string name="glass_card_road_watch">עוקב אחרי הכביש</string>
+    <string name="glass_card_road_in_app">מפגעים מוצגים ב-OverDrive</string>
+    <string name="glass_card_road_clear">הדרך פנויה מלפנים</string>
+    <string name="glass_card_road_more">%1$d נוספים מלפנים</string>
+
+    <!-- Phone -->
+    <string name="glass_card_not_connected">לא מחובר</string>
+    <string name="glass_card_allow_calls">הקש להצגת השיחות</string>
+    <string name="glass_card_no_calls">אין שיחות אחרונות</string>
+    <string name="glass_card_call">חייג</string>
+
+    <!-- Where to -->
+    <string name="glass_card_search">חיפוש</string>
+    <string name="glass_card_navigating">מנווט</string>
+    <string name="glass_card_minutes_short">%1$d דק׳</string>
+    <string name="glass_card_arrive">הגעה %1$s</string>
+    <string name="glass_card_go">נווט</string>
+
+    <!-- Shortcuts and seats -->
+    <string name="glass_card_add_shortcut">הוסף</string>
+    <string name="glass_card_shortcut_gone">הוסר</string>
+    <string name="glass_card_seat_blocked">לא ניתן להזיז את המושבים כרגע</string>
+    <string name="glass_card_no_seats">אין מצבים שמורים</string>
+
+    <!-- Weather (lv2-weather): the card's name, conditions (WMO codes), labels and empty states -->
+    <string name="glass_card_weather">מזג אוויר</string>
+    <string name="glass_card_wx_sunny">שמשי</string>
+    <string name="glass_card_wx_clear">בהיר</string>
+    <string name="glass_card_wx_mostly_sunny">בעיקר שמשי</string>
+    <string name="glass_card_wx_mostly_clear">בעיקר בהיר</string>
+    <string name="glass_card_wx_partly_cloudy">מעונן חלקית</string>
+    <string name="glass_card_wx_cloudy">מעונן</string>
+    <string name="glass_card_wx_fog">ערפל</string>
+    <string name="glass_card_wx_freezing_fog">ערפל קפוא</string>
+    <string name="glass_card_wx_light_drizzle">טפטוף קל</string>
+    <string name="glass_card_wx_drizzle">טפטוף</string>
+    <string name="glass_card_wx_freezing_drizzle">טפטוף קפוא</string>
+    <string name="glass_card_wx_light_rain">גשם קל</string>
+    <string name="glass_card_wx_rain">גשם</string>
+    <string name="glass_card_wx_heavy_rain">גשם כבד</string>
+    <string name="glass_card_wx_freezing_rain">גשם קפוא</string>
+    <string name="glass_card_wx_light_snow">שלג קל</string>
+    <string name="glass_card_wx_snow">שלג</string>
+    <string name="glass_card_wx_heavy_snow">שלג כבד</string>
+    <string name="glass_card_wx_snow_grains">גרגירי שלג</string>
+    <string name="glass_card_wx_light_showers">ממטרים קלים</string>
+    <string name="glass_card_wx_showers">ממטרים</string>
+    <string name="glass_card_wx_heavy_showers">ממטרים כבדים</string>
+    <string name="glass_card_wx_snow_showers">ממטרי שלג</string>
+    <string name="glass_card_wx_thunder">סופת רעמים</string>
+    <string name="glass_card_wx_thunder_hail">רעמים וברד</string>
+    <!-- The hourly strip's first column -->
+    <string name="glass_card_weather_now">עכשיו</string>
+    <!-- Today's high and low, e.g. "H 31°" "L 24°" -->
+    <string name="glass_card_weather_high">מקס׳ %1$s</string>
+    <string name="glass_card_weather_low">מין׳ %1$s</string>
+    <string name="glass_card_weather_today">היום</string>
+    <string name="glass_card_weather_feels">מרגיש כמו</string>
+    <string name="glass_card_weather_wind">רוח</string>
+    <string name="glass_card_weather_humidity">לחות</string>
+    <string name="glass_card_weather_uv">מדד UV</string>
+    <string name="glass_card_weather_rain">גשם</string>
+    <string name="glass_card_weather_air">איכות אוויר</string>
+    <string name="glass_card_weather_sunrise">זריחה</string>
+    <string name="glass_card_weather_sunset">שקיעה</string>
+    <!-- How old the forecast is, when it is not fresh -->
+    <string name="glass_card_weather_age_min">לפני %1$d דק׳</string>
+    <string name="glass_card_weather_age_h">לפני %1$d שע׳</string>
+    <string name="glass_card_weather_waiting">ממתין למיקום הרכב</string>
+    <string name="glass_card_weather_loading">טוען תחזית</string>
+    <string name="glass_card_weather_offline">אין תחזית כשאין חיבור</string>
+    <string name="glass_card_weather_none">מזג האוויר עדיין לא כאן</string>
+    <string name="glass_card_uv_low">נמוך</string>
+    <string name="glass_card_uv_moderate">בינוני</string>
+    <string name="glass_card_uv_high">גבוה</string>
+    <string name="glass_card_uv_very_high">גבוה מאוד</string>
+    <string name="glass_card_uv_extreme">קיצוני</string>
+    <string name="glass_card_aqi_good">טובה</string>
+    <string name="glass_card_aqi_moderate">בינונית</string>
+    <string name="glass_card_aqi_sensitive">לא בריאה לקבוצות רגישות</string>
+    <string name="glass_card_aqi_unhealthy">לא בריאה</string>
+    <string name="glass_card_aqi_very_unhealthy">לא בריאה מאוד</string>
+    <string name="glass_card_aqi_hazardous">מסוכנת</string>
+    <!-- Compass points the wind blows from -->
+    <string name="glass_card_wind_n">צ</string>
+    <string name="glass_card_wind_ne">צ״מ</string>
+    <string name="glass_card_wind_e">מ</string>
+    <string name="glass_card_wind_se">ד״מ</string>
+    <string name="glass_card_wind_s">ד</string>
+    <string name="glass_card_wind_sw">ד״מע</string>
+    <string name="glass_card_wind_w">מע</string>
+    <string name="glass_card_wind_nw">צ״מע</string>
+
+    <!-- Widget Builder -->
+    <string name="glass_card_my_widget">הווידג׳ט שלי</string>
+    <string name="glass_card_widget_missing">הווידג׳ט הזה לא זמין</string>
+</resources>

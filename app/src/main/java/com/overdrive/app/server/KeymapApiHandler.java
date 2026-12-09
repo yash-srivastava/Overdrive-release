@@ -1170,6 +1170,13 @@ public final class KeymapApiHandler {
     private static void handleFire(OutputStream out, String body) throws Exception {
         try {
             JSONObject req = new JSONObject(body == null ? "" : body);
+            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
+            String kind = req.optString("kind", "");
+            if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.KEYMAP, kind)) {
+                logger.info("Keymap fire refused by the on-car policy: " + kind);
+                HttpResponse.sendError(out, 403, "Refused");
+                return;
+            }
             // A "sequence" runs several steps in order (one key → N actions).
             // Anything else is a single action. The advanced-shell
             // 403 is signalled by a runStep result with httpStatus=403 so the

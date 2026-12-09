@@ -213,6 +213,25 @@
       "note": "On the first unlock / door open: time away, number of sentry events and how many neighbouring vehicles came or went."
     },
     {
+      "id": "driving_alerts",
+      "label": "Driving alert",
+      "group": "Driving",
+      "defaultEnabled": true,
+      "severity": "warn",
+      "defaultClickUrl": "/trips.html",
+      "note": "Sent by a feature that watches how the car is driven, such as speeding or hard braking. Follows your quiet hours."
+    },
+    {
+      "id": "driving_alerts_critical",
+      "label": "Driving alert (urgent)",
+      "group": "Driving",
+      "defaultEnabled": true,
+      "severity": "critical",
+      "bypassQuietHours": true,
+      "defaultClickUrl": "/trips.html",
+      "note": "The urgent driving alerts, such as the cabin getting too hot or the car switching off. Delivered during quiet hours too."
+    },
+    {
       "id": "network.hotspot.limit",
       "label": "Hotspot data limit reached",
       "group": "Network",

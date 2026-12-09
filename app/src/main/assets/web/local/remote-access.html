@@ -6,7 +6,7 @@
     <title data-i18n="remote_access.document_title">Proximity - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=31"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <link rel="stylesheet" href="../shared/remote-access.css?v=20">
@@ -224,6 +224,11 @@
                             <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg></span>
                             <span class="ra-rule-copy"><strong data-i18n="remote_access.keyfob_d50f_experiment">Experimental: keyfob detection on this head unit (D50F)</strong><span id="raKeyFobD50fDetail" data-i18n="remote_access.keyfob_d50f_experiment_desc">Tries the DiLink 100 keyfob path on this D50F head unit so you can test it and send us a Camera log. Turn this on and save, then turn on Keyfob detection above. Detection only for locking: in this experiment a missing key never locks the car, even with keyfob locking on (which only runs the key search for the log). Automatic unlock follows your unlock setting; keep Monitor preview on for the first test.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raKeyFobD50fExperiment" aria-label="Experimental: keyfob detection on this head unit (D50F)" data-i18n-attr="aria-label:remote_access.keyfob_d50f_experiment" aria-describedby="raKeyFobD50fDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-keyfob-d50f-rule" id="raKeyFobD50fLockRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="11" width="12" height="10" rx="2"/><path d="M9 11V7a3 3 0 0 1 6 0v4"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.keyfob_d50f_lock">Experimental: let key departure lock the car (D50F)</strong><span id="raKeyFobD50fLockDetail" data-i18n="remote_access.keyfob_d50f_lock_desc">Lets a confirmed missing key lock this D50F car, overriding the detection-only rule above. Needs Keyfob detection, Use keyfob departure for locking and Automatic lock. Monitor preview, power, door and key-inside checks still apply. Try it with Monitor preview on first.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raKeyFobD50fLock" aria-label="Experimental: let key departure lock the car (D50F)" data-i18n-attr="aria-label:remote_access.keyfob_d50f_lock" aria-describedby="raKeyFobD50fLockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
                         <label class="ra-rule ra-keyfob-unlock-rule ra-advanced" id="raKeyFobUnlockRule">
                             <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="11" width="12" height="10" rx="2"/><path d="M9 11V7a3 3 0 0 1 5.8-1"/></svg></span>

@@ -6,7 +6,7 @@
     <title data-i18n="app.assistant_title">Assistant - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=31"></script>
     <script>
         window.OT_TABS = [
             { id: 'assistant', label: 'Assistant', i18n: 'genai.tab_assistant', svg: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>' },
@@ -1202,6 +1202,19 @@
 
                             <div class="setting-row">
                                 <div class="setting-info">
+                                    <div class="setting-name" data-i18n="voice_assistant.wake_word_title">Listen for the wake word</div>
+                                    <div class="setting-desc" data-i18n="voice_assistant.wake_word_desc">Wakes the assistant when you say “OverDrive”. Turn off to start it only with a mapped button, such as the voice button on the steering wheel; the cabin microphones then run only while you are talking.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="voiceWakeWord" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="setting-row">
+                                <div class="setting-info">
                                     <div class="setting-name" data-i18n="voice_assistant.pause_media_title">Pause media while listening</div>
                                     <div class="setting-desc" data-i18n="voice_assistant.pause_media_desc">When music or a podcast is playing, saying “OverDrive” pauses it for the command and resumes it afterwards. Turn off to only lower its volume instead.</div>
                                 </div>
@@ -1301,7 +1314,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/genai.js?v=22"></script>
-    <script src="../shared/voice-assistant.js?v=12"></script>
+    <script src="../shared/voice-assistant.js?v=14"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
         function toggleSidebar() {

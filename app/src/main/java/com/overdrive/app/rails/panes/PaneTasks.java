@@ -269,16 +269,8 @@ final class PaneTasks {
      */
     @Nullable
     static Integer physicalOrientation() {
-        try {
-            Object b = Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
-                    .invoke(null, "window");
-            Object wm = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class)
-                    .invoke(null, b);
-            Object o = wm == null ? null : wm.getClass().getMethod("getPhysicalWindowOrientation").invoke(wm);
-            return o instanceof Integer ? (Integer) o : null;
-        } catch (Throwable notBydOrRefused) {
-            return null;
-        }
+        // One reader for the panes and the rotate toggle.
+        return com.overdrive.app.byd.ScreenOrientation.physical();
     }
 
     /** Gives input focus to {@code taskId}'s display and task. */

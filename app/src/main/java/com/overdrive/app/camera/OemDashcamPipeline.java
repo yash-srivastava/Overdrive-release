@@ -1817,6 +1817,7 @@ public class OemDashcamPipeline {
                 throw new RuntimeException("AVMCamera.open(id) returned null");
             }
         }
+        BydCameraViewActions.cameraOpen();
 
         AvmCameraHelper.setCameraFps(cameraObj, fps);
 

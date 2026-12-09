@@ -36,7 +36,7 @@ object DaemonThreads {
     private const val TAG = "DaemonThreads"
     const val SWEEP_SECONDS = 30L
 
-    /** Interpreter threads for the background models (Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
+    /** Interpreter threads for the background models (Sentinel YOLO, Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
     const val INFERENCE_THREADS = 1
 
     /** [nice] is the thread's Linux nice. */
