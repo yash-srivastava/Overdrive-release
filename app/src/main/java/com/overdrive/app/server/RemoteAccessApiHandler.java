@@ -56,6 +56,10 @@ public final class RemoteAccessApiHandler {
             new com.overdrive.app.remoteaccess.ProximityAutomationState();
     private static final ArrayDeque<String> PROXIMITY_AUTOMATION_EVENTS = new ArrayDeque<>();
     private static final Object AUTOMATION_PUBLICATION = new Object();
+    // Physical fob evidence is independent of the phone roster and the access commands.
+    private static final com.overdrive.app.remoteaccess.KeyFobAutomationState KEY_FOB_AUTOMATION =
+            new com.overdrive.app.remoteaccess.KeyFobAutomationState();
+    // Protected by AUTOMATION_PUBLICATION, not STATE.
     // Per-phone automation evidence is deliberately separate from the pinned PhoneState and
     // its vehicle-off actuator evaluator. All these fields are protected by STATE.
     private static final Map<PhoneState, AutomationPhoneEvidence> AUTOMATION_PHONES =
@@ -435,6 +439,7 @@ public final class RemoteAccessApiHandler {
                     HttpResponse.sendJson(out, response.toString());
                 }
                 publishProximityAutomation();
+                publishKeyFobAutomation();
                 return;
             }
             next.put("revision", current.optLong("revision") + 1);
@@ -472,6 +477,7 @@ public final class RemoteAccessApiHandler {
             KeyFobAccessMonitor.prepareD50fProbe();
             synchronized (STATE) { HttpResponse.sendJson(out, status().toString()); }
             publishProximityAutomation();
+            publishKeyFobAutomation();
         }
     }
 
@@ -1025,7 +1031,10 @@ public final class RemoteAccessApiHandler {
             synchronized (STATE) {
                 refreshSettings();
                 keyFobPresence.invalidate("invalid_presence_observation");
+                KEY_FOB_AUTOMATION.bind(keyFob, effectiveConfig.optLong("revision"));
+                KEY_FOB_AUTOMATION.clear();
             }
+            publishKeyFobAutomation();
             logKeyFobRejected(rejected);
             throw rejected;
         }
@@ -1034,39 +1043,52 @@ public final class RemoteAccessApiHandler {
         JSONObject settings;
         // B5: door and lid edges release the key search's entry hold after a parked unlock.
         ensureEntryDoorObserver();
-        synchronized (STATE) {
-            rememberNonce(authenticated.nonce, authenticated.timestampMs);
-            refreshSettings();
-            settings = new JSONObject(effectiveConfig.toString());
-            if (!settings.optBoolean("enabled") || !settings.optBoolean("keyFobEnabled")
-                    || observation.revision != settings.optLong("revision")) {
-                logKeyFobDiagnostic(observation, null, settings, "revoked");
-                HttpResponse.sendJson(out, new JSONObject().put("success", false).put("revoked", true).toString());
-                return;
-            }
-            try {
-                evaluated = keyFob.observe(observation, SystemClock.elapsedRealtime(),
-                        !UnifiedConfigManager.isVehicleOnOnlyMode());
-                // Without edge observation no door counts as used: only the hold's time limit ends it.
-                presence = keyFobPresence.observe(presenceObservation, SystemClock.elapsedRealtime(),
-                        settings.optBoolean("keyFobLockEnabled") && !UnifiedConfigManager.isVehicleOnOnlyMode(),
-                        entryDoorObserverRegistered ? lastEntryDoorEdgeElapsed : -1L);
-                if (settings.optBoolean("keyFobLockEnabled")
-                        && hasFreshKeyFobApproach(SystemClock.elapsedRealtime())) {
-                    keyFobPresence.vetoFreshApproach();
-                    presence = keyFobPresence.current(SystemClock.elapsedRealtime());
+        boolean accepted = false;
+        try {
+            synchronized (STATE) {
+                rememberNonce(authenticated.nonce, authenticated.timestampMs);
+                refreshSettings();
+                KEY_FOB_AUTOMATION.bind(keyFob, effectiveConfig.optLong("revision"));
+                settings = new JSONObject(effectiveConfig.toString());
+                if (!settings.optBoolean("enabled") || !settings.optBoolean("keyFobEnabled")
+                        || observation.revision != settings.optLong("revision")) {
+                    logKeyFobDiagnostic(observation, null, settings, "revoked");
+                    HttpResponse.sendJson(out, new JSONObject().put("success", false).put("revoked", true).toString());
+                    return;
                 }
-            } catch (IllegalArgumentException rejected) {
-                keyFobPresence.invalidate("invalid_presence_observation");
-                logKeyFobRejected(rejected);
-                throw rejected;
+                try {
+                    evaluated = keyFob.observe(observation, SystemClock.elapsedRealtime(),
+                            !UnifiedConfigManager.isVehicleOnOnlyMode());
+                    // Without edge observation no door counts as used: only the hold's time limit ends it.
+                    presence = keyFobPresence.observe(presenceObservation, SystemClock.elapsedRealtime(),
+                            settings.optBoolean("keyFobLockEnabled") && !UnifiedConfigManager.isVehicleOnOnlyMode(),
+                            entryDoorObserverRegistered ? lastEntryDoorEdgeElapsed : -1L);
+                    if (settings.optBoolean("keyFobLockEnabled")
+                            && hasFreshKeyFobApproach(SystemClock.elapsedRealtime())) {
+                        keyFobPresence.vetoFreshApproach();
+                        presence = keyFobPresence.current(SystemClock.elapsedRealtime());
+                    }
+                } catch (IllegalArgumentException rejected) {
+                    keyFobPresence.invalidate("invalid_presence_observation");
+                    KEY_FOB_AUTOMATION.clear();
+                    logKeyFobRejected(rejected);
+                    throw rejected;
+                }
+                if (keyFobAutomationEnabledLocked()) {
+                    KEY_FOB_AUTOMATION.observe(observation, evaluated, SystemClock.elapsedRealtime());
+                } else {
+                    KEY_FOB_AUTOMATION.clear();
+                }
+                logKeyFobDiagnostic(observation, evaluated, settings, "accepted");
+                logKeyFobPresenceDiagnostic(presence, settings, presenceObservation, authenticated.request);
+                noteKeyInsideObservation(observation.driverLock, settings, presence);
+                changed();
             }
-            logKeyFobDiagnostic(observation, evaluated, settings, "accepted");
-            logKeyFobPresenceDiagnostic(presence, settings, presenceObservation, authenticated.request);
-            noteKeyInsideObservation(observation.driverLock, settings, presence);
-            changed();
+            HttpResponse.sendJson(out, new JSONObject().put("success", true).toString());
+            accepted = true;
+        } finally {
+            if (!accepted) publishKeyFobAutomation();
         }
-        HttpResponse.sendJson(out, new JSONObject().put("success", true).toString());
         // CAN remains the approach/unlock input. Completed active searches are
         // the sole fob departure input, so both streams cannot issue two locks.
         if (evaluated.event == ProximityEvaluator.Event.ARRIVAL) {
@@ -1092,6 +1114,7 @@ public final class RemoteAccessApiHandler {
                 if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
             }
         }
+        publishKeyFobAutomation();
     }
 
     private static String lastPresenceDiagnostic = "";
@@ -1887,6 +1910,8 @@ public final class RemoteAccessApiHandler {
                 if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) {
                     ConfirmJob pending = pendingConfirmJob;
                     if (pending != null) pending.interrupt();
+                    synchronized (STATE) { KEY_FOB_AUTOMATION.clear(); }
+                    publishKeyFobAutomation();
                 }
                 bridge(com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity") ? "stop" : "apply");
             } catch (Throwable error) {
@@ -2611,8 +2636,12 @@ public final class RemoteAccessApiHandler {
                 refreshSettings();
                 AUTOMATION_MOTION = motion;
                 updateProximityAutomationLocked(SystemClock.elapsedRealtime());
+                KEY_FOB_AUTOMATION.bind(keyFob, effectiveConfig.optLong("revision"));
+                if (motion.power != 0 || com.overdrive.app.remoteaccess.ProximityAutomationState.moving(
+                        motion.movementBlockReason)) KEY_FOB_AUTOMATION.clear();
             }
             publishProximityAutomation();
+            publishKeyFobAutomation();
         } catch (Throwable unavailable) {
             com.overdrive.app.daemon.CameraDaemon.log("Proximity: automation maintenance unavailable: "
                     + unavailable.getClass().getSimpleName());
@@ -3116,6 +3145,52 @@ public final class RemoteAccessApiHandler {
         }
     }
 
+    /** Caller holds STATE. Do not expose an actuator-capable signal on detection-only platforms. */
+    private static boolean keyFobAutomationEnabledLocked() {
+        return effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keyFobEnabled")
+                && !effectiveConfig.optBoolean("dryRun", true) && !RemoteAccessSettings.actionsLocked()
+                && !com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                && !(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()
+                        && RemoteAccessSettings.keyFobD50fExperiment(effectiveConfig))
+                && !UnifiedConfigManager.isVehicleOnOnlyMode()
+                && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity");
+    }
+
+    /** Read the latest evidence under STATE, then enter Automations outside that lock. */
+    private static void publishKeyFobAutomation() {
+        try {
+            if (!com.overdrive.app.automation.Automations.isEventReferenced(
+                    com.overdrive.app.automation.condition.BydEvent.KEY_FOB_PROXIMITY)) return;
+            synchronized (AUTOMATION_PUBLICATION) {
+                String value;
+                long deadline;
+                boolean lost;
+                synchronized (STATE) {
+                    KEY_FOB_AUTOMATION.bind(keyFob, effectiveConfig.optLong("revision"));
+                    if (!keyFobAutomationEnabledLocked()) KEY_FOB_AUTOMATION.clear();
+                    value = KEY_FOB_AUTOMATION.current(SystemClock.elapsedRealtime());
+                    deadline = KEY_FOB_AUTOMATION.expiresAt();
+                    lost = KEY_FOB_AUTOMATION.sourceLost();
+                }
+                long now = SystemClock.elapsedRealtime();
+                if (lost) {
+                    com.overdrive.app.automation.Automations.update(
+                            com.overdrive.app.automation.condition.BydEvent.KEY_FOB_PROXIMITY, "unknown", true);
+                } else if ("unknown".equals(value) || deadline <= now) {
+                    com.overdrive.app.automation.Automations.expireState(
+                            com.overdrive.app.automation.condition.BydEvent.KEY_FOB_PROXIMITY);
+                } else {
+                    com.overdrive.app.automation.Automations.updateExpiring(
+                            com.overdrive.app.automation.condition.BydEvent.KEY_FOB_PROXIMITY, value,
+                            System.currentTimeMillis() + deadline - now);
+                }
+            }
+        } catch (Throwable unavailable) {
+            com.overdrive.app.daemon.CameraDaemon.log("Proximity: key fob automation publication unavailable: "
+                    + unavailable.getClass().getSimpleName());
+        }
+    }
+
     private static boolean lockConsensus(boolean phoneDeparture, long now) {
         if (phoneDeparture) {
             for (PhoneState phone : PHONES.values()) {
@@ -3198,6 +3273,11 @@ public final class RemoteAccessApiHandler {
             long quietMs;
             synchronized (STATE) {
                 refreshSettings();
+                if (keyFobAutomationEnabledLocked()) {
+                    KEY_FOB_AUTOMATION.bind(keyFob, effectiveConfig.optLong("revision"));
+                    KEY_FOB_AUTOMATION.confirmedLock(SystemClock.elapsedRealtime(),
+                            RemoteAccessSettings.postLockQuietMs(effectiveConfig));
+                }
                 if (!config.optBoolean("keyFobEnabled") || !KeyFobAccessMonitor.platformSupported()
                         || !config.optBoolean("keyFobLockEnabled")) return;
                 // S4 (18 Oct): the quiet period is the postLockQuietMs setting (10 s default), read live

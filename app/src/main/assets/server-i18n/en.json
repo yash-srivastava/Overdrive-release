@@ -1124,6 +1124,8 @@
     "drive_mode_condition_description": "The current drive mode (Normal / ECO / Sport / Snow). On some models only ECO and Sport are reported.",
     "powertrain_mode": "Powertrain Mode",
     "powertrain_mode_condition_description": "The current powertrain mode (EV / HEV). Only reported on fuel-capable hybrid models.",
+    "key_fob_proximity": "Key Fob Proximity",
+    "key_fob_proximity_description": "Recent physical key fob evidence from supported Proximity detection, outside Learning mode. Near can remain valid briefly after unlocking for entry (up to 15 seconds from detection). Away requires a fresh vehicle absence report; stale evidence is hidden without a new trigger edge. Do not use this signal alone to power off or lock the vehicle.",
     "proximity_presence": "Trusted Phone Proximity",
     "proximity_presence_description": "Confirmed Bluetooth proximity of trusted phones using Proximity settings. Away requires a fresh Near visit and all enabled phones confirmed away, even with the car on. Stale evidence becomes Unknown; driving holds the prior state and clears the visit. This read-only event never locks or powers off the car. A dead phone may appear Away with the driver inside: do not automate unattended power-off from this event alone, even in Park.",
     "proximity_near": "Near",
