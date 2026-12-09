@@ -67,11 +67,20 @@ final class DaemonVehicleSource implements RailsHost.Source {
     static final long CONFIG_MS = 5_000L;
     private static final long ENV_MS = 60_000L;
     /**
-     * lv2-ambientaccent: the car's ambient palette is a fact of its trim: read again this often once known, and every
-     * minute until then (a DiLink 5 car's comes over the app bridge, cached by the vehicle page's handler).
+     * lv2-ambientaccent: the car's ambient palette is a fact of its trim. A DiLink 3/4 car's is one SDK getter: read again
+     * this often once known, and every minute until then. A DiLink 5 car's comes over the app bridge, read in the
+     * background by the vehicle page's handler, which keeps it: looked at every couple of seconds (a memory read) until
+     * that read lands, and never read again once it has.
      */
     static final long AMBIENT_PALETTE_MS = 10 * 60_000L;
     static final long AMBIENT_PALETTE_RETRY_MS = 60_000L;
+    static final long AMBIENT_PALETTE_DI5_WAIT_MS = 2_000L;
+
+    /** lv2-ambientaccent: how often the reader looks at the ambient palette (Long.MAX_VALUE: not again). */
+    static long ambientPalettePeriod(boolean known, boolean di5) {
+        if (known) return di5 ? Long.MAX_VALUE : AMBIENT_PALETTE_MS;
+        return di5 ? AMBIENT_PALETTE_DI5_WAIT_MS : AMBIENT_PALETTE_RETRY_MS;
+    }
     /**
      * The car's light sensor, for the launcher's Auto day/night: a new reading must hold 20 s there before it counts,
      * so this is fresh enough and cheap (one SDK getter).
@@ -814,7 +823,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readLight(collector);
             changed = true;
         }
-        if (due(now, ambientAt, next.ambientPalette != null ? AMBIENT_PALETTE_MS : AMBIENT_PALETTE_RETRY_MS)) {
+        if (due(now, ambientAt, ambientPalettePeriod(next.ambientPalette != null, di5))) {
             ambientAt = now;
             readAmbientPalette(collector, di5);
             changed = true;
