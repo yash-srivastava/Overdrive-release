@@ -133,6 +133,8 @@ final class Pane implements PaneLayers.ProbeListener {
      * unit's full size and density (see {@link ProjectionApps}).
      */
     private boolean projection;
+    /** projpane-diag: the task of the receiver's screen whose placement was logged (once per screen that comes here). */
+    private int placementTask = -1;
     /** projpane: until when (uptime ms) the receiver's screen, opened on the head unit by its own service, comes here. */
     private long screenUntil;
     /** projpane: parked, and kept so while the head unit stands upright ({@link PanesContract#STATE_UPRIGHT_HOLD}). */
@@ -697,6 +699,14 @@ final class Pane implements PaneLayers.ProbeListener {
         if (s != null) host.sendSurface(this, s);
     }
 
+    /** projpane-diag: this pane's display and its tile now, for the placement log; null once the pane has ended. */
+    @Nullable
+    private String placementDims() {
+        if (vd == null) return null;
+        return width + "x" + height + "@" + density + ", tile " + askedWidth + "x" + askedHeight
+                + (fixedSize ? ", fixed size" : "");
+    }
+
     // ── panezoom: the head unit's size ───────────────────────────────────────────────────────────────────────────
 
     /** The head unit's app area and density: what an app gets there full screen; null when unreadable. */
@@ -1049,6 +1059,12 @@ final class Pane implements PaneLayers.ProbeListener {
         if (top != null && projection && top.top != null
                 && top.top.getClassName().equals(ProjectionApps.screenOf(app == null ? null : app.packageName))) {
             screenUntil = 0L;
+            // projpane-diag: where the receiver put the phone's picture, into our log (once per screen that comes here)
+            int t = top.topTask();
+            if (t != placementTask) {
+                placementTask = t;
+                ProjectionPlacementLog.schedule(handler, key, app == null ? null : app.packageName, this::placementDims);
+            }
         }
         if (top != null) {
             taskId = top.topTask();
