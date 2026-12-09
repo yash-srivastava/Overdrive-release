@@ -58,8 +58,12 @@ data class RecordingFile(
     val thumbnailUrl: String? = null,
     val deleteUrl: String? = null,
     val eventUrl: String? = null,
-    val available: Boolean = true
+    val available: Boolean = true,
+    /** Events mode (#1656): the dashcam front videos this 360° video owns. */
+    val partners: List<RecordingFile> = emptyList()
 ) {
+    val isEvent: Boolean get() = partners.isNotEmpty()
+
     // Secondary constructor for MediaStore results
     constructor(
         file: File,
