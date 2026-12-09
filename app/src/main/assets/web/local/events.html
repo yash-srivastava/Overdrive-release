@@ -1123,6 +1123,11 @@
         }
         /* File names are LTR: keep their order and cut the end in RTL too. */
         [dir="rtl"] .recording-name { direction: ltr; text-align: right; }
+        /* SafeKeep sheet of an event: one line per video. */
+        .sk-event-lines { margin: 0 0 12px; padding: 0; list-style: none; }
+        .sk-event-lines li { padding: 8px 0; border-bottom: 1px solid var(--outline-variant); font-size: var(--fs-body); }
+        .sk-event-lines li:last-child { border-bottom: 0; }
+        .sk-event-lines li > span { color: var(--on-surface-variant); }
 
         /* v3 Actor / Severity / Proximity / Storage / Place chip rows (mock .filter-panel + .fchips).
            One tile; each row is its label then chips that wrap. Margins stand in for flex gap. */
@@ -2051,7 +2056,7 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep-badges.js?v=7"></script>
+    <script src="../shared/safekeep-badges.js?v=8"></script>
     <script src="../shared/dashcam-export.js?v=5"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
     <script src="../shared/events.js?v=revamp42"></script>

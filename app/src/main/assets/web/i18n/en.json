@@ -6701,7 +6701,21 @@
     "opt_2h": "2 h",
     "opt_4h": "4 h",
     "kit_saved": "Saved to {path}",
-    "kit_save_failed": "Could not save the file"
+    "kit_save_failed": "Could not save the file",
+    "lock_event": "Lock event",
+    "unlock_event": "Unlock event",
+    "lock_front_too": "Lock dashcam front video too",
+    "lock_360_too": "Lock 360° video too",
+    "event_no_room_title": "Can't lock this event",
+    "event_no_room_body": "Locking an event keeps {needed} videos, but SafeKeep has room for only {fits}. Unlock a recording or raise the limit in SafeKeep.",
+    "event_locked_toast": "Event locked — both videos kept on the car and uploaded first",
+    "partly_360": "Partly locked · only the 360° video is kept",
+    "partly_front": "Partly locked · only the dashcam front video is kept",
+    "badge_partly": "Partly locked",
+    "line_360": "360° video",
+    "line_front": "Dashcam front video",
+    "is_locked": "Locked",
+    "not_locked": "Not locked"
   },
   "voice_assistant": {
     "command_language": "Command language",
