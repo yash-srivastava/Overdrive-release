@@ -103,10 +103,10 @@ public final class AutomationCategories {
                 "acChargeCurrentLimit");
         // ── Media / audio ──
         put(MEDIA, "mediaVolume", "channelVolume", "engineSound", "volumeStep", "mediaControl",
-                "playAudio", "playVideo", "stopAudio", "speak");
+                "playAudio", "playVideo", "stopAudio", "speak", "audioMode");
         // ── Displays ──
         put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness",
-                "hudPower", "screenPower");
+                "hudPower", "screenPower", "appWindow", "openAppWindow");
         // ── System / apps / notification ──
         put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "openAppSplit",
                 "openAppsSplit", "shell", "radio",

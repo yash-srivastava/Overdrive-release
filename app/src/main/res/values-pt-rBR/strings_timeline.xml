@@ -115,4 +115,13 @@
         <item quantity="one">%d alerta</item>
         <item quantity="other">%d alertas</item>
     </plurals>
+    <string name="timeline_source_dashcam_view">Visualização da câmera veicular</string>
+    <string name="timeline_dashcam_view">Visualização da câmera veicular</string>
+    <string name="timeline_dashcam_view_desc">Câmera do para-brisa na parte superior e câmeras laterais e traseira na parte inferior, como no layout da câmera veicular. A imagem é montada a partir das suas gravações durante a reprodução, sem exigir trabalho adicional do carro enquanto você dirige. Desative para visualizar uma câmera por vez.</string>
+    <string name="timeline_cd_fullscreen">Tela cheia</string>
+    <string name="timeline_cd_exit_fullscreen">Sair da tela cheia</string>
+    <string name="timeline_cd_share">Compartilhar trecho</string>
+    <string name="timeline_share_unavailable">Nenhum clipe disponível para compartilhar</string>
+    <string name="timeline_share_failed">Não foi possível compartilhar este clipe</string>
+    <string name="timeline_share_recording">Este clipe ainda está sendo gravado. Compartilhe-o quando estiver salvo.</string>
 </resources>

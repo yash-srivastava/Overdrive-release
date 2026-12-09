@@ -3079,7 +3079,39 @@
     "playlist_unwatched_only": "Skip watched clips",
     "playlist_no_unwatched": "No matching unwatched clips",
     "playlist_end": "End of playlist",
-    "playlist_failed": "Could not continue playlist. Try again."
+    "playlist_failed": "Could not continue playlist. Try again.",
+    "view_videos": "Videos",
+    "view_events": "Events",
+    "view_events_desc": "Shows each moment once, with its dashcam front video",
+    "view_group_aria": "Recordings view",
+    "view_events_first": "Dashcam front videos are now inside their events",
+    "view_save_failed": "Couldn't save this choice. Try again.",
+    "event_count": {
+      "one": "{count} event",
+      "other": "{count} events"
+    },
+    "event_badge": "+ Dashcam front",
+    "event_badge_aria": "Includes the dashcam front video",
+    "event_pending": "Dashcam front · joins its event shortly",
+    "download_event": "Download both videos",
+    "delete_event_title": "Delete this event?",
+    "delete_event_body": "Deletes the 360° video and its dashcam front video. This can't be undone.",
+    "delete_event_body_overlap": "Deletes the 360° video and its dashcam front video. The next event also loses its first few seconds of dashcam front. This can't be undone.",
+    "delete_event_confirm": "Delete event",
+    "delete_events_title": {
+      "one": "Delete {count} event?",
+      "other": "Delete {count} events?"
+    },
+    "delete_events_body": "Their dashcam front videos are deleted too. Where one runs into the next event, that event loses its first few seconds of dashcam front. This can't be undone.",
+    "delete_events_body_plain": "Their dashcam front videos are deleted too. This can't be undone.",
+    "event_deleted": "Event deleted",
+    "events_deleted": {
+      "one": "{count} event deleted",
+      "other": "{count} events deleted"
+    },
+    "event_delete_failed": "Couldn't delete this event. Try again.",
+    "event_front_left": "Couldn't delete the dashcam front video. It now shows on its own.",
+    "select_limit": "You can select up to {max} events at a time."
   },
   "surveillance": {
     "deterrent_zone": "Deterrent zone",
@@ -7008,6 +7040,9 @@
     "bluetooth_save_failed": "Could not save the shared Bluetooth setting",
     "automatic_unlock": "Automatic unlock",
     "automatic_lock": "Automatic lock",
+    "sealion7_walk_away": "Require Away signal before locking on disconnect",
+    "sealion7_walk_away_desc": "Experimental on Sealion 7. Calibrate Near and Away in Advanced mode. Time at Away and time confirming the disconnect both count toward Lock confirmation. A strong-signal disconnect cannot trigger locking.",
+    "sealion7_walk_away_lock_detail": "Every active phone must be freshly Away. A disconnection can confirm departure only after an Away signal.",
     "unlock_trigger": "Unlock trigger",
     "unlock_trigger_away_to_near": "Away → Near",
     "unlock_trigger_near": "When near",
@@ -7049,6 +7084,7 @@
     "phone_disconnect_lock_evidence": "Lock · confirmed disconnection",
     "phone_disconnect_lock_pending": "Lock · confirming disconnection",
     "phone_connection_evidence_fresh": "Fresh connection evidence",
+    "phone_disconnection_without_away": "Phone disconnected without repeated Away readings. Walk-away locking is paused.",
     "phone_disconnection_waiting_history": "Phone disconnected · waiting for a verified connection",
     "phone_connected_waiting_signal": "Connected · waiting for a fresh signal",
     "lock_keyfob_near_veto_detail": "A fresh nearby keyfob also blocks phone-only locking.",

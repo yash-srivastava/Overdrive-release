@@ -27,4 +27,7 @@
     <string name="notif_channel_remote_voice">Voz remota</string>
     <string name="notif_channel_status_overlay">Sobreposição de status</string>
     <string name="notif_channel_status_overlay_desc">Sobreposição de status da gravação e da viagem</string>
+    <string name="notif_channel_proximity_collector">Bloqueio por proximidade</string>
+    <string name="notif_proximity_collector_title">Proximidade</string>
+    <string name="notif_proximity_collector_text">Monitorando a proximidade do seu celular enquanto o carro está estacionado</string>
 </resources>

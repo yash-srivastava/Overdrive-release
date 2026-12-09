@@ -129,6 +129,7 @@ public final class RemoteAccessApiHandler {
             D50F_RECEIVER_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(), D50F_SEARCH_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(),
             D50F_CAPABILITY_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog();
     private static String presenceModeGeneration;
+    private static boolean requireAwayBeforeDisconnect;
     private static String lastKeyFobDiagnostic = "";
     private static long nextKeyFobDiagnosticAt;
     private static String lastCollectorDiagnostic = "";
@@ -312,7 +313,8 @@ public final class RemoteAccessApiHandler {
         long adoptInstanceUntilElapsedMs = -1;  // M2: a retained phone adopts a restarted source instance until then
         PhoneState(JSONObject profile, JSONObject settings) throws Exception {
             this.profile = new JSONObject(profile.toString());
-            evaluator = new ProximityEvaluator(RemoteAccessSettings.evaluatorConfig(settings, profile));
+            evaluator = new ProximityEvaluator(RemoteAccessSettings.evaluatorConfig(settings, profile),
+                    requireAwayBeforeDisconnect);
             signal = emptySignal(settings.optBoolean("enabled") && profile.optBoolean("enabled")
                     ? "waiting_for_phone" : "disabled")
                     .put("deviceAddress", profile.getString("address")).put("deviceName", profile.getString("name"));
@@ -649,7 +651,7 @@ public final class RemoteAccessApiHandler {
                 }
             }
             if (!instance.equals(phone.sourceInstance)) {
-                if (!adoptSourceInstance(phone, now)) {
+                if (!adoptSourceInstance(phone, now) || requireAwayBeforeDisconnect) {
                     phone.evaluator.reset();
                     phone.calibration.clear();
                     phone.satisfiedEpisodeId = 0;
@@ -2396,16 +2398,27 @@ public final class RemoteAccessApiHandler {
         com.overdrive.app.daemon.CameraDaemon.log("BluetoothKeepalive: mode=dilink5 " + diagnostic);
     }
 
+    private static boolean sealion7WalkAwaySupported() {
+        return DiLink5Platform.isSelected() && UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7");
+    }
+
+    private static boolean requireAwayBeforeDisconnect(JSONObject settings) {
+        return settings.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT)
+                && sealion7WalkAwaySupported();
+    }
+
     private static void refreshSettings() throws Exception {
         // `config` is never changed in place, so with the same instance, the same settings source
         // and the same mode generation the comparison below would find them equal again.
         if (matchedSource == null || matchedConfig != config || !matchedSource.isCurrent()
+                || requireAwayBeforeDisconnect != requireAwayBeforeDisconnect(config)
                 || !java.util.Objects.equals(presenceModeGeneration, DiLink5Platform.currentActiveModeGeneration())) {
             com.overdrive.app.remoteaccess.RemoteAccessSettingsSource source =
                     com.overdrive.app.remoteaccess.RemoteAccessSettingsSource.current();
             JSONObject disk = source != null ? source.settings() : RemoteAccessSettings.read();
             matchedSource = null;
             if (!disk.toString().equals(config.toString())
+                    || requireAwayBeforeDisconnect != requireAwayBeforeDisconnect(disk)
                     || !java.util.Objects.equals(presenceModeGeneration, DiLink5Platform.currentActiveModeGeneration())) {
                 reset(disk);
             } else if (source != null) {
@@ -2450,7 +2463,9 @@ public final class RemoteAccessApiHandler {
         // first-connected time — even though another phone was added, removed or edited and the
         // revision moved; relay() adopts the restarted source instance within a short window. A
         // changed or new phone gets a fresh state exactly as before, in the new roster order.
-        boolean phoneRulesUnchanged = java.util.Objects.equals(presenceModeGeneration, nextModeGeneration)
+        boolean nextRequireAway = requireAwayBeforeDisconnect(nextEffective);
+        boolean phoneRulesUnchanged = requireAwayBeforeDisconnect == nextRequireAway
+                && java.util.Objects.equals(presenceModeGeneration, nextModeGeneration)
                 && MultiPhoneProximityPolicy.canRetainPhoneRules(effectiveConfig, nextEffective);
         LinkedHashMap<String, PhoneState> retainedPhones = new LinkedHashMap<>();
         if (phoneRulesUnchanged) for (PhoneState phone : PHONES.values()) {
@@ -2461,6 +2476,7 @@ public final class RemoteAccessApiHandler {
         config = new JSONObject(next.toString());
         effectiveConfig = nextEffective;
         presenceModeGeneration = nextModeGeneration;
+        requireAwayBeforeDisconnect = nextRequireAway;
         // 19 Oct: the fob rail runs its own trigger (keyFobUnlockTrigger, default near: the first fresh
         // detection of a locked, off car unlocks); the phones' unlockTrigger no longer selects its mode.
         if (!retainKeyFob)
@@ -2688,6 +2704,7 @@ public final class RemoteAccessApiHandler {
                 .put("capabilities", new JSONObject()
                         .put("bluetooth", BluetoothPlatformSupport.connectedRssiSupported())
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
+                        .put("sealion7WalkAwaySupported", sealion7WalkAwaySupported())
                         .put("keyFob", keyFobPlatform)
                         .put("keyFobLock", keyFobPlatform)
                         .put("keyFobUnlockOnly", false).put("maxPhones", 8)
@@ -2930,7 +2947,7 @@ public final class RemoteAccessApiHandler {
                     signal.optLong("observedAtElapsedMs", -1), confirmedDisconnection,
                     connectionKnown, radioOn, phone.firstConnectedElapsedMs < 0,
                     phone.generationStartedElapsedMs, proofFresh ? phone.lastProofElapsedMs : -1,
-                    phone.lastNearEvidenceElapsedMs));
+                    phone.lastNearEvidenceElapsedMs, requireAwayBeforeDisconnect));
         }
         return states;
     }

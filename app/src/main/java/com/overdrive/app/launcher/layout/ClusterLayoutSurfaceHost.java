@@ -76,6 +76,32 @@ public final class ClusterLayoutSurfaceHost {
     /** Must be called on a worker: the main looper delivers the SurfaceHolder callbacks. */
     public static SlotResource create(long generation, String slotId, int physicalClusterDisplayId,
             Rect slotRect, int dpi, BooleanSupplier live) throws CreateException {
+        return create(generation, slotId, physicalClusterDisplayId, slotRect, dpi, live, false);
+    }
+
+    /** Like a slot, but composited above every layout slot: for an app opened over a running layout. */
+    public static SlotResource createAppOverlay(long generation, int physicalClusterDisplayId,
+            Rect rect, int dpi, BooleanSupplier live) throws CreateException {
+        return create(generation, "app_overlay", physicalClusterDisplayId, rect, dpi, live, true);
+    }
+
+    /** The physical cluster display's density, or [fallback] when it cannot be read. */
+    public static int physicalDisplayDpi(int displayId, int fallback) {
+        try {
+            Display display = visibleDisplay(manager(shellContext()), displayId);
+            if (display != null) {
+                android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+                display.getRealMetrics(metrics);
+                if (metrics.densityDpi >= 72 && metrics.densityDpi <= 640) return metrics.densityDpi;
+            }
+            int dpi = nativeTarget(displayId).densityDpi;
+            if (dpi >= 72 && dpi <= 640) return dpi;
+        } catch (Throwable ignored) {}
+        return fallback;
+    }
+
+    private static SlotResource create(long generation, String slotId, int physicalClusterDisplayId,
+            Rect slotRect, int dpi, BooleanSupplier live, boolean appOverlay) throws CreateException {
         if (generation <= 0 || physicalClusterDisplayId <= 0 || slotRect == null
                 || slotRect.width() <= 0 || slotRect.height() <= 0 || dpi < 72 || dpi > 640
                 || live == null) throw new CreateException("invalid_slot_geometry_or_density", null);
@@ -96,7 +122,7 @@ public final class ClusterLayoutSurfaceHost {
         Allocation allocation = new Allocation(generation, physicalClusterDisplayId, copied, dpi,
                 live, new Handler(mainLooper), context, manager, target, nativeTarget,
                 "overdrive_layout_" + generation + "_" + android.os.Process.myPid()
-                        + "_" + safeName(slotId) + "_" + NAMES.incrementAndGet());
+                        + "_" + safeName(slotId) + "_" + NAMES.incrementAndGet(), appOverlay);
         if (!allocation.main.post(allocation::attach)) {
             allocation.cancelled.set(true);
             allocation.cleaned = true; // No runnable or resource was admitted.
@@ -282,6 +308,7 @@ public final class ClusterLayoutSurfaceHost {
         final Display target;
         final ClusterDisplaySnapshot nativeTarget;
         final String name;
+        final boolean appOverlay;
         final AtomicBoolean cancelled = new AtomicBoolean();
         final CountDownLatch ready = new CountDownLatch(1);
         volatile boolean cleaned;
@@ -299,7 +326,7 @@ public final class ClusterLayoutSurfaceHost {
 
         Allocation(long generation, int physicalDisplayId, Rect rect, int dpi, BooleanSupplier live,
                 Handler main, Context context, DisplayManager manager, Display target,
-                ClusterDisplaySnapshot nativeTarget, String name) {
+                ClusterDisplaySnapshot nativeTarget, String name, boolean appOverlay) {
             this.generation = generation;
             this.physicalDisplayId = physicalDisplayId;
             this.rect = new Rect(rect);
@@ -311,6 +338,7 @@ public final class ClusterLayoutSurfaceHost {
             this.target = target;
             this.nativeTarget = nativeTarget;
             this.name = name;
+            this.appOverlay = appOverlay;
         }
 
         boolean admitted() { return !cancelled.get() && isSupported() && safeLive(live); }
@@ -320,7 +348,10 @@ public final class ClusterLayoutSurfaceHost {
             attaching = true;
             try {
                 if (nativeTarget != null) {
-                    nativeSurface = new ClusterLayoutNativeSurface(name, rect, nativeTarget);
+                    nativeSurface = appOverlay
+                            ? new ClusterLayoutNativeSurface(name, rect, nativeTarget,
+                                    ClusterLayoutNativeSurface.APP_OVERLAY_Z)
+                            : new ClusterLayoutNativeSurface(name, rect, nativeTarget);
                     nativeSurface.create();
                     surfaceReady(nativeSurface.surface());
                     if (!admitted()) { fail("slot_generation_cancelled"); return; }
