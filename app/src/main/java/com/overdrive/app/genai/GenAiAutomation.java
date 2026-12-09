@@ -332,7 +332,8 @@ public final class GenAiAutomation {
 
     private static boolean isForbiddenType(String raw) {
         String type = raw == null ? "" : raw.trim().toLowerCase();
-        return type.contains("shell") || "actiongroup".equals(type);
+        // Send command to app is gated by the automation shell switch like shell itself.
+        return type.contains("shell") || "actiongroup".equals(type) || "appcommand".equals(type);
     }
 
     private static JSONObject compactCatalogOption(
