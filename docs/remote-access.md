@@ -104,6 +104,27 @@ for the disabled roster. Other Bluetooth users or the firmware may still
 connect independently. A phone-only setup cannot use this mode in place of
 a supported physical key fob.
 
+### Key fob proximity in Automations
+
+On supported vehicles, **Key Fob Proximity** is a separate trigger and condition
+with Near, Away and Unknown values. Enable Proximity and physical key fob
+detection, then leave Learning mode only after supervised observation. Neither
+a trusted phone nor key fob departure locking is required. Near is recent
+vehicle-reported detection, not a continuous distance measurement. A confirmed
+unlock can retain Near for entry for up to 15 seconds from the detection while
+fresh scope/heartbeats continue. Relocking, power-on, invalid or stale evidence
+end the entry window. Away requires a fresh vehicle absence report; silence
+does not imply Away. Expired evidence is hidden without a new trigger edge;
+actual source loss or an ineligible scope invalidates previously seen evidence.
+After a confirmed Proximity lock, Near is suppressed until a fresh native Away
+or the configured post-lock quiet deadline. BYD100F and the D50F experiment
+do not publish actionable evidence.
+
+For arrival power-on, use Near together with confirmed power Off, central lock
+Unlocked, driver door Open and an arrival-only arm/disarm variable. Start with
+a non-actuating rule and validate the signal and timing on the parked vehicle
+before enabling power-on. Do not use this signal alone to lock or power off.
+
 ### Can phone proximity work without a connection?
 
 Bluetooth Low Energy (BLE) scan results can contain advertisement RSSI without
