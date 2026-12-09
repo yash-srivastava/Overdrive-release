@@ -624,6 +624,9 @@ public class Conditions {
         // (mirrors VariableCondition), keyed identically to BydEvent.mqttTrigger.
         addCondition(new MqttTriggerCondition(
                 new Label("mqttTrigger", "automation.mqtt_trigger"), "automation.mqtt_trigger_description"));
+        // Where an app's window is visible, and Android's audio mode: read live (condition-only).
+        addCondition(new AppWindowCondition());
+        addCondition(new AudioModeCondition());
         // ── SafeKeep backup signals (published only while SafeKeep is on) ──
         addCondition(new EventCondition(
                 new Label("safeKeepState", "automation.safekeep_state"),
@@ -710,16 +713,20 @@ public class Conditions {
                 }
                 String category = com.overdrive.app.automation.AutomationCategories.forId(
                         condition.getLabel().getId());
-                JSONObject triggerJson = condition.toJson();
-                triggerJson.remove("comparator");
-                triggerJson.remove("value");
-                triggerJson.put("category", category); // cosmetic grouping only
-                triggersList.put(triggerJson);
+                if (condition.canTrigger()) {
+                    JSONObject triggerJson = condition.toJson();
+                    triggerJson.remove("comparator");
+                    triggerJson.remove("value");
+                    triggerJson.put("category", category); // cosmetic grouping only
+                    triggersList.put(triggerJson);
+                }
 
-                // Requires a new copy as removing keys will mutate the object
-                JSONObject conditionJson = condition.toJson();
-                conditionJson.put("category", category);
-                conditionsList.put(conditionJson);
+                if (condition.canCondition()) {
+                    // Requires a new copy as removing keys will mutate the object
+                    JSONObject conditionJson = condition.toJson();
+                    conditionJson.put("category", category);
+                    conditionsList.put(conditionJson);
+                }
             }
             triggers.put("options", triggersList);
             conditions.put("options", conditionsList);
