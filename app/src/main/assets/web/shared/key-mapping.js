@@ -667,6 +667,8 @@ window.KM = (function () {
     var state = {
         enabled: false,
         allowAdvanced: false,
+        exclusiveCapture: false,
+        exclusiveCaptureActive: false,
         doubleTapWindowMs: 450,
         bindings: [],
         a11yEnabled: false,
@@ -761,6 +763,11 @@ window.KM = (function () {
                 if (seq > loadLast) loadLast = seq;
                 state.enabled = !!s.enabled;
                 state.allowAdvanced = !!s.allowAdvanced;
+                state.exclusiveCapture = !!s.exclusiveCapture;
+                state.exclusiveCaptureActive = !!s.exclusiveCaptureActive;
+                state.modelId = s.modelId || '';
+                state.modelConfirmed = !!s.modelConfirmed;
+                state.modelAcknowledged = !!s.modelAcknowledged;
                 if (typeof s.doubleTapWindowMs === 'number') state.doubleTapWindowMs = s.doubleTapWindowMs;
                 state.bindings = (s.bindings && s.bindings.length) ? s.bindings : [];
                 state.a11yEnabled = !!s.a11yEnabled;
@@ -865,6 +872,11 @@ window.KM = (function () {
     function paint() {
         $('kmEnable').checked = state.enabled;
         $('kmAllowAdvanced').checked = state.allowAdvanced;
+        var exc = $('kmExclusiveCapture');
+        if (exc) exc.checked = state.exclusiveCapture;
+        var excStatus = $('kmExclusiveStatus');
+        if (excStatus) excStatus.textContent = !state.exclusiveCapture ? ''
+            : '(' + tr(state.exclusiveCaptureActive ? 'keymap.exclusive_capture_active' : 'keymap.exclusive_capture_waiting') + ')';
         // Double-tap window slider + live read-out (seconds, 1 decimal).
         var dtRange = $('kmDoubleTapWindow');
         if (dtRange) dtRange.value = state.doubleTapWindowMs;
@@ -1189,7 +1201,21 @@ window.KM = (function () {
         if (blocked()) { paint(); return; }
         state.enabled = $('kmEnable').checked;
         state.allowAdvanced = $('kmAllowAdvanced').checked;
+        var exc = $('kmExclusiveCapture');
+        var ack = false;
+        if (exc) {
+            // Turning it on for a model it was not confirmed on: explain and ask once, like seat
+            // positions. The daemon is the authority (it stores it off and says needsModelAck).
+            if (exc.checked && !state.exclusiveCapture && !state.modelConfirmed && !state.modelAcknowledged) {
+                var msg = tr('keymap.exclusive_unconfirmed').replace('{0}', state.modelId || tr('keymap.exclusive_no_model'));
+                if (!window.confirm(msg)) { exc.checked = false; return; }
+                ack = true;
+            }
+            state.exclusiveCapture = exc.checked;
+        }
         persist(function (ok, d) {
+            if (d && typeof d.exclusiveCapture === 'boolean') state.exclusiveCapture = d.exclusiveCapture;
+            if (d && typeof d.modelAcknowledged === 'boolean') state.modelAcknowledged = d.modelAcknowledged;
             if (ok) {
                 // The daemon echoes the EFFECTIVE allowAdvanced. It drops the flag rather
                 // than failing the save when the caller may not arm shell, so adopt what
@@ -1225,7 +1251,7 @@ window.KM = (function () {
             // landed, so we leave state at the user's intent and only toast — the
             // pre-existing behaviour. Re-reading asynchronously would race a newer save
             // and could repaint a stale value, which persist() would then write back.
-        });
+        }, ack);
     }
 
     // Double-tap window slider: update the live read-out on every input tick (no
@@ -1247,7 +1273,7 @@ window.KM = (function () {
         });
     }
 
-    function persist(cb) {
+    function persist(cb, ack) {
         if (!configLoaded) { if (cb) cb(false, null); return; }
         fetch('/api/keymap/config', {
             method: 'POST',
@@ -1255,6 +1281,8 @@ window.KM = (function () {
             body: JSON.stringify({
                 enabled: state.enabled,
                 allowAdvanced: state.allowAdvanced,
+                exclusiveCapture: state.exclusiveCapture,
+                ack: !!ack,
                 doubleTapWindowMs: state.doubleTapWindowMs,
                 bindings: state.bindings
             })

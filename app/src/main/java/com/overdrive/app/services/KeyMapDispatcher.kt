@@ -779,8 +779,13 @@ object KeyMapDispatcher {
                                 // Arm the guard BEFORE injecting so the round-tripped event
                                 // (which may arrive before the injecting call even returns)
                                 // is recognised and passed through, not re-processed.
-                                injectGuard.add(keyCode)
-                                injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
+                                // Not under exclusive capture: the daemon replays through
+                                // its uinput clone, which the a11y service ignores, so no
+                                // event comes back to clear the guard.
+                                if (!com.overdrive.app.keygrab.KeyGrabBridge.isActive()) {
+                                    injectGuard.add(keyCode)
+                                    injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
+                                }
                                 true
                             } else false
                         } else false
