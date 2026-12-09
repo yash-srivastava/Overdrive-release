@@ -92,6 +92,30 @@ public class BarHostBydWritesContractTest {
                 "autoHidden = want;", "applyByd(why);", "if (!want) layoutBar();", "publishAndSend();");
     }
 
+    @Test
+    public void theCoverWritesNothingAndTheReturnKeepsThePark() throws IOException {
+        String src = read("app/src/main/java/com/overdrive/app/rails/bar/BarHost.java");
+        // lv2-reverse: the cover over BYD's bar is our own window only; it never touches display 0.
+        String cover = body(src, "private void updateCover() {");
+        assertFalse(cover.contains("applyByd"));
+        assertFalse(cover.contains("byd.apply("));
+        assertFalse(cover.contains("byd.restore("));
+        assertFalse(cover.contains("BarSystem.setOverscan"));
+        assertFalse(cover.contains("BarSystem.globalPut"));
+        // Back after BYD's screen, BYD's bar still parked as before: parked it stays before the band is applied, so
+        // that write finds nothing to change.
+        assertOrdered(body(src, "private void setAutoHidden(boolean want, String why) {"),
+                "if (!want && parkKeptAfterHold()) {", "parked = true;", "cancelPark();", "applyByd(why);",
+                "updateCover();", "publishAndSend();");
+        assertTrue(body(src, "private boolean parkKeptAfterHold() {").contains("!bydDefer.held()"));
+        // While it covers, the band window keeps the band's frame instead of shrinking to the edge strip.
+        assertTrue(body(src, "private void layoutBar() {").contains("boolean edge = autoHidden && !revealed && !coverOn;"));
+        // In R its touches stop at the cover (none reaches BYD's bar under it); never with our bar down.
+        assertTrue(cover.contains("BarNativeScreens.coverSwallows(want, held, reverseFresh)"));
+        assertTrue(body(src, "private void layoutBar() {").contains("BarNativeScreens.barTouchable(nativeHold.held(), coverSwallows)"));
+        assertTrue(body(src, "private void bringDown(String why) {").contains("windows.setCover(BarContract.SURFACE_BAR, false, false)"));
+    }
+
     // ── Source helpers ───────────────────────────────────────────────────────────────────────────────────────────
 
     /** The declaration (at four spaces' indent) that holds {@code index}, trimmed. */
