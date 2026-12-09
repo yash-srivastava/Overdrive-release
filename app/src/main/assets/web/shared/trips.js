@@ -714,6 +714,10 @@ const TRIPS = {
         this._liveTripShown = true;
         card.style.display = '';
         const t = (k, v) => BYD.i18n.t(k, v);
+        // stopped in P while the trip waits to end: the figures have stopped, so say so
+        const parked = trip.parked === true;
+        if (parked) card.classList.add('is-parked'); else card.classList.remove('is-parked');
+        this.setEl('liveTripTitle', t(parked ? 'trip.live.title_parked' : 'trip.live.title'));
         const cur = trip.currency || this.currency || '$';
         const money = (n) => BYD.units.money(Number(n || 0), cur, 2);
         const priced = trip.cost > 0 || trip.electricityRate > 0 || trip.fuelPricePerL > 0;

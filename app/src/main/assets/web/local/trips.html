@@ -701,11 +701,12 @@
             .summary-stat-value { font-size: 20px; }
         }
 
-        /* Live trip: the trip under way and its cost so far, on the period tiles. */
+        /* Live trip: the trip under way and its cost so far, on the period tiles.
+           Spacing is plain margins: the car WebViews (Chrome 58 to 70) have neither flex gap
+           nor logical margins. */
         .live-trip-head {
             display: flex;
             align-items: center;
-            gap: 8px;
             margin-bottom: 10px;
             font-size: 16px;
             font-weight: 600;
@@ -716,14 +717,21 @@
             height: 10px;
             border-radius: 50%;
             background: var(--success);
+            margin-right: 8px;
+            flex: 0 0 auto;
             animation: live-trip-pulse 2s ease-in-out infinite;
         }
+        [dir="rtl"] .live-trip-dot { margin-right: 0; margin-left: 8px; }
+        /* stopped in P with the trip about to end: a still, grey dot */
+        .live-trip-card.is-parked .live-trip-dot { background: var(--on-surface-variant); animation: none; }
         .live-trip-since {
-            margin-inline-start: auto;
+            margin-left: auto;
+            padding-left: 8px;
             font-size: var(--fs-caption);
             font-weight: 500;
             color: var(--on-surface-variant);
         }
+        [dir="rtl"] .live-trip-since { margin-left: 0; margin-right: auto; padding-left: 0; padding-right: 8px; }
         .live-trip-split {
             margin: 8px 0 0;
             font-size: var(--fs-caption);
@@ -2709,7 +2717,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-fuelfills1-livecost1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-fuelfills1-livecost2"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

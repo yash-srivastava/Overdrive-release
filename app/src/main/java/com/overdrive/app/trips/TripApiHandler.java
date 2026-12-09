@@ -1427,11 +1427,25 @@ public class TripApiHandler {
         } catch (Exception e) {
             logger.debug("Live trip unavailable: " + e.getMessage());
         }
-        return currentTripJson(trip);
+        boolean parked = false;
+        try {
+            parked = trip != null && manager.isLiveTripParked();
+        } catch (Exception e) {
+            logger.debug("Live trip park state unavailable: " + e.getMessage());
+        }
+        return currentTripJson(trip, parked);
     }
 
-    /** The live trip card's figures: distance, time, energy, fuel and cost so far. */
+    /** The live trip card's figures for a trip that is being driven. */
     static JSONObject currentTripJson(TripRecord trip) throws Exception {
+        return currentTripJson(trip, false);
+    }
+
+    /**
+     * The live trip card's figures: distance, time, energy, fuel and cost so far. {@code parked}
+     * is true while the car is stopped in P and the trip is waiting out the park debounce.
+     */
+    static JSONObject currentTripJson(TripRecord trip, boolean parked) throws Exception {
         JSONObject response = new JSONObject();
         response.put("success", true);
         response.put("active", trip != null);
@@ -1439,6 +1453,7 @@ public class TripApiHandler {
         double kwh = trip.getResolvedEnergyKwh();
         JSONObject live = new JSONObject();
         live.put("startTime", trip.startTime);
+        live.put("parked", parked);
         live.put("durationSeconds", trip.durationSeconds);
         live.put("distanceKm", roundTo(trip.distanceKm, 2));
         live.put("energyKwh", roundTo(kwh, 2));

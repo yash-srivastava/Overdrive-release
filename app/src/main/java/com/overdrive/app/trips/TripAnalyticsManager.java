@@ -374,6 +374,12 @@ public class TripAnalyticsManager {
         return trip;
     }
 
+    /** True while the trip under way is stopped in P and waiting out the park debounce. */
+    public boolean isLiveTripParked() {
+        TripDetector d = detector;
+        return d != null && isTripActive() && d.getParkStartTime() > 0;
+    }
+
     /**
      * Display copy of the active trip with its progress so far (distance, duration, energy/km),
      * or null when no trip is active. The active record itself only gains these at finalize.

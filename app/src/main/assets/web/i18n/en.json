@@ -2265,6 +2265,7 @@
     },
     "live": {
       "title": "Driving now",
+      "title_parked": "Parked, trip ending",
       "since": "Since {time}",
       "cost": "Cost so far",
       "distance": "Distance",

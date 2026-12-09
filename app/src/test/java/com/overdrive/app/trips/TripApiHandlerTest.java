@@ -181,6 +181,9 @@ public class TripApiHandlerTest {
         assertEquals(0.233, figures.getDouble("costPerKm"), 0.0001);
         assertEquals("NZ$", figures.getString("currency"));
         assertEquals(71.5, figures.getDouble("socNow"), 0.001);
+        assertFalse(figures.getBoolean("parked"));
+        // stopped in P while the trip waits to end
+        assertTrue(TripApiHandler.currentTripJson(trip, true).getJSONObject("trip").getBoolean("parked"));
 
         // the first 100 m: no rate per km yet
         trip.distanceKm = 0.05;
