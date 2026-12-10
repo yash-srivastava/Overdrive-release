@@ -65,6 +65,8 @@ object CardCatalog {
         Kind("climate", R.string.glass_card_climate, Group.NEW, ALL_SHAPES, span(3, 2), face = ::ClimateFace),
         // lv2-weather: small (a pill, a strip or a 2×2 square), medium (a card) and large, the sky drawn live
         Kind("weather", R.string.glass_card_weather, Group.NEW, ALL_SHAPES, span(4, 2), maxCols = 8, face = ::WeatherFace),
+        // the time and date, large: a strip, a card or a large card
+        Kind("clock", R.string.glass_card_clock, Group.NEW, WIDE, span(6, 2), maxCols = 12, face = ::ClockFace),
         Kind("music", R.string.glass_card_music, Group.NEW, ALL_SHAPES, span(2, 2), maxRows = 5, face = ::MusicFace),
         Kind("phone", R.string.glass_card_phone, Group.NEW, ALL_SHAPES, span(3, 2), face = ::PhoneFace),
         Kind("places", R.string.glass_card_where_to, Group.NEW, ALL_SHAPES, span(3, 2), face = ::PlacesFace),

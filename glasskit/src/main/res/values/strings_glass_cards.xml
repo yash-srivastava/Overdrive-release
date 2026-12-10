@@ -28,6 +28,7 @@
     <string name="glass_card_target">Charge target</string>
     <string name="glass_card_lock">Lock</string>
     <string name="glass_card_boot">Boot</string>
+    <string name="glass_card_clock">Clock</string>
     <string name="glass_card_windows">Windows</string>
     <string name="glass_card_find_car">Find car</string>
     <string name="glass_card_app">App</string>
