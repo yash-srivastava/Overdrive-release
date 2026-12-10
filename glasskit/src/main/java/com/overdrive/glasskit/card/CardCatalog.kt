@@ -31,6 +31,12 @@ object CardCatalog {
         /** The largest span it still uses well. */
         val maxCols: Int = 12,
         val maxRows: Int = 4,
+        /**
+         * The looks an owner can pick for this kind ([CardStyle]): no glass behind it ([CardStyle.Option.GLASS]) only
+         * for a kind of large figures and few words, which stays legible on a photo with its halo alone; a dense card,
+         * or one whose controls need the glass to be seen and pressed, keeps its glass. None for most.
+         */
+        val styles: Set<CardStyle.Option> = emptySet(),
         internal val face: (Context) -> CardFace,
     ) {
         fun allows(span: GlassSpan): Boolean =
@@ -48,15 +54,20 @@ object CardCatalog {
 
     private fun span(c: Int, r: Int) = GlassSpan(c, r)
 
+    /** No glass behind it: its large figures on the wallpaper. */
+    private val BARE = setOf(CardStyle.Option.GLASS)
+    /** The Clock: every look ([CardStyle]). */
+    private val CLOCK_STYLES = CardStyle.Option.entries.toSet()
+
     val KINDS: List<Kind> = listOf(
         // the glass widgets
-        Kind("battery", R.string.glass_card_battery, Group.GLASS, ALL_SHAPES, span(5, 2), face = ::BatteryFace),
+        Kind("battery", R.string.glass_card_battery, Group.GLASS, ALL_SHAPES, span(5, 2), styles = BARE, face = ::BatteryFace),
         Kind("charging", R.string.glass_card_charging, Group.GLASS, ALL_SHAPES, span(7, 2), face = ::ChargingFace),
         Kind("trip", R.string.glass_card_last_trip, Group.GLASS, ALL_SHAPES, span(5, 2), face = ::TripFace),
         Kind("drive", R.string.glass_card_drive_live, Group.GLASS, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.CARD, GlassShape.LARGE), span(4, 2), face = ::DriveFace),
         Kind("dynamics", R.string.glass_card_dynamics, Group.GLASS, ALL_SHAPES, span(3, 2), face = ::DynamicsFace),
         Kind("roadsense", R.string.glass_card_roadsense, Group.GLASS, NO_PILL, span(3, 2), maxRows = 3, face = ::RoadFace),
-        Kind("power", R.string.glass_card_power, Group.GLASS, ALL_SHAPES, span(3, 2), face = ::PowerFace),
+        Kind("power", R.string.glass_card_power, Group.GLASS, ALL_SHAPES, span(3, 2), styles = BARE, face = ::PowerFace),
         // small (a 2×2 square), medium (a card) and large (the car from above beside the keys), and a strip
         Kind("controls", R.string.glass_card_controls, Group.GLASS, NO_PILL, span(5, 2), maxRows = 4, face = ::ControlsFace),
         Kind("shortcuts", R.string.glass_card_shortcuts, Group.GLASS, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD), span(3, 2), maxRows = 3, face = ::ShortcutsFace),
@@ -66,13 +77,13 @@ object CardCatalog {
         // lv2-weather: small (a pill, a strip or a 2×2 square), medium (a card) and large, the sky drawn live
         Kind("weather", R.string.glass_card_weather, Group.NEW, ALL_SHAPES, span(4, 2), maxCols = 8, face = ::WeatherFace),
         // the time and date, large: a strip, a card or a large card
-        Kind("clock", R.string.glass_card_clock, Group.NEW, WIDE, span(6, 2), maxCols = 12, face = ::ClockFace),
+        Kind("clock", R.string.glass_card_clock, Group.NEW, WIDE, span(6, 2), maxCols = 12, styles = CLOCK_STYLES, face = ::ClockFace),
         Kind("music", R.string.glass_card_music, Group.NEW, ALL_SHAPES, span(2, 2), maxRows = 5, face = ::MusicFace),
         Kind("phone", R.string.glass_card_phone, Group.NEW, ALL_SHAPES, span(3, 2), face = ::PhoneFace),
         Kind("places", R.string.glass_card_where_to, Group.NEW, ALL_SHAPES, span(3, 2), face = ::PlacesFace),
         Kind("departure", R.string.glass_card_departure, Group.NEW, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD, GlassShape.LARGE), span(3, 2), maxRows = 3, face = ::DepartureFace),
         Kind("sentry", R.string.glass_card_sentry, Group.NEW, ALL_SHAPES, span(4, 2), maxRows = 3, face = ::SentryFace),
-        Kind("speed", R.string.glass_card_speed, Group.NEW, ALL_SHAPES, span(2, 2), face = ::SpeedFace),
+        Kind("speed", R.string.glass_card_speed, Group.NEW, ALL_SHAPES, span(2, 2), styles = BARE, face = ::SpeedFace),
         Kind("session", R.string.glass_card_session, Group.NEW, WIDE, span(7, 2), maxRows = 3, face = ::SessionFace),
         Kind("wait", R.string.glass_card_wait, Group.NEW, setOf(GlassShape.STRIP, GlassShape.CARD, GlassShape.LARGE), span(5, 2), maxRows = 3, face = ::WaitFace),
         Kind("target", R.string.glass_card_target, Group.NEW, setOf(GlassShape.STRIP, GlassShape.CARD, GlassShape.LARGE), span(5, 2), maxRows = 3, face = ::TargetFace),

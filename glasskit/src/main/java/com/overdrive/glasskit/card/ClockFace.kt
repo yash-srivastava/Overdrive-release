@@ -19,6 +19,10 @@ import kotlin.math.max
  * size never changes from one minute to the next. Display tracking for the time, its colon lifted onto the figures'
  * centre, the AM/PM's caps level with the figures' tops, and the time's and the date's ink lined up on one left edge.
  *
+ * The owner's style ([CardStyle]): the weight (Light, Regular as above, Bold), the alignment (each line's ink on the
+ * left or the right edge, or centred), the date line and the AM/PM shown or not (the time alone is centred in the card),
+ * and the time in the ink or the accent. With no glass behind it, it draws in [CardBare]'s inks over its halo.
+ *
  * The head unit's own clock: it never fogs while core is away. It formats once a minute (on a tick posted for the
  * next minute while it shows) and draws three runs of the time, the AM/PM and the date, allocating nothing per frame.
  */
@@ -35,6 +39,8 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
     private var time = ""
     private var colonAt = -1
     private var ampm = ""
+    /** The AM/PM said aloud: there even when it isn't shown, so the time is never ambiguous. */
+    private var ampmSaid = ""
     private var date: CharSequence = ""
     private var dateSrc = ""
     private var dateLaid = -1
@@ -71,12 +77,12 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
         room = w - pad * 2f
         val s = ClockText.sizes(h / u)
         types(s[0], s[1])
-        // the widest time this card shows (two figures each side of the colon, and the longer AM/PM in 12 hours) sets
+        // the widest time this card shows (two figures each side of the colon, and the longer AM/PM where it shows) sets
         // the sizes once: they never move with the minutes
         var widest = 0f
         for (i in DIGITS.indices) widest = max(widest, timeP.measureText(DIGITS, i, i + 1))
         var timeW = widest * 4f + timeP.measureText(":")
-        if (!is24) timeW += gapAfterTime() + max(ampmP.measureText(am), ampmP.measureText(pm))
+        if (!is24 && cardStyle.amPm) timeW += gapAfterTime() + max(ampmP.measureText(am), ampmP.measureText(pm))
         if (timeW > room && timeW > 0f) {
             val k = room / timeW
             types(s[0] * k, s[1] * k)
@@ -94,24 +100,24 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
         ampmP.getTextBounds(CAPS, 0, CAPS.length, bounds)
         val ampmTop = bounds.top.toFloat()
 
-        // the time over the date, the pair centred in the card: as far apart as the date's caps are tall
-        val gap = -dateTop
-        val group = -figTop + gap + -dateTop
-        val top = (h - group) / 2f
-        timeBase = top - figTop
-        dateBase = timeBase + gap - dateTop
+        // the time over the date, the pair centred in the card, as far apart as the date's caps are tall (the time
+        // alone when the date is off)
+        timeBase = ClockText.timeBase(h, figTop, dateTop, cardStyle.date)
+        dateBase = ClockText.dateBase(timeBase, dateTop)
         ampmBase = timeBase + figTop - ampmTop
         minuteKey = Long.MIN_VALUE
         layoutGen++
         refresh(clockNow())
     }
 
-    /** Sets the three paints for a [timeD] and [dateD] design px time and date. */
+    /** Sets the three paints for a [timeD] and [dateD] design px time and date, in the style's weight and colour. */
     private fun types(timeD: Float, dateD: Float) {
-        type(timeP, MEDIUM, timeD, TIME_TRACKING); timeP.color = t.ink
+        val wt = cardStyle.weight
+        type(timeP, ClockText.timeWeight(wt), timeD, ClockText.timeTracking(wt))
+        timeP.color = if (cardStyle.accent) t.accent else t.ink
         timeP.fontFeatureSettings = TIME_FEATURES
-        type(ampmP, SEMIBOLD, timeD * ClockText.AM_PM, 0.04f); ampmP.color = t.ink2
-        type(dateP, SEMIBOLD, dateD, 0.08f); dateP.color = t.ink2
+        type(ampmP, ClockText.smallWeight(wt), timeD * ClockText.AM_PM, 0.04f); ampmP.color = t.ink2
+        type(dateP, ClockText.smallWeight(wt), dateD, ClockText.dateTracking(wt)); dateP.color = t.ink2
     }
 
     private fun gapAfterTime() = timeP.textSize * 0.08f
@@ -127,13 +133,25 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         time = ClockText.time(hour, cal.get(Calendar.MINUTE), is24)
         colonAt = time.indexOf(':')
-        ampm = ClockText.amPm(hour, is24, locale)
+        ampmSaid = ClockText.amPm(hour, is24, locale)
+        ampm = if (cardStyle.amPm) ampmSaid else ""
         hoursW = timeP.measureText(time, 0, colonAt)
         colonW = timeP.measureText(time, colonAt, colonAt + 1)
         minutesW = timeP.measureText(time, colonAt + 1, time.length)
-        // the first figure's ink, not its advance, on the card's text edge (a big figure's side bearing shows)
+        // the first figure's ink, not its advance, on the card's text edge (a big figure's side bearing shows); right
+        // or centred, the line's last ink (the AM/PM's, else the last figure's) too
         timeP.getTextBounds(time, 0, 1, bounds)
-        timeX = pad - bounds.left
+        val inkL = bounds.left.toFloat()
+        timeX = if (cardStyle.align == CardStyle.Align.LEFT) pad - inkL else {
+            val inkR = if (ampm.isNotEmpty()) {
+                ampmP.getTextBounds(ampm, 0, ampm.length, bounds)
+                hoursW + colonW + minutesW + ampmGap + bounds.right
+            } else {
+                timeP.getTextBounds(time, colonAt + 1, time.length, bounds)
+                hoursW + colonW + bounds.right
+            }
+            ClockText.lineX(cardStyle.align, w, pad, inkL, inkR)
+        }
         val d = ClockText.date(cal.get(Calendar.DAY_OF_WEEK), cal.get(Calendar.DAY_OF_MONTH), cal.get(Calendar.MONTH), locale)
         if (d != dateSrc || dateLaid != layoutGen) {
             dateSrc = d
@@ -141,15 +159,23 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
             date = ellipsize(d, dateP, room)
             dateX = pad
             if (date.isNotEmpty()) {
-                val first = date.toString()
-                dateP.getTextBounds(first, 0, 1, bounds)
-                if (!bounds.isEmpty) dateX = pad - bounds.left
+                val line = date.toString()
+                if (cardStyle.align == CardStyle.Align.LEFT) {
+                    dateP.getTextBounds(line, 0, 1, bounds)
+                    if (!bounds.isEmpty) dateX = pad - bounds.left
+                } else {
+                    dateP.getTextBounds(line, 0, line.length, bounds)
+                    if (!bounds.isEmpty) dateX = ClockText.lineX(cardStyle.align, w, pad, bounds.left.toFloat(), bounds.right.toFloat())
+                }
             }
         }
         view?.contentDescription = describe()
     }
 
-    override fun describe(): CharSequence = if (ampm.isEmpty()) "$time, $dateSrc" else "$time $ampm, $dateSrc"
+    override fun describe(): CharSequence {
+        val said = if (ampmSaid.isEmpty()) time else "$time $ampmSaid"
+        return if (cardStyle.date) "$said, $dateSrc" else said
+    }
 
     override fun draw(c: Canvas) {
         if (w <= 0f || h <= 0f) return // not laid out yet
@@ -167,7 +193,7 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
             x += minutesW
             if (ampm.isNotEmpty()) c.drawText(ampm, 0, ampm.length, x + ampmGap, ampmBase, ampmP)
         }
-        if (date.isNotEmpty()) c.drawText(date, 0, date.length, dateX, dateBase, dateP)
+        if (cardStyle.date && date.isNotEmpty()) c.drawText(date, 0, date.length, dateX, dateBase, dateP)
         // the next minute, while in sight
         val v = view
         if (v != null && !env.hidden) {
@@ -194,8 +220,6 @@ class ClockFace(ctx: Context) : CardFace(ctx) {
         private const val DIGITS = "0123456789"
         /** Latin caps: where the date's and the AM/PM's tops are. */
         private const val CAPS = "HMX"
-        /** Display tracking for the big figures. */
-        private const val TIME_TRACKING = -0.025f
         /** Proportional lining figures: the time reads as a word, not a column of digits. */
         private const val TIME_FEATURES = "'pnum' 1, 'lnum' 1"
 

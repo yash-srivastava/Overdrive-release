@@ -55,6 +55,59 @@ object ClockText {
         return out.toString().uppercase(locale)
     }
 
+    // ── the owner's style (CardStyle) ─────────────────────────────────────────────────────────
+
+    /** The time's weight: Regular is the card's first look (500), Light the light face (300), Bold 700. */
+    fun timeWeight(w: CardStyle.Weight): Int = when (w) {
+        CardStyle.Weight.LIGHT -> 300
+        CardStyle.Weight.REGULAR -> 500
+        CardStyle.Weight.BOLD -> 700
+    }
+
+    /** The AM/PM's and the date's weight, a step bolder than a light time so they hold up beside it: 500, 600, 700. */
+    fun smallWeight(w: CardStyle.Weight): Int = when (w) {
+        CardStyle.Weight.LIGHT -> 500
+        CardStyle.Weight.REGULAR -> 600
+        CardStyle.Weight.BOLD -> 700
+    }
+
+    /** The time's display tracking (em): the light face's open figures take a little less, the bold ones a little more. */
+    fun timeTracking(w: CardStyle.Weight): Float = when (w) {
+        CardStyle.Weight.LIGHT -> -0.015f
+        CardStyle.Weight.REGULAR -> -0.025f
+        CardStyle.Weight.BOLD -> -0.03f
+    }
+
+    /** The date's tracking (em): wider caps under a light time. */
+    fun dateTracking(w: CardStyle.Weight): Float = when (w) {
+        CardStyle.Weight.LIGHT -> 0.12f
+        CardStyle.Weight.REGULAR -> 0.08f
+        CardStyle.Weight.BOLD -> 0.07f
+    }
+
+    /**
+     * Where a line starts so that its ink, from [inkL] to [inkR] past its start, sits [align]ed in a card [w] wide with
+     * [pad] at each side: on the left edge, the right edge, or centred.
+     */
+    fun lineX(align: CardStyle.Align, w: Float, pad: Float, inkL: Float, inkR: Float): Float = when (align) {
+        CardStyle.Align.LEFT -> pad - inkL
+        CardStyle.Align.RIGHT -> w - pad - inkR
+        CardStyle.Align.CENTRE -> (w - inkL - inkR) / 2f
+    }
+
+    /**
+     * The time's baseline in a card [h] tall, for figures whose tops are [figTop] above it and a date whose caps are
+     * [dateTop] above its own (both negative, as getTextBounds gives them): the time over the date, as far apart as the
+     * date's caps are tall, the pair centred; without the [date], the time alone centred.
+     */
+    fun timeBase(h: Float, figTop: Float, dateTop: Float, date: Boolean): Float {
+        val group = if (date) -figTop - 2f * dateTop else -figTop
+        return (h - group) / 2f - figTop
+    }
+
+    /** The date's baseline under a time on [timeBase] (its caps [dateTop] above it). */
+    fun dateBase(timeBase: Float, dateTop: Float): Float = timeBase - 2f * dateTop
+
     /** The time's and the date's sizes for a card [cardH] tall (design px): [time, date]. */
     fun sizes(cardH: Float): FloatArray {
         val time = min(TIME * cardH, TIME_MAX).coerceAtLeast(0f)
