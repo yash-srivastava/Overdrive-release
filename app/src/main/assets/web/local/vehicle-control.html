@@ -35,7 +35,7 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=33"></script>
+    <script src="../shared/app-shell.js?v=34"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
@@ -607,7 +607,7 @@
                                     </div>
                                     <input type="range" id="chargeCapSlider" class="vc-soc-slider" min="50" max="100" step="5" value="50" aria-label="Charge limit" data-i18n-attr="aria-label:vehicle_control.section_charge_cap" />
                                 </section>
-                                <section class="vc-block vc-block--divider" id="acChargeCurrentSection">
+                                <section class="vc-block vc-block--divider" id="acChargeCurrentSection" data-advanced="1">
                                     <div class="vc-block-head">
                                         <span class="vc-block-title" data-i18n="vehicle_control.section_ac_current">AC current</span>
                                     </div>
@@ -908,7 +908,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8z"/></svg>
                             <span data-i18n="vehicle_control.charging_tab">Charging</span>
                         </button>
-                        <button class="vc-tab" data-panel="panelSound" onclick="VC.togglePanel('panelSound', this)">
+                        <button class="vc-tab" data-panel="panelSound" onclick="VC.togglePanel('panelSound', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <!-- Speaker + sound waves — exterior speaker glyph. -->
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
@@ -983,7 +983,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite65');
+            chain.push('../shared/vehicle-control.js?v=vclite66');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

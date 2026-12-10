@@ -637,13 +637,13 @@ public class VehicleControlAssetTest {
                 + count(html, "data-state=\"3\" disabled")
                 + count(html, "data-state=\"4\" disabled")
                 + count(html, "data-state=\"5\" disabled"));
-        assertTrue(html.contains("vehicle-control.js?v=vclite65"));
+        assertTrue(html.contains("vehicle-control.js?v=vclite66"));
         assertTrue(script.contains("fetch('/api/vehicle/ac-charge-current-limit')"));
         assertTrue(script.contains("fetch('/api/vehicle/v2l')"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/v2l'"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/ac-charge-current-limit'"));
         assertTrue(script.contains("startAcChargeCurrentSync: function()"));
-        assertTrue(script.contains("}, 15 * 1000);"));
+        assertTrue(script.contains("setInterval(tick, 15 * 1000);"));
         assertTrue(script.contains("if (panelId === 'panelCharging')"));
         assertTrue(script.contains("this.fetchAcChargeCurrentLimit();"));
         assertFalse(script.contains(

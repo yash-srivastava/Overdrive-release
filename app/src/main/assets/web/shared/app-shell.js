@@ -1036,6 +1036,8 @@
                 renderCustom();
                 // The revealed element may sit below the fold (the car's first screen) or off a scrolled tab row.
                 var first = customShown && document.querySelector('[data-od-reveal]');
+                // The page opens whatever still hides it (a closed panel) before the scroll.
+                if (first) try { first.dispatchEvent(new CustomEvent('od:reveal', { bubbles: true })); } catch (e) {}
                 if (first) requestAnimationFrame(function () {
                     var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                     try { first.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: still ? 'auto' : 'smooth' }); } catch (e) {}
@@ -1830,6 +1832,7 @@
     window.OverdriveAppShell.uiMode = function () { return uiMode; };
     // setCustomized('remoteKey', [el]) lists that source's [data-advanced] elements whose setting
     // differs from its default; an empty list clears it.
+    // Show dispatches a bubbling 'od:reveal' event on the first revealed element.
     window.OverdriveAppShell.setCustomized = function (source, els) {
         customSets[source] = els ? Array.prototype.slice.call(els) : [];
         renderCustom();
