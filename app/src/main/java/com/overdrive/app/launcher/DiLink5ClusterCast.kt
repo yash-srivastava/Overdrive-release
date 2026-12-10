@@ -3758,8 +3758,13 @@ object DiLink5ClusterCast {
                 )
             }
         } finally {
+            val instrumentCleanupSatisfied = completeInstrumentTeardownCleanup(
+                instrumentRestored,
+                AccMonitor.isAccOn(),
+                DiLink5InstrumentFullSession.hasPendingRestore(),
+            )
             val cleanupComplete = rehomed && densityRestored && hostedReleased &&
-                poweredDown && markerWritten && instrumentRestored
+                poweredDown && markerWritten && instrumentCleanupSatisfied
             val finalReason = if (cleanupComplete) {
                 reason
             } else {
@@ -4005,8 +4010,13 @@ object DiLink5ClusterCast {
                     ) {
                         releaseHostedResources(stoppingGeneration, live?.hostedResourceGeneration ?: 0L)
                     }
+                val instrumentCleanupSatisfied = completeInstrumentTeardownCleanup(
+                    instrumentRestored,
+                    AccMonitor.isAccOn(),
+                    DiLink5InstrumentFullSession.hasPendingRestore(),
+                )
                 val taskCleanupSatisfied = baseTaskCleanupSatisfied &&
-                    densityCleanupSatisfied && hostedCleanupSatisfied && instrumentRestored
+                    densityCleanupSatisfied && hostedCleanupSatisfied && instrumentCleanupSatisfied
                 val appStillMoved = appMayBeMoved && !rehomed
                 if (!cleanupStillOwned(
                         cleanupGeneration, cleanupAbandoned
@@ -5640,7 +5650,25 @@ object DiLink5ClusterCast {
     @JvmStatic
     fun onInstrumentAccOn() {
         operations.execute {
-            if (!recoverInstrumentModeIfIdle()) logger.warn("Sealion 7 instrument restoration remains pending")
+            if (!recoverInstrumentModeIfIdle()) {
+                logger.warn("Sealion 7 instrument restoration remains pending")
+            } else {
+                synchronized(stateLock) {
+                    if (activePackage == null && activeCleanup == null && !stopping &&
+                        phase == SessionPhase.FAILED &&
+                        poweredGeneration == 0L &&
+                        enableIndeterminateGeneration == 0L &&
+                        teardownIndeterminateGeneration == 0L &&
+                        appMovedGeneration == 0L &&
+                        !DiLink5InstrumentFullSession.hasPendingRestore()
+                    ) {
+                        cleanupUncertain = false
+                        phase = SessionPhase.IDLE
+                        lastFailureReason = ""
+                        logger.info("DI5 cluster cast: instrument restoration complete after ACC-on, state recovered to IDLE")
+                    }
+                }
+            }
         }
     }
 
@@ -5714,6 +5742,12 @@ internal fun completeHostedGenerationCleanup(
     releaseResources: () -> Boolean,
 ): Boolean = (densityRestored || !densityLeasePending) &&
     !densityLeasePending && releaseResources()
+
+internal fun completeInstrumentTeardownCleanup(
+    instrumentRestored: Boolean,
+    accOn: Boolean,
+    hasPendingRestore: Boolean,
+): Boolean = instrumentRestored || (!accOn && hasPendingRestore)
 
 internal fun finishHostedResourceCleanup(
     resources: Iterable<Long>,

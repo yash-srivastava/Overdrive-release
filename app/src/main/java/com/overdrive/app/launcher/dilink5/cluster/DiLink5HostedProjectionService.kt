@@ -444,6 +444,7 @@ class DiLink5HostedProjectionService : Service() {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                try { holder.surface.release() } catch (_: Throwable) {}
                 release(generation, bridge)
             }
         }
@@ -543,7 +544,12 @@ class DiLink5HostedProjectionService : Service() {
                 current.windowManager.removeViewImmediate(current.view)
                 true
             } catch (_: Throwable) {
+                try {
+                    current.windowManager.removeView(current.view)
+                } catch (_: Throwable) {}
                 !current.view.isAttachedToWindow && current.view.parent == null
+            } finally {
+                try { current.view.holder.surface.release() } catch (_: Throwable) {}
             }
         }
 
