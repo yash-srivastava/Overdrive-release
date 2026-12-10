@@ -26,9 +26,23 @@ at least one selected zone. The handler revalidates the selected geometry and
 settings before a command; changing settings can invalidate an existing
 decision. Keep an independent way to access the vehicle during acceptance.
 
+## Phone access while powered on in Park
+
+On an explicitly selected DiLink 5 Sealion 7, **Allow phone locking while powered
+on in Park** allows walk-away locking after a witnessed driver exit. Only the
+driver's seat is checked. Passengers or pets can remain in the car with climate
+running. Return unlock has a separate switch that defaults off. Enabling it
+allows a trusted phone's Bluetooth signal to unlock a running car that OverDrive
+locked during this parking session.
+
+During supervised testing, compare the driver-seat and belt readings when the
+driver unbuckles while seated and when the driver actually leaves. Test a return
+without opening a door, and a return to open and close the boot before walking
+away again. Keep the physical key with the tester.
+
 ## Climate preconditioning presets
 
-Automatic proximity actions still require confirmed vehicle power-off. A dashboard
+Ordinary proximity actions require confirmed vehicle power-off. A dashboard
 climate preset can otherwise issue a full local power-on, making proximity unlock
 ineligible even while the car is locked. On supported legacy platforms, when
 monitoring and automatic unlock are enabled outside Learning mode, a locked,

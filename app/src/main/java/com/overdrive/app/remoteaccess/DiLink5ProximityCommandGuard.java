@@ -132,7 +132,8 @@ public final class DiLink5ProximityCommandGuard {
 
     static boolean locallyAllowed(Scope scope, JSONObject settings, long now,
                                   boolean modeCurrent, boolean bluetoothEnabled, boolean onOnly) {
-        return scope != null && (!scope.poweredParked || settings.optBoolean(RemoteAccessSettings.POWERED_PARKED))
+        return scope != null && (!scope.poweredParked || settings.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                && (!"unlock".equals(scope.action) || settings.optBoolean(RemoteAccessSettings.POWERED_RETURN_UNLOCK)))
                 && now >= 0L && now < scope.expiresAt && modeCurrent && !onOnly
                 && bluetoothEnabled && settings.optBoolean("enabled")
                 && !settings.optBoolean("dryRun", true)

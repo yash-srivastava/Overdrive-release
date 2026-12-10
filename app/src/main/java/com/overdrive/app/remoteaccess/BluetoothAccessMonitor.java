@@ -322,6 +322,7 @@ public final class BluetoothAccessMonitor {
         private String lastDiagnostic;
         // This worker's latest camera-daemon safe-zone directive; never shared with another phone's worker.
         private boolean safeZoneBluetoothDisable;
+        private boolean poweredVisitActive;
         private long safeZoneBluetoothDirectiveAtElapsedMs = -1L;
 
         PhoneWorker(String address) {
@@ -444,9 +445,9 @@ public final class BluetoothAccessMonitor {
                     // The watchdog and next phone tick retry; stale directives expire in the shared lease.
                 }
                 // Include native checks and reporting in both sample budgets.
-                // Connected phones need fresh samples for approach confirmation;
-                // disconnected recovery retains its shared three-second spacing.
-                long intervalMs = connected ? CONNECTED_INTERVAL_MS
+                // Keep powered visits on the connected sampling cadence while away.
+                // reconnect.tick independently enforces the shared three-second retry spacing.
+                long intervalMs = connected || poweredVisitActive ? CONNECTED_INTERVAL_MS
                         : BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
                 long sleepMs = Math.max(100, intervalMs
                         - (SystemClock.elapsedRealtime() - cycleStartedMs));
@@ -500,6 +501,7 @@ public final class BluetoothAccessMonitor {
     private boolean publish(Integer raw, boolean connected, String reason, long observedAtElapsedMs,
             BluetoothConnectionStateReader.Snapshot connectionProof, Integer power) {
         HttpURLConnection connection = null;
+        poweredVisitActive = false;
         try {
             JSONObject radio = SharedBluetoothKeepAliveController.runtime(context);
             JSONObject observation = new JSONObject().put("command", "remoteAccessObservation")
@@ -543,6 +545,7 @@ public final class BluetoothAccessMonitor {
                 response = new JSONObject(new String(bytesOut.toByteArray(), StandardCharsets.UTF_8));
             }
             if (!response.optBoolean("success")) return false;
+            poweredVisitActive = response.optBoolean("poweredVisitActive");
             safeZoneBluetoothDisable = response.optBoolean("safeZoneBluetoothDisable", false);
             safeZoneBluetoothDirectiveAtElapsedMs = response.optLong("safeZoneBluetoothDirectiveAtElapsedMs", -1L);
             return safeZoneBluetoothDirectiveAtElapsedMs >= 0;

@@ -203,8 +203,13 @@
                         </label>
                         <label class="ra-rule ra-sealion7-walk-away-rule" id="raPoweredParkedRule" hidden>
                             <span class="ra-rule-icon" aria-hidden="true">P</span>
-                            <span class="ra-rule-copy"><strong id="raPoweredParkedTitle" data-i18n="remote_access.powered_parked">Allow phone locking while powered on in Park</strong><span id="raPoweredParkedDetail" data-i18n="remote_access.powered_parked_desc">Requires local driver input, a driver-seat exit, and closed doors. Take your phone and key with you. Signal strength cannot tell which side of a door the phone is on. Return unlocking requires a lock confirmed during this visit.</span><span id="raPoweredParkedUnavailable" hidden>Waiting for readable driver-seat and Park data.</span></span>
+                            <span class="ra-rule-copy"><strong id="raPoweredParkedTitle" data-i18n="remote_access.powered_parked">Allow phone locking while powered on in Park</strong><span id="raPoweredParkedDetail" data-i18n="remote_access.powered_parked_desc">Requires local driver input, a driver-seat exit, and closed doors. Only the driver seat is monitored. Passengers or pets may still be inside when the car locks. Take your phone and key with you.</span><span id="raPoweredParkedUnavailable" hidden>Waiting for readable driver-seat and Park data.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raPoweredParked" aria-labelledby="raPoweredParkedTitle" aria-describedby="raPoweredParkedDetail raPoweredParkedUnavailable" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-sealion7-walk-away-rule" id="raPoweredReturnUnlockRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v1"/></svg></span>
+                            <span class="ra-rule-copy"><strong id="raPoweredReturnUnlockTitle" data-i18n="remote_access.powered_return_unlock">Allow phone unlock on return while powered on in Park</strong><span id="raPoweredReturnUnlockDetail" data-i18n="remote_access.powered_return_unlock_desc">Requires Automatic lock, Automatic unlock and phone locking while powered on in Park. The returning phone can unlock the car only after a confirmed departure lock during the same visit. Signal strength cannot tell whether a phone is inside or outside the car.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPoweredReturnUnlock" aria-labelledby="raPoweredReturnUnlockTitle" aria-describedby="raPoweredReturnUnlockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
                         <div class="ra-unlock-trigger ra-advanced">
                             <label class="ra-field"><span data-i18n="remote_access.unlock_trigger">Unlock trigger</span>
@@ -378,7 +383,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/remote-access.js?v=46"></script>
+    <script src="../shared/remote-access.js?v=47"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');
