@@ -488,5 +488,7 @@ class SettingsFragment : Fragment() {
         const val KEY_SECTION = "settings_subrail_section"
         const val KEY_FROM_RECORDINGS = "settings_from_recordings"
         const val SECTION_RECORDING = "RECORDING"
+        /** The status overlay's section, with the Remote communication card (the cabin listener's switch). */
+        const val SECTION_OVERLAY = "OVERLAY"
     }
 }

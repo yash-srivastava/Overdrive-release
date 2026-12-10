@@ -55,6 +55,10 @@ final class VoiceEngine implements PcmSink {
 
         void onActivity();
 
+        /** {@link #hearing()} changed: a turn began or ended. Engine thread; must not block. */
+        default void onHearingChanged() {
+        }
+
         /** Test hook for the debug harness: non-null runs the engine dry. The app's own host keeps null. */
         default DryRun dryRun() {
             return null;
@@ -136,6 +140,8 @@ final class VoiceEngine implements PcmSink {
     private volatile VoiceAssistantConfig config;
     private volatile boolean wakeLoaded;
     private volatile boolean wantsCapture;
+    /** A turn runs (any phase but armed): the assistant hears a command, not only its wake word. */
+    private volatile boolean hearing;
 
     final AtomicInteger triggers = new AtomicInteger();
     final AtomicInteger wakes = new AtomicInteger();
@@ -723,6 +729,14 @@ final class VoiceEngine implements PcmSink {
         return thread.isAlive();
     }
 
+    /**
+     * A turn runs, from the wake word (or a press, a Trip Briefing question, a wake-word training) until it ends: the
+     * assistant hears a command, not only its wake word. Whether its capture runs is the capture's to say. Any thread.
+     */
+    boolean hearing() {
+        return hearing;
+    }
+
     /** Asks a Trip Briefing question; the answer, or busy, comes back on {@code sink}. */
     void askBriefing(TripBriefingAsk ask, boolean aiReady, BriefSink sink) {
         // The ask's own clock: the engine may still be loading its models when the car starts.
@@ -890,6 +904,7 @@ final class VoiceEngine implements PcmSink {
         // time it releases on its own way out.
         if (onEngineThread || !thread.isAlive()) releaseAll();
         io.shutdownNow();
+        hearing = false;
         Log.i(TAG, "Voice engine shut down (" + reason + ")");
     }
 
@@ -986,6 +1001,7 @@ final class VoiceEngine implements PcmSink {
                     onAudio(chunk, n, now);
                 }
                 tick(now);
+                tellHearing();
                 if (n == 0) ring.awaitData(20_000_000L);
             }
         } catch (Throwable t) {
@@ -994,6 +1010,14 @@ final class VoiceEngine implements PcmSink {
         } finally {
             shutdown("engine_exit");
         }
+    }
+
+    /** Tells the host when a turn began or ended (events, audio and the tick are the only places phase changes). */
+    private void tellHearing() {
+        boolean h = phase != ARMED;
+        if (h == hearing) return;
+        hearing = h;
+        host.onHearingChanged();
     }
 
     private void loadModels() {

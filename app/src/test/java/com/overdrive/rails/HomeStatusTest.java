@@ -2,6 +2,7 @@ package com.overdrive.rails;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -57,5 +58,51 @@ public class HomeStatusTest {
         assertEquals(a, b);
         assertEquals(a.hashCode(), b.hashCode());
         assertNotEquals(a, c);
+        // a target is part of what a chip is
+        HomeStatus d = HomeStatus.of(new int[] {1, 2}, new int[] {1, 2}, new String[] {"REC", "MIC"},
+                new String[] {null, "assistant_voice"});
+        assertNotEquals(a, d);
+        assertEquals(d, HomeStatus.of(new int[] {1, 2}, new int[] {1, 2}, new String[] {"REC", "MIC"},
+                new String[] {null, "assistant_voice"}));
+        assertEquals(a, HomeStatus.of(new int[] {1, 2}, new int[] {1, 2}, new String[] {"REC", "MIC"},
+                new String[] {null, null}));
+    }
+
+    @Test
+    public void targetsAreOptionalAndOnlyPageNames() {
+        // an older main app sends none: no chip has a target
+        HomeStatus old = HomeStatus.of(new int[] {HomeStatus.KIND_MIC}, new int[] {HomeStatus.TONE_OFF},
+                new String[] {"MIC"});
+        assertNull(old.target(0));
+        assertNull(old.targetOf(HomeStatus.KIND_MIC));
+        HomeStatus s = HomeStatus.of(
+                new int[] {HomeStatus.KIND_REC, HomeStatus.KIND_MIC, HomeStatus.KIND_CLIP, HomeStatus.KIND_TRIP},
+                new int[] {HomeStatus.TONE_LIVE, HomeStatus.TONE_LIVE, HomeStatus.TONE_OFF, HomeStatus.TONE_LIVE},
+                new String[] {"REC", "MIC", "CLIP", "TRIP"},
+                new String[] {"Recordings", "assistant_voice", "../x"});
+        assertEquals(4, s.size());
+        // not a page name: no target, the home's own choice
+        assertNull(s.target(0));
+        assertEquals("assistant_voice", s.target(1));
+        assertEquals("assistant_voice", s.targetOf(HomeStatus.KIND_MIC));
+        assertNull(s.target(2));
+        // a shorter array leaves the rest without
+        assertNull(s.target(3));
+        assertNull(HomeStatus.NONE.targetOf(HomeStatus.KIND_MIC));
+        StringBuilder longName = new StringBuilder();
+        for (int i = 0; i <= HomeStatus.MAX_TARGET; i++) longName.append('a');
+        assertNull(HomeStatus.of(new int[] {HomeStatus.KIND_MIC}, new int[] {HomeStatus.TONE_OFF},
+                new String[] {"MIC"}, new String[] {longName.toString()}).target(0));
+    }
+
+    @Test
+    public void aDroppedChipTakesItsTargetWithIt() {
+        HomeStatus s = HomeStatus.of(
+                new int[] {9, HomeStatus.KIND_MIC},
+                new int[] {HomeStatus.TONE_LIVE, HomeStatus.TONE_LIVE},
+                new String[] {"X", "MIC"},
+                new String[] {"recordings", "remote_communication"});
+        assertEquals(1, s.size());
+        assertEquals("remote_communication", s.target(0));
     }
 }
