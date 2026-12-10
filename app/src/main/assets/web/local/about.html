@@ -10,7 +10,7 @@
     <title data-i18n="about.page_title">About — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=35"></script>
+    <script src="../shared/app-shell.js?v=36"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="manifest" href="/manifest.json">
@@ -896,7 +896,7 @@
             if (share) {
                 share.addEventListener('click', async () => {
                     const text = t('about.support.share_message',
-                        'Check out Overdrive — open-source surveillance & dashcam for BYD: https://overdrive-5lc.pages.dev/');
+                        'Check out Overdrive — open-source dashcam & Sentry for BYD: https://overdrive-5lc.pages.dev/');
                     try {
                         if (navigator.share) {
                             await navigator.share({ text });

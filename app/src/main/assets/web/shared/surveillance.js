@@ -1847,7 +1847,7 @@ BYD.surveillance = {
                 title: t('surveillance.usb_off_confirm_title', 'Turn off USB power?'),
                 body: t('surveillance.usb_off_confirm_body',
                     'The SD card shares the USB power rail, so it will be unpowered while parked. '
-                    + 'Surveillance will be switched to Internal storage so recording keeps working. '
+                    + 'Sentry will be switched to Internal storage so recording keeps working. '
                     + 'You can switch back to the SD card after turning USB power on again.'),
                 confirmLabel: t('surveillance.usb_off_confirm_ok', 'Turn off & use Internal'),
                 cancelLabel: t('common.cancel', 'Cancel'),
@@ -1935,7 +1935,7 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   if (alsoStorage) {
                       BYD.utils.toast(t('surveillance.usb_off_switched_internal',
-                          'USB power off — surveillance now records to Internal storage'), 'success');
+                          'USB power off — Sentry now records to Internal storage'), 'success');
                   } else {
                       const wakeOnly = self.config.keepUsbPowerControl === 'android_wake_only';
                       const msg = wakeOnly
@@ -2394,7 +2394,7 @@ BYD.surveillance = {
             self.config.byd100fParkedSentry = previous;
             if (BYD.utils && BYD.utils.toast) {
                 BYD.utils.toast(t('surveillance.byd100f_parked_sentry_confirm_unavailable',
-                    'Confirmation unavailable — parked surveillance was not enabled'), 'error');
+                    'Confirmation unavailable — Sentry while parked was not enabled'), 'error');
             }
             return;
         }
@@ -2422,7 +2422,7 @@ BYD.surveillance = {
             self.config.byd100fParkedSentry = previous;
             if (BYD.utils && BYD.utils.toast) {
                 BYD.utils.toast(t('surveillance.byd100f_parked_sentry_save_failed',
-                    'Could not save the parked surveillance setting'), 'error');
+                    'Could not save the Sentry while parked setting'), 'error');
             }
         });
     },
@@ -2444,9 +2444,9 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
                       ? t('surveillance.byd100f_parked_sentry_saved_on',
-                          'Parked surveillance enabled (applies from the next switch-off)')
+                          'Sentry while parked enabled (applies from the next switch-off)')
                       : t('surveillance.byd100f_parked_sentry_saved_off',
-                          'Parked surveillance disabled (applies from the next switch-off)');
+                          'Sentry while parked disabled (applies from the next switch-off)');
                   BYD.utils.toast(msg, 'success');
               }
           }).catch(function (error) {
@@ -2460,7 +2460,7 @@ BYD.surveillance = {
               self.applyByd100fParkedSentryUI();
               if (BYD.utils && BYD.utils.toast) {
                   const fallback = error && error.message
-                      ? error.message : 'Could not save the parked surveillance setting';
+                      ? error.message : 'Could not save the Sentry while parked setting';
                   BYD.utils.toast(t(
                       'surveillance.byd100f_parked_sentry_save_failed',
                       fallback), 'error');

@@ -281,7 +281,7 @@
          affect — the pano-vs-dashcam-vs-windshield mixups were the top
          confusion in this dialog. -->
     <string name="camera_ids_pano_title">360 Surround source</string>
-    <string name="camera_ids_pano_caption">The camera the 360 pipeline opens — drives the 2×2 mosaic used by recording (cam_*.mp4), surveillance and live view. Mirrored by the pairing card above.</string>
+    <string name="camera_ids_pano_caption">The camera the 360 pipeline opens — drives the 2×2 mosaic used by recording (cam_*.mp4), Sentry and live view. Mirrored by the pairing card above.</string>
     <string name="camera_ids_oem_title">Forward dashcam source</string>
     <string name="camera_ids_oem_caption">The camera the OEM Dashcam recorder opens for dvr_*.mp4 clips. This is separate from the Windshield role below, which only affects the top view of the Dashcam recording layout.</string>
 
@@ -373,7 +373,7 @@
 
     <!-- Step: choose operating mode (Vehicle ON+OFF vs ON only) -->
     <string name="onboarding_mode_title">When should Overdrive run?</string>
-    <string name="onboarding_mode_body">Choose how Overdrive behaves after you turn the car off.\n\n<b>On &amp; Off</b> keeps watching while parked — surveillance and background monitoring stay active, so the car draws a little power overnight.\n\n<b>On Only</b> fully shuts Overdrive down once you leave. Dashcam, trips and charging still work while you\'re driving, and everything starts back up automatically when you switch the car on. You can change this any time in Settings.</string>
+    <string name="onboarding_mode_body">Choose how Overdrive behaves after you turn the car off.\n\n<b>On &amp; Off</b> keeps watching while parked — Sentry and background monitoring stay active, so the car draws a little power overnight.\n\n<b>On Only</b> fully shuts Overdrive down once you leave. Dashcam, trips and charging still work while you\'re driving, and everything starts back up automatically when you switch the car on. You can change this any time in Settings.</string>
     <string name="onboarding_mode_on_off_button">On &amp; Off</string>
     <string name="onboarding_mode_on_only_button">On Only</string>
 
@@ -430,14 +430,14 @@
     <string name="onboarding_expert_finish">Finish</string>
 
     <string name="onboarding_expert_menu_title">Guided tour</string>
-    <string name="onboarding_expert_menu_body">A quick walk through the deeper setup — your vehicle profile, integrations, surveillance, diagnostics, services and security. You can stop any time.</string>
+    <string name="onboarding_expert_menu_body">A quick walk through the deeper setup — your vehicle profile, integrations, Sentry, diagnostics, services and security. You can stop any time.</string>
     <string name="onboarding_expert_menu_start">Start tour</string>
 
     <string name="onboarding_expert_vehicle_title">Vehicle profile</string>
     <string name="onboarding_expert_vehicle_body">Tap the Vehicle tile to set your battery size and model — it powers accurate range and health estimates.</string>
 
     <string name="onboarding_expert_recordings_title">Your recordings</string>
-    <string name="onboarding_expert_recordings_body">Switch between Dashcam (continuous + proximity clips) and Surveillance (parked sentry events) with this toggle — each keeps its own library. Tap a clip to play it.</string>
+    <string name="onboarding_expert_recordings_body">Switch between Dashcam (continuous + proximity clips) and Sentry (parked events) with this toggle — each keeps its own library. Tap a clip to play it.</string>
 
     <string name="onboarding_expert_live_title">Live cameras</string>
     <string name="onboarding_expert_live_body">Open Live from here to watch all cameras in real time. Handy for checking the view before a drive or while parked nearby.</string>
@@ -459,7 +459,7 @@
     <string name="onboarding_expert_bydcloud_title">BYD Cloud unlocks remote control</string>
     <string name="onboarding_expert_bydcloud_body">Linking your BYD account here enables remote lock, flash and horn from your phone. Treat the linked account and access code as sensitive.</string>
 
-    <string name="onboarding_expert_surveillance_title">Surveillance &amp; recording</string>
+    <string name="onboarding_expert_surveillance_title">Sentry &amp; recording</string>
     <string name="onboarding_expert_surveillance_body">Fine-tune detection, quality and storage here. These open as in-app config pages served from your car — a blank screen just means the helper is still starting.</string>
 
     <string name="onboarding_expert_camprobe_title">Camera probe — careful</string>
@@ -468,10 +468,10 @@
     <string name="onboarding_expert_traffic_body">BYD\'s built-in Traffic Monitor blocks other apps from using the car\'s built-in SIM. If you want to reach your car remotely over the BYD SIM, you must disable it here. The head unit reboots to apply the change.</string>
 
     <string name="onboarding_expert_daemons_title">Services — handle with care</string>
-    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Surveillance or ACC Sentry stops recording and keeps them off until you turn them back on — even after a restart.</string>
+    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Sentry Daemon or ACC Sentry stops recording and keeps them off until you turn them back on — even after a restart.</string>
 
     <string name="onboarding_expert_security_title">Lock with a PIN</string>
-    <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Surveillance and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
+    <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Sentry and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
     <string name="onboarding_expert_reset_title">Reset data — permanent</string>
     <string name="onboarding_expert_reset_body">This erases recordings, events and settings and can\'t be undone. It\'s here if you ever sell the car — not part of normal use.</string>
 
@@ -553,8 +553,8 @@
     <string name="reset_cat_byd_cloud_desc">Username, login key, VIN — re-login required</string>
     <string name="reset_cat_recordings">Recordings (videos)</string>
     <string name="reset_cat_recordings_desc">All MP4s in the recordings folder</string>
-    <string name="reset_cat_sentry_events">Surveillance events</string>
-    <string name="reset_cat_sentry_events_desc">Surveillance event clips and JSON sidecars</string>
+    <string name="reset_cat_sentry_events">Sentry events</string>
+    <string name="reset_cat_sentry_events_desc">Sentry event clips and JSON sidecars</string>
     <string name="reset_cat_proximity">Proximity recordings</string>
     <string name="reset_cat_proximity_desc">Radar-triggered event MP4s</string>
     <string name="reset_cat_trip_files">Trip telemetry files</string>
@@ -618,7 +618,7 @@
     <!-- Shown on the empty-state body when there are zero clips on disk
          (no filter is active). Sets a friendlier tone than "No recordings match". -->
     <string name="recording_lib_empty_disk_title">Nothing recorded yet</string>
-    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or surveillance pipeline writes a clip.</string>
+    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or Sentry pipeline writes a clip.</string>
     <!-- Shown while the daemon is warming the H2 recording index on cold
          start. Includes a progress counter when the daemon reports done/total,
          otherwise a static body. The library re-polls every 1.5s and
@@ -907,7 +907,7 @@
     <string name="reset_label_abrp_token">ABRP token</string>
     <string name="reset_label_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_label_recordings">Recordings</string>
-    <string name="reset_label_sentry_events">Surveillance events</string>
+    <string name="reset_label_sentry_events">Sentry events</string>
     <string name="reset_label_proximity">Proximity recordings</string>
     <string name="reset_label_trip_files">Trip telemetry files</string>
 
@@ -940,8 +940,8 @@
 
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
     <string name="daemon_name_camera">Camera Daemon</string>
-    <string name="daemon_name_surveillance">Surveillance Daemon</string>
-    <string name="daemon_name_acc_surveillance">ACC Surveillance</string>
+    <string name="daemon_name_surveillance">Sentry Daemon</string>
+    <string name="daemon_name_acc_surveillance">ACC Sentry</string>
     <string name="daemon_name_singbox">Sing-box Proxy</string>
     <string name="daemon_name_cloudflared">Cloudflared Tunnel</string>
     <string name="daemon_name_zrok">Zrok Tunnel</string>
@@ -1254,7 +1254,7 @@
     <!-- Settings sub-rail -->
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_recording">Recording</string>
-    <string name="settings_section_surveillance">Surveillance</string>
+    <string name="settings_section_surveillance">Sentry</string>
     <string name="settings_section_daemons">Daemons</string>
     <string name="settings_section_service_mode">Service Mode</string>
     <string name="settings_section_privacy">Privacy &amp; data</string>
@@ -1380,7 +1380,7 @@
 
     <string name="settings_about_support_share_title">Tell a fellow owner</string>
     <string name="settings_about_support_share_value">Every shared link helps another BYD owner discover Overdrive.</string>
-    <string name="settings_about_support_share_message">Check out Overdrive — open-source surveillance &amp; dashcam for BYD: https://overdrive-5lc.pages.dev/</string>
+    <string name="settings_about_support_share_message">Check out Overdrive — open-source dashcam &amp; Sentry for BYD: https://overdrive-5lc.pages.dev/</string>
     <string name="settings_about_support_share_chooser">Share Overdrive</string>
     <string name="settings_about_youtube_title">Subscribe on YouTube</string>
     <string name="settings_about_youtube_value">Like, subscribe &amp; share — every view helps Overdrive grow.</string>
@@ -1428,7 +1428,7 @@
     <string name="recordings_segment_all">All</string>
     <string name="recordings_segment_dashcam">Dashcam</string>
     <string name="recordings_segment_replays">Replays</string>
-    <string name="recordings_segment_surveillance">Surveillance</string>
+    <string name="recordings_segment_surveillance">Sentry</string>
     <string name="recordings_action_settings">Settings</string>
     <!-- BYD's own dashcam clips on the microSD card: read-only list opened from the Recordings header. -->
     <string name="factory_dvr_title">BYD dashcam</string>
@@ -1461,7 +1461,7 @@
     <!-- Per-segment label with running count, e.g. "Dashcam · 118". -->
     <string name="recordings_segment_dashcam_count">Dashcam · %d</string>
     <string name="recordings_segment_replays_count">Replays · %d</string>
-    <string name="recordings_segment_surveillance_count">Surveillance · %d</string>
+    <string name="recordings_segment_surveillance_count">Sentry · %d</string>
     <string name="recordings_segment_all_count">All · %d</string>
     <!-- Layout-time placeholder for the counts subtitle before the scan completes. -->
     <string name="recordings_summary_pending">—</string>
@@ -1818,7 +1818,7 @@
     <!-- Hero -->
     <string name="settings_hero_title">Settings</string>
     <string name="settings_hero_overline">OVERDRIVE</string>
-    <string name="settings_hero_subtitle">Tune appearance, recording, surveillance, and on-device data.</string>
+    <string name="settings_hero_subtitle">Tune appearance, recording, Sentry, and on-device data.</string>
 
     <!-- Section overlines -->
     <string name="settings_overline_preferences">PREFERENCES</string>
@@ -2037,7 +2037,7 @@
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Security</string>
     <string name="settings_security_subtitle">Lock the OverDrive app so passengers and valets can\'t open it without your PIN.</string>
-    <string name="settings_security_stance_body">Surveillance, recording, deterrent, alerts, and background services keep running while the app is locked. The PIN gates the OverDrive interface, nothing else.</string>
+    <string name="settings_security_stance_body">Sentry, recording, deterrent, alerts, and background services keep running while the app is locked. The PIN gates the OverDrive interface, nothing else.</string>
     <string name="settings_security_overline_lock">App lock</string>
     <string name="settings_security_overline_recovery">If you forget your PIN</string>
     <string name="settings_security_toggle_title">Require PIN</string>
@@ -2139,7 +2139,7 @@
     <string name="dashboard_insight_parked_drained">Used %1$s since you parked</string>
 
     <!-- Most recent surveillance clip. %1$s = relative time, e.g. "2 hr. ago" / "yesterday". -->
-    <string name="dashboard_insight_last_alert">Last surveillance alert: %1$s</string>
+    <string name="dashboard_insight_last_alert">Last Sentry alert: %1$s</string>
 
     <!-- Most recent completed charging session in the last 24h.
          %1$s = energy added (e.g. "12.4 kWh"); %2$s = duration (e.g. "1 hr 45 min"). -->

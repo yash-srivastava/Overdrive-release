@@ -337,7 +337,7 @@ var NOTIFLOG = {
     _catOptions: function () {
         return [
             { value: '',                 key: 'notiflog.cat_all',          fallback: 'All' },
-            { value: 'surveillance',     key: 'notiflog.cat_surveillance', fallback: 'Surveillance' },
+            { value: 'surveillance',     key: 'notiflog.cat_surveillance', fallback: 'Sentry' },
             { value: 'vehicle.charging', key: 'notiflog.cat_charging',     fallback: 'Charging' },
             { value: 'vehicle.security', key: 'notiflog.cat_security',     fallback: 'Security' },
             { value: 'vehicle.health',   key: 'notiflog.cat_vehicle',      fallback: 'Vehicle' }
