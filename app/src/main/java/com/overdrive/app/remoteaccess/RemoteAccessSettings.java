@@ -493,6 +493,9 @@ public final class RemoteAccessSettings {
             }
             result.put(key, value);
         }
+        if (!result.optBoolean(POWERED_PARKED) || !result.optBoolean("unlockEnabled")
+                || !result.optBoolean("lockEnabled"))
+            result.put(POWERED_RETURN_UNLOCK, false);
         // A PUT naming either DI5 lock key is a deliberate choice: mark it so read() keeps the keys.
         if (!persisted && (patch.has(DI5_LOCK_RAILS_KEY) || patch.has(DI5_CARSVC_LOCK_MAX_EVENT_AGE_SEC_KEY)))
             result.put(DI5_LOCK_SETTINGS_EXPLICIT_KEY, true);

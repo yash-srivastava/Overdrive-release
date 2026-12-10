@@ -30,6 +30,28 @@ public class RemoteAccessSettingsTest {
     }
 
     @Test
+    public void poweredParkedReturnConsentDoesNotSurviveTurningOffAPrerequisite() throws Exception {
+        String consent = RemoteAccessSettings.POWERED_RETURN_UNLOCK;
+        JSONObject enabled = trustedPair().put(RemoteAccessSettings.POWERED_PARKED, true)
+                .put("lockEnabled", true).put("unlockEnabled", true).put(consent, true);
+        for (String prerequisite : new String[] {RemoteAccessSettings.POWERED_PARKED,
+                "unlockEnabled", "lockEnabled"}) {
+            JSONObject disabled = RemoteAccessSettings.merge(enabled, new JSONObject().put(prerequisite, false));
+            assertFalse(prerequisite, disabled.getBoolean(consent));
+            JSONObject stale = new JSONObject(disabled.toString()).put(consent, true);
+            assertFalse(prerequisite, RemoteAccessSettings.fromPersisted(stale).getBoolean(consent));
+            assertFalse(prerequisite, RemoteAccessSettings.merge(disabled, new JSONObject().put(consent, true))
+                    .getBoolean(consent));
+
+            JSONObject restored = RemoteAccessSettings.merge(RemoteAccessSettings.fromPersisted(disabled),
+                    new JSONObject().put(prerequisite, true));
+            assertFalse(prerequisite, restored.getBoolean(consent));
+            assertTrue(prerequisite, RemoteAccessSettings.merge(restored, new JSONObject().put(consent, true))
+                    .getBoolean(consent));
+        }
+    }
+
+    @Test
     public void missingSettingsStartDisabledAndActionsStartInDryRun() throws Exception {
         JSONObject defaults = RemoteAccessSettings.fromPersisted(null);
         assertFalse(defaults.getBoolean("enabled"));

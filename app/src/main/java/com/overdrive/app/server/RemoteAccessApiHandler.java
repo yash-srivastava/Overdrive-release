@@ -477,7 +477,9 @@ public final class RemoteAccessApiHandler {
                 // Omitted cloud choices may have been changed by another settings request.
                 if (!patch.has(RemoteAccessSettings.CLOUD_FALLBACK_KEY)) persisted.remove(RemoteAccessSettings.CLOUD_FALLBACK_KEY);
                 if (!patch.has(Sealion7Preheat.CLOUD_SETTING)) persisted.remove(Sealion7Preheat.CLOUD_SETTING);
-                if (!patch.has(RemoteAccessSettings.POWERED_RETURN_UNLOCK))
+                // Persist a revocation even when the patch only disables a prerequisite.
+                if (!patch.has(RemoteAccessSettings.POWERED_RETURN_UNLOCK)
+                        && persisted.optBoolean(RemoteAccessSettings.POWERED_RETURN_UNLOCK))
                     persisted.remove(RemoteAccessSettings.POWERED_RETURN_UNLOCK);
                 if (!UnifiedConfigManager.updateSection(RemoteAccessSettings.SECTION, persisted))
                     throw new IllegalStateException("Settings could not be saved");
