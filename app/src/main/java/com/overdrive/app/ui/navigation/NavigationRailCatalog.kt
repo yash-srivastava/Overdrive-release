@@ -57,13 +57,13 @@ object NavigationRailCatalog {
         NavigationRailOption(MAP, R.string.rail_hazard_map, R.drawable.ic_roadsense_map),
         NavigationRailOption(WIDGETS, R.string.rail_widgets, R.drawable.ic_widgets),
         NavigationRailOption(NOTIFICATIONS, R.string.rail_notifications, R.drawable.ic_notifications),
-        NavigationRailOption(NETWORK, R.string.rail_network, R.drawable.ic_hotspot),
         NavigationRailOption(DIAGNOSTICS, R.string.rail_diagnostics, R.drawable.ic_diagnostics),
+        NavigationRailOption(NETWORK, R.string.rail_network, R.drawable.ic_hotspot),
     )
 
     val customizableKeys: Set<String> = customizableOptions.mapTo(linkedSetOf()) { it.key }
 
     // Hidden by the new interface's Simple mode: their web pages are `advanced` in app-shell.js NAV_ITEMS.
     val advancedKeys: Set<String> =
-        setOf(ASSISTANT, AUTOMATIONS, KEY_MAPPING, ROAD_SENSE, MAP, NETWORK, DIAGNOSTICS)
+        setOf(ASSISTANT, AUTOMATIONS, KEY_MAPPING, ROAD_SENSE, MAP, NETWORK)
 }

@@ -100,13 +100,13 @@ async function run() {
 
     // New interface: Simple mode hides the advanced links and the Diagnostics
     // header (all advanced); the current page and its group stay listed.
-    const ADVANCED = ['abrp', 'assistant', 'automations', 'daemons', 'key-mapping', 'module-faults', 'mqtt', 'network',
+    const ADVANCED = ['abrp', 'assistant', 'automations', 'daemons', 'key-mapping', 'mqtt', 'network',
         'performance', 'remote-dev-view', 'road-sense', 'widget-builder', 'wireguard'].map(p => p + '.html');
     const flagged = list => list.filter(r => r.link.getAttribute('data-advanced') === '1').map(r => r.href).sort();
     const advancedHeaders = markup => Array.from(markup.matchAll(
         /<div class="nav-group-header" data-advanced="1">[\s\S]*?data-i18n="([^"]+)"/g), m => m[1]);
     assert.deepStrictEqual(flagged(rows), ADVANCED);
-    assert.deepStrictEqual(advancedHeaders(rows.html), ['nav.diagnostics_group']);
+    assert.deepStrictEqual(advancedHeaders(rows.html), []);
     assert.deepStrictEqual([...rows.shell.getPages()].filter(p => p.adv).map(p => p.href).sort(), ADVANCED);
     const onPerformance = render(false, { path: '/performance' });
     assert.deepStrictEqual(flagged(onPerformance), ADVANCED.filter(h => h !== 'performance.html'));

@@ -146,6 +146,20 @@ public class NavigationRailLayoutParityTest {
     }
 
     @Test
+    public void diagnosticsFollowsNotificationsBeforeNetworkInSystemSection() throws Exception {
+        for (String layout : new String[] {
+                "src/main/res/layout/activity_main_new.xml",
+                "src/main/res/layout-land/activity_main_new.xml"
+        }) {
+            List<String> rows = railRowOrder(readProjectFile(layout));
+            int notifications = rows.indexOf("railDestNotifications");
+            int diagnostics = rows.indexOf("railDestDiagnostics");
+            int network = rows.indexOf("railDestNetwork");
+            assertTrue(layout, notifications >= 0 && diagnostics > notifications && network > diagnostics);
+        }
+    }
+
+    @Test
     public void simpleRailHidesTheRowsWhoseWebPagesAreAdvanced() throws Exception {
         String shell = readProjectFile("src/main/assets/web/shared/app-shell.js");
         Map<String, String> pages = new LinkedHashMap<>();
@@ -155,11 +169,12 @@ public class NavigationRailLayoutParityTest {
         pages.put(NavigationRailCatalog.ROAD_SENSE, "road-sense.html");
         pages.put(NavigationRailCatalog.MAP, "road-sense.html");
         pages.put(NavigationRailCatalog.NETWORK, "network.html");
-        pages.put(NavigationRailCatalog.DIAGNOSTICS, "module-faults.html");
         assertEquals(pages.keySet(), NavigationRailCatalog.INSTANCE.getAdvancedKeys());
         for (String href : pages.values()) {
             assertTrue(href, shell.contains("href: '" + href + "', advanced: true"));
         }
+        assertFalse(shell.contains("href: 'module-faults.html', advanced: true"));
+        assertTrue(shell.contains("href: 'module-faults.html'"));
     }
 
     private static Set<String> destinationIds(String xml) {

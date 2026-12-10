@@ -241,8 +241,8 @@ open class MainActivity : AppCompatActivity() {
             R.id.railSectionSystem, R.string.rail_section_system,
             setOf(
                 NavigationRailCatalog.NOTIFICATIONS,
-                NavigationRailCatalog.NETWORK,
                 NavigationRailCatalog.DIAGNOSTICS,
+                NavigationRailCatalog.NETWORK,
                 RAIL_KEY_SETTINGS,
                 RAIL_KEY_ABOUT,
             )
@@ -2065,13 +2065,13 @@ open class MainActivity : AppCompatActivity() {
             RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
                 R.id.notificationsFragment,
                 R.drawable.ic_notifications, R.string.rail_notifications),
-            RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
-                R.id.networkFragment,
-                R.drawable.ic_hotspot, R.string.rail_network),
             RailItem(NavigationRailCatalog.DIAGNOSTICS, R.id.railDestDiagnostics,
                 R.id.diagnosticsFragment,
                 R.drawable.ic_diagnostics, R.string.rail_diagnostics,
                 ownedDestinationIds = setOf(R.id.adbConsoleFragment, R.id.moduleFaultsFragment)),
+            RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
+                R.id.networkFragment,
+                R.drawable.ic_hotspot, R.string.rail_network),
             RailItem(RAIL_KEY_SETTINGS, R.id.railDestSettings, R.id.settingsFragment,
                 R.drawable.ic_settings, R.string.rail_settings,
                 ownedDestinationIds = setOf(
