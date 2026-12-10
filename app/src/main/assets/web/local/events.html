@@ -678,8 +678,17 @@
             gap: 8px 12px;
         }
         .events-playlist-bar { margin: 4px 0 12px; }
-        .events-playlist-settings { color: var(--on-surface); font-size: var(--fs-label); }
-        .events-playlist-settings summary { cursor: pointer; padding: 8px 0; }
+        .events-playlist-settings { color: var(--on-surface); font-size: var(--fs-label); max-width: 100%; }
+        .events-playlist-settings > summary {
+            cursor: pointer;
+            padding: 8px 0;
+            width: -webkit-fit-content;
+            width: fit-content;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+        .video-disclosures .events-playlist-settings > summary { padding: 6px 8px; }
+        .events-playlist-settings:not([open]) > .events-playlist-options { display: none; }
         .events-playlist-options { padding: 8px; background: var(--tile); border-radius: 8px; }
         .events-playlist-options label { display: inline-flex; align-items: center; gap: 4px; }
         .events-playlist-options select { color: var(--on-surface); background: var(--tile); font: inherit; }
@@ -1568,7 +1577,7 @@
         }
         
     </style>
-    <link rel="stylesheet" href="../shared/video-player.css?v=6">
+    <link rel="stylesheet" href="../shared/video-player.css?v=7">
     <link rel="stylesheet" href="../shared/timeline-view.css?v=3">
     <style>
         /* Timeline on phones fills the screen exactly: nothing to scroll under the strip, steady under iOS toolbars. */
@@ -2061,7 +2070,7 @@
         </main>
     </div>
     
-    <script src="../shared/video-player.js?v=5"></script>
+    <script src="../shared/video-player.js?v=6"></script>
     <script src="../shared/lens-dewarp.js?v=5"></script>
     
     <!-- Calendar Popup -->
