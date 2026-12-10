@@ -438,6 +438,7 @@
     "vehicle_play_audio_not_found_with_path": "sound not found (deleted, or never picked): {0}",
     "vehicle_play_audio_failed": "could not play (missing/unreadable file, or playback unavailable)",
     "seatpos_paused_by_service_mode": "Seat Positions are paused by Service Mode.",
+    "post_required": "This action needs a POST request.",
     "charging_tariff_save_failed": "Could not save tariff",
     "charging_tariff_no_location": "No location available — wait for a GPS fix or pass lat/lng",
     "charging_tariff_save_failed_with_detail": "Failed to save tariff: {0}",
