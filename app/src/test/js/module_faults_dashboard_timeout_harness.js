@@ -105,10 +105,29 @@ async function failure(kind) {
     assert.strictEqual(e.timers.size, 0);
 }
 
+function warningLayout() {
+    const page = fs.readFileSync(path.resolve(__dirname,
+        '../../main/assets/web/local/index.html'), 'utf8');
+    const warningCard = page.match(/<article\b[^>]*\bid="dashModuleFaults"[^>]*>[\s\S]*?<\/article>/);
+    const grid = page.indexOf('<section class="dash-grid" id="dashCards">');
+    assert(warningCard && grid !== -1, 'warning card and bento grid must exist');
+    assert(warningCard.index + warningCard[0].length < grid,
+        'the entire warning card must precede the bento grid');
+    assert(/\bhidden\b/.test(warningCard[0].split('>')[0]), 'warning starts hidden');
+    assert(!/\bdata-card-id=/.test(warningCard[0]), 'warning is not reorderable');
+    assert(/\.dash-module-faults-card\[hidden\]\s*\{\s*display:\s*none;\s*\}/.test(page),
+        'hidden warning must not leave a layout gap');
+    for (const id of ['dashModuleFaultsCount', 'dashModuleFaultsSummary', 'dashModuleFaultsList']) {
+        assert(warningCard[0].includes('id="' + id + '"'), 'missing warning hook: ' + id);
+    }
+    assert(warningCard[0].includes('href="module-faults.html"'), 'details link remains available');
+}
+
 (async function () {
+    warningLayout();
     for (const withAbort of [false, true]) {
         for (const bodyStalls of [false, true]) await stalled(withAbort, bodyStalls);
     }
     for (const kind of ['network', 'json', 'http', 'payload']) await failure(kind);
-    console.log('module_faults_dashboard_timeout_harness: 8 scenarios passed');
+    console.log('module_faults_dashboard_timeout_harness: 8 request scenarios and layout contract passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
