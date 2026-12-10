@@ -2185,8 +2185,10 @@ open class MainActivity : AppCompatActivity() {
             var node: NavDestination? = destination
             while (node != null && match == null) {
                 val nodeId = node.id
+                // A Simple-only row owns its page only in Simple; Advanced highlights the hub that owns it.
                 match = syncItems.firstOrNull {
-                    it.destinationId == nodeId || nodeId in it.ownedDestinationIds
+                    (!it.simpleOnly || railSimple)
+                        && (it.destinationId == nodeId || nodeId in it.ownedDestinationIds)
                 }
                 node = node.parent
             }
@@ -2226,7 +2228,8 @@ open class MainActivity : AppCompatActivity() {
         val destinationId = navController.currentDestination?.id
         val activeKey = destinationId?.let { id ->
             railItems.firstOrNull {
-                it.destinationId == id || id in it.ownedDestinationIds
+                (!it.simpleOnly || railSimple)
+                    && (it.destinationId == id || id in it.ownedDestinationIds)
             }?.key
         }
         applyNavigationRailVisibility(activeKey)
