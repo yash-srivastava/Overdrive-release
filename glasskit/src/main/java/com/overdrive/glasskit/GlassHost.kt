@@ -373,6 +373,21 @@ class GlassHost(
             for (i in hosted.indices) hosted[i].view.envChanged()
         }
 
+    /** The Clock card's hours: 24 (true) or 12 (false), or null to follow Android's setting. */
+    var clock24: Boolean?
+        get() = env.clock24
+        set(v) {
+            if (env.clock24 == v) return
+            env.clock24 = v
+            clockChanged()
+        }
+
+    /**
+     * The time's format, the wall clock or its zone changed (or a debug pin): the Clock cards format the time again now,
+     * not at their next minute.
+     */
+    fun clockChanged() = forCards { if (it.face is com.overdrive.glasskit.card.ClockFace) it.relocalize() }
+
     /** The glass body's opacity, 0.7–0.95 as the overlay offers it (0.82 by default). */
     var tint: Float
         get() = env.tint

@@ -80,6 +80,8 @@ class GlassEnv {
      * ([com.overdrive.glasskit.card.WeatherPace]) instead of holding still; on unless the host turns it off.
      */
     var ambientWhileDriving = true
+    /** The Clock card's hours: 24 (true) or 12 (false), or null to follow Android's setting (the owner's choice in a host). */
+    var clock24: Boolean? = null
     var tint = 0.82f
     var scale = 1f
     /** Data the launcher summary doesn't carry yet renders in its degraded form. */
@@ -95,6 +97,7 @@ class GlassEnv {
         lowFidelity = o.lowFidelity // lv2-weather
         ambientUntilMs = o.ambientUntilMs
         ambientWhileDriving = o.ambientWhileDriving
+        clock24 = o.clock24
         powerLive = o.powerLive; roadLive = o.roadLive; controlsLive = o.controlsLive
     }
 
