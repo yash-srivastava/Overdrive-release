@@ -788,7 +788,7 @@ public class HttpServer {
         String routineLine = null;
         // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
         boolean routed = false;
-        // Who owns the peer socket, read once, and only when a request without a JWT asks.
+        // Who owns the peer socket, read once, and only when the no-JWT tier or the step-up gate asks.
         PeerUid.Memo peerUid = new PeerUid.Memo(client);
         try {
             client.setSoTimeout(15000);
@@ -1050,7 +1050,7 @@ public class HttpServer {
                 // The session runs on this thread, so StepUpGate sees the WebSocket's caller.
                 CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, wsAuthHeader, socketLoopback,
                         publicHost, stepUpHeader, method, wsPathOnly, rawQuery, hasProxyProtocol,
-                        client.getInetAddress(), body));
+                        client.getInetAddress(), body, peerUid));
                 if (wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH)) {
                     String devViewSession = RemoteDevViewWebSocketStream
                         .sessionFromProtocols(websocketProtocolHeader);
@@ -1311,7 +1311,7 @@ public class HttpServer {
             // request so a socket caller can never inherit the in-process default.
             CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, authHeader, socketLoopback,
                     publicHost, stepUpHeader, method, pathOnly, rawQuery, hasProxyProtocol,
-                    client.getInetAddress(), body));
+                    client.getInetAddress(), body, peerUid));
             TimelineApiHandler.bindRequest(client, secFetchSiteHeader);
 
             // Negotiate a smaller, uncached response only after normal /status authentication.
@@ -1619,11 +1619,13 @@ public class HttpServer {
         final boolean viaProxyProtocol;
         final InetAddress remoteAddress;
         final String body;
+        final java.util.function.IntSupplier peerUid;
         private CallerFacts facts;
 
         CallerContext(boolean tunnelRelayed, String cookieHeader, String authHeader, boolean loopback,
                       String publicHost, String stepUpHeader, String method, String path, String query,
-                      boolean viaProxyProtocol, InetAddress remoteAddress, String body) {
+                      boolean viaProxyProtocol, InetAddress remoteAddress, String body,
+                      java.util.function.IntSupplier peerUid) {
             this.tunnelRelayed = tunnelRelayed;
             this.cookieHeader = cookieHeader;
             this.authHeader = authHeader;
@@ -1636,13 +1638,14 @@ public class HttpServer {
             this.viaProxyProtocol = viaProxyProtocol;
             this.remoteAddress = remoteAddress;
             this.body = body;
+            this.peerUid = peerUid;
         }
 
         CallerFacts facts() {
             if (facts == null) {
                 facts = new CallerFacts(loopback, tunnelRelayed, publicHost,
                         AuthMiddleware.sessionToken(cookieHeader, authHeader), stepUpHeader, method, path,
-                        viaProxyProtocol, remoteAddress, query, bodyHash(body));
+                        viaProxyProtocol, remoteAddress, query, bodyHash(body), peerUid);
             }
             return facts;
         }
@@ -1679,10 +1682,12 @@ public class HttpServer {
         public final String query;
         /** Base64url SHA-256 of the UTF-8 body; "" when there is none. */
         public final String bodyHash;
+        private final java.util.function.IntSupplier peerUid;
 
         CallerFacts(boolean loopback, boolean tunnelRelayed, String publicHost, String sessionToken,
                     String stepUpHeader, String method, String path, boolean viaProxyProtocol,
-                    InetAddress remoteAddress, String query, String bodyHash) {
+                    InetAddress remoteAddress, String query, String bodyHash,
+                    java.util.function.IntSupplier peerUid) {
             this.loopback = loopback;
             this.tunnelRelayed = tunnelRelayed;
             this.publicHost = publicHost;
@@ -1694,6 +1699,12 @@ public class HttpServer {
             this.remoteAddress = remoteAddress;
             this.query = query;
             this.bodyHash = bodyHash;
+            this.peerUid = peerUid;
+        }
+
+        /** The UID owning the peer socket, looked up on first use; {@link PeerUid#UNKNOWN} when unread. */
+        public int peerUid() {
+            return peerUid != null ? peerUid.getAsInt() : PeerUid.UNKNOWN;
         }
     }
 
@@ -1779,8 +1790,7 @@ public class HttpServer {
         if (clean.startsWith("/api/surveillance/")) {
             return clean.equals("/api/surveillance/enable")
                     || clean.equals("/api/surveillance/disable")
-                    || clean.equals("/api/surveillance/config")
-                    || clean.equals("/api/surveillance/${action}");
+                    || clean.equals("/api/surveillance/config");
         }
         for (String prefix : AUTOMATION_ALLOWED_PREFIXES) {
             if (clean.startsWith(prefix)) return true;

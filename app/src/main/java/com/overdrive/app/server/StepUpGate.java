@@ -117,8 +117,8 @@ public final class StepUpGate {
     }
 
     /**
-     * Car screen (loopback, no tunnel, no remote screen control), in-process, or already approved here.
-     * Every network caller is remote, the car's own Wi-Fi and hotspot included.
+     * Car screen (OverDrive's own app over loopback, no tunnel, no remote screen control), in-process, or
+     * already approved here. Every network caller is remote, the car's own Wi-Fi and hotspot included.
      */
     public static boolean callerExempt() {
         Boolean override = OVERRIDE.get();
@@ -126,14 +126,23 @@ public final class StepUpGate {
         if (isSatisfied()) return true;
         HttpServer.CallerFacts f = HttpServer.callerFacts();
         if (f == null) return true;
-        return f.loopback && !f.tunnelRelayed && !remoteViewActive();
+        return fromCarScreen(f) && !remoteViewActive();
     }
 
-    /** Signed in on the car screen: loopback, no tunnel, no remote screen control, a valid JWT. */
+    /** Signed in on the car screen: OverDrive's own app over loopback, no remote screen control, a valid JWT. */
     public static boolean isCarScreenSession() {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        return f != null && f.loopback && !f.tunnelRelayed && !remoteViewActive()
-                && HttpServer.isLocalSessionCaller();
+        return fromCarScreen(f) && !remoteViewActive() && HttpServer.isLocalSessionCaller();
+    }
+
+    /**
+     * Loopback, no tunnel, and the peer socket belongs to OverDrive's app or launcher, as AuthMiddleware's
+     * no-JWT tier requires: the shell (adb, tunnel helpers) and other apps share the loopback address.
+     */
+    static boolean fromCarScreen(HttpServer.CallerFacts f) {
+        if (f == null || !f.loopback || f.tunnelRelayed) return false;
+        int uid = f.peerUid();
+        return uid != PeerUid.UNKNOWN && OverDriveApps.isOwnApp(uid);
     }
 
     /** One vehicle action. true = proceed. false = a 428 (ask) or 403 (can't ask here) reply was written. */
@@ -166,7 +175,7 @@ public final class StepUpGate {
     public static boolean carOnlyFeed(OutputStream out) throws Exception {
         if (!isEnabled()) return true;
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        if (f == null || (f.loopback && !f.tunnelRelayed)) return true;
+        if (f == null || fromCarScreen(f)) return true;
         reply(out, 403, "step_up_car_only", MSG_CAR_ONLY, null);
         return false;
     }
@@ -242,7 +251,7 @@ public final class StepUpGate {
     }
 
     private static boolean carScreenUnderRemoteView(HttpServer.CallerFacts f) {
-        return f != null && f.loopback && !f.tunnelRelayed && remoteViewActive();
+        return remoteViewActive() && fromCarScreen(f);
     }
 
     private static void restore(Boolean previous) {
@@ -265,7 +274,7 @@ public final class StepUpGate {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
         if (f == null) return override == null || override;
         if (Boolean.FALSE.equals(override)) return false;
-        return f.loopback && !f.tunnelRelayed && !remoteViewActive();
+        return fromCarScreen(f) && !remoteViewActive();
     }
 
     private static boolean ask(String gate, String description, OutputStream out) throws Exception {

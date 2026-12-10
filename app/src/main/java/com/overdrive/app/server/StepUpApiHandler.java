@@ -263,7 +263,7 @@ public final class StepUpApiHandler {
     /** The signed-in car screen changes settings directly; every other caller passes the gate. */
     private static boolean authorizeChange(String description, OutputStream out) throws Exception {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        if (f != null && f.loopback && !f.tunnelRelayed) return requireCarScreen(out, MSG_USE_CAR_SCREEN);
+        if (StepUpGate.fromCarScreen(f)) return requireCarScreen(out, MSG_USE_CAR_SCREEN);
         return StepUpGate.requireWhenEnabled("settings", description, out);
     }
 
@@ -665,7 +665,7 @@ public final class StepUpApiHandler {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
         StepUpStore.State s = StepUpStore.get();
         boolean remoteView = StepUpGate.remoteViewActive();
-        boolean inCar = f != null && f.loopback && !f.tunnelRelayed;
+        boolean inCar = StepUpGate.fromCarScreen(f);
         boolean lan = f != null && !f.loopback && !f.tunnelRelayed;
         boolean remote = f != null && !inCar;
         String host = f == null ? null : f.publicHost;
@@ -699,7 +699,7 @@ public final class StepUpApiHandler {
 
     private static boolean requireCarScreen(OutputStream out, String refusal) throws Exception {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        if (f != null && f.loopback && !f.tunnelRelayed && StepUpGate.remoteViewActive()) {
+        if (StepUpGate.fromCarScreen(f) && StepUpGate.remoteViewActive()) {
             error(out, 403, "step_up_remote_view", MSG_STOP_REMOTE_VIEW);
             return false;
         }
@@ -751,7 +751,7 @@ public final class StepUpApiHandler {
 
     private static void refuseUnreadable(OutputStream out) throws Exception {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        boolean car = f != null && f.loopback && !f.tunnelRelayed;
+        boolean car = StepUpGate.fromCarScreen(f);
         error(out, 409, "step_up_store_unreadable", car ? MSG_STORE_UNREADABLE : MSG_STORE_UNREADABLE_REMOTE);
     }
 
