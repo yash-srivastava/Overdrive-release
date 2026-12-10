@@ -98,6 +98,9 @@ and lids. The READY indicators can stay low during climate operation or rise tog
 with heating. A brake event, an observed unlock or a cabin door opening during the
 session closes the window. A driver belt reminder, when available, also blocks unlock.
 The buckle can report fastened while remote heating runs in an empty car.
+OverDrive must already be observing the locked car and closed cabin doors when
+the remote session starts. If the collector restarts during heating or loses
+that observation, a new remote session is required for preconditioning unlock.
 With this option enabled, a trusted phone must show sustained weak connected Away readings
 before reaching Near. The minimum Away time is the configured Near dwell with a
 two-second floor. The approach can begin before heating starts. Ending heating while

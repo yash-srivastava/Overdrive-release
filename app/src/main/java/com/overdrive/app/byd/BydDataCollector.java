@@ -364,6 +364,17 @@ public class BydDataCollector {
     private final java.util.concurrent.atomic.AtomicLong lastCabinOpenElapsedMs =
             new java.util.concurrent.atomic.AtomicLong();
 
+    public boolean hasEntryHistorySinceRemoteStart(long remoteStartNs) {
+        synchronized (diLink5IngressLock) {
+            return diLink5BridgeConsumer && entryHistoryCovers(remoteStartNs, preheatEntryObservedSinceNs,
+                    diLink5BridgeReceivedAtElapsedMs, SystemClock.elapsedRealtime());
+        }
+    }
+
+    static boolean entryHistoryCovers(long sessionNs, long sinceNs, long lastTelemetryMs, long nowMs) {
+        return sinceNs > 0 && sinceNs <= sessionNs && isDiLink5AutomationSnapshotFresh(nowMs, lastTelemetryMs);
+    }
+
     public long lastCabinOpenElapsedMs() {
         return lastCabinOpenElapsedMs.get();
     }
@@ -529,6 +540,8 @@ public class BydDataCollector {
     private volatile boolean diLink5ProducerActive;
     private volatile boolean diLink5BridgeConsumer;
     private volatile long diLink5BridgeReceivedAtElapsedMs;
+    private long preheatEntryObservedSinceNs; // Guarded by diLink5IngressLock.
+
     // Safety reads retain each SDK read's time; unrelated telemetry cannot renew closed doors.
     private volatile DiLink5DoorSafetySnapshot diLink5BridgedDoorSafety =
             DiLink5DoorSafetySnapshot.unknown();
@@ -937,6 +950,7 @@ public class BydDataCollector {
             }
             if (sourceEpoch != diLink5TelemetrySourceEpoch
                     || !isDiLink5AutomationSnapshotFresh(nowElapsed, diLink5BridgeReceivedAtElapsedMs)) {
+                preheatEntryObservedSinceNs = 0;
                 // A returning producer reports afresh; edges that happened while it was gone were
                 // never relayed.
                 diLink5BridgedPhysicalStopKind = 0;
@@ -1011,6 +1025,8 @@ public class BydDataCollector {
             }
             observeDiLink5BridgedLockReadings(diLink5GateLock, lockReadings, doorLockState,
                     doorLockObservedAtElapsedMs, sampleElapsed, nowElapsed);
+            preheatEntryObservedSinceNs = doorSafety.entryObservationSince(preheatEntryObservedSinceNs,
+                    diLink5GateLock.current(nowElapsed), SystemClock.elapsedRealtimeNanos());
             initialized = true;
             String chargingLog = "DI5 bridged charging: producer="
                     + (producerOpinion ? String.valueOf(producerCharging) : "none")
@@ -2376,6 +2392,15 @@ public class BydDataCollector {
                 }
             }
             return new DiLink5DoorSafetySnapshot(accepted, observed);
+        }
+
+        // A report received after daemon startup cannot cover the time before receipt.
+        long entryObservationSince(long previousNs, int lockState, long receivedNs) {
+            if (lockState != DOOR_STATE_LOCK) return 0L;
+            for (int area = BodyworkConstants.AREA_FRONT_DRIVER; area <= BodyworkConstants.AREA_REAR_RIGHT; area++) {
+                if (states[area - 1] != BodyworkConstants.STATE_CLOSED) return 0L;
+            }
+            return previousNs > 0 ? previousNs : receivedNs;
         }
 
         long lastCabinOpenElapsedMs() {
@@ -5904,7 +5929,10 @@ public class BydDataCollector {
         if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
         closeDriveModeMonitor();
         if (resetDiLink5State) {
-            diLink5BridgeReceivedAtElapsedMs = 0L;
+            synchronized (diLink5IngressLock) {
+                preheatEntryObservedSinceNs = 0;
+                diLink5BridgeReceivedAtElapsedMs = 0L;
+            }
             diLink5DynamicsObservedAtElapsedMs = 0L;
             diLink5EnergyFeedback = -1;
             diLink5DoorLockRaw = Integer.MIN_VALUE;

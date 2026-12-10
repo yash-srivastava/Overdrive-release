@@ -2,12 +2,50 @@ package com.overdrive.app.byd;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 public class BydDataCollectorDiLink5DoorSafetyTest {
     private static final long READ_AT = 100_000L;
     private static final int UNKNOWN = BydVehicleData.UNAVAILABLE;
+
+    @Test
+    public void midSessionRestartCannotBackdateObservationFromAnOlderClosedSnapshot() {
+        long[] times = new long[7];
+        java.util.Arrays.fill(times, READ_AT);
+        long sessionNs = (READ_AT + 5) * 1_000_000L;
+        long receiveNs = (READ_AT + 10) * 1_000_000L;
+        BydDataCollector.DiLink5DoorSafetySnapshot closed = BydDataCollector.DiLink5DoorSafetySnapshot
+                .fromBridge(new int[7], times, READ_AT, READ_AT + 10);
+        long since = closed.entryObservationSince(0, BydDataCollector.DOOR_STATE_LOCK, receiveNs);
+        assertEquals(receiveNs, since);
+        assertFalse(BydDataCollector.entryHistoryCovers(sessionNs, since, READ_AT, READ_AT + 10));
+        since = closed.entryObservationSince(since, BydDataCollector.DOOR_STATE_LOCK, receiveNs + 500);
+        assertFalse(BydDataCollector.entryHistoryCovers(receiveNs - 1, since, READ_AT, READ_AT + 10));
+        assertTrue(BydDataCollector.entryHistoryCovers(receiveNs + 1, since, READ_AT, READ_AT + 10));
+        assertFalse(BydDataCollector.entryHistoryCovers(receiveNs + 1, since, READ_AT,
+                READ_AT + BydDataCollector.DILINK5_AUTOMATION_MAX_AGE_MS + 1));
+    }
+
+    @Test
+    public void unavailableEntryEvidenceAndObservedEntryBreakContinuity() {
+        long[] times = new long[7];
+        java.util.Arrays.fill(times, READ_AT);
+        int[] states = new int[7];
+        for (int door : new int[]{0, 1, UNKNOWN}) {
+            states[3] = door;
+            BydDataCollector.DiLink5DoorSafetySnapshot snapshot = BydDataCollector.DiLink5DoorSafetySnapshot
+                    .fromBridge(states, times, READ_AT, READ_AT + 10);
+            for (int lock : new int[]{BydDataCollector.DOOR_STATE_LOCK, BydDataCollector.DOOR_STATE_UNLOCK,
+                    BydDataCollector.DOOR_STATE_INVALID}) {
+                long since = snapshot.entryObservationSince(10, lock, 20);
+                assertEquals(door == 0 && lock == BydDataCollector.DOOR_STATE_LOCK ? 10 : 0, since);
+            }
+        }
+        assertFalse(BydDataCollector.entryHistoryCovers(15, 0, READ_AT, READ_AT));
+    }
 
     @Test
     public void cabinEntryUsesOriginalObservationAndExcludesLidsAndInvalidTimestamps() {

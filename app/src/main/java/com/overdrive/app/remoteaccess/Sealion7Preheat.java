@@ -119,6 +119,8 @@ public final class Sealion7Preheat {
                 String takeover = takeoverReason(session, collector.lastUnlockObservedElapsedMs(),
                         collector.lastCabinOpenElapsedMs(), collector.driverBeltReminderActive());
                 if (takeover != null) return report(-1L, takeover, true);
+                if (!collector.hasEntryHistorySinceRemoteStart(session))
+                    return report(-1L, "entry history unavailable at remote start", true);
             }
             if (!selected() || !reader.stillCurrent() || !BluetoothProximityDecisionGuard.fresh(began,
                     SystemClock.elapsedRealtime(), DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS))
