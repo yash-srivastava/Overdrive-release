@@ -241,8 +241,9 @@ open class MainActivity : AppCompatActivity() {
             R.id.railSectionSystem, R.string.rail_section_system,
             setOf(
                 NavigationRailCatalog.NOTIFICATIONS,
-                NavigationRailCatalog.DIAGNOSTICS,
+                NavigationRailCatalog.MODULE_FAULTS,
                 NavigationRailCatalog.NETWORK,
+                NavigationRailCatalog.DIAGNOSTICS,
                 RAIL_KEY_SETTINGS,
                 RAIL_KEY_ABOUT,
             )
@@ -2065,13 +2066,21 @@ open class MainActivity : AppCompatActivity() {
             RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
                 R.id.notificationsFragment,
                 R.drawable.ic_notifications, R.string.rail_notifications),
+            RailItem(
+                NavigationRailCatalog.MODULE_FAULTS,
+                R.id.railDestModuleFaults,
+                R.id.moduleFaultsFragment,
+                R.drawable.ic_diagnostics,
+                R.string.diagnostics_section_module_faults,
+                simpleOnly = true,
+            ),
+            RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
+                R.id.networkFragment,
+                R.drawable.ic_hotspot, R.string.rail_network),
             RailItem(NavigationRailCatalog.DIAGNOSTICS, R.id.railDestDiagnostics,
                 R.id.diagnosticsFragment,
                 R.drawable.ic_diagnostics, R.string.rail_diagnostics,
                 ownedDestinationIds = setOf(R.id.adbConsoleFragment, R.id.moduleFaultsFragment)),
-            RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
-                R.id.networkFragment,
-                R.drawable.ic_hotspot, R.string.rail_network),
             RailItem(RAIL_KEY_SETTINGS, R.id.railDestSettings, R.id.settingsFragment,
                 R.drawable.ic_settings, R.string.rail_settings,
                 ownedDestinationIds = setOf(
@@ -2199,6 +2208,7 @@ open class MainActivity : AppCompatActivity() {
         val iconRes: Int,
         val labelRes: Int,
         val ownedDestinationIds: Set<Int> = emptySet(),
+        val simpleOnly: Boolean = false,
         // When non-null, the row launches this Activity via startActivity()
         // instead of navigating to a nav-graph fragment. Such rows have no
         // NavController destination (destinationId == 0) and are skipped by
@@ -2246,6 +2256,10 @@ open class MainActivity : AppCompatActivity() {
         val visibleKeys = PreferencesManager.getVisibleNavigationKeys(customizableKeys)
         val shownKeys = mutableSetOf<String>()
         railItems.forEach { item ->
+            if (item.simpleOnly && !railSimple) {
+                navigationRail.findViewById<View>(item.rowId)?.visibility = View.GONE
+                return@forEach
+            }
             val fixed = item.key !in customizableKeys
             val visible = NavigationVisibilityPolicy.isRowVisible(
                 fixed, item.key in visibleKeys, item.key == activeKey,

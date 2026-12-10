@@ -107,6 +107,7 @@ async function run() {
         /<div class="nav-group-header" data-advanced="1">[\s\S]*?data-i18n="([^"]+)"/g), m => m[1]);
     assert.deepStrictEqual(flagged(rows), ADVANCED);
     assert.deepStrictEqual(advancedHeaders(rows.html), []);
+    assert.ok(rows.some(r => r.href === 'module-faults.html'), 'module faults stays in the nav list');
     assert.deepStrictEqual([...rows.shell.getPages()].filter(p => p.adv).map(p => p.href).sort(), ADVANCED);
     const onPerformance = render(false, { path: '/performance' });
     assert.deepStrictEqual(flagged(onPerformance), ADVANCED.filter(h => h !== 'performance.html'));
@@ -118,6 +119,8 @@ async function run() {
     assert.ok(rows.html.includes('<label class="nav-link od-ui-row" hidden>'));
     // A cached Simple choice is stamped before first paint in a browser.
     const simple = render(false, { stored: 'simple' });
+    assert.ok(simple.some(r => r.href === 'module-faults.html'),
+        'module faults visible in Simple (not advanced)');
     assert.strictEqual(simple.root.getAttribute('data-od-ui'), 'simple');
     assert.strictEqual(simple.shell.uiMode(), 'simple');
     assert.ok(simple.html.includes('id="odUiNew" checked'));

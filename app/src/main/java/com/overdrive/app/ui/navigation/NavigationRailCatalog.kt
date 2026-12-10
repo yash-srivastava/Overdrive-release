@@ -35,6 +35,8 @@ object NavigationRailCatalog {
     const val NOTIFICATIONS = "notifications"
     const val NETWORK = "network"
     const val DIAGNOSTICS = "diagnostics"
+    /** Simple-mode rail shortcut to module faults; not in [customizableOptions]. */
+    const val MODULE_FAULTS = "module_faults"
 
     val customizableOptions: List<NavigationRailOption> = listOf(
         NavigationRailOption(ASSISTANT, R.string.rail_assistant, R.drawable.ic_smart_toy),
@@ -57,13 +59,13 @@ object NavigationRailCatalog {
         NavigationRailOption(MAP, R.string.rail_hazard_map, R.drawable.ic_roadsense_map),
         NavigationRailOption(WIDGETS, R.string.rail_widgets, R.drawable.ic_widgets),
         NavigationRailOption(NOTIFICATIONS, R.string.rail_notifications, R.drawable.ic_notifications),
-        NavigationRailOption(DIAGNOSTICS, R.string.rail_diagnostics, R.drawable.ic_diagnostics),
         NavigationRailOption(NETWORK, R.string.rail_network, R.drawable.ic_hotspot),
+        NavigationRailOption(DIAGNOSTICS, R.string.rail_diagnostics, R.drawable.ic_diagnostics),
     )
 
     val customizableKeys: Set<String> = customizableOptions.mapTo(linkedSetOf()) { it.key }
 
     // Hidden by the new interface's Simple mode: their web pages are `advanced` in app-shell.js NAV_ITEMS.
     val advancedKeys: Set<String> =
-        setOf(ASSISTANT, AUTOMATIONS, KEY_MAPPING, ROAD_SENSE, MAP, NETWORK)
+        setOf(ASSISTANT, AUTOMATIONS, KEY_MAPPING, ROAD_SENSE, MAP, NETWORK, DIAGNOSTICS)
 }
