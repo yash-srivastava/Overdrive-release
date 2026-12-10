@@ -31,4 +31,5 @@
     <string name="video_timeline_empty">Cronología de eventos. No hay eventos detectados.</string>
     <string name="video_timeline_events">Cronología de eventos. %1$d eventos detectados. Toca para ir al evento más cercano.</string>
     <string name="video_timeline_selected">Evento de %1$s a las %2$s</string>
+    <string name="video_player_error_decoder_hint">Mientras OverDrive graba, la unidad central puede quedarse sin decodificadores de video. La vista de línea de tiempo aún puede reproducir este clip, más lentamente.</string>
 </resources>
