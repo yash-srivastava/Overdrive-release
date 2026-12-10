@@ -259,8 +259,10 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         // The SDK dispatch keeps the full checks exactly as before.
         assertEquals(1, count(handler, "keyFob.decisionStillValid(reading, SystemClock.elapsedRealtime(), event)"));
         assertEquals(1, count(handler, "keyFobPresence.decisionStillValid(reading, SystemClock.elapsedRealtime())"));
-        // Two decision overrides plus the 5-arg overload's own delegation, exactly as before.
-        assertEquals(3, count(handler, "return decisionStillValid(reading, settings, instance, serial, observed, generation);"));
+        // A delayed write re-runs the same visit and signal checks as an immediate write.
+        assertTrue(handler.contains("@Override boolean sourceValidForDelayedActuation() throws Exception {\n"
+                + "                return sourceValid();"));
+        assertEquals(2, count(handler, "return decisionStillValid(reading, settings, instance, serial, observed, generation);"));
         assertEquals(1, count(handler, "allowsIgnoringObservationAge("));
         assertEquals(1, count(handler, "= decision.current();"));
         String decision = decisionWithJob(handler);
