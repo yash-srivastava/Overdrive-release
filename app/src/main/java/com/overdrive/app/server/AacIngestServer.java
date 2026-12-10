@@ -55,6 +55,17 @@ import java.net.SocketException;
  * Empty marker sent by a listener-only capture. It clears stale recording
  * audio config from a client this connection replaced.
  *
+ * <h4>msgType=5 (PROBE)</h4>
+ * Empty; sent about every 80 ms while the app holds its encoder (below).
+ *
+ * <h3>Hold (camera pipeline stopped)</h3>
+ * A CONFIG may end with a flags int after the CSD-0; {@link #CONFIG_FLAG_CAN_HOLD}
+ * says the app reads this socket. To such an app the daemon answers
+ * {@code [4][HOLD]} once DATA has found no recorder for {@link #HOLD_AFTER_NANOS},
+ * and to each PROBE {@code [4][HOLD]} while there is still none, {@code [4][RESUME]}
+ * as soon as the pipeline starts (it builds its recorder before opening the camera). The app stops feeding its AAC encoder while a HOLD is
+ * less than a second old; anything else means encode, as before.
+ *
  * <h3>Lifecycle</h3>
  * Single-client. A new connection terminates the previous one. The accept
  * loop runs on the thread spawned by CameraDaemon; the per-client read
@@ -84,7 +95,17 @@ public class AacIngestServer implements Runnable {
     private static final int MSG_DATA = 2;
     private static final int MSG_PCM = 3;
     private static final int MSG_LISTENER_ONLY = 4;
+    static final int MSG_PROBE = 5;
     private static final int MAX_PCM_FRAME_BYTES = 8 * 1024;
+
+    // Hold (see the class doc); keep in sync with AppAudioCaptureController.
+    static final int CONFIG_FLAG_CAN_HOLD = 1;
+    static final int DAEMON_HOLD = 1;
+    static final int DAEMON_RESUME = 2;
+    // A pipeline restart (mode switch, encoder reinit) has no recorder for a moment: hold only after this.
+    static final long HOLD_AFTER_NANOS = 3_000_000_000L;
+    // DATA still in flight after a HOLD: answer it at most this often.
+    private static final long HOLD_RESEND_NANOS = 500_000_000L;
 
     // Hard cap so a runaway / corrupt client can't allocate 2 GB.
     // 64 KB is far above any reasonable AAC frame at 64 kbps mono.
@@ -277,6 +298,12 @@ public class AacIngestServer implements Runnable {
             in = new DataInputStream(client.getInputStream());
 
             boolean configReceived = false;
+            // Hold state for this connection (class doc): only written to an app that set the flag.
+            boolean canHold = false;
+            boolean holding = false;
+            long noRecorderSince = 0L;  // first DATA dropped for want of a recorder; 0: none
+            long holdSentAt = 0L;
+            java.io.OutputStream down = null;
             // Reusable read buffer — sized for the largest AAC frame we
             // expect (~256 B at 64 kbps × 20 ms). Grown on demand if a
             // larger frame arrives, capped at MAX_PAYLOAD_BYTES.
@@ -305,6 +332,7 @@ public class AacIngestServer implements Runnable {
                         break;
                     }
                     configReceived = true;
+                    canHold = canHold(payloadBuf, payloadLength);
                 } else if (msgType == MSG_DATA) {
                     if (!configReceived) {
                         logger.warn("DATA before CONFIG — closing");
@@ -367,10 +395,36 @@ public class AacIngestServer implements Runnable {
                         // skip the per-frame copy. AAC bytes start at
                         // offset 8 (after the 8-byte BE PTS).
                         enc.pushAudioPacket(payloadBuf, 8, aacLength, ptsUs);
+                        noRecorderSince = 0L;
+                    } else if (canHold && recorderUp()) {
+                        noRecorderSince = 0L;  // starting: its encoder binds in a moment
+                    } else if (canHold) {
+                        // No recorder: the packet is dropped. Once that has lasted, ask the app to hold.
+                        long now = System.nanoTime();
+                        if (noRecorderSince == 0L) noRecorderSince = now;
+                        if (holdDue(noRecorderSince, holdSentAt, now)) {
+                            if (down == null) down = client.getOutputStream();
+                            sendDown(down, DAEMON_HOLD);
+                            holdSentAt = now;
+                            if (!holding) logger.info("Cabin audio held: no recorder");
+                            holding = true;
+                        }
                     }
                     // else: no recording active — drop the packet, the app
                     // should also be checking before encoding, but this is
                     // the canonical gate.
+                } else if (msgType == MSG_PROBE) {
+                    if (!canHold) continue;  // never sent by an app that did not set the flag
+                    // Up from the start of pipeline start(), before the camera opens: the app is
+                    // encoding again well before the first clip can start.
+                    boolean recorder = recorderUp();
+                    if (down == null) down = client.getOutputStream();
+                    sendDown(down, recorder ? DAEMON_RESUME : DAEMON_HOLD);
+                    if (recorder) {
+                        noRecorderSince = 0L;
+                        if (holding) logger.info("Cabin audio resumed: recorder up");
+                        holding = false;
+                    }
                 } else if (msgType == MSG_PCM) {
                     if (payloadLength <= 0
                             || payloadLength > MAX_PCM_FRAME_BYTES
@@ -464,10 +518,36 @@ public class AacIngestServer implements Runnable {
         lastConfiguredEncoder = null;
     }
 
+    /** The pipeline has its recorder: from the start of start() (before the encoder binds) until stop(). */
+    private static boolean recorderUp() {
+        GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
+        return pipeline != null && pipeline.hasRecorder();
+    }
+
     private static HardwareEventRecorderGpu currentEncoder() {
         GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
         if (pipeline == null) return null;
         return pipeline.getEncoder();
+    }
+
+    /** Whether a valid CONFIG payload ends with a flags int that has {@link #CONFIG_FLAG_CAN_HOLD}. */
+    static boolean canHold(byte[] cfg, int length) {
+        if (length < 16) return false;
+        int flagsAt = 16 + readIntBE(cfg, 12);
+        return flagsAt >= 16 && length >= flagsAt + 4
+            && (readIntBE(cfg, flagsAt) & CONFIG_FLAG_CAN_HOLD) != 0;
+    }
+
+    /** DATA found no recorder since {@code noRecorderSince}: whether to (re)send HOLD now. */
+    static boolean holdDue(long noRecorderSince, long holdSentAt, long now) {
+        return now - noRecorderSince >= HOLD_AFTER_NANOS
+            && (holdSentAt == 0L || now - holdSentAt >= HOLD_RESEND_NANOS);
+    }
+
+    /** One downstream message, {@code [4][type]}, in one write. */
+    private static void sendDown(java.io.OutputStream down, int type) throws IOException {
+        down.write(new byte[] {0, 0, 0, 4, (byte) (type >>> 24), (byte) (type >>> 16),
+            (byte) (type >>> 8), (byte) type});
     }
 
     private static int readIntBE(byte[] b, int o) {
