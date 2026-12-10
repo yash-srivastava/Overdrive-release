@@ -19804,8 +19804,14 @@ public class BydDataCollector {
      * ignored by the BCM and require BYD Cloud {@code OPENDOOR}.
      */
     public static boolean isDiLink5LocalLockWriteVerified(String action) {
-        return isDiLink5LocalLockWriteVerifiedForAction(
-                isDiLink5LocalLockWriteVerified(), action, CarSvcTelemetry.cachedAntiTheftStatus());
+        boolean verifiedFirmware = isDiLink5LocalLockWriteVerified();
+        Integer antiTheft = CarSvcTelemetry.cachedAntiTheftStatus();
+        boolean verified = isDiLink5LocalLockWriteVerifiedForAction(verifiedFirmware, action, antiTheft);
+        if ("unlock".equals(action) && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            com.overdrive.app.daemon.CameraDaemon.log("Proximity: DI5 unlock fallback check antiTheft="
+                    + CarSvcTelemetry.antiTheftLogValue(antiTheft) + " verifiedLocalUnlock=" + verified);
+        }
+        return verified;
     }
 
     public static boolean isDiLink5LocalLockWriteVerifiedForAction(
