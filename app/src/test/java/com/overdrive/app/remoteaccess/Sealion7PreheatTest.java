@@ -1,5 +1,7 @@
 package com.overdrive.app.remoteaccess;
 
+import com.overdrive.app.byd.CarSvcTelemetry;
+import com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics;
 import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -18,12 +20,95 @@ public class Sealion7PreheatTest {
                 case Sealion7Preheat.READY: return ready;
                 case Sealion7Preheat.EV_READY: return evReady;
                 case Sealion7Preheat.BRAKE: return brake;
-                case Sealion7Preheat.GEAR: return gear;
                 default: throw new AssertionError(id);
             }
         }
-        public float speed() { return speed; }
+        public String motionBlock() {
+            return Sealion7Preheat.movementBlockReason(null,
+                    new DiLink5AdapterDynamics.Sample(speed, gear, 0, brake, 10), 10);
+        }
         public long lastChange() { return lastProperty == Sealion7Preheat.BRAKE ? brakeAt : timestamp; }
+    }
+
+    // Change-only values captured during locked remote seat heating, including an older brake release.
+    private static final long REMOTE_EPOCH = 448902654748545L;
+    private static String row(int count, int id, long at, int value) {
+        return "event count:" + count + ", lastEvent:Property:0x" + Integer.toHexString(id)
+                + ",status: 0,timestamp:" + at + ",zone:0x0,floatValues: [],int32Values: ["
+                + value + "],int64Values: [],bytes: [],string:\n";
+    }
+
+    private static final String REMOTE_ROWS = row(107, Sealion7Preheat.VEHICLE_STATE, REMOTE_EPOCH, 1)
+            + row(72, Sealion7Preheat.POWER, 448902286889014L, 3)
+            + row(308, Sealion7Preheat.READY, 448902515277139L, 1)
+            + row(68, Sealion7Preheat.EV_READY, 448903241215212L, 1)
+            + row(2404, Sealion7Preheat.BRAKE, 448627747746254L, 0)
+            + row(112, Sealion7Preheat.ANTI_THEFT, 448902286905889L, 0);
+
+    private static Sealion7Preheat.Reader fromDump(String text, long sourceMs, long nowMs) {
+        return new Sealion7Preheat.Reader(new CarSvcTelemetry.CachedDump(text, sourceMs, 80),
+                nowMs * 1_000_000L) {
+            @Override public String motionBlock() { return null; }
+        };
+    }
+
+    @Test public void freshSnapshotKeepsRemoteEpochAndOlderReleasedBrake() {
+        long now = 449000000L;
+        Sealion7Preheat.Reader remote = fromDump(REMOTE_ROWS, now - 80, now);
+        assertEquals(REMOTE_EPOCH, Sealion7Preheat.session(remote, 1));
+        assertEquals(0, remote.integer(Sealion7Preheat.ANTI_THEFT));
+        String state = row(107, Sealion7Preheat.VEHICLE_STATE, REMOTE_EPOCH, 1);
+        assertEquals(Sealion7Preheat.DRIVER_TAKEOVER, Sealion7Preheat.session(fromDump(
+                REMOTE_ROWS.replace(state, row(105, Sealion7Preheat.VEHICLE_STATE, 448622740178027L, 2)), now, now), 1));
+        assertEquals(0, Sealion7Preheat.session(fromDump(REMOTE_ROWS.replace(state,
+                row(106, Sealion7Preheat.VEHICLE_STATE, 448724093261061L, 0)), now, now), 1));
+        assertEquals(-1, Sealion7Preheat.session(fromDump(REMOTE_ROWS.replace("448627747746254",
+                Long.toString(REMOTE_EPOCH + 1)), now, now), 0));
+        assertThrows(IllegalStateException.class, () -> fromDump(REMOTE_ROWS, now - CarSvcTelemetry.DUMP_TTL_MS - 1, now));
+        assertThrows(IllegalStateException.class, () -> fromDump(REMOTE_ROWS, now + 1, now));
+        assertThrows(IllegalStateException.class, () -> fromDump(REMOTE_ROWS + "Error dumping service info:", now, now));
+    }
+
+    @Test public void duplicateUnhealthyWrongAreaAndFutureOriginNeverRecoverOrdinaryOff() {
+        long now = 449000000L;
+        String state = row(107, Sealion7Preheat.VEHICLE_STATE, REMOTE_EPOCH, 1);
+        for (String invalid : new String[]{state + state, state.replace("status: 0", "status: 2"),
+                state.replace("zone:0x0", "zone:0x1"), state.replace("count:107", "count:0"),
+                state.replace(Long.toString(REMOTE_EPOCH), Long.toString(now * 1_000_000L + 1))}) {
+            assertThrows(IllegalStateException.class, () -> Sealion7Preheat.session(
+                    fromDump(REMOTE_ROWS.replace(state, invalid), now, now), 0));
+        }
+        assertThrows(IllegalStateException.class, () -> Sealion7Preheat.session(
+                fromDump(state, now, now), 0));
+        assertEquals(Sealion7Preheat.INDEPENDENT_OFF, Sealion7Preheat.session(
+                fromDump(REMOTE_ROWS.replace(state, ""), now, now), 0));
+    }
+
+    @Test public void onlyCollectorCanStartWithoutAdapterEvidence() {
+        Car car = new Car() {
+            @Override public String motionBlock() { return "adapter dynamics unavailable"; }
+        };
+        assertEquals(42, Sealion7Preheat.session(car, -1, false));
+        assertEquals(-1, Sealion7Preheat.session(car, 0));
+        car.brake = 1;
+        assertEquals(-1, Sealion7Preheat.session(car, -1, false));
+    }
+
+    @Test public void latestExactSpeedParkAndBrakeCanResolveOnlyMissingGearOrSpeed() {
+        DiLink5AdapterDynamics.Sample parked = new DiLink5AdapterDynamics.Sample(0, 1, 0, 0, 1000);
+        for (String reason : new String[]{null, "speed_unknown", "gear_unknown"})
+            assertNull(Sealion7Preheat.movementBlockReason(reason, parked, 1200));
+        for (String reason : new String[]{"moving", "not_park", "state_unknown"})
+            assertEquals(reason, Sealion7Preheat.movementBlockReason(reason, parked, 1200));
+        assertNotNull(Sealion7Preheat.movementBlockReason(null, parked, 999));
+        assertNotNull(Sealion7Preheat.movementBlockReason(null, parked, 2001));
+        assertNotNull(Sealion7Preheat.movementBlockReason(null, null, 1200));
+        for (DiLink5AdapterDynamics.Sample invalid : new DiLink5AdapterDynamics.Sample[]{
+                new DiLink5AdapterDynamics.Sample(0.01, 1, 0, 0, 1000),
+                new DiLink5AdapterDynamics.Sample(0, 2, 0, 0, 1000),
+                new DiLink5AdapterDynamics.Sample(0, 1, 0, 1, 1000),
+                new DiLink5AdapterDynamics.Sample(0, 1, 0, -1, 1000)})
+            assertNotNull(Sealion7Preheat.movementBlockReason("speed_unknown", invalid, 1200));
     }
 
     @Test public void activePoweredVisitCannotUseRemoteOrUnknownOrigin() {
@@ -115,10 +200,10 @@ public class Sealion7PreheatTest {
         car.timestamp = 0;
         assertEquals(-1, Sealion7Preheat.session(car, 1));
         assertEquals(-1, Sealion7Preheat.session(new Car() {
-            @Override public float speed() { state = 2; return 0; }
+            @Override public String motionBlock() { state = 2; return null; }
         }, 1));
         assertEquals(-1, Sealion7Preheat.session(new Car() {
-            @Override public float speed() { timestamp++; return 0; }
+            @Override public String motionBlock() { timestamp++; return null; }
         }, 1));
     }
 

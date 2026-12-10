@@ -97,8 +97,10 @@ remote-start session, Park, zero speed, a released brake, a locked door and clos
 and lids. The READY indicators can stay low during climate operation or rise together
 with heating. A brake event or observed unlock during the session closes the window.
 A positive driver-presence reading also blocks an unlock.
-The phone must show Away or a verified disconnect after the session starts,
-then qualify for arrival. A phone that stays Near throughout cannot unlock the car.
+With this option enabled, a trusted phone must show weak connected Away readings
+and then reach Near. The approach can begin before heating starts. Ending heating
+while the phone stays beside the car does not create another arrival, and a short
+Bluetooth dropout on its own does not establish Away.
 OverDrive records the used session before dispatch so restarting it cannot grant
 another unlock for the same session. Pairing, safe zones and Learning mode still apply.
 
@@ -107,10 +109,10 @@ the installed app, verified write polarity for this firmware and an unarmed alar
 Cloud unlock during preconditioning has a separate opt-in that defaults off, including
 for owners with an existing cloud fallback preference. It requires vehicle confirmation,
 enabled cloud fallback, and an authenticated account whose VIN matches the physical car.
-This requires readable Android Car properties for the OEM session and safety inputs.
-The session property must retain its last-change timestamp and the speed reading must
-be fresh. A heating-only session is eligible when it reports the same remote-start
-state. The setting starts off and only extends phone unlock. During the signed-build
+OverDrive reads the OEM session and its transition timestamp from a fresh car-service
+snapshot. During remote heating it also requires fresh adapter readings for Park,
+zero speed and a released brake. A heating-only session is eligible when it reports
+the same remote-start state. The setting starts off and only extends phone unlock. During the signed-build
 test, record the OEM vehicle state for a BYD app start, a local cabin start, and
 locking with climate already running. State changes appear in the proximity log.
 
@@ -126,8 +128,8 @@ request is refused (including a rate limit), or the cloud attempt fails before
 OPENAIR could have been dispatched, the normal wake/routing path is restored.
 It may still power the vehicle on and proximity unlock may remain unavailable.
 A possibly dispatched OPENAIR is never followed by a local wake; cancellation
-also stops the fallback. Locks and ordinary cloud fallback still require confirmed power-off. Optional local airflow, fan
-and seat settings may not be available during a remote session. Keep an independent
+also stops the fallback. Locks and ordinary cloud fallback still require confirmed
+power-off. Optional local airflow, fan and seat settings may not be available during a remote session. Keep an independent
 means of access and check the live power state and command route during acceptance.
 
 ## Calls, media and wireless phone projection while parked

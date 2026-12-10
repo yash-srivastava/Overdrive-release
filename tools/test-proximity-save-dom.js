@@ -296,10 +296,9 @@ async function refresh(page) {
         assert.strictEqual(post.preheatCloudUnlock, true);
         assert(!Object.hasOwn(post, 'poweredParkedReturnUnlock'));
         await edit(settingsPage, 'raUnlockOnArrival', false);
-        for (const rule of [preheatCloudRule, poweredReturnRule]) {
-            assert.deepStrictEqual(await optionState(rule), { visible: true, checked: true, disabled: false });
-            await activate(rule);
-        }
+        assert.deepStrictEqual(await optionState(poweredReturnRule), { visible: true, checked: false, disabled: true });
+        assert.deepStrictEqual(await optionState(preheatCloudRule), { visible: true, checked: true, disabled: false });
+        await activate(preheatCloudRule);
         post = await saveOptions({ poweredParkedReturnUnlock: false, preheatCloudUnlock: false });
         assert.strictEqual(post.poweredParkedReturnUnlock, false);
         assert.strictEqual(post.preheatCloudUnlock, false);

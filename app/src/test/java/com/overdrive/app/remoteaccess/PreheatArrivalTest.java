@@ -5,49 +5,100 @@ import static org.junit.Assert.*;
 
 public class PreheatArrivalTest {
     private static final String PHONE = "AA:BB:CC:DD:EE:01";
-    private static final long SESSION = 1_000_000_000L;
-    // The owner's ordinary setting permits first Near, preconditioning still needs prior absence.
-    private final PreheatArrival arrival = new PreheatArrival(new ProximityEvaluator.Config(-12, -24,
-            2000, 2000, 5000, ProximityEvaluator.UnlockTrigger.NEAR));
+    private static final long OFF = 0, SESSION = 12_000_000_000L;
+    private static final ProximityEvaluator.Config CONFIG = new ProximityEvaluator.Config(-12, -24,
+            30_000, 30_000, 5000, 2000, 2000, ProximityEvaluator.UnlockTrigger.NEAR);
+    private final PreheatArrival arrival = new PreheatArrival(CONFIG);
 
-    private boolean observe(long session, long now, Integer rssi) throws Exception {
+    private boolean tick(long now, Integer rssi, boolean eligible, long session) throws Exception {
         boolean connected = rssi != null;
         BluetoothConnectionEvidence proof = BluetoothConnectionEvidence.parse(
                 BluetoothConnectionEvidenceTest.packet(connected ? "connected" : "disconnected", now));
-        return arrival.observe(session, PHONE, rssi, now, connected, true, proof).arrivalCandidate;
+        ProximityEvaluator.Snapshot reading = arrival.observe(PHONE, rssi, now, connected, proof);
+        assertFalse("Arrival history cannot qualify a peer for locking", reading.departureEligible);
+        assertFalse(reading.lockCandidate);
+        assertNotEquals(ProximityEvaluator.Event.DEPARTURE, reading.event);
+        return PreheatArrival.canStart(reading, eligible, session, now, proof);
     }
 
-    @Test public void stationaryNearNeverQualifiesAcrossStartupAndFailedReads() throws Exception {
-        for (long at : new long[]{1100, 2100, 3100}) assertFalse(observe(SESSION, at, -8));
-        assertFalse(observe(-1, 3200, null));
-        for (long at : new long[]{3300, 4300, 5300}) assertFalse(observe(SESSION, at, -8));
+    private void away(long start) throws Exception {
+        for (long at = start; at <= start + 2000; at += 1000)
+            assertFalse(tick(at, -55, true, OFF));
+    }
+
+    @Test public void actualOffDepartureSurvivesLongDisconnectionAndRemoteStart() throws Exception {
+        away(1000);
+        // Actual disconnected cadence is three seconds. The phone stays away through remote start.
+        for (long at = 6000; at <= 66000; at += 3000)
+            assertFalse(tick(at, null, true, at <= 12000 ? OFF : SESSION));
+        assertFalse(tick(67000, -8, true, SESSION));
+        assertFalse(tick(68000, -8, true, SESSION));
+        assertTrue(tick(69000, -8, true, SESSION));
+        assertFalse(tick(70000, -8, true, SESSION));
+        assertFalse(tick(71000, -8, true, OFF));
+    }
+
+    @Test public void blockedArrivalIsConsumedUntilAnotherActualApproach() throws Exception {
+        away(1000);
+        assertFalse(tick(6000, -8, false, OFF));
+        assertFalse(tick(7000, -8, false, OFF));
+        assertFalse(tick(8000, -8, false, OFF));
+        for (long at = 9000; at <= 15000; at += 1000)
+            assertFalse(tick(at, -8, true, at <= 12000 ? OFF : SESSION));
+        away(18000);
+        assertFalse(tick(21000, -8, true, OFF));
+        assertFalse(tick(22000, -8, true, OFF));
+        assertTrue(tick(23000, -8, true, OFF));
+        assertFalse(tick(24000, -8, true, OFF));
+    }
+
+    @Test public void endingHeatingCannotRetryAnArrivalBlockedDuringHeating() throws Exception {
+        away(9000);
+        assertFalse(tick(13000, -8, false, SESSION));
+        assertFalse(tick(14000, -8, false, SESSION));
+        assertFalse(tick(15000, -8, false, SESSION));
+        for (long at = 16000; at <= 19000; at += 1000) assertFalse(tick(at, -8, true, OFF));
+    }
+
+    @Test public void indoorDropoutAndReconnectionAloneNeverArmEitherPath() throws Exception {
+        for (long at = 1000; at <= 4000; at += 1000) assertFalse(tick(at, -8, true, OFF));
+        assertFalse(tick(5000, -55, true, OFF)); // a single weak reading
+        for (long at = 6000; at <= 15000; at += 3000) assertFalse(tick(at, null, true, SESSION));
+        for (long at = 16000; at <= 23000; at += 1000)
+            assertFalse(tick(at, -8, true, at <= 19000 ? SESSION : OFF));
         arrival.resetEvidence();
-        for (long at : new long[]{6300, 7300, 8300}) assertFalse(observe(SESSION, at, -8));
+        for (long at = 24000; at <= 36000; at += 3000) assertFalse(tick(at, null, true, OFF));
+        for (long at = 37000; at <= 40000; at += 1000) assertFalse(tick(at, -8, true, OFF));
     }
 
-    @Test public void confirmedAwayThenNearQualifiesOnlyInItsOwnSession() throws Exception {
-        for (long at : new long[]{1100, 2100, 3100}) assertFalse(observe(SESSION, at, -55));
-        assertFalse(observe(SESSION, 6100, -8));
-        assertFalse(observe(SESSION, 7100, -8));
-        assertTrue(observe(SESSION, 8100, -8));
-        long next = 9_000_000_000L;
-        for (long at : new long[]{9100, 10100, 11100}) assertFalse(observe(next, at, -8));
+    @Test public void revokedProofAndNewSourceMustRequalify() throws Exception {
+        away(1000);
+        arrival.observe(PHONE, null, 4000, false, null);
+        for (long at = 5000; at <= 8000; at += 1000) assertFalse(tick(at, -8, true, OFF));
+        away(11000);
+        arrival.resetEvidence();
+        for (long at = 14000; at <= 17000; at += 1000) assertFalse(tick(at, -8, true, SESSION));
     }
 
-    @Test public void alreadyDisconnectedAtStartCanQualifyAfterConfirmedNativeAbsence() throws Exception {
-        assertFalse(observe(SESSION, 900, null));
-        assertFalse(observe(SESSION, 1000, null));
-        assertFalse(observe(SESSION, 1100, null));
-        assertFalse(observe(SESSION, 3100, null));
-        assertFalse(observe(SESSION, 4100, -8));
-        assertFalse(observe(SESSION, 5100, -8));
-        assertTrue(observe(SESSION, 6100, -8));
+    @Test public void nearCapturedBeforeRemoteStartCannotBeReplayedOnceHeatingBegins() throws Exception {
+        away(3000);
+        assertFalse(tick(10000, -8, true, OFF));
+        assertFalse(tick(11000, -8, true, OFF));
+        assertFalse(tick(12000, -8, true, SESSION));
+        assertFalse(tick(13000, -8, true, SESSION));
     }
 
-    @Test public void preSessionAndUnconfirmedDisconnectsNeverArmArrival() throws Exception {
-        assertFalse(observe(SESSION, 100, null));
-        assertFalse(observe(SESSION, 1000, null));
-        assertFalse(observe(SESSION, 1100, null));
-        for (long at : new long[]{2100, 3100, 4100}) assertFalse(observe(SESSION, at, -8));
+    @Test public void ordinaryFirstNearCanBeSuppressedWithoutDroppingItsDeparture() {
+        ProximityEvaluator ordinary = new ProximityEvaluator(new ProximityEvaluator.Config(-12, -24,
+                2000, 2000, 5000, ProximityEvaluator.UnlockTrigger.NEAR));
+        for (long at = 1000; at < 3000; at += 1000) ordinary.observe(PHONE, -8, at, true, true);
+        ProximityEvaluator.Snapshot near = ordinary.observe(PHONE, -8, 3000, true, true);
+        assertTrue(near.arrivalCandidate);
+        assertFalse(near.withoutArrival().arrivalCandidate);
+        assertEquals(ProximityEvaluator.Event.NONE, near.withoutArrival().event);
+        for (long at = 6000; at < 8000; at += 1000) ordinary.observe(PHONE, -55, at, true, true);
+        ProximityEvaluator.Snapshot departure = ordinary.observe(PHONE, -55, 8000, true, true);
+        assertTrue(departure.withoutArrival().lockCandidate);
+        assertEquals(ProximityEvaluator.Event.DEPARTURE, departure.withoutArrival().event);
     }
 }

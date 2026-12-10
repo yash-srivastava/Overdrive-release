@@ -338,7 +338,8 @@ object CarSvcTelemetry {
             elapsedMs(nowNanos, cachedAtNanos) < DUMP_TTL_MS &&
             dumpSourceFresh(nowElapsedMs, observedAtElapsedMs)
 
-    internal fun readFreshDump(): CachedDump? =
+    @JvmStatic
+    fun readFreshDump(): CachedDump? =
         dumpSnapshot()?.successfulObservation(android.os.SystemClock.elapsedRealtime())
 
     fun dumpsysText(): String? = dumpSnapshot()?.text

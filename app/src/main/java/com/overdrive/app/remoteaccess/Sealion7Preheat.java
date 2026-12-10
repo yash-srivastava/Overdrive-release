@@ -9,6 +9,9 @@ import android.content.pm.PackageManager;
 import android.os.SystemClock;
 
 import com.overdrive.app.byd.BydDataCollector;
+import com.overdrive.app.byd.CarSvcTelemetry;
+import com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics;
+import com.overdrive.app.monitor.DiLink5IgnitionEvidence;
 import com.overdrive.app.byd.assist.DiLink5AssistOffGate;
 import com.overdrive.app.byd.cloud.BydCloudConfig;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
@@ -22,7 +25,7 @@ public final class Sealion7Preheat {
     public static final String CLOUD_SETTING = "preheatCloudUnlock";
     static final int VEHICLE_STATE = 0x21405069;
     static final int POWER = 0x2140500f, READY = 0x21405065, EV_READY = 0x21405091;
-    static final int BRAKE = 0x21403a05, GEAR = 0x21406406, SPEED = 0x21604601;
+    static final int BRAKE = 0x21403a05;
     static final int ANTI_THEFT = 0x21405052;
 
     static final long DRIVER_TAKEOVER = -2L;
@@ -40,26 +43,34 @@ public final class Sealion7Preheat {
 
     interface Properties {
         int integer(int id);
-        float speed();
+        String motionBlock();
+        default long blocked(String reason) { return -1L; }
         long lastChange();
     }
 
     // A positive value identifies the OEM remote session; zero is the ordinary vehicle state.
     static long session(Properties p, int confirmedPower) {
+        return session(p, confirmedPower, true);
+    }
+
+    static long session(Properties p, int confirmedPower, boolean forActuation) {
         int state = p.integer(VEHICLE_STATE);
         if (state == 0) return 0L;
         if (state != 1 && confirmedPower == 0) return INDEPENDENT_OFF;
         long start = p.lastChange();
         if (state == 2 && start > 0) return DRIVER_TAKEOVER;
-        if (state != 1 || start <= 0) return -1L;
+        if (state != 1 || start <= 0) return p.blocked("OEM origin unavailable");
         int power = p.integer(POWER), ready = p.integer(READY), evReady = p.integer(EV_READY);
         // Climate alone can leave READY low. Both coherent ignition tuples still require the OEM remote session.
         boolean coherent = (power == 1 && ready == 0 && evReady == 0)
                 || (power == 3 && ready == 1 && evReady == 1);
-        if (!coherent || p.integer(BRAKE) != 0 || p.lastChange() > start
-                || p.integer(GEAR) != 1
-                || p.speed() != 0f || p.integer(VEHICLE_STATE) != 1
-                || p.lastChange() != start) return -1L;
+        if (!coherent) return p.blocked("incoherent READY");
+        if (p.integer(BRAKE) != 0 || p.lastChange() > start) return p.blocked("brake since remote start");
+        if (forActuation) {
+            String motion = p.motionBlock();
+            if (motion != null) return p.blocked(motion);
+        }
+        if (p.integer(VEHICLE_STATE) != 1 || p.lastChange() != start) return p.blocked("OEM origin changed");
         return start;
     }
 
@@ -97,24 +108,58 @@ public final class Sealion7Preheat {
         long began = SystemClock.elapsedRealtime();
         Reader reader = null;
         try {
-            reader = Reader.get();
-            long session = session(reader, confirmedPower);
+            reader = new Reader(CarSvcTelemetry.readFreshDump(), SystemClock.elapsedRealtimeNanos());
+            long session = session(reader, confirmedPower, forActuation);
             if (forActuation && session > 0) {
                 BydDataCollector collector = BydDataCollector.getInstance();
-                if (collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK
-                        || !closed(collector.readAllDoorOpenStates())
-                        || takeoverObserved(session, collector.lastUnlockEdgeElapsedMs(), collector.readDriverOccupancyNow()))
-                    return -1L;
+                if (collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK)
+                    return report(-1L, "lock unconfirmed", true);
+                if (!closed(collector.readAllDoorOpenStates()))
+                    return report(-1L, "closures unconfirmed", true);
+                if (takeoverObserved(session, collector.lastUnlockEdgeElapsedMs(), collector.readDriverOccupancyNow()))
+                    return report(-1L, "driver takeover", true);
             }
-            return selected() && BluetoothProximityDecisionGuard.fresh(began, SystemClock.elapsedRealtime(),
-                    DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS) ? session : -1L;
+            if (!selected() || !reader.stillCurrent() || !BluetoothProximityDecisionGuard.fresh(began,
+                    SystemClock.elapsedRealtime(), DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS))
+                return report(-1L, "snapshot expired", forActuation);
+            if (forActuation && session > 0) {
+                String motion = reader.motionBlock();
+                if (motion != null) return report(-1L, motion, forActuation);
+            }
+            return report(session, reader.reason, forActuation);
         } catch (RuntimeException | LinkageError unavailable) {
-            // Preserve a fresh independent OFF reading unless the vendor already reported remote start.
-            if (forActuation && confirmedPower == 0 && (reader == null || !reader.sawRemoteStart)
-                    && BluetoothProximityDecisionGuard.fresh(began, SystemClock.elapsedRealtime(),
-                            DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS)) return INDEPENDENT_OFF;
-            return -1L;
+            return report(-1L, reader == null || reader.reason == null ? "vehicle read unavailable" : reader.reason, forActuation);
+        } finally {
+            if (reader != null && reader.state != -1 && Reader.lastLoggedVehicleState.getAndSet(reader.state) != reader.state)
+                CameraDaemon.log("Proximity: preconditioning OEM vehicle state=" + reader.state);
         }
+    }
+
+    private static String lastCollectorReason, lastActuationReason;
+    private static synchronized long report(long result, String reason, boolean forActuation) {
+        String previous = forActuation ? lastActuationReason : lastCollectorReason;
+        if (!java.util.Objects.equals(previous, reason))
+            CameraDaemon.log("Proximity: preconditioning " + (forActuation ? "arrival " : "collector ")
+                    + (reason == null ? "evidence available" : reason));
+        if (forActuation) lastActuationReason = reason;
+        else lastCollectorReason = reason;
+        return result;
+    }
+
+    /** Retain explicit movement vetoes and require an independent, live adapter sample. */
+    public static String movementBlockReason(String sharedReason) {
+        return movementBlockReason(sharedReason, DiLink5AdapterDynamics.current(SystemClock.elapsedRealtime()),
+                SystemClock.elapsedRealtime());
+    }
+
+    static String movementBlockReason(String sharedReason, DiLink5AdapterDynamics.Sample sample, long now) {
+        if (sharedReason != null && !"gear_unknown".equals(sharedReason) && !"speed_unknown".equals(sharedReason))
+            return sharedReason;
+        if (!DiLink5AdapterDynamics.isFresh(sample, now)) return "adapter dynamics unavailable";
+        if (sample.gear != DiLink5AdapterDynamics.GEAR_P) return "not_park";
+        if (sample.speedKmh != 0.0) return "moving";
+        if (sample.brakePercent != 0) return "adapter brake pressed or unavailable";
+        return null;
     }
 
     static boolean takeoverObserved(long sessionNanos, long lastUnlockMs, int occupancy) {
@@ -131,7 +176,7 @@ public final class Sealion7Preheat {
     public static boolean localAuthorized() {
         try {
             return hasDoorGrants(CameraDaemon.getAppContext())
-                    && BydDataCollector.isDiLink5LocalLockWriteVerified() && Reader.get().integer(ANTI_THEFT) == 0;
+                    && BydDataCollector.isDiLink5LocalLockWriteVerified() && unarmedNow();
         } catch (RuntimeException | LinkageError unavailable) {
             return false;
         }
@@ -165,7 +210,7 @@ public final class Sealion7Preheat {
             JSONObject saved = UnifiedConfigManager.loadConfig().optJSONObject(RemoteAccessSettings.SECTION);
             BydCloudConfig account = BydCloudConfig.fromUnifiedConfig();
             return cloudBlockReason(saved, account.isVerified(), account.vin, targetVin,
-                    () -> Reader.get().value(String.class, VehiclePropertyIds.INFO_VIN).getValue());
+                    Sealion7Preheat::physicalVin);
         } catch (RuntimeException | LinkageError unavailable) {
             return "Physical vehicle identity unavailable";
         }
@@ -185,53 +230,60 @@ public final class Sealion7Preheat {
         return null;
     }
 
-    /** Each batch owns its timestamp. The process shares only the read-only Car service connection. */
-    private static final class Reader implements Properties {
-        private static Car car;
+    private static Car vinCar;
+    private static synchronized String physicalVin() {
+        if (vinCar == null || !vinCar.isConnected()) vinCar = Car.createCar(CameraDaemon.getAppContext());
+        CarPropertyManager manager = (CarPropertyManager) vinCar.getCarManager(Car.PROPERTY_SERVICE);
+        CarPropertyValue<String> vin = manager.getProperty(String.class, VehiclePropertyIds.INFO_VIN, 0);
+        return vin != null && vin.getPropertyId() == VehiclePropertyIds.INFO_VIN && vin.getAreaId() == 0
+                && vin.getStatus() == CarPropertyValue.STATUS_AVAILABLE ? vin.getValue() : null;
+    }
+
+    private static boolean unarmedNow() {
+        Reader reader = new Reader(CarSvcTelemetry.readFreshDump(), SystemClock.elapsedRealtimeNanos());
+        return reader.integer(ANTI_THEFT) == 0 && reader.stillCurrent();
+    }
+
+    /** On-change enum timestamps identify transitions. The dump source time bounds observation age. */
+    static class Reader implements Properties {
         private static final java.util.concurrent.atomic.AtomicInteger lastLoggedVehicleState =
                 new java.util.concurrent.atomic.AtomicInteger(Integer.MIN_VALUE);
-        private final CarPropertyManager manager;
+        private final CarSvcTelemetry.CachedDump dump;
+        private final long nowNanos;
         private long timestamp;
-        private boolean sawRemoteStart;
+        int state = -1;
+        String reason;
 
-        private Reader(CarPropertyManager manager) { this.manager = manager; }
-
-        static synchronized Reader get() {
-            if (car == null || !car.isConnected()) car = Car.createCar(CameraDaemon.getAppContext());
-            return new Reader((CarPropertyManager) car.getCarManager(Car.PROPERTY_SERVICE));
-        }
-
-        <T> CarPropertyValue<T> value(Class<T> type, int id) {
-            CarPropertyValue<T> result = manager.getProperty(type, id, 0);
-            if (result == null || result.getPropertyId() != id || result.getAreaId() != 0
-                    || result.getStatus() != CarPropertyValue.STATUS_AVAILABLE || result.getValue() == null)
-                throw new IllegalStateException("Vehicle property unavailable");
-            return result;
+        Reader(CarSvcTelemetry.CachedDump dump, long nowNanos) {
+            if (dump == null || !BluetoothProximityDecisionGuard.fresh(dump.getObservedAtElapsedMs(),
+                    nowNanos / 1_000_000L, CarSvcTelemetry.DUMP_TTL_MS)
+                    || DiLink5IgnitionEvidence.dumpFailed(dump.getText()))
+                throw new IllegalStateException("Vehicle snapshot unavailable");
+            this.dump = dump;
+            this.nowNanos = nowNanos;
         }
 
         public int integer(int id) {
-            CarPropertyValue<Integer> result = value(Integer.class, id);
-            if (id == VEHICLE_STATE && result.getValue() == 1) sawRemoteStart = true;
-            long changed = result.getTimestamp();
-            if (changed <= 0 || changed > SystemClock.elapsedRealtimeNanos())
-                throw new IllegalStateException("Vehicle property timestamp unavailable");
-            timestamp = changed;
-            if (id == VEHICLE_STATE) {
-                int state = result.getValue();
-                if (lastLoggedVehicleState.getAndSet(state) != state)
-                    CameraDaemon.log("Proximity: preconditioning OEM vehicle state=" + state);
+            DiLink5IgnitionEvidence.Event event = DiLink5IgnitionEvidence.singleGlobalEnum(dump.getText(), id, nowNanos);
+            if (event == null) {
+                // Older firmware can omit this property. Only confirmed OFF can use the ordinary path.
+                if (id == VEHICLE_STATE && !dump.getText().contains("lastEvent:Property:0x21405069")) return -1;
+                reason = "unavailable vehicle property 0x" + Integer.toHexString(id);
+                throw new IllegalStateException(reason);
             }
-            return result.getValue();
+            timestamp = event.timestamp;
+            if (id == VEHICLE_STATE) state = event.value;
+            return event.value;
         }
 
-        public float speed() {
-            CarPropertyValue<Float> result = value(Float.class, SPEED);
-            long observed = result.getTimestamp(), now = SystemClock.elapsedRealtimeNanos();
-            return observed > 0 && observed <= now
-                    && now - observed <= DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS * 1_000_000L
-                    ? result.getValue() : Float.NaN;
+        boolean stillCurrent() {
+            CarSvcTelemetry.CachedDump latest = CarSvcTelemetry.cachedDump();
+            return latest != null && latest.getText() == dump.getText()
+                    && latest.getObservedAtElapsedMs() == dump.getObservedAtElapsedMs();
         }
 
+        public String motionBlock() { return movementBlockReason(null); }
         public long lastChange() { return timestamp; }
+        public long blocked(String reason) { this.reason = reason; return -1L; }
     }
 }
