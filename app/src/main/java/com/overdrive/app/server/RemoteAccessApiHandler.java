@@ -680,6 +680,12 @@ public final class RemoteAccessApiHandler {
             boolean eligible = power == 0
                     && !UnifiedConfigManager.isVehicleOnOnlyMode()
                     && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
+            // A router-confirmed remote preconditioning session turns the car
+            // on: the actuator evaluator may still accept an arrival, unlock
+            // only, and only while that session runs on a parked, empty car
+            // with no door opened since it started (see AcParkedProximity).
+            // Switch-off carries below keep the strict value.
+            boolean unlockEligible = eligible || com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
                             ignored -> new com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry()) : null;
@@ -706,8 +712,8 @@ public final class RemoteAccessApiHandler {
                 phone.evaluator.adoptNearVisit(phone.profile.getString("address"));
             evaluated = nativeProof
                     ? phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
-                            connected, eligible, healthyNativeProof ? proof : null)
-                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed, connected, eligible);
+                            connected, unlockEligible, healthyNativeProof ? proof : null)
+                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed, connected, unlockEligible);
             AutomationPhoneEvidence automation = automationPhoneLocked(phone);
             if (automation.lastAcceptedElapsedMs >= 0 && !BluetoothProximityDecisionGuard.fresh(
                     automation.lastAcceptedElapsedMs, now, settings.optLong("staleMs"))) {
@@ -1524,7 +1530,13 @@ public final class RemoteAccessApiHandler {
                 return;
             }
             BydDataCollector collector = BydDataCollector.getInstance();
-            if (readVehiclePowerNow() != 0 || UnifiedConfigManager.isVehicleOnOnlyMode()
+            int power = readVehiclePowerNow();
+            // Unlock only: a router-confirmed remote preconditioning session
+            // on a parked, empty car still allows the unlock. A lock keeps
+            // the strict off-only gate.
+            boolean powerAllowsAction = power == 0
+                    || ("unlock".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power));
+            if (!powerAllowsAction || UnifiedConfigManager.isVehicleOnOnlyMode()
                     || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())) {
                 recordAction(action, "blocked", "Vehicle must be confirmed off");
                 return;
@@ -1577,8 +1589,10 @@ public final class RemoteAccessApiHandler {
                 recordAction(action, "blocked", doorBlock);
                 return;
             }
+            int recheckedPower = readVehiclePowerNow();
             if (!decision.valid()
-                    || readVehiclePowerNow() != 0
+                    || (recheckedPower != 0
+                            && !("unlock".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(recheckedPower)))
                     || UnifiedConfigManager.isVehicleOnOnlyMode()
                     || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())) {
                 recordAction(action, "blocked", decision.blockedReason("Signal or vehicle state changed before command"));
@@ -1891,9 +1905,10 @@ public final class RemoteAccessApiHandler {
     /** The first dispatch's guards, re-read: same lease, still valid, off, still locked, doors closed. */
     private static boolean legacyUnlockResendAllowed(ActionDecision decision, BydDataCollector collector)
             throws Exception {
+        int power = readVehiclePowerNow();
         if (!BluetoothProximityDecisionGuard.fresh(decision.observed, SystemClock.elapsedRealtime(),
                 decision.freshnessMs) || !decision.valid()
-                || readVehiclePowerNow() != 0 || UnifiedConfigManager.isVehicleOnOnlyMode()
+                || (power != 0 && !com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power)) || UnifiedConfigManager.isVehicleOnOnlyMode()
                 || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())
                 || collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK) return false;
         int[] doors = collector.readAllDoorOpenStates();
