@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -314,7 +314,7 @@
     {
       "id": "destroyer",
       "forwardAxis": "+Z",
-      "name": "BYD Destroyer 05",
+      "name": "BYD King GS / Destroyer 05",
       "file": "destroyer.glb",
       "sizeBytes": 1708884,
       "sha256": "f2728598afcaaafc09899a36bd3f06900644935b14ec373a825b03bc6b13799b",

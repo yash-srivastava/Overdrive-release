@@ -3636,7 +3636,8 @@ public class SohEstimator {
         // Keeps PHEV auto-detect in the right pack class instead of a wildly-wrong
         // BEV capacity.
         boolean isDmiString = ct.contains("DM-I") || ct.contains("DMI") || ct.contains("DM-P");
-        if (ct.contains("DESTROYER")) return 18.3;
+        // King GS is the export name of the Destroyer 05 / Seal 5 DM-i.
+        if (ct.contains("DESTROYER") || ct.contains("KING GS")) return 18.3;
         if (isDmiString && (ct.contains("SEAL U") || ct.contains("SEALU") || ct.contains("SEAL-U"))) return 18.3;
         // TANG DM-i — MUST precede the bare "TANG" BEV branch below. Without this a Tang
         // DM-i was auto-detected as the 108.8 kWh BEV pack: a ~5x nominal overstatement

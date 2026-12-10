@@ -35,6 +35,7 @@ public class SohModelCapacityTest {
         assertEquals(18.3, SohEstimator.mapCarTypeToCapacity("Frigate 07 DM-i"), 0.001);
         assertEquals(18.3, SohEstimator.mapCarTypeToCapacity("Seal U DM-i"), 0.001);
         assertEquals(18.3, SohEstimator.mapCarTypeToCapacity("Destroyer 05"), 0.001);
+        assertEquals(18.3, SohEstimator.mapCarTypeToCapacity("BYD King GS"), 0.001);
     }
 
     /**

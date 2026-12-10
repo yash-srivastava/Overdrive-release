@@ -30,7 +30,8 @@ object VehicleArt {
         "tang" -> R.drawable.vehicle_tang
         "m6" -> R.drawable.vehicle_m6
         "seagull" -> R.drawable.vehicle_seagull
-        "destroyer", "destroyer05" -> R.drawable.vehicle_destroyer05
+        // King GS is the export name of the Destroyer 05 / Seal 5 DM-i.
+        "destroyer", "destroyer05", "king", "kinggs" -> R.drawable.vehicle_destroyer05
         // Own still; the 3D views keep seal.glb until a shark model ships.
         "shark" -> R.drawable.vehicle_shark
         else -> R.drawable.vehicle_fallback
