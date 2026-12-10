@@ -537,9 +537,7 @@ public class QualitySettingsApiHandler {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
             if (RemovableStorageFs.exists(unifiedFile)) {
                 JSONObject config = readSettingsFile(unifiedFile);
-                // (never the device secret: it's the login code, and loopback callers get here without one)
-                JSONObject auth = config.optJSONObject("auth");
-                if (auth != null) auth.remove("deviceSecret");
+                redactSecrets(config);
                 response.put("config", config);
                 response.put("lastModified", RemovableStorageFs.lastModified(unifiedFile));
             } else {
@@ -572,7 +570,37 @@ public class QualitySettingsApiHandler {
         
         HttpResponse.sendJson(out, response.toString());
     }
-    
+
+    /**
+     * Strip credentials before the unified config leaves the daemon over HTTP.
+     * GET /api/settings/unified is reachable by any session (including remote
+     * tunnel callers) and the backing file is world-readable, so secrets must
+     * not travel in the response. Covers the same sections as
+     * Staging.CLOUD_DENY_SECTIONS (the "never off the car" list): the web UI
+     * still reads non-secret siblings of bydCloud/telegram/navMap/genAi (enabled,
+     * username, vin, routingEndpoint, autoProjectCluster, the telegram flags),
+     * so those are key-pruned; pinLock (PIN verifier) and safeKeepCredentials are
+     * wholly secret and no caller reads them here, so they are dropped outright.
+     * Package-private for direct unit testing.
+     */
+    static void redactSecrets(JSONObject config) {
+        if (config == null) return;
+        // deviceSecret is the login code; loopback callers reach here without one.
+        removeKeys(config.optJSONObject("auth"), "deviceSecret");
+        removeKeys(config.optJSONObject("bydCloud"),
+                "loginKey", "signPassword", "commandPwd", "rawPassword");
+        removeKeys(config.optJSONObject("telegram"), "botToken");
+        removeKeys(config.optJSONObject("navMap"), "routingApiKey");
+        removeKeys(config.optJSONObject("genAi"), "apiKey");
+        config.remove("pinLock");
+        config.remove("safeKeepCredentials");
+    }
+
+    private static void removeKeys(JSONObject section, String... keys) {
+        if (section == null) return;
+        for (String k : keys) section.remove(k);
+    }
+
     private static JSONObject defaultProximityGuard() throws Exception {
         JSONObject proximityGuard = new JSONObject();
         proximityGuard.put("triggerLevel", "RED");
