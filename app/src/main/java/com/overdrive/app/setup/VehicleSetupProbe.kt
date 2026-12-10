@@ -13,6 +13,10 @@ import java.io.File
 /** Everything the vehicle setup card shows, captured in one pass. */
 data class VehicleSetupSnapshot(
     val vehicleType: String?,
+    /** persist.sys.car.type; null when unreadable or empty. */
+    val carType: String?,
+    /** persist.sys.vehicle_40d_code; null when unreadable or empty. */
+    val code40d: String?,
     val manufacturer: String,
     val model: String,
     val product: String,
@@ -60,8 +64,12 @@ object VehicleSetupProbe {
     fun collect(): VehicleSetupSnapshot {
         val vehicleType = readSystemProperty(VEHICLE_TYPE_PROPERTY)
         val di5Library = guard(false) { DiLink5Platform.hasDiLink5CameraHardware() }
+        val carType = readSystemProperty(BydCarTypeCodes.CAR_TYPE_PROPERTY)
+        val code40d = readSystemProperty(BydCarTypeCodes.CODE_40D_PROPERTY)
         val detection = VehicleSetupDetector.detect(
-            VehicleSetupDetector.Evidence(vehicleType, Build.MODEL, Build.PRODUCT, Build.DEVICE, di5Library)
+            VehicleSetupDetector.Evidence(
+                vehicleType, Build.MODEL, Build.PRODUCT, Build.DEVICE, di5Library, carType, code40d,
+            )
         )
 
         val config = try { UnifiedConfigManager.loadConfig() } catch (_: Throwable) { null }
@@ -95,6 +103,8 @@ object VehicleSetupProbe {
 
         return VehicleSetupSnapshot(
             vehicleType = vehicleType,
+            carType = carType,
+            code40d = code40d,
             manufacturer = Build.MANUFACTURER ?: "",
             model = Build.MODEL ?: "",
             product = Build.PRODUCT ?: "",

@@ -1,6 +1,7 @@
 package com.overdrive.app.battery;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
@@ -21,7 +22,7 @@ public class BatteryChemistryMetadataTest {
     private static final Set<String> EXPECTED_MODELS = new HashSet<>(Arrays.asList(
             "seal", "sealion7", "seal-u", "seal-u-dmi", "dolphin", "atto3",
             "atto3-evo", "atto2", "han", "tang", "m6", "seagull", "destroyer",
-            "shark"));
+            "shark", "seal6-ev"));
     private static final Map<String, String> EXPECTED_MODEL_SOURCES = new HashMap<>();
 
     static {
@@ -38,13 +39,14 @@ public class BatteryChemistryMetadataTest {
         EXPECTED_MODEL_SOURCES.put("m6", "https://www.byd.com/material/byd-site/sg/2025-m6/BYD-M6-SPEC-SHEET.pdf");
         EXPECTED_MODEL_SOURCES.put("seagull", "https://www.byd.com/content/dam/byd-site/za/product/dolphin-surf/Dolphin%20Surf%20Spec.pdf");
         EXPECTED_MODEL_SOURCES.put("destroyer", "https://media.byd.com/byd-launches-seal-5-dm-i-offering-long-range-super-dm-hybrid-tech-and-low-running-costs/?lang=eng");
+        EXPECTED_MODEL_SOURCES.put("seal6-ev", "https://byd.simemotors.my/pub/media/wysiwyg/2026-spec-price/BYD_26_SEAL_6_Brochure.pdf");
         EXPECTED_MODEL_SOURCES.put("shark", "https://media.byd.com/byd-shark-pickup-truck-global-debut/?lang=eng");
     }
 
     @Test
     public void everySupportedConfigurationHasManufacturerEvidenceAndResolvesLfp() throws Exception {
         JSONObject manifest = manifest();
-        assertEquals(16, manifest.getInt("version"));
+        assertEquals(17, manifest.getInt("version"));
 
         JSONArray models = manifest.getJSONArray("models");
         Set<String> actual = new HashSet<>();
@@ -89,6 +91,16 @@ public class BatteryChemistryMetadataTest {
         JSONObject missingDefinition = new JSONObject(manifest.toString());
         missingDefinition.remove("batteryChemistryDefinitions");
         assertEquals("unknown", BatteryChemistryMetadata.resolve(missingDefinition, original));
+    }
+
+    @Test
+    public void distributorHostsAreExactNotSuffixes() {
+        assertTrue(BatteryChemistryMetadata.isOfficialBydUrl(
+                "https://byd.simemotors.my/pub/media/wysiwyg/2026-spec-price/BYD_26_SEAL_6_Brochure.pdf"));
+        assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("http://byd.simemotors.my/x.pdf"));
+        assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://simemotors.my/x.pdf"));
+        assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://evil.byd.simemotors.my/x.pdf"));
+        assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://byd.simemotors.my.example.com/x.pdf"));
     }
 
     private static JSONObject manifest() throws Exception {
