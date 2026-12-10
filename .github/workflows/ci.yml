@@ -66,6 +66,8 @@ jobs:
         run: node app/src/test/js/widget_engine_decimal_mark_harness.js
       - name: Remote view localized clear
         run: node tools/tests/remote-view-localized-clear/run.cjs
+      - name: Module fault warning layout and request lifecycle
+        run: node app/src/test/js/module_faults_dashboard_timeout_harness.js
       - name: Vehicle state hydration
         run: node tools/tests/vehicle-state-hydration/run.cjs
       - name: Climate preset editing
