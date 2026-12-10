@@ -203,6 +203,26 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <!-- Events: 360° ⇄ Dashcam front, gone without a dashcam front video; fades with the top bar. -->
+        <TextView
+            android:id="@+id/btnCameraSource"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/od_touch_min"
+            android:layout_marginEnd="@dimen/od_space_6"
+            android:background="@drawable/rec_player_glass_pill"
+            android:clickable="true"
+            android:contentDescription="@string/timeline_source_switch"
+            android:drawablePadding="@dimen/od_space_6"
+            android:drawableStart="@drawable/ic_swap_horiz"
+            android:drawableTint="@android:color/white"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="@dimen/od_space_12"
+            android:text="@string/timeline_source_mosaic"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
         <ImageButton
             android:id="@+id/btnMute"
             style="@style/Widget.Overdrive.Rec.PlayerGlassButton"
@@ -216,6 +236,20 @@
             android:src="@drawable/ic_fullscreen"
             android:visibility="gone" />
     </LinearLayout>
+
+    <!-- "Dashcam front starts N s later", for 2 s after switching before it starts. -->
+    <TextView
+        android:id="@+id/tvFrontHint"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/od_touch_min"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="72dp"
+        android:background="@drawable/rec_player_glass_pill"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="@dimen/od_space_16"
+        android:textColor="@android:color/white"
+        android:textSize="14sp"
+        android:visibility="gone" />
 
     <!-- Bottom: event legend, then prev / time / events + scrubber / duration / next.
          The timeline row stays left-to-right so the scrubber and event markers line up. -->

@@ -1496,6 +1496,7 @@
     <string name="dialog_delete_front_only_body">The 360° video stays. This can\'t be undone.</string>
     <string name="dialog_delete_video_confirm">Delete video</string>
     <string name="safekeep_lock_360_only">Lock 360° only</string>
+    <string name="player_front_starts_later">Dashcam front starts %1$d s later</string>
     <plurals name="delete_events_title">
         <item quantity="one">Delete %d event?</item>
         <item quantity="other">Delete %d events?</item>
