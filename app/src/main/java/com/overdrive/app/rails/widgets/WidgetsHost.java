@@ -36,7 +36,8 @@ import java.util.concurrent.Executors;
  * <p>Feed: while a launcher is attached, a worker reads each section on its own period (the charging session every
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
  * climate bookings from the cloud every 15 min, the weather cache every few seconds, the dashcam recording every
- * second) and sends only the sections that changed, one way. With no client, nothing runs. The forecast itself is refreshed
+ * second) and sends only the sections that changed, one way. While ACC is off and the panel is dark (RailsHost.dark)
+ * it reads every 5 s, and everything at once when the panel lights. With no client, nothing runs. The forecast itself is refreshed
  * only while a launcher shows a weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while
  * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). The Widget Builder readings the home's own
  * car feed lacks (the pedals and motor speeds, RoadSense's hazard, the terrain) are read once a second, and only for the
@@ -73,6 +74,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long WEATHER_MS = 5_000L;
     /** The dashcam recording: a few field reads and the cached settings, so a change shows within a second. */
     private static final long RECORDING_MS = 1_000L;
+    /** RailsHost.dark (ACC off, panel dark): the sections are read this often. */
+    private static final long DARK_MS = 5_000L;
     private static final int MAX_CLIENTS = 4;
 
     private static WidgetsHost instance;
@@ -134,6 +137,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long unitsAt; // lv2-units
     private long weatherAt; // lv2-weather
     private long recordingAt;
+    private long darkReadAt;
+    private boolean wasDark;
     private long docsVersion = Long.MIN_VALUE;
     @Nullable private String docsLang;
     private int interest;
@@ -345,8 +350,15 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         public void run() {
             if (!ticking || ended) return;
             try {
-                readAll(false);
-                checkDocs();
+                long now = SystemClock.uptimeMillis();
+                boolean dark = com.overdrive.app.rails.host.RailsHost.dark();
+                // ACC off, panel dark: every DARK_MS; everything at once when the panel lights or ACC comes on
+                if (!dark || due(now, darkReadAt, DARK_MS)) {
+                    darkReadAt = now;
+                    readAll(wasDark && !dark);
+                    checkDocs();
+                }
+                wasDark = dark;
             } catch (Throwable t) {
                 logger.warn("Widgets feed tick failed: " + t);
             }

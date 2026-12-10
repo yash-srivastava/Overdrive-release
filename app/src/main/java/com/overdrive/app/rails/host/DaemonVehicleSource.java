@@ -59,6 +59,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private static final long THERMAL_MS = 5_000L;
     private static final long ENERGY_SLOW_MS = 10_000L;
     private static final long CHARGE_CAP_MS = 30_000L;
+    /** RailsHost.dark (ACC off, panel dark): the parked SDK reads (turn lamps, doors and locks) this often. */
+    private static final long DARK_READ_MS = 5_000L;
     /**
      * The vehicle settings (model, paint, interior colour, drive side) and tyre limits, read again this often: the
      * fallback for a write in another process. A write in the daemon (the vehicle page's POST /api/models/selected)
@@ -719,6 +721,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         BydDataCollector collector = collector();
         BydVehicleData vd = data(collector);
         boolean acc = com.overdrive.app.monitor.AccMonitor.isAccOn();
+        boolean dark = !acc && RailsHost.dark(); // the rails back off; speed keeps its 1 s
         boolean di5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
         boolean refresh = refreshSoon;
         refreshSoon = false;
@@ -757,7 +760,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             powerAt = 0L;
             changed = true;
         }
-        if (due(now, turnAt, acc ? TURN_MS : SPEED_PARKED_MS)) {
+        if (due(now, turnAt, acc ? TURN_MS : dark ? DARK_READ_MS : SPEED_PARKED_MS)) {
             turnAt = now;
             readTurn(collector, now);
             changed = true;
@@ -767,7 +770,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readCharging(vd);
             changed = true;
         }
-        if (refresh || due(now, bodyAt, boosted ? BODY_BOOST_MS : BODY_MS)) {
+        if (refresh || due(now, bodyAt, boosted ? BODY_BOOST_MS : dark ? DARK_READ_MS : BODY_MS)) {
             bodyAt = now;
             readBody(collector, vd, di5);
             changed = true;
