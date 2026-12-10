@@ -546,7 +546,8 @@ public final class VehicleCommandRouter {
         public boolean executeViaSdk(BydDataCollector c) {
             if (preconditioning) {
                 DiLink5ProximityCommandGuard.Scope scope = VehicleActuatorBridge.currentDiLink5ProximityScope();
-                if (scope == null || !scope.preheat || !DiLink5Platform.isSelected()) return false;
+                return scope != null && scope.preheat && DiLink5Platform.isSelected()
+                        && c.setDiLink5AllDoorsLocked(false);
             }
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 return c.setDiLink5AllDoorsLocked(false);
