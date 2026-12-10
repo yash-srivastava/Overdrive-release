@@ -678,6 +678,10 @@ public class HttpServer {
         if (out.indexOf("brief=") >= 0) {
             out = out.replaceAll("([?&]brief=)[^& ]*", "$1<redacted>");
         }
+        // The one-time listen ticket on /ws/cabin-audio.
+        if (out.indexOf("ticket=") >= 0) {
+            out = out.replaceAll("([?&]ticket=)[^& ]*", "$1<redacted>");
+        }
         return out;
     }
 
@@ -1062,6 +1066,11 @@ public class HttpServer {
                     // Keep HTTP read-ahead across audio/AI WebSocket upgrades.
                     RemoteCommunicationWebSocket.handle(client, websocketKey, input);
                 } else if (wsPathOnly.equals("/ws/cabin-audio")) {
+                    if (!CabinAudioWebSocket.admits(GenAiApiHandler.queryParam(path, "ticket"))) {
+                        HttpResponse.sendError(out, 403, "Listening needs a new ticket");
+                        client.close();
+                        return;
+                    }
                     CabinAudioWebSocket.handle(client, websocketKey, input);
                 } else if (wsPathOnly.equals(GenAiVoiceWebSocket.PATH)) {
                     // Voice commands run on another thread, so the exemption is captured here.
