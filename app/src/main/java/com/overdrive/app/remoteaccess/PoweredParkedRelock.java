@@ -126,6 +126,10 @@ public final class PoweredParkedRelock {
         retrySave = !save();
     }
 
+    void retryOwnershipSave() {
+        if (stage == Stage.LOCKED && retrySave) retrySave = !save();
+    }
+
     boolean keyReturn(String address, long readAt, long now, long cabinRead, int area, long gearNs,
             long seatNs, long readyEpoch) {
         if (!ownsLock(address) || readAt <= obligationStarted || cabinRead < obligationStarted

@@ -276,6 +276,7 @@ public class PoweredParkedVisitTest {
             assertFalse(visit.owesRelock());
             long id = observe(cabin(4100, false, 2500), CLOSED, 3, 4100);
             assertFalse(visit.permits(id, true, 3, 4100, STALE));
+            assertFalse(visit.beginWrite(this, true, 4100, 4300));
             assertTrue(lock(false, true, true, 4200, 4200));
             assertTrue(visit.owesRelock());
         } finally {
@@ -350,13 +351,20 @@ public class PoweredParkedVisitTest {
 
     @Test public void unlockCannotStartWhenTheObligationCannotBeSaved() throws Exception {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
+        java.nio.file.Path marker = dir.resolve("missing/owed");
         try {
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(dir.resolve("missing/owed").toFile(), "boot-a", log::add));
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker.toFile(), "boot-a", log::add));
             long id = exit();
             confirm(id, false, false, 3100);
             assertFalse(visit.beginWrite(this, true, 3300, 4300));
             assertFalse(visit.owesRelock());
+            java.nio.file.Files.createDirectory(marker.getParent()); // storage becomes writable again
+            lock(true, false, false, 4400, 4400);
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker.toFile(), "boot-a", log::add));
+            assertTrue(lock(false, true, true, 4500, 4500));
         } finally {
+            java.nio.file.Files.deleteIfExists(marker);
+            java.nio.file.Files.deleteIfExists(marker.getParent());
             java.nio.file.Files.delete(dir);
         }
     }

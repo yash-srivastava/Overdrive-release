@@ -2019,8 +2019,12 @@ public final class RemoteAccessApiHandler {
             ConfirmJob job = new ConfirmJob(decision, settings, collector, command, result, finalEvidence,
                     actuationRail, typedEvidence, target, cloudFallback, legacyDispatch, dispatchedAtElapsed);
             pendingConfirmJob = job;
-            job.start();
-            decision.confirmJobStarted = true;
+            try {
+                job.start();
+                decision.confirmJobStarted = true;
+            } finally {
+                if (!decision.confirmJobStarted) pendingConfirmJob = null;
+            }
         }
     }
 
