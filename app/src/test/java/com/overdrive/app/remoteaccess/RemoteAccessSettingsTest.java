@@ -16,6 +16,20 @@ public class RemoteAccessSettingsTest {
     private static final String SECOND_PHONE = "AA:BB:CC:DD:EE:02";
 
     @Test
+    public void poweredParkedReturnUnlockRequiresItsOwnBooleanConsent() throws Exception {
+        String key = RemoteAccessSettings.POWERED_RETURN_UNLOCK;
+        JSONObject legacy = trustedPair().put(RemoteAccessSettings.POWERED_PARKED, true)
+                .put("lockEnabled", true).put("unlockEnabled", true);
+        JSONObject restored = RemoteAccessSettings.fromPersisted(legacy);
+        assertFalse(restored.getBoolean(key));
+        JSONObject consented = RemoteAccessSettings.merge(restored, new JSONObject().put(key, true));
+        JSONObject unrelated = RemoteAccessSettings.merge(consented, new JSONObject().put("notifyPush", true));
+        assertTrue(RemoteAccessSettings.fromPersisted(unrelated).getBoolean(key));
+        assertFalse(RemoteAccessSettings.merge(unrelated, new JSONObject().put(key, false)).getBoolean(key));
+        rejected(restored, new JSONObject().put(key, "true"));
+    }
+
+    @Test
     public void missingSettingsStartDisabledAndActionsStartInDryRun() throws Exception {
         JSONObject defaults = RemoteAccessSettings.fromPersisted(null);
         assertFalse(defaults.getBoolean("enabled"));

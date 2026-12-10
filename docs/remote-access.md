@@ -26,6 +26,20 @@ at least one selected zone. The handler revalidates the selected geometry and
 settings before a command; changing settings can invalidate an existing
 decision. Keep an independent way to access the vehicle during acceptance.
 
+## Phone access while powered on in Park
+
+On an explicitly selected DiLink 5 Sealion 7, **Allow phone locking while powered
+on in Park** allows walk-away locking after a witnessed driver exit. Only the
+driver's seat is checked. Passengers or pets can remain in the car with climate
+running. Return unlock has a separate switch that defaults off. Enabling it
+allows a trusted phone's Bluetooth signal to unlock a running car that OverDrive
+locked during this parking session.
+
+During supervised testing, compare the driver-seat and belt readings when the
+driver unbuckles while seated and when the driver actually leaves. Test a return
+without opening a door, and a return to open and close the boot before walking
+away again. Keep the physical key with the tester.
+
 ## Climate preconditioning presets
 
 On an explicitly selected DiLink 5 Sealion 7, remote preconditioning can open an
@@ -51,12 +65,6 @@ be fresh. A heating-only session is eligible when it reports the same remote-sta
 state. The setting starts off and only extends phone unlock. During the signed-build
 test, record the OEM vehicle state for a BYD app start, a local cabin start, and
 locking with climate already running. State changes appear in the proximity log.
-
-**Allow phone locking while powered on in Park** is a separate opt-in on the
-Sealion 7. It requires a witnessed driver exit and a confirmed phone departure.
-Returning to a car left running can unlock it only after this option issued a
-lock and the vehicle confirmed it during the same parking session. Starting
-preconditioning alone does not establish that the driver left the car.
 
 On other models the ordinary phone rule requires confirmed vehicle power-off.
 A dashboard climate preset can issue a full local power-on, making proximity

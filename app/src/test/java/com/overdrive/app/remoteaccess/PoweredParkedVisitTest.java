@@ -72,6 +72,7 @@ public class PoweredParkedVisitTest {
                     BluetoothConnectionEvidenceTest.packet(connected ? "connected" : "disconnected", t));
             assertEquals(id, observe(cabin(t, false, 2500), CLOSED, 3, t));
             ProximityEvaluator.Snapshot s = evaluator.observe(phone, rssi, t, connected, true, proof);
+            visit.signal(s);
             if (t <= 4000) assertFalse(visit.permits(id, true, 3, t, STALE));
             if (t < 9000) assertFalse(s.lockCandidate);
             else {
@@ -80,15 +81,113 @@ public class PoweredParkedVisitTest {
             }
         }
         assertFalse(visit.permits(id, true, 3, 9000, STALE));
-        visit.confirmed(id, false);
+        confirm(id, false, false, 9000);
         for (long t = 10000; t <= 11000; t += 1000) {
             assertEquals(id, observe(cabin(t, false, 2500), CLOSED, 3, t));
             ProximityEvaluator.Snapshot s = evaluator.observe(phone, -8, t, true, true,
                     BluetoothConnectionEvidence.parse(BluetoothConnectionEvidenceTest.packet("connected", t)));
             assertEquals(t == 11000, s.arrivalCandidate && visit.permits(id, true, 3, t, STALE));
         }
-        visit.confirmed(id, true);
+        confirm(id, true, false, 11000);
         assertFalse(visit.permits(id, true, 3, 11000, STALE));
+    }
+
+    private void confirm(long id, boolean unlock, boolean timedRelock, long now) {
+        visit.beginWrite(this);
+        visit.confirmed(this, id, unlock, timedRelock, now);
+    }
+
+    private long returned() throws Exception {
+        long id = exit();
+        confirm(id, false, false, 3200);
+        assertTrue(visit.permits(id, true, 3, 3300, STALE));
+        visit.beginWrite(this);
+        assertFalse(visit.unexpectedLockState(false, true)); // local write awaiting readback
+        visit.confirmed(this, id, true, false, 3500);
+        return id;
+    }
+
+    @Test public void noEntryRelockUsesTheConfirmedUnlockTimeAndRequiresNewDepartureToRearm() throws Exception {
+        long id = returned();
+        for (long t = 4000; t <= 13500; t += 500L) {
+            assertEquals(id, observe(cabin(t, false, 2500), CLOSED, 3, t));
+            assertEquals(t >= 13500, visit.noEntryRelockDue(id, 3, t, STALE, 10000));
+        }
+        confirm(id, false, true, 13500);
+        ProximityEvaluator evaluator = new ProximityEvaluator(new ProximityEvaluator.Config(
+                -12, -24, 1500, 2000, STALE, 2000, 1000, ProximityEvaluator.UnlockTrigger.NEAR), true);
+        for (long t = 14000; t <= 21000; t += 1000) {
+            assertEquals(id, observe(cabin(t, false, 2500), CLOSED, 3, t));
+            ProximityEvaluator.Snapshot signal = evaluator.observe("AA:BB:CC:DD:EE:01", t < 18000 ? -8 : -50,
+                    t, true, true, BluetoothConnectionEvidence.parse(BluetoothConnectionEvidenceTest.packet("connected", t)));
+            visit.signal(signal);
+            assertEquals(signal.lockCandidate, visit.permits(id, true, 3, t, STALE));
+        }
+        assertTrue(visit.permits(id, true, 3, 21000, STALE));
+    }
+
+    @Test public void bootOpenedDuringReadbackAndClosedBetweenTicksCancelsTimeoutButAllowsAwayRelock() throws Exception {
+        long id = exit();
+        confirm(id, false, false, 3100);
+        visit.beginWrite(this);
+        int[] bootOpen = {0, 0, 0, 0, 0, 1};
+        assertEquals(id, observe(cabin(4000, false, 2500), bootOpen, 4, 4000));
+        visit.confirmed(this, id, true, false, 4100);
+        assertFalse(visit.permits(id, false, 4, 4200, STALE));
+        assertEquals(id, observe(cabin(4500, false, 2500), CLOSED, 5, 4500));
+        for (long t = 5000; t <= 15000; t += 1000) {
+            assertEquals(id, observe(cabin(t, false, 2500), CLOSED, 5, t));
+            assertFalse(visit.noEntryRelockDue(id, 5, t, STALE, 10000));
+            assertTrue(visit.permits(id, false, 5, t, STALE));
+        }
+        confirm(id, false, false, 15100);
+        assertTrue(visit.permits(id, true, 5, 15200, STALE));
+    }
+
+    @Test public void unseenDoorCycleAndUnknownClosureHaveDifferentConsequences() throws Exception {
+        long id = returned();
+        assertEquals(id, observe(cabin(6000, false, 2500), CLOSED, 5, 6000));
+        assertFalse(visit.noEntryRelockDue(id, 5, 6500, STALE, 3000));
+        assertEquals(0, observe(cabin(7000, false, 2500), new int[]{0,0,0,0,0,-1}, 5, 7000));
+        assertFalse(visit.permits(id, false, 5, 7000, STALE));
+    }
+
+    @Test public void occupiedOrChangedVacancyEndsTheReturnAndUnconfirmedWritesGrantNothing() throws Exception {
+        long id = returned();
+        assertEquals(0, observe(cabin(4000, true, 3900), CLOSED, 3, 4000));
+        visit.reset();
+        id = returned();
+        assertEquals(0, observe(cabin(4000, false, 3900), CLOSED, 3, 4000));
+        visit.reset();
+        id = exit();
+        visit.beginWrite(this);
+        visit.discardUnconfirmedWrite(this);
+        visit.confirmed(this, id, false, false, 3100);
+        assertFalse(visit.permits(id, true, 3, 3100, STALE));
+    }
+
+    @Test public void onlyFreshPeerAbsencePredatingThisVisitOrAnActualDepartureCanPermitLock() throws Exception {
+        exit(); // driver's occupied witness at t=1000
+        assertTrue(visit.peerAllowsLock(true, -1, 2000, 3000));
+        assertTrue(visit.peerAllowsLock(false, 750, 500, 3000));
+        assertFalse(visit.peerAllowsLock(false, 2000, 500, 3000));
+        assertTrue(visit.peerAllowsLock(false, 2000, 500, 2000 + MultiPhoneProximityPolicy.ABSENT_PHONE_GRACE_MS));
+        assertFalse(visit.peerAllowsLock(false, 2000, 1500, 100000));
+        assertFalse(visit.peerAllowsLock(false, -1, -1, 100000));
+    }
+
+    @Test public void poweredUnlockRequiresBothUnlockSwitchesAtTheLocalWrite() throws Exception {
+        DiLink5ProximityCommandGuard.Scope normal = new DiLink5ProximityCommandGuard.Scope(
+                "00000000-0000-0000-0000-000000000001", "unlock", "mode", 2, 4000);
+        DiLink5ProximityCommandGuard.Scope powered = normal.forPoweredParked();
+        JSONObject settings = RemoteAccessSettings.defaults().put("enabled", true).put("dryRun", false)
+                .put("revision", 2).put("unlockEnabled", true).put(RemoteAccessSettings.POWERED_PARKED, true);
+        assertFalse(DiLink5ProximityCommandGuard.locallyAllowed(powered, settings, 3000, true, true, false));
+        assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(normal, settings, 3000, true, true, false));
+        settings.put(RemoteAccessSettings.POWERED_RETURN_UNLOCK, true);
+        assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(powered, settings, 3000, true, true, false));
+        settings.put("unlockEnabled", false);
+        assertFalse(DiLink5ProximityCommandGuard.locallyAllowed(powered, settings, 3000, true, true, false));
     }
 
     @Test public void unknownSeatRemoteWakeAndWrongDoorCannotWitnessExit() throws Exception {
@@ -107,7 +206,7 @@ public class PoweredParkedVisitTest {
         for (int reason = 0; reason < 7; reason++) {
             visit.reset();
             long id = exit();
-            visit.confirmed(id, false);
+            confirm(id, false, false, 3000);
             JSONObject sample = cabin(4000, false, 2500);
             if (reason == 0) sample.put("parkNs", 1000000000L);
             if (reason == 1) sample.put("seatNs", 3900000000L);

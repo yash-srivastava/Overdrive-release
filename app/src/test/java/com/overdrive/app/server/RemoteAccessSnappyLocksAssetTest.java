@@ -47,7 +47,7 @@ public class RemoteAccessSnappyLocksAssetTest {
                 + "including first connection or reconnection. No prior Away signal is required.</p>"));
         assertEquals(0, count(html, "<div class=\"ra-unlock-trigger\">"));
         assertEquals(1, count(html, "id=\"raUnlockTrigger\""));
-        assertEquals(1, count(html, "remote-access.js?v=48"));
+        assertEquals(1, count(html, "remote-access.js?v=49"));
         String script = readRepositoryFile(SCRIPT);
         // Advanced-only and only with Automatic unlock on; Advanced on restores the custom choice, off resets.
         assertTrue(script.contains("el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||\n"
@@ -189,7 +189,7 @@ public class RemoteAccessSnappyLocksAssetTest {
     }
 
     @Test
-    public void handlerChangesOnlyTheCanLockCallSiteAndThePresenceConstruction() throws IOException {
+    public void ordinaryAndPoweredLockPathsUseTheSavedKeyAbsenceSettings() throws IOException {
         String handler = readRepositoryFile(HANDLER);
         String consensus = method(handler, "    private static boolean lockConsensus(boolean phoneDeparture, long now) {");
         int veto = consensus.indexOf("if (fobDetection && (hasFreshKeyFobApproach(now) || hasFreshKeyFobPresence(now))) return false;");
@@ -199,7 +199,12 @@ public class RemoteAccessSnappyLocksAssetTest {
                 + "                effectiveConfig.optLong(\"staleMs\"));");
         // The fresh key approach/presence veto stays, before the consensus.
         assertTrue(veto > 0 && call > veto);
-        assertEquals(1, count(handler, "RemoteAccessSettings.lockWaitsForKeyAbsence("));
+        assertEquals(1, count(consensus, "RemoteAccessSettings.lockWaitsForKeyAbsence("));
+        String powered = method(handler,
+                "    private static boolean poweredPhonesAllowLock(PhoneState owner, String generation, long now, long stale) {");
+        assertTrue(powered.contains("return keyInside || !hasFreshKeyFobApproach(now) && !hasFreshKeyFobPresence(now)\n"
+                + "                && (!config.optBoolean(\"keyFobLockEnabled\") || !RemoteAccessSettings.lockWaitsForKeyAbsence(effectiveConfig)\n"
+                + "                    || keyFobPresence.allowsLock(now));"));
         String reset = method(handler, "    private static void reset(JSONObject next) throws Exception {");
         assertTrue(reset.contains("            keyFobPresence = new KeyFobPresenceEvaluator(effectiveConfig.optLong(\"revision\"),\n"
                 + "                    effectiveConfig.optLong(\"keyFobLockWindowMs\", 10_000), RemoteAccessSettings.keyFobLockSamples(effectiveConfig));"));

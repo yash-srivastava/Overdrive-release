@@ -18,13 +18,14 @@ var RemoteAccess = (function () {
         modelPosterValid: false, offRenderTried: false, modelTimer: null,
         bluetoothSaving: false, bluetooth: null, bluetoothReceivedAt: 0, bluetoothTransportStale: false,
         safeZones: [], safeZoneIds: [], safeZonesReady: false, safeZonesError: '', safeZonesRequest: null,
-        safeZonesValidationError: false, preheatCloudUnlockEdited: false
+        safeZonesValidationError: false, poweredReturnUnlockEdited: false, preheatCloudUnlockEdited: false
     };
     var bleProbeSession = null, bleProbePending = false;
     var fields = [
         'raDeviceSelect', 'raNearThreshold', 'raAwayThreshold', 'raMedianSeconds',
         'raDwellSeconds', 'raCooldownSeconds', 'raNearWindowSeconds', 'raNearDwellSeconds', 'raLearningMode',
-        'raUnlockOnArrival', 'raPreheatUnlock', 'raPreheatCloudUnlock', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect', 'raPoweredParked', 'raKeepBluetoothOn',
+        'raUnlockOnArrival', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect',
+        'raPoweredParked', 'raPoweredReturnUnlock', 'raPreheatUnlock', 'raPreheatCloudUnlock', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
         'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment', 'raKeyFobD50fLock',
@@ -250,6 +251,8 @@ var RemoteAccess = (function () {
         el('raLockWithKeyInside').checked = config.keyFobEnabled === true && config.lockWithKeyInside === true;
         el('raLockOnDeparture').checked = !!config.lockEnabled;
         el('raPoweredParked').checked = config.sealion7PoweredParked === true;
+        el('raPoweredReturnUnlock').checked = config.poweredParkedReturnUnlock === true;
+        state.poweredReturnUnlockEdited = false;
         el('raSealion7RequireAwayBeforeDisconnect').checked = config.sealion7RequireAwayBeforeDisconnect === true;
         el('raRestrictLockSafeZones').checked = config.restrictLockToOutsideSafeZones === true;
         el('raRestrictUnlockSafeZones').checked = config.restrictUnlockToOutsideSafeZones === true;
@@ -731,6 +734,8 @@ var RemoteAccess = (function () {
         }
         if (sealion7WalkAwayOffered()) {
             config.sealion7PoweredParked = el('raPoweredParked').checked;
+            if (state.poweredReturnUnlockEdited && !actionsLocked())
+                config.poweredParkedReturnUnlock = el('raPoweredReturnUnlock').checked;
             config.sealion7RequireAwayBeforeDisconnect = el('raSealion7RequireAwayBeforeDisconnect').checked;
         }
         config.phones = state.phones.map(copy);
@@ -825,6 +830,11 @@ var RemoteAccess = (function () {
         var sealion7WalkAway = sealion7WalkAwayOffered();
         el('raPoweredParkedRule').hidden = !sealion7WalkAway;
         el('raPoweredParked').disabled = !state.ready || state.saving || !sealion7WalkAway;
+        var poweredReturnUnlock = el('raPoweredReturnUnlock');
+        el('raPoweredReturnUnlockRule').hidden = !sealion7WalkAway || actionsLocked();
+        poweredReturnUnlock.disabled = !state.ready || state.saving || !sealion7WalkAway || actionsLocked() ||
+            (!poweredReturnUnlock.checked && (!el('raPoweredParked').checked ||
+                !el('raUnlockOnArrival').checked || !el('raLockOnDeparture').checked));
         var cabinStatus = sealion7WalkAway && state.status.capabilities.poweredCabinAccess;
         el('raPoweredParkedUnavailable').hidden = !sealion7WalkAway || !state.config ||
             !state.config.sealion7PoweredParked || cabinStatus === 'available';
@@ -2104,6 +2114,7 @@ var RemoteAccess = (function () {
         fields.forEach(function (id) {
             if (id === 'raDeviceSelect' || id === 'raAdvancedMode' || id === 'raKeepBluetoothOn' || id === 'raKeyFobEnabled') return;
             el(id).addEventListener('change', function () {
+                if (id === 'raPoweredReturnUnlock') state.poweredReturnUnlockEdited = true;
                 if (id === 'raPreheatCloudUnlock') state.preheatCloudUnlockEdited = true;
                 markDirty();
             });

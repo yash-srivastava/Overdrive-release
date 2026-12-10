@@ -210,7 +210,9 @@ async function refresh(page) {
         const sealion7 = await setup(browser, 320);
         const settingsPage = sealion7.page;
         const preheatRule = '#raPreheatRule';
+        const preheatCloudRule = '#raPreheatCloudUnlockRule';
         const poweredRule = '#raPoweredParkedRule';
+        const poweredReturnRule = '#raPoweredReturnUnlockRule';
         const walkAwayRule = '#raSealion7WalkAwayRule';
         const cloudRule = '.ra-cloud-fallback-rule';
         const optionState = rule => settingsPage.$eval(rule, label => {
@@ -219,7 +221,7 @@ async function refresh(page) {
         });
         const activate = rule => settingsPage.click(rule + ' strong');
         let saves = 0;
-        async function saveOptions(expected, cloudFallback) {
+        async function saveOptions(expected, cloudFallback = true) {
             await settingsPage.click('#raSaveBtn');
             await settingsPage.waitForFunction(count => window.__saveFixture.posts.length === count
                 && !document.getElementById('raSaveBtn').disabled, {}, ++saves);
@@ -232,16 +234,21 @@ async function refresh(page) {
             assert.strictEqual(config.cloudFallback, cloudFallback, 'Saved cloud choice');
             return post;
         }
-        for (const rule of [preheatRule, poweredRule, walkAwayRule]) {
+        for (const rule of [preheatRule, preheatCloudRule, poweredRule, poweredReturnRule, walkAwayRule]) {
             assert.deepStrictEqual(await optionState(rule), { visible: false, checked: false, disabled: true });
         }
         await settingsPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = true; });
         await refresh(settingsPage);
         assert.strictEqual((await optionState(preheatRule)).visible, false);
+        assert.strictEqual((await optionState(preheatCloudRule)).visible, false);
+        assert.strictEqual((await optionState(poweredReturnRule)).visible, true);
         await settingsPage.evaluate(() => { window.__saveFixture.capabilities.preheatPhoneUnlock = true; });
         await refresh(settingsPage);
         for (const rule of [preheatRule, poweredRule, walkAwayRule]) {
             assert.deepStrictEqual(await optionState(rule), { visible: true, checked: false, disabled: false });
+        }
+        for (const rule of [preheatCloudRule, poweredReturnRule]) {
+            assert.deepStrictEqual(await optionState(rule), { visible: true, checked: false, disabled: true });
         }
         await edit(settingsPage, 'raUnlockOnArrival', false);
         assert.strictEqual((await optionState(preheatRule)).disabled, true);
@@ -252,7 +259,9 @@ async function refresh(page) {
         await activate(walkAwayRule);
         let post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: false,
             sealion7RequireAwayBeforeDisconnect: true });
-        assert(!Object.hasOwn(post, 'cloudFallback'));
+        assert.strictEqual(post.cloudFallback, true);
+        assert(!Object.hasOwn(post, 'poweredParkedReturnUnlock'));
+        assert(!Object.hasOwn(post, 'preheatCloudUnlock'));
         for (const [access, message] of [['seat_permission', 'Android Settings'], ['door_permission', 'door-control']]) {
             await settingsPage.evaluate(access => { window.__saveFixture.capabilities.poweredCabinAccess = access; }, access);
             await refresh(settingsPage);
@@ -263,32 +272,57 @@ async function refresh(page) {
         await activate(preheatRule);
         post = await saveOptions({ sealion7PoweredParked: false, preheatPhoneUnlock: true,
             sealion7RequireAwayBeforeDisconnect: true });
-        assert(!Object.hasOwn(post, 'cloudFallback'));
+        assert.strictEqual(post.cloudFallback, true);
+        assert.deepStrictEqual(await optionState(preheatCloudRule), { visible: true, checked: false, disabled: false });
+        assert.strictEqual((await optionState(poweredReturnRule)).disabled, true);
+        assert(!Object.hasOwn(post, 'preheatCloudUnlock'), 'Legacy cloud fallback true does not consent to preconditioning cloud unlock');
         await activate(poweredRule);
         await activate(cloudRule);
-        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true }, false);
+        assert.strictEqual((await optionState(preheatCloudRule)).disabled, true);
+        await activate(poweredReturnRule);
+        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true, poweredParkedReturnUnlock: true }, false);
         assert.strictEqual(post.cloudFallback, false);
+        assert.strictEqual(post.poweredParkedReturnUnlock, true);
+        assert(!Object.hasOwn(post, 'preheatCloudUnlock'));
         await activate(walkAwayRule);
         post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true,
             sealion7RequireAwayBeforeDisconnect: false }, false);
-        assert(!Object.hasOwn(post, 'cloudFallback'));
+        assert.strictEqual(post.cloudFallback, false);
+        assert(!Object.hasOwn(post, 'poweredParkedReturnUnlock'));
         await activate(cloudRule);
-        post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true }, true);
+        await activate(preheatCloudRule);
+        post = await saveOptions({ poweredParkedReturnUnlock: true, preheatCloudUnlock: true });
         assert.strictEqual(post.cloudFallback, true);
+        assert.strictEqual(post.preheatCloudUnlock, true);
+        assert(!Object.hasOwn(post, 'poweredParkedReturnUnlock'));
+        await edit(settingsPage, 'raUnlockOnArrival', false);
+        for (const rule of [preheatCloudRule, poweredReturnRule]) {
+            assert.deepStrictEqual(await optionState(rule), { visible: true, checked: true, disabled: false });
+            await activate(rule);
+        }
+        post = await saveOptions({ poweredParkedReturnUnlock: false, preheatCloudUnlock: false });
+        assert.strictEqual(post.poweredParkedReturnUnlock, false);
+        assert.strictEqual(post.preheatCloudUnlock, false);
+        await edit(settingsPage, 'raUnlockOnArrival', true);
+        for (const rule of [preheatCloudRule, poweredReturnRule]) await activate(rule);
+        post = await saveOptions({ poweredParkedReturnUnlock: true, preheatCloudUnlock: true });
+        assert.strictEqual(post.poweredParkedReturnUnlock, true);
+        assert.strictEqual(post.preheatCloudUnlock, true);
         await settingsPage.evaluate(() => { window.__saveFixture.capabilities = {}; });
         await refresh(settingsPage);
-        for (const rule of [preheatRule, poweredRule]) {
+        for (const rule of [preheatRule, preheatCloudRule, poweredRule, poweredReturnRule]) {
             assert.deepStrictEqual(await optionState(rule), { visible: false, checked: true, disabled: true });
         }
         await edit(settingsPage, 'raAdvancedMode', true);
         post = await saveOptions({ sealion7PoweredParked: true, preheatPhoneUnlock: true,
             sealion7RequireAwayBeforeDisconnect: false }, true);
-        for (const key of ['sealion7PoweredParked', 'preheatPhoneUnlock', 'sealion7RequireAwayBeforeDisconnect', 'cloudFallback']) {
+        for (const key of ['sealion7PoweredParked', 'poweredParkedReturnUnlock', 'preheatPhoneUnlock',
+            'preheatCloudUnlock', 'sealion7RequireAwayBeforeDisconnect']) {
             assert(!Object.hasOwn(post, key), key + ' omitted');
         }
         assert.deepStrictEqual(sealion7.errors, [], 'No Sealion 7 settings browser runtime errors');
         checks.push('Sealion 7 options start off, save independently in Normal mode and are omitted when hidden');
-        checks.push('Unrelated saves preserve implicit, explicitly disabled and explicitly enabled cloud fallback');
+        checks.push('Powered Park return and preconditioning cloud unlock require independent opt-ins and can be revoked');
         await settingsPage.close();
 
         for (const width of [320, 375, 390, 768, 1280]) {
