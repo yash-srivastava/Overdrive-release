@@ -2238,10 +2238,11 @@ public class HttpServer {
             return ClusterReclaimApiHandler.handle(method, path, out);
         }
 
-        // Autoservice AIDL debug sweep — read-only reach probes for the BYD
-        // autoservice surface. Lets the operator hand-pick an `area`/`cmd`
+        // Autoservice AIDL debug sweep — reach probes for the BYD autoservice
+        // surface. Lets the operator hand-pick an `area`/`cmd`
         // pair and observe what the bridge reads, since `service call` from
         // a shell can't write the interface token and always returns INVALID.
+        // The remote-control routes write and pass DebugActuationGate.
         if (path.startsWith("/api/debug/autoservice")) {
             return AutoServiceDebugApiHandler.handle(method, path, body, out);
         }
@@ -2266,7 +2267,7 @@ public class HttpServer {
 
         // Hazard / turn-signal / fog actuation probe — tests whether the BYD
         // light HAL accepts a generic set() from our uid-2000 daemon.
-        // Light-only, self-resetting, confirm=YES gated.
+        // Every write needs confirm=YES and DebugActuationGate.
         // See LightDebugApiHandler / HazardLightProbe.
         if (path.startsWith("/api/debug/light/")) {
             return LightDebugApiHandler.handle(method, path, body, out);
@@ -2279,11 +2280,11 @@ public class HttpServer {
             return PositionsApiHandler.handle(method, path, body, out);
         }
 
-        // Bodywork seat/keyfob feature-id READS — read-only probe of the
-        // absolute seat geometry (System B) and the keyfob-identity ids via
+        // Bodywork seat/keyfob feature ids — reads of the absolute seat
+        // geometry (System B) and the keyfob-identity ids via
         // BYDAutoBodyworkDevice.get(int[], Class) through a PermissiveContext,
-        // the reach the CarProperty bridge lacks. No writes; the seat never
-        // moves. See SeatDebugApiHandler / BodyworkSeatProbe.
+        // the reach the CarProperty bridge lacks. seat/write moves the seat and
+        // needs confirm=YES and DebugActuationGate. See SeatDebugApiHandler / BodyworkSeatProbe.
         if (path.startsWith("/api/debug/seat/")) {
             return SeatDebugApiHandler.handle(method, path, body, out);
         }

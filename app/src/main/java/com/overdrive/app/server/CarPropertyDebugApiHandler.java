@@ -29,7 +29,7 @@ import java.util.Map;
  *       (e.g. {@code BYDAUTO_BODYWORK_SET}).</li>
  * </ul>
  *
- * <p>Write paths require {@code confirm=YES}.
+ * <p>Write paths require {@code confirm=YES} and {@link DebugActuationGate}.
  */
 public final class CarPropertyDebugApiHandler {
 
@@ -135,7 +135,7 @@ public final class CarPropertyDebugApiHandler {
     }
 
     private static boolean handleSet(OutputStream out, Map<String, String> q) throws Exception {
-        if (!StepUpGate.carOnly(out)) return true;
+        if (!DebugActuationGate.allow(out)) return true;
         String key = q.get("key");
         Integer value = parseIntParam(q, "value");
         if (key == null || key.isEmpty()) {

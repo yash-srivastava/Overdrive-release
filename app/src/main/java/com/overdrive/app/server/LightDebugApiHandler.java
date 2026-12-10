@@ -35,7 +35,8 @@ import java.util.Map;
  *       nothing. All start the DI5 calibration recorder.</li>
  * </ul>
  *
- * <p>The hazard endpoints are light-only and self-resetting (OFF always issued).
+ * <p>The hazard endpoints are self-resetting (OFF always issued). Every write also needs
+ * {@link DebugActuationGate}: car screen only while the step-up lock is on, and confirmed parked.
  * Returns 503 if the daemon Context isn't available (run inside cam_daemon).
  */
 public final class LightDebugApiHandler {
@@ -96,7 +97,7 @@ public final class LightDebugApiHandler {
             return handleFireAll(out, q);
         }
         if (pathOnly.equals("/api/debug/light/cabin")) {
-            return handleCabin(out, q);
+            return "record".equals(q.get("api")) ? handleCabinRecord(out) : handleCabin(out, q);
         }
 
         HttpResponse.sendError(out, 404, "Unknown light debug endpoint");
@@ -128,6 +129,7 @@ public final class LightDebugApiHandler {
 
     /** Fire one candidate (confirm=YES required). */
     private static boolean handleFire(OutputStream out, Map<String, String> q) throws Exception {
+        if (!DebugActuationGate.allow(out)) return true;
         if (!"YES".equals(q.get("confirm"))) {
             HttpResponse.sendJsonError(out, "Refusing to actuate lights without confirm=YES query param");
             return true;
@@ -154,6 +156,7 @@ public final class LightDebugApiHandler {
 
     /** Fire A, B, C in sequence (confirm=YES required). */
     private static boolean handleFireAll(OutputStream out, Map<String, String> q) throws Exception {
+        if (!DebugActuationGate.allow(out)) return true;
         if (!"YES".equals(q.get("confirm"))) {
             HttpResponse.sendJsonError(out, "Refusing to actuate lights without confirm=YES query param");
             return true;
@@ -165,11 +168,10 @@ public final class LightDebugApiHandler {
             return true;
         }
         long hold = parseHold(q);
-        JSONArray results = new JSONArray();
-        for (HazardLightProbe.Candidate c : HazardLightProbe.candidates()) {
+        JSONArray results = fireEach(c -> {
             log("fire-all candidate=" + c.id + " hold=" + hold + "ms");
-            results.put(HazardLightProbe.runCandidate(ctx, c, hold));
-        }
+            return HazardLightProbe.runCandidate(ctx, c, hold);
+        });
         JSONObject r = new JSONObject();
         r.put("uid", android.os.Process.myUid());
         r.put("results", results);
@@ -177,19 +179,38 @@ public final class LightDebugApiHandler {
         return true;
     }
 
+    /** Fires each candidate in turn. The run can take minutes, so parked is re-checked before each one. */
+    static JSONArray fireEach(java.util.function.Function<HazardLightProbe.Candidate, JSONObject> fire)
+            throws Exception {
+        JSONArray results = new JSONArray();
+        for (HazardLightProbe.Candidate c : HazardLightProbe.candidates()) {
+            String reason = DebugActuationGate.movementBlockReason.get();
+            if (reason != null) {
+                log("fire-all stopped before candidate=" + c.id + ": " + reason);
+                results.put(new JSONObject().put("id", c.id).put("skipped", true).put("reason", reason));
+                break;
+            }
+            results.put(fire.apply(c));
+        }
+        return results;
+    }
+
+    /** Starts the DI5 calibration recorder only; writes nothing. */
+    private static boolean handleCabinRecord(OutputStream out) throws Exception {
+        boolean diLink5 = startDiLink5CalibrationRecorder();
+        HttpResponse.sendJson(out, new JSONObject()
+                .put("recording", diLink5)
+                .put("note", diLink5
+                        ? "Toggle the cabin lights by hand within 5 minutes; changes are logged as DI5 cal change"
+                        : "DiLink 5 mode is not selected, or the vehicle context is not ready")
+                .toString());
+        return true;
+    }
+
     /** One raw DI5 cabin-light write via the app process; its rc lands in the daemon log. */
     private static boolean handleCabin(OutputStream out, Map<String, String> q) throws Exception {
+        if (!DebugActuationGate.allow(out)) return true;
         String api = q.get("api");
-        if ("record".equals(api)) {
-            boolean diLink5 = startDiLink5CalibrationRecorder();
-            HttpResponse.sendJson(out, new JSONObject()
-                    .put("recording", diLink5)
-                    .put("note", diLink5
-                            ? "Toggle the cabin lights by hand within 5 minutes; changes are logged as DI5 cal change"
-                            : "DiLink 5 mode is not selected, or the vehicle context is not ready")
-                    .toString());
-            return true;
-        }
         if (!"YES".equals(q.get("confirm"))) {
             HttpResponse.sendJsonError(out, "Refusing to actuate lights without confirm=YES query param");
             return true;

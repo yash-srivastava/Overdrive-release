@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 import com.overdrive.app.byd.AutoServiceBridge;
 import com.overdrive.app.byd.AutoServiceProtocol;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -20,6 +22,44 @@ import java.util.Arrays;
 import java.util.List;
 
 public class AutoServiceDebugApiHandlerTest {
+    private final java.util.function.Supplier<String> liveMovement =
+            DebugActuationGate.movementBlockReason;
+
+    @Before public void parked() {
+        DebugActuationGate.movementBlockReason = () -> null;
+    }
+
+    @After public void restoreMovement() {
+        DebugActuationGate.movementBlockReason = liveMovement;
+    }
+
+    @Test public void remoteControlWritesRunOnlyWhenConfirmedParked() throws Exception {
+        String[] paths = {
+                "/api/debug/autoservice/remote-control?opcode=5&confirm=YES",
+                "/api/debug/autoservice/sdk-remote-control?class=Setting&method=anything&arg=1&confirm=YES"
+        };
+        for (String reason : new String[] {"moving", "not_park", "gear_unknown", "state_unknown"}) {
+            DebugActuationGate.movementBlockReason = () -> reason;
+            for (String path : paths) {
+                FakeBackend backend = new FakeBackend("default");
+                FakeDirectAccess directAccess = new FakeDirectAccess();
+                String response = invoke(path, backend, directAccess);
+                assertTrue(path + " " + reason, response.startsWith("HTTP/1.1 409"));
+                assertTrue(path + " " + reason, response.contains("\"outcome\":\"blocked_driving\""));
+                assertEquals(0, backend.remoteControlCalls);
+                assertEquals(0, directAccess.totalAccesses());
+            }
+        }
+
+        DebugActuationGate.movementBlockReason = () -> null;
+        FakeBackend backend = new FakeBackend("default");
+        invoke(paths[0], backend);
+        assertEquals(1, backend.remoteControlCalls);
+        FakeDirectAccess directAccess = new FakeDirectAccess();
+        invoke(paths[1], new FakeBackend("default"), directAccess);
+        assertEquals(1, directAccess.invocations);
+    }
+
     @Test public void diLink5RejectsLegacyAndReflectiveEndpointsBeforeDispatch() throws Exception {
         String[] paths = {
                 "/api/debug/autoservice/get-int?area=1&cmd=2",
@@ -234,6 +274,36 @@ public class AutoServiceDebugApiHandlerTest {
         assertTrue(response.contains("active vehicle mode changed during request"));
         assertEquals(1, directAccess.collectorAccesses);
         assertEquals(0, directAccess.speedLimitInvocations);
+    }
+
+    @Test public void readRoutesKeepWorkingWhileMoving() throws Exception {
+        DebugActuationGate.movementBlockReason = () -> "moving";
+        FakeBackend moving = new FakeBackend("default");
+        invoke("/api/debug/autoservice/get-int?area=1&cmd=2", moving);
+        assertEquals(1, moving.getIntCalls);
+    }
+
+    @Test public void reflectiveReadsRefuseNonGetterNames() throws Exception {
+        String[] paths = {
+                "/api/debug/autoservice/sdk-getter?class=Setting&method=wakeUp",
+                "/api/debug/autoservice/sdk-getter?class=Setting&method=getanything",
+                "/api/debug/autoservice/probe-getters?class=Setting&prefix=",
+                "/api/debug/autoservice/probe-getters?class=Setting&prefix=wake"
+        };
+        for (String path : paths) {
+            FakeDirectAccess directAccess = new FakeDirectAccess();
+            String response = invoke(path, new FakeBackend("default"), directAccess);
+            assertTrue(path, response.contains("400 Bad Request"));
+            assertEquals(path, 0, directAccess.invocations);
+            assertEquals(path, 0, directAccess.totalAccesses());
+        }
+
+        FakeDirectAccess directAccess = new FakeDirectAccess();
+        invoke("/api/debug/autoservice/sdk-getter?class=Setting&method=getAnything",
+                new FakeBackend("default"), directAccess);
+        assertEquals(1, directAccess.invocations);
+        assertTrue(invoke("/api/debug/autoservice/probe-getters?class=Setting&prefix=has",
+                new FakeBackend("default"), new FakeDirectAccess()).startsWith("HTTP/1.1 200"));
     }
 
     private static FakeBackend transitioningBackend(int lastCurrentCall) {
@@ -547,6 +617,10 @@ public class AutoServiceDebugApiHandlerTest {
         }
 
         public int getAnything() {
+            return 1;
+        }
+
+        public int wakeUp() {
             return 1;
         }
     }

@@ -31,12 +31,18 @@ import java.util.Map;
  *   <li>{@code /api/debug/autoservice/known} — read every signal from BYDAutoFeatureIds + the door/window cmds</li>
  * </ul>
  *
- * <p>Read-only. Never invokes {@code remoteControl} or {@code sendCanViaService}
- * — those need a separate, gated endpoint.
+ * <p>{@code remote-control} and {@code sdk-remote-control} write: they need
+ * {@code confirm=YES} and pass {@link DebugActuationGate} first.
+ * {@code sdk-getter} and {@code probe-getters} accept getter names only.
+ * Never invokes {@code sendCanViaService}.
  */
 public final class AutoServiceDebugApiHandler {
     private static final String TAG = "AutoServiceDebug";
     private static final int SWEEP_MAX_RANGE = 4096;
+    private static final java.util.regex.Pattern GETTER_NAME =
+            java.util.regex.Pattern.compile("^(get|is|has)[A-Z]");
+    private static final java.util.regex.Pattern GETTER_PREFIX =
+            java.util.regex.Pattern.compile("^(get|is|has)");
 
     interface Backend {
         AutoServiceProtocol.ModeSnapshot currentMode();
@@ -223,14 +229,12 @@ public final class AutoServiceDebugApiHandler {
             return handleKnown(out, backend, mode);
         }
         if (pathOnly.equals("/api/debug/autoservice/remote-control")) {
-            if (!StepUpGate.carOnly(out)) return true;
             return handleRemoteControl(out, q, backend, mode);
         }
         if (pathOnly.equals("/api/debug/autoservice/probe-methods")) {
             return handleProbeMethods(out, modeFence, directAccess);
         }
         if (pathOnly.equals("/api/debug/autoservice/sdk-remote-control")) {
-            if (!StepUpGate.carOnly(out)) return true;
             return handleSdkRemoteControl(out, q, modeFence, directAccess);
         }
         if (pathOnly.equals("/api/debug/autoservice/sdk-getter")) {
@@ -268,6 +272,7 @@ public final class AutoServiceDebugApiHandler {
             Map<String, String> q,
             Backend backend,
             AutoServiceProtocol.ModeSnapshot expected) throws Exception {
+        if (!DebugActuationGate.allow(out)) return true;
         Integer opcode = parseIntParam(q, "opcode");
         if (opcode == null) {
             HttpResponse.sendJsonError(out, "Missing 'opcode' parameter (decimal or 0x-hex)");
@@ -391,6 +396,7 @@ public final class AutoServiceDebugApiHandler {
             Map<String, String> q,
             ModeFence modeFence,
             DirectAccess directAccess) throws Exception {
+        if (!DebugActuationGate.allow(out)) return true;
         String klass = q.getOrDefault("class", "Setting");
         String methodName = q.get("method");
         Integer arg = parseIntParam(q, "arg");
@@ -470,6 +476,9 @@ public final class AutoServiceDebugApiHandler {
             HttpResponse.sendJsonError(out, "Need 'method' param");
             return true;
         }
+        if (!GETTER_NAME.matcher(methodName).find()) {
+            return refuseNonGetter(out, "'method' must be a getter (get/is/has + Name)");
+        }
 
         if (modeFence.rejectIfChanged(out)) return true;
         Object collector = directAccess.collector();
@@ -538,7 +547,8 @@ public final class AutoServiceDebugApiHandler {
      *   <li>{@code class=Setting|Bodywork|Tyre|Charging|...} (default: all loaded)</li>
      *   <li>{@code mode=live|all} (default: live — only return non-INVALID hits;
      *       {@code all} dumps every probe regardless of value)</li>
-     *   <li>{@code prefix=getX} — filter to method names starting with prefix</li>
+     *   <li>{@code prefix=getX} — filter to method names starting with prefix
+     *       (must start with get, is or has)</li>
      * </ul>
      */
     private static boolean handleProbeGetters(
@@ -549,6 +559,9 @@ public final class AutoServiceDebugApiHandler {
         String classFilter = q.get("class");      // null = all
         boolean dumpAll = "all".equals(q.get("mode"));
         String prefix = q.getOrDefault("prefix", "get");
+        if (!GETTER_PREFIX.matcher(prefix).find()) {
+            return refuseNonGetter(out, "'prefix' must start with get, is or has");
+        }
 
         if (modeFence.rejectIfChanged(out)) return true;
         Object collector = directAccess.collector();
@@ -735,6 +748,12 @@ public final class AutoServiceDebugApiHandler {
             case AutoServiceBridge.OP_FLASH_LIGHTS: return "FLASH_LIGHTS";
             default: return "OPCODE_" + opcode;
         }
+    }
+
+    private static boolean refuseNonGetter(OutputStream out, String error) throws Exception {
+        HttpResponse.sendJson(out, 400, new JSONObject().put("success", false)
+                .put("error", error).toString());
+        return true;
     }
 
     private static boolean handleUnsupported(
