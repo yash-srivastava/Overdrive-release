@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=34"></script>
+    <script src="../shared/app-shell.js?v=35"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -32,7 +32,7 @@
             { id: 'oem',       label: 'Dashcam',   i18n: 'surveillance.tab_oem',     svg: '<rect x="3" y="6" width="14" height="12" rx="2"/><path d="M17 10l4-2v8l-4-2"/><circle cx="10" cy="12" r="2.5"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -260,6 +260,43 @@
         .timeline-post { background-color: var(--warning-soft); color: var(--warning); }
         .timeline-labels { color: var(--on-surface-variant); font-size: var(--fs-caption); }
 
+        /* Simple mode shows every tab on one page (data-ot-flat-simple, app-tabs.js): no tab strip, and
+           Apply floats bottom-right, out of flow, only while something is unsaved. */
+        html[data-od-ui="simple"] body.ot-tabs-on .main-content > .bottom-tabs.is-inflow {
+            height: 0;
+            margin: 0;
+            padding: 0;
+            background: none;
+            box-shadow: none;
+            /* A filter would make this bar the fixed pill's containing block. */
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs-track,
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tab-action #btnApply:not(.has-changes) { display: none; }
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            left: auto;
+            margin: 0;
+            padding: 0;
+            background: none;
+        }
+        [dir="rtl"][data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 24px; }
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tab-action #btnApply { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24); }
+        /* Room for the pill under the last tile, kept while it is hidden so nothing moves. */
+        html[data-od-ui="simple"] body.ot-tabs-on .main-content .page-body { padding-bottom: 96px; }
+        @media (max-width: 768px) {
+            html.has-bottom-nav[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action {
+                bottom: 92px;
+                bottom: calc(var(--bottom-nav-h) + 16px + env(safe-area-inset-bottom, 0px));
+            }
+        }
+        /* Car: clear of the overlays along the WebView's side edges. */
+        html[data-od-ui="simple"][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: 64px; }
+        [dir="rtl"][data-od-ui="simple"][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 64px; }
+
     </style>
     <link rel="stylesheet" href="../shared/leaflet.css" />
     <script src="../shared/leaflet.js"></script>
@@ -330,7 +367,7 @@
                 </div>
             </div>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple>
                 <!-- Surveillance Mode settings -->
                 <div class="card" data-tab="general">
                     <div class="card-body">
@@ -1994,7 +2031,7 @@
                         </div>
                     </div>
                 </div>
-                <a class="card r-link-card" href="storage.html" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                <a class="card r-link-card" href="storage.html" data-advanced="1" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
             </div>
         </main>
 
@@ -2016,7 +2053,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

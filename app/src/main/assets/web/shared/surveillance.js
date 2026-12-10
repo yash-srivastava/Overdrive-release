@@ -479,6 +479,8 @@ BYD.surveillance = {
         // race) or hit a transient daemon-not-ready window. Mirrors what
         // visibilitychange already does — same idempotent reload.
         var self = this;
+        // A live Simple/Advanced switch changes which tabs Apply covers.
+        window.addEventListener('od:ui-mode', function () { self.markChanged(); });
         document.addEventListener('ot-tabs:active-changed', function (ev) {
             self.markChanged();
             try {
@@ -930,11 +932,10 @@ BYD.surveillance = {
         }
         this._dirtyByTab = dirtyByTab;
 
-        // Apply button reflects the active tab only.
+        // Apply button reflects the active tab only; flat Simple shows every tab, so any of them.
         var btn = document.getElementById('btnApply');
         if (btn) {
-            var activeTab = this._activeTabId();
-            var activeIsDirty = !!dirtyByTab[activeTab];
+            var activeIsDirty = this._flatSimple() ? this.hasUnsavedChanges : !!dirtyByTab[this._activeTabId()];
             btn.disabled = !activeIsDirty;
             btn.classList.toggle('has-changes', activeIsDirty);
         }
@@ -3822,6 +3823,12 @@ BYD.surveillance = {
         return 'general';
     },
 
+    // Simple mode lays every tab of this page out at once (app-tabs.js, data-ot-flat-simple).
+    _flatSimple: function () {
+        return document.documentElement.getAttribute('data-od-ui') === 'simple'
+            && !!document.querySelector('.page-body[data-ot-flat-simple]');
+    },
+
     applySettings() {
         return this._enqueueWrite(() => this._applySettingsNow());
     },
@@ -3833,11 +3840,18 @@ BYD.surveillance = {
         btn.disabled = true;
 
         try {
-            const activeTab = this._activeTabId();
-            const fields = this._tabFieldMap[activeTab] || [];
+            // Flat Simple shows every tab, so Apply saves each dirty one, not just the remembered tab.
+            const flat = this._flatSimple();
+            const dirty = this._tabDirty();
+            const tabs = flat ? Object.keys(dirty).filter(t => dirty[t]) : [this._activeTabId()];
+            // Values as of the tap: an edit made while the requests below run is not marked saved.
+            const sent = JSON.parse(JSON.stringify(this.config));
+            // General and Detection share the surveillance config writer below.
+            const fields = [].concat(...tabs.filter(t => t !== 'oem' && t !== 'recording')
+                .map(t => this._tabFieldMap[t] || []));
             // Storage location + limit are saved on storage.html; every tab here
             // writes its own endpoint only.
-            if (activeTab === 'oem') {
+            if (tabs.indexOf('oem') >= 0) {
                 // OEM tab — write the chosen OEM surveillance mode through
                 // the dedicated endpoint. recording.html owns the OEM
                 // telemetry burn-in toggle; this page only flips the mode.
@@ -3860,7 +3874,8 @@ BYD.surveillance = {
                     try { await this.loadOemDashcam(); } catch (_) {}
                 }
                 if (oemErr) throw oemErr;
-            } else if (activeTab === 'recording') {
+            }
+            if (tabs.indexOf('recording') >= 0) {
                 // Recording tab — quality/codec/fps belong to the shared
                 // /api/settings/quality endpoint; pre/post-record buffers
                 // remain on the surveillance config writer. Sequential
@@ -3947,7 +3962,8 @@ BYD.surveillance = {
                 // generic "savedConfig = clone(config)" below doesn't
                 // overwrite our partial commit.
                 this._skipSavedConfigSnapshot = true;
-            } else {
+            }
+            if (fields.length) {
                 // Build a partial body containing only the active tab's DIRTY
                 // fields (config differs from the savedConfig baseline). The
                 // daemon's surveillance config endpoint is a partial-merge
@@ -4011,9 +4027,19 @@ BYD.surveillance = {
 
             // Recording-tab branch handles per-key savedConfig promotion
             // already; skip the blanket snapshot so a partial failure
-            // doesn't get overwritten with a clean copy.
-            if (!this._skipSavedConfigSnapshot) {
-                this.savedConfig = JSON.parse(JSON.stringify(this.config));
+            // doesn't get overwritten with a clean copy. Flat Simple only
+            // gets here once every dirty tab saved, so it snapshots all.
+            if (flat || !this._skipSavedConfigSnapshot) {
+                // Only the tabs sent become saved: another tab's pending edit keeps its old baseline
+                // (and stays unsaved) instead of being marked saved without being sent.
+                const prev = this.savedConfig || {}, next = JSON.parse(JSON.stringify(sent));
+                Object.keys(this._tabFieldMap).forEach(t => {
+                    if (tabs.indexOf(t) >= 0) return;
+                    (this._tabFieldMap[t] || []).forEach(k => {
+                        if (k in prev) next[k] = JSON.parse(JSON.stringify(prev[k])); else delete next[k];
+                    });
+                });
+                this.savedConfig = next;
             }
             this._skipSavedConfigSnapshot = false;
             this.hasUnsavedChanges = false;
@@ -4034,6 +4060,8 @@ BYD.surveillance = {
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
         } catch (e) {
             console.error('applySettings error:', e);
+            // Flat Simple can fail on a later tab after Recording set this.
+            this._skipSavedConfigSnapshot = false;
             btn.innerHTML = origText;
             btn.disabled = false;
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('surveillance.save_failed', {error: e.message || BYD.i18n.t('errors.generic')}), 'error');

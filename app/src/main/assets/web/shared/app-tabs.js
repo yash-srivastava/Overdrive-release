@@ -32,6 +32,20 @@
     'use strict';
 
     var STORAGE_PREFIX = 'ot-active-tab-';
+    // Set at mount when the page's .page-body carries data-ot-flat-simple.
+    var flatOptIn = false;
+
+    // In Simple mode an opted-in page shows every panel at once; its CSS hides the tab strip.
+    function flatSimple() {
+        return flatOptIn && document.documentElement.getAttribute('data-od-ui') === 'simple';
+    }
+    // Flat Simple has no tab to switch to: a link or click for a tab scrolls to its first shown card.
+    function scrollToSection(root, id) {
+        var cards = root.querySelectorAll('[data-tab="' + id + '"]');
+        for (var i = 0; i < cards.length; i++) {
+            if (cards[i].getClientRects().length) { try { cards[i].scrollIntoView(true); } catch (e) {} return; }
+        }
+    }
 
     function readManifest() {
         // Prefer window.OT_TABS (no JSON parse, no escaping). Fall back to
@@ -114,10 +128,11 @@
         // active tab's id. Cards without a data-tab attribute default to
         // the FIRST tab so untagged pages render normally.
         var firstId = tabs[0].id;
+        var all = flatSimple();
         var nodes = root.querySelectorAll('[data-tab]');
         for (var i = 0; i < nodes.length; i++) {
             var t = nodes[i].getAttribute('data-tab') || firstId;
-            if (t === activeId) {
+            if (all || t === activeId) {
                 nodes[i].removeAttribute('hidden');
             } else {
                 nodes[i].setAttribute('hidden', '');
@@ -131,7 +146,7 @@
             // A card inside a tagged section follows that section, not the first tab.
             var holder = untagged[j].parentElement;
             if (holder && holder.closest && holder.closest('[data-tab]')) continue;
-            if (activeId === firstId) untagged[j].removeAttribute('hidden');
+            if (all || activeId === firstId) untagged[j].removeAttribute('hidden');
             else untagged[j].setAttribute('hidden', '');
         }
     }
@@ -152,7 +167,7 @@
             btns[i].addEventListener('click', function (ev) {
                 var btn = ev.currentTarget;
                 var id = btn.getAttribute('data-tab-target');
-                if (!id || id === getActive()) return;
+                if (!id || (id === getActive() && !flatSimple())) return;
                 setActive(id);
                 applyActive(tabs, id, root);
                 // Update aria + visual state.
@@ -193,6 +208,7 @@
                 // a real overflow container. Instant jump (not smooth) so the
                 // reset lands before the ot-tab-fade-in animation paints, instead
                 // of a smooth scroll racing the fade.
+                if (flatSimple()) { scrollToSection(root, id); return; }
                 try { window.scrollTo(0, 0); } catch (e) { /* ignore */ }
                 if (document.documentElement) document.documentElement.scrollTop = 0;
                 if (document.body) document.body.scrollTop = 0;
@@ -329,6 +345,8 @@
         var tabs = readManifest();
         if (!tabs) return; // page didn't opt in
         var main = document.querySelector('.main-content') || document.body;
+        var pageBody = main.querySelector('.page-body');
+        flatOptIn = !!(pageBody && pageBody.hasAttribute('data-ot-flat-simple'));
 
         // Resolve the active tab. Hash deep-link wins (e.g. cross-page link
         // like surveillance.html#integrations), then saved value, then the
@@ -339,7 +357,6 @@
         // In flow just above the page body (after the header and any summary
         // tile); revamp.css makes it sticky. Pages without a body keep the
         // old fixed bar at the end of <body>.
-        var pageBody = main.querySelector('.page-body');
         if (pageBody && pageBody.parentNode) {
             nav.className += ' is-inflow';
             // The tabs scroll in their own track, so the action slot sits
@@ -356,14 +373,21 @@
         }
 
         applyActive(tabs, active, main);
+        if (flatSimple() && readHashTab(tabs)) requestAnimationFrame(function () { scrollToSection(main, active); });
         var refreshApply = relocateApplyButton(nav, tabs);
         refreshApply(active);
         bindClicks(nav, tabs, main, function () { return active; }, function (next) { active = next; }, refreshApply);
+        // A live Simple/Advanced switch flips the flat layout; Advanced gets the remembered tab back.
+        if (flatOptIn) window.addEventListener('od:ui-mode', function () {
+            applyActive(tabs, active, main);
+            // The mode can arrive after mount (first visit): a #tab link then scrolls once Simple is known.
+            if (flatSimple() && readHashTab(tabs)) scrollToSection(main, active);
+        });
 
         // Handle deep links opened after mount, including browser history navigation.
         window.addEventListener('hashchange', function () {
             var target = readHashTab(tabs);
-            if (!target || target === active) return;
+            if (!target || (target === active && !flatSimple())) return;
             var buttons = nav.querySelectorAll('.bottom-tab');
             for (var i = 0; i < buttons.length; i++) {
                 if (buttons[i].getAttribute('data-tab-target') === target) {

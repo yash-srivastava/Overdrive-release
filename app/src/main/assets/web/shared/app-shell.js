@@ -919,6 +919,8 @@
         if (main) requestAnimationFrame(function () { refreshFolds(main); });
         // Pages that read hidden settings only in the new interface learn the mode here (it may arrive after boot).
         try { window.dispatchEvent(new CustomEvent('od:ui-mode')); } catch (e) {}
+        // The note names only the tabs this mode shows.
+        renderCustom();
     }
 
     function syncUi() {
@@ -1057,9 +1059,10 @@
         b.textContent = i18nText('ui_mode.custom_title', 'Custom settings active');
         p.textContent = '';
         p.appendChild(b);
-        // Tabbed pages (app-tabs.js) name the tabs that hold them, in tab-bar order.
+        // Tabbed pages (app-tabs.js) name the tabs that hold them, in tab-bar order; a hidden tab bar names none.
         var tabNames = [], btns = document.querySelectorAll('.bottom-tab[data-tab-target]');
         for (i = 0; i < btns.length; i++) {
+            if (!btns[i].getClientRects().length) continue;
             if (tabIds.indexOf(btns[i].getAttribute('data-tab-target')) >= 0) tabNames.push(btns[i].textContent.replace(/\s+/g, ' ').trim());
         }
         p.appendChild(document.createTextNode(' · ' + count + (tabNames.length ? ' (' + tabNames.join(', ') + ')' : '')));
