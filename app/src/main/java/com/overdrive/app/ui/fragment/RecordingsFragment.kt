@@ -759,6 +759,8 @@ class RecordingsFragment : Fragment() {
                 ColorUtils.setAlphaComponent(themeColor(PRIMARY_ATTR), TYPE_BADGE_FILL_ALPHA),
                 themeColor(ON_PRIMARY_CONTAINER_ATTR)
             )
+            // An event says "+ Dashcam front" instead of the technical type, as its row does.
+            visibility = if (recording.isEvent) View.GONE else View.VISIBLE
         }
 
         val severity = recording.peakSeverity?.uppercase(Locale.ROOT)
@@ -806,6 +808,33 @@ class RecordingsFragment : Fragment() {
             }
         root.findViewById<TextView>(R.id.tvPreviewSizeValue)?.text =
             com.overdrive.app.util.RecordingSizeFormatter.format(hostContext, recording.sizeBytes)
+        bindPreviewEvent(root, recording)
+    }
+
+    /** An event's header badge and its "Dashcam front" details row: "Starts 5 s later · 1:13 · 13 MB". */
+    private fun bindPreviewEvent(root: View, recording: RecordingFile) {
+        val front = recording.partners.firstOrNull()
+        root.findViewById<TextView>(R.id.tvPreviewEventBadge)?.apply {
+            visibility = if (front != null) View.VISIBLE else View.GONE
+            paintBadge(themeColor(SURFACE_HIGHEST_ATTR), themeColor(ON_SURFACE_VARIANT_ATTR))
+            val glyph = ContextCompat.getDrawable(context, R.drawable.ic_dashcam_front)?.mutate()
+            val px = (14 * resources.displayMetrics.density).toInt()
+            glyph?.setBounds(0, 0, px, px)
+            glyph?.setTint(currentTextColor)
+            setCompoundDrawablesRelative(glyph, null, null, null)
+        }
+        root.findViewById<View>(R.id.previewFrontRow)?.visibility = if (front != null) View.VISIBLE else View.GONE
+        if (front == null) return
+        // Several dashcam front videos (rare): their total length and size, as Share sends them all.
+        val fronts = recording.partners
+        val total = front.copy(durationMs = fronts.sumOf { it.durationMs }, sizeBytes = fronts.sumOf { it.sizeBytes })
+        val parts = listOfNotNull(
+            total.formattedDuration.takeIf { fronts.all { it.durationMs > 0 } },
+            com.overdrive.app.util.RecordingSizeFormatter.format(root.context, total.sizeBytes)
+        ).joinToString(getString(R.string.rec_meta_separator))
+        // "Starts N s later" only when it does; starting together, earlier or unknown, just length and size.
+        root.findViewById<TextView>(R.id.tvPreviewFrontValue)?.text =
+            recording.frontStartsLaterSec?.let { getString(R.string.rec_details_front_value, it, parts) } ?: parts
     }
 
     private fun showPreviewPlaceholder() {

@@ -1478,6 +1478,8 @@
     <string name="rec_event_badge">+ Dashcam front</string>
     <string name="rec_event_item_description">%1$s, %2$s, includes the dashcam front video, %3$s. Open recording.</string>
     <string name="rec_event_pending">Dashcam front · joins its event shortly</string>
+    <!-- Recording details row: "Starts 5 s later · 1:13 · 13 MB". -->
+    <string name="rec_details_front_value">Starts %1$d s later · %2$s</string>
     <string name="dialog_delete_event_title">Delete this event?</string>
     <string name="dialog_delete_event_body">Deletes the 360° video and its dashcam front video. This can\'t be undone.</string>
     <string name="dialog_delete_event_body_overlap">Deletes the 360° video and its dashcam front video. The next event also loses its first few seconds of dashcam front. This can\'t be undone.</string>
