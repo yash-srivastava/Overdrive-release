@@ -7,7 +7,9 @@ import static org.junit.Assert.*;
 public class PoweredParkedVisitTest {
     private static final long STALE = 5000;
     private static final int[] CLOSED = {0, 0, 0, 0, 0, 0};
-    private final PoweredParkedVisit visit = new PoweredParkedVisit();
+    private static final String PHONE = "AA:BB:CC:DD:EE:01";
+    private final java.util.List<String> log = new java.util.ArrayList<>();
+    private PoweredParkedVisit visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(null, "boot-a", log::add));
 
     private static JSONObject cabin(long ms, boolean occupied, long seatMs) throws Exception {
         return new JSONObject().put("area", 1).put("occupied", occupied).put("seatNs", seatMs * 1000000)
@@ -16,6 +18,10 @@ public class PoweredParkedVisitTest {
 
     private long observe(JSONObject cabin, int[] doors, long edge, long ms) {
         return visit.observe(cabin, doors, edge, 1000000, true, ms, STALE);
+    }
+
+    private boolean lock(boolean locked, boolean unlocked, boolean changed, long readAt, long now) throws Exception {
+        return visit.observeLock(locked, unlocked, changed, readAt, now, cabin(now, false, 2500), 1000000, STALE);
     }
 
     private long exit() throws Exception {
@@ -93,7 +99,7 @@ public class PoweredParkedVisitTest {
     }
 
     private void confirm(long id, boolean unlock, boolean timedRelock, long now) {
-        visit.beginWrite(this);
+        assertTrue(visit.beginWrite(this, unlock, now, now));
         visit.confirmed(this, id, unlock, timedRelock, now);
     }
 
@@ -101,8 +107,9 @@ public class PoweredParkedVisitTest {
         long id = exit();
         confirm(id, false, false, 3200);
         assertTrue(visit.permits(id, true, 3, 3300, STALE));
-        visit.beginWrite(this);
-        assertFalse(visit.unexpectedLockState(false, true)); // local write awaiting readback
+        assertTrue(visit.beginWrite(this, true, 3300, 3600));
+        assertTrue(visit.owesRelock());
+        assertFalse(lock(false, true, true, 3400, 3400)); // local write awaiting readback
         visit.confirmed(this, id, true, false, 3500);
         return id;
     }
@@ -129,7 +136,7 @@ public class PoweredParkedVisitTest {
     @Test public void bootOpenedDuringReadbackAndClosedBetweenTicksCancelsTimeoutButAllowsAwayRelock() throws Exception {
         long id = exit();
         confirm(id, false, false, 3100);
-        visit.beginWrite(this);
+        assertTrue(visit.beginWrite(this, true, 3200, 3500));
         int[] bootOpen = {0, 0, 0, 0, 0, 1};
         assertEquals(id, observe(cabin(4000, false, 2500), bootOpen, 4, 4000));
         visit.confirmed(this, id, true, false, 4100);
@@ -144,26 +151,114 @@ public class PoweredParkedVisitTest {
         assertTrue(visit.permits(id, true, 5, 15200, STALE));
     }
 
-    @Test public void unseenDoorCycleAndUnknownClosureHaveDifferentConsequences() throws Exception {
+    @Test public void unknownClosureAndUnseenDoorCycleBothCancelTheTimerAndRetainTheAwayRelock() throws Exception {
         long id = returned();
         assertEquals(id, observe(cabin(6000, false, 2500), CLOSED, 5, 6000));
         assertFalse(visit.noEntryRelockDue(id, 5, 6500, STALE, 3000));
-        assertEquals(0, observe(cabin(7000, false, 2500), new int[]{0,0,0,0,0,-1}, 5, 7000));
+        assertEquals(id, observe(cabin(7000, false, 2500), new int[]{0,0,0,0,0,-1}, 5, 7000));
         assertFalse(visit.permits(id, false, 5, 7000, STALE));
+        assertEquals(id, observe(cabin(8000, false, 2500), CLOSED, 5, 8000));
+        assertTrue(visit.permits(id, false, 5, 8000, STALE));
+        assertFalse(visit.noEntryRelockDue(id, 5, 8000, STALE, 1000));
     }
 
-    @Test public void occupiedOrChangedVacancyEndsTheReturnAndUnconfirmedWritesGrantNothing() throws Exception {
+    @Test public void occupancyEndsTheDebtAndChangedVacancyInvalidatesOnlyTheOldDecision() throws Exception {
         long id = returned();
         assertEquals(0, observe(cabin(4000, true, 3900), CLOSED, 3, 4000));
-        visit.reset();
+        visit.reset("test_reset");
         id = returned();
         assertEquals(0, observe(cabin(4000, false, 3900), CLOSED, 3, 4000));
-        visit.reset();
+        assertTrue(visit.owesRelock());
+        long resumed = observe(cabin(4200, false, 3900), CLOSED, 3, 4200);
+        assertNotEquals(id, resumed);
+        assertTrue(visit.permits(resumed, false, 3, 4200, STALE));
+        assertFalse(visit.permits(resumed, true, 3, 4200, STALE));
+        visit.endRelock("left_park");
         id = exit();
-        visit.beginWrite(this);
+        assertTrue(visit.beginWrite(this, false, 3100, 3400));
         visit.discardUnconfirmedWrite(this);
         visit.confirmed(this, id, false, false, 3100);
         assertFalse(visit.permits(id, true, 3, 3100, STALE));
+    }
+
+    @Test public void ownerUnlockAfterOurConfirmedLockUsesTheSameGraceAndDoorRules() throws Exception {
+        long id = exit();
+        assertFalse(lock(false, true, true, 3010, 3010));
+        confirm(id, false, false, 3100);
+        assertFalse(lock(false, false, true, 0, 3200)); // unknown lock state
+        assertTrue(lock(false, true, true, 3300, 3300)); // key, no return-unlock command
+        assertEquals(id, observe(cabin(4400, false, 2500), CLOSED, 3, 4400));
+        assertTrue(visit.noEntryRelockDue(id, 3, 4400, STALE, 1000));
+        assertEquals(0, observe(cabin(4450, false, 2500), null, 4, 4450));
+        id = observe(cabin(4490, false, 2500), CLOSED, 4, 4490);
+        assertEquals(id, observe(cabin(4500, false, 2500), CLOSED, 4, 4500));
+        assertFalse(visit.noEntryRelockDue(id, 4, 4500, STALE, 1000));
+        assertTrue(visit.permits(id, false, 4, 4500, STALE));
+    }
+
+    @Test public void keyUnlockAfterARadioResetNeedsTheSameCabinAndCannotAuthorizeAnotherUnlock() throws Exception {
+        long id = exit();
+        confirm(id, false, false, 3100);
+        visit.reset("missing_rssi");
+        assertTrue(lock(false, true, true, 3300, 3300));
+        long resumed = observe(cabin(3600, false, 2500), CLOSED, 3, 3600);
+        assertTrue(visit.permits(resumed, false, 3, 3600, STALE));
+        assertFalse(visit.permits(resumed, true, 3, 3600, STALE));
+        confirm(resumed, false, false, 3700);
+        assertFalse(visit.permits(resumed, true, 3, 3800, STALE));
+        assertFalse(visit.observeLock(false, true, true, 4000, 4000, cabin(4000, false, 3900), 1000000, STALE));
+        assertFalse(visit.owesRelock());
+    }
+
+    @Test public void refusedUnlockAndDaemonRestartRetainOnlyTheObligation() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
+        java.io.File marker = dir.resolve("owed").toFile();
+        try {
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            long id = exit();
+            confirm(id, false, false, 3100);
+            assertTrue(visit.beginWrite(this, true, 3300, 4300));
+            assertTrue(marker.isFile());
+            visit.discardUnconfirmedWrite(this);
+            assertTrue(log.contains("reset=unconfirmed_write"));
+            lock(true, false, false, 4000, 4000);
+            lock(true, false, false, 4100, 4100);
+            assertTrue(visit.owesRelock()); // locked samples can predate execution of the unlock
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            assertTrue(log.contains("reset=daemon_restart"));
+            assertFalse(new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-b", log::add)).owesRelock());
+            lock(true, false, false, 4150, 4150);
+            lock(true, false, false, 4250, 4250);
+            assertTrue(visit.owesRelock()); // restart before the original unlock lease expires
+            assertEquals(0, observe(cabin(4900, false, 4800), CLOSED, 5, 4900));
+            assertTrue(visit.owesRelock()); // a new cabin epoch through an observation gap cannot authorize a lock
+            long resumed = observe(cabin(5000, false, 2500), CLOSED, 5, 5000);
+            assertTrue(visit.permits(resumed, false, 5, 5000, STALE));
+            assertFalse(visit.permits(resumed, true, 5, 5000, STALE));
+            assertFalse(visit.noEntryRelockDue(resumed, 5, 5000, STALE, 100));
+            lock(true, false, false, 5100, 5200);
+            lock(true, false, false, 5100, 5300);
+            assertTrue(visit.owesRelock());
+            lock(true, false, false, 5400, 5400);
+            assertFalse(marker.exists());
+            assertFalse(visit.owesRelock());
+        } finally {
+            java.nio.file.Files.deleteIfExists(marker.toPath());
+            java.nio.file.Files.delete(dir);
+        }
+    }
+
+    @Test public void unlockCannotStartWhenTheObligationCannotBeSaved() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
+        try {
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(dir.resolve("missing/owed").toFile(), "boot-a", log::add));
+            long id = exit();
+            confirm(id, false, false, 3100);
+            assertFalse(visit.beginWrite(this, true, 3300, 4300));
+            assertFalse(visit.owesRelock());
+        } finally {
+            java.nio.file.Files.delete(dir);
+        }
     }
 
     @Test public void onlyFreshPeerAbsencePredatingThisVisitOrAnActualDepartureCanPermitLock() throws Exception {
@@ -204,7 +299,7 @@ public class PoweredParkedVisitTest {
 
     @Test public void changedParkSeatDoorPowerSourceOrStaleSampleRevokesTheVisit() throws Exception {
         for (int reason = 0; reason < 7; reason++) {
-            visit.reset();
+            visit.reset("test_reset");
             long id = exit();
             confirm(id, false, false, 3000);
             JSONObject sample = cabin(4000, false, 2500);

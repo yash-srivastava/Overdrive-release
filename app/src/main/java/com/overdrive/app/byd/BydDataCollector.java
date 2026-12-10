@@ -13915,6 +13915,13 @@ public class BydDataCollector {
         return new int[] { lf, rf, lr, rr, hood, trunk, fuelCap };
     }
 
+    /** The powered visit needs both the SDK read timestamp and the usual unlock-edge bookkeeping. */
+    public DiLink5LockEvidence readPoweredParkedLockEvidence() {
+        DiLink5LockEvidence evidence = readDiLink5GateDoorLockEvidence();
+        noteUnlockObserved(evidence.state);
+        return evidence;
+    }
+
     /** Reject disagreement between the SDK door mapping and the AAOS driver seat. */
     public int[] poweredParkedDoors(int seatArea) {
         if (seatArea != (isRightHandDriveForDoorMapping() ? 4 : 1)) return null;
