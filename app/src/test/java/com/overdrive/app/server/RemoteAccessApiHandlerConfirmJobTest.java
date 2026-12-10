@@ -142,6 +142,7 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         // Single use: pending() is false for good once run() ended, however it ended.
         assertTrue(job.contains("boolean pending() { return !done; }"));
         assertTrue(job.contains("            } finally {\n"
+                + "                decision.discardUnconfirmedPoweredWrite();\n"
                 + "                done = true;\n"
                 + "                com.overdrive.app.daemon.CameraDaemon.log(DiLink5GateActuationPolicy.confirmJobLogLine(action,\n"
                 + "                        lastResult, path, SystemClock.elapsedRealtime() - startedAt, supersededBy));\n"
