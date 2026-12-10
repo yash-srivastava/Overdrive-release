@@ -614,7 +614,7 @@ public final class RemoteAccessApiHandler {
         int[] poweredDoors = null;
         long poweredEdge = lastEntryDoorEdgeElapsed;
         BydDataCollector.DiLink5LockEvidence lockEvidence = BydDataCollector.DiLink5LockEvidence.unknown();
-        boolean driverOccupied = false;
+        boolean driverPresenceVeto = false;
         if (cabin != null && Integer.valueOf(1).equals(observedPower) && movementBlockReason == null
                 && DrivingSafetyGuard.isDiLink5AccOnAndParked()) {
             ensureEntryDoorObserver();
@@ -633,7 +633,7 @@ public final class RemoteAccessApiHandler {
                         com.overdrive.app.daemon.CameraDaemon.log("Proximity: powered seat " + diagnostic);
                     }
                 }
-                driverOccupied = collector.readDriverOccupancyNow() == 1;
+                driverPresenceVeto = collector.readDriverOccupancyNow() == 1;
                 if (poweredEdge != lastEntryDoorEdgeElapsed) poweredDoors = null;
             }
         }
@@ -670,10 +670,12 @@ public final class RemoteAccessApiHandler {
             if (poweredOption && sample.optLong("observationSequence") > 0
                     && (!phone.sourceInstance.equals(sample.optString("instanceId"))
                             || sample.optLong("observationSequence") > phone.sourceSequence)) {
-                boolean occupied = driverOccupied || cabin != null && Boolean.TRUE.equals(cabin.opt("occupied"))
-                        && BluetoothProximityDecisionGuard.fresh(cabin.optLong("readMs", -1), now, settings.optLong("staleMs"));
-                if (occupied || "not_park".equals(movementBlockReason)) {
-                    long readAt = occupied && !driverOccupied ? cabin.optLong("readMs") : motionObserved;
+                boolean freshCabin = cabin != null && BluetoothProximityDecisionGuard.fresh(
+                        cabin.optLong("readMs", -1), now, settings.optLong("staleMs"));
+                boolean occupied = freshCabin && Boolean.TRUE.equals(cabin.opt("occupied"));
+                boolean leftPark = freshCabin && Boolean.TRUE.equals(cabin.opt("leftPark"));
+                if (occupied || leftPark || "not_park".equals(movementBlockReason)) {
+                    long readAt = occupied || leftPark ? cabin.optLong("readMs") : motionObserved;
                     if (!POWERED_RELOCK.observationPredatesReturn(readAt)) {
                         String reason = occupied ? "driver_occupied" : "left_park";
                         for (PhoneState peer : PHONES.values()) peer.poweredVisit.endRelock(reason);
@@ -799,7 +801,7 @@ public final class RemoteAccessApiHandler {
             boolean poweredInputs = poweredOption && power == 1 && healthyNativeProof
                     && proof.observedAtElapsedMs > phone.poweredProofMs && (!connected || raw != null)
                     && !UnifiedConfigManager.isVehicleOnOnlyMode() && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
-            if (poweredInputs && ignition != null && (!driverOccupied || cabin.optBoolean("occupied")) && poweredDoors != null
+            if (poweredInputs && ignition != null && (!driverPresenceVeto || cabin.optBoolean("occupied")) && poweredDoors != null
                     && lockEvidence.known()) {
                 visitId = phone.poweredVisit.observe(cabin, poweredDoors, poweredEdge, ignition.newestEventNanos,
                         ignition.hasCurrentDriverInput(), now, settings.optLong("staleMs"));
@@ -808,7 +810,7 @@ public final class RemoteAccessApiHandler {
                         : !healthyNativeProof ? "connection_proof_unavailable"
                         : connected && raw == null ? "missing_rssi" : !poweredInputs ? "proximity_inputs_unavailable"
                         : movementBlockReason != null ? movementBlockReason : ignition == null ? "ignition_or_cabin_unavailable"
-                        : poweredDoors == null ? "doors_unknown_or_edge" : driverOccupied ? "driver_occupied"
+                        : poweredDoors == null ? "doors_unknown_or_edge" : driverPresenceVeto ? "driver_presence_veto"
                         : "lock_unknown";
                 phone.poweredVisit.reset(reason);
                 visitId = 0;
