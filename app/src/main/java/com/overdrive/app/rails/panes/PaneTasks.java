@@ -428,6 +428,17 @@ final class PaneTasks {
         }
     }
 
+    /**
+     * panefit: an activity's shape for its pane's fit ({@link com.overdrive.rails.panes.PaneFit}{@code .SHAPE_*}):
+     * whether Android runs it in size compatibility mode, and the orientation it declares. 0 when unknown.
+     */
+    static int shape(@Nullable ActivityInfo info) {
+        if (info == null) return 0;
+        int s = com.overdrive.rails.panes.PaneFit.orientationShape(info.screenOrientation);
+        if (sizeCompat(info)) s |= com.overdrive.rails.panes.PaneFit.SHAPE_SIZE_COMPAT;
+        return s;
+    }
+
     /** Whether Android lets the shell start {@code intent} on {@code displayId}. Unknown counts as allowed. */
     static boolean startAllowed(Context ctx, int displayId, Intent intent) {
         try {
