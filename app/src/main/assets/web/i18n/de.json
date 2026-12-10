@@ -3574,6 +3574,7 @@
     "confirm_powerOn": "Auto einschalten?",
     "confirm_run": "Diese Aktion ausführen?",
     "confirm_config": "Diese Änderung speichern?",
+    "confirm_backup": "Backup exportieren?",
     "confirm_settings": "Einstellungen der Sperre ändern?",
     "confirm_screenControl": "Bildschirm im Auto steuern?",
     "confirm_keyInject": "Eine Taste an den Bildschirm im Auto senden?",

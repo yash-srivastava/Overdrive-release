@@ -7419,6 +7419,7 @@
     "confirm_powerOn": "De auto inschakelen?",
     "confirm_run": "Deze actie uitvoeren?",
     "confirm_config": "Deze wijziging opslaan?",
+    "confirm_backup": "Een back-up exporteren?",
     "confirm_settings": "De instellingen van de beveiliging wijzigen?",
     "confirm_screenControl": "Het autoscherm bedienen?",
     "confirm_keyInject": "Een toets naar het autoscherm sturen?",

@@ -4930,6 +4930,7 @@
     "confirm_powerOn": "Accendere l'auto?",
     "confirm_run": "Eseguire questa azione?",
     "confirm_config": "Salvare questa modifica?",
+    "confirm_backup": "Esportare un backup?",
     "confirm_settings": "Modificare le impostazioni della protezione?",
     "confirm_screenControl": "Controllare lo schermo dell'auto?",
     "confirm_keyInject": "Inviare un tasto allo schermo dell'auto?",
