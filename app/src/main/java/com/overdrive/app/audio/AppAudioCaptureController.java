@@ -129,6 +129,20 @@ public class AppAudioCaptureController {
     private static final int MSG_DATA = 2;
     private static final int MSG_PCM = 3;
     private static final int MSG_LISTENER_ONLY = 4;
+    static final int MSG_PROBE = 5;
+
+    // Hold (AacIngestServer's class doc): while the daemon has no recorder (camera pipeline stopped) it answers
+    // HOLD, and the encoder gets no input, so no AAC is made only to be dropped. A lease: a HOLD lasts
+    // HOLD_LEASE_NANOS and is renewed by the answer to a PROBE sent every HOLD_PROBE_NANOS; RESUME, a missed
+    // answer or any error means encode. AudioRecord, the socket, the wake word and the listener stay up.
+    static final int CONFIG_FLAG_CAN_HOLD = 1;
+    static final int DAEMON_HOLD = 1;
+    static final int DAEMON_RESUME = 2;
+    static final long HOLD_LEASE_NANOS = 1_000_000_000L;
+    // Every other 40 ms capture tick.
+    private static final long HOLD_PROBE_NANOS = 80_000_000L;
+    // The encoder still holds the last pre-hold samples; dropped after a resume so they are not stamped as now.
+    private static final int STALE_OUTPUTS_AFTER_HOLD = 2;
 
     // After stop(), cleanup waits for the encoder to hand back the EOS marker,
     // like the old drain loop: give up after EOS_IDLE_MS without a new frame
@@ -184,6 +198,14 @@ public class AppAudioCaptureController {
     private volatile boolean encoderStarted;
     private Socket socket;
     private DataOutputStream out;
+    // Hold (capture thread only, see HOLD_LEASE_NANOS); daemonIn is null on a listener-only connection.
+    private java.io.DataInputStream daemonIn;
+    private long holdUntilNanos;
+    private long lastProbeNanos;
+    private boolean holding;
+    private boolean holdBroken;
+    private final java.util.concurrent.atomic.AtomicInteger staleOutputs =
+            new java.util.concurrent.atomic.AtomicInteger();
     private byte[] normalizedPcmBuffer;
     // FIX H3: per-frame scratch buffer for AAC packet copies. AAC frames are
     // typically <1500 bytes (4-8 ms × 64 kbps mono ≈ 32-64 bytes for data,
@@ -784,10 +806,10 @@ public class AppAudioCaptureController {
         // → 00010 0011 0001 000 = 0001 0001 1000 1000 = 0x11 0x88
         byte[] csd0 = new byte[] { 0x11, (byte) 0x88 };
 
-        // CONFIG payload: [sampleRate][channels][bitrate][csd0Length][csd0]
-        // Total payload bytes = 16 + csd0.length = 18.
-        // Total frame = 4 (msgType) + 18 = 22.
-        int payloadLength = 16 + csd0.length;
+        // CONFIG payload: [sampleRate][channels][bitrate][csd0Length][csd0][flags]
+        // Total payload bytes = 16 + csd0.length + 4 = 22. A daemon that predates
+        // the flags ignores the bytes after the CSD-0.
+        int payloadLength = 16 + csd0.length + 4;
         out.writeInt(4 + payloadLength);   // totalLength
         out.writeInt(MSG_CONFIG);
         out.writeInt(SAMPLE_RATE);
@@ -795,7 +817,9 @@ public class AppAudioCaptureController {
         out.writeInt(AAC_BITRATE);
         out.writeInt(csd0.length);
         out.write(csd0);
+        out.writeInt(CONFIG_FLAG_CAN_HOLD);
         out.flush();
+        daemonIn = new java.io.DataInputStream(socket.getInputStream());
     }
 
     @SuppressLint("MissingPermission")
@@ -1018,6 +1042,7 @@ public class AppAudioCaptureController {
             }
 
             if (!recordForMuxing) continue;
+            if (heldByDaemon()) continue;
 
             // PTS handling: the input PTS is irrelevant here — the drain
             // assigns each output frame a PTS from a sample-count clock (see
@@ -1090,6 +1115,58 @@ public class AppAudioCaptureController {
         return output;
     }
 
+    /** Capture thread: whether the daemon holds the encoder now (see HOLD_LEASE_NANOS). Never throws. */
+    private boolean heldByDaemon() {
+        java.io.DataInputStream in = daemonIn;
+        if (in == null) return false;
+        long now = System.nanoTime();
+        boolean held = false;
+        try {
+            if (holdBroken) {
+                // Still drained, so the daemon's few writes never fill the socket and stall it.
+                int n = in.available();
+                if (n > 0) in.skipBytes(n);
+                return false;
+            }
+            // Every downstream message is [4][type]: read only whole ones, never block.
+            while (in.available() >= 8) {
+                int length = in.readInt();
+                int type = in.readInt();
+                if (length != 4) throw new IOException("bad daemon frame length " + length);
+                holdUntilNanos = nextHoldUntil(type, now);
+            }
+            held = holdUntilNanos != 0L && now - holdUntilNanos < 0;
+            if (held && now - lastProbeNanos >= HOLD_PROBE_NANOS) {
+                lastProbeNanos = now;
+                synchronized (this) {
+                    DataOutputStream o = out;
+                    if (o == null) throw new IOException("ingest socket unavailable");
+                    o.write(new byte[] {0, 0, 0, 4, 0, 0, 0, MSG_PROBE});
+                }
+            }
+        } catch (Throwable t) {
+            // Encode from now on, on this connection.
+            if (!holdBroken) Log.w(TAG, "Daemon hold disabled: " + t.getMessage());
+            holdBroken = true;
+            holdUntilNanos = 0L;
+            held = false;
+        }
+        if (held != holding) {
+            holding = held;
+            if (!held) staleOutputs.set(STALE_OUTPUTS_AFTER_HOLD);
+            Log.i(TAG, held ? "Cabin audio encoder held: the daemon has no recorder"
+                    : "Cabin audio encoder resumed");
+        }
+        return held;
+    }
+
+    /** The hold deadline after a daemon message: HOLD extends the lease; RESUME or anything else ends it. */
+    static long nextHoldUntil(int type, long now) {
+        if (type != DAEMON_HOLD) return 0L;
+        long until = now + HOLD_LEASE_NANOS;
+        return until == 0L ? 1L : until;
+    }
+
     private void sendListenerPcm(byte[] pcm, int length) throws IOException {
         // Frame format: [4 totalLength][4 msgType][N PCM bytes].
         // The daemon fan-out is bounded and lossy, so this loopback write
@@ -1136,6 +1213,11 @@ public class AppAudioCaptureController {
                 // Empty or CODEC_CONFIG: we hand-built our own CSD-0 in CONFIG,
                 // so the encoder's must not reach the daemon. EOS may ride on
                 // either (handled below).
+                codec.releaseOutputBuffer(index, false);
+                return;
+            }
+            if (staleOutputs.getAndUpdate(n -> n > 0 ? n - 1 : 0) > 0) {
+                // Pre-hold samples (STALE_OUTPUTS_AFTER_HOLD): not sent, and the cadence clock does not count them.
                 codec.releaseOutputBuffer(index, false);
                 return;
             }
