@@ -599,6 +599,8 @@ class RecordingLibraryFragment : Fragment() {
             openActionsMenu(anchor, recording, { true }, show)
         }
         recordingAdapter.onShowInTimeline = onShowInTimeline
+        recordingAdapter.advancedOptions = advancedOptions
+        recordingAdapter.onVideoAction = ::onVideoAction
 
         val gridLayoutManager = GridLayoutManager(context, 1)
         recyclerRecordings.apply {
@@ -1783,6 +1785,40 @@ class RecordingLibraryFragment : Fragment() {
             .show()
     }
 
+    /** Advanced options, from the host: each video of an event on its own. */
+    var advancedOptions = false
+        set(value) {
+            field = value
+            if (::recordingAdapter.isInitialized) recordingAdapter.advancedOptions = value
+        }
+
+    /** One video of an event: shared alone, or deleted alone through the per-recording delete. */
+    private fun onVideoAction(event: RecordingFile, action: RecordingAdapter.VideoAction) {
+        val video360 = event.copy(partners = emptyList())
+        val front = event.partners
+        when (action) {
+            RecordingAdapter.VideoAction.SHARE_360 -> shareSingleRecording(video360)
+            RecordingAdapter.VideoAction.SHARE_FRONT ->
+                if (front.size == 1) shareSingleRecording(front[0]) else context?.let { shareFiles(it, front) }
+            RecordingAdapter.VideoAction.DELETE_360 -> confirmDeleteVideo(
+                R.string.dialog_delete_360_only_title, R.string.dialog_delete_360_only_body) { deleteRecording(video360) }
+            RecordingAdapter.VideoAction.DELETE_FRONT -> confirmDeleteVideo(
+                R.string.dialog_delete_front_only_title, R.string.dialog_delete_front_only_body) {
+                if (front.size == 1) deleteRecording(front[0]) else batchDeleteRecordings(front)
+            }
+        }
+    }
+
+    private fun confirmDeleteVideo(title: Int, body: Int, delete: () -> Unit) {
+        MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
+            .setIcon(R.drawable.ic_delete)
+            .setTitle(getString(title))
+            .setMessage(getString(body))
+            .setNegativeButton(getString(R.string.action_cancel), null)
+            .setPositiveButton(getString(R.string.dialog_delete_video_confirm)) { _, _ -> delete() }
+            .show()
+    }
+
     private fun deleteRecording(recording: RecordingFile) {
         if (scanExecutor.isShutdown) return
         scanExecutor.submit {
@@ -2184,6 +2220,14 @@ class RecordingLibraryFragment : Fragment() {
                             .setTitle(getString(R.string.safekeep_event_no_room_title))
                             .setMessage(getString(R.string.safekeep_event_no_room_body, result.needed, result.fits.size))
                             .setPositiveButton(getString(R.string.dialog_ok), null)
+                            .apply {
+                                // Advanced options: keep the 360° video alone when it is the one that fits.
+                                if (advancedOptions && recording.file.name in result.fits) {
+                                    setNeutralButton(getString(R.string.safekeep_lock_360_only)) { _, _ ->
+                                        onSafeKeepAction(recording.copy(partners = emptyList()), RecordingAdapter.SafeKeepAction.LOCK)
+                                    }
+                                }
+                            }
                             .show()
                     result.error == "lock_quota" || result.error == "lock_full" ->
                         appToast?.show(getString(R.string.toast_safekeep_lock_full), AppToast.Kind.ERROR)
