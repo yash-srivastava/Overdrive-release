@@ -404,11 +404,23 @@ object RecordingsApiClient {
         }
     }
 
-    /** recordings.listGroupBy ("video" | "event"), shared with the web list. Null when it can't be read. */
-    fun fetchListGroupBy(): String? = daemonJson("/api/settings/unified")
-        ?.takeIf { it.optBoolean("success", false) }
-        ?.optJSONObject("config")?.optJSONObject("recordings")
-        ?.let { if (it.optString("listGroupBy") == "event") "event" else "video" }
+    /** recordings.listGroupBy and recordings.listAdvanced, shared with the web list. */
+    data class ListSettings(val group: String, val advanced: Boolean)
+
+    /** Null when it can't be read. A config without a recordings section means Videos, advanced off. */
+    fun fetchListSettings(): ListSettings? = daemonJson("/api/settings/unified")?.let(::parseListSettings)
+
+    /** Advanced options count only outside the new interface's Simple mode, as everywhere else in the app. */
+    internal fun parseListSettings(root: JSONObject): ListSettings? {
+        if (!root.optBoolean("success", false)) return null
+        val config = root.optJSONObject("config") ?: return null
+        val rec = config.optJSONObject("recordings") ?: JSONObject()
+        return ListSettings(
+            group = if (rec.optString("listGroupBy") == "event") "event" else "video",
+            advanced = rec.optBoolean("listAdvanced", false) &&
+                !NavigationVisibilityPolicy.isSimple(config.optJSONObject("appearance"))
+        )
+    }
 
     fun saveListGroupBy(group: String): Boolean = daemonJson(
         "/api/settings/unified",

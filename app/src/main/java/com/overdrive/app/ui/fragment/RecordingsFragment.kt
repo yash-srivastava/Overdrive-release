@@ -241,6 +241,8 @@ class RecordingsFragment : Fragment() {
     /** Whether the last list reply was grouped; null while a request is on its way. */
     private var groupEffective: Boolean? = null
     private var appToast: AppToast? = null
+    /** recordings.listAdvanced, off in Simple mode: file names and per-video actions on events. */
+    private var listAdvanced = false
 
     enum class Source { ALL, DASHCAM, REPLAYS, SURVEILLANCE }
 
@@ -369,6 +371,8 @@ class RecordingsFragment : Fragment() {
         if (!isLandscape) {
             view?.let(::closeRestoredInlinePlayerInPortrait)
         }
+        // The advanced switch lives on the web Settings page: pick up a change made there.
+        if (groupLoaded) loadListGroup(0)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -497,6 +501,7 @@ class RecordingsFragment : Fragment() {
         lib.onContentChanged = {
             refreshCounts()
         }
+        lib.advancedOptions = listAdvanced
         lib.onGroupReply = { group, dash ->
             val effective = group == "event"
             val changed = effective != groupEffective
@@ -744,7 +749,8 @@ class RecordingsFragment : Fragment() {
 
         root.findViewById<TextView>(R.id.tvPreviewTitle)?.text =
             RecordingUiText.headline(hostContext, recording)
-        root.findViewById<TextView>(R.id.tvPreviewFilename)?.text = recording.name
+        root.findViewById<TextView>(R.id.tvPreviewFilename)?.text =
+            if (listAdvanced) recording.videosToShare.joinToString(" + ") { it.name } else recording.name
         root.findViewById<TextView>(R.id.tvPreviewTypeBadge)?.apply {
             text = when (recording.type) {
                 RecordingFile.RecordingType.NORMAL -> getString(R.string.recording_lib_type_normal)
@@ -2324,16 +2330,22 @@ class RecordingsFragment : Fragment() {
         view?.let(::renderViewToggle)
     }
 
-    /** Reads recordings.listGroupBy; Videos and Events stay dimmed until it is in (retried a few times). */
+    /** Reads recordings.listGroupBy and listAdvanced; Videos and Events stay dimmed until it is in (retried a few times). */
     private fun loadListGroup(attempt: Int) {
         val executor = metricsExecutor ?: return
         executor.execute {
-            val saved = RecordingsApiClient.fetchListGroupBy()
+            val settings = RecordingsApiClient.fetchListSettings()
             mainHandler.post {
                 val root = view ?: return@post
-                if (saved == null) {
+                if (settings == null) {
                     if (attempt < 3) mainHandler.postDelayed({ if (view != null) loadListGroup(attempt + 1) }, 3_000L * (attempt + 1))
                     return@post
+                }
+                val saved = settings.group
+                if (settings.advanced != listAdvanced) {
+                    listAdvanced = settings.advanced
+                    libraryFragment?.advancedOptions = listAdvanced
+                    selectedInlineRecording?.let(::bindPreviewDetails)
                 }
                 groupLoaded = true
                 if (!groupWriting && saved != groupSaved) {
