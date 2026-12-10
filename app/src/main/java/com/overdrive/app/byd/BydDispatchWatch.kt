@@ -257,10 +257,28 @@ class BydDispatchWatch internal constructor(
 
         @Volatile private var shared: BydDispatchWatch? = null
         @Volatile private var main: BydDispatchWatch? = null
+        // Listeners added before the daemon's watch exists, guarded by this.
+        private val pendingDropListeners = ArrayList<Listener>()
 
         /** How late the SDK's event queue delivers now (the latest probe, or the pending one's wait); 0 before the watch. */
         @JvmStatic
         fun sdkDelayMs(): Long = shared?.delayMs ?: 0L
+
+        /**
+         * Adds [listener] to the daemon's watch, now or when [startInDaemon] makes it, for a reading that only
+         * arrives on change. Never starts the watch.
+         */
+        @JvmStatic
+        fun addDropListener(listener: Listener) {
+            synchronized(this) {
+                val watch = shared
+                if (watch != null) {
+                    watch.addListener(listener)
+                } else if (listener !in pendingDropListeners) {
+                    pendingDropListeners += listener
+                }
+            }
+        }
 
         /**
          * Starts the daemon's watch once and returns it; later calls return the same one. Legacy (bydauto) units only:
@@ -276,6 +294,8 @@ class BydDispatchWatch internal constructor(
                     log = { logger.info(it) },
                     dropAllowed = { readProperty(DROP_PROPERTY) != "0" },
                 )
+                for (listener in pendingDropListeners) watch.addListener(listener)
+                pendingDropListeners.clear()
                 schedule(watch, logger)
                 shared = watch
                 watch
