@@ -838,9 +838,9 @@ class CarControlFace(ctx: Context, private val control: Int) : CtlFace(ctx) {
             GlassShape.PILL, GlassShape.SQUARE -> {
                 if (on) {
                     fill.color = CardColor.alpha(toneOf(key), if (t.light) .07f else .08f)
-                    c.drawRoundRect(whole, t.radius * u, t.radius * u, fill)
+                    c.drawRoundRect(whole, cardRadius, cardRadius, fill)
                 }
-                drawFeedback(c, whole, t.radius * u, 0, nowMs)
+                drawFeedback(c, whole, cardRadius, 0, nowMs)
                 val iconS = min(if (shape == GlassShape.PILL) 36f * u else 60f * u, h * .38f)
                 icon.color = tint
                 key.glyph.drawCentered(c, w / 2f, h * .42f, iconS, icon, tv)

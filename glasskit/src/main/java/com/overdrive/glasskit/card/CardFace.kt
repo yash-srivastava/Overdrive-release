@@ -48,6 +48,11 @@ abstract class CardFace(protected val ctx: Context) {
     protected var cardStyle = CardStyle.DEFAULT
     /** No glass behind the card: its content is on the wallpaper, in [CardBare]'s inks, with a halo under it. */
     protected var bare = false
+    /**
+     * The card glass's corner radius in px. The glass keeps the host's unit while a big card's contents grow ([u],
+     * [CardScale]): whatever follows the glass's own corners (a press over the whole card, a sky clipped to it) uses this.
+     */
+    protected var cardRadius = 0f
 
     /** The [GlassDataSource] parts this face reads. */
     abstract val parts: Int
@@ -86,11 +91,16 @@ abstract class CardFace(protected val ctx: Context) {
     /** A one-row shape (pill or strip): smaller padding, no header row. */
     protected val compact get() = shape == GlassShape.PILL || shape == GlassShape.STRIP
 
+    /**
+     * Lays the face out for a [w]×[h] px card of [cols]×[rows] cells at [u] px per design px (the host's unit times the
+     * card's [CardScale]); [radius] is the glass's corner radius in px (the host's unit's: [cardRadius]).
+     */
     fun configure(view: GlassCardView, w: Float, h: Float, cols: Int, rows: Int, tokens: GlassCardTokens, u: Float, env: GlassEnv,
-                  cardStyle: CardStyle = CardStyle.DEFAULT, bare: Boolean = false) {
+                  cardStyle: CardStyle = CardStyle.DEFAULT, bare: Boolean = false, radius: Float = tokens.radius * u) {
         this.view = view
         this.w = w; this.h = h; this.cols = cols; this.rows = rows; this.t = tokens; this.u = u; this.env = env
         this.cardStyle = cardStyle; this.bare = bare
+        cardRadius = radius
         shape = shapeOf(cols, rows)
         labelText = str(labelRes).uppercase()
         type(label, BOLD, 13f, 0.16f); label.color = t.ink3

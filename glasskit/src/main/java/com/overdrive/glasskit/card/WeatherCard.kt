@@ -141,7 +141,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
     override fun layout() {
         clearRegions()
         hourFmt = null // the language may have changed
-        val r = min(t.radius * u, min(w, h) / 2f)
+        val r = min(cardRadius, min(w, h) / 2f)
         clip.reset()
         clip.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
         // Clear's pale sky by day only: at night its dark home takes the sky made to carry light text, as Glass's
