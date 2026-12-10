@@ -46,6 +46,10 @@ public final class BluetoothAccessMonitor {
     private PoweredParkedCabin poweredCabin;
 
     static JSONObject poweredCabinSample() {
+        return poweredCabinSample(false);
+    }
+
+    private static JSONObject poweredCabinSample(boolean learning) {
         BluetoothAccessMonitor monitor = instance;
         if (monitor == null || !monitor.running || !monitor.config.optBoolean(RemoteAccessSettings.POWERED_PARKED)
                 || !DiLink5Platform.isSelected() || !UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7"))
@@ -53,12 +57,12 @@ public final class BluetoothAccessMonitor {
         synchronized (monitor) {
             if (!monitor.running) return null;
             String problem = PoweredParkedCabin.accessProblem(monitor.context);
-            if (problem != null) {
+            if (problem != null && !learning) {
                 try { return new JSONObject().put("unavailable", problem); }
                 catch (org.json.JSONException invalid) { return null; }
             }
             if (monitor.poweredCabin == null) monitor.poweredCabin = new PoweredParkedCabin();
-            return monitor.poweredCabin.read(monitor.context);
+            return monitor.poweredCabin.read(monitor.context, problem, learning);
         }
     }
 
@@ -524,7 +528,7 @@ public final class BluetoothAccessMonitor {
                             .put("bluetoothKeepAlive", radio.optBoolean("enabled"))
                             .put("bluetoothRuntime", radio));
             if (config.optBoolean(RemoteAccessSettings.POWERED_PARKED) && (power == null || power > 0))
-                observation.put("poweredCabin", poweredCabinSample());
+                observation.put("poweredCabin", poweredCabinSample(config.optBoolean("dryRun")));
             byte[] bytes = RemoteDevViewBridgeAuth.sign(observation).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 1500, 7000);
             relay = connection;

@@ -38,6 +38,11 @@ public final class DriveSide {
         return resolve(property(STEERING_WHEEL_POSITION), property(COUNTRY_CODE), property(PERSIST_COUNTRY_CODE));
     }
 
+    /** The explicit DiLink 5 steering-wheel setting, or null when the vehicle does not expose it. */
+    public static Boolean steeringWheelRight() {
+        return resolve(property(STEERING_WHEEL_POSITION), null, null);
+    }
+
     /** The car's answer, else {@code fallback} (each caller keeps what it showed before for a car that says nothing). */
     public static boolean rightHandDrive(boolean fallback) {
         Boolean car = carRightHandDrive();

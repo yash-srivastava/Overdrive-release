@@ -44,15 +44,49 @@ lids stay closed. Opening the boot or a door cancels that timer. Once everything
 is closed, a fresh phone departure can relock the car. If OverDrive misses a
 door reading during the return, it also waits for a fresh departure.
 
-The feature requires readable driver-seat position, occupancy and Park data.
-On firmware that lacks these Android vehicle properties, the Proximity page
-shows “Waiting for readable driver-seat and Park data.” The powered lock stays
-inactive even when the trusted phone has a good Bluetooth connection.
+The feature requires a driver-seat location and fresh reads of on-change gear
+and driver occupancy properties. If Android omits the standard driver location
+or gear property, OverDrive can use the car's explicit steering-wheel position
+or the Sealion 7 gear-status property, respectively. If the car cannot report
+driver vacancy, powered locking stays inactive.
 
-During supervised testing, compare the driver-seat and belt readings when the
-driver unbuckles while seated and when the driver actually leaves. Test a return
-without opening a door, and a return to open and close the boot before walking
-away again. Keep the physical key with the tester.
+### Check the cabin signals in Learning mode
+
+Keep the physical key with you. In Proximity, enable **Learning mode**, select
+an enabled paired phone, turn on monitoring and **Keep Bluetooth on while parked**,
+then enable **Allow phone locking while powered on in Park** and save. Leave
+Learning mode on throughout this check. It disables vehicle commands.
+
+1. With the vehicle stationary and powered in Park, sit in the driver seat
+   with the belt buckled. Unbuckle while staying seated. Pause for a few phone
+   samples at each step.
+2. Open and close the driver door while still seated. Then exit and close the
+   door. Have a passenger enter the front passenger seat with the driver seat
+   empty. Finally, have the driver sit down again.
+3. With the driver seated and in control, record a normal shift out of Park
+   and back to Park. The gear's native event timestamp should stay fixed while
+   Park is held and advance when the gear changes.
+
+In the app logs, filter for `PoweredParkedCabin`. Compare the changes to that
+sequence. The rows use offsets from the start of the local collector session.
+`0x1540010a` is the Android driver location. `0x15400bb0` is driver-seat
+occupancy when the bracketed area matches the physical driver seat (1 left,
+4 right). Android reports 1 for vacant and 2 for occupied. `0x11400400` and
+`0x21406406` are Android and OEM gear respectively. The OEM Park code is 1.
+`not_listed` means the app could not see that property in the vehicle service.
+
+Check that `configuredDoorArea` matches the physical driver seat and the
+vehicle's configured drive side. The first two entries of `doorsByArea` are
+the driver and passenger doors. A value of 1 means open and 0 means closed.
+`driverBeltRaw` and `passengerSeatRaw` read distinct SDK sensors.
+`omsDriverRaw` is a diagnostic reading only when the ADAS SDK exposes and
+advertises its driver-detection feature. Its values need physical verification.
+An unchanged zero, a missing sensor or an unbuckled belt cannot establish an
+empty driver seat.
+
+Once the physical signals are verified, supervised return testing should cover
+both a return without opening any door and a return to open and close the boot
+before walking away again. Keep the physical key with the tester.
 
 ## Climate preconditioning presets
 
