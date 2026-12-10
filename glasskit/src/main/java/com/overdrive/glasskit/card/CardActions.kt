@@ -9,6 +9,14 @@ package com.overdrive.glasskit.card
 class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: Float = Float.NaN, val text: String? = null) {
     override fun toString() = "CardAction(${name(type)} $arg/$arg2 $value ${text ?: ""})"
 
+    /**
+     * It changes the car (or what OverDrive does with it), so it goes through core: the body, the climate, charging and
+     * Sentry, a shortcut's automation, a saved seat position. While the car's readings aren't live such an action is
+     * refused in place and never sent, nor sent later ([CardOutcome.WAITING]). Opening an app or a page, media keys, a
+     * call and the cards' own settings go as usual.
+     */
+    val toCar: Boolean get() = toCar(type)
+
     companion object {
         // car: lock and body
         const val LOCK = 1
@@ -76,6 +84,14 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
         /** lv2-fixmisc: the owner taps the Tyres card's unit: show pressures in the next unit. */
         const val TYRE_UNIT = 103
 
+        /** See [CardAction.toCar]. */
+        fun toCar(type: Int): Boolean = when (type) {
+            LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, WINDOWS_CLOSE, WINDOWS_VENT, FIND_CAR, FLASH_LIGHTS,
+            CLIMATE_POWER, FAN_STEP, TEMP_STEP, SEAT_HEAT, STEERING_HEAT, DEFROST, RECIRC, AUTO, FAN_SET,
+            CHARGE_TARGET, BATTERY_WARM, SENTRY, RUN_SHORTCUT, APPLY_SEAT -> true
+            else -> false
+        }
+
         fun name(type: Int): String = when (type) {
             LOCK -> "lock"; UNLOCK -> "unlock"; TRUNK_OPEN -> "trunk-open"; TRUNK_CLOSE -> "trunk-close"
             WINDOWS_CLOSE -> "windows-close"; WINDOWS_VENT -> "windows-vent"; FIND_CAR -> "find-car"; FLASH_LIGHTS -> "flash"
@@ -102,6 +118,11 @@ enum class CardOutcome {
     UNSUPPORTED,
     /** No connection to the car right now. */
     UNAVAILABLE,
+    /**
+     * Not sent: the car's readings aren't live (the host waits for core). Nothing goes out now or later; the card says
+     * so in place, gently.
+     */
+    WAITING,
 }
 
 /** A host's side of the cards' controls. Main thread; [done] is called on the main thread, REQUESTED first when it applies. */

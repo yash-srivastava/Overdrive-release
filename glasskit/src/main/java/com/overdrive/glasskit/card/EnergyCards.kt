@@ -186,7 +186,8 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
         rangeLine = when {
             phev -> fuelLine(b, miles)
             b.rangeAtDrivingKm != NONE -> str(R.string.glass_card_at_driving, GlassUnits.dist(b.rangeAtDrivingKm.toFloat(), miles).roundToInt(), distUnit)
-            b.charging -> str(R.string.glass_card_charging_now)
+            // "Charging now" only while the readings are live; with core away, as it was ("Charging")
+            b.charging -> str(if (env.carLive) R.string.glass_card_charging_now else R.string.glass_card_charging)
             else -> ""
         }
         val newLit = if (b.socPct == NONE || cellCount <= 0) 0 else (b.socPct * cellCount / 100f).roundToInt().coerceIn(0, cellCount)
@@ -217,6 +218,11 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
 
     // lv2-fixmisc: the card opens the main app's charging and battery page
     override fun onTapCard(): Boolean = open(CardAction(CardAction.OPEN_CORE, text = "battery"))
+
+    override fun carLiveChanged(): Boolean {
+        rebuild() // "Charging now"
+        return true
+    }
 
     override fun draw(c: Canvas) {
         when (shape) {

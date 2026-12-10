@@ -62,6 +62,10 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
         var heldAt = 0L
         var note = ""
         var noteUntil = 0L
+        /** [note] says its command wasn't sent while core is away (its short form where the full one doesn't fit). */
+        var waiting = false
+        /** The look the key was last drawn in (an icon alone has no line for a note). */
+        var look: Look? = null
         var laidOut = false
         val rect = RectF()
         val nameFit = Fit()
@@ -144,7 +148,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
             // a confirmed request is let go once the car reads it, or after a while (the car then has the word)
             if (k.heldAt > 0L && k.want >= 0 && ((car == YES) == (k.want == 1) || now - k.heldAt > HOLD_MS)) { k.want = -1; k.heldAt = 0L }
             if (k.heldAt > 0L) due = min(due, k.heldAt + HOLD_MS)
-            if (k.noteUntil in 1..now) { k.note = ""; k.noteUntil = 0L }
+            if (k.noteUntil in 1..now) { k.note = ""; k.noteUntil = 0L; k.waiting = false }
             if (k.noteUntil > 0L) due = min(due, k.noteUntil)
             val busy = isBusy(idOf(k))
             // a command whose outcome never came (its slot freed itself): the car has the word again
@@ -257,7 +261,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
             FLASH -> CardAction(CardAction.FLASH_LIGHTS)
             else -> CardAction(CardAction.FIND_CAR)
         }
-        k.note = ""; k.noteUntil = 0L
+        k.note = ""; k.noteUntil = 0L; k.waiting = false
         k.want = if (k.momentary) -1 else next
         k.heldAt = 0L
         act(id, a) { outcome ->
@@ -265,6 +269,13 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
                 CardOutcome.CONFIRMED -> if (k.want >= 0) k.heldAt = SystemClock.uptimeMillis()
                 CardOutcome.UNSUPPORTED -> { k.want = -1; note(k, str(R.string.glass_card_not_on_car)) }
                 CardOutcome.UNAVAILABLE -> { k.want = -1; note(k, str(R.string.glass_card_not_connected)) }
+                // not sent (core away): the key says so on its own line; the card's header only for an icon alone
+                CardOutcome.WAITING -> {
+                    k.want = -1
+                    note(k, str(R.string.glass_card_waiting_core))
+                    k.waiting = true
+                    if (k.look != Look.ICON) noticeOff()
+                }
                 else -> { k.want = -1; note(k, str(R.string.glass_card_not_confirmed)) }
             }
             refresh()
@@ -275,8 +286,15 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
 
     private fun note(k: Key, text: String) {
         k.note = text
+        k.waiting = false
         k.noteUntil = SystemClock.uptimeMillis() + NOTE_MS
     }
+
+    /** [k]'s word for a line [room] px wide in [p]: a waiting note's short form where the full one doesn't fit. */
+    protected fun wordOf(k: Key, p: android.graphics.Paint, room: Float): String =
+        if (k.waiting && p.measureText(k.word) > room) waitingShort else k.word
+
+    private val waitingShort by lazy(LazyThreadSafetyMode.NONE) { str(R.string.glass_card_waiting_short) }
 
     override fun animate(nowMs: Long): Boolean {
         val dt = if (lastTick == 0L) 1f / 60f else ((nowMs - lastTick) / 1000f).coerceIn(0f, .05f)
@@ -340,6 +358,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
     /** One key in [r]: its glass, the press, its command's ring and outcome, the glyph at its state and its words. */
     protected fun drawKey(c: Canvas, k: Key, r: RectF, look: Look, nowMs: Long) {
         val id = idOf(k)
+        k.look = look
         val radius = min(18f * u, r.height() / 3f)
         val tone = toneOf(k)
         val tinted = k.on && k.enabled
@@ -379,7 +398,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
                 val room = r.right - (if (tight) 6f else 10f) * u - tx
                 val nm = k.nameFit.of(k.name, nameP, room)
                 c.drawText(nm, 0, nm.length, tx, r.centerY() - 3f * u, nameP)
-                val wd = k.wordFit.of(k.word, wordP, room)
+                val wd = k.wordFit.of(wordOf(k, wordP, room), wordP, room)
                 c.drawText(wd, 0, wd.length, tx, r.centerY() + wordP.textSize + 1f * u, wordP)
             }
             Look.STACK -> {
@@ -392,7 +411,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
                 val room = r.width() - 12f * u
                 val nm = k.nameFit.of(k.name, nameP, room)
                 c.drawText(nm, 0, nm.length, r.centerX() - k.nameFit.width / 2f, top + s + 8f * u + nameP.textSize * .82f, nameP)
-                val wd = k.wordFit.of(k.word, wordP, room)
+                val wd = k.wordFit.of(wordOf(k, wordP, room), wordP, room)
                 c.drawText(wd, 0, wd.length, r.centerX() - k.wordFit.width / 2f, top + block, wordP)
             }
             Look.ICON_WORD -> {
@@ -400,7 +419,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
                 val block = s + 8f * u + wordP.textSize
                 val top = r.centerY() - block / 2f
                 k.glyph.drawCentered(c, r.centerX(), top + s / 2f, s, icon, tv)
-                val wd = k.wordFit.of(k.word, wordP, r.width() - 8f * u)
+                val wd = k.wordFit.of(wordOf(k, wordP, r.width() - 8f * u), wordP, r.width() - 8f * u)
                 c.drawText(wd, 0, wd.length, r.centerX() - k.wordFit.width / 2f, top + block, wordP)
             }
         }
@@ -812,7 +831,7 @@ class CarControlFace(ctx: Context, private val control: Int) : CtlFace(ctx) {
         val nowMs = SystemClock.uptimeMillis()
         val on = key.on && key.enabled
         val tint = if (!key.enabled) CardColor.fade(t.ink3, .8f) else if (on) toneOf(key) else t.ink2
-        val word = key.word
+        key.look = Look.STACK // a tile always has its state line
         stateP.color = if (!key.enabled) CardColor.fade(t.ink3, .9f) else if (key.note.isNotEmpty()) t.warn else t.ink
         val tv = key.spring.value
         when (shape) {
@@ -825,7 +844,7 @@ class CarControlFace(ctx: Context, private val control: Int) : CtlFace(ctx) {
                 val iconS = min(if (shape == GlassShape.PILL) 36f * u else 60f * u, h * .38f)
                 icon.color = tint
                 key.glyph.drawCentered(c, w / 2f, h * .42f, iconS, icon, tv)
-                val sw = stateWordFit.of(word, stateP, w - pad)
+                val sw = stateWordFit.of(wordOf(key, stateP, w - pad), stateP, w - pad)
                 c.drawText(sw, 0, sw.length, w / 2f - stateWordFit.width / 2f, h - padY, stateP)
                 if (shape == GlassShape.SQUARE) drawLabel(c, false)
             }
@@ -836,7 +855,7 @@ class CarControlFace(ctx: Context, private val control: Int) : CtlFace(ctx) {
                 icon.color = tint
                 key.glyph.drawCentered(c, pad + iconS / 2f, cy, iconS, icon, tv)
                 val x = pad + iconS + 16f * u
-                val sw = stateWordFit.of(word, stateP, button.left - x - 8f * u)
+                val sw = stateWordFit.of(wordOf(key, stateP, button.left - x - 8f * u), stateP, button.left - x - 8f * u)
                 c.drawText(sw, 0, sw.length, x, stateP.baselineFor(cy), stateP)
                 val r = button
                 val rad = r.height() / 2f

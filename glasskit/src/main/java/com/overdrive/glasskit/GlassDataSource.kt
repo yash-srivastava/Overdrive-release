@@ -47,9 +47,26 @@ interface GlassDataSource {
     /** The car is moving: drive loops run, ambient ones stop, park-only controls rest. */
     fun driving(): Boolean = false
 
-    /** No fresh data (the feed is gone): every widget fogs over and says when it was [lastSeenMinutes] ago. */
+    /**
+     * The car's readings come live (core answers). While false, every widget keeps showing what it last had, at full
+     * colour; what would say the car is doing something now holds still, and car commands are refused in place
+     * (nothing is sent, or sent later). A source that only knows [offline] is live whenever it isn't offline.
+     */
+    fun live(): Boolean = !offline()
+
+    /**
+     * Core has been away past the source's grace (not only reconnecting): cards caption readings older than
+     * [com.overdrive.glasskit.card.CardAge.CAPTION_AFTER_MS] with their time ([readingsAtMs]). Nothing fogs.
+     */
+    fun offline(): Boolean = stale()
+
+    /** When the car's readings were taken, wall-clock ms; 0 when not known (nothing is captioned then). */
+    fun readingsAtMs(): Long = 0L
+
+    /** The name [offline] had when the widgets fogged over while core was away. */
     fun stale(): Boolean = false
 
+    /** No longer read: the cards say when readings are from ([readingsAtMs]), not how long ago. */
     fun lastSeenMinutes(): Int = 0
 
     /**
@@ -72,7 +89,7 @@ interface GlassDataSource {
         const val SHORTCUTS = 1 shl 7
         const val SEATS = 1 shl 8
         const val SIGNALS = 1 shl 9
-        /** [driving], [stale] or [lastSeenMinutes]. */
+        /** [driving], [live], [offline] or [readingsAtMs]. */
         const val CAR = 1 shl 10
         // The home grid cards' own parts (com.overdrive.glasskit.card); their other states raise the parts above.
         const val CLIMATE = 1 shl 11
@@ -131,10 +148,21 @@ open class GlassDataBoard : GlassDataSource {
         set(v) { if (v != field) { field = v; pending = pending or GlassDataSource.SIGNALS } }
     var driving = false
         set(v) { if (v != field) { field = v; pending = pending or GlassDataSource.CAR } }
-    var stale = false
+    /** See [GlassDataSource.live]; a board that only sets [offline] (or [stale]) reads as live whenever it isn't offline. */
+    var live = true
         set(v) { if (v != field) { field = v; pending = pending or GlassDataSource.CAR } }
+    /** See [GlassDataSource.offline]. */
+    var offline = false
+        set(v) { if (v != field) { field = v; pending = pending or GlassDataSource.CAR } }
+    /** See [GlassDataSource.readingsAtMs]. */
+    var readingsAtMs = 0L
+        set(v) { if (v != field) { field = v; pending = pending or GlassDataSource.CAR } }
+    /** [offline]'s old name. */
+    var stale: Boolean
+        get() = offline
+        set(v) { offline = v }
+    /** No longer read (see [GlassDataSource.lastSeenMinutes]). */
     var lastSeenMinutes = 0
-        set(v) { if (v != field) { field = v; pending = pending or GlassDataSource.CAR } }
 
     private val cards = arrayOfNulls<Any>(CardKeys.COUNT)
 
@@ -156,7 +184,10 @@ open class GlassDataBoard : GlassDataSource {
     override fun seats() = seats
     override fun signals() = signals
     override fun driving() = driving
-    override fun stale() = stale
+    override fun live() = live && !offline
+    override fun offline() = offline
+    override fun readingsAtMs() = readingsAtMs
+    override fun stale() = offline
     override fun lastSeenMinutes() = lastSeenMinutes
     @Suppress("UNCHECKED_CAST")
     override fun <T : Any> card(key: GlassCardKey<T>): T? = cards[key.slot] as T?
