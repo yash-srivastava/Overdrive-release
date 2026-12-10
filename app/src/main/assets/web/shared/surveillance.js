@@ -3893,20 +3893,24 @@ BYD.surveillance = {
                 const survKeys = ['preRecordSeconds', 'postRecordSeconds'];
                 const committed = {};
                 let firstError = null;
+                // Only changed values are sent, as the General/Detection writer below does: codec, clip
+                // length and lens correction are shared with the dashcam page, so resending them would
+                // overwrite a change made there (or on another device) since this page loaded.
+                const changed = k => !this.savedConfig
+                    || JSON.stringify(this.config[k]) !== JSON.stringify(this.savedConfig[k]);
+                const pick = keys => keys.filter(changed).reduce((body, k) => {
+                    body[k] = this.config[k];
+                    return body;
+                }, {});
+                // ACC-off surveillance quality/fps (live-applied to a parked recording) plus the codec and
+                // clip length shared with the dashcam page; the endpoint only touches the fields it gets.
+                const qBody = pick(qualityKeys);
+                const sBody = pick(survKeys);
 
-                try {
-                    const qData = await this._fetchJson('/api/settings/quality', {
-                        // ACC-off surveillance knobs — server persists to
-                        // recording.surveillanceQuality / camera.surveillanceTargetFps
-                        // and live-applies to a running parked recording.
-                        surveillanceQuality: this.config.surveillanceQuality,
-                        surveillanceCameraFps: this.config.surveillanceCameraFps,
-                        // Shared with the dashcam page (device-compat + clip length).
-                        recordingCodec: this.config.recordingCodec,
-                        segmentDurationMinutes: this.config.segmentDurationMinutes
-                    });
+                if (Object.keys(qBody).length) try {
+                    const qData = await this._fetchJson('/api/settings/quality', qBody);
                     const rejected = (qData.rejected || []).map(r => r.field);
-                    qualityKeys.forEach(k => {
+                    Object.keys(qBody).forEach(k => {
                         if (rejected.indexOf(k) === -1) committed[k] = true;
                     });
                     if (rejected.length) {
@@ -3920,12 +3924,9 @@ BYD.surveillance = {
                 } catch (e) {
                     firstError = e;
                 }
-                try {
-                    await this._fetchJson('/api/surveillance/config', {
-                        preRecordSeconds: this.config.preRecordSeconds,
-                        postRecordSeconds: this.config.postRecordSeconds
-                    });
-                    survKeys.forEach(k => { committed[k] = true; });
+                if (Object.keys(sBody).length) try {
+                    await this._fetchJson('/api/surveillance/config', sBody);
+                    Object.keys(sBody).forEach(k => { committed[k] = true; });
                 } catch (e) {
                     if (firstError == null) firstError = e;
                 }
@@ -3933,8 +3934,9 @@ BYD.surveillance = {
                 // with the dashcam page slider). Persist via /api/settings/unified
                 // so the live listener fires and any reload of the recording
                 // page reads the same value.
-                try {
-                    var rs = (typeof this.config.rectifyStrength === 'number')
+                var rs = this.config.rectifyStrength;
+                if (changed('rectifyStrength')) try {
+                    rs = (typeof this.config.rectifyStrength === 'number')
                         ? this.config.rectifyStrength : 0;
                     if (rs < 0) rs = 0; if (rs > 100) rs = 100;
                     await this._fetchJson('/api/settings/unified', {
@@ -3953,8 +3955,10 @@ BYD.surveillance = {
                 // would clobber the dirty signal — skip it for this branch
                 // and short-circuit by re-throwing if we had any failure.
                 if (!this.savedConfig) this.savedConfig = {};
+                // The value sent, not the current one: an edit made while saving stays unsaved.
+                const sentValues = Object.assign({ rectifyStrength: rs }, qBody, sBody);
                 Object.keys(committed).forEach(k => {
-                    this.savedConfig[k] = this.config[k];
+                    this.savedConfig[k] = sentValues[k];
                 });
                 if (qualityKeys.some(k => committed[k])) this.refetchQualityOptions();
                 if (firstError) throw firstError;
