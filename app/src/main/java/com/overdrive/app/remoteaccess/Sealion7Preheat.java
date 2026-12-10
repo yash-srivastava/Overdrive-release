@@ -116,8 +116,9 @@ public final class Sealion7Preheat {
                     return report(-1L, "lock unconfirmed", true);
                 if (!closed(collector.readAllDoorOpenStates()))
                     return report(-1L, "closures unconfirmed", true);
-                if (takeoverObserved(session, collector.lastUnlockEdgeElapsedMs(), collector.readDriverOccupancyNow()))
-                    return report(-1L, "driver takeover", true);
+                String takeover = takeoverReason(session, collector.lastUnlockObservedElapsedMs(),
+                        collector.lastCabinOpenElapsedMs(), collector.driverBeltReminderActive());
+                if (takeover != null) return report(-1L, takeover, true);
             }
             if (!selected() || !reader.stillCurrent() || !BluetoothProximityDecisionGuard.fresh(began,
                     SystemClock.elapsedRealtime(), DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS))
@@ -126,7 +127,7 @@ public final class Sealion7Preheat {
                 String motion = reader.motionBlock();
                 if (motion != null) return report(-1L, motion, forActuation);
             }
-            return report(session, reader.reason, forActuation);
+            return report(session, session == DRIVER_TAKEOVER ? "OEM driver takeover" : reader.reason, forActuation);
         } catch (RuntimeException | LinkageError unavailable) {
             return report(-1L, reader == null || reader.reason == null ? "vehicle read unavailable" : reader.reason, forActuation);
         } finally {
@@ -162,9 +163,13 @@ public final class Sealion7Preheat {
         return null;
     }
 
-    static boolean takeoverObserved(long sessionNanos, long lastUnlockMs, int occupancy) {
-        // A belt/reminder can veto a remote arrival. Its absence does not establish an empty seat.
-        return occupancy == 1 || (lastUnlockMs > 0 && lastUnlockMs >= sessionNanos / 1_000_000L);
+    static String takeoverReason(long sessionNanos, long lastUnlockMs, long lastCabinOpenMs,
+                                 boolean driverReminderActive) {
+        long startMs = sessionNanos / 1_000_000L;
+        if (lastUnlockMs > 0 && lastUnlockMs >= startMs) return "unlock observed since remote start";
+        if (lastCabinOpenMs > 0 && lastCabinOpenMs >= startMs) return "cabin door opened since remote start";
+        if (driverReminderActive) return "driver belt reminder active";
+        return null;
     }
 
     static boolean closed(int[] doors) {

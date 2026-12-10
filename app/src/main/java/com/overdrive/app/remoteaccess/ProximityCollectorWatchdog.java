@@ -94,7 +94,8 @@ public final class ProximityCollectorWatchdog {
         try {
             boolean authoritative = com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative();
             boolean off = authoritative && !com.overdrive.app.monitor.AccMonitor.isAccOn();
-            boolean routerParked = !off && authoritative && AcParkedProximity.isPreconditioningParked();
+            boolean routerParked = authoritative && (off ? AcParkedProximity.allowsUnlock(0)
+                    : AcParkedProximity.isPreconditioningParked());
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
                     || UnifiedConfigManager.isVehicleOnOnlyMode()) return new Gate(false, false);
             org.json.JSONObject settings = RemoteAccessSettings.read();

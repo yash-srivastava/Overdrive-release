@@ -11,10 +11,15 @@ public class PreheatArrivalTest {
     private final PreheatArrival arrival = new PreheatArrival(CONFIG);
 
     private boolean tick(long now, Integer rssi, boolean eligible, long session) throws Exception {
+        return tick(arrival, now, rssi, eligible, session);
+    }
+
+    private static boolean tick(PreheatArrival tracker, long now, Integer rssi, boolean eligible,
+            long session) throws Exception {
         boolean connected = rssi != null;
         BluetoothConnectionEvidence proof = BluetoothConnectionEvidence.parse(
                 BluetoothConnectionEvidenceTest.packet(connected ? "connected" : "disconnected", now));
-        ProximityEvaluator.Snapshot reading = arrival.observe(PHONE, rssi, now, connected, proof);
+        ProximityEvaluator.Snapshot reading = tracker.observe(PHONE, rssi, now, connected, proof);
         assertFalse("Arrival history cannot qualify a peer for locking", reading.departureEligible);
         assertFalse(reading.lockCandidate);
         assertNotEquals(ProximityEvaluator.Event.DEPARTURE, reading.event);
@@ -69,6 +74,36 @@ public class PreheatArrivalTest {
         arrival.resetEvidence();
         for (long at = 24000; at <= 36000; at += 3000) assertFalse(tick(at, null, true, OFF));
         for (long at = 37000; at <= 40000; at += 1000) assertFalse(tick(at, -8, true, OFF));
+    }
+
+    @Test public void briefAwayDipCannotArmEvenAcrossDisconnection() throws Exception {
+        ProximityEvaluator.Config fastArrival = new ProximityEvaluator.Config(-12, -24,
+                6000, 2000, 5000, 2000, 1000, ProximityEvaluator.UnlockTrigger.NEAR);
+        for (boolean disconnect : new boolean[] {false, true}) {
+            PreheatArrival tracker = new PreheatArrival(fastArrival);
+            long session = disconnect ? SESSION : OFF;
+            for (long at = 13000; at <= 16000; at += 1000)
+                assertFalse(tick(tracker, at, -8, true, session));
+            // The median is Away on the last two readings, one second apart.
+            for (long at = 17000; at <= 19000; at += 1000)
+                assertFalse(tick(tracker, at, -55, true, session));
+            assertFalse(tick(tracker, 20000, disconnect ? null : -8, true, session));
+            for (long at = 21000; at <= 24000; at += 1000)
+                assertFalse(tick(tracker, at, -8, true, session));
+        }
+    }
+
+    @Test public void sustainedAwayThenNearCanArriveWithinFiveSeconds() throws Exception {
+        ProximityEvaluator.Config fastArrival = new ProximityEvaluator.Config(-12, -24,
+                30_000, 30_000, 5000, 2000, 1000, ProximityEvaluator.UnlockTrigger.NEAR);
+        PreheatArrival tracker = new PreheatArrival(fastArrival);
+        for (long at = 1000; at <= 3000; at += 1000)
+            assertFalse(tick(tracker, at, -8, true, OFF));
+        for (long at = 4000; at <= 7000; at += 1000)
+            assertFalse(tick(tracker, at, -55, true, OFF));
+        assertFalse(tick(tracker, 8000, -8, true, OFF));
+        assertTrue(tick(tracker, 9000, -8, true, OFF));
+        assertFalse(tick(tracker, 10000, -8, true, OFF));
     }
 
     @Test public void revokedProofAndNewSourceMustRequalify() throws Exception {

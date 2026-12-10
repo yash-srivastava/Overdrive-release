@@ -95,12 +95,14 @@ additional arrival window for a trusted phone. BYD app starts, OverDrive presets
 automations and MQTT can all initiate a cloud climate session. The car must report an active
 remote-start session, Park, zero speed, a released brake, a locked door and closed doors
 and lids. The READY indicators can stay low during climate operation or rise together
-with heating. A brake event or observed unlock during the session closes the window.
-A positive driver-presence reading also blocks an unlock.
-With this option enabled, a trusted phone must show weak connected Away readings
-and then reach Near. The approach can begin before heating starts. Ending heating
-while the phone stays beside the car does not create another arrival, and a short
-Bluetooth dropout on its own does not establish Away.
+with heating. A brake event, an observed unlock or a cabin door opening during the
+session closes the window. A driver belt reminder, when available, also blocks unlock.
+The buckle can report fastened while remote heating runs in an empty car.
+With this option enabled, a trusted phone must show sustained weak connected Away readings
+before reaching Near. The minimum Away time is the configured Near dwell with a
+two-second floor. The approach can begin before heating starts. Ending heating while
+the phone stays beside the car does not create another arrival, and a short Bluetooth
+dropout on its own does not establish Away.
 OverDrive records the used session before dispatch so restarting it cannot grant
 another unlock for the same session. Pairing, safe zones and Learning mode still apply.
 

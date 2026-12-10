@@ -170,12 +170,26 @@ public class Sealion7PreheatTest {
         assertFalse(Sealion7Preheat.phoneEligible(1, off, true, null, true));
     }
 
-    @Test public void observedDriverOrPostStartUnlockVetoesEvenAfterRelock() {
-        long session = 10_000_000L;
-        assertTrue(Sealion7Preheat.takeoverObserved(session, 0, 1));
-        assertTrue(Sealion7Preheat.takeoverObserved(session, 10, Integer.MIN_VALUE));
-        assertTrue(Sealion7Preheat.takeoverObserved(session, 12, 0));
-        assertFalse(Sealion7Preheat.takeoverObserved(session, 9, Integer.MIN_VALUE));
+    @Test public void beltTransitionDuringLockedRemoteHeatingDoesNotEstablishTakeover() {
+        int beltProperty = 0x21404800;
+        for (int belt = 0; belt <= 1; belt++) {
+            long beltAt = REMOTE_EPOCH + (belt == 0 ? 1L : 73L) * 1_000_000_000L;
+            long nowMs = beltAt / 1_000_000L + 10;
+            Sealion7Preheat.Reader snapshot = fromDump(REMOTE_ROWS + row(143 + belt, beltProperty,
+                    beltAt, belt), nowMs, nowMs);
+            long session = Sealion7Preheat.session(snapshot, 1);
+            assertEquals(REMOTE_EPOCH, session);
+            assertNull(Sealion7Preheat.takeoverReason(session, 0, 0, false));
+        }
+    }
+
+    @Test public void entryEvidenceSurvivesRelockOrDoorClosureUntilANewRemoteSession() {
+        long session = 10_400_000L;
+        assertNull(Sealion7Preheat.takeoverReason(session, 9, 9, false));
+        assertEquals("unlock observed since remote start", Sealion7Preheat.takeoverReason(session, 10, 0, false));
+        assertEquals("cabin door opened since remote start", Sealion7Preheat.takeoverReason(session, 0, 12, false));
+        assertEquals("driver belt reminder active", Sealion7Preheat.takeoverReason(session, 0, 0, true));
+        assertNull(Sealion7Preheat.takeoverReason(13_000_000L, 10, 12, false));
     }
 
     @Test public void ambiguousMotionOrTakeoverRevokes() {

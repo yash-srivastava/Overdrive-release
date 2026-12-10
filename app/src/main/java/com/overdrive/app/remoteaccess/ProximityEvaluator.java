@@ -37,6 +37,7 @@ public final class ProximityEvaluator {
      * raised to it, never below.
      */
     public static final int MIN_CONFIRMING_SAMPLES = 2;
+    private static final long MIN_AWAY_CONFIRM_SPAN_MS = 2_000;
 
     /**
      * Native disconnection confirmation (20 Oct, snappy locks): a confirmed-disconnection departure needs
@@ -44,7 +45,7 @@ public final class ProximityEvaluator {
      * {@link #DISCONNECTION_CONFIRM_SPAN_MS}. The configured departure dwell must also be met.
      */
     public static final int DISCONNECTION_CONFIRM_READS = 2;
-    public static final long DISCONNECTION_CONFIRM_SPAN_MS = 2_000;
+    public static final long DISCONNECTION_CONFIRM_SPAN_MS = MIN_AWAY_CONFIRM_SPAN_MS;
 
     public static final class Config {
         public final int nearThreshold;
@@ -121,8 +122,9 @@ public final class ProximityEvaluator {
         }
 
         Config forRssiArrival() {
-            // Weak samples establish direction of travel. Lock confirmation has its own window and dwell.
-            return new Config(nearThreshold, awayThreshold, nearWindowMs, 0, staleMs,
+            // Use the approach timing, with a sustained weak run even at the shortest Near dwell.
+            long awayDwellMs = Math.max(nearStableMs, MIN_AWAY_CONFIRM_SPAN_MS);
+            return new Config(nearThreshold, awayThreshold, nearWindowMs, awayDwellMs, staleMs,
                     minStableSamples, UnlockTrigger.AWAY_TO_NEAR, nearWindowMs, nearStableMs, true);
         }
 

@@ -10,6 +10,18 @@ public class BydDataCollectorDiLink5DoorSafetyTest {
     private static final int UNKNOWN = BydVehicleData.UNAVAILABLE;
 
     @Test
+    public void cabinEntryUsesOriginalObservationAndExcludesLidsAndInvalidTimestamps() {
+        int[] states = {1, 0, 0, 1, 1, 1, 0};
+        long[] times = {READ_AT, READ_AT, READ_AT, READ_AT + 5, READ_AT + 8, READ_AT + 9, READ_AT};
+        assertEquals(READ_AT + 5, BydDataCollector.DiLink5DoorSafetySnapshot.fromBridge(
+                states, times, READ_AT + 10, READ_AT + 20).lastCabinOpenElapsedMs());
+        states[0] = 0;
+        times[3] = READ_AT + 100;
+        assertEquals(0, BydDataCollector.DiLink5DoorSafetySnapshot.fromBridge(
+                states, times, READ_AT + 10, READ_AT + 20).lastCabinOpenElapsedMs());
+    }
+
+    @Test
     public void unrelatedTelemetryCannotRenewTheLockReadLease() {
         BydDataCollector.DiLink5LockSafetyCache lock =
                 new BydDataCollector.DiLink5LockSafetyCache();

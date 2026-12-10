@@ -361,7 +361,21 @@ public class BydDataCollector {
     public void addChargingStateListener(ChargingStateListener l) { if (l != null) chargingStateListeners.addIfAbsent(l); }
     public void removeChargingStateListener(ChargingStateListener l) { chargingStateListeners.remove(l); }
 
+    private final java.util.concurrent.atomic.AtomicLong lastCabinOpenElapsedMs =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    public long lastCabinOpenElapsedMs() {
+        return lastCabinOpenElapsedMs.get();
+    }
+
     private void notifyDoorStateListeners(int area, int state) {
+        notifyDoorStateListeners(area, state, SystemClock.elapsedRealtime());
+    }
+
+    private void notifyDoorStateListeners(int area, int state, long observedMs) {
+        if (state == BodyworkConstants.STATE_OPEN && area >= BodyworkConstants.AREA_FRONT_DRIVER
+                && area <= BodyworkConstants.AREA_REAR_RIGHT)
+            lastCabinOpenElapsedMs.accumulateAndGet(observedMs, Math::max);
         notePassengerDoorStateForSeatbelt(area, state);
         if (isDiLink5ProducerActive()) {
             com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishEvent(
@@ -985,6 +999,8 @@ public class BydDataCollector {
             observeDiLink5CabinCpd(acceptedIncoming, sampleElapsed);
             diLink5BridgeConsumer = true;
             // Missing/invalid source times explicitly revoke the old safety snapshot.
+            long cabinOpenAt = doorSafety.lastCabinOpenElapsedMs();
+            if (cabinOpenAt > 0) lastCabinOpenElapsedMs.accumulateAndGet(cabinOpenAt, Math::max);
             diLink5BridgedDoorSafety = doorSafety;
             if (energyFeedback >= 0 && energyFeedback <= 2) {
                 diLink5EnergyFeedback = energyFeedback;
@@ -1705,7 +1721,7 @@ public class BydDataCollector {
         switch (event) {
             case "door":
                 if (area < 1 || area > 7 || (value != 0 && value != 1)) return false;
-                notifyDoorStateListeners(area, value);
+                notifyDoorStateListeners(area, value, sampleElapsed);
                 return true;
             case "doorLock":
                 if (area < 1 || area > 7 || value < 0 || value > 2) return false;
@@ -2360,6 +2376,15 @@ public class BydDataCollector {
                 }
             }
             return new DiLink5DoorSafetySnapshot(accepted, observed);
+        }
+
+        long lastCabinOpenElapsedMs() {
+            long latest = 0;
+            for (int area = BodyworkConstants.AREA_FRONT_DRIVER; area <= BodyworkConstants.AREA_REAR_RIGHT; area++) {
+                if (states[area - 1] == BodyworkConstants.STATE_OPEN)
+                    latest = Math.max(latest, observedAt[area - 1]);
+            }
+            return latest;
         }
 
         int[] current(long now) {
@@ -12287,6 +12312,11 @@ public class BydDataCollector {
                 ? 1 : BydVehicleData.UNAVAILABLE;
     }
 
+    /** The buckle alone can report fastened during an empty Sealion 7 remote heating session. */
+    public boolean driverBeltReminderActive() {
+        return !isDiLink5BridgeConsumer() && seatbeltReminderActive(REMINDER_BIT_DRIVER);
+    }
+
     /** Strict sanitize (used for the passenger + every non-driver caller): a raw instrument
      *  seatbelt read → 0 (unbuckled) / 1 (buckled) / {@link BydVehicleData#UNAVAILABLE} (unknown).
      *  Mirrors the OEM firmware's sanitizeSeatbeltState: drop failure codes, then mask &0xFFFF and
@@ -19933,6 +19963,10 @@ public class BydDataCollector {
             }
         }
         if (state == DOOR_STATE_UNLOCK || state == DOOR_STATE_LOCK) lastObservedDoorState = state;
+    }
+
+    public long lastUnlockObservedElapsedMs() {
+        return lastUnlockObservedElapsedMs;
     }
 
     /** elapsedRealtime of the latest LOCK -> UNLOCK change seen, or 0 when none this process. */
