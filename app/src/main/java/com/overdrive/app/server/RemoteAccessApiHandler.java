@@ -2,6 +2,7 @@ package com.overdrive.app.server;
 
 import android.os.SystemClock;
 import com.overdrive.app.byd.BydDataCollector;
+import com.overdrive.app.byd.CarSvcTelemetry;
 import com.overdrive.app.byd.DiLink5LockRail;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
@@ -1923,6 +1924,9 @@ public final class RemoteAccessApiHandler {
                 if (decision.poweredVisitId() != 0) scope = scope.forPoweredParked();
                 PendingActuation pending = new PendingActuation(scope, decision);
                 pendingActuation = pending;
+                boolean localUnlock = "unlock".equals(action);
+                // Capture before the SDK call. Parse after it so logging cannot consume the write lease.
+                CarSvcTelemetry.CachedDump unlockDump = localUnlock ? CarSvcTelemetry.cachedDump() : null;
                 try {
                     lastActionElapsed = SystemClock.elapsedRealtime();
                     lastActionKind = action;
@@ -1938,6 +1942,15 @@ public final class RemoteAccessApiHandler {
                     if (pendingActuation == pending) pendingActuation = null;
                     // The app's CONFIRMED / WRITTEN_UNCONFIRMED / FAILED, same thread as the dispatch.
                     lockOutcome = com.overdrive.app.byd.VehicleActuatorBridge.takeLastDiLink5LockOutcome();
+                    if (localUnlock) {
+                        Integer antiTheft = CarSvcTelemetry.parseAntiTheftStatus(
+                                unlockDump == null ? null : unlockDump.getText());
+                        com.overdrive.app.daemon.CameraDaemon.log("Proximity: DI5 local unlock dispatch antiTheft="
+                                + CarSvcTelemetry.antiTheftLogValue(antiTheft)
+                                + " snapshotAgeAtDispatchMs=" + (unlockDump == null ? "unknown"
+                                        : Long.toString(lastActionElapsed - unlockDump.getObservedAtElapsedMs()))
+                                + " appOutcome=" + (lockOutcome == null ? "unknown" : lockOutcome));
+                    }
                 }
             } else {
                 legacyDispatch = true;
