@@ -35,6 +35,38 @@ val signingProps = Properties().apply {
 fun signingValue(env: String, key: String, fallback: String): String =
     System.getenv(env) ?: signingProps.getProperty(key) ?: fallback
 
+// lv2-contribcore: a trusted contributor signs debug builds with the shared contributor key, so the official
+// OverDrive Launcher runs with them. Set all three in local.properties or as Gradle properties (-P or
+// ~/.gradle/gradle.properties); never commit the keystore or its password:
+//   overdrive.contributor.keystore=/path/to/contributor.jks
+//   overdrive.contributor.alias=contributor
+//   overdrive.contributor.passwordFile=/path/to/password.txt   (one line; the key's password is the store's)
+// Without them, debug builds keep the machine's debug key.
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+fun contributorProp(key: String): String? =
+    ((project.findProperty(key) as? String) ?: localProps.getProperty(key))?.trim()?.takeIf { it.isNotEmpty() }
+fun contributorFile(key: String): File? = contributorProp(key)?.let { p ->
+    File(if (p.startsWith("~/")) System.getProperty("user.home") + p.substring(1) else p).let {
+        if (it.isAbsolute) it else rootProject.file(p)
+    }
+}
+val contributorKeystore = contributorFile("overdrive.contributor.keystore")
+val contributorAlias = contributorProp("overdrive.contributor.alias")
+val contributorPasswordFile = contributorFile("overdrive.contributor.passwordFile")
+val contributorSigning = contributorKeystore != null || contributorAlias != null || contributorPasswordFile != null
+if (contributorSigning) {
+    if (contributorKeystore == null || contributorAlias == null || contributorPasswordFile == null) {
+        throw GradleException("Contributor signing needs overdrive.contributor.keystore, .alias and .passwordFile")
+    }
+    if (!contributorKeystore.isFile) throw GradleException("No contributor keystore at $contributorKeystore")
+    if (!contributorPasswordFile.isFile) throw GradleException("No contributor password file at $contributorPasswordFile")
+}
+// lv2-contribcore: whether this build carries the launcher (the private overlay's :launcher); see the rails broker.
+val carriesLauncher = rootProject.findProject(":launcher") != null
+
 // Source provenance baked into every APK: public and private commits, plus whether either tree was dirty.
 fun gitOut(dir: File, vararg args: String): String? = try {
     val p = ProcessBuilder(listOf("git", "-C", dir.path) + args).redirectErrorStream(true).start()
@@ -449,6 +481,15 @@ android {
             keyPassword = signingValue("KEY_PASSWORD", "keyPassword", "")
             keyAlias = signingValue("KEY_ALIAS", "keyAlias", "key0")
         }
+        if (contributorSigning) {
+            create("contributor") {
+                val password = contributorPasswordFile!!.readText().trim()
+                storeFile = contributorKeystore
+                storePassword = password
+                keyAlias = contributorAlias
+                keyPassword = password
+            }
+        }
     }
     namespace = "com.overdrive.app"
     compileSdk = 36
@@ -503,6 +544,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Note: abiFilters removed - using splits.abi instead for size optimization
+
+        // lv2-contribcore: the rails broker's permission (AndroidManifest.xml). A build that carries no launcher leaves
+        // it empty, so the official launcher, signed with another key, can bind; the broker checks each caller itself.
+        manifestPlaceholders["railsBrokerPermission"] = if (carriesLauncher) "com.overdrive.permission.LAUNCHER_RAILS" else ""
 
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
 
@@ -599,6 +644,8 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // lv2-contribcore: the contributor key when it is set up locally (see contributorSigning above)
+            if (contributorSigning) signingConfig = signingConfigs.getByName("contributor")
 
             // Debug builds match the active braveheart channel
             buildConfigField("String", "UPDATE_CHANNEL", "\"braveheart\"")

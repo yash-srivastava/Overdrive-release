@@ -932,7 +932,10 @@
 
         <!-- Launcher rails. The shell-UID camera daemon registers its rails Binder here
              (ContentResolver.call; the provider accepts only uid 2000, and DUMP limits access
-             to shell/system), and same-signer clients take it from the broker service. -->
+             to shell/system), and same-signer clients take it from the broker service.
+             lv2-contribcore: a build that carries no launcher (a contributor's) gives the broker no
+             permission (railsBrokerPermission is empty there), so the official launcher, signed with
+             another key, can bind; the broker then checks every caller itself. -->
         <provider
             android:name="com.overdrive.app.rails.broker.RailsRegistrationProvider"
             android:authorities="com.overdrive.app.rails"
@@ -941,7 +944,7 @@
         <service
             android:name="com.overdrive.app.rails.broker.RailsBrokerService"
             android:exported="true"
-            android:permission="com.overdrive.permission.LAUNCHER_RAILS" />
+            android:permission="${railsBrokerPermission}" />
         <!-- lv2-fixcore: keeping HOME. The recovery screen ("Home didn't start") and the home notice's one-tap restore;
              core's notice arrives through RailsRegistrationProvider above. Neither is reachable from other apps. -->
         <activity
