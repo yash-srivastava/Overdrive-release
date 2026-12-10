@@ -30,6 +30,8 @@ public class DiLink5ProximityCommandGuardTest {
         JSONObject consent = settings().put(RemoteAccessSettings.POWERED_PARKED, true)
                 .put(Sealion7Preheat.SETTING, true);
         assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(preheat, consent, 1200L, true, true, false));
+        assertFalse(DiLink5ProximityCommandGuard.locallyAllowed(powered, consent, 1200L, true, true, false));
+        consent.put(RemoteAccessSettings.POWERED_RETURN_UNLOCK, true);
         assertTrue(DiLink5ProximityCommandGuard.locallyAllowed(powered, consent, 1200L, true, true, false));
         assertThrows(IllegalArgumentException.class, preheat::forPoweredParked);
         assertThrows(IllegalArgumentException.class, powered::forPreheatUnlock);
