@@ -92,6 +92,8 @@ jobs:
         run: node app/src/test/js/storage_index_warming_harness.js
       - name: App shell nav labels and interface mode
         run: node app/src/test/js/app_shell_nav_labels_harness.js
+      - name: Surveillance flat layout in Simple mode
+        run: node app/src/test/js/app_tabs_flat_simple_harness.js
       - name: Search query activation and mode filter
         run: node app/src/test/js/search_query_activation_harness.js
       - name: Search index cache and advanced rows
