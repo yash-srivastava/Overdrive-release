@@ -571,29 +571,87 @@ public class QualitySettingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
+    /*
+     * Secrets never cross GET/POST /api/settings/unified. Any session (including remote
+     * tunnel callers) reaches it, and the ENC: values decrypt with the device id GET /status
+     * returns. Each feature's own API is the only way in or out: it masks secrets on read and
+     * (for routing and AI) clears a key when its provider or origin changes. No shipped client
+     * reads or writes these keys here (they read navMap.autoProjectCluster, recording, ...).
+     */
+
+    /** Sections only their own API reads or writes: dropped from GET, refused by POST. */
+    private static final java.util.Set<String> OWN_API_SECTIONS = java.util.Set.of(
+            "pinLock",   // the PIN verifier; changing it asks for the current PIN
+            "safeKeep",  // destination servers and webhook URLs (often bearer URLs themselves)
+            com.overdrive.app.safekeep.SafeKeepSecrets.SECTION);
+
+    private static final String[] NO_KEYS = new String[0];
+
     /**
-     * Strip credentials before the unified config leaves the daemon over HTTP.
-     * GET /api/settings/unified is reachable by any session (including remote
-     * tunnel callers) and the backing file is world-readable, so secrets must
-     * not travel in the response. Covers the same sections as
-     * Staging.CLOUD_DENY_SECTIONS (the "never off the car" list): the web UI
-     * still reads non-secret siblings of bydCloud/telegram/navMap/genAi (enabled,
-     * username, vin, routingEndpoint, autoProjectCluster, the telegram flags),
-     * so those are key-pruned; pinLock (PIN verifier) and safeKeepCredentials are
-     * wholly secret and no caller reads them here, so they are dropped outright.
-     * Package-private for direct unit testing.
+     * Secret values per section. Named keys also catch plaintext and legacy
+     * (pre-encryption) values the ENC: sweep would miss.
+     */
+    private static String[] secretKeys(String section) {
+        switch (section) {
+            // deviceSecret is the login code; loopback callers reach here without one.
+            case "auth": return new String[]{"deviceSecret"};
+            case "bydCloud": return new String[]{"loginKey", "signPassword", "commandPwd", "rawPassword"};
+            case "telegram": return new String[]{"botToken", "pairPin", "pairPinExpiry"};
+            case "navMap": return new String[]{"routingApiKey", "googleApiKey"};
+            case "genAi": return new String[]{"apiKey", "customHeaders"};
+            case "cloudflared": return new String[]{"token"};
+            case "hotspot": return new String[]{"password"};
+            case "hotspotState": return new String[]{"activePassword"};
+            case "community": return new String[]{"publisherId"}; // the ownership key
+            // Seeds community.publisherId, so for most installs it is the same key.
+            case "roadSense": return new String[]{"deviceId"};
+            default: return NO_KEYS;
+        }
+    }
+
+    /**
+     * Keys that decide where a stored secret is sent, or who gets the bot's messages.
+     * Readable, but not written here: written here, they would send the kept key to a server
+     * the caller picked. (roadSense.syncWorkerUrl stays writable: the RoadSense page saves it here.)
+     */
+    private static String[] secretDestinationKeys(String section) {
+        switch (section) {
+            case "telegram": return new String[]{"ownerChatId"};
+            case "navMap": return new String[]{"routingEndpoint"};
+            case "genAi": return new String[]{"provider", "baseUrl"};
+            case "community": return new String[]{"workerUrl"};
+            default: return NO_KEYS;
+        }
+    }
+
+    /**
+     * Strip secrets before the unified config leaves the daemon over HTTP. The ENC: sweep
+     * last (shared with the SafeKeep cloud copy) catches every CredentialCipher value,
+     * including ones later features add. Package-private for direct unit testing.
      */
     static void redactSecrets(JSONObject config) {
         if (config == null) return;
-        // deviceSecret is the login code; loopback callers reach here without one.
-        removeKeys(config.optJSONObject("auth"), "deviceSecret");
-        removeKeys(config.optJSONObject("bydCloud"),
-                "loginKey", "signPassword", "commandPwd", "rawPassword");
-        removeKeys(config.optJSONObject("telegram"), "botToken");
-        removeKeys(config.optJSONObject("navMap"), "routingApiKey");
-        removeKeys(config.optJSONObject("genAi"), "apiKey");
-        config.remove("pinLock");
-        config.remove("safeKeepCredentials");
+        for (String section : OWN_API_SECTIONS) config.remove(section);
+        // Only nested sections change, so iterating the top level is safe.
+        java.util.Iterator<String> sections = config.keys();
+        while (sections.hasNext()) {
+            String section = sections.next();
+            removeKeys(config.optJSONObject(section), secretKeys(section));
+        }
+        com.overdrive.app.safekeep.Staging.stripEncrypted(config);
+    }
+
+    /** False for a section the generic writer must refuse. Package-private for tests. */
+    static boolean isWritableSection(String section) {
+        return !OWN_API_SECTIONS.contains(section);
+    }
+
+    /** Drops what the generic writer must not write from one section's data. Package-private for tests. */
+    static void stripUnwritableKeys(String section, JSONObject data) {
+        if (section == null || data == null) return;
+        removeKeys(data, secretKeys(section));
+        removeKeys(data, secretDestinationKeys(section));
+        com.overdrive.app.safekeep.Staging.stripEncrypted(data);
     }
 
     private static void removeKeys(JSONObject section, String... keys) {
@@ -669,6 +727,14 @@ public class QualitySettingsApiHandler {
                         .toString());
                 return;
             }
+            // Secrets and their servers go through each feature's own API (see OWN_API_SECTIONS).
+            if (!isWritableSection(section)) {
+                HttpResponse.sendJson(out, 403, new JSONObject()
+                        .put("success", false)
+                        .put("error", "This setting must be changed through its own page.")
+                        .toString());
+                return;
+            }
             if (STEP_UP_SECTIONS.contains(section)
                     && !StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) {
                 return;
@@ -686,6 +752,9 @@ public class QualitySettingsApiHandler {
                 data.remove("deviceSecret");
                 data.remove("handedOff");
             }
+            // Nor a credential, the server it's sent to, or any ENC: value. updateSection merges,
+            // so the stored values survive and every other key in the request still writes.
+            stripUnwritableKeys(section, data);
 
             // This is a GENERIC section writer, so without this it is a way straight around
             // the shell-execution gates in KeymapApiHandler.handleSaveConfig and

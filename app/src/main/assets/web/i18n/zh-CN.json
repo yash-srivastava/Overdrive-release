@@ -4563,6 +4563,7 @@
     "confirm_powerOn": "要打开车辆电源吗？",
     "confirm_run": "要运行此操作吗？",
     "confirm_config": "要保存此更改吗？",
+    "confirm_backup": "要导出备份吗？",
     "confirm_settings": "要更改保护设置吗？",
     "confirm_screenControl": "要控制车机屏幕吗？",
     "confirm_keyInject": "要向车机屏幕发送按键吗？",

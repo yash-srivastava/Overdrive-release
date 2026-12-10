@@ -8656,6 +8656,7 @@
     "confirm_powerOn": "Switch the car on?",
     "confirm_run": "Run this action?",
     "confirm_config": "Save this change?",
+    "confirm_backup": "Export a backup?",
     "confirm_settings": "Change the lock settings?",
     "confirm_screenControl": "Control the car screen?",
     "confirm_keyInject": "Send a key to the car screen?",

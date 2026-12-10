@@ -4555,6 +4555,7 @@
     "confirm_powerOn": "Ligar o carro?",
     "confirm_run": "Executar esta ação?",
     "confirm_config": "Salvar esta alteração?",
+    "confirm_backup": "Exportar um backup?",
     "confirm_settings": "Alterar as configurações da proteção?",
     "confirm_screenControl": "Controlar a tela do carro?",
     "confirm_keyInject": "Enviar uma tecla para a tela do carro?",
