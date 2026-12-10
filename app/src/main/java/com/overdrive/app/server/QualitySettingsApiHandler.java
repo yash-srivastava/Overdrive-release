@@ -1727,6 +1727,8 @@ public class QualitySettingsApiHandler {
             // effect on the next ACC-off transition. Byte-identical to the pre-split
             // world until the user sends one of these keys.
             boolean surveillanceDirty = false;
+            // A DVR in follow mode reads the parked fps only when a session starts.
+            boolean oemFollowsParkedFps = false;
             if (settings.has("surveillanceQuality")) {
                 String tier = settings.getString("surveillanceQuality").toUpperCase(Locale.ROOT);
                 if (tier.equals("ECONOMY") || tier.equals("STANDARD")
@@ -1766,6 +1768,7 @@ public class QualitySettingsApiHandler {
                         camCfg.put("surveillanceTargetFps", fps);
                         com.overdrive.app.config.UnifiedConfigManager.updateSection("camera", camCfg);
                         surveillanceDirty = true;
+                        oemFollowsParkedFps = com.overdrive.app.config.UnifiedConfigManager.isOemFpsFollow();
                         CameraDaemon.log("Surveillance camera FPS set to: " + fps);
                     } catch (Exception e) {
                         CameraDaemon.log("Failed to persist surveillanceTargetFps: " + e.getMessage());
@@ -1786,6 +1789,16 @@ public class QualitySettingsApiHandler {
                             + (applied ? "applied (parked)" : "deferred (ACC-on or idle)"));
                     } catch (Exception e) {
                         CameraDaemon.log("Surveillance profile re-assert failed: " + e.getMessage());
+                    }
+                }
+                // A running OEM DVR re-reads its parked bitrate and fixed fps live; a following DVR gets
+                // the restart below instead (it reads the parked fps only at session start).
+                if (!oemFollowsParkedFps) {
+                    try {
+                        com.overdrive.app.camera.OemDashcamPipeline oem = CameraDaemon.getOemDashcamPipeline();
+                        if (oem != null) oem.reapplyAxisProfileFromUcm();
+                    } catch (Exception e) {
+                        CameraDaemon.log("OEM parked profile reapply failed: " + e.getMessage());
                     }
                 }
             }
@@ -1820,7 +1833,8 @@ public class QualitySettingsApiHandler {
                     CameraDaemon.log("Failed to save camera FPS: " + e.getMessage());
                 }
             }
-            if (oemFollowsFps) {
+            // A codec/quality change above already queued the restart; a parked fps alone queues it here.
+            if (oemFollowsFps || (oemFollowsParkedFps && oemDelta.length() == 0)) {
                 com.overdrive.app.config.UnifiedConfigManager.forceReload();
                 scheduleOemQualityRestart();
             }

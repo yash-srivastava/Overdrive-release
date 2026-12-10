@@ -5,6 +5,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -74,5 +77,17 @@ public class QualitySettingsCleanupTest {
         assertTrue(view.getBoolean("dashcamUseWindshield"));
         assertFalse(view.getBoolean("windshieldAvailable"));
         assertEquals(-1, view.getInt("windshieldCameraId"));
+    }
+
+    // Surveillance's Apply sends only changed values, so a parked fps alone no longer carries the codec
+    // that used to restart a DVR in follow mode; the handler must restart it for that case itself.
+    @Test
+    public void parkedFpsAloneRestartsAFollowingDvrOnce() throws Exception {
+        String src = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/overdrive/app/server/QualitySettingsApiHandler.java")), StandardCharsets.UTF_8);
+        assertTrue(src.contains("oemFollowsParkedFps = com.overdrive.app.config.UnifiedConfigManager.isOemFpsFollow();"));
+        assertTrue(src.contains("if (oemFollowsFps || (oemFollowsParkedFps && oemDelta.length() == 0)) {"));
+        // Other parked changes (quality, fixed fps) reach a running DVR live, without a restart.
+        assertTrue(src.contains("if (oem != null) oem.reapplyAxisProfileFromUcm();\n                    } catch (Exception e) {\n                        CameraDaemon.log(\"OEM parked profile reapply failed"));
     }
 }

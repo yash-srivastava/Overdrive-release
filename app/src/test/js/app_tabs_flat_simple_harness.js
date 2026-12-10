@@ -172,11 +172,12 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         const { s, btn, posts, toasts } = surveillance('simple', true, 'general');
         s.markChanged();
         await s.applySettings();
-        assert.deepStrictEqual(posts.map(p => p[0]), ['/api/oem-dashcam/config', '/api/settings/quality',
-            '/api/surveillance/config', '/api/settings/unified', '/api/surveillance/config']);
+        // Recording sends only its changed value: no quality or lens-correction post for a pre-record edit.
+        assert.deepStrictEqual(posts.map(p => p[0]), ['/api/oem-dashcam/config', '/api/surveillance/config',
+            '/api/surveillance/config']);
         assert.deepStrictEqual(posts[0][1], { surveillanceMode: 'continuous' });
-        assert.deepStrictEqual(posts[2][1], { preRecordSeconds: 8, postRecordSeconds: 10 });
-        assert.deepStrictEqual(posts[4][1], { sensitivityLevel: 4 });
+        assert.deepStrictEqual(posts[1][1], { preRecordSeconds: 8 });
+        assert.deepStrictEqual(posts[2][1], { sensitivityLevel: 4 });
         assert.deepStrictEqual(plain(s._tabDirty()), { general: false, detection: false, recording: false, oem: false });
         assert.strictEqual(btn.disabled, true);
         assert.strictEqual(btn.classes.has('has-changes'), false);
@@ -224,5 +225,24 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         await s.applySettings();
         assert.deepStrictEqual(plain(s._tabDirty()), { general: false, detection: false, recording: true, oem: true });
     });
-    console.log(passed + '/11 flat Simple tab tests passed');
+    await test('Recording Apply sends only the changed values, each to its own endpoint', async () => {
+        const { s, posts } = surveillance('advanced', true, 'recording');
+        s.config.preRecordSeconds = s.savedConfig.preRecordSeconds;
+        s.config.recordingCodec = 'H265';
+        s.config.rectifyStrength = 40;
+        s.markChanged();
+        await s.applySettings();
+        assert.deepStrictEqual(posts, [['/api/settings/quality', { recordingCodec: 'H265' }],
+            ['/api/settings/unified', { section: 'recording', data: { rectifyStrength: 40 } }]]);
+        assert.strictEqual(s._tabDirty().recording, false);
+    });
+    await test('Recording Apply does not resend shared values it did not change', async () => {
+        const { s, posts } = surveillance('advanced', true, 'recording');
+        // The dashcam page set a 5-minute clip after this page loaded; only pre-record was edited here.
+        s.savedConfig.segmentDurationMinutes = s.config.segmentDurationMinutes;
+        s.markChanged();
+        await s.applySettings();
+        assert.deepStrictEqual(posts, [['/api/surveillance/config', { preRecordSeconds: 8 }]]);
+    });
+    console.log(passed + '/13 flat Simple tab tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
