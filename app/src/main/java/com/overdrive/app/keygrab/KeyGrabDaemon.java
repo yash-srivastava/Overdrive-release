@@ -4,6 +4,8 @@ import android.os.SystemClock;
 
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.OverDriveApps;
+import com.overdrive.app.server.PeerUid;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -12,7 +14,9 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -39,7 +43,7 @@ import java.util.concurrent.TimeUnit;
  * <p>With the setting off nothing runs: no threads, no device opened. {@link #refresh} is called
  * at daemon start and after every key mapping save. With it on, the grab follows the car (on
  * while ACC is on) and does not depend on the app: if the bridge drops, every key is forwarded
- * unchanged until the connector has it back. A stalled loop (watchdog) or a read error releases
+ * unchanged until the app connects again. A stalled loop (watchdog) or a read error releases
  * the grab, and after a watchdog release the next grab waits (30 s, doubling to 10 min); the
  * kernel releases the grab and removes the clone if this process dies.
  */
@@ -55,8 +59,6 @@ public final class KeyGrabDaemon {
     private static final long CONFIG_POLL_MS = 3000;
     /** key_observer.json (press counts) is written at most this often, off the key loop. */
     private static final long FLUSH_MS = 30_000;
-    /** How often the connector retries the app bridge while it is away. */
-    private static final long BRIDGE_RETRY_MS = 250;
     private static final long RETRY_MS = 10000;
     private static final long BACKOFF_FIRST_MS = 30_000, BACKOFF_MAX_MS = 600_000;
     /**
@@ -215,7 +217,7 @@ public final class KeyGrabDaemon {
         boundCodes = Collections.unmodifiableSet(codes);
     }
 
-    /** The connection to the app's KeyGrabBridge. Replaced by the connector thread when it drops. */
+    /** The connection from the app's KeyGrabBridge. Replaced when the app connects again. */
     private static final class Bridge {
         final Socket socket;
         final OutputStream out;
@@ -231,30 +233,59 @@ public final class KeyGrabDaemon {
     private static volatile Bridge bridge;
     private static volatile long bridgeLostAt;
 
-    /** Tries to (re)connect to the app's bridge every BRIDGE_RETRY_MS while the grab is on. */
-    private static void connector() {
-        while (active) {
-            if (bridge == null) {
-                Socket sock = new Socket();
+    /** The listening socket while a grab is on; closed when the grab ends. */
+    private static volatile ServerSocket bridgeServer;
+    private static volatile long lastRefusalLog;
+
+    /**
+     * Listens on 127.0.0.1:{@link KeyGrabBridge#PORT} while the grab is on and takes the app's
+     * connection. Only OverDrive's own app may connect: the daemon runs as the shell user, which
+     * can read the kernel's socket tables ({@link PeerUid}), the same check the web server uses for
+     * loopback callers. A newer connection from the app replaces the old one.
+     */
+    private static void bridgeServer() {
+        ServerSocket ss = null;
+        try {
+            ss = new ServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), KeyGrabBridge.PORT), 2);
+            bridgeServer = ss;
+            if (!active) return;
+            while (active) {
+                Socket sock = ss.accept();
+                int uid = PeerUid.of(sock);
+                if (!OverDriveApps.isOwnApp(uid)) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - lastRefusalLog > 60_000) {
+                        lastRefusalLog = now;
+                        logLater("app bridge: refused connection from uid " + uid);
+                    }
+                    try { sock.close(); } catch (Throwable ignored) { }
+                    continue;
+                }
                 try {
                     sock.setTcpNoDelay(true);
-                    sock.connect(new InetSocketAddress("127.0.0.1", KeyGrabBridge.PORT), 1000);
                     sock.setSoTimeout(1000);
                     Bridge b = new Bridge(sock);
-                    if ("OK".equals(send(b.out, b.in, "H"))) {
-                        sock.setSoTimeout(DECIDE_TIMEOUT_MS);
-                        bridge = b;
-                        long gone = bridgeLostAt == 0 ? 0 : SystemClock.elapsedRealtime() - bridgeLostAt;
-                        log.info(gone == 0 ? "app bridge connected" : "app bridge back after " + gone + " ms");
-                        bridgeLostAt = 0;
-                    } else {
-                        b.close();
-                    }
+                    if (!"OK".equals(send(b.out, b.in, "H"))) { b.close(); continue; }
+                    sock.setSoTimeout(DECIDE_TIMEOUT_MS);
+                    Bridge old = bridge;
+                    bridge = b;
+                    if (old != null) old.close();
+                    long gone = bridgeLostAt == 0 ? 0 : SystemClock.elapsedRealtime() - bridgeLostAt;
+                    log.info(gone == 0 ? "app bridge connected (uid " + uid + ")"
+                            : "app bridge back after " + gone + " ms");
+                    bridgeLostAt = 0;
                 } catch (Throwable t) {
                     try { sock.close(); } catch (Throwable ignored) { }
                 }
             }
-            try { Thread.sleep(BRIDGE_RETRY_MS); } catch (InterruptedException e) { return; }
+        } catch (Throwable t) {
+            if (active) logLater("app bridge: listen on " + KeyGrabBridge.PORT + " failed (" + t.getMessage()
+                    + "); keys pass unchanged");
+        } finally {
+            if (bridgeServer == ss) bridgeServer = null;
+            try { if (ss != null) ss.close(); } catch (Throwable ignored) { }
         }
     }
 
@@ -321,7 +352,7 @@ public final class KeyGrabDaemon {
         bridgeLostAt = 0;
         active = true;
         log.info("GRAB ON " + device);
-        Thread c = new Thread(KeyGrabDaemon::connector, "KeyGrabConnector");
+        Thread c = new Thread(KeyGrabDaemon::bridgeServer, "KeyGrabBridgeServer");
         c.setDaemon(true);
         c.start();
         String why;
@@ -329,6 +360,8 @@ public final class KeyGrabDaemon {
             why = loop(layout, flow);
         } finally {
             active = false;
+            ServerSocket ss = bridgeServer;
+            try { if (ss != null) ss.close(); } catch (Throwable ignored) { }
             KeyGrabNative.nativeGrab(false);
             Bridge b = bridge;
             bridge = null;
