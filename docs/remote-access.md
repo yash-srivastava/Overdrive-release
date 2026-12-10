@@ -38,6 +38,17 @@ the car while the trusted phone is away. Turning off Automatic lock, Automatic
 unlock, or powered Park locking clears return-unlock consent. After turning the
 prerequisite back on, enable return unlock again if you want to use it.
 
+If you unlock a car that OverDrive locked during this visit, either with the
+phone or with the physical key, the relock delay applies while all doors and
+lids stay closed. Opening the boot or a door cancels that timer. Once everything
+is closed, a fresh phone departure can relock the car. If OverDrive misses a
+door reading during the return, it also waits for a fresh departure.
+
+The feature requires readable driver-seat position, occupancy and Park data.
+On firmware that lacks these Android vehicle properties, the Proximity page
+shows “Waiting for readable driver-seat and Park data.” The powered lock stays
+inactive even when the trusted phone has a good Bluetooth connection.
+
 During supervised testing, compare the driver-seat and belt readings when the
 driver unbuckles while seated and when the driver actually leaves. Test a return
 without opening a door, and a return to open and close the boot before walking
