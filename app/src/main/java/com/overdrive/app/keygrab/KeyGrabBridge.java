@@ -7,7 +7,6 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 
-import com.overdrive.app.server.PeerUid;
 import com.overdrive.app.services.KeyMapDispatcher;
 
 import java.io.BufferedReader;
@@ -15,7 +14,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Callable;
@@ -29,24 +27,25 @@ import java.util.concurrent.atomic.AtomicInteger;
  * device and asks here, per bound key, whether {@link KeyMapDispatcher} consumes it, so the
  * bindings, gesture logic and key capture behave exactly as with the accessibility filter.
  *
- * <p>Same loopback pattern as TelenavIpcServer (daemon connects to the app). One line per
- * request, one line back:
+ * <p>The app connects to the daemon on loopback, and the daemon asks over that connection. One
+ * line per request, one line back:
  * {@code H} -> {@code OK} (grab starting), {@code K <keycode> <down 0|1> <repeat 0|1>} ->
  * {@code C} consume / {@code P} pass, {@code B} -> {@code OK} (grab released).
  *
- * <p>It listens only while keymap and exclusive capture are both on ({@link #setListening},
- * driven by the dispatcher's config snapshot), and only the daemon's UID (shell) may talk to
- * it: any other connection is closed before a line is read.
+ * <p>It connects only while keymap and exclusive capture are both on ({@link #setListening},
+ * driven by the dispatcher's config snapshot). The daemon listens only while it holds the grab
+ * and accepts only OverDrive's own app: as the shell user it can read the kernel's socket tables
+ * to see who connects, which an app process on the head unit is not allowed to do.
  */
 public final class KeyGrabBridge {
 
     private static final String TAG = "KeyGrabBridge";
     public static final int PORT = 19884;
     private static final String APP_PROCESS = "com.overdrive.app";
-    /** The daemon runs as the shell user. */
-    private static final int SHELL_UID = 2000;
-    /** Time for the first line (H) of a new connection, so a silent client can't hold the server. */
+    /** How long to wait for the daemon's first line (H) on a new connection. */
     private static final int HELLO_TIMEOUT_MS = 2000;
+    /** Retry while the daemon is not listening (no grab: car off, or capture starting). */
+    private static final long RETRY_MS = 2000;
     /**
      * How long a key waits for the main thread before it is given up (and then never runs).
      * Below the daemon's 150 ms, with room for a decision already running to finish.
@@ -56,8 +55,10 @@ public final class KeyGrabBridge {
     /** Created on first use, so the class loads without a looper (unit tests). */
     private static volatile Handler main;
     private static final Object LOCK = new Object();
-    private static ServerSocket server;
+    private static Socket current;
     private static volatile boolean listening;
+    /** Bumped on every start, so a connector thread from an earlier start stops. */
+    private static volatile int generation;
     private static volatile boolean active;
 
     private KeyGrabBridge() {}
@@ -68,22 +69,23 @@ public final class KeyGrabBridge {
         KeyMapDispatcher.INSTANCE.warmUp();
     }
 
-    /** Opens or closes the listening socket. Called with every dispatcher config refresh. */
+    /** Starts or stops connecting to the daemon. Called with every dispatcher config refresh. */
     public static void setListening(boolean on) {
         if (!APP_PROCESS.equals(Application.getProcessName())) return;
         synchronized (LOCK) {
             if (on == listening) return;
             listening = on;
             if (on) {
-                Thread t = new Thread(KeyGrabBridge::serve, "keygrab-bridge");
+                int gen = ++generation;
+                Thread t = new Thread(() -> serve(gen), "keygrab-bridge");
                 t.setDaemon(true);
                 t.start();
             } else {
-                try { if (server != null) server.close(); } catch (Throwable ignored) { }
-                server = null;
+                try { if (current != null) current.close(); } catch (Throwable ignored) { }
+                current = null;
             }
         }
-        Log.i(TAG, on ? "listening (exclusive capture on)" : "closed (exclusive capture off)");
+        Log.i(TAG, on ? "connecting (exclusive capture on)" : "stopped (exclusive capture off)");
     }
 
     /** True while the daemon holds the grab and routes keys through here. */
@@ -100,39 +102,28 @@ public final class KeyGrabBridge {
         return d != null && KeyGrabDaemon.DEVICE_NAME.equals(d.getName());
     }
 
-    private static void serve() {
-        while (listening) {
-            ServerSocket ss = null;
+    private static void serve(int gen) {
+        boolean logged = false;
+        while (listening && gen == generation) {
+            Socket s = new Socket();
             try {
-                ss = new ServerSocket();
-                ss.setReuseAddress(true);
-                ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4);
                 synchronized (LOCK) {
-                    if (!listening) return;
-                    server = ss;
+                    if (!listening || gen != generation) return;
+                    current = s;
                 }
-                while (listening) {
-                    try (Socket s = ss.accept()) {
-                        int uid = PeerUid.of(s);
-                        if (uid != SHELL_UID) {
-                            Log.w(TAG, "refused connection from uid " + uid);
-                            continue;
-                        }
-                        handle(s);
-                    } catch (Throwable t) {
-                        if (listening) Log.w(TAG, "connection ended: " + t.getMessage());
-                    } finally {
-                        if (active) Log.i(TAG, "grab inactive (connection closed)");
-                        active = false;
-                    }
-                }
+                s.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 1000);
+                Log.i(TAG, "connected to the key daemon");
+                logged = false;
+                handle(s);
             } catch (Throwable t) {
-                if (!listening) return;
-                Log.w(TAG, "bind/accept failed, retrying: " + t.getMessage());
-                try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+                // Refused while the daemon holds no grab (car off): retry quietly.
+                if (listening && !logged) { Log.i(TAG, "daemon not listening: " + t.getMessage()); logged = true; }
             } finally {
-                try { if (ss != null) ss.close(); } catch (Throwable ignored) { }
+                try { s.close(); } catch (Throwable ignored) { }
+                if (active) Log.i(TAG, "grab inactive (connection closed)");
+                active = false;
             }
+            try { Thread.sleep(RETRY_MS); } catch (InterruptedException e) { return; }
         }
     }
 
