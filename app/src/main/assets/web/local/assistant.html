@@ -15,8 +15,20 @@
             { id: 'privacy', label: 'Privacy', i18n: 'genai.tab_privacy', svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' }
         ];
         window.OT_setActiveTab = function (id) {
+            // 'voice' (the home's MIC chip): the Provider tab at the hands-free voice assistant's card
+            var card = id === 'voice' ? document.getElementById('voiceAssistantCard') : null;
+            if (card) id = 'provider';
             var button = document.querySelector('.bottom-tab[data-tab-target="' + id + '"]');
             if (button) button.click();
+            if (card && card.scrollIntoView) {
+                try {
+                    card.scrollIntoView(true);
+                    // the app's tab bar floats over the page's top: the card's title goes below it
+                    var bar = document.querySelector('.bottom-tabs');
+                    var r = bar && bar.getBoundingClientRect();
+                    if (r && r.bottom > 0 && r.top < window.innerHeight / 2) window.scrollBy(0, -(r.bottom + 8));
+                } catch (e) { /* ignore */ }
+            }
         };
     </script>
     <script src="../shared/app-tabs.js?v=4"></script>
