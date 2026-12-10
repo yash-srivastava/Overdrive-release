@@ -982,9 +982,7 @@
     "legacy_power_hidden": "A potência e a energia de carregamento contraditórias estão ocultas porque esta sessão contém dados de potência legados inválidos.",
     "temp_avg_tip": "{temp}° méd.",
     "tariff_loc_gps": "Posição atual",
-    "tariff_loc_pick_desc": "Ou escolha um lugar do histórico de recargas",
-    "tariff_repriced#one": "{count} recargas anteriores recalculadas",
-    "tariff_repriced#other": "{count} recargas anteriores recalculadas"
+    "tariff_loc_pick_desc": "Ou escolha um lugar do histórico de recargas"
   },
   "trip": {
     "tab_trips": "Viagens",
@@ -1155,9 +1153,7 @@
       "min_keep_desc": "Mantém sempre pelo menos esta quantidade de arquivos mais recentes.",
       "cleanup_now": "Limpar Agora",
       "total_freed": "Total Liberado",
-      "files_deleted_label": "Arquivos Excluídos",
-      "files_deleted#one": "{count} arquivo excluído",
-      "files_deleted#other": "{count} arquivos excluídos"
+      "files_deleted_label": "Arquivos Excluídos"
     },
     "detail": {
       "back": "Voltar para Viagens",
@@ -1378,9 +1374,7 @@
     "speed_hist_high": "Velocidade alta:",
     "label_value": "{label}: {value}",
     "range_band": "faixa de {lower} – {upper} {unit}",
-    "range_vs_builtin": "{predicted} vs {builtIn} {unit}",
-    "stored#one": "{count} viagem armazenada",
-    "stored#other": "{count} viagens armazenadas"
+    "range_vs_builtin": "{predicted} vs {builtIn} {unit}"
   },
   "automation": {
     "tab_automations": "Automações",
@@ -1412,7 +1406,10 @@
     "group_name": "Nome:",
     "group_name_placeholder": "ex.: Chegada em casa",
     "group_actions": "Ações neste grupo",
-    "group_action_count": "{n} ações",
+    "group_action_count": {
+      "one": "{n} ação",
+      "other": "{n} ações"
+    },
     "group_needs_name": "Dê um nome ao grupo.",
     "group_needs_action": "Adicione pelo menos uma ação.",
     "confirm_delete_group_body": "Excluir o grupo de ação \"{name}\"? Automações que o executarem não farão nada.",
@@ -1513,7 +1510,10 @@
     "backup_import": "Importação",
     "backup_exported": "Automações exportadas",
     "backup_export_failed": "Não foi possível exportar automações",
-    "backup_imported": "{0} automações importadas",
+    "backup_imported": {
+      "one": "{0} automação importada",
+      "other": "{0} automações importadas"
+    },
     "backup_import_failed": "Não foi possível importar automações",
     "backup_import_invalid": "Esse arquivo não é um backup de automações válido",
     "option_unavailable": "(indisponível neste dispositivo)",
@@ -1603,15 +1603,13 @@
     "position_missing": "ausente",
     "positions_mine": "Minhas posições",
     "positions_from_car": "Do carro",
-    "groups_backup_imported#one": "{0} grupo de ações importado",
-    "groups_backup_imported#other": "{0} grupos de ações importados",
     "insights_schedule_daily": "Insights de IA · Diário {time}",
     "insights_schedule_weekly": "Insights de IA · Semanal {time}",
-    "group_action_count#one": "{n} ação",
-    "group_action_count#other": "{n} ações",
-    "backup_imported#one": "{0} automação importada",
-    "backup_imported#other": "{0} automações importadas",
-    "reading_unavailable": "Nenhum estado legível do veículo é exposto para esta ação."
+    "reading_unavailable": "Nenhum estado legível do veículo é exposto para esta ação.",
+    "groups_backup_imported": {
+      "one": "{0} grupo de ações importado",
+      "other": "{0} grupos de ações importados"
+    }
   },
   "community": {
     "tab_community": "Comunidade",
@@ -2084,13 +2082,7 @@
     "playlist_unwatched_only": "Pular clipes assistidos",
     "playlist_no_unwatched": "Nenhum clipe não assistido correspondente",
     "playlist_end": "Fim da playlist",
-    "playlist_failed": "Não foi possível continuar a playlist. Tente de novo.",
-    "video_count#one": "{count} vídeo",
-    "video_count#other": "{count} vídeos",
-    "confirm_delete_n#one": "Excluir {count} gravação? Isso não pode ser desfeito.",
-    "confirm_delete_n#other": "Excluir {count} gravações? Isso não pode ser desfeito.",
-    "place_search_hits#one": "{count} resultado",
-    "place_search_hits#other": "{count} resultados"
+    "playlist_failed": "Não foi possível continuar a playlist. Tente de novo."
   },
   "surveillance": {
     "tab_general": "Geral",
@@ -3090,8 +3082,6 @@
     "thermal_critical": "Crítico",
     "data_usage_other": "Outro",
     "tasks_sleeping": "{n} dormindo",
-    "tasks_zombie#one": "{count} zumbi",
-    "tasks_zombie#other": "{count} zumbis",
     "swap_total": "{size} no total",
     "unit_threads": "threads",
     "soc_stale_suffix": "desatualizado",
@@ -3099,7 +3089,11 @@
     "cpu_per_core_app": "app",
     "cpu_per_core_system": "sistema",
     "cpu_cores": "núcleos",
-    "cpu_max": "máx."
+    "cpu_max": "máx.",
+    "tasks_zombie": {
+      "one": "{count} zumbi",
+      "other": "{count} zumbis"
+    }
   },
   "update": {
     "check_for_updates": "Verificar Atualizações",
@@ -4907,13 +4901,7 @@
     "forget_confirm_title": "Esquecer seus padrões?",
     "forget_confirm_body": "A Sugestão de viagem esquece nomes de locais, rotinas ocultas, apps escolhidos e suas respostas. Suas viagens são mantidas, então ela pode aprender de novo.",
     "forgot": "Padrões esquecidos. Suas viagens são mantidas.",
-    "save_failed": "Não foi possível salvar. Tente de novo.",
-    "first_offer#one": "Teria começado a sugerir após {count} dia",
-    "first_offer#other": "Teria começado a sugerir após {count} dias",
-    "trips_checked#one": "{count} viagem verificada",
-    "trips_checked#other": "{count} viagens verificadas",
-    "trips#one": "{count} viagem",
-    "trips#other": "{count} viagens"
+    "save_failed": "Não foi possível salvar. Tente de novo."
   },
   "offline": {
     "banner": "Não é possível acessar o carro por este link · últimos dados: {time}",
@@ -5111,9 +5099,7 @@
     "shareUnavailable": "Nenhum clipe para compartilhar",
     "shareCopied": "Link de download copiado",
     "shareFailed": "Não foi possível compartilhar este clipe",
-    "shareRecording": "Este clipe ainda está gravando. Compartilhe quando for salvo.",
-    "momentsCount#one": "{count} momento",
-    "momentsCount#other": "{count} momentos"
+    "shareRecording": "Este clipe ainda está gravando. Compartilhe quando for salvo."
   },
   "factory_dvr": {
     "title": "DVR de fábrica",
@@ -5129,8 +5115,10 @@
     "save_copy": "Salvar uma cópia",
     "play_failed": "A reprodução falhou ou o formato não é compatível.",
     "unavailable": "Não foi possível ler as gravações de fábrica. Verifique o cartão microSD e o login.",
-    "videos_count#one": "{count} vídeo de fábrica",
-    "videos_count#other": "{count} vídeos de fábrica"
+    "videos_count": {
+      "one": "{count} vídeo de fábrica",
+      "other": "{count} vídeos de fábrica"
+    }
   },
   "daemons": {
     "nav": "Daemons",
@@ -8153,9 +8141,7 @@
     "dashboard_warning_count": {
       "one": "{count} aviso de módulo",
       "other": "{count} avisos de módulos"
-    },
-    "dashboard_warning_count#one": "{count} aviso de módulo",
-    "dashboard_warning_count#other": "{count} avisos de módulos"
+    }
   },
   "dashboardBuilder": {
     "pageTitle": "Construtor de Painéis · OverDrive",
