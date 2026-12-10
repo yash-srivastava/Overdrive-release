@@ -208,8 +208,13 @@
                         </label>
                         <label class="ra-rule ra-sealion7-rule" id="raPreheatRule" hidden>
                             <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 19c0-2 2-2 2-4s-2-2-2-4 2-2 2-4m4 12c0-2 2-2 2-4s-2-2-2-4 2-2 2-4m4 12c0-2 2-2 2-4s-2-2-2-4 2-2 2-4"/></svg></span>
-                            <span class="ra-rule-copy"><strong id="raPreheatTitle" data-i18n="remote_access.preheat_unlock">Unlock during BYD app preconditioning</strong><span id="raPreheatDetail" data-i18n="remote_access.preheat_unlock_detail">Allow a trusted phone to unlock this parked Sealion 7 while remote heating or climate is active. Uses your configured cloud fallback if local unlock is unavailable.</span></span>
+                            <span class="ra-rule-copy"><strong id="raPreheatTitle" data-i18n="remote_access.preheat_unlock">Unlock during remote preconditioning</strong><span id="raPreheatDetail" data-i18n="remote_access.preheat_unlock_detail">Allow an approved phone to unlock this parked Sealion 7 while remote heating or climate is active, including when started by a cloud preset.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raPreheatUnlock" aria-labelledby="raPreheatTitle" aria-describedby="raPreheatDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-sealion7-rule" id="raPreheatCloudUnlockRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.7-1A4.5 4.5 0 0 0 7 18Z"/></svg></span>
+                            <span class="ra-rule-copy"><strong id="raPreheatCloudUnlockTitle" data-i18n="remote_access.preheat_cloud_unlock">Allow BYD cloud unlock during remote preconditioning</strong><span id="raPreheatCloudUnlockDetail" data-i18n="remote_access.preheat_cloud_unlock_detail">If local unlock is unavailable or unconfirmed, send an unlock command through BYD cloud for this vehicle. Requires Automatic unlock, remote preconditioning unlock, Cloud fallback and vehicle confirmation.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPreheatCloudUnlock" aria-labelledby="raPreheatCloudUnlockTitle" aria-describedby="raPreheatCloudUnlockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
                         <div class="ra-unlock-trigger ra-advanced">
                             <label class="ra-field"><span data-i18n="remote_access.unlock_trigger">Unlock trigger</span>
@@ -383,7 +388,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/remote-access.js?v=47"></script>
+    <script src="../shared/remote-access.js?v=48"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');

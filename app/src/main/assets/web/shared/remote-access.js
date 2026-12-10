@@ -18,13 +18,13 @@ var RemoteAccess = (function () {
         modelPosterValid: false, offRenderTried: false, modelTimer: null,
         bluetoothSaving: false, bluetooth: null, bluetoothReceivedAt: 0, bluetoothTransportStale: false,
         safeZones: [], safeZoneIds: [], safeZonesReady: false, safeZonesError: '', safeZonesRequest: null,
-        safeZonesValidationError: false
+        safeZonesValidationError: false, preheatCloudUnlockEdited: false
     };
     var bleProbeSession = null, bleProbePending = false;
     var fields = [
         'raDeviceSelect', 'raNearThreshold', 'raAwayThreshold', 'raMedianSeconds',
         'raDwellSeconds', 'raCooldownSeconds', 'raNearWindowSeconds', 'raNearDwellSeconds', 'raLearningMode',
-        'raUnlockOnArrival', 'raPreheatUnlock', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect', 'raPoweredParked', 'raKeepBluetoothOn',
+        'raUnlockOnArrival', 'raPreheatUnlock', 'raPreheatCloudUnlock', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect', 'raPoweredParked', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
         'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment', 'raKeyFobD50fLock',
@@ -239,6 +239,8 @@ var RemoteAccess = (function () {
         el('raLearningMode').checked = config.dryRun !== false;
         el('raUnlockOnArrival').checked = !!config.unlockEnabled;
         el('raPreheatUnlock').checked = config.preheatPhoneUnlock === true;
+        el('raPreheatCloudUnlock').checked = config.preheatCloudUnlock === true;
+        state.preheatCloudUnlockEdited = false;
         el('raUnlockTrigger').value = config.unlockTrigger === 'near' ? 'near' : 'away_to_near';
         el('raKeyFobEnabled').checked = config.keyFobEnabled === true;
         el('raKeyFobD50fExperiment').checked = config.keyFobD50fExperiment === true;
@@ -713,14 +715,15 @@ var RemoteAccess = (function () {
             parkedPhoneAudioOff: el('raParkedPhoneAudioOff').checked,
             proximitySafeZoneIds: state.safeZoneIds.slice()
         };
-        if (preheatOffered()) config.preheatPhoneUnlock = el('raPreheatUnlock').checked;
+        if (preheatOffered()) {
+            config.preheatPhoneUnlock = el('raPreheatUnlock').checked;
+            if (state.preheatCloudUnlockEdited && !actionsLocked())
+                config.preheatCloudUnlock = el('raPreheatCloudUnlock').checked;
+        }
         config.notifyPush = el('raNotifyPush').checked;
         config.notifyTelegram = el('raNotifyTelegram').checked;
         config.advancedMode = el('raAdvancedMode').checked;
         config.cloudFallback = el('raCloudFallback').checked;
-        // Unrelated rule saves must leave the implicit cloud default unsaved.
-        if (state.config && config.cloudFallback === (state.config.cloudFallback !== false))
-            delete config.cloudFallback;
         // #1860: sent only where the server offers the D50F experiment switch.
         if (d50fExperimentOffered()) {
             config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
@@ -835,6 +838,11 @@ var RemoteAccess = (function () {
         var preheat = preheatOffered();
         el('raPreheatRule').hidden = !preheat;
         el('raPreheatUnlock').disabled = !state.ready || state.saving || !preheat || !el('raUnlockOnArrival').checked;
+        var preheatCloudUnlock = el('raPreheatCloudUnlock');
+        el('raPreheatCloudUnlockRule').hidden = !preheat || actionsLocked();
+        preheatCloudUnlock.disabled = !state.ready || state.saving || !preheat || actionsLocked() ||
+            (!preheatCloudUnlock.checked && (!el('raUnlockOnArrival').checked || !el('raPreheatUnlock').checked ||
+                !el('raCloudFallback').checked || !el('raConfirmWithVehicle').checked));
         var fobDraft = el('raKeyFobEnabled').checked;
         el('raKeyFobD50fRule').hidden = !d50fExperimentOffered();
         el('raKeyFobD50fExperiment').disabled = !state.ready || state.saving || !d50fExperimentOffered();
@@ -2095,7 +2103,10 @@ var RemoteAccess = (function () {
         state.paused = !!window.OverdriveNativePaused;
         fields.forEach(function (id) {
             if (id === 'raDeviceSelect' || id === 'raAdvancedMode' || id === 'raKeepBluetoothOn' || id === 'raKeyFobEnabled') return;
-            el(id).addEventListener('change', markDirty);
+            el(id).addEventListener('change', function () {
+                if (id === 'raPreheatCloudUnlock') state.preheatCloudUnlockEdited = true;
+                markDirty();
+            });
             if (el(id).tagName === 'INPUT' && el(id).type === 'number') el(id).addEventListener('input', markDirty);
         });
         el('raDeviceSelect').addEventListener('change', function () { selectPhone(el('raDeviceSelect').value); });

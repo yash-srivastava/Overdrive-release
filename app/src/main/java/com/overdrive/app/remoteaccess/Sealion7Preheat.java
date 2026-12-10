@@ -19,6 +19,7 @@ import org.json.JSONObject;
 /** Read-only Sealion 7 preconditioning evidence. No SDK permission wrapper or held telemetry. */
 public final class Sealion7Preheat {
     public static final String SETTING = "preheatPhoneUnlock";
+    public static final String CLOUD_SETTING = "preheatCloudUnlock";
     static final int VEHICLE_STATE = 0x21405069;
     static final int POWER = 0x2140500f, READY = 0x21405065, EV_READY = 0x21405091;
     static final int BRAKE = 0x21403a05, GEAR = 0x21406406, SPEED = 0x21604601;
@@ -44,9 +45,10 @@ public final class Sealion7Preheat {
     }
 
     // A positive value identifies the OEM remote session; zero is the ordinary vehicle state.
-    static long session(Properties p) {
+    static long session(Properties p, int confirmedPower) {
         int state = p.integer(VEHICLE_STATE);
         if (state == 0) return 0L;
+        if (state != 1 && confirmedPower == 0) return INDEPENDENT_OFF;
         long start = p.lastChange();
         if (state == 2 && start > 0) return DRIVER_TAKEOVER;
         if (state != 1 || start <= 0) return -1L;
@@ -72,7 +74,8 @@ public final class Sealion7Preheat {
     }
 
     public static boolean phoneEligible(int power, long session, boolean nativeProof, String motionBlock, boolean unlockOn) {
-        return ordinaryOffSession(session) ? power == 0 : session > 0 && nativeProof && motionBlock == null && unlockOn;
+        return ordinaryOffSession(session) ? power == 0
+                : (power == 0 || power == 1) && session > 0 && nativeProof && motionBlock == null && unlockOn;
     }
 
     public static boolean permitsCandidate(long visit, long session, boolean arrival) {
@@ -80,22 +83,22 @@ public final class Sealion7Preheat {
         return ordinaryOffSession(session) || session > 0 && arrival;
     }
 
-    public static long readSession(JSONObject settings) {
-        return readSession(settings, true);
+    public static long readSession(JSONObject settings, int confirmedPower) {
+        return readSession(settings, confirmedPower, true);
     }
 
     /** Collector startup can precede the app producer that supplies closure and lock readbacks. */
     public static boolean collectorWanted(JSONObject settings) {
-        return settings.optBoolean("unlockEnabled") && readSession(settings, false) > 0;
+        return settings.optBoolean("unlockEnabled") && readSession(settings, -1, false) > 0;
     }
 
-    private static long readSession(JSONObject settings, boolean forActuation) {
+    private static long readSession(JSONObject settings, int confirmedPower, boolean forActuation) {
         if (!settings.optBoolean(SETTING) || !selected()) return 0L;
         long began = SystemClock.elapsedRealtime();
         Reader reader = null;
         try {
             reader = Reader.get();
-            long session = session(reader);
+            long session = session(reader, confirmedPower);
             if (forActuation && session > 0) {
                 BydDataCollector collector = BydDataCollector.getInstance();
                 if (collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK
@@ -106,10 +109,8 @@ public final class Sealion7Preheat {
             return selected() && BluetoothProximityDecisionGuard.fresh(began, SystemClock.elapsedRealtime(),
                     DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS) ? session : -1L;
         } catch (RuntimeException | LinkageError unavailable) {
-            // A missing vendor getter can only recover ordinary OFF from the independent
-            // OFF/READY tuple. A failed read after observing remote start invalidates the session.
-            if (forActuation && (reader == null || !reader.readVehicleState)
-                    && Boolean.FALSE.equals(com.overdrive.app.monitor.DiLink5IgnitionEvidence.read().accOn)
+            // Preserve a fresh independent OFF reading unless the vendor already reported remote start.
+            if (forActuation && confirmedPower == 0 && (reader == null || !reader.sawRemoteStart)
                     && BluetoothProximityDecisionGuard.fresh(began, SystemClock.elapsedRealtime(),
                             DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS)) return INDEPENDENT_OFF;
             return -1L;
@@ -172,8 +173,11 @@ public final class Sealion7Preheat {
 
     static String cloudBlockReason(JSONObject saved, boolean verified, String accountVin, String targetVin,
                                    java.util.function.Supplier<String> physicalVin) {
-        if (saved == null || !Boolean.TRUE.equals(saved.opt(RemoteAccessSettings.CLOUD_FALLBACK_KEY)))
-            return "Cloud fallback has not been enabled";
+        if (saved == null || !Boolean.TRUE.equals(saved.opt(CLOUD_SETTING)))
+            return "Cloud unlock during preconditioning has not been enabled";
+        if (!RemoteAccessSettings.cloudFallback(saved)
+                || !RemoteAccessSettings.confirmWithVehicle(RemoteAccessSettings.effective(saved)))
+            return "Cloud fallback and vehicle confirmation are required";
         if (!verified) return "Cloud account is not configured for this vehicle";
         String local = physicalVin.get();
         if (!sameVin(local, accountVin) || targetVin != null && !local.equals(targetVin))
@@ -184,9 +188,11 @@ public final class Sealion7Preheat {
     /** Each batch owns its timestamp. The process shares only the read-only Car service connection. */
     private static final class Reader implements Properties {
         private static Car car;
+        private static final java.util.concurrent.atomic.AtomicInteger lastLoggedVehicleState =
+                new java.util.concurrent.atomic.AtomicInteger(Integer.MIN_VALUE);
         private final CarPropertyManager manager;
         private long timestamp;
-        private boolean readVehicleState;
+        private boolean sawRemoteStart;
 
         private Reader(CarPropertyManager manager) { this.manager = manager; }
 
@@ -205,11 +211,16 @@ public final class Sealion7Preheat {
 
         public int integer(int id) {
             CarPropertyValue<Integer> result = value(Integer.class, id);
+            if (id == VEHICLE_STATE && result.getValue() == 1) sawRemoteStart = true;
             long changed = result.getTimestamp();
             if (changed <= 0 || changed > SystemClock.elapsedRealtimeNanos())
                 throw new IllegalStateException("Vehicle property timestamp unavailable");
             timestamp = changed;
-            if (id == VEHICLE_STATE) readVehicleState = true;
+            if (id == VEHICLE_STATE) {
+                int state = result.getValue();
+                if (lastLoggedVehicleState.getAndSet(state) != state)
+                    CameraDaemon.log("Proximity: preconditioning OEM vehicle state=" + state);
+            }
             return result.getValue();
         }
 

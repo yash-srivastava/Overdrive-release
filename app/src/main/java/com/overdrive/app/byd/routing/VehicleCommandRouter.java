@@ -2,6 +2,7 @@ package com.overdrive.app.byd.routing;
 
 import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
+import com.overdrive.app.byd.VehicleActuatorBridge;
 import com.overdrive.app.byd.cloud.BydCloudClient;
 import com.overdrive.app.byd.cloud.BydCloudConfig;
 import com.overdrive.app.byd.cloud.BydCloudDataProvider;
@@ -11,6 +12,7 @@ import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard;
 import com.overdrive.app.remoteaccess.RemoteAccessSettings;
 
 import org.json.JSONObject;
@@ -522,10 +524,12 @@ public final class VehicleCommandRouter {
         public UnlockCommand() { this(true); }
         /** {@code confirmLanded=false} for callers that confirm and re-send on their own. */
         public UnlockCommand(boolean confirmLanded) { this(confirmLanded, null); }
-        private final java.util.function.Predicate<String> cloudAuthority;
+        private final boolean preconditioning;
+        private final transient java.util.function.Predicate<String> cloudAuthority;
         /** Optional authority is checked against the actual target on each remote-control post. */
         public UnlockCommand(boolean confirmLanded, java.util.function.Predicate<String> cloudAuthority) {
             this.confirmLanded = confirmLanded;
+            this.preconditioning = cloudAuthority != null;
             this.cloudAuthority = cloudAuthority;
         }
         public String name() { return "unlock"; }
@@ -533,14 +537,17 @@ public final class VehicleCommandRouter {
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_FIRST; }
         public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
-            if (cloudAuthority != null) {
+            if (preconditioning) {
+                if (cloudAuthority == null) return CloudOutcome.failed();
                 return remoteCommand(client, vin, "OPENDOOR", null, () -> cloudAuthority.test(vin));
             }
             return remoteCommand(client, vin, "OPENDOOR", null);
         }
         public boolean executeViaSdk(BydDataCollector c) {
-            // The preheat command can only cross the scoped DiLink 5 bridge. The app reconstructs it there.
-            if (cloudAuthority != null) return false;
+            if (preconditioning) {
+                DiLink5ProximityCommandGuard.Scope scope = VehicleActuatorBridge.currentDiLink5ProximityScope();
+                if (scope == null || !scope.preheat || !DiLink5Platform.isSelected()) return false;
+            }
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 return c.setDiLink5AllDoorsLocked(false);
             }

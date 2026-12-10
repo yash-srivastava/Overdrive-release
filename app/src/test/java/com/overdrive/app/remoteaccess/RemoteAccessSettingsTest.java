@@ -286,6 +286,21 @@ public class RemoteAccessSettingsTest {
     }
 
     @Test
+    public void preconditioningCloudUnlockRequiresItsOwnBooleanConsent() throws Exception {
+        String key = Sealion7Preheat.CLOUD_SETTING;
+        JSONObject legacy = trustedPair().put(Sealion7Preheat.SETTING, true)
+                .put(RemoteAccessSettings.CLOUD_FALLBACK_KEY, true).put("unlockEnabled", true);
+        JSONObject restored = RemoteAccessSettings.fromPersisted(legacy);
+        assertTrue(RemoteAccessSettings.cloudFallback(restored));
+        assertFalse(restored.getBoolean(key));
+        JSONObject consented = RemoteAccessSettings.merge(restored, new JSONObject().put(key, true));
+        JSONObject unrelated = RemoteAccessSettings.merge(consented, new JSONObject().put("notifyPush", true));
+        assertTrue(RemoteAccessSettings.fromPersisted(unrelated).getBoolean(key));
+        assertFalse(RemoteAccessSettings.merge(unrelated, new JSONObject().put(key, false)).getBoolean(key));
+        rejected(restored, new JSONObject().put(key, "true"));
+    }
+
+    @Test
     public void numericSettingsRejectStringsBooleansNullAndFractions() throws Exception {
         String[] keys = {"nearThreshold", "awayThreshold", "windowMs", "dwellMs",
                 "nearWindowMs", "nearDwellMs", "staleMs", "cooldownMs", "keyFobLockWindowMs"};

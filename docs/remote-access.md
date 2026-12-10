@@ -28,23 +28,29 @@ decision. Keep an independent way to access the vehicle during acceptance.
 
 ## Climate preconditioning presets
 
-On an explicitly selected DiLink 5 Sealion 7, **Unlock during BYD app preconditioning**
-opts the trusted phone into an additional arrival window. The car must report an active
+On an explicitly selected DiLink 5 Sealion 7, remote preconditioning can open an
+additional arrival window for a trusted phone. BYD app starts, OverDrive presets,
+automations and MQTT can all initiate a cloud climate session. The car must report an active
 remote-start session, Park, zero speed, a released brake, a locked door and closed doors
 and lids. The READY indicators can stay low during climate operation or rise together
 with heating. A brake event or observed unlock during the session closes the window.
 A positive driver-presence reading also blocks an unlock.
-Phone pairing, arrival trigger, safe zones and Learning mode still apply.
+The phone must show Away or a verified disconnect after the session starts,
+then qualify for arrival. A phone that stays Near throughout cannot unlock the car.
+OverDrive records the used session before dispatch so restarting it cannot grant
+another unlock for the same session. Pairing, safe zones and Learning mode still apply.
 
 Local preconditioning unlock requires the OEM door-control permissions granted to
 the installed app, verified write polarity for this firmware and an unarmed alarm.
-With vehicle confirmation and the existing cloud fallback enabled, the authenticated
-BYD account can unlock only if the physical car reports the selected account vehicle's
-VIN. Unavailable properties, an expired phone decision or a mismatch block that route.
+Cloud unlock during preconditioning has a separate opt-in that defaults off, including
+for owners with an existing cloud fallback preference. It requires vehicle confirmation,
+enabled cloud fallback, and an authenticated account whose VIN matches the physical car.
 This requires readable Android Car properties for the OEM session and safety inputs.
 The session property must retain its last-change timestamp and the speed reading must
 be fresh. A heating-only session is eligible when it reports the same remote-start
-state. The setting starts off and only extends phone unlock.
+state. The setting starts off and only extends phone unlock. During the signed-build
+test, record the OEM vehicle state for a BYD app start, a local cabin start, and
+locking with climate already running. State changes appear in the proximity log.
 
 **Allow phone locking while powered on in Park** is a separate opt-in on the
 Sealion 7. It requires a witnessed driver exit and a confirmed phone departure.

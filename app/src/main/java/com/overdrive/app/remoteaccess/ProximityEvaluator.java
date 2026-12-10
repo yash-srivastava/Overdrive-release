@@ -120,6 +120,12 @@ public final class ProximityEvaluator {
             this.separateNearConfirmation = separateNearConfirmation;
         }
 
+        Config requiringPriorAway() {
+            return new Config(nearThreshold, awayThreshold, windowMs, stableMs, staleMs,
+                    minStableSamples, UnlockTrigger.AWAY_TO_NEAR, nearWindowMs, nearStableMs,
+                    separateNearConfirmation);
+        }
+
         /** Experimental defaults; saved thresholds should follow vehicle calibration. */
         public static Config defaults() {
             return new Config(-12, -24, 15_000, 4_000, 5_000, 4_000, 2_000,
