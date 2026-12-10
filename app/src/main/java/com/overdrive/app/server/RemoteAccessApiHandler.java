@@ -465,6 +465,8 @@ public final class RemoteAccessApiHandler {
                 // Unrelated rule saves cannot overwrite a shared radio choice
                 // made on another page while this request was being validated.
                 if (!patch.has("keepBluetoothOn")) persisted.remove("keepBluetoothOn");
+                if (!patch.has(RemoteAccessSettings.POWERED_RETURN_UNLOCK))
+                    persisted.remove(RemoteAccessSettings.POWERED_RETURN_UNLOCK);
                 if (!UnifiedConfigManager.updateSection(RemoteAccessSettings.SECTION, persisted))
                     throw new IllegalStateException("Settings could not be saved");
                 next = RemoteAccessSettings.read();
@@ -476,6 +478,7 @@ public final class RemoteAccessApiHandler {
                 // Persist a revoked generation if the app failed to accept it.
                 next.put("enabled", false).put("revision", next.optLong("revision") + 1);
                 next.remove("keepBluetoothOn");
+                next.remove(RemoteAccessSettings.POWERED_RETURN_UNLOCK);
                 UnifiedConfigManager.updateSection(RemoteAccessSettings.SECTION, next);
                 next = RemoteAccessSettings.read();
                 synchronized (STATE) { reset(next); event("error", "Monitoring could not start; master switch is off"); }
