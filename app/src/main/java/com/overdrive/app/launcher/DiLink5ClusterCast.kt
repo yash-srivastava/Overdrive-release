@@ -5650,25 +5650,7 @@ object DiLink5ClusterCast {
     @JvmStatic
     fun onInstrumentAccOn() {
         operations.execute {
-            if (!recoverInstrumentModeIfIdle()) {
-                logger.warn("Sealion 7 instrument restoration remains pending")
-            } else {
-                synchronized(stateLock) {
-                    if (activePackage == null && activeCleanup == null && !stopping &&
-                        phase == SessionPhase.FAILED &&
-                        poweredGeneration == 0L &&
-                        enableIndeterminateGeneration == 0L &&
-                        teardownIndeterminateGeneration == 0L &&
-                        appMovedGeneration == 0L &&
-                        !DiLink5InstrumentFullSession.hasPendingRestore()
-                    ) {
-                        cleanupUncertain = false
-                        phase = SessionPhase.IDLE
-                        lastFailureReason = ""
-                        logger.info("DI5 cluster cast: instrument restoration complete after ACC-on, state recovered to IDLE")
-                    }
-                }
-            }
+            if (!recoverInstrumentModeIfIdle()) logger.warn("Sealion 7 instrument restoration remains pending")
         }
     }
 
