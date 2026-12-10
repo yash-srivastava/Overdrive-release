@@ -708,7 +708,6 @@ public final class RemoteAccessApiHandler {
                 phone.poweredVisit.reset();
                 phone.poweredEvaluator.reset();
                 phone.poweredProofMs = -1;
-                phone.poweredDisconnectedSince = -1;
                 phone.sourceInstance = instance;
                 phone.sourceSequence = 0;
             }
@@ -2782,6 +2781,7 @@ public final class RemoteAccessApiHandler {
                 && !phone.sourceInstance.isEmpty();
         phone.adoptInstanceUntilElapsedMs = -1;
         phone.generationStartedElapsedMs = now;
+        phone.poweredDisconnectedSince = -1;
         phone.lastProof = null;
         phone.lastProofElapsedMs = -1;
         phone.lastProofHealthy = false;
