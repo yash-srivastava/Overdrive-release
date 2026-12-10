@@ -119,6 +119,45 @@ public class ClusterAdasLifecycleTest {
         until(f, c, () -> !f.owned);
     }
 
+    @Test public void idleOnlyWhenNothingIsOwnedOrInFlight() {
+        Fake f = new Fake();
+        ClusterAdasLifecycle c = new ClusterAdasLifecycle(f);
+        assertFalse("No session seen yet", c.idle());
+        ticks(f, c, 1);
+        assertTrue(c.idle());
+        f.state = new Snapshot(source(0, false, false), source(1, false, true));
+        ticks(f, c, 1);
+        assertFalse("A starting session is not idle", c.idle());
+        f.state = legacy(2);
+        ticks(f, c, 1);
+        assertFalse(c.idle());
+        firstHide(f, c);
+        f.state = idle(3, 1);
+        ticks(f, c, 1);
+        assertFalse("Restore is still owed", c.idle());
+        restore(f, c);
+        ticks(f, c, 1);
+        assertTrue(c.idle());
+
+        Fake stuck = new Fake(); stuck.state = legacy(1);
+        ClusterAdasLifecycle s = new ClusterAdasLifecycle(stuck);
+        firstHide(stuck, s);
+        stuck.supported = false;
+        stuck.state = idle(2, 0);
+        ticks(stuck, s, 400); // Two failed restore attempts 12 s apart, then QUIET.
+        assertEquals(2, stuck.logs.stream().filter(m -> m.contains("restore transport unavailable")).count());
+        assertTrue(stuck.owned);
+        assertFalse("A restore given up on is still owed", s.idle());
+
+        Fake boot = new Fake(); boot.initial = Ownership.OWNED;
+        ClusterAdasLifecycle b = new ClusterAdasLifecycle(boot);
+        ticks(boot, b, 1);
+        assertFalse("A hide left by the previous run is restored first", b.idle());
+        restore(boot, b);
+        ticks(boot, b, 1);
+        assertTrue(b.idle());
+    }
+
     @Test public void exactHideAndRestoreProtocolHasBoundedFramesAndOrdering() {
         Fake f = new Fake(); f.state = legacy(1);
         ClusterAdasLifecycle c = new ClusterAdasLifecycle(f);
