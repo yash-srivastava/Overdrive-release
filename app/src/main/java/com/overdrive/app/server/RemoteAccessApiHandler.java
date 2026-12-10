@@ -573,6 +573,7 @@ public final class RemoteAccessApiHandler {
                     .put("reason", "service_mode").toString());
             return;
         }
+        long powerReadAt = -1;
         Integer observedPower = null;
         boolean poweredOption = false;
         boolean nonceRemembered = false;
@@ -601,6 +602,7 @@ public final class RemoteAccessApiHandler {
             }
             // Native car-service reads must not hold up the app's independent
             // power query, UI snapshots or settings revocation on STATE.
+            powerReadAt = SystemClock.elapsedRealtime();
             observedPower = readVehiclePowerNow();
             if (readSwitchOffClosures && observedPower == 0)
                 switchOffDoorsClosed = readSwitchOffClosures(sample, closureStaleMs);
@@ -675,7 +677,15 @@ public final class RemoteAccessApiHandler {
                         cabin.optLong("readMs", -1), now, settings.optLong("staleMs"));
                 boolean occupied = freshCabin && Boolean.TRUE.equals(cabin.opt("occupied"));
                 boolean leftPark = freshCabin && Boolean.TRUE.equals(cabin.opt("leftPark"));
-                if (occupied || leftPark || "not_park".equals(movementBlockReason)) {
+                String ignitionEnd = POWERED_RELOCK.ignitionEndReason(observedPower == null ? -1 : observedPower,
+                        ignition == null ? 0 : ignition.newestEventNanos, powerReadAt);
+                if (ignitionEnd != null) {
+                    for (PhoneState peer : PHONES.values()) peer.poweredVisit.endRelock(ignitionEnd);
+                    POWERED_RELOCK.clear(ignitionEnd);
+                    event("proximity", "power_off".equals(ignitionEnd)
+                            ? "Powered relock supervision ended: vehicle powered off"
+                            : "Powered relock supervision ended: ignition cycle changed");
+                } else if (occupied || leftPark || "not_park".equals(movementBlockReason)) {
                     long readAt = occupied || leftPark ? cabin.optLong("readMs") : motionObserved;
                     if (!POWERED_RELOCK.observationPredatesReturn(readAt)) {
                         String reason = occupied ? "driver_occupied" : "left_park";
@@ -1166,7 +1176,11 @@ public final class RemoteAccessApiHandler {
                     && (!carsvcScope || DiLink5GateActuationPolicy.carsvcEvidenceAllowsWrite(
                             carsvcEvidence, scope, SystemClock.elapsedRealtime()));
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) allowed = false;
-            if (allowed && scope.poweredParked()) allowed = pending.decision.beginPoweredWrite(scope.expiresAt);
+            if (allowed && scope.poweredParked()) {
+                allowed = pending.decision.beginPoweredWrite(scope.expiresAt);
+                // The signed powered reply starts aging after its durable relock record is ready.
+                observed = SystemClock.elapsedRealtime();
+            }
         }
         JSONObject response = scope.toJson().put("command", "remoteAccessActuationResponse")
                 .put("requestId", requestId).put("allowed", allowed)
@@ -1348,6 +1362,7 @@ public final class RemoteAccessApiHandler {
             this.freshnessMs = freshnessMs;
             this.requiresBluetooth = requiresBluetooth;
         }
+        boolean confirmJobStarted;
         long poweredVisitId() { return 0; }
         boolean cabinStillCurrent(JSONObject cabin) { return false; }
         void revokePoweredVisit(String reason) {}
@@ -1438,7 +1453,7 @@ public final class RemoteAccessApiHandler {
             try { registerDoorOpenObserver(BydDataCollector.getInstance()); }
             catch (Throwable ignored) { /* Door-edge observation is fail-safe; lock confirmation still proceeds. */ }
         }
-        performDecision(new ActionDecision(
+        ActionDecision decision = new ActionDecision(
                 arriving ? "unlock" : "lock",
                 "bluetooth_proximity", phone == null ? "Trusted phone" : phone.optString("name", "Trusted phone"),
                 timedRelock ? "No entry after powered return unlock" : arriving ? "Stable arrival" : "Stable departure",
@@ -1452,16 +1467,16 @@ public final class RemoteAccessApiHandler {
                         current.poweredVisit.reset(reason);
                 }
             }
+            private PoweredParkedVisit writingVisit;
             @Override boolean beginPoweredWrite(long expires) {
-                return PHONES.get(reading.address).poweredVisit.beginWrite(this, arriving,
+                writingVisit = PHONES.get(reading.address).poweredVisit;
+                return writingVisit.beginWrite(this, arriving,
                         SystemClock.elapsedRealtime(), expires); // relayActuationCheck holds STATE
             }
             @Override void discardUnconfirmedPoweredWrite() {
                 if (visit == 0) return;
                 synchronized (STATE) {
-                    PhoneState current = PHONES.get(reading.address);
-                    if (current != null && current.sourceInstance.equals(instance))
-                        current.poweredVisit.discardUnconfirmedWrite(this);
+                    if (writingVisit != null) writingVisit.discardUnconfirmedWrite(this);
                 }
             }
             @Override boolean powerAllows(int power) {
@@ -1492,6 +1507,8 @@ public final class RemoteAccessApiHandler {
                             && current.poweredVisitId == visit && config.optLong("revision") == settings.optLong("revision")) {
                         current.ownedUnlockEdge = unlockEdgeAtDecision;
                         current.poweredVisit.confirmed(this, visit, arriving, timedRelock, SystemClock.elapsedRealtime());
+                    } else if (arriving) {
+                        POWERED_RELOCK.confirmedUnlock(this, SystemClock.elapsedRealtime());
                     }
                     satisfied();
                 }
@@ -1623,7 +1640,13 @@ public final class RemoteAccessApiHandler {
                         && java.util.Objects.equals(generation, current.activeModeGeneration)
                         && java.util.Objects.equals(generation, activeModeGeneration());
             }
-        }, settings);
+        };
+        try {
+            performDecision(decision, settings);
+        } finally {
+            // An accepted command transfers cleanup to ConfirmJob. Every other dispatch exit releases it here.
+            if (visit != 0 && !decision.confirmJobStarted) decision.discardUnconfirmedPoweredWrite();
+        }
     }
 
     /** A peer already away need not witness the driver's exit. Every enabled phone needs fresh native proof. */
@@ -1935,9 +1958,6 @@ public final class RemoteAccessApiHandler {
                     if ("unlock".equals(action)) proximityUnlockDispatchedAtMs = lastActionElapsed;
                     result = com.overdrive.app.byd.VehicleActuatorBridge.withProximityCommand(scope,
                             () -> VehicleCommandRouter.getInstance().executeSdkOnly(command));
-                } catch (Exception failed) {
-                    decision.discardUnconfirmedPoweredWrite();
-                    throw failed;
                 } finally {
                     if (pendingActuation == pending) pendingActuation = null;
                     // The app's CONFIRMED / WRITTEN_UNCONFIRMED / FAILED, same thread as the dispatch.
@@ -2000,6 +2020,7 @@ public final class RemoteAccessApiHandler {
                     actuationRail, typedEvidence, target, cloudFallback, legacyDispatch, dispatchedAtElapsed);
             pendingConfirmJob = job;
             job.start();
+            decision.confirmJobStarted = true;
         }
     }
 

@@ -15,7 +15,13 @@ public final class PoweredParkedRelock {
     private final File marker;
     private final String bootId;
     private final Consumer<String> log;
-    private String owner;
+    // LOCKED supervises a possible key return. Neither it nor a restored record authorizes an unlock.
+    private enum Stage { LOCKED, UNLOCK_REQUESTED, UNLOCKED }
+    private Stage stage;
+    private String owner, lastReset;
+    private long ignition;
+    private Object unlockInFlight;
+    private boolean unlockBelongsToRecord;
     private long started, doorEdge, unlockWriteExpires, firstLockedRead = -1;
     private long park, seat, lastCabinRead = -1;
     private int driverArea;
@@ -37,55 +43,126 @@ public final class PoweredParkedRelock {
             seat = in.readLong();
             if (!address.matches("([0-9A-F]{2}:){5}[0-9A-F]{2}") || park <= 0 || seat <= 0
                     || (driverArea != 1 && driverArea != 4) || obligationStarted <= 0 || unlockWriteExpires < obligationStarted) return;
+            // Earlier markers only recorded an owed relock. Their ignition must predate the return.
+            stage = Stage.UNLOCKED;
+            if (in.available() > 0) {
+                ignition = in.readLong();
+                stage = Stage.valueOf(in.readUTF());
+                if (ignition < 0 || ignition == 0 && stage != Stage.UNLOCKED) return;
+            }
             owner = address;
             // Door activity while the daemon was down is unknown. Resume only on fresh Away proof.
             entrySeen = true;
-            log.accept("reset=daemon_restart");
-        } catch (IOException e) {
+            reset(address, "daemon_restart");
+        } catch (IOException | IllegalArgumentException e) {
             log.accept("cannot read owed record: " + e);
         }
     }
 
-    boolean owed(String address) { return address.equals(owner); }
+    boolean ownsLock(String address) { return address.equals(owner) && stage == Stage.LOCKED; }
 
-    boolean start(String address, long now, long cabinRead, long edge, long expires, int area, long gearNs,
-            long seatNs, boolean ownerUnlock) {
-        if (owner != null) return false;
-        if (marker != null && "unknown-boot".equals(bootId) && !ownerUnlock) {
-            log.accept("cannot track an unlock across restart without a boot identity");
-            return false;
-        }
-        obligationStarted = now;
-        retrySave = !save(address, expires, area, gearNs, seatNs);
-        if (retrySave && !ownerUnlock) return false;
+    boolean owed(String address) { return address.equals(owner) && stage != Stage.LOCKED; }
+
+    boolean writingUnlock() { return unlockInFlight != null; }
+
+    void ownedLock(String address, long now, long cabinRead, long edge, int area, long gearNs,
+            long seatNs, long readyEpoch) {
+        unlockBelongsToRecord = false;
         owner = address;
-        started = now;
+        stage = Stage.LOCKED;
+        obligationStarted = unlockWriteExpires = now;
         lastCabinRead = cabinRead;
         doorEdge = edge;
-        unlockWriteExpires = expires;
-        firstLockedRead = -1;
         driverArea = area;
         park = gearNs;
         seat = seatNs;
+        ignition = readyEpoch;
         entrySeen = false;
+        firstLockedRead = -1;
+        lastReset = null;
+        retrySave = !save();
+    }
+
+    boolean beginUnlock(String address, Object command, long now, long edge, long expires) {
+        if (!ownsLock(address) || writingUnlock() || command == null) return false;
+        if (marker != null && "unknown-boot".equals(bootId)) {
+            log.accept("cannot track an unlock across restart without a boot identity");
+            return false;
+        }
+        stage = Stage.UNLOCK_REQUESTED;
+        if (!recordReturn(now, expires)) {
+            stage = Stage.LOCKED;
+            return false;
+        }
+        doorEdge = edge;
+        entrySeen = false;
+        unlockInFlight = command;
+        unlockBelongsToRecord = true;
         return true;
     }
 
+    private boolean recordReturn(long now, long expires) {
+        obligationStarted = started = now;
+        unlockWriteExpires = expires;
+        firstLockedRead = -1;
+        retrySave = !save();
+        return !retrySave;
+    }
+
+    void finishWrite(Object command) {
+        if (command == unlockInFlight) unlockInFlight = null;
+    }
+
+    public void confirmedUnlock(Object command, long now) {
+        if (command != null && command == unlockInFlight && unlockBelongsToRecord)
+            sawUnlock(now);
+    }
+
+    private void sawUnlock(long now) {
+        started = now;
+        firstLockedRead = -1;
+        if (stage == Stage.UNLOCKED) return;
+        stage = Stage.UNLOCKED;
+        retrySave = !save();
+    }
+
+    boolean keyReturn(String address, long readAt, long now, long cabinRead, int area, long gearNs,
+            long seatNs, long readyEpoch) {
+        if (!ownsLock(address) || readAt <= obligationStarted || cabinRead < obligationStarted
+                || readyEpoch != ignition || area != driverArea || gearNs != park || seatNs != seat) return false;
+        stage = Stage.UNLOCKED;
+        lastCabinRead = cabinRead;
+        recordReturn(now, now);
+        return true;
+    }
+
+    /** The caller supplies the start of the power read so delayed observations cannot close a new record. */
+    public String ignitionEndReason(int power, long readyEpoch, long readAt) {
+        if (owner == null || observationPredatesReturn(readAt)) return null;
+        if (power == 0) return "power_off";
+        if (power == 1 && readyEpoch > 0 && (ignition > 0 ? readyEpoch > ignition
+                : readyEpoch / 1_000_000L > obligationStarted)) return "ignition_changed";
+        return null;
+    }
+
     /** Across a gap, unchanged on-change vehicle timestamps must prove the same parked, vacant cabin. */
-    boolean cabin(long time, long stale, int area, long gearNs, long seatNs) {
+    boolean cabin(long time, long stale, int area, long gearNs, long seatNs, long readyEpoch) {
+        if (readyEpoch <= 0 || (ignition > 0 && readyEpoch != ignition)
+                || (ignition == 0 && readyEpoch / 1_000_000L > obligationStarted)) return false;
         if (area != driverArea || time < lastCabinRead) return false;
-        if (gearNs != park || seatNs != seat || retrySave) {
+        if (gearNs != park || seatNs != seat || ignition == 0 || retrySave) {
             if ((gearNs != park || seatNs != seat) && (lastCabinRead < 0 || time - lastCabinRead > stale
                     || gearNs < park || seatNs < seat)) return false;
-            retrySave = !save(owner, unlockWriteExpires, area, gearNs, seatNs);
             park = gearNs;
             seat = seatNs;
+            ignition = readyEpoch;
+            retrySave = !save();
         }
         lastCabinRead = time;
         return true;
     }
 
-    private boolean save(String address, long expires, int area, long gearNs, long seatNs) {
+    private boolean save() {
         if (marker == null) return true;
         File temporary = null;
         try {
@@ -94,12 +171,14 @@ public final class PoweredParkedRelock {
             try (FileOutputStream stream = new FileOutputStream(temporary);
                  DataOutputStream out = new DataOutputStream(stream)) {
                 out.writeUTF(bootId);
-                out.writeUTF(address);
+                out.writeUTF(owner);
                 out.writeLong(obligationStarted);
-                out.writeLong(expires);
-                out.writeInt(area);
-                out.writeLong(gearNs);
-                out.writeLong(seatNs);
+                out.writeLong(unlockWriteExpires);
+                out.writeInt(driverArea);
+                out.writeLong(park);
+                out.writeLong(seat);
+                out.writeLong(ignition);
+                out.writeUTF(stage.name());
                 out.flush();
                 stream.getFD().sync();
             }
@@ -123,6 +202,7 @@ public final class PoweredParkedRelock {
         if (owner == null) return;
         log.accept("cleared=" + reason);
         owner = null;
+        unlockBelongsToRecord = false;
         if (marker == null) return;
         try {
             Files.deleteIfExists(marker.toPath());
@@ -137,7 +217,10 @@ public final class PoweredParkedRelock {
     }
 
     void reset(String address, String reason) {
-        if (owed(address)) log.accept("reset=" + reason);
+        if (address.equals(owner) && !reason.equals(lastReset)) {
+            lastReset = reason;
+            log.accept("reset=" + reason);
+        }
     }
 
     /** Any open, unreadable or concurrent door observation disqualifies the no-entry shortcut. */
@@ -151,23 +234,30 @@ public final class PoweredParkedRelock {
         if (!closed || edge != doorEdge) entrySeen = true;
     }
 
-    void unlocked(long now) {
-        started = now;
-        firstLockedRead = -1;
-    }
-
     boolean noEntryDue(long now, long grace) {
-        return !entrySeen && now - started >= grace;
+        return stage == Stage.UNLOCKED && !entrySeen && now - started >= grace;
     }
 
     /** Ignore the original locked state while the approved unlock could still reach the SDK. */
-    boolean confirmedLocked(boolean locked, long readAt) {
-        if (!locked || readAt <= unlockWriteExpires) {
+    boolean observeReturnState(boolean locked, boolean unlocked, long readAt) {
+        if (unlocked && readAt > obligationStarted && stage == Stage.UNLOCK_REQUESTED) sawUnlock(readAt);
+        if (!locked || writingUnlock() || readAt <= Math.max(started, unlockWriteExpires)) {
             firstLockedRead = -1;
             return false;
         }
-        if (firstLockedRead >= 0 && readAt > firstLockedRead) return true;
-        firstLockedRead = readAt;
-        return false;
+        if (firstLockedRead < 0 || readAt <= firstLockedRead) {
+            firstLockedRead = Math.max(readAt, firstLockedRead);
+            return false;
+        }
+        if (stage == Stage.UNLOCK_REQUESTED) {
+            // The original lock is still ours. Keep watching for either the delayed write or a key return.
+            stage = Stage.LOCKED;
+            obligationStarted = unlockWriteExpires = readAt;
+            retrySave = !save();
+            log.accept("return_unlock_not_observed");
+        } else {
+            clear("confirmed_lock");
+        }
+        return true;
     }
 }

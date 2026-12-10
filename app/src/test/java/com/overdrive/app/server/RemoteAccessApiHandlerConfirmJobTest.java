@@ -98,6 +98,7 @@ public class RemoteAccessApiHandlerConfirmJobTest {
                 + "                    actuationRail, typedEvidence, target, cloudFallback, legacyDispatch, dispatchedAtElapsed);\n"
                 + "            pendingConfirmJob = job;\n"
                 + "            job.start();\n"
+                + "            decision.confirmJobStarted = true;\n"
                 + "        }";
         int job = decision.indexOf(start, accepted);
         assertTrue(dispatch > 0 && accepted > dispatch && job > accepted);

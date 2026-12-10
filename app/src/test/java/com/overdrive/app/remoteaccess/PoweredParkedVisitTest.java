@@ -106,6 +106,7 @@ public class PoweredParkedVisitTest {
     private void confirm(long id, boolean unlock, boolean timedRelock, long now) {
         assertTrue(visit.beginWrite(this, unlock, now, now));
         visit.confirmed(this, id, unlock, timedRelock, now);
+        visit.discardUnconfirmedWrite(this); // confirmation job finished
     }
 
     private long returned() throws Exception {
@@ -116,6 +117,7 @@ public class PoweredParkedVisitTest {
         assertTrue(visit.owesRelock());
         assertFalse(lock(false, true, true, 3400, 3400)); // local write awaiting readback
         visit.confirmed(this, id, true, false, 3500);
+        visit.discardUnconfirmedWrite(this);
         return id;
     }
 
@@ -145,6 +147,7 @@ public class PoweredParkedVisitTest {
         int[] bootOpen = {0, 0, 0, 0, 0, 1};
         assertEquals(id, observe(cabin(4000, false, 2500), bootOpen, 4, 4000));
         visit.confirmed(this, id, true, false, 4100);
+        visit.discardUnconfirmedWrite(this);
         assertFalse(visit.permits(id, false, 4, 4200, STALE));
         assertEquals(id, observe(cabin(4500, false, 2500), CLOSED, 5, 4500));
         for (long t = 5000; t <= 15000; t += 1000) {
@@ -245,12 +248,104 @@ public class PoweredParkedVisitTest {
             lock(true, false, false, 5100, 5300);
             assertTrue(visit.owesRelock());
             lock(true, false, false, 5400, 5400);
-            assertFalse(marker.exists());
+            assertTrue(marker.isFile()); // still the lock issued by this feature
             assertFalse(visit.owesRelock());
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            assertTrue(lock(false, true, true, 6000, 6000)); // key after the refused unlock and a second restart
+            resumed = observe(cabin(6100, false, 2500), CLOSED, 5, 6100);
+            assertTrue(visit.permits(resumed, false, 5, 6100, STALE));
+            assertFalse(visit.permits(resumed, true, 5, 6100, STALE));
+            assertFalse(visit.noEntryRelockDue(resumed, 5, 6100, STALE, 0)); // doors while down were unknown
+            lock(true, false, false, 6200, 6200);
+            lock(true, false, false, 6300, 6300);
+            assertFalse(visit.owesRelock());
+            assertFalse(marker.exists()); // a lock after observing the key return ends this obligation
         } finally {
             java.nio.file.Files.deleteIfExists(marker.toPath());
             java.nio.file.Files.delete(dir);
         }
+    }
+
+    @Test public void confirmedDepartureLockSurvivesRestartBeforeAnyReturn() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
+        java.io.File marker = dir.resolve("owed").toFile();
+        try {
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            confirm(exit(), false, false, 3100);
+            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            assertFalse(visit.owesRelock());
+            long id = observe(cabin(4100, false, 2500), CLOSED, 3, 4100);
+            assertFalse(visit.permits(id, true, 3, 4100, STALE));
+            assertTrue(lock(false, true, true, 4200, 4200));
+            assertTrue(visit.owesRelock());
+        } finally {
+            java.nio.file.Files.deleteIfExists(marker.toPath());
+            java.nio.file.Files.delete(dir);
+        }
+    }
+
+    @Test public void expiredLeaseAndReplacedVisitCannotCloseAnUnlockAwaitingConfirmation() throws Exception {
+        PoweredParkedRelock record = new PoweredParkedRelock(null, "boot-a", log::add);
+        visit = new PoweredParkedVisit(PHONE, record);
+        long oldId = exit();
+        confirm(oldId, false, false, 3100);
+        Object command = new Object();
+        assertTrue(visit.beginWrite(command, true, 3200, 3400));
+        PoweredParkedVisit issuer = visit;
+        issuer.reset("missing_rssi");
+        visit = new PoweredParkedVisit(PHONE, record); // settings/collector replaced the active phone
+        long id = observe(cabin(4000, false, 2500), CLOSED, 3, 4000);
+        lock(true, false, false, 4000, 4000);
+        issuer.discardUnconfirmedWrite(new Object()); // unrelated job
+        lock(true, false, false, 5000, 5000);
+        assertTrue(visit.owesRelock());
+        assertFalse(visit.permits(id, false, 3, 5000, STALE));
+        issuer.confirmed(command, oldId, true, false, 5500);
+        assertTrue(visit.owesRelock());
+        lock(true, false, false, 5600, 5600);
+        lock(true, false, false, 5700, 5700);
+        assertTrue(visit.owesRelock());
+        issuer.discardUnconfirmedWrite(command);
+        assertTrue(visit.noEntryRelockDue(id, 3, 6000, STALE, 500));
+        assertFalse(visit.permits(id, true, 3, 6000, STALE));
+    }
+
+    @Test public void lateConfirmationAfterPowerOffCannotMoveANewOwnersKeyReturnTimer() {
+        PoweredParkedRelock record = new PoweredParkedRelock(null, "boot-a", log::add);
+        Object oldCommand = new Object();
+        record.ownedLock(PHONE, 3100, 3000, 3, 1, 9000000, 2500000000L, 1000000);
+        assertTrue(record.beginUnlock(PHONE, oldCommand, 3200, 3, 3500));
+        record.clear("power_off");
+        String nextOwner = "AA:BB:CC:DD:EE:02";
+        record.ownedLock(nextOwner, 9000, 8900, 8, 1, 8000000000L, 8500000000L, 7000000000L);
+        assertTrue(record.keyReturn(nextOwner, 9200, 9200, 9200, 1, 8000000000L, 8500000000L, 7000000000L));
+        record.confirmedUnlock(oldCommand, 10000);
+        record.finishWrite(oldCommand);
+        assertTrue(record.noEntryDue(10200, 1000));
+    }
+
+    @Test public void onlyConfirmedPowerOffOrANewerIgnitionEndsSupervisionAcrossACabinGap() throws Exception {
+        PoweredParkedRelock record = new PoweredParkedRelock(null, "boot-a", log::add);
+        visit = new PoweredParkedVisit(PHONE, record);
+        returned();
+        visit.reset("missing_rssi");
+        visit.reset("missing_rssi");
+        int count = log.size();
+        visit.reset("doors_unavailable");
+        visit.reset("doors_unavailable");
+        assertEquals(1, java.util.Collections.frequency(log, "reset=missing_rssi"));
+        assertEquals(count + 1, log.size());
+        assertNull(record.ignitionEndReason(-1, 0, 24000));
+        assertNull(record.ignitionEndReason(0, 0, 3200)); // read began before the return
+        assertNull(record.ignitionEndReason(1, 1000000, 24000));
+        assertEquals(0, visit.observe(cabin(24000, false, 21000), CLOSED, 3, 1000000, false, 24000, STALE));
+        assertTrue(visit.owesRelock());
+        assertEquals("ignition_changed", record.ignitionEndReason(1, 19000000000L, 24000));
+        String reason = record.ignitionEndReason(0, 0, 24000); // no cabin sample
+        assertEquals("power_off", reason);
+        visit.endRelock(reason);
+        assertFalse(visit.owesRelock());
+        assertNull(record.ignitionEndReason(0, 0, 25000));
     }
 
     @Test public void unlockCannotStartWhenTheObligationCannotBeSaved() throws Exception {

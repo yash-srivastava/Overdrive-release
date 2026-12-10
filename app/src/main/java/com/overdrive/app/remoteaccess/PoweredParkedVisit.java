@@ -8,9 +8,6 @@ public final class PoweredParkedVisit {
     private Phase phase = Phase.WAITING;
     private long ignition, park, seat, openedAt, doorEdge, lastRead = -1;
     private long visitStarted;
-    // Lock ownership may survive a lost radio sample. It cannot grant an unlock after the visit resets.
-    private long lockedSince = -1, lockedIgnition, lockedPark, lockedSeat, lockedDoorEdge;
-    private int lockedArea;
     private final String address;
     private final PoweredParkedRelock relock;
     private boolean recovered;
@@ -57,7 +54,7 @@ public final class PoweredParkedVisit {
             }
             endRelock("driver_occupied");
         }
-        if (owesRelock() && !relock.cabin(time, staleMs, area, gearNs, seatNs)) {
+        if (owesRelock() && !relock.cabin(time, staleMs, area, gearNs, seatNs, readyEpoch)) {
             reset("parked_cabin_continuity_unknown");
             return 0;
         }
@@ -121,8 +118,8 @@ public final class PoweredParkedVisit {
     }
 
     public boolean permits(long visit, boolean returning, long edge, long now, long staleMs) {
-        if (!current(visit, edge, now, staleMs) || writer != null) return false;
-        return returning ? phase == Phase.LOCKED && lockedSince >= 0 && !recovered && returnArmed && !owesRelock()
+        if (!current(visit, edge, now, staleMs) || writer != null || relock.writingUnlock()) return false;
+        return returning ? phase == Phase.LOCKED && relock.ownsLock(address) && !recovered && returnArmed
                 : phase == Phase.RETURNED && owesRelock() || phase == Phase.EXITED && nearSeen;
     }
 
@@ -138,17 +135,16 @@ public final class PoweredParkedVisit {
 
     /** The daemon persists the obligation before replying to the app's final write check. */
     public boolean beginWrite(Object command, boolean unlocking, long now, long expires) {
-        if (unlocking && !relock.start(address, now, lastRead, doorEdge, expires, driverArea, park, seat, false)) return false;
-        if (unlocking) lockedSince = -1;
+        if (writer != null || relock.writingUnlock()) return false;
+        if (unlocking && !relock.beginUnlock(address, command, now, doorEdge, expires)) return false;
         writer = command;
         return true;
     }
 
     public void endRelock(String reason) {
-        lockedSince = -1;
-        if (owesRelock()) {
-            reset(reason);
+        if (owesRelock() || relock.ownsLock(address)) {
             relock.clear(reason);
+            reset(reason);
         }
     }
 
@@ -156,46 +152,38 @@ public final class PoweredParkedVisit {
     public boolean observeLock(boolean locked, boolean unlocked, boolean unlockEdgeChanged, long readAt, long now,
             JSONObject cabin, long readyEpoch, long staleMs) {
         if (owesRelock()) {
-            if (writer == null && relock.confirmedLocked(locked, readAt)) endRelock("confirmed_lock");
+            if (relock.observeReturnState(locked, unlocked, readAt)) reset("return_ended");
             return false;
         }
-        if (lockedSince < 0 || writer != null || cabin == null || readyEpoch <= 0
+        if (!relock.ownsLock(address) || writer != null || cabin == null || readyEpoch <= 0
                 || !BluetoothProximityDecisionGuard.fresh(cabin.optLong("readMs", -1), now, staleMs)) return false;
-        if (lockedIgnition != readyEpoch || lockedPark != cabin.optLong("parkNs")
-                || lockedSeat != cabin.optLong("seatNs") || lockedArea != cabin.optInt("area")
-                || !Boolean.FALSE.equals(cabin.opt("occupied")) || locked && unlockEdgeChanged) {
-            lockedSince = -1;
-            reset("owned_lock_changed");
+        if (phase == Phase.LOCKED && locked && unlockEdgeChanged) {
+            endRelock("owned_lock_changed");
             return false;
         }
-        if (!unlocked || readAt <= lockedSince || !relock.start(address, now, cabin.optLong("readMs"),
-                lockedDoorEdge, now, lockedArea, lockedPark, lockedSeat, true)) return false;
-        lockedSince = -1;
+        if (!unlocked || !Boolean.FALSE.equals(cabin.opt("occupied"))
+                || !relock.keyReturn(address, readAt, now, cabin.optLong("readMs"), cabin.optInt("area"),
+                        cabin.optLong("parkNs"), cabin.optLong("seatNs"), readyEpoch)) return false;
         if (phase == Phase.LOCKED) phase = Phase.RETURNED;
         return true;
     }
 
     /** Called only after a locally issued write and independent vehicle confirmation. */
     public void confirmed(Object command, long visit, boolean unlocking, boolean timedRelock, long now) {
+        if (unlocking) relock.confirmedUnlock(command, now);
         if (!active() || visit != generation + 1 || command == null || writer != command) return;
         writer = null;
         if (unlocking) {
             phase = Phase.RETURNED;
-            relock.unlocked(now);
         } else {
-            if (owesRelock()) relock.clear("confirmed_lock");
-            lockedSince = now;
-            lockedIgnition = ignition;
-            lockedPark = park;
-            lockedSeat = seat;
-            lockedArea = driverArea;
-            lockedDoorEdge = doorEdge;
+            relock.ownedLock(address, now, lastRead, doorEdge, driverArea, park, seat, ignition);
             phase = Phase.LOCKED;
             returnArmed = !timedRelock;
         }
     }
 
     public void discardUnconfirmedWrite(Object command) {
+        relock.finishWrite(command);
         if (command != null && writer == command) reset("unconfirmed_write");
     }
 
