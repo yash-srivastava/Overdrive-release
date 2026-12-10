@@ -1619,6 +1619,11 @@ class RecordingLibraryFragment : Fragment() {
      */
     private fun shareSingleRecording(recording: RecordingFile) {
         val ctx = context ?: return
+        if (recording.isEvent) {
+            // The row is the event: both videos go, the 360° one first.
+            shareFiles(ctx, recording.videosToShare)
+            return
+        }
         try {
             val uri = recording.contentUri ?: FileProvider.getUriForFile(
                 ctx,
@@ -1729,9 +1734,18 @@ class RecordingLibraryFragment : Fragment() {
         val ctx = context ?: return
         val selected = recordingAdapter.getSelectedRecordings()
         if (selected.isEmpty()) return
+        // Every video of the selected events.
+        val files = selected.flatMap { it.videosToShare }
+        if (shareFiles(ctx, files)) {
+            appToast?.show(getString(R.string.toast_share_recordings, selected.size), AppToast.Kind.INFO)
+            exitSelectMode()
+        }
+    }
+
+    private fun shareFiles(ctx: android.content.Context, files: List<RecordingFile>): Boolean {
         try {
-            val uris = ArrayList<android.net.Uri>(selected.size)
-            for (rec in selected) {
+            val uris = ArrayList<android.net.Uri>(files.size)
+            for (rec in files) {
                 val u = rec.contentUri ?: FileProvider.getUriForFile(
                     ctx,
                     "${ctx.packageName}.fileprovider",
@@ -1745,12 +1759,11 @@ class RecordingLibraryFragment : Fragment() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(Intent.createChooser(intent, getString(R.string.action_share)))
-            appToast?.show(
-                getString(R.string.toast_share_recordings, selected.size), AppToast.Kind.INFO)
-            exitSelectMode()
+            return true
         } catch (e: Exception) {
             Log.e(TAG, "Bulk share failed", e)
             appToast?.show(e.message ?: getString(R.string.toast_share_failed), AppToast.Kind.ERROR)
+            return false
         }
     }
 

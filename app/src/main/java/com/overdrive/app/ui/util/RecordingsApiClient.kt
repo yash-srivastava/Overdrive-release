@@ -731,7 +731,7 @@ object RecordingsApiClient {
      * Map one JSON row from /api/recordings to a {@link RecordingFile}.
      * Sidecar fields are optional — legacy clips emit only the base keys.
      */
-    private fun jsonToRecording(rec: JSONObject): RecordingFile? {
+    internal fun jsonToRecording(rec: JSONObject): RecordingFile? {
         val name = rec.optString("filename").takeIf { it.isNotEmpty() } ?: return null
         val absPath = rec.optString("path").takeIf { it.isNotEmpty() } ?: return null
         val typeStr = rec.optString("type", "normal")
@@ -802,7 +802,10 @@ object RecordingsApiClient {
         // Events mode: the dashcam front videos a 360° video owns come as full rows.
         val partnerArr = rec.optJSONArray("partners")
         val partners = if (partnerArr == null) emptyList() else (0 until partnerArr.length()).mapNotNull { i ->
-            partnerArr.optJSONObject(i)?.let(::jsonToRecording)
+            val p = partnerArr.optJSONObject(i) ?: return@mapNotNull null
+            // A partner's own span is its duration (the "Dashcam front" details row).
+            val span = if (p.has("start") && p.has("end")) p.optLong("end") - p.optLong("start") else 0L
+            jsonToRecording(p)?.let { if (span > 0L) it.copy(durationMs = span) else it }
         }
 
         return RecordingFile(
@@ -838,6 +841,7 @@ object RecordingsApiClient {
             partners = partners,
             eventSize = rec.optLong("eventSize", sizeBytes),
             overlapsNext = rec.optBoolean("overlapsNext", false),
+            offsetMs = if (rec.has("offsetMs")) rec.optLong("offsetMs") else null,
             pairPending = rec.optBoolean("pairPending", false)
         )
     }

@@ -811,6 +811,16 @@
                                         tools:text="CRITICAL"
                                         tools:visibility="visible" />
 
+                                    <!-- An event shows this instead of the type badge, as its row does. -->
+                                    <TextView
+                                        android:id="@+id/tvPreviewEventBadge"
+                                        style="@style/Widget.Overdrive.Rec.Badge"
+                                        android:layout_width="wrap_content"
+                                        android:layout_marginStart="@dimen/od_space_6"
+                                        android:drawablePadding="@dimen/od_space_4"
+                                        android:text="@string/rec_event_badge"
+                                        android:visibility="gone" />
+
                                     <ImageButton
                                         android:id="@+id/btnPreviewShowInTimeline"
                                         style="@style/Widget.Overdrive.Rec.RowAction"
