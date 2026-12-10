@@ -142,4 +142,27 @@
     <string name="glass_last_seen_min">Visto há %1$d min</string>
     <string name="glass_last_seen_h">Visto há %1$d h</string>
     <string name="glass_drive_5min_ago">há 5 min</string>
+    <string name="glass_tpl_charge_ring">Anel de carga</string>
+    <string name="glass_tpl_tyres_regen">Pneus e regen.</string>
+    <string name="glass_tpl_hazard_ahead">Risco à frente</string>
+    <string name="glass_tpl_battery_pack">Pack da bateria</string>
+    <string name="glass_tpl_speed_power">Velocidade e potência</string>
+    <string name="glass_tpl_efficiency">Eficiência da viagem</string>
+    <string name="glass_tpl_battery_rebuilt">Célula da bateria</string>
+    <string name="glass_dyn_rpm">%1$d rpm</string>
+    <string name="glass_unit_rpm">rpm</string>
+    <string name="glass_dyn_slowing">desacelerando</string>
+    <string name="glass_dyn_speeding_up">acelerando</string>
+    <string name="glass_eff_vs_usual">vs. habitual %1$s</string>
+    <string name="glass_seats_empty">Nenhuma posição de banco salva ainda</string>
+    <string name="glass_seats_empty_hint">Salve-as na página Posições dos bancos</string>
+    <string name="glass_seats_waiting">Aguardando o carro</string>
+    <string name="glass_seats_park">Estacione para mudar os bancos</string>
+    <string name="glass_seats_unnamed">Posição do banco</string>
+    <string name="glass_seats_position_n">Posição %1$d</string>
+    <string name="glass_seats_car_off">Ligue o carro primeiro</string>
+    <string name="glass_seats_unreachable">Não foi possível alcançar o carro</string>
+    <string name="glass_seats_not_moved">O banco não se moveu</string>
+    <string name="glass_seats_confirm">Confirme na página Posições dos bancos</string>
+    <string name="glass_seats_pick_hint">Toque em uma para mover o banco</string>
 </resources>
