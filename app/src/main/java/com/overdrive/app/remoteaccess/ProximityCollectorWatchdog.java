@@ -92,14 +92,14 @@ public final class ProximityCollectorWatchdog {
      */
     private static Gate gate() {
         try {
-            boolean off = com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
-                    && !com.overdrive.app.monitor.AccMonitor.isAccOn();
-            if (!off && !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return new Gate(false, false);
+            boolean authoritative = com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative();
+            boolean off = authoritative && !com.overdrive.app.monitor.AccMonitor.isAccOn();
+            boolean routerParked = !off && authoritative && AcParkedProximity.isPreconditioningParked();
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
                     || UnifiedConfigManager.isVehicleOnOnlyMode()) return new Gate(false, false);
             org.json.JSONObject settings = RemoteAccessSettings.read();
             boolean phone = ProximityCollectorKeepAlivePolicy.phoneCollectorConfigured(settings);
-            if (!off) {
+            if (!off && !routerParked) {
                 boolean wanted = phone && Sealion7Preheat.collectorWanted(settings);
                 return new Gate(wanted, wanted);
             }

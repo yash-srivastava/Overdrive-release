@@ -290,6 +290,13 @@ public class StatusOverlayService extends Service {
     private volatile boolean replayConfigured = false;
     // Repaint tick for the 5s revert boundary; state itself decays via age.
     private final Runnable replayRevertRunnable = () -> updateUI();
+    // OverDrive's microphone changed (a capture opened or closed, or the voice assistant began or ended hearing a
+    // command): the MIC segment and the home's chip follow now, not at the next poll. Posted from any thread.
+    private final Runnable micRepaint = () -> updateUI();
+    private final Runnable micChanged = () -> {
+        handler.removeCallbacks(micRepaint);
+        handler.post(micRepaint);
+    };
     private boolean replayReceiverRegistered = false;
     private final android.content.BroadcastReceiver replayStateReceiver =
             new android.content.BroadcastReceiver() {
@@ -581,6 +588,9 @@ public class StatusOverlayService extends Service {
         registerReplayStateReceiver();
         // lv2-fixcore: step aside while OverDrive's home is in front (idempotent across restarts).
         registerHomeFrontReceiver();
+        // The MIC segment follows the microphone as it opens, closes and hears (idempotent across restarts).
+        com.overdrive.app.audio.AppAudioCaptureController.setMicListener(micChanged);
+        com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(micChanged);
 
         // Theme refresh — caller flipped the app's day/night setting.
         // Rebuild the overlay against the new uiMode. rebuildOverlay() also
@@ -747,6 +757,8 @@ public class StatusOverlayService extends Service {
     private boolean homeListening = false;
     /** The chips the home was last sent; null: send whatever comes next (the home just came to the front). */
     private com.overdrive.rails.bar.HomeStatus sentHomeStatus = null;
+    /** The chips last logged: a resend to a home that came to the front isn't logged again. */
+    private com.overdrive.rails.bar.HomeStatus loggedHomeStatus = null;
     /** Its binder dies with this process, so the home drops chips this process can no longer update. */
     private final android.os.Messenger homeStatusAlive = new android.os.Messenger(handler);
 
@@ -779,6 +791,10 @@ public class StatusOverlayService extends Service {
     private void publishHomeStatus(com.overdrive.rails.bar.HomeStatus chips) {
         if (!HomeFront.heard()) return;
         if (chips.equals(sentHomeStatus)) return;
+        if (!chips.equals(loggedHomeStatus)) {
+            loggedHomeStatus = chips;
+            Log.i(TAG, "home status " + chips);
+        }
         sentHomeStatus = chips;
         sendHomeStatus(chips);
     }
@@ -1100,6 +1116,8 @@ public class StatusOverlayService extends Service {
         //     stop() is documented (in AppAudioCaptureController) as fast —
         //     thread joins use a bounded wait inside cleanup().
         running.set(false);
+        com.overdrive.app.audio.AppAudioCaptureController.setMicListener(null);
+        com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(null);
         handler.removeCallbacksAndMessages(null);
         // No more polls: a Trip Briefing card can't learn the gear, so it goes now.
         com.overdrive.app.briefing.app.TripBriefingPrompt.setPollNow(null);
@@ -1687,16 +1705,22 @@ public class StatusOverlayService extends Service {
     // ── Debug builds: a scripted /status for the emulator (the debug source set's StatusOverlayDemoReceiver) ──
     private static volatile JSONObject debugStatus;
     private static volatile Boolean debugAudio;
+    private static volatile int debugMicUse = -1;
+    private static volatile boolean debugHearing;
 
     /**
      * Debug builds only (a no-op otherwise): polls read [status] instead of core's /status until it is set back to
      * null, and [audio] stands in for the recording.audioEnabled switch (null: the config's). While it is set, no
-     * cabin audio capture and no voice assistant is started or stopped from here.
+     * cabin audio capture and no voice assistant is started or stopped from here, and the microphone reads as
+     * [micUse] ({@link com.overdrive.app.audio.AppAudioCaptureController#micUse}'s bits; -1: the real captures') with
+     * the voice assistant [hearing] a command or not.
      */
-    public static void debugFakeStatus(JSONObject status, Boolean audio) {
+    public static void debugFakeStatus(JSONObject status, Boolean audio, int micUse, boolean hearing) {
         if (!com.overdrive.app.BuildConfig.DEBUG) return;
-        debugStatus = status;
+        debugMicUse = micUse;
+        debugHearing = hearing;
         debugAudio = audio;
+        debugStatus = status;
         StatusOverlayService s = activeInstance;
         if (s != null) s.handler.post(s::rescheduleImmediatePoll);
     }
@@ -2329,13 +2353,11 @@ public class StatusOverlayService extends Service {
         // communicates the actual state (off / armed / recording).
         boolean shouldShowRec = cameraOverlayEnabled || keepAliveForActionBar;
         boolean shouldShowTrip = tripEnabled && tripOverlayEnabled;
-        // Mic visibility piggybacks on REC visibility. Show whenever audio
-        // is armed (configured + recording mode set) so the "armed/idle"
-        // amber state remains visible during P-gear standby — the user
-        // wants to know audio capture is poised to fire even when REC
-        // isn't currently recording. When mic is armed but REC is in
-        // standby, we keep the overlay visible specifically for the mic.
-        boolean shouldShowMic = audioEnabledConfig && recConfigured && cameraOverlayEnabled;
+        // Mic visibility piggybacks on the camera segment: it shows whenever OverDrive's microphone is open, and while
+        // cabin audio is armed (configured + recording mode set) so the amber state stays visible during P-gear
+        // standby (StatusPillModel).
+        StatusPillModel model = pillModel(cameraOverlayEnabled, tripOverlayEnabled, replayOverlayEnabled);
+        boolean shouldShowMic = model.micShown;
 
         if (!shouldShowRec && !shouldShowTrip && !shouldShowMic) {
             // Configured but conditions don't require display (e.g., drive mode in P).
@@ -2374,7 +2396,6 @@ public class StatusOverlayService extends Service {
             hadContentBefore = true;
         }
         
-        StatusPillModel model = pillModel(cameraOverlayEnabled, tripOverlayEnabled, replayOverlayEnabled);
         // lv2-fixcore: OverDrive's home in front shows the segments as chips in its own header; the pill would sit on
         // its clock and cards. It comes back at its own position as soon as the home leaves the front (or dies there).
         publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
@@ -2406,13 +2427,23 @@ public class StatusOverlayService extends Service {
             recContainer.setVisibility(View.GONE);
         }
 
-        // Mic: with audio recording and a recording mode set. Green while the cabin audio is captured and muxed,
-        // amber while it is captured but no clip is being written (privacy-significant) or armed, red when the
-        // capture we want failed (held a while, so the user sees why a clip is silent).
+        // Mic: whenever OverDrive's microphone is open (a recording's cabin audio, the web console's cabin listener, the
+        // voice assistant), and with audio recording and a recording mode set. Green while the audio is heard or kept
+        // (muxed into a clip, streamed to the listener, a command the assistant hears), amber while the cabin audio
+        // is captured but no clip is being written (privacy-significant) or armed, red when the capture we want failed
+        // (held a while, so the user sees why a clip is silent), grey while only the assistant's wake word listens.
         if (model.micShown) {
             micContainer.setVisibility(View.VISIBLE);
-            ivMicIcon.setImageResource(model.micIconActive
-                    ? R.drawable.ic_overlay_mic_active : R.drawable.ic_overlay_mic_inactive);
+            // The struck-through glyph only while no capture runs: an open microphone never reads as off.
+            if (model.micIconActive || !model.micOpen) {
+                ivMicIcon.setImageResource(model.micIconActive
+                        ? R.drawable.ic_overlay_mic_active : R.drawable.ic_overlay_mic_inactive);
+                ivMicIcon.setImageTintList(null);
+            } else {
+                ivMicIcon.setImageResource(R.drawable.ic_overlay_mic_open);
+                ivMicIcon.setImageTintList(android.content.res.ColorStateList.valueOf(
+                        getColor(toneColor(model.micTone))));
+            }
             tvMicLabel.setText(R.string.overlay_mic_inactive_label);
             tvMicLabel.setTextColor(getColor(toneColor(model.micTone)));
         } else {
@@ -2536,7 +2567,13 @@ public class StatusOverlayService extends Service {
         in.gear = gear != null ? gear : "P";
         in.daemonReachable = daemonReachable;
         in.audioEnabled = audioEnabledConfig;
-        in.capturing = com.overdrive.app.audio.AppAudioCaptureController.isRecordingCaptureRunning();
+        // what the microphone is open for, as its captures run (debug builds' scripted status: its stand-in)
+        boolean scripted = debugStatus != null && debugMicUse >= 0;
+        int mic = scripted ? debugMicUse : com.overdrive.app.audio.AppAudioCaptureController.micUse();
+        in.capturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_RECORDING) != 0;
+        in.listenerCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_LISTENER) != 0;
+        in.voiceCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_VOICE) != 0;
+        in.voiceHearing = scripted ? debugHearing : com.overdrive.app.voice.VoiceAssistantRuntime.hearing();
         long now = android.os.SystemClock.elapsedRealtime();
         in.audioFailedRecently = lastAudioStartFailureMs > 0
                 && (now - lastAudioStartFailureMs) < AUDIO_FAILURE_HINT_WINDOW_MS;

@@ -170,6 +170,13 @@ public class Conditions {
                         new Label("away", "automation.proximity_away"),
                         new Label("unknown", "automation.proximity_unknown"))));
         addCondition(new EventCondition(
+                new Label("keyFobProximity", "automation.key_fob_proximity"),
+                "automation.key_fob_proximity_description",
+                new EnumType(new Label("state", "automation.state"),
+                        new Label("near", "automation.proximity_near"),
+                        new Label("away", "automation.proximity_away"),
+                        new Label("unknown", "automation.proximity_unknown"))));
+        addCondition(new EventCondition(
                 new Label("unlockSource", "automation.unlock_source"),
                 "automation.unlock_source_description",
                 new EnumType(

@@ -114,7 +114,8 @@ state. The setting starts off and only extends phone unlock. During the signed-b
 test, record the OEM vehicle state for a BYD app start, a local cabin start, and
 locking with climate already running. State changes appear in the proximity log.
 
-On other models the ordinary phone rule requires confirmed vehicle power-off.
+On other models, a router-confirmed remote climate session can also allow local
+proximity unlock while parked with the doors closed and no driver detected.
 A dashboard climate preset can issue a full local power-on, making proximity
 unlock ineligible even while the car is locked. On supported legacy platforms, when
 monitoring and automatic unlock are enabled outside Learning mode, a locked,
@@ -125,8 +126,7 @@ request is refused (including a rate limit), or the cloud attempt fails before
 OPENAIR could have been dispatched, the normal wake/routing path is restored.
 It may still power the vehicle on and proximity unlock may remain unavailable.
 A possibly dispatched OPENAIR is never followed by a local wake; cancellation
-also stops the fallback. For those legacy platforms, remote preconditioning must
-leave the vehicle reporting off for proximity to work. Optional local airflow, fan
+also stops the fallback. Locks and ordinary cloud fallback still require confirmed power-off. Optional local airflow, fan
 and seat settings may not be available during a remote session. Keep an independent
 means of access and check the live power state and command route during acceptance.
 
@@ -189,6 +189,27 @@ After the phone collector stops, Proximity does not request phone reconnects
 for the disabled roster. Other Bluetooth users or the firmware may still
 connect independently. A phone-only setup cannot use this mode in place of
 a supported physical key fob.
+
+### Key fob proximity in Automations
+
+On supported vehicles, **Key Fob Proximity** is a separate trigger and condition
+with Near, Away and Unknown values. Enable Proximity and physical key fob
+detection, then leave Learning mode only after supervised observation. Neither
+a trusted phone nor key fob departure locking is required. Near is recent
+vehicle-reported detection, not a continuous distance measurement. A confirmed
+unlock can retain Near for entry for up to 15 seconds from the detection while
+fresh scope/heartbeats continue. Relocking, power-on, invalid or stale evidence
+end the entry window. Away requires a fresh vehicle absence report; silence
+does not imply Away. Expired evidence is hidden without a new trigger edge;
+actual source loss or an ineligible scope invalidates previously seen evidence.
+After a confirmed Proximity lock, Near is suppressed until a fresh native Away
+or the configured post-lock quiet deadline. BYD100F and the D50F experiment
+do not publish actionable evidence.
+
+For arrival power-on, use Near together with confirmed power Off, central lock
+Unlocked, driver door Open and an arrival-only arm/disarm variable. Start with
+a non-actuating rule and validate the signal and timing on the parked vehicle
+before enabling power-on. Do not use this signal alone to lock or power off.
 
 ### Can phone proximity work without a connection?
 

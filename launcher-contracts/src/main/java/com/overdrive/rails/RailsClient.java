@@ -86,6 +86,14 @@ public final class RailsClient {
         void onCommandResult(@NonNull CommandResult result);
     }
 
+    /**
+     * lv2-contribcore: whether core, signed with another key than this app, may be bound all the same. Asked on the
+     * client's thread before each bind; the launcher trusts a contributor's own core this way.
+     */
+    public interface CoreTrust {
+        boolean trusts(@NonNull PackageManager pm);
+    }
+
     /** A rails extension's binder as it comes and goes. */
     public interface ExtensionListener {
         /**
@@ -171,6 +179,7 @@ public final class RailsClient {
     private int workerReason = REASON_STOPPED;
     private final VehicleSnapshot saveScratch = new VehicleSnapshot();
     private final ArraySet<String> extensionNames = new ArraySet<>();
+    private volatile CoreTrust coreTrust;
 
     public RailsClient(@NonNull Context context) {
         Context a = context.getApplicationContext();
@@ -192,6 +201,14 @@ public final class RailsClient {
     }
 
     // ── Public API (main thread) ─────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * lv2-contribcore: also binds a core signed with another key when {@code trust} says so (null: only a core signed
+     * like this app, as before). Set it before {@link #connect()}.
+     */
+    public void setCoreTrust(@Nullable CoreTrust trust) {
+        coreTrust = trust;
+    }
 
     /** Starts connecting; the cached snapshot (if any) is delivered at once. Idempotent. */
     @MainThread
@@ -651,7 +668,7 @@ public final class RailsClient {
             worker.postDelayed(retryBind, backoff(bindAttempts++));
             return;
         }
-        if (signer != PackageManager.SIGNATURE_MATCH) {
+        if (signer != PackageManager.SIGNATURE_MATCH && !trusted(pm)) {
             setState(State.CONNECTING, REASON_REFUSED);
             worker.postDelayed(retryBind, REFUSED_RETRY_MS);
             return;
@@ -676,6 +693,17 @@ public final class RailsClient {
             return;
         }
         if (core == null) setState(State.CONNECTING, REASON_BINDING);
+    }
+
+    /** lv2-contribcore: the app's {@link CoreTrust} says core may be bound although it is signed otherwise. */
+    private boolean trusted(PackageManager pm) {
+        CoreTrust t = coreTrust;
+        if (t == null) return false;
+        try {
+            return t.trusts(pm);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private void unbind() {

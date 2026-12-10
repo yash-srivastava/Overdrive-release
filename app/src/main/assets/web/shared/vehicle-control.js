@@ -200,6 +200,25 @@ var VC = {
         this.bindRemoteKeyDiagControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
+        // Simple hides the Diagnostics tab, so the new interface reads its options for the "Custom settings
+        // active" note: now with the cached mode, or when the car's answer arrives. Classic waits for the tab.
+        var vc = this, shellUi = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+        if (shellUi) {
+            var readDiag = function () { if (shellUi() && !vc._rkdiagLoaded) vc.fetchRemoteKeyDiag(); };
+            readDiag();
+            window.addEventListener('od:ui-mode', function () {
+                readDiag();
+                // A switch to Simple reads the engine sound now rather than at the next AC current tick.
+                if (shellUi() === 'simple') vc.fetchEngineSoundState();
+            });
+            // Show in the note opens the closed panel that holds a revealed setting (AC current in Charging).
+            document.addEventListener('od:reveal', function (e) {
+                var row = e.target && e.target.closest ? e.target.closest('.vc-panel-row') : null;
+                if (row && vc._activePanel !== row.id) {
+                    vc.togglePanel(row.id, document.querySelector('.vc-tab[data-panel="' + row.id + '"]'));
+                }
+            });
+        }
         this.startStateSync();
         this.startAcChargeCurrentSync();
         this.startCloudStatusSync();
@@ -2489,6 +2508,7 @@ var VC = {
             if (hint) hint.style.display = 'none';
             if (engineRow) engineRow.style.display = data.supported ? '' : 'none';
             self.vehicleState.engineSoundOn = data.on === true;
+            self._engineSoundKnown = true;
             if (typeof data.preset === 'number' && data.preset >= 1) {
                 self.vehicleState.enginePreset = data.preset;
             }
@@ -2507,6 +2527,11 @@ var VC = {
         if (toggle) {
             if (this.vehicleState.engineSoundOn) toggle.classList.add('active');
             else toggle.classList.remove('active');
+        }
+        // Simple hides the Sound tab; the note counts the engine sound while it is on, once known.
+        var shell = window.OverdriveAppShell, tab = document.querySelector('.vc-tab[data-panel="panelSound"]');
+        if (this._engineSoundKnown && shell && shell.setCustomized && tab) {
+            shell.setCustomized('engineSound', this.vehicleState.engineSoundOn ? [tab] : []);
         }
     },
 
@@ -3460,7 +3485,7 @@ var VC = {
         this.bindBtn('btnEngineToggle', function() {
             var next = !self.vehicleState.engineSoundOn;
             self.apiPost('/api/audio/engine-sound', { on: next, preset: self.vehicleState.enginePreset || 1 }).then(function(r) {
-                if (r.success) { self.vehicleState.engineSoundOn = next; self.updateEngineSoundUI(); }
+                if (r.success) { self.vehicleState.engineSoundOn = next; self._engineSoundKnown = true; self.updateEngineSoundUI(); }
                 self.toastFromResult(r, BYD.i18n.t('vehicle.engine_sound'), BYD.i18n.t('vehicle.avas_failed'));
             });
         });
@@ -5705,6 +5730,8 @@ var VC = {
         if (tab) {
             var nonDefault = (format && format.value === 'dynamic') || data.mcuReadyGate === false;
             if (nonDefault) tab.classList.add('has-active'); else tab.classList.remove('has-active');
+            var shell = window.OverdriveAppShell;
+            if (shell && shell.setCustomized) shell.setCustomized('remoteKey', nonDefault ? [tab] : []);
         }
         return true;
     },
@@ -6521,6 +6548,14 @@ var VC = {
                 || state.supported !== true
                 || state.available !== true;
         }
+        // Simple hides this section; the note counts a limit below Max (5). An unread or failed read
+        // reports nothing, so the note neither flickers nor clears on a parked DiLink 5 null.
+        var shell = window.OverdriveAppShell;
+        if (shell && shell.setCustomized && section) {
+            if (state.supported === false || state.state === 5) shell.setCustomized('acCurrent', []);
+            else if (state.supported === true && state.available === true
+                    && state.state >= 1 && state.state <= 4) shell.setCustomized('acCurrent', [section]);
+        }
     },
 
     /**
@@ -6582,10 +6617,15 @@ var VC = {
         if (this.acChargeCurrentInterval) {
             clearInterval(this.acChargeCurrentInterval);
         }
-        this.fetchAcChargeCurrentLimit();
-        this.acChargeCurrentInterval = setInterval(function() {
+        // Simple hides the Sound tab, so its note follows the engine sound on this cadence too
+        // (boot, every 15 s, back on the page, reconnect); classic and Advanced read it on the tab.
+        var tick = function() {
             self.fetchAcChargeCurrentLimit();
-        }, 15 * 1000);
+            var ui = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+            if (ui && ui() === 'simple') self.fetchEngineSoundState();
+        };
+        tick();
+        this.acChargeCurrentInterval = setInterval(tick, 15 * 1000);
     },
 
     fetchAcChargeCurrentLimit: function() {

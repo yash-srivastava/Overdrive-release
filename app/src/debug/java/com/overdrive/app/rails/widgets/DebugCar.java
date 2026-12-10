@@ -29,6 +29,9 @@ import java.util.Calendar;
  * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
  * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
  * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
+ * lv2-ambientaccent: {@code ambient1} … {@code ambient31} lights the car's ambient light in that colour of BYD's 31,
+ * {@code ambientoff} switches it off (its colours stay known), {@code ambient7of7} is a 7-colour DiLink 5 car's colour 7
+ * of its named seven, and {@code ambientunknown} a trim whose palette isn't known; without one, the real collector's.
  * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
@@ -229,9 +232,38 @@ public final class DebugCar implements DebugCarHooks {
         // lv2-drive2: the modifiers
         if (phev) o.phev = VehicleSnapshot.YES; // (the bundled Seal stays the model: nothing to download)
         if (has("rhd")) o.rightHandDrive = VehicleSnapshot.YES;
+        ambient(o); // lv2-ambientaccent
         o.recording = VehicleSnapshot.NO;
         o.thermalLevel = VehicleSnapshot.THERMAL_NORMAL;
         o.socTempC = 52f;
+    }
+
+    /** lv2-ambientaccent: the scene's ambient light ("ambient12", "ambientoff", "ambient3of7", "ambientunknown"). */
+    private void ambient(VehicleSnapshot o) {
+        String sc = scene;
+        if (sc == null) return;
+        for (String w : sc.split("\\s+")) {
+            if (!w.startsWith("ambient")) continue;
+            String v = w.substring(7);
+            if (v.equals("unknown")) {
+                o.ambientPalette = null;
+                o.ambientArgb = 0;
+                return;
+            }
+            boolean seven = v.endsWith("of7");
+            int[] palette = seven ? com.overdrive.app.byd.light.AmbientPalette.carPalette(7, true, null)
+                    : com.overdrive.app.byd.light.AmbientPalette.AMBIENT_ARGB;
+            int index = -1;
+            try {
+                index = v.equals("off") ? 0 : Integer.parseInt(seven ? v.substring(0, v.length() - 3) : v);
+            } catch (NumberFormatException notOne) {
+                continue;
+            }
+            o.ambientPalette = palette;
+            o.ambientArgb = com.overdrive.app.byd.light.AmbientPalette.shownArgb(index > 0, index, index > 0 ? 1 : 0,
+                    palette);
+            return;
+        }
     }
 
     // lv2-power: the "bus" car's collector readings, made again at the collector's 5 s poll (feed thread only)

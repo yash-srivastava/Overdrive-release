@@ -288,9 +288,11 @@ public final class BluetoothAccessMonitor {
             if (!persisted.optBoolean("keepBluetoothOn")) return "shared_bluetooth_off";
             if (UnifiedConfigManager.isVehicleOnOnlyMode()) return "vehicle_on_only";
             int power = VehiclePowerReader.readNow(context);
-            return power == 0 || persisted.optBoolean(Sealion7Preheat.SETTING)
-                    && DiLink5DaemonPowerReader.preheatReconnectAllowed()
-                    ? null : power > 0 ? "vehicle_on" : "power_unknown";
+            if (power == 0) return null;
+            if (persisted.optBoolean(Sealion7Preheat.SETTING) && Sealion7Preheat.selected()
+                    && DiLink5DaemonPowerReader.preheatReconnectAllowed()) return null;
+            if (power > 0 && AcParkedProximity.allowsUnlockFromAppProcess(power)) return null;
+            return power > 0 ? "vehicle_on" : "power_unknown";
         } catch (Throwable unavailable) { return "settings_unavailable"; }
     }
 

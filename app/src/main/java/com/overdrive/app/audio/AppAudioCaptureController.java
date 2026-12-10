@@ -310,12 +310,16 @@ public class AppAudioCaptureController {
      */
     public static boolean setCaptureSource(String micSource) {
         synchronized (OWNER_LOCK) {
-            int source = audioSourceFor(micSource);
-            if (source == requestedAudioSource) return true;
-            requestedAudioSource = source;
-            // A new request gets a fresh try, even of an input that was refused earlier.
-            failedAudioSource = -1;
-            return reconcileOwnerLocked();
+            try {
+                int source = audioSourceFor(micSource);
+                if (source == requestedAudioSource) return true;
+                requestedAudioSource = source;
+                // A new request gets a fresh try, even of an input that was refused earlier.
+                failedAudioSource = -1;
+                return reconcileOwnerLocked();
+            } finally {
+                tellMicUseLocked();
+            }
         }
     }
 
@@ -364,8 +368,12 @@ public class AppAudioCaptureController {
      */
     public static boolean setRecordingDemand(boolean wanted) {
         synchronized (OWNER_LOCK) {
-            recordingDemand = wanted;
-            return reconcileOwnerLocked();
+            try {
+                recordingDemand = wanted;
+                return reconcileOwnerLocked();
+            } finally {
+                tellMicUseLocked();
+            }
         }
     }
 
@@ -376,10 +384,14 @@ public class AppAudioCaptureController {
     public static boolean setListenerDemand(
             boolean wanted, boolean diPlusCompatibility) {
         synchronized (OWNER_LOCK) {
-            listenerDemand = wanted;
-            listenerNavRoutingCompatibility =
-                    wanted && diPlusCompatibility;
-            return reconcileOwnerLocked();
+            try {
+                listenerDemand = wanted;
+                listenerNavRoutingCompatibility =
+                        wanted && diPlusCompatibility;
+                return reconcileOwnerLocked();
+            } finally {
+                tellMicUseLocked();
+            }
         }
     }
 
@@ -398,8 +410,12 @@ public class AppAudioCaptureController {
      */
     public static boolean setWakeSink(com.overdrive.app.voice.audio.PcmSink sink) {
         synchronized (OWNER_LOCK) {
-            wakeSink = sink;
-            return reconcileOwnerLocked();
+            try {
+                wakeSink = sink;
+                return reconcileOwnerLocked();
+            } finally {
+                tellMicUseLocked();
+            }
         }
     }
 
@@ -408,6 +424,61 @@ public class AppAudioCaptureController {
             if (wakeSink == null) return false;
             if (arrayCapture != null && arrayCapture.isRunning()) return true;
             return owner != null && owner.isRunning();
+        }
+    }
+
+    /** {@link #micUse}: the capture runs for a recording's cabin audio. */
+    public static final int MIC_RECORDING = 1;
+    /** {@link #micUse}: the capture runs for the web console's cabin listener. */
+    public static final int MIC_LISTENER = 2;
+    /** {@link #micUse}: a capture (the shared one or the car's input) feeds the voice assistant. */
+    public static final int MIC_VOICE = 4;
+
+    private static volatile Runnable micListener;
+    /** The last {@link #micUse} the listener was told of, or -1. OWNER_LOCK. */
+    private static int micUseTold = -1;
+
+    /**
+     * What OverDrive's microphone is open for now, for the status pill and the home's MIC chip: {@link #MIC_RECORDING},
+     * {@link #MIC_LISTENER} and {@link #MIC_VOICE}, each only while a capture serving it actually runs; 0 when closed.
+     */
+    public static int micUse() {
+        synchronized (OWNER_LOCK) {
+            return micUseLocked();
+        }
+    }
+
+    private static int micUseLocked() {
+        AppAudioCaptureController o = owner;
+        boolean up = o != null && o.isRunning();
+        int use = 0;
+        if (recordingDemand && up && o.recordForMuxing) use |= MIC_RECORDING;
+        if (listenerDemand && up && o.listenerEnabled.get()) use |= MIC_LISTENER;
+        CarArrayCapture array = arrayCapture;
+        if (wakeSink != null && (array != null && array.isRunning() || up && o.pcmSink == wakeSink)) use |= MIC_VOICE;
+        return use;
+    }
+
+    /**
+     * [listener] runs whenever {@link #micUse} changes as a demand comes or goes or the input changes; null for none.
+     * It runs on the thread that made the change, holding this class's lock, so it must only post. A capture that
+     * stops by itself is seen at the status overlay's next poll.
+     */
+    public static void setMicListener(Runnable listener) {
+        micListener = listener;
+    }
+
+    /** Tells the listener when what the microphone is open for changed. OWNER_LOCK held. */
+    private static void tellMicUseLocked() {
+        int use = micUseLocked();
+        if (use == micUseTold) return;
+        micUseTold = use;
+        Runnable l = micListener;
+        if (l == null) return;
+        try {
+            l.run();
+        } catch (Throwable t) {
+            Log.w(TAG, "mic listener failed: " + t.getMessage());
         }
     }
 

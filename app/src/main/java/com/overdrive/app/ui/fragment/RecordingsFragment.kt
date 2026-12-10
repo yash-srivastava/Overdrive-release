@@ -49,6 +49,7 @@ import com.overdrive.app.ui.util.RecordingScanner
 import com.overdrive.app.ui.util.RecordingUiText
 import com.overdrive.app.ui.util.RecordingsApiClient
 import com.overdrive.app.ui.util.navigateDrillDown
+import com.overdrive.app.ui.widget.AppToast
 import com.overdrive.app.ui.widget.Skeleton
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
@@ -230,6 +231,17 @@ class RecordingsFragment : Fragment() {
     /** List chrome the timeline hid, with the visibility each had. */
     private val timelineHiddenViews = mutableMapOf<View, Int>()
 
+    // -------- Videos | Events (#1656) --------
+    /** recordings.listGroupBy: the local copy until the saved value loads, then the server's. */
+    private var groupSaved = "video"
+    private var groupLoaded = false
+    private var groupWriting = false
+    /** Last known from the daemon; Events shows only when the car has dashcam clips. */
+    private var hasDashcam = false
+    /** Whether the last list reply was grouped; null while a request is on its way. */
+    private var groupEffective: Boolean? = null
+    private var appToast: AppToast? = null
+
     enum class Source { ALL, DASHCAM, REPLAYS, SURVEILLANCE }
 
     private val isLandscape: Boolean
@@ -300,6 +312,13 @@ class RecordingsFragment : Fragment() {
         skeleton = Skeleton(view).apply {
             bind(R.id.tvRecordingsSummarySkeleton, view.findViewById(R.id.tvRecordingsSummary))
         }
+        appToast = AppToast(view)
+        // Local copies first, so the first request is already grouped; the server value wins.
+        groupSaved = TimelinePrefs.listGroupBy(requireContext())
+        hasDashcam = TimelinePrefs.hasDashcamClips(requireContext())
+        // A write the last view left pending went with it: read the saved value again.
+        groupLoaded = false
+        groupWriting = false
         attachLibraryFragment()
         setupSegmentedControl(view)
         setupSettingsAction(view)
@@ -398,6 +417,7 @@ class RecordingsFragment : Fragment() {
             onListChanged = null
             onContentChanged = null
             onClearAllFiltersRequested = null
+            onGroupReply = null
             selectionHost = null
         }
         (childFragmentManager.findFragmentByTag(TAG_INLINE_PLAYER) as? VideoPlayerFragment)?.apply {
@@ -407,6 +427,8 @@ class RecordingsFragment : Fragment() {
         }
         timelineFragment()?.onDayChanged = null
         timelineHiddenViews.clear()
+        appToast?.cancel()
+        appToast = null
         libraryFragment = null
         skeleton?.cancel()
         skeleton = null
@@ -474,6 +496,14 @@ class RecordingsFragment : Fragment() {
         // tap.
         lib.onContentChanged = {
             refreshCounts()
+        }
+        lib.onGroupReply = { group, dash ->
+            val effective = group == "event"
+            val changed = effective != groupEffective
+            groupEffective = effective
+            if (dash != null) onHasDashcam(dash)
+            view?.let(::renderViewToggle)
+            if (changed) refreshCounts()
         }
         // Empty-state CTA handler. The library's local actor/severity
         // are already cleared inside the library; here we additionally
@@ -582,9 +612,12 @@ class RecordingsFragment : Fragment() {
             places = placeFilter.toSet(),
             placeContains = placeContainsQuery.takeIf { it.isNotEmpty() },
             storages = storageFilter.toSet(),
-            parkingSessionId = parkingSessionId.takeIf { it.isNotEmpty() }
+            parkingSessionId = parkingSessionId.takeIf { it.isNotEmpty() },
+            groupEvents = groupEventsRequested()
         )
     }
+
+    private fun groupEventsRequested() = hasDashcam && groupSaved == "event"
 
     // -----------------------------------------------------------------
     // Inline player
@@ -1731,6 +1764,7 @@ class RecordingsFragment : Fragment() {
         // empty list.
         val sourceAtDispatch = currentSource
         val placeContainsAtDispatch = placeContainsQuery
+        val eventsAtDispatch = groupEventsRequested() && groupEffective == true
 
         executor.execute {
             // /api/recordings/stats — flat counters covering both segments.
@@ -1822,6 +1856,15 @@ class RecordingsFragment : Fragment() {
             val dashcamCount = stats.normalCount + stats.proximityCount
             val replaysCount = stats.replayCount
             val surveillanceCount = stats.sentryCount
+            stats.hasDashcamClips?.let { dash -> mainHandler.post { if (view != null) onHasDashcam(dash) } }
+            // Events mode: "N events" counts moments (an unpaired video is one); size and segments count files.
+            val events = if (!eventsAtDispatch) null else try {
+                val all = RecordingsApiClient.Filter(group = "event")
+                val today = all.copy(date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
+                val total = RecordingsApiClient.fetchRecordings(all, 1, 1)?.takeIf { it.group == "event" }
+                val todays = RecordingsApiClient.fetchRecordings(today, 1, 1)?.takeIf { it.group == "event" }
+                if (total != null && todays != null) total.totalCount.toLong() to todays.totalCount.toLong() else null
+            } catch (_: Throwable) { null }
 
             postCountsToUi(
                 viewRef = viewRef,
@@ -1832,7 +1875,8 @@ class RecordingsFragment : Fragment() {
                 totalToday = stats.totalToday,
                 totalBytes = stats.totalSize,
                 sortedPlaces = sortedPlaces,
-                warming = stats.warming
+                warming = stats.warming,
+                events = events
             )
         }
     }
@@ -1871,7 +1915,9 @@ class RecordingsFragment : Fragment() {
          * authoritative, so the header must say so instead of rendering
          * "0 today · 0 total · 0 B" as fact.
          */
-        indexDown: Boolean = false
+        indexDown: Boolean = false,
+        /** Events mode: (events in total, events today), replacing the file counts in the summary. */
+        events: Pair<Long, Long>? = null
     ) {
         val post = object : Runnable {
             override fun run() {
@@ -1881,7 +1927,13 @@ class RecordingsFragment : Fragment() {
                 skeleton?.markLoaded(R.id.tvRecordingsSummarySkeleton)
                 val sizeText = Formatter.formatShortFileSize(activeCtx, totalBytes)
 
-                val baseSummary = activeCtx.getString(
+                val baseSummary = if (events != null) activeCtx.resources.getQuantityString(
+                    R.plurals.recordings_summary_events,
+                    events.first.toInt(),
+                    events.second.toInt(),
+                    events.first.toInt(),
+                    sizeText
+                ) else activeCtx.getString(
                     R.string.recordings_summary_format,
                     totalToday.toInt(),
                     totalCount.toInt(),
@@ -2145,12 +2197,15 @@ class RecordingsFragment : Fragment() {
             }
         }
         val toggle = root.findViewById<MaterialButtonToggleGroup>(R.id.recViewToggle) ?: return
-        suppressViewToggle = true
-        toggle.check(if (timelineMode) R.id.btnViewTimeline else R.id.btnViewList)
-        suppressViewToggle = false
+        renderViewToggle(root)
+        loadListGroup(0)
         toggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || suppressViewToggle) return@addOnButtonCheckedListener
             val wantTimeline = checkedId == R.id.btnViewTimeline
+            // Videos and Events both open the list; Timeline never touches the saved choice.
+            if (!wantTimeline && hasDashcam) {
+                setListGroup(root, if (checkedId == R.id.btnViewEvents) "event" else "video")
+            }
             if (wantTimeline == timelineMode) return@addOnButtonCheckedListener
             context?.let { TimelinePrefs.setTimelineRemembered(it, wantTimeline) }
             if (wantTimeline) {
@@ -2193,6 +2248,110 @@ class RecordingsFragment : Fragment() {
         timelineEndMs = -1L
     }
 
+    /**
+     * Videos | Events | Timeline when the car has dashcam clips, else List | Timeline as before. Videos and Events
+     * wait (dimmed) for the saved choice and for a write in flight; the way back from the Timeline never waits.
+     */
+    private fun renderViewToggle(root: View) {
+        val toggle = root.findViewById<MaterialButtonToggleGroup>(R.id.recViewToggle) ?: return
+        val list = root.findViewById<MaterialButton>(R.id.btnViewList) ?: return
+        val events = root.findViewById<MaterialButton>(R.id.btnViewEvents) ?: return
+        events.visibility = if (hasDashcam) View.VISIBLE else View.GONE
+        list.setText(if (hasDashcam) R.string.rec_view_videos else R.string.timeline_tab_list)
+        val ready = !hasDashcam || (groupLoaded && !groupWriting)
+        val back = if (!timelineMode) null else if (groupSaved == "event") events else list
+        for (b in listOf(list, events)) {
+            b.isEnabled = ready || b == back
+            b.alpha = if (b.isEnabled) 1f else DISABLED_ACTION_ALPHA
+        }
+        // While a reply is on its way the saved choice shows, so the switch doesn't flicker.
+        val checked = when {
+            timelineMode -> R.id.btnViewTimeline
+            hasDashcam && groupSaved == "event" && groupEffective != false -> R.id.btnViewEvents
+            else -> R.id.btnViewList
+        }
+        if (toggle.checkedButtonId != checked) {
+            suppressViewToggle = true
+            toggle.check(checked)
+            suppressViewToggle = false
+        }
+    }
+
+    /** Applies [change]; when it flips whether the list asks for events, the list is requested again. */
+    private fun regroup(change: () -> Unit) {
+        val before = groupEventsRequested()
+        change()
+        if (before != groupEventsRequested()) {
+            groupEffective = null
+            libraryFragment?.let { applyAllFiltersTo(it) }
+        }
+    }
+
+    /** The daemon's answer on dashcam clips. */
+    private fun onHasDashcam(dash: Boolean) {
+        if (dash == hasDashcam) return
+        regroup { hasDashcam = dash }
+        context?.let { TimelinePrefs.setHasDashcamClips(it, dash) }
+        view?.let(::renderViewToggle)
+    }
+
+    /** Reads recordings.listGroupBy; Videos and Events stay dimmed until it is in (retried a few times). */
+    private fun loadListGroup(attempt: Int) {
+        val executor = metricsExecutor ?: return
+        executor.execute {
+            val saved = RecordingsApiClient.fetchListGroupBy()
+            mainHandler.post {
+                val root = view ?: return@post
+                if (saved == null) {
+                    if (attempt < 3) mainHandler.postDelayed({ if (view != null) loadListGroup(attempt + 1) }, 3_000L * (attempt + 1))
+                    return@post
+                }
+                groupLoaded = true
+                if (!groupWriting && saved != groupSaved) {
+                    regroup { groupSaved = saved }
+                    context?.let { TimelinePrefs.setListGroupBy(it, saved) }
+                }
+                renderViewToggle(root)
+            }
+        }
+    }
+
+    /** Videos or Events, saved for app and web: one write at a time; a failed one is undone. */
+    private fun setListGroup(root: View, group: String) {
+        if (!groupLoaded || groupWriting || group == groupSaved) {
+            renderViewToggle(root)
+            return
+        }
+        val executor = metricsExecutor ?: return
+        val before = groupSaved
+        fun show(value: String) {
+            groupSaved = value
+            groupEffective = null
+            context?.let { TimelinePrefs.setListGroupBy(it, value) }
+            if (libraryFragment?.isSelectingFromHost() == true) libraryFragment?.exitSelectionFromHost()
+            libraryFragment?.let { applyAllFiltersTo(it) }
+        }
+        groupWriting = true
+        show(group)
+        renderViewToggle(root)
+        executor.execute {
+            val ok = RecordingsApiClient.saveListGroupBy(group)
+            mainHandler.post {
+                if (view == null) return@post
+                groupWriting = false
+                val ctx = context ?: return@post
+                if (!ok) {
+                    show(before)
+                    appToast?.show(getString(R.string.rec_view_save_failed), AppToast.Kind.ERROR)
+                } else if (group == "event" && TimelinePrefs.takeEventsFirstNote(ctx)) {
+                    appToast?.show(getString(R.string.rec_view_events_first), AppToast.Kind.INFO, 5_000L)
+                }
+                view?.let(::renderViewToggle)
+                refreshCounts()
+            }
+        }
+    }
+
     private fun timelineFragment(): TimelineFragment? =
         childFragmentManager.findFragmentByTag(TAG_TIMELINE) as? TimelineFragment
 
@@ -2225,6 +2384,7 @@ class RecordingsFragment : Fragment() {
             runCatching { libraryFragment?.exitSelectionFromHost() }
         }
         timelineMode = true
+        renderViewToggle(root)
         applyTimelineChrome(root, true)
         val manager = childFragmentManager
         runCatching { manager.executePendingTransactions() }
@@ -2261,6 +2421,7 @@ class RecordingsFragment : Fragment() {
 
     private fun exitTimelineMode(root: View) {
         timelineMode = false
+        renderViewToggle(root)
         val manager = childFragmentManager
         runCatching { manager.executePendingTransactions() }
         timelineFragment()?.let { tl ->

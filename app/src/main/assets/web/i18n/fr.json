@@ -4941,6 +4941,7 @@
     "confirm_powerOn": "Mettre la voiture en marche ?",
     "confirm_run": "Exécuter cette action ?",
     "confirm_config": "Enregistrer cette modification ?",
+    "confirm_backup": "Exporter une sauvegarde ?",
     "confirm_settings": "Modifier les réglages de la protection ?",
     "confirm_screenControl": "Contrôler l'écran de la voiture ?",
     "confirm_keyInject": "Envoyer une touche à l'écran de la voiture ?",

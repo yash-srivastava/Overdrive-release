@@ -7431,6 +7431,7 @@
     "confirm_powerOn": "Укључити возило?",
     "confirm_run": "Покренути ову радњу?",
     "confirm_config": "Сачувати ову промену?",
+    "confirm_backup": "Извести резервну копију?",
     "confirm_settings": "Променити подешавања заштите?",
     "confirm_screenControl": "Управљати екраном возила?",
     "confirm_keyInject": "Послати тастер на екран возила?",

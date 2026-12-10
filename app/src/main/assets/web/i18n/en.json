@@ -2907,7 +2907,10 @@
     "telemetry_field_vin": "VIN",
     "values_rejected_all": "No changes applied — values rejected: {fields}",
     "kept_old_values": "{applied} — but kept old values for: {fields}",
-    "settings_not_loaded": "Could not read the saved recording settings — reload the page before changing them."
+    "settings_not_loaded": "Could not read the saved recording settings — reload the page before changing them.",
+    "list_card_title": "Recordings list",
+    "list_advanced": "Show advanced options",
+    "list_advanced_desc": "Shows file names, and lets you share, lock or delete each video of an event on its own."
   },
   "events": {
     "player_volume": "Volume",
@@ -3079,7 +3082,46 @@
     "playlist_unwatched_only": "Skip watched clips",
     "playlist_no_unwatched": "No matching unwatched clips",
     "playlist_end": "End of playlist",
-    "playlist_failed": "Could not continue playlist. Try again."
+    "playlist_failed": "Could not continue playlist. Try again.",
+    "view_videos": "Videos",
+    "view_events": "Events",
+    "view_events_desc": "Shows each moment once, with its dashcam front video",
+    "view_group_aria": "Recordings view",
+    "view_events_first": "Dashcam front videos are now inside their events",
+    "view_save_failed": "Couldn't save this choice. Try again.",
+    "event_count": {
+      "one": "{count} event",
+      "other": "{count} events"
+    },
+    "event_badge": "+ Dashcam front",
+    "event_badge_aria": "Includes the dashcam front video",
+    "event_pending": "Dashcam front · joins its event shortly",
+    "download_event": "Download both videos",
+    "delete_event_title": "Delete this event?",
+    "delete_event_body": "Deletes the 360° video and its dashcam front video. This can't be undone.",
+    "delete_event_body_overlap": "Deletes the 360° video and its dashcam front video. The next event also loses its first few seconds of dashcam front. This can't be undone.",
+    "delete_event_confirm": "Delete event",
+    "delete_events_title": {
+      "one": "Delete {count} event?",
+      "other": "Delete {count} events?"
+    },
+    "delete_events_body": "Their dashcam front videos are deleted too. Where one runs into the next event, that event loses its first few seconds of dashcam front. This can't be undone.",
+    "delete_events_body_plain": "Their dashcam front videos are deleted too. This can't be undone.",
+    "event_deleted": "Event deleted",
+    "events_deleted": {
+      "one": "{count} event deleted",
+      "other": "{count} events deleted"
+    },
+    "event_delete_failed": "Couldn't delete this event. Try again.",
+    "event_front_left": "Couldn't delete the dashcam front video. It now shows on its own.",
+    "select_limit": "You can select up to {max} events at a time.",
+    "front_starts_later": "Dashcam front starts {seconds} s later",
+    "delete_this_video_only": "Delete this video only",
+    "delete_360_only_title": "Delete only the 360° video?",
+    "delete_360_only_body": "The dashcam front video stays and shows on its own. This can't be undone.",
+    "delete_front_only_title": "Delete only the dashcam front video?",
+    "delete_front_only_body": "The 360° video stays. This can't be undone.",
+    "delete_video_confirm": "Delete video"
   },
   "surveillance": {
     "deterrent_zone": "Deterrent zone",
@@ -4689,7 +4731,15 @@
   "ui_mode": {
     "new_interface": "New interface (experimental)",
     "back_to_classic": "Back to classic",
-    "show_advanced": "Show advanced options"
+    "show_advanced": "Show advanced options",
+    "custom_title": "Custom settings active",
+    "custom_count": {
+      "one": "{count} advanced setting differs from default",
+      "other": "{count} advanced settings differ from default"
+    },
+    "custom_show": "Show",
+    "custom_hide": "Hide",
+    "custom_tag": "Changed from default"
   },
   "backup": {
     "section_title": "Backup & Restore",
@@ -5836,6 +5886,9 @@
     "text_model": "Text model",
     "base_url": "Provider base URL",
     "base_url_hint": "HTTPS is recommended. HTTP is accepted for a trusted local compatible endpoint.",
+    "custom_headers": "Additional request headers",
+    "custom_headers_hint": "Optional. One per line as Name: value, for compatible endpoints that need extra routing or session headers. Values are stored encrypted; a name without a value keeps the saved one. Authorization and Content-Type are set automatically.",
+    "custom_headers_invalid": "Use one header per line as Name: value, or Name: to keep the saved value.",
     "api_key": "API key",
     "max_tokens": "Maximum output tokens",
     "realtime_model": "Realtime voice model (optional)",
@@ -6701,7 +6754,22 @@
     "opt_2h": "2 h",
     "opt_4h": "4 h",
     "kit_saved": "Saved to {path}",
-    "kit_save_failed": "Could not save the file"
+    "kit_save_failed": "Could not save the file",
+    "lock_event": "Lock event",
+    "unlock_event": "Unlock event",
+    "lock_front_too": "Lock dashcam front video too",
+    "lock_360_too": "Lock 360° video too",
+    "event_no_room_title": "Can't lock this event",
+    "event_no_room_body": "Locking an event keeps {needed} videos, but SafeKeep has room for only {fits}. Unlock a recording or raise the limit in SafeKeep.",
+    "event_locked_toast": "Event locked — both videos kept on the car and uploaded first",
+    "partly_360": "Partly locked · only the 360° video is kept",
+    "partly_front": "Partly locked · only the dashcam front video is kept",
+    "badge_partly": "Partly locked",
+    "line_360": "360° video",
+    "line_front": "Dashcam front video",
+    "is_locked": "Locked",
+    "not_locked": "Not locked",
+    "lock_360_only": "Lock 360° only"
   },
   "voice_assistant": {
     "command_language": "Command language",
@@ -8600,6 +8668,7 @@
     "confirm_powerOn": "Switch the car on?",
     "confirm_run": "Run this action?",
     "confirm_config": "Save this change?",
+    "confirm_backup": "Export a backup?",
     "confirm_settings": "Change the lock settings?",
     "confirm_screenControl": "Control the car screen?",
     "confirm_keyInject": "Send a key to the car screen?",

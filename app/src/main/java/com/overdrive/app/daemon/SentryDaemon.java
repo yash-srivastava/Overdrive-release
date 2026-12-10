@@ -61,7 +61,7 @@ public class SentryDaemon {
 
         // "Vehicle ON only" parked gate. While the parked-shutdown marker exists the
         // stack is intentionally terminated for the parked window; this daemon would
-        // otherwise switch Wi-Fi on and run a `dumpsys` every 15 s on a car that is
+        // otherwise switch Wi-Fi on and probe the location service every 15 s on a car that is
         // meant to sleep. The marker is erased by acc_sentry_daemon (the ACC judge) on
         // the real ACC-on or by a recovery trigger, after which the normal launch path
         // starts us again. An explicit user Start erases it before launching, so the
@@ -505,7 +505,33 @@ public class SentryDaemon {
     private static String APP_PKG() { return APP_PACKAGE_NAME(); }
     private static final long LOCATION_CHECK_INTERVAL_MS = 15000; // 15 seconds
     private static volatile boolean locationMonitorEnabled = false;
-    
+
+    private static volatile boolean binderMissLogged = false;
+
+    /**
+     * True only when ActivityManager lists the location service with a live process; false means
+     * "ask dumpsys". A plain binder call, bounded by the system_server watchdog rather than execShell's cap.
+     */
+    private static boolean isLocationServiceListedRunning() {
+        try {
+            Context c = appContext;
+            Object service = c == null ? null : c.getSystemService(Context.ACTIVITY_SERVICE);
+            if (!(service instanceof android.app.ActivityManager)) return false;
+            java.util.List<android.app.ActivityManager.RunningServiceInfo> list =
+                    ((android.app.ActivityManager) service).getRunningServices(Integer.MAX_VALUE);
+            if (list == null) return false;
+            return list.stream().anyMatch(info -> info != null && info.service != null
+                    && isLocationService(info.service.flattenToShortString(), info.pid));
+        } catch (Throwable unavailable) {
+            return false;
+        }
+    }
+
+    /** The location service runs when it is listed with a process (pid > 0, i.e. app=ProcessRecord). */
+    static boolean isLocationService(String component, int pid) {
+        return pid > 0 && LOCATION_SERVICE_NAME.equals(component);
+    }
+
     /**
      * Start Location Sidecar monitoring thread.
      * Checks every 15 seconds if LocationSidecarService is running and restarts it if needed.
@@ -544,12 +570,19 @@ public class SentryDaemon {
                         return;
                     }
 
-                    // Check if Location service is running
-                    String result = execShell("dumpsys activity services " + LOCATION_SERVICE_NAME + " 2>/dev/null");
-                    
-                    boolean isRunning = result.contains("ServiceRecord") &&
-                                       result.contains("app=ProcessRecord") &&
-                                       !result.contains("app=null");
+                    // One binder call answers "running" without a shell; only a negative
+                    // (or no ActivityManager) pays for the dumpsys check before any restart.
+                    boolean isRunning = isLocationServiceListedRunning();
+                    if (!isRunning) {
+                        String result = execShell("dumpsys activity services " + LOCATION_SERVICE_NAME + " 2>/dev/null");
+                        isRunning = result.contains("ServiceRecord") &&
+                                    result.contains("app=ProcessRecord") &&
+                                    !result.contains("app=null");
+                        if (isRunning && !binderMissLogged) {
+                            binderMissLogged = true;
+                            log("Location Monitor: ActivityManager list misses the location service; using dumpsys");
+                        }
+                    }
 
                     if (!isRunning) {
                         // GATE (G6): in "Vehicle ON only" mode, don't re-exec shell +

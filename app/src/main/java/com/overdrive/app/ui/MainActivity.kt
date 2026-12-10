@@ -607,13 +607,16 @@ open class MainActivity : AppCompatActivity() {
         setIntent(intent)
         val parsed = NavigateTarget.parse(raw) ?: return
         val target = parsed.page
-        if (target == "assistant_briefing") {
-            // Trip Briefing's "Name this place": the Assistant page, opened on its Trip Briefing tab.
+        if (target == "assistant_briefing" || target == "assistant_voice") {
+            // Trip Briefing's "Name this place": the Assistant page, opened on its Trip Briefing tab. The home's MIC chip
+            // while only the voice assistant has the microphone: the same page at the voice assistant's settings (its
+            // "voice" tab is the Provider tab scrolled to that card).
+            val tab = if (target == "assistant_voice") "voice" else "briefing"
             val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
             if (navController.currentDestination?.id == R.id.genAiFragment &&
                 open?.view != null && open.isForPagePath("/assistant")
             ) {
-                open.showPagePath("/assistant#briefing")
+                open.showPagePath("/assistant#$tab")
                 return
             }
             // The tab goes in its own argument so no #briefing pins later reloads to it.
@@ -621,7 +624,21 @@ open class MainActivity : AppCompatActivity() {
                 R.id.genAiFragment,
                 android.os.Bundle().apply {
                     putString("page_path", "/assistant")
-                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "briefing")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, tab)
+                },
+            )
+            return
+        }
+        // The home's MIC chip while the web console listens to the cabin: Settings at its Status overlay section, whose
+        // Remote communication card has the listener's switch.
+        if (target == "remote_communication") {
+            navigateToRailDestination(
+                R.id.settingsFragment,
+                android.os.Bundle().apply {
+                    putString(
+                        com.overdrive.app.ui.fragment.SettingsFragment.KEY_SECTION,
+                        com.overdrive.app.ui.fragment.SettingsFragment.SECTION_OVERLAY,
+                    )
                 },
             )
             return
@@ -4874,6 +4891,9 @@ open class MainActivity : AppCompatActivity() {
             "sealion7" -> "BYD Sealion 7"
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
+            "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
+                "BYD King GS / Destroyer 05"
             else -> modelId.replaceFirstChar { it.uppercase() }
         }
     }

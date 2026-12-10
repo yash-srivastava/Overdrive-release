@@ -83,7 +83,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
-- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters.
+- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
 
 ### DVR frame rate
 
@@ -492,6 +492,46 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v70.2: Showcase Layout, Photo Wallpapers & Lens Glass, Recordings by Event & 30+ Improvements
+
+#### 🏠 OverDrive Launcher
+
+- **Showcase layout** — A new Glass layout built around a big Clock card. Cards fade when idle while parked, and photo wallpapers dim while driving.
+- **Photo wallpapers** — Photos crop around faces and detail, each mode can keep its own wallpaper, and Match wallpaper gives the accent the photo's colour. The header stays readable on bright photos, and photos dim a little at night.
+- **Card options** — Select a card in Edit home and tap Card options. Cards can drop their glass, with a soft halo that keeps the text readable on any photo, and the Clock gets weight, alignment, date, AM/PM and colour.
+- **Lens glass** — A see-through glass style that bends the wallpaper, plus Transparency and Blur in Customise › Theme. At their defaults the glass looks as before.
+- **Accents that follow the car** — Match the car's ambient light colour, or turn on Pace: green under the speed limit, amber up to 10% over and red beyond.
+- **Mode shortcuts** — Pin a mode's own tile to the dock. A tap turns it on with the PIN, or ends it.
+- **Connections dropdown** — Tap the connection icons in the header to switch Wi-Fi, Bluetooth and mobile data.
+- **Apps fit their pane** — Auto picks a tablet, phone or scaled fit for each app, with a Fit choice and a Now playing view in the pane menu.
+- **And more** — Remove a tile from the dock, Sentry and connection icons in Clear's header, a MIC chip whenever OverDrive's microphone is open, cards that keep their look while OverDrive reconnects, and card text that no longer shrinks when you come back to the home.
+
+#### ✨ New
+
+- **Recordings by event** — The Events view shows each moment once, with its dashcam front video inside, in the app and on the web. Delete, download, lock and SafeKeep act on both videos, and the web player switches between the two views at the same moment.
+- **New interface preview** — A "Custom settings active" note shows when a hidden setting is changed, and Simple mode tucks away more advanced settings in Surveillance and Vehicle control.
+- **Sealion 7 walk-away** — An optional rule that locks only after weak Bluetooth readings, so the car doesn't lock when the phone drops while you're beside it.
+- **Key fob proximity** — A new automation trigger and condition for the physical key: Near, Away or Unknown.
+- **Vehicles** — The BYD Seal 6 EV / Qin L EV, and the King GS recognised as the Destroyer 05.
+- **GenAI** — Extra request headers for OpenAI-compatible providers, stored encrypted.
+- **Languages** — Over 4,500 new Spanish strings, more Brazilian Portuguese, and OverDrive Launcher in German and Brazilian Portuguese.
+
+#### ⚡ Optimizations
+
+- **Lower idle CPU** — The cluster overlay and Sentry's location check wake far less often when nothing is happening, saving about 0.4% of a core each on DiLink 3.
+
+#### 🛠️ Fixes
+
+- **D50F recording** — With the windshield view on, recording stays on the GPU engine again, without the slowdowns of v70.1.
+- **Security** — Secrets no longer appear in the settings API, a backup export asks for step-up when the lock is on, and SafeKeep updates can't move a destination.
+- **Proximity Guard** — Clips end when the radar clears.
+- **DiLink 5 cluster** — Projection no longer gets stuck after it is closed with the car off.
+- **Web** — Fullscreen recordings keep their full size, the module fault warning no longer reshuffles the dashboard, deleting a recording uses the app's own dialog, and the Delete button is readable in dark theme.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the Events view and the new interface, [Obegg](https://github.com/Obegg) for key fob proximity and the web fixes, [phantasma2983](https://github.com/phantasma2983) for Sealion 7 walk-away, [vlaskz](https://github.com/vlaskz) for the GenAI headers and the King GS, [francescodoffizi](https://github.com/francescodoffizi) for the DiLink 5 cluster fix, and [ramirezcarlos-png](https://github.com/ramirezcarlos-png), [ninjastic](https://github.com/ninjastic) and [vitals5](https://github.com/vitals5) for the translations.
 
 ### v70.1: Fan Control on the Bar, Smoother Reverse on DiLink 3 & 10+ Improvements
 

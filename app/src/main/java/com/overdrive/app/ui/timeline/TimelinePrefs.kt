@@ -16,6 +16,11 @@ object TimelinePrefs {
     private const val KEY_PREFER = "prefer_source"
     private const val KEY_LAST_WALL = "last_wall_ms"
     private const val KEY_LAST_SAVED = "last_saved_ms"
+    // Local copies of recordings.listGroupBy and the daemon's hasDashcamClips, so the first request is already
+    // grouped; the server value wins once read.
+    private const val KEY_GROUP = "list_group_by"
+    private const val KEY_HAS_DASHCAM = "has_dashcam_clips"
+    private const val KEY_EVENTS_TOLD = "events_told"
     private const val VIEW_TIMELINE = "timeline"
     private const val VIEW_LIST = "list"
     private const val LAST_POSITION_TTL_MS = 6L * 60 * 60 * 1000
@@ -29,6 +34,30 @@ object TimelinePrefs {
     fun setTimelineRemembered(ctx: Context, on: Boolean) {
         runCatching { prefs(ctx).edit().putString(KEY_VIEW, if (on) VIEW_TIMELINE else VIEW_LIST).apply() }
     }
+
+    fun listGroupBy(ctx: Context): String =
+        runCatching { prefs(ctx).getString(KEY_GROUP, "video") }.getOrNull().let { if (it == "event") "event" else "video" }
+
+    fun setListGroupBy(ctx: Context, group: String) {
+        runCatching { prefs(ctx).edit().putString(KEY_GROUP, group).apply() }
+    }
+
+    fun hasDashcamClips(ctx: Context): Boolean =
+        runCatching { prefs(ctx).getBoolean(KEY_HAS_DASHCAM, false) }.getOrDefault(false)
+
+    fun setHasDashcamClips(ctx: Context, on: Boolean) {
+        runCatching { prefs(ctx).edit().putBoolean(KEY_HAS_DASHCAM, on).apply() }
+    }
+
+    /** True the first time only: the one-time "now inside their events" note. */
+    fun takeEventsFirstNote(ctx: Context): Boolean = runCatching {
+        val p = prefs(ctx)
+        if (p.getBoolean(KEY_EVENTS_TOLD, false)) false
+        else {
+            p.edit().putBoolean(KEY_EVENTS_TOLD, true).apply()
+            true
+        }
+    }.getOrDefault(false)
 
     fun skipQuiet(ctx: Context): Boolean =
         runCatching { prefs(ctx).getBoolean(KEY_SKIP_QUIET, false) }.getOrDefault(false)

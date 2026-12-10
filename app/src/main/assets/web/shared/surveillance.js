@@ -164,6 +164,11 @@ BYD.surveillance = {
     _surveillanceLayout: 'standard',
     _surveillanceUseWindshield: false,
     _surveillanceWindshieldAvailable: false,
+    // Server state read by reportCustomized; unset until loaded.
+    _unified: null,
+    _geocodingState: null,
+    _oemNativeDvrState: null,
+    _layoutLoaded: false,
     _telemetryWritesPending: 0,
     _telemetryWriteVersion: 0,
     _telemetryFieldPostInFlight: 0,
@@ -560,6 +565,7 @@ BYD.surveillance = {
         try {
             const uResp = await fetch('/api/settings/unified');
             const uData = await uResp.json();
+            if (uData.success && uData.config) this._unified = uData.config;
             // Guard on !hasUnsavedChanges for the same reason as the clip-duration
             // block below: this runs after awaits, so a mid-flight edit to the
             // rectify slider would otherwise be overwritten and savedConfig
@@ -645,6 +651,7 @@ BYD.surveillance = {
                 }
             }
         } catch (_) {}
+        this.reportCustomized();
         await this.loadStatusOverlaySettings();
     },
 
@@ -835,6 +842,7 @@ BYD.surveillance = {
             const uResp = await fetch('/api/settings/unified');
             const uData = await uResp.json();
             if (uData.success && uData.config) {
+                this._unified = uData.config;
                 if (uData.config.recording &&
                     typeof uData.config.recording.rectifyStrength === 'number') {
                     var rs = uData.config.recording.rectifyStrength;
@@ -944,6 +952,208 @@ BYD.surveillance = {
         }
     },
 
+    // "Custom settings active" (Simple mode, #1944): the hidden settings saved in this page's config, as
+    // [key, default, id of an element in its row, rule]; "a.b" reads config.a.b. Kept as JSON so
+    // SurveillanceHiddenDefaultsTest can check the defaults against the Java side.
+    HIDDEN_DEFAULTS: [
+        ["accOffMode", "smart", "accOffModeBtns", "parked"],
+        ["mobileDataKeepAlive", false, "survMobileDataKeepAlive", "parked"],
+        ["bluetoothKeepAlive", false, "survBluetoothKeepAlive", null],
+        ["di5CloudKeepAlive", false, "survDi5CloudKeepAliveRow", "di5Cloud"],
+        ["di5ParkedKeepAlive", false, "survDi5ParkedKeepAliveRow", "parked"],
+        ["assistOff.cpd", false, "survAssistOffCpdRow", "assist"],
+        ["assistOff.lda", false, "survAssistOffLdaRow", "assist"],
+        ["assistOff.elka", false, "survAssistOffElkaRow", "assist"],
+        ["assistOff.dms", false, "survAssistOffDmsRow", "assistDms"],
+        ["assistOff.slw", false, "survAssistOffSlwRow", "assistDms"],
+        ["assistOff.whileDriving", false, "survAssistOffWhileDrivingRow", "assistDriving"],
+        ["lowPowerWhileParked", false, "survLowPowerMode", "parked"],
+        ["keepUsbPowerOnAccOff", true, "survKeepUsbPower", null],
+        ["environmentPreset", "outdoor", "envPresetBtns", "smart"],
+        ["sensitivityLevel", 3, "v2SensitivitySlider", "smart"],
+        ["detectionZone", "normal", "detectionZoneBtns", "smart"],
+        ["loiteringTime", 3, "loiteringTimeSlider", "smart"],
+        ["approachTrigger", 2, "approachTriggerSlider", "smart"],
+        ["shadowFilter", 2, "shadowFilterSelect", "smart"],
+        ["motionSalienceEnabled", false, "v2MotionSalience", "smart"],
+        ["discardEmptyBrightMotionEvents", false, "v2DiscardEmptyMotion", "smart"],
+        ["discardEmptyMotionAtNight", false, "discardEmptyMotionNightRow", "night"],
+        ["cameraFront", true, "v2CameraFront", "smart"],
+        ["cameraRight", true, "v2CameraRight", "smart"],
+        ["cameraLeft", true, "v2CameraLeft", "smart"],
+        ["cameraRear", true, "v2CameraRear", "smart"],
+        ["detectPerson", true, "detectPerson", "smart"],
+        ["detectCar", true, "detectCar", "smart"],
+        ["detectBike", false, "detectBike", "smart"],
+        ["detectAnimal", false, "detectAnimal", "smart"],
+        ["motionHeatmap", false, "v2MotionHeatmap", "smart"],
+        ["filterDebugLog", false, "v2FilterDebugLog", "smart"],
+        ["scheduleEnabled", false, "scheduleEnabled", null],
+        ["screenDeterrentEnabled", false, "screenDeterrentEnabled", null],
+        ["screenDeterrentDurationSeconds", 8, "screenDeterrentDurationSlider", "screen"],
+        ["screenDeterrentMessage", "", "screenDeterrentMessage", "message"],
+        ["deterrentTrigger", "any", "deterrentTriggerRow", "deter"],
+        ["deterrentZone", "follow", "deterrentZoneRow", "deter"],
+        ["deterrentScheduleEnabled", false, "deterrentScheduleRow", "deter"],
+        ["deterrentScheduleStartMin", 1200, "deterrentScheduleTimesRow", "schedule"],
+        ["deterrentScheduleEndMin", 360, "deterrentScheduleTimesRow", "schedule"],
+        ["impactDetection", false, "impactDetection", null],
+        ["impactSensitivity", "medium", "impactSensitivityRow", "impact"],
+        ["impactDeterrentAction", "silent", "impactDeterrentAction", "impact"],
+        ["preRecordSeconds", 5, "preRecSlider", null],
+        ["postRecordSeconds", 10, "postRecSlider", null],
+        ["recordingCodec", "H264", "codecBtns", null],
+        ["segmentDurationMinutes", 2, "survClipDurationBtns", null],
+        ["rectifyStrength", 0, "survRectifySlider", "rectify"],
+        ["oemSurveillanceMode", "off", "oemSurvModeRow", "oem"]
+    ],
+
+    // Same, for hidden settings whose value lives outside savedConfig; storeValues() reads them.
+    // A "...Custom" key is true when a setting that follows another one by default differs from it.
+    HIDDEN_STORE_DEFAULTS: [
+        ["sideCamBoost", false, "sideCamBoostEnabled", "smart"],
+        ["roiZones", false, "roiEnabled", "smart"],
+        ["parkingEnabled", false, "parkingEnabled", null],
+        ["parkingSnapshots", true, "parkingSnapshots", "parking"],
+        ["parkingNeighbours", true, "parkingNeighbours", "parking"],
+        ["parkingSignage", true, "parkingSignage", "parking"],
+        ["parkingGeocodingEnabled", false, "parkingGeocodingEnabled", "parking"],
+        ["parkingGeocodingOnline", false, "parkingGeocodingOnline", "parkingOnline"],
+        ["parkingRetentionDays", 90, "parkingRetentionDays", "parking"],
+        ["parkingStorageCapMb", 300, "parkingStorageCapMb", "parking"],
+        ["screenDeterrentImage", false, "screenDeterrentUploadBtn", "screen"],
+        ["survGeocodingEnabled", false, "survGeocodingEnabled", null],
+        ["survGeocodingOnline", false, "survGeocodingOnline", "geocoding"],
+        ["geocodingCustomUrl", "", "survGeocodingCustomUrl", "geocoding"],
+        ["surveillanceQualityCustom", false, "survQualityBtns", null],
+        ["surveillanceCameraFpsCustom", false, "survFpsBtns", null],
+        ["surveillanceLayoutCustom", false, "survLayoutBtns", null],
+        ["surveillanceUseWindshieldCustom", false, "survUseWindshield", "windshield"],
+        ["survTelemetryOverlay", false, "survTelemetryOverlayEnabled", null],
+        ["telemetryFieldsCustom", false, "telemetryFieldsSurveillance", "telemetry"],
+        ["statusOverlay.cameraVisible", true, "statusOverlayCamera", null],
+        ["statusOverlay.replayVisible", true, "statusOverlayReplay", "overlayCamera"],
+        ["statusOverlay.tripVisible", true, "statusOverlayTrip", null],
+        ["statusOverlay.chipOpacity", 100, "statusOverlayChipOpacity", null],
+        ["statusOverlay.iconOpacity", 100, "statusOverlayIconOpacity", null],
+        ["statusOverlay.iconSizeDp", 18, "statusOverlayIconSize", null],
+        ["nativeDvrDisabled", false, "oemNativeDvrToggleBtn", "nativeDvr"]
+    ],
+
+    // {key: value} for HIDDEN_STORE_DEFAULTS. A store not loaded yet adds nothing, so it is not counted.
+    storeValues() {
+        const v = {}, cfg = this.savedConfig || {}, u = this._unified;
+        // Derived as updateV2UI does for the Side-cam Boost toggle.
+        const ov = cfg.quadrantOverrides || {}, q1 = ov.Q1 || {}, q3 = ov.Q3 || {};
+        v.sideCamBoost = !!(q1.sensitivityLevel || q3.sensitivityLevel || q1.detectionZone || q3.detectionZone);
+        v.roiZones = ['Q0', 'Q1', 'Q2', 'Q3'].some(q => cfg['roiEnabled_' + q] === true);
+        const ps = window.ParkingSettings || {}, park = ps.config, pgeo = ps.geocoding;
+        if (park) {
+            v.parkingEnabled = park.enabled;
+            v.parkingSnapshots = park.snapshots;
+            v.parkingNeighbours = park.neighbours;
+            v.parkingSignage = park.signage;
+            v.parkingRetentionDays = park.retentionDays;
+            v.parkingStorageCapMb = park.storageCapMb;
+        }
+        // An inherited place-name choice is the sentry or dashcam one, counted where it is set.
+        if (pgeo && !pgeo.inherited) {
+            v.parkingGeocodingEnabled = pgeo.enabled;
+            v.parkingGeocodingOnline = pgeo.allowOnline;
+        }
+        v.screenDeterrentImage = (this.config || {}).screenDeterrentHasImage === true;
+        const geo = this._geocodingState;
+        if (geo) {
+            v.survGeocodingEnabled = (geo.surveillance || {}).enabled;
+            v.survGeocodingOnline = (geo.surveillance || {}).allowOnline;
+            v.geocodingCustomUrl = (geo.advanced || {}).customNominatimBase;
+        }
+        // Until set here these follow the driving settings, as the server resolves them.
+        if (u) {
+            const rec = u.recording || {}, cam = u.camera || {};
+            const tier = q => {
+                q = String(q || '').toUpperCase();
+                return ['ECONOMY', 'STANDARD', 'HIGH', 'PREMIUM', 'MAX'].indexOf(q) < 0 ? 'STANDARD' : q;
+            };
+            if (cfg.surveillanceQuality) {
+                v.surveillanceQualityCustom = tier(cfg.surveillanceQuality) !== tier(rec.recordingQuality);
+            }
+            if (cfg.surveillanceCameraFps) {
+                v.surveillanceCameraFpsCustom = Number(cfg.surveillanceCameraFps)
+                    !== (typeof cam.targetFps === 'number' ? cam.targetFps : 15);
+            }
+            if (this._layoutLoaded) {
+                v.surveillanceLayoutCustom = this._surveillanceLayout !== (rec.recordingLayout || 'standard');
+                v.surveillanceUseWindshieldCustom = this._surveillanceUseWindshield !== (rec.dashcamUseWindshield === true);
+            }
+        }
+        const tel = document.getElementById('survTelemetryOverlayEnabled');
+        if (tel) v.survTelemetryOverlay = tel.checked;
+        const cat = this._telemetryCatalog, sel = (this._telemetryFields || {}).surveillance;
+        if (cat && Array.isArray(sel)) {
+            const legacy = cat.filter(f => f.legacyDefault).map(f => f.key);
+            v.telemetryFieldsCustom = sel.length !== legacy.length || legacy.some(k => sel.indexOf(k) < 0);
+        }
+        const so = this._statusOverlaySettings;
+        if (so) Object.keys(so).forEach(k => { v['statusOverlay.' + k] = so[k]; });
+        if (this._oemNativeDvrState) v.nativeDvrDisabled = this._oemNativeDvrState === 'disabled';
+        return v;
+    },
+
+    // Lists the rows of hidden settings whose saved value is not the default. A rule skips a setting
+    // this car does not show, or one whose parent leaves it without effect (e.g. detection in Continuous).
+    reportCustomized() {
+        const shell = window.OverdriveAppShell, cfg = this.savedConfig, live = this.config || {};
+        if (!shell || !shell.setCustomized || !cfg) return;
+        const sv = this.storeValues(), dvrCard = document.getElementById('oemNativeDvrCard');
+        const assist = live.assistOffAvailable === true;
+        const parked = (cfg.operatingMode || 'onAndOff') !== 'onOnly';
+        const smart = (cfg.accOffMode || 'smart') !== 'continuous';
+        const deter = (cfg.deterrentAction || 'silent') !== 'silent';
+        const screen = cfg.screenDeterrentEnabled === true;
+        const rules = {
+            parked: parked,
+            di5Cloud: parked && live.di5CloudKeepAliveSupported === true,
+            assist: assist,
+            assistDms: assist || live.assistOffDmsAvailable === true,
+            assistDriving: assist && ['cpd', 'lda', 'elka', 'dms', 'slw'].some(c => (cfg.assistOff || {})[c] === true),
+            smart: smart,
+            night: smart && cfg.discardEmptyBrightMotionEvents === true,
+            screen: screen,
+            message: screen && live.screenDeterrentHasImage !== true,
+            deter: deter,
+            schedule: deter && cfg.deterrentScheduleEnabled === true,
+            impact: cfg.impactDetection === true,
+            rectify: this._cameraMode !== 'dilink4',
+            oem: this._oemIdUnset !== true,
+            parking: sv.parkingEnabled === true,
+            parkingOnline: sv.parkingEnabled === true && sv.parkingGeocodingEnabled === true,
+            geocoding: sv.survGeocodingEnabled === true,
+            windshield: this._surveillanceWindshieldAvailable === true && this._surveillanceLayout === 'dashcam',
+            telemetry: sv.survTelemetryOverlay === true,
+            overlayCamera: sv['statusOverlay.cameraVisible'] === true,
+            nativeDvr: !!dvrCard && dvrCard.style.display !== 'none'
+        };
+        const rows = [];
+        const check = (table, value) => table.forEach(d => {
+            if (d[3] && !rules[d[3]]) return;
+            let v = value(d[0]);
+            if (v == null || v === '') v = d[1];  // a missing value is the server's default
+            if (typeof d[1] === 'boolean') v = v === true;
+            if (String(v).trim() === String(d[1])) return;
+            // Object classes are chips under a shared "Detect Objects" row.
+            const el = document.getElementById(d[2]), chips = el && el.closest('.checkbox-row');
+            const row = chips ? chips.previousElementSibling : el && el.closest('.setting-row, .setting-stack');
+            if (row) rows.push(row);
+        });
+        check(this.HIDDEN_DEFAULTS, k => {
+            const path = k.split('.');
+            return path[1] ? (cfg[path[0]] || {})[path[1]] : cfg[k];
+        });
+        check(this.HIDDEN_STORE_DEFAULTS, k => sv[k]);
+        shell.setCustomized('surveillance', rows);
+    },
+
     updateUI() {
         // Null-guard every top-level DOM read. updateUI is reused on
         // notifications.html (via initTelegramOnly) which only mounts the
@@ -1023,6 +1233,7 @@ BYD.surveillance = {
         if (btnApply) btnApply.disabled = true;
         var _du = document.getElementById('detectionUnsaved'); if (_du) _du.classList.remove('show');
         var _ru = document.getElementById('recordingUnsaved'); if (_ru) _ru.classList.remove('show');
+        this.reportCustomized();
     },
 
     updateCheckboxStyles() {
@@ -3807,6 +4018,7 @@ BYD.surveillance = {
             this._skipSavedConfigSnapshot = false;
             this.hasUnsavedChanges = false;
             this.markChanged();
+            this.reportCustomized();
             // Re-render so the "saved → pending" arrow disappears now that
             // savedConfig caught up to config.
             this.renderActiveEstimate();
@@ -4465,6 +4677,7 @@ BYD.surveillance = {
                     self.config.screenDeterrentAssetType = data.assetType
                         || (/\.mp4$/i.test(data.path || '') ? 'video' : 'image');
                     self.updateScreenDeterrentUI();
+                    self.reportCustomized();
                     if (BYD.utils && BYD.utils.toast) {
                         var key = self.config.screenDeterrentAssetType === 'video'
                             ? 'surveillance.screen_deterrent_video_upload_ok'
@@ -4527,6 +4740,7 @@ BYD.surveillance = {
             self.config.screenDeterrentHasImage = false;
             self.config.screenDeterrentAssetType = '';
             self.updateScreenDeterrentUI();
+            self.reportCustomized();
         }).catch(function(e) {
             console.warn('Failed to clear screen deterrent image:', e);
             self._uploadToastError(e && e.message ? null : 'surveillance.screen_deterrent_remove_failed',
@@ -4804,6 +5018,8 @@ BYD.surveillance = {
                 inputUrl.value = advCfg.customNominatimBase || '';
                 inputUrl.disabled = !surCfg.enabled;
             }
+            this._geocodingState = data;
+            this.reportCustomized();
             return true;
         } catch (e) {
             console.warn('Failed to load surveillance geocoding state:', e);
@@ -4815,7 +5031,13 @@ BYD.surveillance = {
         this._geocodingWriteVersion++;
         this._geocodingWritesPending++;
         try {
-            return await this._postJson('/api/settings/geocoding', delta);
+            const result = await this._postJson('/api/settings/geocoding', delta);
+            // The reply echoes the whole saved geocoding state.
+            if (result) {
+                this._geocodingState = result;
+                this.reportCustomized();
+            }
+            return result;
         } finally {
             this._geocodingWritesPending--;
         }
@@ -5002,6 +5224,8 @@ BYD.surveillance = {
             BYD.oemDashcamSettings.loadFailed(this, myToken);
         } finally {
             BYD.oemDashcamSettings.finishLoad(this, myToken, selectorForBusy, runIsIdUnset);
+            // The OEM mode and the native DVR card's visibility come from this load.
+            this.reportCustomized();
         }
     },
 
@@ -5025,6 +5249,7 @@ BYD.surveillance = {
     // ==================== Native DVR (com.byd.cdr) ====================
 
     _renderOemNativeDvrCard(state) {
+        this._oemNativeDvrState = state;
         const card = document.getElementById('oemNativeDvrCard');
         const label = document.getElementById('oemNativeDvrStatusLabel');
         const btn = document.getElementById('oemNativeDvrToggleBtn');
@@ -5064,6 +5289,7 @@ BYD.surveillance = {
             const data = await resp.json();
             if (data && data.success) {
                 this._renderOemNativeDvrCard(data.state || 'enabled');
+                this.reportCustomized();
             }
         } catch (e) {
             console.warn('Failed to load native DVR state:', e);
@@ -5081,6 +5307,7 @@ BYD.surveillance = {
             const data = await resp.json();
             const newState = (data && data.state) || 'enabled';
             this._renderOemNativeDvrCard(newState);
+            this.reportCustomized();
             if (BYD.utils && BYD.utils.toast) {
                 if (data && data.success) {
                     const key = action === 'disable'
@@ -5122,6 +5349,7 @@ BYD.surveillance = {
             if (data.success
                     && !this._layoutWritePending
                     && writeVersion === this._layoutWriteVersion) {
+                this._layoutLoaded = true;
                 this._applySurveillanceLayoutState(data);
                 return true;
             }
@@ -5168,6 +5396,7 @@ BYD.surveillance = {
                 infoLine.style.display = 'none';
             }
         }
+        this.reportCustomized();
     },
 
     async setSurveillanceLayout(layout) {
@@ -5203,6 +5432,7 @@ BYD.surveillance = {
                 dashcamUseWindshield
             });
             if (data) {
+                this._layoutLoaded = true;
                 this._applySurveillanceLayoutState(data);
 
                 if (BYD.utils && BYD.utils.toast) {
@@ -5266,6 +5496,7 @@ BYD.surveillance = {
             this.previewStatusOverlaySlider('iconOpacity');
             this.previewStatusOverlaySlider('iconSizeDp');
             this.setStatusOverlayBusy(false);
+            this.reportCustomized();
             return true;
         } catch (e) {
             console.warn('Failed to load floating status overlay settings:', e);
@@ -5303,6 +5534,7 @@ BYD.surveillance = {
             control.checked = this._statusOverlaySettings[key];
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_saved', 'Status indicator settings saved'), 'success');
             this.setStatusOverlayBusy(false);
+            this.reportCustomized();
         } else {
             this._statusOverlayWritePending = false;
             await this.loadStatusOverlaySettings();
@@ -5324,6 +5556,7 @@ BYD.surveillance = {
             this.previewStatusOverlaySlider(key);
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_saved', 'Status indicator settings saved'), 'success');
             this.setStatusOverlayBusy(false);
+            this.reportCustomized();
         } else {
             this._statusOverlaySettings[key] = previous;
             this._statusOverlayWritePending = false;
@@ -5355,6 +5588,7 @@ BYD.surveillance = {
             if (data.fields) this._telemetryFields = data.fields;
             this.renderSurvTelemetryFields();
             this.updateSurvTelemetryFieldsVisibility(!!(toggle && toggle.checked));
+            this.reportCustomized();
             return true;
         } catch (e) {
             console.warn('Failed to load surveillance telemetry overlay:', e);
@@ -5451,6 +5685,7 @@ BYD.surveillance = {
                 if (failed) await this.loadSurvTelemetryOverlay();
                 else this.renderSurvTelemetryFields();
                 this._setSurvTelemetryBusy(false);
+                this.reportCustomized();
             }
         }
     },
@@ -5478,6 +5713,7 @@ BYD.surveillance = {
             }
         } finally {
             this._setSurvTelemetryBusy(false);
+            this.reportCustomized();
         }
     }
 };

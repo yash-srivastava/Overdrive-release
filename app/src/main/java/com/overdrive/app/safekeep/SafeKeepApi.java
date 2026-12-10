@@ -371,6 +371,22 @@ public final class SafeKeepApi {
         return label + (host == null || host.isEmpty() ? "" : " · " + host) + (bucket.isEmpty() ? "" : "/" + bucket);
     }
 
+    /** The destination params dest/update may change: re-pinning the server's TLS certificate or SSH host key. */
+    private static final String[] PIN_PARAMS = {"certSha256", "hostKeySha256", "hostKeyBlob"};
+
+    /**
+     * dest/update keeps the destination's stored credentials, so it must not move the destination:
+     * a new url, host or bucket would send the saved password or keys to that server. The page only
+     * re-pins through it; moving a destination is remove + add, which asks for the credentials again.
+     * Null when no pin is left. Package-private for tests.
+     */
+    static JSONObject pinParamsOnly(JSONObject params) throws Exception {
+        if (params == null) return null;
+        JSONObject pins = new JSONObject();
+        for (String k : PIN_PARAMS) if (params.has(k)) pins.put(k, params.get(k));
+        return pins.length() == 0 ? null : pins;
+    }
+
     private static boolean updateDestination(String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String id = j.optString("id", "");
@@ -380,9 +396,11 @@ public final class SafeKeepApi {
             throw new IllegalStateException("secure_store_failed");
         }
         JSONObject patch = new JSONObject();
-        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption", "params"}) {
+        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption"}) {
             if (j.has(k)) patch.put(k, j.get(k));
         }
+        JSONObject pins = pinParamsOnly(j.optJSONObject("params"));
+        if (pins != null) patch.put("params", pins);
         JSONObject enc = patch.optJSONObject("encryption");
         if (enc != null) {
             JSONArray rs = enc.optJSONArray("recipients");

@@ -71,6 +71,7 @@ BYD.recording = {
     _audioWriteVersion: 0,
     _geocodingWritesPending: 0,
     _geocodingWriteVersion: 0,
+    _listAdvancedWrites: 0,
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -277,6 +278,12 @@ BYD.recording = {
 
     _applyUnifiedRecording(config, reload) {
         const recording = config.recording;
+        // Recordings list advanced options (shared with the app): enabled once the saved value is known.
+        const listToggle = document.getElementById('recordingsListAdvanced');
+        if (listToggle && !this._listAdvancedWrites) {
+            listToggle.checked = !!(config.recordings && config.recordings.listAdvanced === true);
+            listToggle.disabled = false;
+        }
         // Unified values are shared with surveillance and may change without a new quality timestamp.
         if (!reload || !this.hasUnsavedChanges) {
             if (recording && typeof recording.rectifyStrength === 'number') {
@@ -395,6 +402,9 @@ BYD.recording = {
             }
             this._indexDown = false;
             if (data.success) {
+                // The Recordings list card matters only once the car has dashcam clips (absent while warming).
+                const listCard = document.getElementById('recordingsListCard');
+                if (listCard && typeof data.hasDashcamClips === 'boolean') listCard.style.display = data.hasDashcamClips ? '' : 'none';
                 if (today) {
                     // Exclude sentry clips; old daemons expose the same counts as flat fields.
                     const types = data.byType;
@@ -1472,6 +1482,21 @@ BYD.recording = {
         } finally {
             this._audioWritesPending--;
             toggle.disabled = false;
+        }
+    },
+
+    async toggleListAdvanced() {
+        const toggle = document.getElementById('recordingsListAdvanced');
+        if (!toggle || !this._hydrated || toggle.disabled) return;
+        const on = toggle.checked;
+        this._listAdvancedWrites++;
+        toggle.disabled = true;
+        const data = await this._postJson('/api/settings/unified', { section: 'recordings', data: { listAdvanced: on } });
+        this._listAdvancedWrites--;
+        toggle.disabled = false;
+        if (!data) {
+            toggle.checked = !on;
+            BYD.core.toast(BYD.i18n.t('events.view_save_failed'), 'error');
         }
     },
 
