@@ -110,7 +110,9 @@ object RecordingsApiClient {
          * ("park_yyyyMMdd_HHmmss"). Sent as `parkingSessionId=`; the server
          * ignores anything that is not a plain token.
          */
-        val parkingSessionId: String? = null
+        val parkingSessionId: String? = null,
+        /** "event": Events mode, a 360° video carries its dashcam front videos (rows' `partners`). */
+        val group: String? = null
     ) {
         /** Resolve which type param to send: types takes precedence over type. */
         private fun typeParam(): String? = when {
@@ -138,6 +140,7 @@ object RecordingsApiClient {
             if (!country.isNullOrEmpty()) appendParam(sb, "country", country)
             if (storages.isNotEmpty()) appendParam(sb, "storage", storages.joinToString(","))
             if (!parkingSessionId.isNullOrEmpty()) appendParam(sb, "parkingSessionId", parkingSessionId)
+            if (!group.isNullOrEmpty()) appendParam(sb, "group", group)
         }
 
         private fun appendParam(sb: StringBuilder, k: String, v: String) {
@@ -169,7 +172,11 @@ object RecordingsApiClient {
          * library and NOT a reason to fall back to a direct-FS scan — the
          * caller should keep the current list and retry after [retryAfterMs].
          */
-        val indexUnavailable: Boolean = false
+        val indexUnavailable: Boolean = false,
+        /** "event" when the server grouped this page (an older daemon ignores the request). */
+        val group: String? = null,
+        /** Null when the daemon does not say (no group param sent, or an older daemon). */
+        val hasDashcamClips: Boolean? = null
     )
 
     /** /api/recordings/stats — flat numbers + warmup state. */
@@ -185,7 +192,8 @@ object RecordingsApiClient {
          * Daemon reported its recordings index is down. Every counter in this
          * payload is zero and NOT authoritative — render "unknown", never "0".
          */
-        val indexUnavailable: Boolean = false
+        val indexUnavailable: Boolean = false,
+        val hasDashcamClips: Boolean? = null
     )
 
     /** OverDrive's clips and the volume they're written to, as the daemon sees them. */
@@ -258,7 +266,9 @@ object RecordingsApiClient {
                 warmingDone = warmingDone,
                 warmingTotal = warmingTotal,
                 reconciling = root.optBoolean("reconciling", false),
-                retryAfterMs = root.optLong("retryAfterMs", 1500L)
+                retryAfterMs = root.optLong("retryAfterMs", 1500L),
+                group = root.optString("group").takeIf { it.isNotEmpty() },
+                hasDashcamClips = optFlag(root, "hasDashcamClips")
             )
         }
     }
@@ -367,7 +377,8 @@ object RecordingsApiClient {
                 replayToday = root.optLong("replayTodayCount", 0),
                 warming = warmObj?.optBoolean("warming", false) ?: false,
                 warmingDone = warmObj?.optInt("done", 0) ?: 0,
-                warmingTotal = warmObj?.optInt("total", 0) ?: 0
+                warmingTotal = warmObj?.optInt("total", 0) ?: 0,
+                hasDashcamClips = optFlag(root, "hasDashcamClips")
             )
         }
     }
@@ -391,6 +402,54 @@ object RecordingsApiClient {
             }
             out
         }
+    }
+
+    /** recordings.listGroupBy ("video" | "event"), shared with the web list. Null when it can't be read. */
+    fun fetchListGroupBy(): String? = daemonJson("/api/settings/unified")
+        ?.takeIf { it.optBoolean("success", false) }
+        ?.optJSONObject("config")?.optJSONObject("recordings")
+        ?.let { if (it.optString("listGroupBy") == "event") "event" else "video" }
+
+    fun saveListGroupBy(group: String): Boolean = daemonJson(
+        "/api/settings/unified",
+        JSONObject().put("section", "recordings").put("data", JSONObject().put("listGroupBy", group))
+    )?.optBoolean("success", false) == true
+
+    /** POST /api/recordings/delete-events: each event's 360° video, then the dashcam front videos listed. */
+    data class DeleteEventsResult(val deleted: Int, val failed: Int, val partial: Int, val firstStatus: String?)
+
+    fun deleteEvents(ids: List<String>, partnerIds: List<String>): DeleteEventsResult? {
+        val root = daemonJson(
+            "/api/recordings/delete-events",
+            JSONObject().put("ids", JSONArray(ids)).put("partnerIds", JSONArray(partnerIds))
+        )?.takeIf { it.optBoolean("success", false) } ?: return null
+        return DeleteEventsResult(
+            deleted = root.optInt("deleted") + root.optInt("gone"),
+            failed = root.optInt("failed"),
+            partial = root.optInt("partial"),
+            firstStatus = root.optJSONArray("results")?.optJSONObject(0)?.optString("status")
+        )
+    }
+
+    /** GET [path], or POST [body] as JSON, through the daemon's authenticated client. Null on failure. */
+    private fun daemonJson(path: String, body: JSONObject? = null): JSONObject? = try {
+        val post = body != null
+        val conn = DaemonHttpClient.open(path, if (post) "POST" else "GET", 2_000, if (post) 15_000 else 5_000)
+        try {
+            if (body != null) {
+                val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { it.write(bytes) }
+            }
+            JSONObject(responseText(conn, conn.responseCode))
+        } finally {
+            conn.disconnect()
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "$path failed: ${t.message}")
+        null
     }
 
     /**
@@ -652,6 +711,9 @@ object RecordingsApiClient {
         }
     }
 
+    private fun optFlag(root: JSONObject, key: String): Boolean? =
+        if (root.has(key) && !root.isNull(key)) root.optBoolean(key) else null
+
     private fun enc(s: String): String =
         try {
             URLEncoder.encode(s, "UTF-8").replace("+", "%20")
@@ -773,7 +835,10 @@ object RecordingsApiClient {
             deleteUrl = rec.optString("deleteUrl").takeIf { it.isNotEmpty() }?.let(::absoluteUrl),
             eventUrl = rec.optString("eventUrl").takeIf { it.isNotEmpty() }?.let(::absoluteUrl),
             available = rec.optBoolean("available", true),
-            partners = partners
+            partners = partners,
+            eventSize = rec.optLong("eventSize", sizeBytes),
+            overlapsNext = rec.optBoolean("overlapsNext", false),
+            pairPending = rec.optBoolean("pairPending", false)
         )
     }
 

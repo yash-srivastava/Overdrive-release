@@ -60,7 +60,13 @@ data class RecordingFile(
     val eventUrl: String? = null,
     val available: Boolean = true,
     /** Events mode (#1656): the dashcam front videos this 360° video owns. */
-    val partners: List<RecordingFile> = emptyList()
+    val partners: List<RecordingFile> = emptyList(),
+    /** The 360° video and its dashcam front videos together (the file's size outside Events mode). */
+    val eventSize: Long = sizeBytes,
+    /** Event row or partner: it runs into the next event, which loses its first seconds of dashcam front with it. */
+    val overlapsNext: Boolean = false,
+    /** A lone dashcam front video that joins its event within about a minute. */
+    val pairPending: Boolean = false
 ) {
     val isEvent: Boolean get() = partners.isNotEmpty()
 

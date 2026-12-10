@@ -192,10 +192,12 @@ class RecordingAdapter(
         val evidenceTitle = anchor.context.getString(
             R.string.action_create_evidence_pack
         )
-        val deleteTitle = anchor.context.getString(R.string.action_delete)
+        val event = recording.isEvent
+        val deleteTitle = anchor.context.getString(
+            if (event) R.string.dialog_delete_event_confirm else R.string.action_delete
+        )
         // SafeKeep entries only while it is on; state comes from the last pill refresh.
         val skOn = onSafeKeepAction != null && safeKeepEnabled
-        val event = recording.isEvent
         val combined = if (skOn) safeKeepState(recording) else null
         val sk = combined?.state
         val skLocked = sk?.locked == true || combined?.partly == true
@@ -329,6 +331,14 @@ class RecordingAdapter(
         private val severityStripe: View? = itemView.findViewById(R.id.severityStripe)
         private val tvLocation: TextView? = itemView.findViewById(R.id.tvLocation)
         private val tvSafeKeepBadge: TextView? = itemView.findViewById(R.id.tvSafeKeepBadge)
+        private val tvEventBadge: TextView? = itemView.findViewById<TextView>(R.id.tvEventBadge)?.apply {
+            tintAsNeutralBadge()
+            val glyph = ContextCompat.getDrawable(context, R.drawable.ic_dashcam_front)?.mutate()
+            val px = (14 * resources.displayMetrics.density).toInt()
+            glyph?.setBounds(0, 0, px, px)
+            glyph?.setTint(currentTextColor)
+            setCompoundDrawablesRelative(glyph, null, null, null)
+        }
         private var thumbnailJob: Job? = null
         // Share and delete sit on the row; the overflow then carries only the extra actions.
 
@@ -346,7 +356,9 @@ class RecordingAdapter(
             } else {
                 tvDuration.visibility = View.GONE
             }
-            tvSize.text = RecordingSizeFormatter.format(itemView.context, recording.sizeBytes)
+            val sizeText = RecordingSizeFormatter.format(itemView.context, recording.eventSize)
+            tvSize.text = sizeText
+            tvEventBadge?.visibility = if (recording.isEvent) View.VISIBLE else View.GONE
             tvFilename?.text = recording.file.name
             tvEventTitle?.text = RecordingUiText.headline(itemView.context, recording)
             renderActiveState(recording)
@@ -368,7 +380,8 @@ class RecordingAdapter(
                         ctx.getString(R.string.recording_lib_type_replay)
                 }
                 badge.tintAsTypeBadge()
-                badge.visibility = View.VISIBLE
+                // An event row says "+ Dashcam front" instead of the technical type.
+                badge.visibility = if (recording.isEvent) View.GONE else View.VISIBLE
             }
 
             // Storage tag — where the clip ACTUALLY landed (INTERNAL / SD_CARD /
@@ -446,7 +459,12 @@ class RecordingAdapter(
             // Actor + proximity summary (v3 only); rows with a headline slot show the
             // headline on the detail line instead when there is no summary.
             val actorSummary = RecordingUiText.actorAndDistance(itemView.context, recording)
-            if (actorSummary != null) {
+            if (recording.pairPending) {
+                // A dashcam front video about to join its event says so instead of a headline.
+                tvActorSummary?.visibility = View.GONE
+                tvEventTitle?.text = ctx.getString(R.string.rec_event_pending)
+                tvEventTitle?.visibility = View.VISIBLE
+            } else if (actorSummary != null) {
                 tvActorSummary?.visibility = View.VISIBLE
                 tvActorSummary?.text = actorSummary
                 tvEventTitle?.visibility = View.GONE
@@ -500,10 +518,10 @@ class RecordingAdapter(
                 cbSelect.contentDescription = null
                 btnDelete?.visibility = View.GONE
                 itemView.contentDescription = itemView.context.getString(
-                    R.string.recording_item_description,
+                    if (recording.isEvent) R.string.rec_event_item_description else R.string.recording_item_description,
                     recording.formattedTime,
                     placeText ?: recording.file.name,
-                    RecordingSizeFormatter.format(itemView.context, recording.sizeBytes)
+                    sizeText
                 )
 
                 btnDelete?.setOnClickListener { onDelete(recording) }
@@ -648,7 +666,7 @@ class RecordingAdapter(
                 R.string.recording_item_selection_description,
                 recording.formattedTime,
                 placeText ?: recording.file.name,
-                RecordingSizeFormatter.format(context, recording.sizeBytes),
+                RecordingSizeFormatter.format(context, recording.eventSize),
                 action,
             )
             cbSelect.contentDescription = context.getString(
