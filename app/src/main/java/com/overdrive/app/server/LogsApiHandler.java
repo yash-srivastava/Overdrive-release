@@ -96,7 +96,8 @@ public class LogsApiHandler {
         JSONObject r = new JSONObject();
         try {
             r.put("available", LogUploader.isUploadConfigured());
-            r.put("downloadAvailable", true);
+            // Daemon log files are written only in debug and LOG_CAPTURE (braveheart) builds.
+            r.put("downloadAvailable", com.overdrive.app.BuildConfig.DEBUG || com.overdrive.app.BuildConfig.LOG_CAPTURE);
             JSONArray arr = new JSONArray();
             JSONObject descriptions = new JSONObject();
             for (String k : DaemonLogPaths.keys()) {

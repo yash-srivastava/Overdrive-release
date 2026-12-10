@@ -307,7 +307,10 @@
         fetch('/api/logs/available').then(function (r) { return r.json(); }).then(function (res) {
             if (!res || !res.daemons || !res.daemons.length) return;
             var uploadAvailable = !!res.available;
-            var downloadAvailable = res.downloadAvailable !== false;
+            // The car app's WebView has no download handler (its Daemons screen saves logs itself).
+            var inCarApp = typeof window.AndroidBridge !== 'undefined'
+                || document.documentElement.getAttribute('data-android-embed') === '1';
+            var downloadAvailable = res.downloadAvailable === true && !inCarApp;
             if (!uploadAvailable && !downloadAvailable) return;
             injectStyles();
             render(res.daemons, res.descriptions || {}, uploadAvailable, downloadAvailable);
