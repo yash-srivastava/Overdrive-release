@@ -465,9 +465,7 @@ public final class RemoteAccessApiHandler {
                 // Unrelated rule saves cannot overwrite a shared radio choice
                 // made on another page while this request was being validated.
                 if (!patch.has("keepBluetoothOn")) persisted.remove("keepBluetoothOn");
-                // Persist a revocation even when the patch only disables a prerequisite.
-                if (!patch.has(RemoteAccessSettings.POWERED_RETURN_UNLOCK)
-                        && persisted.optBoolean(RemoteAccessSettings.POWERED_RETURN_UNLOCK))
+                if (!RemoteAccessSettings.shouldWritePoweredReturnConsent(current, patch, next))
                     persisted.remove(RemoteAccessSettings.POWERED_RETURN_UNLOCK);
                 if (!UnifiedConfigManager.updateSection(RemoteAccessSettings.SECTION, persisted))
                     throw new IllegalStateException("Settings could not be saved");

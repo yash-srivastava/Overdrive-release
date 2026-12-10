@@ -447,6 +447,17 @@ public final class RemoteAccessSettings {
         return merge(current, patch, false);
     }
 
+    /** Omitted consent stays untouched only when prerequisites were and remain enabled. */
+    public static boolean shouldWritePoweredReturnConsent(JSONObject current, JSONObject patch, JSONObject next) {
+        return patch.has(POWERED_RETURN_UNLOCK)
+                || !poweredReturnPrerequisitesEnabled(current) || !poweredReturnPrerequisitesEnabled(next);
+    }
+
+    private static boolean poweredReturnPrerequisitesEnabled(JSONObject settings) {
+        return settings.optBoolean(POWERED_PARKED) && settings.optBoolean("unlockEnabled")
+                && settings.optBoolean("lockEnabled");
+    }
+
     private static JSONObject merge(JSONObject current, JSONObject patch, boolean persisted)
             throws Exception {
         JSONObject result = new JSONObject(current.toString());
@@ -491,8 +502,7 @@ public final class RemoteAccessSettings {
             }
             result.put(key, value);
         }
-        if (!result.optBoolean(POWERED_PARKED) || !result.optBoolean("unlockEnabled")
-                || !result.optBoolean("lockEnabled"))
+        if (!poweredReturnPrerequisitesEnabled(result))
             result.put(POWERED_RETURN_UNLOCK, false);
         // A PUT naming either DI5 lock key is a deliberate choice: mark it so read() keeps the keys.
         if (!persisted && (patch.has(DI5_LOCK_RAILS_KEY) || patch.has(DI5_CARSVC_LOCK_MAX_EVENT_AGE_SEC_KEY)))

@@ -22,9 +22,15 @@ public class RemoteAccessSettingsTest {
                 .put("lockEnabled", true).put("unlockEnabled", true);
         JSONObject restored = RemoteAccessSettings.fromPersisted(legacy);
         assertFalse(restored.getBoolean(key));
-        JSONObject consented = RemoteAccessSettings.merge(restored, new JSONObject().put(key, true));
-        JSONObject unrelated = RemoteAccessSettings.merge(consented, new JSONObject().put("notifyPush", true));
+        JSONObject optIn = new JSONObject().put(key, true);
+        JSONObject consented = RemoteAccessSettings.merge(restored, optIn);
+        assertTrue(RemoteAccessSettings.shouldWritePoweredReturnConsent(restored, optIn, consented));
+        JSONObject notificationPatch = new JSONObject().put("notifyPush", true);
+        JSONObject unrelated = RemoteAccessSettings.merge(consented, notificationPatch);
         assertTrue(RemoteAccessSettings.fromPersisted(unrelated).getBoolean(key));
+        assertFalse(RemoteAccessSettings.shouldWritePoweredReturnConsent(consented, notificationPatch, unrelated));
+        assertFalse(RemoteAccessSettings.shouldWritePoweredReturnConsent(restored, notificationPatch,
+                RemoteAccessSettings.merge(restored, notificationPatch)));
         assertFalse(RemoteAccessSettings.merge(unrelated, new JSONObject().put(key, false)).getBoolean(key));
         rejected(restored, new JSONObject().put(key, "true"));
     }
@@ -36,16 +42,20 @@ public class RemoteAccessSettingsTest {
                 .put("lockEnabled", true).put("unlockEnabled", true).put(consent, true);
         for (String prerequisite : new String[] {RemoteAccessSettings.POWERED_PARKED,
                 "unlockEnabled", "lockEnabled"}) {
-            JSONObject disabled = RemoteAccessSettings.merge(enabled, new JSONObject().put(prerequisite, false));
+            JSONObject turnOff = new JSONObject().put(prerequisite, false);
+            JSONObject disabled = RemoteAccessSettings.merge(enabled, turnOff);
             assertFalse(prerequisite, disabled.getBoolean(consent));
+            assertTrue(prerequisite, RemoteAccessSettings.shouldWritePoweredReturnConsent(enabled, turnOff, disabled));
             JSONObject stale = new JSONObject(disabled.toString()).put(consent, true);
-            assertFalse(prerequisite, RemoteAccessSettings.fromPersisted(stale).getBoolean(consent));
+            JSONObject migrated = RemoteAccessSettings.fromPersisted(stale);
+            assertFalse(prerequisite, migrated.getBoolean(consent));
             assertFalse(prerequisite, RemoteAccessSettings.merge(disabled, new JSONObject().put(consent, true))
                     .getBoolean(consent));
 
-            JSONObject restored = RemoteAccessSettings.merge(RemoteAccessSettings.fromPersisted(disabled),
-                    new JSONObject().put(prerequisite, true));
+            JSONObject turnOn = new JSONObject().put(prerequisite, true);
+            JSONObject restored = RemoteAccessSettings.merge(migrated, turnOn);
             assertFalse(prerequisite, restored.getBoolean(consent));
+            assertTrue(prerequisite, RemoteAccessSettings.shouldWritePoweredReturnConsent(migrated, turnOn, restored));
             assertTrue(prerequisite, RemoteAccessSettings.merge(restored, new JSONObject().put(consent, true))
                     .getBoolean(consent));
         }
