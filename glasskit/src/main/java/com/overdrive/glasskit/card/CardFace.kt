@@ -44,6 +44,10 @@ abstract class CardFace(protected val ctx: Context) {
     protected var rows = 2
     protected lateinit var env: GlassEnv
     internal var view: GlassCardView? = null
+    /** The owner's style for this card ([CardStyle]); a face reads the options its kind lists. */
+    protected var cardStyle = CardStyle.DEFAULT
+    /** No glass behind the card: its content is on the wallpaper, in [CardBare]'s inks, with a halo under it. */
+    protected var bare = false
 
     /** The [GlassDataSource] parts this face reads. */
     abstract val parts: Int
@@ -82,9 +86,11 @@ abstract class CardFace(protected val ctx: Context) {
     /** A one-row shape (pill or strip): smaller padding, no header row. */
     protected val compact get() = shape == GlassShape.PILL || shape == GlassShape.STRIP
 
-    fun configure(view: GlassCardView, w: Float, h: Float, cols: Int, rows: Int, tokens: GlassCardTokens, u: Float, env: GlassEnv) {
+    fun configure(view: GlassCardView, w: Float, h: Float, cols: Int, rows: Int, tokens: GlassCardTokens, u: Float, env: GlassEnv,
+                  cardStyle: CardStyle = CardStyle.DEFAULT, bare: Boolean = false) {
         this.view = view
         this.w = w; this.h = h; this.cols = cols; this.rows = rows; this.t = tokens; this.u = u; this.env = env
+        this.cardStyle = cardStyle; this.bare = bare
         shape = shapeOf(cols, rows)
         labelText = str(labelRes).uppercase()
         type(label, BOLD, 13f, 0.16f); label.color = t.ink3
@@ -340,9 +346,18 @@ abstract class CardFace(protected val ctx: Context) {
         if (p.fontFeatureSettings != FEATURES) p.fontFeatureSettings = FEATURES
     }
 
+    /**
+     * The look's face at [weight]: 500, 600 or 700, and [LIGHT] where the host's faces have a fourth (the launcher's
+     * light face, for the Clock's Light; without one it is the 500).
+     */
     protected fun face(weight: Int): Typeface {
         val f = t.faces
-        if (f != null && f.size >= 3) return when { weight >= BOLD -> f[2]; weight >= SEMIBOLD -> f[1]; else -> f[0] }
+        if (f != null && f.size >= 3) return when {
+            weight >= BOLD -> f[2]
+            weight >= SEMIBOLD -> f[1]
+            weight >= MEDIUM || f.size < 4 -> f[0]
+            else -> f[3]
+        }
         return GlassFonts.get(ctx, weight)
     }
 
@@ -653,6 +668,7 @@ abstract class CardFace(protected val ctx: Context) {
     protected fun invalidate() { view?.invalidate() }
 
     companion object {
+        const val LIGHT = 300
         const val MEDIUM = 500
         const val SEMIBOLD = 600
         const val BOLD = 700

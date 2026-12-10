@@ -21,6 +21,7 @@ import com.overdrive.app.overlay.glass.GlassWidgetView
 import com.overdrive.app.overlay.glass.GlassWidgets
 import com.overdrive.glasskit.card.CardAge
 import com.overdrive.glasskit.card.CardCatalog
+import com.overdrive.glasskit.card.CardStyle
 import com.overdrive.glasskit.card.GlassBackdrop
 import com.overdrive.glasskit.card.GlassCardActions
 import com.overdrive.glasskit.card.GlassCardTokens
@@ -86,6 +87,14 @@ class GlassHost(
     /** The frosted wallpaper the cards show through; null is plain glass. */
     var cardBackdrop: GlassBackdrop? = null
         set(v) { if (field !== v) { field = v; forCards { it.backdrop = v } } }
+
+    /**
+     * The frosted wallpaper a card with no glass behind it reads its ink's tone from (light or dark by what is under it):
+     * a host that draws its own glass under the cards, and so gives them no [cardBackdrop], still gives them this. Null:
+     * [cardBackdrop].
+     */
+    var cardTone: GlassBackdrop? = null
+        set(v) { if (field !== v) { field = v; forCards { it.tone = v } } }
 
     /** Device px per design px for the cards (the launcher's mock-to-screen scale); the density by default. */
     var cardUnit: Float = context.resources.displayMetrics.density
@@ -182,6 +191,7 @@ class GlassHost(
         val card = GlassCardView(context, env, ticker, id, face, span)
         card.tokens = cardTokens
         card.backdrop = cardBackdrop
+        card.tone = cardTone
         card.unit = cardUnit
         card.actions = cardActions
         return adopt(card, id, fromDocs = false)
@@ -190,6 +200,11 @@ class GlassHost(
     /** Moves a card to [span] (an edit-mode resize, a mode switch); its layout follows. */
     fun setSpan(view: GlassWidgetView, span: GlassSpan) {
         (view as? GlassCardView)?.span = span
+    }
+
+    /** The owner's [style] for a card (its glass, the Clock's type); a Widget Builder widget keeps its own design. */
+    fun setStyle(view: GlassWidgetView, style: CardStyle) {
+        (view as? GlassCardView)?.style = style
     }
 
     /**
