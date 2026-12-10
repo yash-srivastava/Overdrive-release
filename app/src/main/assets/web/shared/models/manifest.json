@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
