@@ -678,7 +678,8 @@ public final class RemoteAccessApiHandler {
                 boolean occupied = freshCabin && Boolean.TRUE.equals(cabin.opt("occupied"));
                 boolean leftPark = freshCabin && Boolean.TRUE.equals(cabin.opt("leftPark"));
                 String ignitionEnd = POWERED_RELOCK.ignitionEndReason(observedPower == null ? -1 : observedPower,
-                        ignition == null ? 0 : ignition.newestEventNanos, powerReadAt);
+                        ignition == null ? null : ignition.accOn, ignition == null ? 0 : ignition.oldestEventNanos,
+                        powerReadAt);
                 if (ignitionEnd != null) {
                     for (PhoneState peer : PHONES.values()) peer.poweredVisit.endRelock(ignitionEnd);
                     POWERED_RELOCK.clear(ignitionEnd);

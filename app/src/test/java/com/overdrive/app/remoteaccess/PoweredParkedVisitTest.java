@@ -336,17 +336,19 @@ public class PoweredParkedVisitTest {
         visit.reset("doors_unavailable");
         assertEquals(1, java.util.Collections.frequency(log, "reset=missing_rssi"));
         assertEquals(count + 1, log.size());
-        assertNull(record.ignitionEndReason(-1, 0, 24000));
-        assertNull(record.ignitionEndReason(0, 0, 3200)); // read began before the return
-        assertNull(record.ignitionEndReason(1, 1000000, 24000));
+        assertNull(record.ignitionEndReason(-1, null, 0, 24000));
+        assertNull(record.ignitionEndReason(0, null, 0, 3200)); // read began before the return
+        assertNull(record.ignitionEndReason(1, true, 1000000, 24000));
         assertEquals(0, visit.observe(cabin(24000, false, 21000), CLOSED, 3, 1000000, false, 24000, STALE));
         assertTrue(visit.owesRelock());
-        assertEquals("ignition_changed", record.ignitionEndReason(1, 19000000000L, 24000));
-        String reason = record.ignitionEndReason(0, 0, 24000); // no cabin sample
+        assertNull(record.ignitionEndReason(1, null, 19000000000L, 24000)); // contradictory native READY signals
+        assertNull(record.ignitionEndReason(1, false, 19000000000L, 24000)); // native and power reads disagree
+        assertEquals("ignition_changed", record.ignitionEndReason(1, true, 19000000000L, 24000));
+        String reason = record.ignitionEndReason(0, null, 0, 24000); // no cabin sample
         assertEquals("power_off", reason);
         visit.endRelock(reason);
         assertFalse(visit.owesRelock());
-        assertNull(record.ignitionEndReason(0, 0, 25000));
+        assertNull(record.ignitionEndReason(0, null, 0, 25000));
     }
 
     @Test public void unlockCannotStartWhenTheObligationCannotBeSaved() throws Exception {

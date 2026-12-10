@@ -141,11 +141,12 @@ public final class PoweredParkedRelock {
     }
 
     /** The caller supplies the start of the power read so delayed observations cannot close a new record. */
-    public String ignitionEndReason(int power, long readyEpoch, long readAt) {
+    public String ignitionEndReason(int power, Boolean ready, long oldestReadyNs, long readAt) {
         if (owner == null || observationPredatesReturn(readAt)) return null;
         if (power == 0) return "power_off";
-        if (power == 1 && readyEpoch > 0 && (ignition > 0 ? readyEpoch > ignition
-                : readyEpoch / 1_000_000L > obligationStarted)) return "ignition_changed";
+        // Mixed READY values or a single refreshed constituent do not establish another ignition cycle.
+        if (power == 1 && Boolean.TRUE.equals(ready) && oldestReadyNs / 1_000_000L > obligationStarted)
+            return "ignition_changed";
         return null;
     }
 
