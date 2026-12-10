@@ -1025,6 +1025,13 @@ public class SohEstimator {
                 .invoke(null, "ro.product.model", "");
             if (carType != null && !carType.isEmpty()) {
                 double mapped = mapCarTypeToCapacity(carType);
+                if (mapped <= 0) {
+                    // A generic "BYD AUTO" model names no car; its car-type code can (#2095).
+                    mapped = carTypeCodeCapacity(carType,
+                        systemProperty("ro.build.product"),
+                        systemProperty(com.overdrive.app.setup.BydCarTypeCodes.CAR_TYPE_PROPERTY),
+                        systemProperty(com.overdrive.app.setup.BydCarTypeCodes.CODE_40D_PROPERTY));
+                }
                 if (mapped > 0) {
                     if (setAutoNominalCapacityKwhLocked(
                             mapped, "auto")) {
@@ -3599,6 +3606,25 @@ public class SohEstimator {
     // Package-visible (not private) purely so SohModelCapacityTest can pin the branch
     // ORDERING: the DM-i branches must precede their BEV namesakes, and adding one must not
     // change any BEV outcome. That is an ordering invariant no caller can express.
+    /** Nominal kWh named by BYD's car-type code on a generic "BYD AUTO" build; 0 when none. */
+    static double carTypeCodeCapacity(String buildModel, String buildProduct,
+                                      String carType, String code40d) {
+        com.overdrive.app.setup.BydCarTypeCodes.Entry e =
+            com.overdrive.app.setup.BydCarTypeCodes.lookup(buildModel, buildProduct, carType, code40d);
+        return e != null ? e.nominalKwh : 0;
+    }
+
+    private static String systemProperty(String key) {
+        try {
+            Object v = Class.forName("android.os.SystemProperties")
+                .getMethod("get", String.class, String.class)
+                .invoke(null, key, "");
+            return v instanceof String ? (String) v : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     static double mapCarTypeToCapacity(String carType) {
         String ct = carType.toUpperCase(Locale.ROOT);
         // PHEV / DM-i marketing strings FIRST — otherwise "Seal U DM-i" falls into
@@ -3610,7 +3636,8 @@ public class SohEstimator {
         // Keeps PHEV auto-detect in the right pack class instead of a wildly-wrong
         // BEV capacity.
         boolean isDmiString = ct.contains("DM-I") || ct.contains("DMI") || ct.contains("DM-P");
-        if (ct.contains("DESTROYER")) return 18.3;
+        // King GS is the export name of the Destroyer 05 / Seal 5 DM-i.
+        if (ct.contains("DESTROYER") || ct.contains("KING GS")) return 18.3;
         if (isDmiString && (ct.contains("SEAL U") || ct.contains("SEALU") || ct.contains("SEAL-U"))) return 18.3;
         // TANG DM-i — MUST precede the bare "TANG" BEV branch below. Without this a Tang
         // DM-i was auto-detected as the 108.8 kWh BEV pack: a ~5x nominal overstatement

@@ -53,6 +53,12 @@ import java.util.concurrent.TimeUnit;
 public class HttpServer {
 
     private static final String WEB_ROOT = com.overdrive.app.util.ScratchRoot.path("web");
+    /**
+     * The Widget Builder previews widgets in the faces the car draws them with: glasskit's Barlow, read from
+     * the APK's assets rather than a second copy under web/. These three exact request paths are the whole
+     * route; the asset name always comes from this table, never from the request.
+     */
+    private static final java.util.Map<String, String> GLASS_FONTS = glassFonts();
     private final int port;
     private final AssetCatalogCache assetCatalogs = new AssetCatalogCache();
     // stop() runs on a different thread from start()/accept(); volatile is
@@ -513,6 +519,7 @@ public class HttpServer {
         private final String originHeader;
         private final String hostHeader;
         private final OutputStream out;
+        private final java.util.function.IntSupplier peerUid;
         private int verdict; // 0 not asked yet, else ADMITTED, PUBLIC or REFUSED
         private long reserved;
 
@@ -523,7 +530,7 @@ public class HttpServer {
         LargeBodyAdmission(String requestLine, String cookieHeader, String authHeader,
                            String websocketKey, String upgradeHeader, Socket client,
                            boolean hasTunnelHeaders, String originHeader, String hostHeader,
-                           OutputStream out) {
+                           OutputStream out, java.util.function.IntSupplier peerUid) {
             this.requestLine = requestLine;
             this.cookieHeader = cookieHeader;
             this.authHeader = authHeader;
@@ -534,6 +541,7 @@ public class HttpServer {
             this.originHeader = originHeader;
             this.hostHeader = hostHeader;
             this.out = out;
+            this.peerUid = peerUid;
         }
 
         @Override
@@ -602,7 +610,7 @@ public class HttpServer {
         private boolean checkAuth(String path, String auth) throws Exception {
             return AuthMiddleware.checkAuth(path, cookieHeader, auth, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
-                    originHeader, client.getLocalPort(), hostHeader);
+                    originHeader, client.getLocalPort(), hostHeader, peerUid);
         }
     }
 
@@ -776,6 +784,8 @@ public class HttpServer {
         String routineLine = null;
         // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
         boolean routed = false;
+        // Who owns the peer socket, read once, and only when a request without a JWT asks.
+        PeerUid.Memo peerUid = new PeerUid.Memo(client);
         try {
             client.setSoTimeout(15000);
             try { client.setTcpNoDelay(true); } catch (Exception ignored) {}
@@ -967,7 +977,7 @@ public class HttpServer {
             // The body is read before routing; past 64 KB only for a caller its route admits.
             if (contentLength > PRE_AUTH_BODY_BYTES || framing.isChunked()) {
                 largeBody = new LargeBodyAdmission(requestLine, cookieHeader, authHeader, websocketKey,
-                        upgradeHeader, client, hasTunnelHeaders, originHeader, hostHeader, out);
+                        upgradeHeader, client, hasTunnelHeaders, originHeader, hostHeader, out, peerUid);
             }
             if (contentLength > PRE_AUTH_BODY_BYTES && !largeBody.mayRead(contentLength)) {
                 client.close();
@@ -1028,7 +1038,7 @@ public class HttpServer {
                         wsPathOnly, cookieHeader, wsAuthHeader, out)
                     : AuthMiddleware.checkAuth(wsPathOnly, cookieHeader, wsAuthHeader, out,
                         client.getRemoteSocketAddress(), hasTunnelHeaders,
-                        originHeader, client.getLocalPort(), hostHeader);
+                        originHeader, client.getLocalPort(), hostHeader, peerUid);
                 if (!wsAuthenticated) {
                     client.close();
                     return;
@@ -1212,6 +1222,15 @@ public class HttpServer {
                 client.close();
                 return;
             }
+            // A feature's phone control (FeatureControls): a session, loopback callers included, and changes only
+            // from this site's own pages.
+            boolean featureRequest = FeatureControls.matches(pathOnly);
+            if (featureRequest && !method.equals("GET") && !method.equals("OPTIONS")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
             // Service Mode disables apps: changes only from this site's own pages.
             if (pathOnly.startsWith("/api/service-mode/")
                     && !method.equals("GET") && !method.equals("OPTIONS")
@@ -1263,11 +1282,11 @@ public class HttpServer {
                     || remoteAccessRequest
                     || widgetWriteRequest || dashboardBuilderRequest || briefingRequest || secretRequest || sessionsRequest
                     || factoryDvrRequest || rangeCalibrationWrite || serviceModeRequest || storageFormatApi
-                    || adasCaptureWrite
+                    || adasCaptureWrite || featureRequest
                 ? AuthMiddleware.checkJwtOnly(path, cookieHeader, authHeader, out)
                 : AuthMiddleware.checkAuth(path, cookieHeader, authHeader, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
-                    originHeader, client.getLocalPort(), hostHeader));
+                    originHeader, client.getLocalPort(), hostHeader, peerUid));
             if (!authenticated) {
                 client.close();
                 return;
@@ -1484,7 +1503,14 @@ public class HttpServer {
                 if (h >= 0) filePath = filePath.substring(0, h);
                 // web/local/shared was a second packaged copy of web/shared; old links still resolve.
                 if (filePath.startsWith("local/shared/")) filePath = filePath.substring("local/".length());
-                if (!serveStaticFile(out, filePath, ifNoneMatchHeader)) {
+                String glassFont = GLASS_FONTS.get(filePath);
+                if (glassFont != null) {
+                    if (!method.equals("GET") && !method.equals("HEAD")) {
+                        HttpResponse.sendError(out, 405, "Method Not Allowed");
+                    } else if (!serveGlassFont(out, glassFont, method.equals("HEAD"), ifNoneMatchHeader)) {
+                        HttpResponse.sendError(out, 404, "Not Found: " + path);
+                    }
+                } else if (!serveStaticFile(out, filePath, ifNoneMatchHeader)) {
                     HttpResponse.sendError(out, 404, "Not Found: " + path);
                 }
             } else if (path.startsWith("/h264/")) {
@@ -1786,6 +1812,10 @@ public class HttpServer {
      */
     private boolean routeToHandlers(String method, String path, String body, String rangeHeader,
                                      String ifNoneMatchHeader, OutputStream out) throws Exception {
+        // A feature's phone control: false (the 404 below) when no feature has that name.
+        if (FeatureControls.matches(path)) {
+            return FeatureControls.handle(method, path, body, out);
+        }
         if (path.startsWith("/api/service-mode/")) {
             return ServiceModeApiHandler.handle(method, path, body, out);
         }
@@ -2426,6 +2456,13 @@ public class HttpServer {
         // or the persisted label is stale/malformed. getDisplayVersionFromFile()
         // → getDisplayVersion(null) → persistedGithubVersion (file-first).
         status.put("appVersion", com.overdrive.app.updater.AppUpdater.getDisplayVersionFromFile());
+        // BYD vehicle state (raw) and whether it means a remote start (== 1, as the car's own media
+        // autoplay reads it). A media app can skip auto-play on a remote start. null = unreadable.
+        try {
+            Integer vehicleState = com.overdrive.app.power.AccOffReaders.getVehicleState(CameraDaemon.getAppContext());
+            status.put("vehicleState", vehicleState != null ? vehicleState : JSONObject.NULL);
+            status.put("remoteStart", vehicleState != null ? (Object) (vehicleState == 1) : JSONObject.NULL);
+        } catch (Throwable ignore) { }
         status.put("recording", TcpCommandServer.getRecordingCameras());
         status.put("viewing", TcpCommandServer.getViewOnlyCameras());
         status.put("active", TcpCommandServer.getActiveCameras());
@@ -2439,6 +2476,8 @@ public class HttpServer {
             com.overdrive.app.surveillance.SafeLocationManager.getInstance();
         status.put("safeZoneSuppressed", CameraDaemon.isSafeZoneSuppressed());
         status.put("inSafeZone", safeMgr.isInSafeZone());
+        // BYD100F (#1911): parked Surveillance held off (no opt-in) — shown as unavailable.
+        status.put("byd100fParkedSentryBlocked", CameraDaemon.isByd100fParkedSentryBlocked());
         if (safeMgr.getCurrentZoneName() != null) {
             status.put("safeZoneName", safeMgr.getCurrentZoneName());
         }
@@ -3102,6 +3141,60 @@ public class HttpServer {
         }
     }
     
+    private static java.util.Map<String, String> glassFonts() {
+        java.util.Map<String, String> fonts = new java.util.HashMap<>();
+        fonts.put("shared/fonts/barlow-500.ttf", "glass/barlow-500.ttf");
+        fonts.put("shared/fonts/barlow-600.ttf", "glass/barlow-600.ttf");
+        fonts.put("shared/fonts/barlow-700.ttf", "glass/barlow-700.ttf");
+        return java.util.Collections.unmodifiableMap(fonts);
+    }
+
+    /**
+     * One {@link #GLASS_FONTS} asset, read only: font/ttf, cached for a year (the page's ?v= moves with
+     * the files), with a content validator and the other static assets' security headers. Not retained:
+     * a browser fetches each face once.
+     */
+    private boolean serveGlassFont(OutputStream out, String asset, boolean headOnly, String ifNoneMatch) {
+        android.content.Context context =
+                com.overdrive.app.daemon.DaemonBootstrap.getContext();
+        AssetManager assets = context == null ? null : context.getAssets();
+        if (assets == null) return false;
+        try {
+            byte[] data;
+            try (InputStream in = assets.open(asset)) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream(128 * 1024);
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                data = bytes.toByteArray();
+            }
+            String etag = assetContentEtag(data);
+            String cacheControl = "public, max-age=31536000, immutable";
+            if (ifNoneMatch != null && etag.equals(ifNoneMatch.trim())) {
+                out.write(("HTTP/1.1 304 Not Modified\r\n"
+                        + "ETag: " + etag + "\r\n"
+                        + "Cache-Control: " + cacheControl + "\r\n"
+                        + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+                out.flush();
+                return true;
+            }
+            out.write(("HTTP/1.1 200 OK\r\n"
+                    + "Content-Type: font/ttf\r\n"
+                    + "Content-Length: " + data.length + "\r\n"
+                    + "ETag: " + etag + "\r\n"
+                    + "Cache-Control: " + cacheControl + "\r\n"
+                    + "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+                    + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+            if (!headOnly) out.write(data);
+            out.flush();
+            CameraDaemon.log("Served glass font: " + asset + " (" + data.length + " bytes)");
+            return true;
+        } catch (Exception e) {
+            CameraDaemon.log("Glass font error: " + asset + " - " + e.getMessage());
+            return false;
+        }
+    }
+
     private String getContentType(String path) {
         if (path.endsWith(".html")) return "text/html; charset=utf-8";
         if (path.endsWith(".css")) return "text/css; charset=utf-8";

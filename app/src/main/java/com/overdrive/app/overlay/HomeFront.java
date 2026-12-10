@@ -1,0 +1,320 @@
+package com.overdrive.app.overlay;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Messenger;
+import android.os.RemoteException;
+import android.util.Log;
+
+import androidx.annotation.MainThread;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.overdrive.rails.RailsContract;
+import com.overdrive.rails.bar.BarContract;
+
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * OverDrive's own home in front of the main screen, as the launcher says itself ({@link BarContract#ACTION_HOME_FRONT},
+ * from a process holding the rails' signature permission), with what the main app's floating windows over it need: its
+ * look, the room its own bar takes, and whether it shows the status chips itself. One per process, so every overlay
+ * reads the same state: the first {@link #ensure} registers on the application context and asks the home once (it
+ * may have come to the front first, at boot). The home's process dying while in front reads as the home leaving.
+ *
+ * <p>Apart from that state, {@link #look} keeps the home's look as it said it last, in front or not (it says it when it
+ * leaves the front, and when it changes while away), for what the home shows outside its own window: a map in one of
+ * its panes or in a layout slot keeps to it ({@link LookListener}). It goes with the home's process.
+ *
+ * <p>Listeners and state changes run on the main thread; {@link #state} and {@link #look} may be read from any thread.
+ */
+public final class HomeFront {
+    private static final String TAG = "HomeFront";
+
+    /** Hears every change of {@link #state}. Main thread. */
+    public interface Listener {
+        void onHomeFront(@NonNull State state);
+    }
+
+    /** Hears every change of {@link #look}. Main thread. */
+    public interface LookListener {
+        /** The home's look: dark true, light false; null once nothing is known of it any more. */
+        void onHomeLook(@Nullable Boolean night);
+    }
+
+    /** The home's look as it said it last, in front or not. Pure, so it is tested on the JVM. */
+    static final class LastLook {
+        @Nullable private Boolean night;
+
+        @Nullable
+        Boolean night() {
+            return night;
+        }
+
+        /** What one broadcast said of the look ([said] null: nothing, an older home); true when the look changed. */
+        boolean take(@Nullable Boolean said) {
+            if (said == null || said.equals(night)) return false;
+            night = said;
+            return true;
+        }
+
+        /** The home's process is gone: nothing is known of its look; true when something was. */
+        boolean forget() {
+            if (night == null) return false;
+            night = null;
+            return true;
+        }
+    }
+
+    /** What the home said last. Immutable. */
+    public static final class State {
+        public static final State AWAY = new State(false, null, 0, 0, false);
+
+        /** The home is the activity in front. */
+        public final boolean front;
+        /** Its look is dark; null: it didn't say (an older home), the app's own theme applies. */
+        @Nullable public final Boolean night;
+        /** Px its own bar takes at the bottom of the screen (DiLink 4/5); 0 while core's bar lies below its window. */
+        public final int bottomPx;
+        /** Px its status strip takes at the top of the screen; 0 when its layout has none (Clear's panel). */
+        public final int topPx;
+        /** It shows the main app's status chips in its own header ({@link BarContract#ACTION_HOME_STATUS}). */
+        public final boolean showsStatus;
+
+        public State(boolean front, @Nullable Boolean night, int topPx, int bottomPx, boolean showsStatus) {
+            this.front = front;
+            this.night = front ? night : null;
+            this.topPx = front ? Math.max(0, Math.min(topPx, 400)) : 0;
+            this.bottomPx = front ? Math.max(0, Math.min(bottomPx, 600)) : 0;
+            this.showsStatus = front && showsStatus;
+        }
+
+        /** The night look a floating window over the screen takes: the home's while it's in front and said, else [appNight]. */
+        public boolean night(boolean appNight) {
+            return night != null ? night : appNight;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof State)) return false;
+            State s = (State) o;
+            return front == s.front && topPx == s.topPx && bottomPx == s.bottomPx && showsStatus == s.showsStatus
+                    && (night == null ? s.night == null : night.equals(s.night));
+        }
+
+        @Override
+        public int hashCode() {
+            return (front ? 1 : 0) + 2 * bottomPx + 3 * topPx + (showsStatus ? 4096 : 0) + (night == null ? 0 : night ? 8192 : 16384);
+        }
+
+        @NonNull
+        @Override
+        public String toString() {
+            return front ? "front(night=" + night + ", top=" + topPx + ", bottom=" + bottomPx + ", chips=" + showsStatus + ")"
+                    : "away";
+        }
+    }
+
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private static final CopyOnWriteArrayList<LookListener> lookListeners = new CopyOnWriteArrayList<>();
+    private static volatile State state = State.AWAY;
+    private static final LastLook lastLook = new LastLook();
+    private static volatile Boolean look;
+    /** The home's process, for {@link #look}: it said its look from there, front or not. */
+    private static IBinder lookAlive;
+    private static final IBinder.DeathRecipient lookDied = () -> main.post(() -> {
+        lookAlive = null;
+        if (lastLook.forget()) tellLook();
+    });
+    /** The home has spoken at least once in this process: it is installed, on and running. */
+    private static volatile boolean heard;
+    private static boolean registered;
+    private static IBinder alive;
+    private static final IBinder.DeathRecipient died = () -> main.post(() -> apply(State.AWAY, null));
+
+    private static final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !BarContract.ACTION_HOME_FRONT.equals(intent.getAction())) return;
+            Messenger m = intent.getParcelableExtra(BarContract.EXTRA_HOME_ALIVE);
+            heard = true;
+            IBinder binder = m != null ? m.getBinder() : null;
+            apply(parse(intent), binder);
+            Boolean said = intent.hasExtra(BarContract.EXTRA_HOME_NIGHT)
+                    ? intent.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
+            takeLook(said, binder);
+        }
+    };
+
+    private HomeFront() {}
+
+    /** The home's state as the extras of an {@link BarContract#ACTION_HOME_FRONT} say it. */
+    @NonNull
+    static State parse(@NonNull Intent i) {
+        boolean front = i.getBooleanExtra(BarContract.EXTRA_HOME_FRONT, false);
+        Boolean night = i.hasExtra(BarContract.EXTRA_HOME_NIGHT)
+                ? i.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
+        // an older home doesn't say: it can't show the chips, so the floating pill stays
+        boolean chips = i.getBooleanExtra(BarContract.EXTRA_HOME_SHOWS_STATUS, false);
+        return new State(front, night, i.getIntExtra(BarContract.EXTRA_HOME_TOP, 0),
+                i.getIntExtra(BarContract.EXTRA_HOME_BOTTOM, 0), chips);
+    }
+
+    /** Starts following the home, once per process; later calls do nothing. Main thread. */
+    @MainThread
+    public static void ensure(@NonNull Context context) {
+        if (registered) return;
+        Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        try {
+            IntentFilter f = new IntentFilter(BarContract.ACTION_HOME_FRONT);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(receiver, f, RailsContract.PERMISSION, main, Context.RECEIVER_EXPORTED);
+            } else {
+                app.registerReceiver(receiver, f, RailsContract.PERMISSION, main);
+            }
+            registered = true;
+            app.sendBroadcast(new Intent(BarContract.ACTION_HOME_FRONT_QUERY).setPackage(BarContract.LAUNCHER_PACKAGE),
+                    RailsContract.PERMISSION);
+        } catch (Throwable t) {
+            Log.w(TAG, "home-front receiver unavailable: " + t.getMessage());
+        }
+    }
+
+    /** What the home said last ({@link State#AWAY} until it said anything). Any thread. */
+    @NonNull
+    public static State state() {
+        return state;
+    }
+
+    /**
+     * The night look for a floating window shown now: the home's while OverDrive's home is in front and says it, else
+     * the app's own ({@link #appNight}). Any thread.
+     */
+    public static boolean night(@NonNull Context context) {
+        return state.night(appNight(context));
+    }
+
+    /** The app's own night: its day/night setting when it has one, else the system's dark theme. */
+    public static boolean appNight(@NonNull Context context) {
+        int mode = androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode();
+        if (mode == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES) return true;
+        if (mode == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO) return false;
+        return (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * The home's look as it said it last, in front or not: dark true, light false; null until it said one (an older
+     * home, or none has run in this process), and again once its process died. Any thread.
+     */
+    @Nullable
+    public static Boolean look() {
+        return look;
+    }
+
+    /** Hears every change of {@link #look} from now on (not the current one). */
+    public static void addLookListener(@NonNull LookListener l) {
+        lookListeners.addIfAbsent(l);
+    }
+
+    public static void removeLookListener(@NonNull LookListener l) {
+        lookListeners.remove(l);
+    }
+
+    @MainThread
+    private static void takeLook(@Nullable Boolean said, @Nullable IBinder binder) {
+        if (said == null) return;
+        if (binder != null && binder != lookAlive) {
+            if (lookAlive != null) {
+                try { lookAlive.unlinkToDeath(lookDied, 0); } catch (Throwable ignored) {}
+            }
+            lookAlive = null;
+            try {
+                binder.linkToDeath(lookDied, 0);
+                lookAlive = binder;
+            } catch (RemoteException dead) {
+                if (lastLook.forget()) tellLook();
+                return;
+            }
+        }
+        if (lastLook.take(said)) tellLook();
+    }
+
+    @MainThread
+    private static void tellLook() {
+        Boolean night = lastLook.night();
+        look = night;
+        Log.i(TAG, "OverDrive's home look: " + (night == null ? "unknown" : night ? "night" : "day"));
+        for (LookListener l : lookListeners) {
+            try {
+                l.onHomeLook(night);
+            } catch (Throwable t) {
+                Log.w(TAG, "look listener failed: " + t.getMessage());
+            }
+        }
+    }
+
+    /** Px a bottom-anchored floating window rises by now: the home's own bar while it is in front. Any thread. */
+    public static int bottomLift() {
+        return state.bottomPx;
+    }
+
+    /** Px a top-anchored floating window drops by now: the home's status strip while it is in front. Any thread. */
+    public static int topLift() {
+        return state.topPx;
+    }
+
+    /** True once the home has said anything in this process (it is installed, on and has run). Any thread. */
+    public static boolean heard() {
+        return heard;
+    }
+
+    /** Hears every change from now on (not the current state). */
+    public static void addListener(@NonNull Listener l) {
+        listeners.addIfAbsent(l);
+    }
+
+    public static void removeListener(@NonNull Listener l) {
+        listeners.remove(l);
+    }
+
+    @MainThread
+    private static void apply(@NonNull State next, @Nullable IBinder binder) {
+        if (alive != null && alive != binder) {
+            try { alive.unlinkToDeath(died, 0); } catch (Throwable ignored) {}
+            alive = null;
+        }
+        if (next.front && binder != null && alive == null) {
+            try {
+                binder.linkToDeath(died, 0);
+                alive = binder;
+            } catch (RemoteException dead) {
+                next = State.AWAY;
+            }
+        }
+        if (!next.front && alive != null) {
+            try { alive.unlinkToDeath(died, 0); } catch (Throwable ignored) {}
+            alive = null;
+        }
+        if (next.equals(state)) return;
+        State was = state;
+        state = next;
+        if (was.front != next.front) {
+            Log.i(TAG, next.front ? "OverDrive's home is in front: " + next : "OverDrive's home left the front");
+        }
+        for (Listener l : listeners) {
+            try {
+                l.onHomeFront(next);
+            } catch (Throwable t) {
+                Log.w(TAG, "listener failed: " + t.getMessage());
+            }
+        }
+    }
+}

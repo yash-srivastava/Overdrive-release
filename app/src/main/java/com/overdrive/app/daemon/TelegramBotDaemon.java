@@ -69,6 +69,8 @@ public class TelegramBotDaemon {
     // Was previously 19878 which collides with BydEventDaemon — whichever
     // daemon started second silently failed to bind. Moved to 19880.
     private static final int IPC_PORT = 19880;
+    /** The camera daemon's SurveillanceIpcServer, which the command handlers query. */
+    private static final int SURVEILLANCE_IPC_PORT = 19877;
     
     // Singleton lock (same pattern as CameraDaemon / AccSentryDaemon)
     private static final String LOCK_FILE = com.overdrive.app.util.ScratchRoot.path("telegram_bot_daemon.lock");
@@ -3345,6 +3347,12 @@ public class TelegramBotDaemon {
             PrintWriter writer = new PrintWriter(socket.getOutputStream(), true);
             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
 
+            // The camera daemon's IPC port takes the bot's sensitive commands (/start, /stop, /where,
+            // /update, /backup, /sendlog) from the shell UID only with a session.
+            if (port == SURVEILLANCE_IPC_PORT && !command.has("jwt")) {
+                String jwt = com.overdrive.app.auth.AuthManager.generateJwt();
+                if (jwt != null) command.put("jwt", jwt);
+            }
             writer.println(command.toString());
             String response = reader.readLine();
 

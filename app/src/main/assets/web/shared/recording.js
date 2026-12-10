@@ -40,6 +40,12 @@ BYD.recording = {
         // recording.rectifyStrength. Default 0 here so the dirty-diff
         // baseline is a real number even before loadConfig() fires.
         rectifyStrength: 0,
+        // Car-on recording width (0 = native): recording.outputWidth, saved on Apply like the
+        // other Quality settings.
+        outputWidth: 0,
+        // camera.recordingEngine as 'gpu' / 'cpu' ('' until loaded). Saved on Apply through
+        // /api/surveillance/config, which restarts the camera service when it changes.
+        recordingEngine: '',
         // Clip segment length in minutes (2/5/10). Shared with the
         // surveillance page via recording.segmentDurationMinutes — one control
         // governs both ACC-on dashcam and ACC-off surveillance rotation.
@@ -65,6 +71,7 @@ BYD.recording = {
     _audioWriteVersion: 0,
     _geocodingWritesPending: 0,
     _geocodingWriteVersion: 0,
+    _listAdvancedWrites: 0,
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -113,6 +120,7 @@ BYD.recording = {
             this.loadNativeDvr(),
             this.loadOemDashcam(),
             this.loadRecordingLayout(),
+            this.loadRecordingEngine(),
         ]);
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
@@ -270,6 +278,12 @@ BYD.recording = {
 
     _applyUnifiedRecording(config, reload) {
         const recording = config.recording;
+        // Recordings list advanced options (shared with the app): enabled once the saved value is known.
+        const listToggle = document.getElementById('recordingsListAdvanced');
+        if (listToggle && !this._listAdvancedWrites) {
+            listToggle.checked = !!(config.recordings && config.recordings.listAdvanced === true);
+            listToggle.disabled = false;
+        }
         // Unified values are shared with surveillance and may change without a new quality timestamp.
         if (!reload || !this.hasUnsavedChanges) {
             if (recording && typeof recording.rectifyStrength === 'number') {
@@ -278,6 +292,12 @@ BYD.recording = {
                 if (reload && this.savedConfig) this.savedConfig.rectifyStrength = strength;
             } else if (!reload) {
                 this.config.rectifyStrength = 0;
+            }
+            if (recording) {
+                const outputWidth = this.normalizeDrivingOutput(recording).outputWidth;
+                this.config.outputWidth = outputWidth;
+                if (reload && this.savedConfig) this.savedConfig.outputWidth = outputWidth;
+                this.renderDrivingOutput(this.config);
             }
             if (reload && recording && typeof recording.segmentDurationMinutes === 'number') {
                 let duration = recording.segmentDurationMinutes;
@@ -382,6 +402,9 @@ BYD.recording = {
             }
             this._indexDown = false;
             if (data.success) {
+                // The Recordings list card matters only once the car has dashcam clips (absent while warming).
+                const listCard = document.getElementById('recordingsListCard');
+                if (listCard && typeof data.hasDashcamClips === 'boolean') listCard.style.display = data.hasDashcamClips ? '' : 'none';
                 if (today) {
                     // Exclude sentry clips; old daemons expose the same counts as flat fields.
                     const types = data.byType;
@@ -458,6 +481,71 @@ BYD.recording = {
         }, 200);
     },
 
+    /** recording.outputWidth as the page keeps it (unknown width = native). */
+    normalizeDrivingOutput(rec) {
+        var w = parseInt(rec.outputWidth);
+        if ([1920, 1600, 1280, 960].indexOf(w) < 0) w = 0;
+        return { outputWidth: w };
+    },
+
+    /** Marks the button for the given outputWidth. */
+    renderDrivingOutput(cfg) {
+        var d = this.normalizeDrivingOutput(cfg || {});
+        document.querySelectorAll('#outputWidthBtns .btn-toggle').forEach(btn =>
+            btn.classList.toggle('active', btn.dataset.value === String(d.outputWidth)));
+    },
+
+    /** Loads the recording engine setting and what the camera service uses now. */
+    async loadRecordingEngine() {
+        try {
+            const resp = await fetch('/api/surveillance/config');
+            const d = await resp.json();
+            if (!d || d.success === false) return;
+            const cfg = d.config ? d.config : d;
+            if (typeof cfg.recordingEngineCpu !== 'boolean') return;
+            if (!this.hasUnsavedChanges) {
+                this.config.recordingEngine = cfg.recordingEngineCpu ? 'cpu' : 'gpu';
+                if (this.savedConfig) this.savedConfig.recordingEngine = this.config.recordingEngine;
+            }
+            this._recordingEngineActive = cfg.recordingEngineActive || '';
+            this._recordingEngineWhy = cfg.recordingEngineWhy || '';
+            this.renderRecordingEngine();
+        } catch (e) {
+            console.warn('Recording engine not loaded:', e);
+        }
+    },
+
+    /** Shows the chosen engine and the one in use (with the reason the GPU is used). */
+    renderRecordingEngine() {
+        const v = this.config.recordingEngine;
+        document.querySelectorAll('#recordingEngineBtns .btn-toggle').forEach(btn =>
+            btn.classList.toggle('active', btn.dataset.value === v));
+        const st = document.getElementById('recordingEngineStatus');
+        if (!st) return;
+        const active = String(this._recordingEngineActive || '').toUpperCase();
+        if (!active) {
+            st.textContent = '';
+            return;
+        }
+        const why = this._recordingEngineWhy;
+        st.textContent = BYD.i18n.t('recording.recording_engine_in_use', {engine: active})
+            + (why && active === 'GPU' && v === 'cpu' ? ' (' + why + ')' : '');
+    },
+
+    /** 'gpu' / 'cpu'; Apply saves it and restarts the camera service. */
+    setRecordingEngine(engine) {
+        this.config.recordingEngine = engine === 'cpu' ? 'cpu' : 'gpu';
+        this.renderRecordingEngine();
+        this.markChanged();
+    },
+
+    /** Car-on recording width (0 = native); Apply saves it, it applies at the next drive. */
+    setOutputWidth(width) {
+        this.config.outputWidth = this.normalizeDrivingOutput({ outputWidth: width }).outputWidth;
+        this.renderDrivingOutput(this.config);
+        this.markChanged();
+    },
+
     /** Renders the DiLink 5 fisheye slider + label for a 0..100 value. */
     showDl5FisheyeStrength(value) {
         var v = parseInt(value);
@@ -504,7 +592,8 @@ BYD.recording = {
      */
     _recTabFieldMap: {
         capture: ['recordingMode', 'proximityGuard'],
-        quality: ['recordingQuality', 'recordingCodec', 'cameraFps', 'rectifyStrength', 'segmentDurationMinutes'],
+        quality: ['recordingQuality', 'recordingCodec', 'cameraFps', 'rectifyStrength', 'segmentDurationMinutes',
+                  'outputWidth', 'recordingEngine'],
         oem:     ['oemRecordingMode', 'oemFpsMode', 'oemFps', 'oemProximityIdle']
     },
 
@@ -628,6 +717,9 @@ BYD.recording = {
             postValue.textContent = BYD.i18n.t('recording.unit_seconds', {n: postSlider.value});
             document.getElementById('timelinePost').textContent = BYD.i18n.t('recording.unit_seconds', {n: postSlider.value});
         }
+
+        this.renderDrivingOutput(this.config);
+        this.renderRecordingEngine();
 
         // Lens-dewarp slider (shared with surveillance flow).
         var rectifySlider = document.getElementById('rectifySlider');
@@ -946,6 +1038,7 @@ BYD.recording = {
             // tab no longer overwrite Storage/Proximity-Guard prefs the user
             // may have changed on another device while this tab was open.
             let qualityRejectedFields = [];
+            let engineRestarting = false;
             const prevFps = this.savedConfig ? this.savedConfig.cameraFps : 15;
 
             if (activeTab === 'quality') {
@@ -988,7 +1081,8 @@ BYD.recording = {
                     ? this.config.rectifyStrength : 0;
                 if (rectifyToSave < 0) rectifyToSave = 0;
                 if (rectifyToSave > 100) rectifyToSave = 100;
-                const unifiedData = { rectifyStrength: rectifyToSave };
+                const unifiedData = { rectifyStrength: rectifyToSave,
+                    outputWidth: this.normalizeDrivingOutput(this.config).outputWidth };
                 if (qualityRejectedFields.indexOf('recordingCodec') === -1) {
                     unifiedData.codec = this.config.recordingCodec;
                 }
@@ -1007,6 +1101,20 @@ BYD.recording = {
                 const uData = await uResp.json();
                 if (!uResp.ok || !uData || uData.success !== true) {
                     throw new Error((uData && uData.error) || ('unified ' + uResp.status));
+                }
+                // Last, because a changed engine restarts the camera service.
+                if (this.config.recordingEngine && savedBefore
+                        && this.config.recordingEngine !== savedBefore.recordingEngine) {
+                    const eResp = await fetch('/api/surveillance/config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ recordingEngine: this.config.recordingEngine })
+                    });
+                    const eData = await eResp.json();
+                    if (!eResp.ok || !eData || eData.success !== true) {
+                        throw new Error((eData && eData.error) || ('recording engine ' + eResp.status));
+                    }
+                    engineRestarting = eData.restarting === true;
                 }
             } else if (activeTab === 'capture') {
                 const mResp = await fetch('/api/recording/mode', {
@@ -1153,6 +1261,9 @@ BYD.recording = {
                 }
                 if (activeTab === 'quality' && this.config.cameraFps !== prevFps) {
                     msg += ' - ' + BYD.i18n.t('recording.fps_next_acc_on');
+                }
+                if (engineRestarting) {
+                    msg += ' - ' + BYD.i18n.t('recording.recording_engine_restarting');
                 }
             }
 
@@ -1371,6 +1482,21 @@ BYD.recording = {
         } finally {
             this._audioWritesPending--;
             toggle.disabled = false;
+        }
+    },
+
+    async toggleListAdvanced() {
+        const toggle = document.getElementById('recordingsListAdvanced');
+        if (!toggle || !this._hydrated || toggle.disabled) return;
+        const on = toggle.checked;
+        this._listAdvancedWrites++;
+        toggle.disabled = true;
+        const data = await this._postJson('/api/settings/unified', { section: 'recordings', data: { listAdvanced: on } });
+        this._listAdvancedWrites--;
+        toggle.disabled = false;
+        if (!data) {
+            toggle.checked = !on;
+            BYD.core.toast(BYD.i18n.t('events.view_save_failed'), 'error');
         }
     },
 

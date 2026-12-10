@@ -15,6 +15,11 @@ public final class PaneApp implements Parcelable {
     /** Fully qualified activity class, or null for the package's launcher entry. */
     @Nullable public String className;
     public int flags;
+    /**
+     * panefit: the owner's fit for this app ({@link PaneFit}{@code .MODE_*}); {@link PaneFit#MODE_UNSET} keeps the
+     * pane's. A core from before panefit ignores it.
+     */
+    public int fit;
 
     public PaneApp() {}
 
@@ -45,6 +50,7 @@ public final class PaneApp implements Parcelable {
         p.writeString(packageName);
         p.writeString(className);
         p.writeInt(this.flags);
+        p.writeInt(fit);
         PaneParcels.end(p, start);
     }
 
@@ -53,6 +59,7 @@ public final class PaneApp implements Parcelable {
         packageName = PaneParcels.readString(p, end);
         className = PaneParcels.readString(p, end);
         flags = PaneParcels.readInt(p, end, 0);
+        fit = PaneParcels.readInt(p, end, PaneFit.MODE_UNSET);
         PaneParcels.close(p, end);
     }
 

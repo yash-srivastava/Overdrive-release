@@ -697,7 +697,17 @@
     // Every embedded map uses the same keyless OSM.de raster tiles. Filtering
     // the layer gives day/night styling without fetching a second tile set.
     var TILE_URL = 'https://tile.openstreetmap.de/{z}/{x}/{y}.png';
-    var TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+    // Built when a map attaches, since this file runs before the catalog loads. Leaflet sets
+    // the credit with innerHTML, so the words are escaped; data-i18n lets hydrate() retranslate
+    // the link when the catalog arrives or the language changes.
+    function tileAttribution() {
+        var i18n = window.BYD && window.BYD.i18n;
+        var v = i18n && i18n.t ? i18n.t('map.osm_contributors') : null;
+        var words = v && v !== 'map.osm_contributors' ? v : 'OpenStreetMap contributors';
+        var safe = String(words).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return '&copy; <a href="https://www.openstreetmap.org/copyright" data-i18n="map.osm_contributors">' +
+            safe + '</a>';
+    }
     function tileFilterForTheme() {
         return document.documentElement.getAttribute('data-theme') === 'light'
             ? 'saturate(.62) brightness(1.04) contrast(.93)'
@@ -760,7 +770,7 @@
         }
         var layer = L.tileLayer(TILE_URL, {
             maxZoom: 19,
-            attribution: TILE_ATTRIBUTION
+            attribution: tileAttribution()
         });
         layer.addTo(map);
         applyTileTheme(layer);

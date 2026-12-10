@@ -3,6 +3,10 @@ package com.overdrive.app.server.timeline;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -110,5 +114,30 @@ public class PairRulesTest {
         for (String name : new String[]{"replay_20260810_120000.mp4", "VID_0001.mp4", null}) {
             assertEquals(PairRules.Role.NONE, PairRules.roleOf(name));
         }
+    }
+
+    @Test
+    public void leaderSqlAgreesWithRoleOf() throws Exception {
+        // "eventX" and "proximityX" would match LIKE 'event_%': '_' is a wildcard there.
+        String[] names = {"cam_20261201_143200.mp4", "camera_x.mp4", "cam2_1.mp4", "event_1.mp4",
+                "proximity_1.mp4", "dvr_1.mp4", "dvr_p_1.mp4", "replay_1.mp4", "other.mp4",
+                "eventX1.mp4", "proximityX.mp4"};
+        Set<String> expected = new HashSet<>();
+        for (String name : names) {
+            if (PairRules.roleOf(name) == PairRules.Role.LEADER) expected.add(name);
+        }
+        Set<String> leaders = new HashSet<>();
+        Class.forName("org.h2.Driver");
+        try (Connection c = DriverManager.getConnection("jdbc:h2:mem:pair_rules_leader_sql");
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE clips (filename VARCHAR(64))");
+            for (String name : names) st.execute("INSERT INTO clips VALUES ('" + name + "')");
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT filename FROM clips r WHERE " + PairRules.leaderSql("r"))) {
+                while (rs.next()) leaders.add(rs.getString(1));
+            }
+        }
+        assertEquals(5, expected.size());
+        assertEquals(expected, leaders);
     }
 }

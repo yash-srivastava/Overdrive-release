@@ -56,14 +56,29 @@ public class HttpServerProxyProtocolTest {
         InetSocketAddress loopback = new InetSocketAddress(
                 InetAddress.getByName("127.0.0.1"), 54321);
 
-        assertTrue(AuthMiddleware.checkAuth(
-                "/api/settings/unified", null, null,
-                new ByteArrayOutputStream(), loopback, false));
+        OverDriveApps.setPackagesForTest(new LoopbackPeerAuthTest.FakePackages());
+        try {
+            assertTrue(AuthMiddleware.checkAuth(
+                    "/api/settings/unified", null, null,
+                    new ByteArrayOutputStream(), loopback, false,
+                    null, 8080, "127.0.0.1:8080", () -> LoopbackPeerAuthTest.MAIN_APP));
 
-        ByteArrayOutputStream proxiedResponse = new ByteArrayOutputStream();
-        assertFalse(AuthMiddleware.checkAuth(
-                "/api/settings/unified", null, null,
-                proxiedResponse, loopback, true));
-        assertTrue(proxiedResponse.toString("UTF-8").contains("401 Unauthorized"));
+            ByteArrayOutputStream proxiedResponse = new ByteArrayOutputStream();
+            assertFalse(AuthMiddleware.checkAuth(
+                    "/api/settings/unified", null, null,
+                    proxiedResponse, loopback, true,
+                    null, 8080, "127.0.0.1:8080", () -> LoopbackPeerAuthTest.MAIN_APP));
+            assertTrue(proxiedResponse.toString("UTF-8").contains("401 Unauthorized"));
+
+            // A tunnel helper (the shell UID) without headers is refused too.
+            ByteArrayOutputStream shellResponse = new ByteArrayOutputStream();
+            assertFalse(AuthMiddleware.checkAuth(
+                    "/api/settings/unified", null, null,
+                    shellResponse, loopback, false,
+                    null, 8080, "127.0.0.1:8080", () -> OverDriveApps.SHELL_UID));
+            assertTrue(shellResponse.toString("UTF-8").contains("401 Unauthorized"));
+        } finally {
+            OverDriveApps.setPackagesForTest(null);
+        }
     }
 }

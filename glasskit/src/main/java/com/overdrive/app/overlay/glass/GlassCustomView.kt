@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.graphics.PathParser
+import com.overdrive.glasskit.R
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -433,6 +434,8 @@ class GlassCustomView(context: Context, env: GlassEnv, ticker: GlassTicker, val 
                         } else append(part as String)
                     }
                 }
+                // the file keeps the motor's "rpm"; only the shown word follows the language ("tr/min" in French)
+                is CustomDoc.Fixed -> if (u.v == "rpm") gs(R.string.glass_unit_rpm) else CustomExpr.text(u.v)
                 else -> CustomExpr.text(shownValue(unitP))
             }
             unitW = if (shownUnit.isEmpty()) 0f else up.measureText(shownUnit)

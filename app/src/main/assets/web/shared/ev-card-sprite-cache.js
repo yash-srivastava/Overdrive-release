@@ -56,7 +56,8 @@
     // bumping the version evicts those poisoned entries. The next live
     // 3D render after this ships writes a clean v3 sprite.
     // v5: side-view fit accounts for perspective (bumpers were cropped on wide cards).
-    var SPRITE_VERSION = 5;
+    // v6: body paint picked by name first (dark bodies kept their own colour; lamps and chrome took the owner's).
+    var SPRITE_VERSION = 6;
 
     // Keep the cache from growing unbounded as the user tries paint
     // colours. The realistic upper bound is:

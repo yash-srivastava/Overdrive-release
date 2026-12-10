@@ -54,7 +54,7 @@ const doc = {
 const sandbox = {
     window: { devicePixelRatio: 1.25 }, document: doc, console,
     setTimeout() {}, clearTimeout() {},
-    BYD: { i18n: { t: k => k }, units: { minuteSuffix: () => suffix, speedVal: v => v, speedLabel: () => 'km/h' } }
+    BYD: { i18n: { t: k => k }, units: { minuteSuffix: () => suffix, speedVal: v => v, speedLabel: () => 'km/h', num: (v, d) => v.toFixed(d) } }
 };
 vm.createContext(sandbox);
 vm.runInContext(source + '\nthis.TRIPS = TRIPS;', sandbox);

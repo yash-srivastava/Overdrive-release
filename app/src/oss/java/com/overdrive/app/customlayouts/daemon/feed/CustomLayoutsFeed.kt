@@ -8,4 +8,5 @@ import org.json.JSONObject
 object CustomLayoutsFeed {
     @JvmStatic fun onGuidance(frame: ClusterGuidanceFrame, sequence: Long, body: JSONObject?) {}
     @JvmStatic fun onGuidanceClear(source: String, sequence: Long) {}
+    @JvmStatic fun invalidate() {}
 }

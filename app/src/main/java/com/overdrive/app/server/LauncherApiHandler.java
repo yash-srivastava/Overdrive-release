@@ -49,10 +49,10 @@ import java.io.OutputStream;
  * this wave — {@code summary} (~5s) + {@code traffic} (~1s) polling is enough
  * for v1 wave-1. See the report / follow-up note.
  *
- * <p><b>Auth:</b> none required. Core's {@link AuthMiddleware} already trusts a
- * loopback request from {@code 127.0.0.1} with no proxy headers (Tier-2). The
- * launcher runs on the head unit and hits localhost, so it is trusted without a
- * token — exactly like the in-app WebView. No new auth surface is added here.
+ * <p><b>Auth:</b> the routes go through {@link AuthMiddleware}: a JWT, or Tier 2, which
+ * trusts a loopback request with no proxy headers only from OverDrive's own apps (the
+ * main app, whose WebView and glass widgets read these, and the OverDrive Launcher),
+ * told by the UID owning the peer socket. No new auth surface is added here.
  */
 public final class LauncherApiHandler {
 
@@ -253,24 +253,7 @@ public final class LauncherApiHandler {
             try { accOn = com.overdrive.app.monitor.AccMonitor.isAccOn(); } catch (Throwable ignored) {}
             o.put("acc", charging ? "charging" : (accOn ? "on" : "off"));
 
-            // gear: prefer the live GearMonitor when its poll thread is running,
-            // else the last BydVehicleData snapshot, else null.
-            String gear = null;
-            try {
-                com.overdrive.app.monitor.GearMonitor gm = com.overdrive.app.monitor.GearMonitor.getInstance();
-                if (gm != null && gm.isRunning()) {
-                    gear = com.overdrive.app.monitor.GearMonitor.gearToString(gm.getCurrentGear());
-                }
-            } catch (Throwable ignored) {}
-            if (gear == null) {
-                try {
-                    com.overdrive.app.byd.BydVehicleData vd =
-                            com.overdrive.app.byd.BydDataCollector.getInstance().getData();
-                    if (vd != null && vd.gearMode != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE) {
-                        gear = com.overdrive.app.monitor.GearMonitor.gearToString(vd.gearMode);
-                    }
-                } catch (Throwable ignored) {}
-            }
+            String gear = currentGear();
             o.put("gear", gear == null ? JSONObject.NULL : gear);
 
             // locked: base SDK door-lock array only (index 6 = derived overall).
@@ -313,6 +296,55 @@ public final class LauncherApiHandler {
         } catch (Throwable t) {
             return JSONObject.NULL;
         }
+    }
+
+    /**
+     * The gear as state.gear reports it: the live GearMonitor while its poll thread runs, else the last BydVehicleData
+     * snapshot, else null. In-memory reads only.
+     */
+    private static String currentGear() {
+        String gear = null;
+        try {
+            com.overdrive.app.monitor.GearMonitor gm = com.overdrive.app.monitor.GearMonitor.getInstance();
+            if (gm != null && gm.isRunning()) {
+                gear = com.overdrive.app.monitor.GearMonitor.gearToString(gm.getCurrentGear());
+            }
+        } catch (Throwable ignored) {}
+        if (gear == null) {
+            try {
+                com.overdrive.app.byd.BydVehicleData vd =
+                        com.overdrive.app.byd.BydDataCollector.getInstance().getData();
+                if (vd != null && vd.gearMode != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE) {
+                    gear = com.overdrive.app.monitor.GearMonitor.gearToString(vd.gearMode);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return gear;
+    }
+
+    /**
+     * lv2-widgetkeys: the parts of the summary a Widget Builder reading takes beyond the live sample and RoadSense,
+     * built as the summary builds them, for the launcher home's readings (CustomWidgetsApiHandler.homeValues): with
+     * {@code motion} state's gear and parked (what driving and reversing are read from) and power (the motors' speeds),
+     * with {@code terrain} the terrain. Nothing else: none of the summary's store, door or cache reads.
+     */
+    public static JSONObject widgetParts(boolean motion, boolean terrain) {
+        JSONObject root = new JSONObject();
+        try {
+            if (motion) {
+                String gear = currentGear();
+                JSONObject st = new JSONObject();
+                st.put("gear", gear == null ? JSONObject.NULL : gear);
+                // as buildState: parked is gear == P
+                st.put("parked", gear != null && "P".equals(gear));
+                root.put("state", st);
+                root.put("power", buildPower());
+            }
+            if (terrain) root.put("terrain", buildTerrain());
+        } catch (Throwable ignored) {
+            // a part that can't be built is no reading
+        }
+        return root;
     }
 
     /** range: total/elec/fuel km + socPct + fuelPct from VehicleDataMonitor. */
@@ -452,6 +484,27 @@ public final class LauncherApiHandler {
             } catch (Throwable ignored) {}
             o.put("kw", round1(kw));
             o.put("kwEstimated", kwEstimated);
+
+            // dc: the charger's kind by the guarded verdict ABRP, MQTT and session pricing use: true DC, false AC, null
+            // until it is proved (a DC gun report needs a DC-sized measured power behind it; a proved session keeps its
+            // verdict through the taper). The widgets overlay's charging card takes its DC look from it.
+            Object dc = JSONObject.NULL;
+            if (active) {
+                try {
+                    com.overdrive.app.byd.BydVehicleData vd =
+                            com.overdrive.app.byd.BydDataCollector.getInstance().getData();
+                    int gun = vd != null ? vd.chargingGunState
+                            : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+                    int session = com.overdrive.app.monitor.ChargingTypeClassifier.UNKNOWN;
+                    com.overdrive.app.monitor.SocHistoryDatabase db =
+                            com.overdrive.app.monitor.SocHistoryDatabase.getInstance();
+                    if (db != null) session = db.getOpenChargingSessionTypeVerdict();
+                    Integer flag = com.overdrive.app.monitor.ChargingTypeClassifier.toBinaryFlag(
+                            com.overdrive.app.monitor.ChargingTypeClassifier.classifyLive(gun, kw, session));
+                    if (flag != null) dc = flag.intValue() == 1;
+                } catch (Throwable ignored) {}
+            }
+            o.put("dc", dc);
 
             // targetPct: verified generic charge-stop limit (valid 50..100), else null.
             Object targetPct = JSONObject.NULL;

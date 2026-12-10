@@ -58,6 +58,8 @@ final class BundleJournal {
          * main app's first-run invitation to try it is over. A state from before it counts an owner's earlier choice.
          */
         boolean everOn;
+        /** lv2-boothome: the boot (the kernel's boot_id) of the daemon's last start; null before one was recorded. */
+        String lastBoot;
 
         State copy() {
             State s = new State();
@@ -77,6 +79,7 @@ final class BundleJournal {
             s.homeTakenAtMs = homeTakenAtMs;
             s.homeTakenBy = homeTakenBy;
             s.everOn = everOn;
+            s.lastBoot = lastBoot;
             return s;
         }
     }
@@ -140,6 +143,7 @@ final class BundleJournal {
             s.homeTakenAtMs = j.optLong("homeTakenAtMs", 0);
             s.homeTakenBy = j.isNull("homeTakenBy") ? null : j.optString("homeTakenBy", null);
             s.everOn = j.has("everOn") ? j.optBoolean("everOn") : s.wantOn != null || s.homeWanted != null;
+            s.lastBoot = j.isNull("lastBoot") ? null : j.optString("lastBoot", null);
         } catch (Throwable t) {
             write("state-unreadable", t.getClass().getSimpleName() + ": " + t.getMessage());
         }
@@ -167,6 +171,7 @@ final class BundleJournal {
             j.put("homeTakenAtMs", s.homeTakenAtMs);
             j.put("homeTakenBy", s.homeTakenBy == null ? JSONObject.NULL : s.homeTakenBy);
             j.put("everOn", s.everOn);
+            j.put("lastBoot", s.lastBoot == null ? JSONObject.NULL : s.lastBoot);
             File tmp = new File(dir, "state.json.tmp");
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(j.toString(1).getBytes(StandardCharsets.UTF_8));

@@ -588,6 +588,7 @@
     <string name="toast_soh_reset_success">L\'estimation SoH a été réinitialisée et sera recalculée à partir des prochaines données</string>
     <string name="toast_soh_reset_failed_no_daemon">La réinitialisation a échoué — le service ne répond pas et le fichier n\'est pas accessible en écriture</string>
     <string name="toast_soh_reset_failed_daemon_unreachable">La réinitialisation a échoué — le service OverDrive ne répond pas</string>
+    <string name="toast_soh_reset_slow_reply">Le service OverDrive n\'a pas répondu à temps — la réinitialisation peut quand même aboutir</string>
     <string name="toast_soh_reset_failed_with_message">Échec de la réinitialisation : %1$s</string>
     <string name="toast_select_at_least_one_category">Sélectionnez au moins une catégorie</string>
     <string name="toast_reset_failed_with_error">Échec de la réinitialisation : %1$s</string>
@@ -2473,4 +2474,6 @@
     <string name="network_hotspot_toast_stop_failed">l’arrêt a signalé un échec</string>
     <string name="network_hotspot_limit_title">Limite de données du point d’accès atteinte</string>
     <string name="network_hotspot_limit_body_fmt">Le point d’accès a atteint sa limite de %1$d Mo et a été désactivé.</string>
+    <string name="projection_di5_hdmi_experiment_title">Expérimental : projection HDMI complète sur le combiné</string>
+    <string name="projection_di5_hdmi_experiment_description">Essayez la projection HDMI complète sur le combiné et Custom Layouts sur cet écran multimédia. Pas encore testé sur cette voiture. Autorisez OverDrive à s\'afficher par-dessus les autres applis, réglez Navigation du combiné sur Désactivé ou Plein écran, et testez à l\'arrêt. Désactivez l\'option pour revenir à la diffusion standard ; le mode de navigation du combiné est rétabli.</string>
 </resources>

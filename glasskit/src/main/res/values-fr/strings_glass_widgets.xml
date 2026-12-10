@@ -82,6 +82,7 @@
     <string name="glass_dyn_gforce">FORCE G</string>
     <string name="glass_dyn_live_note">En direct pendant la conduite</string>
     <string name="glass_dyn_rpm">%1$d tr/min</string>
+    <string name="glass_unit_rpm">tr/min</string>
     <string name="glass_picker_failed">Impossible de charger les automatisations</string>
     <string name="glass_picker_loading">Chargement des automatisations…</string>
     <string name="glass_picker_hint">Touchez-en une pour l’attribuer à cette touche</string>

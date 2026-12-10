@@ -1262,7 +1262,8 @@ public final class BydCloudClient {
             String msg = response.optString("message", "");
             String detail = decodeRespondDataSafe(response, env.contentKey);
             logger.warn("Remote command " + commandType + " failed: code=" + code
-                    + " message=" + msg + " respondData=" + detail);
+                    + " message=" + msg + " respondData=" + detail
+                    + " headUnit:" + com.overdrive.app.monitor.WifiStateProbe.describe());
             return new CloudCommandResult(false, code, msg);
         }
 

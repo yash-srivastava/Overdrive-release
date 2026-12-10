@@ -67,6 +67,57 @@ public class PaneMapTest {
         assertTrue(under().isEmpty());
     }
 
+    // ── paneapps: log_QD45TYB6 (Fotoo, Google Maps in two layouts) ───────────────────────────────────────────────
+
+    private static boolean opened(int display, int tasks, boolean standard, boolean holdsApp, int top, int paneTask,
+            Integer... before) {
+        return PaneTasks.openedForStart(display, tasks, standard, holdsApp, top, paneTask,
+                new java.util.HashSet<>(java.util.Arrays.asList(before)));
+    }
+
+    @Test
+    public void theScreenAnEntryOpensOnTheHeadUnitForThePanesStartComesToThePane() {
+        // Fotoo's splash opened its slideshow in a new task on the head unit (266), one the start made
+        assertTrue(opened(0, 1, true, true, 266, -1));
+        assertTrue(opened(0, 1, true, true, 266, 265, 120));
+        // or took the splash's own task there with it: the task the pane learned for this start
+        assertTrue(opened(0, 1, true, true, 265, 265));
+        assertTrue(opened(0, 1, true, true, 265, 265, 265));
+        // The app's task the owner had on the head unit before the start is not the start's
+        assertFalse(opened(0, 1, true, true, 120, 265, 120));
+        assertFalse(opened(0, 1, true, true, 120, -1, 120));
+        // Never another app's, a home, a root of several tasks, or a root on another display (a pane, the cluster)
+        assertFalse(opened(0, 1, true, false, 266, -1));
+        assertFalse(opened(0, 1, false, true, 266, -1));
+        assertFalse(opened(0, 2, true, true, 266, -1));
+        assertFalse(opened(0, 0, true, true, -1, -1));
+        assertFalse(opened(49, 1, true, true, 266, -1));
+        assertFalse(opened(7, 1, true, true, 266, 266));
+    }
+
+    @Test
+    public void aShownPaneTakesItsAppBackOnlyWhereNothingShowsIt() {
+        // Google Maps in the head unit's background (the park layout's pane replaced it): the drive layout's pane takes it
+        assertTrue(PaneTasks.takesBack(0, false, 1, true, false, false));
+        // In the park layout's pane, hidden now that the drive layout shows: likewise
+        assertTrue(PaneTasks.takesBack(49, true, 1, true, true, false));
+        // Never from the head unit's front, a pane that shows, the cluster or another display
+        assertFalse(PaneTasks.takesBack(0, true, 1, true, false, false));
+        assertFalse(PaneTasks.takesBack(49, true, 1, true, true, true));
+        assertFalse(PaneTasks.takesBack(7, false, 1, true, false, false));
+        assertFalse(PaneTasks.takesBack(7, true, 1, true, false, false));
+        // Only the app's one task, an ordinary app's (a home stack never moves)
+        assertFalse(PaneTasks.takesBack(0, false, 2, true, false, false));
+        assertFalse(PaneTasks.takesBack(0, false, 1, false, false, false));
+        assertFalse(PaneTasks.takesBack(49, false, 0, true, true, false));
+    }
+
+    @Test
+    public void askingForTheAppBackIsItsOwnFlag() {
+        assertEquals(2, PanesContract.APP_TAKE_BACK);
+        assertEquals(0, PanesContract.APP_TAKE_BACK & PanesContract.APP_PROJECTION_OK);
+    }
+
     @Test
     public void aStartAndroidHeldBackIsAskedAgain() {
         assertTrue(PaneTasks.heldBack(PaneTasks.START_SWITCHES_CANCELED));

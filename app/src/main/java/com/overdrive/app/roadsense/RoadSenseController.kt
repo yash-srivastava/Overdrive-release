@@ -622,7 +622,14 @@ class RoadSenseController @JvmOverloads constructor(
      * imuStream.feed), so locking the entry point covers the entire pipeline.
      */
     @Synchronized
-    fun onImuBatch(frame: JSONObject): Int {
+    fun onImuBatch(frame: JSONObject): Int = ingestImu(frame, null)
+
+    /** The same entry for a line the IPC server already read with ImuFrameCodec.decodeLine. */
+    @Synchronized
+    fun onImuBatch(batch: ImuFrameCodec.Decoded): Int = ingestImu(null, batch)
+
+    /** [onImuBatch]'s body: exactly one of [frame] (decoded here, after the early returns) and [batch]. */
+    private fun ingestImu(frame: JSONObject?, batch: ImuFrameCodec.Decoded?): Int {
         // FLUSH-on-leaving-DRIVING (RS-DEFER-1): when the regime just left DRIVING, deferred
         // candidates in pendingClassify would otherwise be stranded — the drain below is past
         // the early-return, and resetTransient would CLEAR them unclassified. So FORCE-finalize
@@ -644,7 +651,7 @@ class RoadSenseController @JvmOverloads constructor(
             resetRequested = false
             resetTransient()
         }
-        val decoded = ImuFrameCodec.decode(frame) ?: return 0
+        val decoded = batch ?: frame?.let { ImuFrameCodec.decode(it) } ?: return 0
         if (decoded.periodMs != imuPeriodMs) applyImuPeriod(decoded.periodMs)
         val n = imuStream.feed(decoded, clock())
         // Drain deferred classifications whose POST-event envelope has now elapsed (D-040).

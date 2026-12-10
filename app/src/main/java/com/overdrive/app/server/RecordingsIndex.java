@@ -193,11 +193,27 @@ public final class RecordingsIndex {
     // queryDates() memo, same exact-invalidation contract as cachedStats.
     private List<DateBucket> cachedDates = null;
 
-    /** Drop the {@link #queryStats()} and {@link #queryDates()} memos. Call from
-     *  every path that changes the recordings table. Cheap — two field writes. */
+    // Events-mode queryCount() memo, keyed by SQL text plus args, same contract as cachedStats.
+    // WHY: H2 reuses a count only while its statement stays in the session's 8-entry cache, and
+    // an Events page plus a playback step overflows it, so H2 recounts (~19 µs per row on the
+    // car) though nothing changed. recording_pairs writes are caught by H2's per-table
+    // LAST_MODIFICATION, so no pairs writer can skip the invalidation.
+    private static final int EVENT_COUNT_MEMO_MAX = 8;
+    private final Map<List<Object>, Integer> cachedEventCounts =
+            new LinkedHashMap<List<Object>, Integer>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<List<Object>, Integer> eldest) {
+                    return size() > EVENT_COUNT_MEMO_MAX;
+                }
+            };
+    private long cachedEventCountsPairsMod = -1L;
+
+    /** Drop the {@link #queryStats()}, {@link #queryDates()} and Events count memos. Call
+     *  from every path that changes the recordings table. Cheap. */
     private void invalidateQueryMemos() {
         cachedStats = null;
         cachedDates = null;
+        cachedEventCounts.clear();
     }
 
     // ---------------- removal tombstones ----------------
@@ -441,6 +457,7 @@ public final class RecordingsIndex {
             connection = null;
         }
         initialized = false;
+        cachedEventCounts.clear();
     }
 
     /**
@@ -1344,6 +1361,60 @@ public final class RecordingsIndex {
         });
     }
 
+    /** One event for delete-events: its row and the available partners it owns right now. */
+    public static final class EventFiles {
+        /** null when the index has no row with this id. */
+        public final RecordingRef row;
+        public final boolean rowAvailable;
+        /** Every available copy, by file name then root_rank; empty unless the row is available. */
+        public final List<RecordingRef> partners;
+
+        EventFiles(RecordingRef row, boolean rowAvailable, List<RecordingRef> partners) {
+            this.row = row;
+            this.rowAvailable = rowAvailable;
+            this.partners = partners;
+        }
+    }
+
+    /**
+     * Resolved immediately before the row's own file is deleted: that delete drops its pairs.
+     * null when the pairs table is missing or the query failed. Runs through timelineSql, so a
+     * fault never reopens or latches the store.
+     */
+    public synchronized EventFiles eventFiles(String recordingId) {
+        if (!pairsTableAvailable || recordingId == null) return null;
+        return timelineSql("eventFiles", null, c -> {
+            RecordingRef row = null;
+            boolean available = false;
+            try (PreparedStatement ps = c.prepareStatement("SELECT recording_id, filename,"
+                    + " abs_path, hero_thumb, is_available FROM recordings WHERE recording_id = ?")) {
+                ps.setString(1, recordingId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        row = recordingRef(rs);
+                        available = rs.getBoolean("is_available");
+                    }
+                }
+            }
+            List<RecordingRef> partners = new ArrayList<>();
+            if (available) {
+                try (PreparedStatement ps = c.prepareStatement("SELECT recordings.recording_id,"
+                        + " recordings.filename, recordings.abs_path, recordings.hero_thumb"
+                        + " FROM recording_pairs p"
+                        + " JOIN recordings ON recordings.recording_id = p.follower_id"
+                        + " WHERE p.leader_id = ? AND recordings.is_available = TRUE"
+                        + " ORDER BY recordings.filename, recordings.root_rank,"
+                        + " recordings.recording_id")) {
+                    ps.setString(1, recordingId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) partners.add(recordingRef(rs));
+                    }
+                }
+            }
+            return new EventFiles(row, available, partners);
+        });
+    }
+
     public synchronized RecordingRef resolveByFilename(String filename) {
         if (filename == null || filename.isEmpty()) return null;
         final String name = filename;
@@ -1895,7 +1966,8 @@ public final class RecordingsIndex {
             if (scan.available) availableRoots.add(scan.rootId);
         }
         withRetry("reconcile: root availability", Boolean.FALSE, () -> {
-            int changed = 0;
+            // Each UPDATE commits on its own and a later one can still fail, so the memos are
+            // dropped after every UPDATE that changed rows.
             // NOT IN () is invalid SQL, so an empty available set takes every row offline.
             String offlineSql = availableRoots.isEmpty()
                     ? "UPDATE recordings SET is_available = FALSE WHERE is_available = TRUE"
@@ -1905,7 +1977,7 @@ public final class RecordingsIndex {
                 for (int i = 0; i < availableRoots.size(); i++) {
                     offline.setString(i + 1, availableRoots.get(i));
                 }
-                changed += offline.executeUpdate();
+                if (offline.executeUpdate() > 0) invalidateQueryMemos();
             }
             try (PreparedStatement online = connection.prepareStatement(
                     "UPDATE recordings SET is_available = TRUE, root_rank = ?"
@@ -1915,10 +1987,9 @@ public final class RecordingsIndex {
                     online.setInt(1, scan.rank);
                     online.setString(2, scan.rootId);
                     online.setInt(3, scan.rank);
-                    changed += online.executeUpdate();
+                    if (online.executeUpdate() > 0) invalidateQueryMemos();
                 }
             }
-            if (changed > 0) invalidateQueryMemos();
             return Boolean.TRUE;
         });
     }
@@ -2077,11 +2148,25 @@ public final class RecordingsIndex {
                     + " WHERE w.recording_id = recordings.recording_id"
                     + " AND w.size_bytes = recordings.size_bytes"
                     + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched,"
-                    + " p.leader_id AS ev_leader, ft.tl_start_ms AS ev_start, ft.tl_end_ms AS ev_end"
+                    + " p.leader_id AS ev_leader, ft.tl_start_ms AS ev_start, ft.tl_end_ms AS ev_end,"
+                    // Another 360 clip (not the owner, nor its mirror copy: same name, its span can
+                    // differ) starts after the owner and more than 1 s before this clip ends:
+                    // deleting this clip costs that event its first seconds. Keep the nested
+                    // EXISTS: it runs as an idx_rtl_start range, a JOIN makes H2 drive it from
+                    // recordings (100x slower).
+                    + " EXISTS (SELECT 1 FROM recording_timeline o"
+                    + " WHERE o.tl_start_ms > lt.tl_start_ms AND o.tl_start_ms < ft.tl_end_ms - 1000"
+                    + " AND o.tl_failed = FALSE AND o.recording_id <> p.leader_id"
+                    + " AND EXISTS (SELECT 1 FROM recordings n WHERE n.recording_id = o.recording_id"
+                    + " AND n.is_available = TRUE AND n.filename <> lr.filename AND "
+                    + com.overdrive.app.server.timeline.PairRules.leaderSql("n") + ")) AS ev_next"
                     + " FROM recording_pairs p"
                     + " JOIN recordings ON recordings.recording_id = p.follower_id"
+                    + " JOIN recordings lr ON lr.recording_id = p.leader_id"
                     + " LEFT JOIN recording_timeline ft ON ft.recording_id = p.follower_id"
                     + " AND ft.tl_failed = FALSE"
+                    + " LEFT JOIN recording_timeline lt ON lt.recording_id = p.leader_id"
+                    + " AND lt.tl_failed = FALSE"
                     + " WHERE p.leader_id IN " + in + " AND recordings.is_available = TRUE"
                     + " ORDER BY p.leader_id, recordings.filename, recordings.root_rank,"
                     + " recordings.recording_id")) {
@@ -2090,6 +2175,7 @@ public final class RecordingsIndex {
                     while (rs.next()) {
                         JSONObject partner = rowToJson(rs);
                         putSpan(partner, rs, "ev_start", "ev_end");
+                        partner.put("overlapsNext", rs.getBoolean("ev_next"));
                         owned.computeIfAbsent(rs.getString("ev_leader"), k -> new ArrayList<>())
                                 .add(partner);
                     }
@@ -2143,6 +2229,7 @@ public final class RecordingsIndex {
         String storage = row.optString("storage", "");
         long size = row.optLong("size");
         List<JSONObject> partners = new ArrayList<>();
+        boolean overlapsNext = false;
         for (List<JSONObject> group : copies.values()) {
             JSONObject shown = group.get(0);
             for (JSONObject copy : group) {
@@ -2152,8 +2239,14 @@ public final class RecordingsIndex {
                 }
             }
             JSONArray copyIds = new JSONArray();
-            for (JSONObject copy : group) if (copy != shown) copyIds.put(copy.getString("id"));
+            boolean next = false;   // the copies go with it on delete-events
+            for (JSONObject copy : group) {
+                next |= copy.optBoolean("overlapsNext");
+                if (copy != shown) copyIds.put(copy.getString("id"));
+            }
             if (copyIds.length() > 0) shown.put("copyIds", copyIds);
+            shown.put("overlapsNext", next);
+            overlapsNext |= next;
             partners.add(shown);
             size += shown.optLong("size");
         }
@@ -2174,6 +2267,7 @@ public final class RecordingsIndex {
         }
         out.put("eventSize", size);
         out.put("eventSizeFormatted", RecordingSizeFormatter.format(size, Locale.US));
+        out.put("overlapsNext", overlapsNext);
         out.put("partners", new JSONArray(partners));
         return out;
     }
@@ -2226,6 +2320,11 @@ public final class RecordingsIndex {
         List<Object> args = new ArrayList<>();
         buildWhere(f, where, args);
         appendPlaylistWhere(where, args, resume || unwatchedOnly, skippedPrefixes);
+        // A hidden dashcam clip seeks from its listed owner: from its own later ts_ms, step +1
+        // would return its own event.
+        List<Object> ownerArgs = new ArrayList<>();
+        final String ownerSql = grouped && !resume
+                ? listedOwnerSql(f, "l.recording_id, l.ts_ms, l.root_rank", "?", ownerArgs) : null;
         final boolean newer = step < 0;
         if (!resume) {
             appendAnd(where, newer
@@ -2252,6 +2351,7 @@ public final class RecordingsIndex {
                 AdjacentResult.of(AdjacentResult.Status.ERROR), () -> {
             long timestamp = 0;
             int rank = 0;
+            String anchorId = recordingId;
             if (!resume) {
                 try (PreparedStatement anchor = connection.prepareStatement(
                         "SELECT ts_ms, root_rank FROM recordings"
@@ -2263,6 +2363,20 @@ public final class RecordingsIndex {
                         }
                         timestamp = rs.getLong(1);
                         rank = rs.getInt(2);
+                    }
+                }
+                if (ownerSql != null) {
+                    try (PreparedStatement owner = connection.prepareStatement(ownerSql)) {
+                        owner.setString(1, recordingId);
+                        int q = 2;
+                        for (Object arg : ownerArgs) bind(owner, q++, arg);
+                        try (ResultSet rs = owner.executeQuery()) {
+                            if (rs.next()) {
+                                anchorId = rs.getString(1);
+                                timestamp = rs.getLong(2);
+                                rank = rs.getInt(3);
+                            }
+                        }
                     }
                 }
             }
@@ -2278,7 +2392,7 @@ public final class RecordingsIndex {
                     ps.setInt(p++, rank);
                     ps.setLong(p++, timestamp);
                     ps.setInt(p++, rank);
-                    ps.setString(p, recordingId);
+                    ps.setString(p, anchorId);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) return AdjacentResult.of(AdjacentResult.Status.END);
@@ -2406,16 +2520,52 @@ public final class RecordingsIndex {
         buildWhere(f, where, args);
         String sql = "SELECT COUNT(*) FROM recordings"
                 + (where.length() > 0 ? " WHERE " + where : "");
-        return withRetry("queryCount", 0, () -> {
-            try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                int p = 1;
-                for (Object a : args) bind(ps, p++, a);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) return rs.getInt(1);
-                }
+        if (f == null || !f.groupEvents) return withRetry("queryCount", 0, () -> count(sql, args));
+        List<Object> key = new ArrayList<>(args.size() + 1);
+        key.add(sql);
+        key.addAll(args);
+        // null on failure, so a store outage is never memoized as 0. Served only once the
+        // store is open, and read in the same hold as the pairs version.
+        Integer n = withRetry("queryCount", null, () -> {
+            long pairsMod = pairsLastModification();
+            if (pairsMod < 0 || pairsMod != cachedEventCountsPairsMod) {
+                cachedEventCounts.clear();
+                cachedEventCountsPairsMod = pairsMod;
             }
-            return 0;
+            Integer hit = cachedEventCounts.get(key);
+            if (hit != null) return hit;
+            int fresh = count(sql, args);
+            if (pairsMod >= 0) cachedEventCounts.put(key, fresh);
+            return fresh;
         });
+        return n != null ? n : 0;
+    }
+
+    private int count(String sql, List<Object> args) throws Exception {
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            int p = 1;
+            for (Object a : args) bind(ps, p++, a);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getInt(1);
+            }
+        }
+        return 0;
+    }
+
+    // H2 raises it on every write to the table, even one that changes no row. -1 when it
+    // cannot be read, which only bypasses the memo; a closed store still takes the reopen path.
+    private long pairsLastModification() throws Exception {
+        try (PreparedStatement ps = connection.prepareStatement("SELECT LAST_MODIFICATION"
+                + " FROM INFORMATION_SCHEMA.TABLES"
+                + " WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_NAME = 'RECORDING_PAIRS'");
+             ResultSet rs = ps.executeQuery()) {
+            if (!rs.next()) return -1L;
+            long id = rs.getLong(1);
+            return rs.wasNull() ? -1L : id;
+        } catch (Exception e) {
+            if (isClosedStoreError(e)) throw e;
+            return -1L;
+        }
     }
 
     /**
@@ -2590,6 +2740,22 @@ public final class RecordingsIndex {
         return fresh.copy();
     }
 
+    /**
+     * True when any dvr_/dvr_p_ clip is indexed, on any volume, mounted or not; null on failure.
+     * Not memoized: it is one probe on idx_rec_filename_rank ('`' follows '_'). No is_available
+     * term: with it H2 walks idx_rec_available_ts over every available row whenever no dvr_ row is
+     * available (none indexed, or all on a removed volume).
+     */
+    public synchronized Boolean hasDashcamClips() {
+        return withRetry("hasDashcamClips", null, () -> {
+            try (PreparedStatement ps = connection.prepareStatement("SELECT 1 FROM recordings"
+                    + " WHERE filename >= 'dvr_' AND filename < 'dvr`' LIMIT 1");
+                 ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        });
+    }
+
     // =================================================================
     // Internal — filter builder
     // =================================================================
@@ -2719,17 +2885,26 @@ public final class RecordingsIndex {
             appendAnd(where, clause.toString());
         }
         if (f.groupEvents) {
-            // Hidden only when its owner is available and matches the same filters. The owner's
-            // clauses are unqualified, so they bind to l (the inner scope): the outer row must stay
-            // the unaliased recordings. groupEvents=false on the copy ends the recursion.
-            Filter owner = copyFilter(f);
-            owner.groupEvents = false;
-            StringBuilder ownerWhere = new StringBuilder();
-            buildWhere(owner, ownerWhere, args);
-            appendAnd(where, "NOT EXISTS (SELECT 1 FROM recording_pairs p JOIN recordings l"
-                    + " ON l.recording_id = p.leader_id"
-                    + " WHERE p.follower_id = recordings.recording_id AND " + ownerWhere + ")");
+            // Hidden only when its owner is available and matches the same filters. The outer row
+            // must stay the unaliased recordings. The owner's args follow the outer ones.
+            appendAnd(where, "NOT EXISTS ("
+                    + listedOwnerSql(f, "1", "recordings.recording_id", args) + ")");
         }
+    }
+
+    /**
+     * The pair row of follower {@code followerSql} whose owner l matches f. f's clauses are
+     * unqualified and recording_pairs shares no column name with recordings, so they bind to l.
+     */
+    private static String listedOwnerSql(Filter f, String columns, String followerSql,
+                                         List<Object> args) {
+        Filter owner = copyFilter(f);
+        owner.groupEvents = false;   // ends the buildWhere recursion
+        StringBuilder ownerWhere = new StringBuilder();
+        buildWhere(owner, ownerWhere, args);
+        return "SELECT " + columns + " FROM recording_pairs p JOIN recordings l"
+                + " ON l.recording_id = p.leader_id"
+                + " WHERE p.follower_id = " + followerSql + " AND " + ownerWhere;
     }
 
     private static void appendAnd(StringBuilder sb, String clause) {

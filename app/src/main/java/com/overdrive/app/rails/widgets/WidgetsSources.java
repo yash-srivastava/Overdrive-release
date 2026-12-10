@@ -541,6 +541,186 @@ final class WidgetsSources {
         return n;
     }
 
+    // ── WEATHER (lv2-weather) ────────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * The weather card's forecast from core's one weather cache ({@link com.overdrive.app.weather.WeatherTemperature}):
+     * the current conditions, today and tomorrow, the hours from now and the air quality, with the place's name when
+     * OverDrive's own geocoder has one. Memory only; while the card is [shown] it also kicks the cache's refresh
+     * (every 20 min, or after a 5 km move), which runs on its own thread, with the air quality hourly only while the
+     * card shows it ([withAir], lv2-aqi: the owner hasn't hidden it).
+     */
+    void weather(WidgetsState out, boolean shown, boolean withAir, long nowWall) {
+        out.reset(WidgetsState.SECTION_WEATHER);
+        double lat = Double.NaN, lon = Double.NaN;
+        boolean located = false;
+        try {
+            com.overdrive.app.monitor.GpsMonitor.GpsFixSnapshot fix =
+                    com.overdrive.app.monitor.GpsMonitor.getInstance().getFixSnapshot();
+            if (fix != null && fix.hasLocation()) {
+                lat = fix.latitude;
+                lon = fix.longitude;
+                located = true;
+            }
+        } catch (Throwable ignored) {
+            // no position
+        }
+        try {
+            if (shown && located) com.overdrive.app.weather.WeatherTemperature.refreshForWidget(lat, lon, withAir);
+            out.weatherStatus = weatherStatus(com.overdrive.app.weather.WeatherTemperature.widgetStatus(located));
+            com.overdrive.app.weather.WeatherForecast f = com.overdrive.app.weather.WeatherTemperature.getCachedForecast();
+            if (f == null) return;
+            weatherFill(out, f, nowWall);
+            com.overdrive.app.weather.WeatherAir a = com.overdrive.app.weather.WeatherTemperature.getCachedAir();
+            if (a != null) {
+                out.airAtMs = a.fetchedAtMs;
+                out.airPm25 = finite(a.pm25) ? round(a.pm25, 10) : Float.NaN;
+                out.airUsAqi = a.usAqi == com.overdrive.app.weather.WeatherForecast.NONE ? UNKNOWN : a.usAqi;
+                out.airEuAqi = a.euAqi == com.overdrive.app.weather.WeatherForecast.NONE ? UNKNOWN : a.euAqi;
+            }
+            // the name of where the forecast is for: none while the car is away from it (a refresh is due)
+            boolean atForecast = located && near(lat, lon, f.lat, f.lon, com.overdrive.app.weather.WeatherForecast.SAME_PLACE_KM);
+            out.weatherPlace = atForecast ? weatherPlace(lat, lon, f.fetchedAtMs, shown, nowWall) : null;
+        } catch (Throwable t) {
+            warnOnce("weather", t);
+        }
+    }
+
+    static int weatherStatus(int status) {
+        switch (status) {
+            case com.overdrive.app.weather.WeatherTemperature.STATUS_READY: return WidgetsState.WEATHER_READY;
+            case com.overdrive.app.weather.WeatherTemperature.STATUS_NO_LOCATION: return WidgetsState.WEATHER_NO_LOCATION;
+            case com.overdrive.app.weather.WeatherTemperature.STATUS_LOADING: return WidgetsState.WEATHER_LOADING;
+            case com.overdrive.app.weather.WeatherTemperature.STATUS_UNAVAILABLE: return WidgetsState.WEATHER_UNAVAILABLE;
+            default: return UNKNOWN;
+        }
+    }
+
+    /** [f] into the weather section: now, the days from today and the hours from the one holding [nowWall]. */
+    static void weatherFill(WidgetsState out, com.overdrive.app.weather.WeatherForecast f, long nowWall) {
+        final int none = com.overdrive.app.weather.WeatherForecast.NONE;
+        out.weatherAtMs = f.fetchedAtMs;
+        out.weatherTempC = finite(f.tempC) ? round(f.tempC, 10) : Float.NaN;
+        out.weatherFeelsC = finite(f.feelsC) ? round(f.feelsC, 10) : Float.NaN;
+        out.weatherWindKmh = finite(f.windKmh) ? round(f.windKmh, 10) : Float.NaN;
+        out.weatherPrecipMm = finite(f.precipMm) ? round(f.precipMm, 10) : Float.NaN;
+        out.weatherUv = finite(f.uv) ? round(f.uv, 10) : Float.NaN;
+        out.weatherCode = f.code == none ? UNKNOWN : f.code;
+        out.weatherIsDay = f.isDay == none ? UNKNOWN : f.isDay == 1 ? YES : NO;
+        out.weatherWindDeg = f.windDeg == none ? UNKNOWN : f.windDeg;
+        out.weatherHumidityPct = f.humidityPct == none ? UNKNOWN : f.humidityPct;
+        out.weatherCloudPct = finite(f.cloudPct) ? (int) Math.round(f.cloudPct) : UNKNOWN;
+        out.weatherVisibilityM = finite(f.visibilityM) ? (int) Math.min(Integer.MAX_VALUE - 1, Math.round(f.visibilityM)) : UNKNOWN;
+        out.weatherUtcOffsetMin = f.utcOffsetSec / 60;
+        int d0 = Math.max(0, f.dayIndexAt(nowWall));
+        int days = 0;
+        for (int i = d0; i < f.dayStartMs.length && days < WidgetsState.WEATHER_DAYS; i++, days++) {
+            out.weatherDayAtMs[days] = f.dayStartMs[i];
+            out.weatherHighC[days] = f.dayHighC[i];
+            out.weatherLowC[days] = f.dayLowC[i];
+            out.weatherUvMax[days] = f.dayUvMax[i];
+            out.weatherSunriseMs[days] = f.sunriseMs[i];
+            out.weatherSunsetMs[days] = f.sunsetMs[i];
+            out.weatherDayCode[days] = f.dayCode[i] == none ? UNKNOWN : f.dayCode[i];
+            out.weatherDayPrecipPct[days] = f.dayPrecipPct[i] == none ? UNKNOWN : f.dayPrecipPct[i];
+        }
+        out.weatherDayCount = days;
+        int h0 = f.hourIndexAt(nowWall);
+        if (h0 < 0) h0 = f.hourAtMs.length > 0 && nowWall < f.hourAtMs[0] ? 0 : f.hourAtMs.length;
+        int hours = 0;
+        for (int i = h0; i < f.hourAtMs.length && hours < WidgetsState.WEATHER_HOURS_MAX; i++, hours++) {
+            out.weatherHourAtMs[hours] = f.hourAtMs[i];
+            out.weatherHourTempC[hours] = f.hourTempC[i];
+            out.weatherHourCode[hours] = f.hourCode[i] == none ? UNKNOWN : f.hourCode[i];
+            out.weatherHourPrecipPct[hours] = f.hourPrecipPct[i] == none ? UNKNOWN : f.hourPrecipPct[i];
+            out.weatherHourIsDay[hours] = f.hourIsDay[i] == none ? UNKNOWN : f.hourIsDay[i] == 1 ? YES : NO;
+        }
+        out.weatherHourCount = hours;
+    }
+
+    // the place's name: what the geocoder had at the last check, and one lookup per forecast at most
+    private String placeLabel;
+    private long placeCheckedAt;
+    private double placeLat = Double.NaN, placeLon = Double.NaN;
+    private long placeAskedFor;
+    private volatile String placeFound;
+    private volatile double placeFoundLat = Double.NaN, placeFoundLon = Double.NaN;
+
+    /**
+     * The name of where the car is from OverDrive's own geocoder, as its Settings allow it (the recordings' flow): the
+     * owner's zone it is in, or a town the cache has. Nothing cached here: one lookup per forecast while the card is
+     * in sight, through that same geocoder (its offline tiers first, the online one only when the owner allows it).
+     */
+    private String weatherPlace(double lat, double lon, long forecastAt, boolean shown, long nowWall) {
+        if (nowWall - placeCheckedAt < 60_000L && nowWall >= placeCheckedAt && near(lat, lon, placeLat, placeLon, 0.3)) {
+            return placeLabel;
+        }
+        placeCheckedAt = nowWall;
+        placeLat = lat;
+        placeLon = lon;
+        com.overdrive.app.geo.GeocodingResolver g = com.overdrive.app.geo.GeocodingResolver.getInstance();
+        com.overdrive.app.geo.PlaceResult pr = g.resolveCachedOnly(lat, lon);
+        String label = pr != null ? placeLabel(pr) : null;
+        if (label == null) {
+            String found = placeFound;
+            if (found != null && near(lat, lon, placeFoundLat, placeFoundLon, 2.0)) label = found;
+            // the ask is spent only when the owner's settings let the geocoder answer (not while it is off)
+            else if (shown && placeAskedFor != forecastAt
+                    && com.overdrive.app.config.UnifiedConfigManager.isGeocodingEnabledForFlow("recording")) {
+                placeAskedFor = forecastAt;
+                final double askLat = lat, askLon = lon;
+                g.resolveAsync(lat, lon, "recording", r -> {
+                    String l = placeLabel(r);
+                    if (l == null) return;
+                    placeFoundLat = askLat;
+                    placeFoundLon = askLon;
+                    placeFound = l;
+                    placeCheckedAt = 0L; // shown on the next read
+                });
+            }
+        }
+        placeLabel = label;
+        return label;
+    }
+
+    static String placeLabel(com.overdrive.app.geo.PlaceResult r) {
+        if (r == null) return null;
+        String s = r.source == com.overdrive.app.geo.PlaceResult.Source.SAFEZONE ? r.displayName
+                : !r.city.isEmpty() ? r.city : !r.district.isEmpty() ? r.district : r.displayName;
+        s = s == null ? "" : s.trim();
+        if (s.isEmpty()) return null;
+        return s.length() > 48 ? s.substring(0, 48) : s;
+    }
+
+    private static boolean near(double lat1, double lon1, double lat2, double lon2, double km) {
+        if (Double.isNaN(lat2) || Double.isNaN(lon2)) return false;
+        double dLat = (lat1 - lat2) * 111.32;
+        double dLon = (lon1 - lon2) * 111.32 * Math.cos(Math.toRadians(lat1));
+        return dLat * dLat + dLon * dLon <= km * km;
+    }
+
+    // ── SIGNALS (lv2-widgetkeys) ─────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * The Widget Builder readings of the groups in [interest] (WidgetsContract.INTEREST_SIGNALS_*) for the home's custom
+     * widgets, with the values the builder's own /api/widgets/values gives them: its feed, from only the reads those
+     * groups need ({@link com.overdrive.app.server.CustomWidgetsApiHandler#homeValues}). No group: an empty section, and
+     * nothing is read.
+     */
+    void signals(WidgetsState out, int interest) {
+        out.reset(WidgetsState.SECTION_SIGNALS);
+        if ((interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS) == 0) return;
+        try {
+            java.util.Map<String, ?> m = com.overdrive.app.server.CustomWidgetsApiHandler.homeValues(
+                    (interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS_PEDALS) != 0,
+                    (interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS_ROAD) != 0,
+                    (interest & com.overdrive.rails.widgets.WidgetsContract.INTEREST_SIGNALS_TERRAIN) != 0);
+            out.putSignals(m, interest);
+        } catch (Throwable t) {
+            warnOnce("widget readings", t);
+        }
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static final long CURVE_STEP_MS = 30_000L;

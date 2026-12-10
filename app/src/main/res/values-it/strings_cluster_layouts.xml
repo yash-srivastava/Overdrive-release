@@ -51,4 +51,20 @@
     <string name="cluster_layouts_choose_app">Scegli un\'app</string>
     <string name="cluster_layouts_app_label">App</string>
     <string name="cluster_layouts_dpi_help">160 DPI per impostazione predefinita. Valori più alti ingrandiscono i controlli delle app.</string>
+    <string name="cluster_layouts_reason_stopped">Interrotto</string>
+    <string name="cluster_layouts_reason_preparing">Preparazione del layout</string>
+    <string name="cluster_layouts_reason_invalid_preset">Questo layout non è valido</string>
+    <string name="cluster_layouts_reason_cancelled">L\'avvio del layout è stato annullato</string>
+    <string name="cluster_layouts_reason_projection_closed">La proiezione sul quadro strumenti si è chiusa</string>
+    <string name="cluster_layouts_reason_projection_not_open">La proiezione sul quadro strumenti non si è aperta</string>
+    <string name="cluster_layouts_reason_display_not_ready">Il display del quadro strumenti non è pronto</string>
+    <string name="cluster_layouts_reason_previous_pending">Il layout precedente è ancora in fase di pulizia</string>
+    <string name="cluster_layouts_reason_presets_limit">Puoi salvare fino a 16 layout. Eliminane uno per salvarne uno nuovo.</string>
+    <string name="cluster_layouts_reason_save_failed">Non è stato possibile salvare il layout</string>
+    <string name="cluster_layouts_reason_preset_not_found">Questo layout non esiste più</string>
+    <string name="cluster_layouts_reason_app_not_started">Non è stato possibile avviare un\'app nel suo riquadro</string>
+    <string name="cluster_layouts_reason_app_not_shown">Un\'app non è rimasta visibile nel suo riquadro</string>
+    <string name="cluster_layouts_reason_target_changed">Il display del quadro strumenti è cambiato o non è stato possibile controllarlo</string>
+    <string name="cluster_layouts_reason_car_off">L\'auto è stata spenta</string>
+    <string name="cluster_layouts_reason_unexpected">Errore imprevisto (%1$s)</string>
 </resources>

@@ -67,7 +67,7 @@ class SentryFace(ctx: Context) : CardFace(ctx) {
         clearRegions()
         type(titleP, SEMIBOLD, if (compact) 18f else 24f); titleP.color = t.ink
         type(faint, SEMIBOLD, if (compact) 14f else 16f); faint.color = t.ink3
-        type(capP, BOLD, 11f, 0.1f); capP.color = CardColor.alpha(0xFFE7F2ED.toInt(), .6f)
+        type(capP, BOLD, 11f, 0.1f); capP.color = CardColor.alpha(t.tint(0xFFE7F2ED.toInt()), .6f)
         if (compact) {
             thumb.setEmpty()
             chipRect.set(0f, 0f, w, h)
@@ -101,7 +101,7 @@ class SentryFace(ctx: Context) : CardFace(ctx) {
         val k = th / 84f
         c.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, tw.toFloat(), th.toFloat()), 14f * k, 14f * k, Path.Direction.CW) })
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = LinearGradient(0f, 0f, 0f, th.toFloat(), 0xFF142320.toInt(), 0xFF050B09.toInt(), Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f, 0f, 0f, th.toFloat(), t.tint(0xFF142320.toInt()), t.tint(0xFF050B09.toInt()), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, tw.toFloat(), th.toFloat(), p)
         p.shader = null
         p.color = CardColor.alpha(0xFFFFFFFF.toInt(), .03f)

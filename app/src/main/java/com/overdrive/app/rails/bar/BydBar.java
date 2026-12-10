@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
  * covers instead (it cannot be hidden by policy).
  *
  * <p>How it goes: {@code policy_control} {@code immersive.navigation=*} hides the navigation bar for every window, and
- * display 0's overscan grows by the band so apps lay out above our bar and never under it. In "cover" mode (Hide BYD's
+ * display 0's overscan grows by the band so apps lay out above our bar and never under it (lv2-portrait2: on the edge
+ * that is the screen's bottom as it stands, {@link BarOverscan}). In "cover" mode (Hide BYD's
  * bar off) only the overscan changes, by whatever the band needs beyond the navigation bar's own height.
  *
  * <p>Parked: a hidden navigation bar is still laid out, above the overscan, so Android 10 slides it in right above our
@@ -51,6 +52,8 @@ final class BydBar {
     int state = BarContract.BYD_SHOWN;
     /** The band now added to display 0's overscan (0 when none). */
     int bandApplied;
+    /** lv2-reverse: the band last put in force, in px (0 when none): what apps lose at the bottom of display 0. */
+    int bandInForce;
     /** BYD's navigation bar is parked: shown, laid out inside our band, and covered by our bar. */
     boolean parked;
     @Nullable String lastError;
@@ -103,6 +106,15 @@ final class BydBar {
 
     // ── Hide, re-band, restore ───────────────────────────────────────────────────────────────────────────────────
 
+    /**
+     * lv2-reverse: BYD's navigation bar is shown now, laid out inside our band (parked, or covered in cover mode): our
+     * band window is all that keeps it out of sight. Not while our policy hides it, nor with our band off.
+     */
+    boolean shownInBand() {
+        return kind == BarContract.BYD_NAVIGATION_BAR && heightPx > 0 && journal.held && bandInForce > 0
+                && (parked || state == BarContract.BYD_COVERED);
+    }
+
     /** BYD's bar is a navigation bar our band of {@code band} px covers completely, so it can be parked under it. */
     boolean parkable(int band) {
         return kind == BarContract.BYD_NAVIGATION_BAR && heightPx > 0 && band > 0 && heightPx <= band;
@@ -142,8 +154,9 @@ final class BydBar {
         boolean hide = !parks && spec.hideByd && kind != BarContract.BYD_OTHER && kind != BarContract.BYD_NONE;
         String policyTarget = hide ? withNavigationHidden(journal.policyOriginal) : journal.policyOriginal;
         int extra = hide || kind != BarContract.BYD_NAVIGATION_BAR ? band : Math.max(0, band - heightPx);
-        Rect overscanTarget = new Rect(journal.overscanOriginal);
-        overscanTarget.bottom += Math.max(0, extra);
+        // lv2-portrait2: on the edge that is the screen's bottom as it stands (a side of the panel on a turned screen)
+        int rotation = BarOverscan.rotationOf(display);
+        Rect overscanTarget = BarOverscan.withBand(journal.overscanOriginal, extra, rotation);
 
         journal.policyTouched |= hide;
         journal.overscanTouched |= extra > 0;
@@ -159,6 +172,10 @@ final class BydBar {
         }
         if (!deadman.arm(journal)) log.warn("BYD bar: dead-man's switch unavailable; clean stops still restore");
 
+        if (!eq(policyNow, policyTarget) || !overscanNow.equals(overscanTarget)) {
+            // For the BYD camera view watch's line: display 0 reconfigured (a camera view up then is relaunched).
+            com.overdrive.app.camera.BydCameraViewActions.barWrite();
+        }
         try {
             // Never a frame with BYD's bar shown above ours. Parking: move its frame down into the band first (it is
             // still hidden), then let it show there. Unparking: hide it first (it is under our bar), then move it up.
@@ -180,11 +197,13 @@ final class BydBar {
         state = hide || (parks && spec.hideByd) ? BarContract.BYD_HIDDEN
                 : (kind == BarContract.BYD_NONE ? BarContract.BYD_SHOWN : BarContract.BYD_COVERED);
         bandApplied = Math.max(0, extra);
+        bandInForce = Math.max(0, band);
         parked = parks;
         lastError = null;
         if (changed) {
             log.info("BYD bar: " + (parks ? "parked under the band" : hide ? "hidden" : "covered") + ", band " + band
-                    + " px (overscan " + overscanTarget.toShortString() + ", policy_control \"" + policyTarget + "\")");
+                    + " px (overscan " + overscanTarget.toShortString() + (rotation != 0 ? ", screen at " + rotation * 90
+                    + "°" : "") + ", policy_control \"" + policyTarget + "\")");
         }
         return true;
     }
@@ -194,12 +213,14 @@ final class BydBar {
         if (!journal.held) {
             state = BarContract.BYD_SHOWN;
             bandApplied = 0;
+            bandInForce = 0;
             parked = false;
             deadman.disarm();
             return true;
         }
         boolean ok = true;
         String policyTarget = journal.policyOriginal;
+        if (journal.policyTouched || journal.overscanTouched) com.overdrive.app.camera.BydCameraViewActions.barWrite();
         try {
             if (journal.policyTouched) {
                 String now = BarSystem.globalGet(BarSystem.POLICY_CONTROL);
@@ -238,6 +259,7 @@ final class BydBar {
         }
         state = BarContract.BYD_SHOWN;
         bandApplied = 0;
+        bandInForce = 0;
         parked = false;
         return ok;
     }
@@ -262,6 +284,7 @@ final class BydBar {
                 found |= hides;
                 d.append("policy_control \"").append(policy).append("\"; ");
                 if ((flags & BarContract.REPAIR_FACTORY) != 0) {
+                    com.overdrive.app.camera.BydCameraViewActions.barWrite();
                     String clean = withoutNavigationHiding(policy);
                     BarSystem.globalPut(BarSystem.POLICY_CONTROL, clean);
                     if (navigationHiding(BarSystem.globalGet(BarSystem.POLICY_CONTROL)) == 0) fixed |= hides;
@@ -273,6 +296,7 @@ final class BydBar {
                 found |= BarContract.ITEM_OVERSCAN;
                 d.append("overscan ").append(o.toShortString()).append("; ");
                 if ((flags & BarContract.REPAIR_FACTORY) != 0) {
+                    com.overdrive.app.camera.BydCameraViewActions.barWrite();
                     BarSystem.setOverscan(0, new Rect());
                     BarSystem.overscanOf(display, o);
                     if (o.isEmpty() && o.left == 0 && o.top == 0) fixed |= BarContract.ITEM_OVERSCAN;

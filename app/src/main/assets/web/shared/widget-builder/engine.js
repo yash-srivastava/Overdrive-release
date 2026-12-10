@@ -8,7 +8,10 @@
   const dict = o => Object.assign(Object.create(null), o);
   const SIZES = dict({ small: [272, 184], medium: [400, 184], wide: [520, 184] });
   const MAX_LAYERS = 24, MAX_EXPR = 400, MAX_NAME = 60, MAX_ABOUT = 500, MAX_BYTES = 16384;
+  // The car's faces: GlassFonts picks Barlow 500, 600 or 700 by weight, with tabular digits. builder.css loads the
+  // same files (the daemon serves glasskit's copies); until they're in, text falls back down this list.
   const FONT = "Barlow, Roboto, 'Segoe UI', system-ui, -apple-system, sans-serif";
+  const glassWeight = w => (w >= 700 ? 700 : w >= 600 ? 600 : 500);
   const clamp01 = v => Math.min(1, Math.max(0, v));
   const nv = (v, d) => (v == null ? d : v);
   const numOr = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
@@ -232,6 +235,8 @@
     const digits = r.length <= dd ? '0'.repeat(dd - r.length + 1) + r : r;
     return sign + digits.slice(0, digits.length - dd) + '.' + digits.slice(digits.length - dd);
   }
+  // fixed()'s text with mark as its decimal point, for text that is only shown ("7,4" in French)
+  const shown = (s, mark) => (!mark || mark === '.' ? s : s.replace('.', mark));
   const text = v => v == null ? '–' : typeof v === 'number' ? (isFinite(v) ? String(Math.round(v)) : '–') : isCol(v) ? color.hex(v.col) : String(v);
   function same(a, b) {
     const x = num(a), y = num(b);
@@ -242,16 +247,18 @@
 
   // a result that isn't finite or lies beyond ±1e9 is unknown, as CustomExpr.eval makes it
   const bound = v => (typeof v === 'number' && !(isFinite(v) && Math.abs(v) <= MAX_NUM) ? null : v);
-  function evaluate(n, s) {
+  // mark: the decimal point fmt() and tyre() write in shown text; conditions and comparisons always read '.'
+  function evaluate(n, s, mark) {
     switch (n.k) {
       case 'lit': return n.v;
       case 'id': return s(n.v);
       case 'u': { const a = evaluate(n.a, s); if (n.op === '!') return !truthy(a); const x = num(a); return x == null ? null : -x; }
-      case '?': return truthy(evaluate(n.c, s)) ? evaluate(n.a, s) : evaluate(n.b, s);
+      case '?': return truthy(evaluate(n.c, s)) ? evaluate(n.a, s, mark) : evaluate(n.b, s, mark);
       case 'b': {
-        if (n.op === '&&') { const a = evaluate(n.a, s); return truthy(a) ? evaluate(n.b, s) : a; }
-        if (n.op === '||') { const a = evaluate(n.a, s); return truthy(a) ? a : evaluate(n.b, s); }
-        const a = evaluate(n.a, s), b = evaluate(n.b, s);
+        if (n.op === '&&') { const a = evaluate(n.a, s, mark); return truthy(a) ? evaluate(n.b, s, mark) : a; }
+        if (n.op === '||') { const a = evaluate(n.a, s, mark); return truthy(a) ? a : evaluate(n.b, s, mark); }
+        const m = n.op === '==' || n.op === '!=' ? '.' : mark;
+        const a = evaluate(n.a, s, m), b = evaluate(n.b, s, m);
         if (a == null || b == null) return null;
         if (n.op === '==') return same(a, b);
         if (n.op === '!=') return !same(a, b);
@@ -265,14 +272,14 @@
         }
         return null;
       }
-      case 'f': return call(n, s);
+      case 'f': return call(n, s, mark);
     }
     return null;
   }
 
-  function call(n, s) {
+  function call(n, s, mark) {
     if (n.fn === 'mqtt') return mqttValue(s('mqtt:' + n.args[0].v));
-    const v = n.args.map(a => evaluate(a, s));
+    const v = n.args.map(a => evaluate(a, s, mark));
     switch (n.fn) {
       case 'known': return v[0] != null;
       case 'ifknown': return v[0] != null ? v[0] : v[1];
@@ -280,12 +287,12 @@
         const x = num(v[0]);
         if (x == null) return '–';
         const d = v.length > 1 ? num(v[1]) : 0;
-        return fixed(x, Math.min(3, Math.max(0, Math.trunc(d == null ? 0 : d))));
+        return shown(fixed(x, Math.min(3, Math.max(0, Math.trunc(d == null ? 0 : d)))), mark);
       }
       case 'ramp': return ramp(v);
       case 'mix': { const t = num(v[2]); return isCol(v[0]) && isCol(v[1]) && t != null ? { col: color.mix(v[0].col, v[1].col, t) } : null; }
       case 'alpha': { const t = num(v[1]); return isCol(v[0]) && t != null ? { col: color.fade(v[0].col, t) } : null; }
-      case 'tyre': { const x = num(v[0]); return x == null || Math.abs(x) > MAX_NUM ? null : tyreText(x, s('tyre_unit')); }
+      case 'tyre': { const x = num(v[0]); return x == null || Math.abs(x) > MAX_NUM ? null : tyreText(x, s('tyre_unit'), mark); }
     }
     const x = v.map(num);
     if (x.some(e => e == null)) return null;
@@ -311,12 +318,12 @@
     return null;
   }
 
-  // a pressure in bar as the car words it in its tyre unit
-  function tyreText(bar, unit) {
+  // a pressure in bar as the car words it in its tyre unit, with mark as the decimal point
+  function tyreText(bar, unit, mark) {
     const kpa = Math.round(bar * 100);
-    if (unit === 'psi') return fixed(kpa * 0.1450377, 1);
+    if (unit === 'psi') return shown(fixed(kpa * 0.1450377, 1), mark);
     if (unit === 'kPa') return String(kpa);
-    return fixed(kpa / 100, 1);
+    return shown(fixed(kpa / 100, 1), mark);
   }
 
   function ramp(v) {
@@ -501,7 +508,8 @@
       this.doc = doc || {};
       this.theme = opts.theme === 'day' ? 'day' : 'night';
       this.px = opts.px || 1;
-      this.env = { driving: false, reduceMotion: false, stale: false, units: { distance: 'km', tyre: 'psi' } };
+      // mark and unitLabel: how shown text writes decimals and a plain "rpm" unit in the page language; never stored
+      this.env = { driving: false, reduceMotion: false, stale: false, units: { distance: 'km', tyre: 'psi' }, mark: '.', unitLabel: null };
       const sz = SIZES[typeof this.doc.size === 'string' ? this.doc.size.trim().toLowerCase() : 'small'] || SIZES.small;
       this.w = sz[0]; this.h = sz[1];
       const layers = Array.isArray(this.doc.layers) ? this.doc.layers : [];
@@ -555,8 +563,10 @@
         if (L.error) continue;
         for (const key of Object.keys(L.props)) {
           const p = L.props[key];
-          if (p.node) L.vals[key] = safeEval(p.node, this.lookup);
-          else if (p.parts) L.vals[key] = p.parts.map(x => typeof x === 'string' ? x : { v: safeEval(x.node, this.lookup), dec: x.dec });
+          // only a text layer's words show the page's decimal point, as GlassCustomView's evalShown
+          const mark = L.type === 'text' && (key === 'text' || key === 'unit') ? this.env.mark : '.';
+          if (p.node) L.vals[key] = safeEval(p.node, this.lookup, mark);
+          else if (p.parts) L.vals[key] = p.parts.map(x => typeof x === 'string' ? x : { v: safeEval(x.node, this.lookup, mark), dec: x.dec });
           else L.vals[key] = p.k;
         }
         if (L.def.object) clampInputs(L);
@@ -679,10 +689,12 @@
           const s = L.springs['t' + i];
           const n = num(x.v);
           if (n == null) return text(x.v);
-          return fixed(s ? s.value : n, nv(x.dec, 0));
+          return shown(fixed(s ? s.value : n, nv(x.dec, 0)), this.env.mark);
         }).join('');
       }
       if (key === 'text' && L.springs.t && num(v) != null) return fixed(L.springs.t.value, 0);
+      // the document keeps the motor's "rpm"; the car shows its own word for it (glass_unit_rpm)
+      if (key === 'unit' && v === 'rpm' && !L.props.unit.node && this.env.unitLabel) return String(this.env.unitLabel(v));
       return v == null ? '–' : text(v);
     }
 
@@ -694,7 +706,7 @@
         case 'pulse': { const r = numOr(s.r, 80); return [numOr(s.cx, 80) - r, numOr(s.cy, 92) - r, 2 * r, 2 * r]; }
         case 'text': {
           const size = numOr(s.size, 24), x = numOr(s.x, 26), y = numOr(s.y, 100);
-          g.font = numOr(s.weight, 600) + ' ' + size + 'px ' + FONT;
+          g.font = glassWeight(numOr(s.weight, 600)) + ' ' + size + 'px ' + FONT;
           const tw = g.measureText(this.str(L, 'text')).width;
           const u = this.str(L, 'unit');
           g.font = '500 ' + (size * 0.5) + 'px ' + FONT;
@@ -723,7 +735,7 @@
     return null;
   }
 
-  function safeEval(node, lookup) { try { return bound(evaluate(node, lookup)); } catch (e) { return null; } }
+  function safeEval(node, lookup, mark) { try { return bound(evaluate(node, lookup, mark)); } catch (e) { return null; } }
   function now() { return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(); }
 
   // ── drawing (design units; matches GlassCustomView) ───────────────────────
@@ -782,7 +794,7 @@
     text(g, W, L) {
       const t = W.tokens;
       const x = W.n(L, 'x', 26), y = W.n(L, 'y', 100), size = Math.min(300, Math.max(1, W.n(L, 'size', 24)));
-      const wt = num(L.vals.weight), weight = wt == null ? 600 : wt >= 700 ? 700 : wt >= 600 ? 600 : 500;
+      const wt = num(L.vals.weight), weight = glassWeight(wt == null ? 600 : wt);
       const c = nv(W.col(L, 'color', t.text), t.text);
       const s = W.str(L, 'text'), u = W.str(L, 'unit');
       g.font = weight + ' ' + size + 'px ' + FONT;
@@ -1001,7 +1013,7 @@
   const CAR_PART_NAMES = ['body', 'pack', 'motors', 'tyres', 'pressures', 'flow', 'port'];
   const PART_BOX = dict({
     body: [158, 45, 233, 94], pack: [235, 76, 82, 38], motors: [167, 51, 214, 76], tyres: [155, 6, 246, 172],
-    pressures: [198, 23, 152, 138], flow: [191, 45, 166, 94], port: [267, 101, 14, 44],
+    pressures: [196, 23, 156, 138], flow: [191, 45, 166, 94], port: [267, 101, 14, 44],
   });
   const ROAD_LEFT = [0, 21, 357, 163], ROAD_RIGHT = [43, 21, 357, 163];
   // GlassPowerView's layout: centre line, front and rear axles, wheel rows, wheel size, pack
@@ -1081,7 +1093,7 @@
     const t = W.tokens;
     const bad = p != null && (p < lo || p > hi);
     const unit = unitWord('tyre_unit', W.env.units);
-    const txt = p == null ? '–' : tyreText(p, unit);
+    const txt = p == null ? '–' : tyreText(p, unit, W.env.mark);
     o.textBaseline = 'alphabetic';
     if (!bad) {
       o.font = '600 15px ' + FONT; o.fillStyle = color.css(t.text2); o.textAlign = align; o.fillText(txt, x, y); o.textAlign = 'left';
@@ -1413,6 +1425,20 @@
     c.beginPath(); c.moveTo(r, 0); c.arcTo(w, 0, w, h, r); c.arcTo(w, h, 0, h, r); c.arcTo(0, h, 0, 0, r); c.arcTo(0, 0, w, 0, r); c.closePath();
   }
 
+  // Canvas text drawn before a face has loaded keeps the fallback, so pages draw again once the faces are in.
+  let faces = null, facesIn = false;
+  /** Loads the page's three Barlow faces; true once they all are, false without them (no @font-face, offline). */
+  function loadFaces() {
+    if (!faces) {
+      const set = typeof document !== 'undefined' ? document.fonts : null;
+      faces = set && typeof set.load === 'function'
+        ? Promise.all([500, 600, 700].map(w => set.load(w + ' 16px Barlow')))
+          .then(found => (facesIn = found.every(f => f.length > 0)), () => false)
+        : Promise.resolve(false);
+    }
+    return faces;
+  }
+
   /** Draws a doc once, fitted into the canvas's laid-out box on a plain glass plate. Null when it has no size yet. */
   function renderStill(cv, doc, opts) {
     opts = opts || {};
@@ -1435,6 +1461,8 @@
     w.env.driving = !!(data.driving || data.reversing);
     w.env.reduceMotion = true;
     if (opts.units) w.env.units = opts.units;
+    if (opts.mark) w.env.mark = opts.mark;
+    if (opts.unitLabel) w.env.unitLabel = opts.unitLabel;
     try {
       w.seed(opts.history || sampleHistory(data));
       w.bind(data, false);
@@ -1452,10 +1480,10 @@
 
   G.ODW = {
     SIZES, TYPES, COMMON, TOKENS, BUILTINS, CAR_AUTO, ROAD_AUTO, FONT,
-    MAX_LAYERS, MAX_EXPR, MAX_NAME, MAX_ABOUT, MAX_BYTES, MAX_TEXT, MAX_OBJECTS, UNIT_WORDS, hasLink, tyreText, unitWord,
+    MAX_LAYERS, MAX_EXPR, MAX_NAME, MAX_ABOUT, MAX_BYTES, MAX_TEXT, MAX_OBJECTS, UNIT_WORDS, hasLink, tyreText, shown, unitWord,
     color, parse, template, collect, evaluate: safeEval, truthy, num, text, Widget, ExprError,
     PARTS: { names: CAR_PART_NAMES, of: partsOf },
     cleanDoc, docProblems, byteLength, carBytes, renderStill, sampleHistory, SAMPLE, now,
-    MQTT_CHANNEL, mqttValue,
+    MQTT_CHANNEL, mqttValue, loadFaces, facesLoaded: () => facesIn,
   };
 })(window);

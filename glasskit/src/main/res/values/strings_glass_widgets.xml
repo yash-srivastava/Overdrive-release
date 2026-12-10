@@ -85,6 +85,8 @@
     <string name="glass_dyn_live_note">Live while you drive</string>
     <!-- %1$d: the motor's revolutions per minute, e.g. "5400 rpm" -->
     <string name="glass_dyn_rpm">%1$d rpm</string>
+    <!-- A custom widget's unit word for a motor speed reading, after the number -->
+    <string name="glass_unit_rpm">rpm</string>
     <string name="glass_dyn_slowing">slowing</string>
     <string name="glass_dyn_speeding_up">speeding up</string>
     <string name="glass_picker_failed">Couldn\'t load automations</string>

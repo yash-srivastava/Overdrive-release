@@ -179,6 +179,13 @@ class DashboardFragment : Fragment() {
     @Volatile private var selectedPaintHex: String? = null
     /** The owner's interior colour for the car picture; null for the model's own. */
     @Volatile private var selectedInteriorHex: String? = null
+    /** The last model the daemon reported: a failed read keeps it (and the paint) instead of the generic car. */
+    @Volatile private var selectedModelKnown: String? = null
+    /**
+     * The car the other pictures draw while the owner hasn't confirmed a model (GET /api/models/selected's modelId:
+     * the platform's default, the Sealion 7 on DiLink 5): the dashboard's car is that car in the owner's paint too.
+     */
+    @Volatile private var displayModelId: String? = null
     private var paintedArt: com.overdrive.app.ui.vehicle.PaintedVehicleArt.Pending? = null
     private var paintedKey: String? = null
     private var paintedBitmap: android.graphics.Bitmap? = null
@@ -1806,6 +1813,9 @@ class DashboardFragment : Fragment() {
                 if (!isAdded || view == null || generation != viewGeneration) return@post
                 val tile = metricVehicleValue ?: return@post
                 mainHandler.removeCallbacks(vehicleTileRefreshRunnable)
+                // The car picture follows the model and its paint, not the capacity: it is shown before the tile waits
+                // for a capacity the battery estimator may not have yet (that wait retries for up to two minutes).
+                showVehicleArt(modelId ?: displayModelId, selectedPaintHex, selectedInteriorHex)
                 if (!nominalKnown && dashboardResumed &&
                     vehicleTileRetryCount < MAX_VEHICLE_TILE_RETRIES
                 ) {
@@ -1826,9 +1836,6 @@ class DashboardFragment : Fragment() {
                 } else {
                     tile.text = getString(R.string.dashboard_vehicle_tap_to_set)
                 }
-                // Follows the model, not nominalKwh — a model can be selected
-                // before a capacity is entered.
-                showVehicleArt(modelId, selectedPaintHex, selectedInteriorHex)
             }
         }
     }
@@ -1856,7 +1863,10 @@ class DashboardFragment : Fragment() {
         if (key == null || modelId == null) return
         val ctx = context ?: return
         paintedArt = com.overdrive.app.ui.vehicle.PaintedVehicleArt.request(ctx, modelId, paintHex, interiorHex, width, night) { b ->
-            if (b == null || !isAdded || vehicleArt !== art || paintedKey != key) return@request
+            // Not baked (the renderer was busy or the model not readable yet): the stock picture stays, and the next
+            // refresh asks again instead of taking this key as done.
+            if (b == null) { if (paintedKey == key) { paintedKey = null; paintedArt = null }; return@request }
+            if (!isAdded || vehicleArt !== art || paintedKey != key) return@request
             paintedBitmap = b
             val from = art.drawable
             val to = android.graphics.drawable.BitmapDrawable(resources, b)
@@ -1871,9 +1881,13 @@ class DashboardFragment : Fragment() {
         }
     }
 
-    /** Read the selected model without mistaking a renderer fallback for a selection. */
+    /**
+     * Read the selected model without mistaking a renderer fallback for a selection. Also reads the paint and interior
+     * colour; when the daemon can't be read, the last model and colours it reported stay.
+     */
     private fun fetchSelectedModelId(): String? {
         var modelId: String? = null
+        var read = false
         try {
             val conn = com.overdrive.app.util.DaemonHttpClient.open(
                 "/api/models/selected", "GET", 2000, 3000)
@@ -1892,10 +1906,13 @@ class DashboardFragment : Fragment() {
                 if (m.isNotEmpty()) modelId = m
                 selectedPaintHex = json.optString("color", "").takeIf { it.isNotBlank() }
                 selectedInteriorHex = json.optString("interior", "").takeIf { it.isNotBlank() }
+                selectedModelKnown = modelId
+                displayModelId = json.optString("modelId", "").takeIf { it.isNotBlank() }
+                read = true
             }
             conn.disconnect()
         } catch (_: Throwable) {}
-        return modelId
+        return if (read) modelId else selectedModelKnown
     }
 
     /**
@@ -2368,6 +2385,9 @@ class DashboardFragment : Fragment() {
             "sealion7" -> "BYD Sealion 7"
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
+            "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
+                "BYD King GS / Destroyer 05"
             else -> modelId.replaceFirstChar { it.uppercase() }
         }
     }

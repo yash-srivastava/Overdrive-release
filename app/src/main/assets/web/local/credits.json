@@ -270,12 +270,21 @@
     {
       "name": "Joel Ireland",
       "github": "aotearoait"
+    },
+    {
+      "name": "Isaias Velasquez",
+      "github": "vlaskz"
     }
   ],
   "supporters": [
     {
       "name": "Timothy Ngui",
       "tier": "hallOfFame"
+    },
+    {
+      "name": "TheStinkyFeeders",
+      "tier": "hallOfFame",
+      "count": 2
     },
     {
       "name": "choyr",
@@ -290,6 +299,23 @@
       "tier": "diamond"
     },
     {
+      "name": "Jan Bleckmann",
+      "tier": "diamond",
+      "count": 3
+    },
+    {
+      "name": "Daniel Bernd Schneider",
+      "tier": "diamond"
+    },
+    {
+      "name": "Kazuhiro Takeshi",
+      "tier": "diamond"
+    },
+    {
+      "name": "Sangmin Yun",
+      "tier": "diamond"
+    },
+    {
       "name": "MCox",
       "tier": "platinum",
       "count": 2
@@ -300,7 +326,7 @@
     },
     {
       "name": "Cedric Carre",
-      "tier": "platinum"
+      "tier": "gold"
     },
     {
       "name": "Daniel Tabuica",
@@ -308,8 +334,33 @@
     },
     {
       "name": "Amarildo Souza",
-      "tier": "platinum",
+      "tier": "diamond",
       "count": 4
+    },
+    {
+      "name": "Chun Wa Lau",
+      "tier": "platinum",
+      "count": 2
+    },
+    {
+      "name": "Deal Steal",
+      "tier": "platinum"
+    },
+    {
+      "name": "Rickard Marjanovic",
+      "tier": "gold"
+    },
+    {
+      "name": "Andrew Shillito",
+      "tier": "platinum"
+    },
+    {
+      "name": "Maxim Catanoi",
+      "tier": "platinum"
+    },
+    {
+      "name": "Andres Sasko",
+      "tier": "platinum"
     },
     {
       "name": "Adrian b",
@@ -321,11 +372,11 @@
     },
     {
       "name": "James Cruz",
-      "tier": "gold"
+      "tier": "platinum"
     },
     {
       "name": "Muhammed AKYUZ",
-      "tier": "gold",
+      "tier": "silver",
       "count": 2
     },
     {
@@ -357,9 +408,31 @@
       "tier": "gold"
     },
     {
-      "name": "Jan Bleckmann",
+      "name": "Benjamin Chua",
+      "tier": "gold"
+    },
+    {
+      "name": "Khaled Khansa",
       "tier": "silver",
       "count": 2
+    },
+    {
+      "name": "Venkadesan Mahalingasivam",
+      "tier": "gold",
+      "count": 2
+    },
+    {
+      "name": "Leong sy",
+      "tier": "gold",
+      "count": 2
+    },
+    {
+      "name": "Matthew Briffa",
+      "tier": "gold"
+    },
+    {
+      "name": "Bushra Bashir",
+      "tier": "gold"
     },
     {
       "name": "Wajdi Bsoul",
@@ -379,7 +452,7 @@
     },
     {
       "name": "Nicolas Vollmar",
-      "tier": "silver"
+      "tier": "gold"
     },
     {
       "name": "John Shea",
@@ -426,12 +499,55 @@
       "tier": "silver"
     },
     {
+      "name": "Vitor Tubino",
+      "tier": "silver",
+      "count": 3
+    },
+    {
+      "name": "Christian Ledwith",
+      "tier": "silver"
+    },
+    {
+      "name": "Andrea Enrico Rossi",
+      "tier": "silver",
+      "count": 2
+    },
+    {
+      "name": "Martin Hofmann",
+      "tier": "silver",
+      "count": 2
+    },
+    {
+      "name": "Mayuran Muhas",
+      "tier": "silver"
+    },
+    {
+      "name": "Samuel Bragagnolo",
+      "tier": "silver"
+    },
+    {
+      "name": "Umberto Labate",
+      "tier": "silver"
+    },
+    {
+      "name": "Kenneth Kee Jia Wei",
+      "tier": "silver"
+    },
+    {
+      "name": "Budi Kartiyasa Hendra",
+      "tier": "silver"
+    },
+    {
+      "name": "Nor Hassan",
+      "tier": "silver"
+    },
+    {
       "name": "Simon Ling",
       "tier": "bronze"
     },
     {
       "name": "Oizopower",
-      "tier": "bronze"
+      "tier": "gold"
     },
     {
       "name": "Eugene Teo Jin Kiat",
@@ -538,12 +654,8 @@
     },
     {
       "name": "Jacques Millard",
-      "tier": "bronze",
+      "tier": "silver",
       "count": 2
-    },
-    {
-      "name": "Andrea Enrico Rossi",
-      "tier": "bronze"
     },
     {
       "name": "Carios Medina",
@@ -599,6 +711,38 @@
     },
     {
       "name": "Muhammad Azham",
+      "tier": "bronze"
+    },
+    {
+      "name": "Daniel Yap",
+      "tier": "bronze"
+    },
+    {
+      "name": "Carlos Micheluzzi",
+      "tier": "bronze"
+    },
+    {
+      "name": "Ze Xiang Chee",
+      "tier": "bronze"
+    },
+    {
+      "name": "Mohamed Anver",
+      "tier": "bronze"
+    },
+    {
+      "name": "Catalin-Constantin Cucos",
+      "tier": "bronze"
+    },
+    {
+      "name": "Ryan Kristoffer Tan",
+      "tier": "bronze"
+    },
+    {
+      "name": "Vkict",
+      "tier": "bronze"
+    },
+    {
+      "name": "Fabio Gasalla Ayala",
       "tier": "bronze"
     }
   ]

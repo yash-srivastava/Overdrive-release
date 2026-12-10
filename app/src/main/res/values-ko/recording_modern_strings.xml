@@ -31,4 +31,5 @@
     <string name="video_timeline_empty">이벤트 타임라인. 감지된 이벤트 없음.</string>
     <string name="video_timeline_events">이벤트 타임라인. 감지된 이벤트 %1$d개. 가장 가까운 이벤트로 이동하려면 탭하세요.</string>
     <string name="video_timeline_selected">%2$s의 %1$s 이벤트</string>
+    <string name="video_player_error_decoder_hint">OverDrive가 녹화 중일 때 헤드 유닛의 비디오 디코더가 부족해질 수 있습니다. 하지만 타임라인 보기에서는 해당 클립을 더 느리게 재생할 수 있습니다.</string>
 </resources>

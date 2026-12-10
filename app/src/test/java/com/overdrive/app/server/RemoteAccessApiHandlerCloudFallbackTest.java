@@ -284,7 +284,8 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         String handler = readRepositoryFile(HANDLER);
         String decision = decisionWithJob(handler);
         int burst = decision.indexOf("if (actuationRail == DiLink5LockRail.CARSVC) collector.requestDiLink5CarSvcLockBurst(12_000L);");
-        int immediate = decision.indexOf("if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null, typedEvidence)) {", burst);
+        int immediate = decision.indexOf("if (cloudFallback && DiLink5GateActuationPolicy.cloudFallbackImmediate(finalEvidence != null,\n"
+                + "                    typedEvidence, actuationRail, BydDataCollector.isDiLink5LocalLockWriteVerified(action))) {", burst);
         int legacy = decision.indexOf("if (legacyDispatch && \"unlock\".equals(action)) {", immediate);
         assertTrue(burst > 0 && immediate > burst && legacy > immediate);
         assertTrue(decision.contains(
@@ -482,7 +483,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
                             + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime())) {\n"
                             + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or 15 s must pass after the proximity unlock\");\n",
                             "            long relockGraceMs = RemoteAccessSettings.relockGraceMs(settings);\n"
-                            + "            if (\"lock\".equals(action) && !DiLink5Platform.isSelected()\n"
+                            + "            if (\"lock\".equals(action)\n"
                             + "                    && KeyFobPresenceEvaluator.relockGraceBlocks(lastActionKind, lastActionElapsed,\n"
                             + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {\n"
                             + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or \" + relockGraceMs / 1000\n"

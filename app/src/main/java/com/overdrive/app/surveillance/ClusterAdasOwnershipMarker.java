@@ -74,7 +74,7 @@ public final class ClusterAdasOwnershipMarker {
         try {
             if (!file.isFile() || file.length() <= 0 || file.length() > 256L) return null;
             String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            String[] fields = text.split("\\n", -1);
+            String[] fields = splitLines(text);
             if (fields.length != 4 || !HEADER.equals(fields[0]) || !validBootId(fields[1])
                     || !("pending".equals(fields[2]) || "owned".equals(fields[2]))
                     || !fields[3].isEmpty()) return null;
@@ -114,7 +114,26 @@ public final class ClusterAdasOwnershipMarker {
         }
     }
 
+    // Compiled once: the cluster overlay's maintenance reads and writes this marker every ~1.25 s while it runs.
+    private static final java.util.regex.Pattern BOOT_ID =
+            java.util.regex.Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+
     private static boolean validBootId(String bootId) {
-        return bootId != null && bootId.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+        return bootId != null && BOOT_ID.matcher(bootId).matches();
+    }
+
+    /** {@code text.split("\\n", -1)} without compiling the regex (a letter escape misses split's fast path). */
+    static String[] splitLines(String text) {
+        java.util.ArrayList<String> fields = new java.util.ArrayList<>(4);
+        int start = 0;
+        while (true) {
+            int end = text.indexOf('\n', start);
+            if (end < 0) {
+                fields.add(text.substring(start));
+                return fields.toArray(new String[0]);
+            }
+            fields.add(text.substring(start, end));
+            start = end + 1;
+        }
     }
 }

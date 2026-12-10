@@ -23,7 +23,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-/** group=event on the index: one order, the hide rule, partners and the pairs-table gate. */
+/** group=event on the index: one order, the hide rule, partners, the pairs-table gate, eventFiles. */
 public class RecordingsIndexEventGroupTest {
     private static final long T = 1_796_135_520_000L;   // 2026-12-01 14:32:00 UTC
     private static final long CAM = 150_000_000L, DVR = 60_000_000L;
@@ -170,6 +170,74 @@ public class RecordingsIndexEventGroupTest {
     }
 
     @Test
+    public void hiddenPartnerSeeksFromItsOwner() throws Exception {
+        onBothPlans("anchor", () -> {
+            assertEquals(D2, adjacent(grouped(), D0, 1));
+            assertEquals(C1, adjacent(grouped(), D0, -1));
+            // Videos mode, or an owner that is not listed: the clip is its own anchor.
+            assertEquals(C0, adjacent(new RecordingsIndex.Filter(), D0, 1));
+            RecordingsIndex.Filter dashcam = grouped();
+            dashcam.types = Collections.singleton("oemDashcam");
+            assertEquals(D1, adjacent(dashcam, D0, -1));
+            // An event between c0 and d0: step -1 from d0 must start at c0, not at d0.
+            row(id("e1"), "event_20261201_143203.mp4", "sentry", 3, 33, "INTERNAL", 0, null);
+            assertEquals(id("e1"), adjacent(grouped(), D0, -1));
+        });
+    }
+
+    @Test
+    public void overlapsNextFlagsTheNextEventsFirstSeconds() throws Exception {
+        onBothPlans("next", () -> {
+            // c1 starts at 60 s, more than 1 s before d0 ends (66 s); no 360 clip starts in d1.
+            assertEquals(Arrays.asList(true, true), next(listed(C0)));
+            assertEquals(Arrays.asList(false, false), next(listed(C1)));
+            // The row is the OR of its partners: d4 ends at 33 s.
+            row(id("d4"), "dvr_p_20261201_143203.mp4", "sentry", 3, 33, "INTERNAL", 0, null);
+            sql("MERGE INTO recording_pairs KEY(follower_id) VALUES ('" + id("d4") + "', '"
+                    + C0 + "', 0)");
+            assertEquals(Arrays.asList(true, false, true), next(listed(C0)));
+            // Without c1, c0's own mirror copy (same name, span 500 ms later) is not "next".
+            sql("UPDATE recordings SET is_available = FALSE WHERE recording_id = '" + C1 + "'");
+            row(id("c2"), "cam_20261201_143200.mp4", "normal", 0, 60, "SD_CARD", 1, null);
+            sql("UPDATE recording_timeline SET tl_start_ms = " + (T + 500L)
+                    + " WHERE recording_id = '" + id("c2") + "'");
+            assertEquals(Arrays.asList(false, false, false), next(listed(C0)));
+            // c1 is back. More than 1 s counts: d0 ending 1,000 ms into c1 does not, 1,001 ms does.
+            sql("UPDATE recordings SET is_available = TRUE WHERE recording_id = '" + C1 + "'");
+            endAt(D0, 61_000L);
+            assertEquals(Arrays.asList(false, false, false), next(listed(C0)));
+            endAt(D0, 61_001L);
+            assertEquals(Arrays.asList(true, false, true), next(listed(C0)));
+            // A copy that reaches c1 flags the partner shown in its place: both go together.
+            endAt(D0, 60_000L);
+            assertEquals(Arrays.asList(false, false, false), next(listed(C0)));
+            mirror();   // m0 still ends at 66 s
+            assertEquals(Arrays.asList(true, false, true), next(listed(C0)));
+        });
+    }
+
+    @Test
+    public void eventFilesResolveOnlyOwnedAvailablePartners() throws Exception {
+        onBothPlans("files", () -> {
+            mirror();
+            assertEquals(Arrays.asList(C0, D0, M0), files(C0));   // with the owned mirror copy
+            // d0 covers c1's first 6 s but is c0's, so it is never looked up for c1.
+            assertEquals(Arrays.asList(C1, D1), files(C1));
+            sql("UPDATE recordings SET is_available = FALSE WHERE recording_id = '" + D1 + "'");
+            assertEquals(Collections.singletonList(C1), files(C1));
+            assertEquals(Collections.singletonList(D0), files(D0));   // a follower leads nothing
+            RecordingsIndex.EventFiles unknown = index.eventFiles(id("zz"));
+            assertTrue(unknown.row == null && !unknown.rowAvailable);
+            sql("UPDATE recordings SET is_available = FALSE WHERE recording_id = '" + C0 + "'");
+            RecordingsIndex.EventFiles offline = index.eventFiles(C0);
+            assertEquals(C0, offline.row.id);
+            assertTrue(!offline.rowAvailable && offline.partners.isEmpty());
+            set("pairsTableAvailable", false);
+            assertTrue(index.eventFiles(C1) == null);
+        });
+    }
+
+    @Test
     public void videosModeIsUnchanged() throws Exception {
         onBothPlans("videos", () -> {
             List<JSONObject> rows = index.queryRecordings(new RecordingsIndex.Filter(), 100, 0);
@@ -177,7 +245,8 @@ public class RecordingsIndexEventGroupTest {
             assertEquals(10, rows.size());
             for (JSONObject row : rows) {
                 assertFalse(row.has("partners") || row.has("start") || row.has("end")
-                        || row.has("eventStart") || row.has("eventEnd") || row.has("eventSize"));
+                        || row.has("eventStart") || row.has("eventEnd") || row.has("eventSize")
+                        || row.has("overlapsNext"));
             }
         });
         RecordingsIndex.Filter f = new RecordingsIndex.Filter();
@@ -283,6 +352,11 @@ public class RecordingsIndexEventGroupTest {
         }
     }
 
+    private void endAt(String id, long msFromT) throws Exception {
+        sql("UPDATE recording_timeline SET tl_end_ms = " + (T + msFromT)
+                + " WHERE recording_id = '" + id + "'");
+    }
+
     private void sql(String statement) throws Exception {
         try (Statement st = connection.createStatement()) {
             st.execute(statement);
@@ -292,6 +366,34 @@ public class RecordingsIndexEventGroupTest {
     private void assertListed(RecordingsIndex.Filter f, String... expected) throws Exception {
         assertEquals(Arrays.asList(expected), ids(index.queryRecordings(f, 100, 0)));
         assertEquals(expected.length, index.queryCount(f));
+    }
+
+    private JSONObject listed(String id) throws Exception {
+        for (JSONObject row : index.queryRecordings(grouped(), 100, 0)) {
+            if (id.equals(row.getString("id"))) return row;
+        }
+        throw new AssertionError(id + " is not listed");
+    }
+
+    // The row's overlapsNext, then each partner's.
+    private static List<Boolean> next(JSONObject row) throws Exception {
+        List<Boolean> out = new ArrayList<>();
+        out.add(row.getBoolean("overlapsNext"));
+        JSONArray partners = row.getJSONArray("partners");
+        for (int i = 0; i < partners.length(); i++) {
+            out.add(partners.getJSONObject(i).getBoolean("overlapsNext"));
+        }
+        return out;
+    }
+
+    // An available row's id, then its partners' ids.
+    private List<String> files(String id) {
+        RecordingsIndex.EventFiles files = index.eventFiles(id);
+        assertTrue(files.rowAvailable);
+        List<String> out = new ArrayList<>();
+        out.add(files.row.id);
+        for (RecordingsIndex.RecordingRef partner : files.partners) out.add(partner.id);
+        return out;
     }
 
     private String adjacent(RecordingsIndex.Filter f, String from, int step) throws Exception {

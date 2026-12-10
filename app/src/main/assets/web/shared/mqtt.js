@@ -292,7 +292,7 @@ const MQTT = {
         sec = parseInt(sec) || 0;
         if (sec < 60) return sec + BYD.units.secondSuffix(true);
         var s = BYD.units.minuteSuffix(true, true);
-        return (sec % 60 === 0) ? (sec / 60) + s : (sec / 60).toFixed(1) + s;
+        return (sec % 60 === 0) ? (sec / 60) + s : BYD.units.num(sec / 60, 1) + s;
     },
 
     // Live-update the min/max slider value labels.
@@ -439,7 +439,7 @@ const MQTT = {
     // ==================== TELEMETRY ====================
 
     // Per-key formatters for the live preview. Keys not listed fall through
-    // to the generic formatter (numbers get .toFixed(2), arrays/objects get
+    // to the generic formatter (numbers get 2 decimals, arrays/objects get
     // JSON.stringify, booleans → yes/no, strings/ints unchanged).
     // Only entries actually emitted by MqttConnectionManager.collectTelemetry
     // need to be here; missing keys silently use the generic path.
@@ -464,26 +464,26 @@ const MQTT = {
             case 'soc': case 'soc_hev': case 'soh': case 'soh_oem':
             case 'fuel_pct': case 'charging_pct':
             case 'accel_pct': case 'brake_pct': case 'sunshade_pct':
-                return (+v).toFixed(1) + '%';
+                return BYD.units.num(+v, 1) + '%';
 
             // Power / energy
             case 'power': case 'trip_kwh': case 'consumption_50km':
             case 'charging_capacity_kwh': case 'capacity':
-                return (+v).toFixed(1) + (key === 'consumption_50km' ? ' kWh/100km' : ' kWh');
+                return BYD.units.num(+v, 1) + (key === 'consumption_50km' ? ' kWh/100km' : ' kWh');
 
             // Voltages
             case 'volt_12v':
             case 'cell_v_max': case 'cell_v_min': case 'cell_v_delta':
-                return (+v).toFixed(3) + ' V';
+                return BYD.units.num(+v, 3) + ' V';
             case 'hv_pack_v':
-                return (+v).toFixed(1) + ' V';
+                return BYD.units.num(+v, 1) + ' V';
 
             // Temperatures
             case 'ext_temp': case 'batt_temp': case 'cabin_temp': case 'inside_temp':
             case 'cell_t_max': case 'cell_t_min': case 'cell_t_avg': case 'cell_t_delta':
             case 'coolant_temp': case 'bodywork_batt_temp':
             case 'tyre_t_fl': case 'tyre_t_fr': case 'tyre_t_rl': case 'tyre_t_rr':
-                return (+v).toFixed(1) + ' °C';
+                return BYD.units.num(+v, 1) + ' °C';
 
             // Distance
             case 'odometer': case 'trip_km':
@@ -508,23 +508,23 @@ const MQTT = {
 
             // Capacity / charge current
             case 'capacity_ah':
-                return (+v).toFixed(1) + ' Ah';
+                return BYD.units.num(+v, 1) + ' Ah';
 
             // Range / time
-            case 'elevation':         return (+v).toFixed(1) + ' m';
+            case 'elevation':         return BYD.units.num(+v, 1) + ' m';
             case 'heading':           return (+v).toFixed(0) + '°';
-            case 'steering_deg':      return (+v).toFixed(1) + '°';
-            case 'slope_deg':         return (+v).toFixed(1) + '°';
+            case 'steering_deg':      return BYD.units.num(+v, 1) + '°';
+            case 'slope_deg':         return BYD.units.num(+v, 1) + '°';
             case 'trip_hours':
             case 'driving_time_hours':
             case 'charging_eta_hours':
-                return (+v).toFixed(2) + BYD.units.hourSuffix(false);
+                return BYD.units.num(+v, 2) + BYD.units.hourSuffix(false);
             case 'charging_eta_minutes':
                 return v + BYD.units.minuteSuffix(false, false);
             case 'motor_front_rpm': case 'motor_rear_rpm': case 'engine_rpm':
-                return v + ' rpm';
+                return v + ' ' + (BYD.i18n.t('widgetBuilder.unit_rpm') || 'rpm');
             case 'motor_front_torque':
-                return (+v).toFixed(1) + ' Nm';
+                return BYD.units.num(+v, 1) + ' Nm';
             case 'pm25_inside': case 'pm25_outside':
                 return v + ' µg/m³';
 
@@ -533,7 +533,7 @@ const MQTT = {
                 if (Array.isArray(v)) return JSON.stringify(v);
                 if (typeof v === 'object') return JSON.stringify(v);
                 if (typeof v === 'number') {
-                    return Number.isInteger(v) ? String(v) : v.toFixed(2);
+                    return Number.isInteger(v) ? String(v) : BYD.units.num(v, 2);
                 }
                 return String(v);
             }

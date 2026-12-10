@@ -36,6 +36,10 @@ public final class VoiceOverlay {
     private Context themed;
     /** App language {@link #themed} was built for: a mid-drive language change rebuilds it. */
     private String themedLocales;
+    /** Night look {@link #themed} and the views were built with (OverDrive's home in front: its look). */
+    private Boolean themedNight;
+    private Boolean builtNight;
+    private WindowManager.LayoutParams lp;
     private WindowManager wm;
     private LinearLayout root;
     private VoiceOrbView orb;
@@ -66,11 +70,11 @@ public final class VoiceOverlay {
 
     /** Localised string resolved against the app's selected language. */
     public String text(int resId) {
-        return themedContext().getString(resId);
+        return themedContext(com.overdrive.app.overlay.HomeFront.night(app)).getString(resId);
     }
 
     public String text(int resId, Object... args) {
-        return themedContext().getString(resId, args);
+        return themedContext(com.overdrive.app.overlay.HomeFront.night(app)).getString(resId, args);
     }
 
     public void setOnTap(Runnable tap) {
@@ -126,12 +130,33 @@ public final class VoiceOverlay {
     }
 
     private boolean ensureAttached() {
-        if (attached) return true;
+        // OverDrive's home in front: its look, and above its own bar (DiLink 4/5). A pill already up whose look no
+        // longer matches (home and app swapped mid-turn) is built again.
+        boolean night = com.overdrive.app.overlay.HomeFront.night(app);
+        int y = dp(28) + com.overdrive.app.overlay.HomeFront.bottomLift();
+        if (attached && builtNight != null && builtNight != night) {
+            hideNow();
+            root = null;
+            orb = null;
+            title = null;
+        }
+        if (attached) {
+            if (lp != null && lp.y != y) {
+                lp.y = y;
+                try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
+            }
+            return true;
+        }
         if (!OverlayPermissionChecker.isGranted(app)) return false;
         try {
-            if (root == null) build();
+            if (root != null && builtNight != null && builtNight != night) {
+                root = null;
+                orb = null;
+                title = null;
+            }
+            if (root == null) build(night);
             if (wm == null) wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+            lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -140,7 +165,7 @@ public final class VoiceOverlay {
                             | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            lp.y = dp(28);
+            lp.y = y;
             wm.addView(root, lp);
             attached = true;
             current = new java.lang.ref.WeakReference<>(this);
@@ -163,8 +188,9 @@ public final class VoiceOverlay {
         attached = false;
     }
 
-    private void build() {
-        Context ctx = themedContext();
+    private void build(boolean night) {
+        Context ctx = themedContext(night);
+        builtNight = night;
         root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setGravity(Gravity.CENTER_VERTICAL);
@@ -192,22 +218,19 @@ public final class VoiceOverlay {
         });
     }
 
-    private Context themedContext() {
+    /** A context in the app's language with [night]'s look (the app's own, or OverDrive's home's while in front). */
+    private Context themedContext(boolean night) {
         androidx.core.os.LocaleListCompat locales =
                 androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
         String tags = locales.toLanguageTags();
         Context cached = themed;
-        if (cached != null && tags.equals(themedLocales)) return cached;
+        if (cached != null && tags.equals(themedLocales) && Boolean.valueOf(night).equals(themedNight)) return cached;
         Configuration cfg = new Configuration(app.getResources().getConfiguration());
+        boolean systemNight = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         boolean overridden = false;
-        int mode = androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode();
-        if (mode == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES) {
+        if (night != systemNight) {
             cfg.uiMode = (cfg.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
-                    | Configuration.UI_MODE_NIGHT_YES;
-            overridden = true;
-        } else if (mode == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO) {
-            cfg.uiMode = (cfg.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
-                    | Configuration.UI_MODE_NIGHT_NO;
+                    | (night ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
             overridden = true;
         }
         if (!locales.isEmpty() && locales.get(0) != null) {
@@ -215,6 +238,7 @@ public final class VoiceOverlay {
             overridden = true;
         }
         themedLocales = tags;
+        themedNight = night;
         themed = overridden ? app.createConfigurationContext(cfg) : app;
         return themed;
     }

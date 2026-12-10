@@ -358,10 +358,13 @@
       "verification_failed": "Verificação de pacote falhou.",
       "install_failed": "A instalação falhou.",
       "unknown_daemon": "O daemon solicitado é desconhecido.",
-      "generic": "Veja os logs do dispositivo para detalhes."
+      "generic": "Veja os logs do dispositivo para detalhes.",
+      "caller_refused": "OverDrive refused this request from the bot. Restart OverDrive and try again."
     },
     "router": {
-      "unknown_command": "Comando desconhecido. Use /help para comandos disponíveis."
+      "unknown_command": "Comando desconhecido. Use /help para comandos disponíveis.",
+      "feature_unavailable": "Comando desconhecido, ou o carro não está respondendo agora. Use /help para comandos disponíveis.",
+      "feature_failed": "Não funcionou. Tente de novo em instantes."
     },
     "daemon_names": {
       "camera": "Câmera",
@@ -1602,5 +1605,33 @@
     "routine_error_routine_persist_failed": "Não foi possível salvar a decisão de rotina.",
     "routine_error_invalid_automation": "Não foi possível montar uma automação de rotina válida.",
     "routine_error_automation_persist_failed": "Não foi possível salvar a automação de rotina."
+  },
+  "remote_access": {
+    "server": {
+      "door_front_left_open": "porta dianteira esquerda aberta",
+      "door_front_left_unknown": "porta dianteira esquerda com estado desconhecido",
+      "door_front_right_open": "porta dianteira direita aberta",
+      "door_front_right_unknown": "porta dianteira direita com estado desconhecido",
+      "door_rear_left_open": "porta traseira esquerda aberta",
+      "door_rear_left_unknown": "porta traseira esquerda com estado desconhecido",
+      "door_rear_right_open": "porta traseira direita aberta",
+      "door_rear_right_unknown": "porta traseira direita com estado desconhecido"
+    }
+  },
+  "ipc": {
+    "surveillance_stopped": "Monitoramento interrompido"
+  },
+  "widget_templates": {
+    "charge-ring": "Anel de carregamento",
+    "tyres-regen": "Pneus & regen",
+    "hazard-ahead": "Perigo à frente",
+    "battery-pack": "Conjunto de baterias",
+    "speed-power": "Velocidade & potência",
+    "efficiency": "Eficiência da viagem",
+    "battery-rebuilt": "Célula da bateria"
+  },
+  "pwa": {
+    "name": "Painel OverDrive",
+    "description": "Painel do veículo, monitoramento e alertas para o seu BYD"
   }
 }

@@ -129,7 +129,7 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
                 cellsBottom = st.bottom(iCells)
             }
         }
-        if (cellCount > 0) cellFill.shader = LinearGradient(0f, cellsTop, 0f, cellsBottom, t.glow, t.good, Shader.TileMode.CLAMP)
+        if (cellCount > 0) cellFill.shader = LinearGradient(0f, cellsTop, 0f, cellsBottom, t.glow, t.partner, Shader.TileMode.CLAMP)
         fuelFaint.set(faint)
         fuelSecondary.set(secondary)
         rebuild()
@@ -186,7 +186,8 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
         rangeLine = when {
             phev -> fuelLine(b, miles)
             b.rangeAtDrivingKm != NONE -> str(R.string.glass_card_at_driving, GlassUnits.dist(b.rangeAtDrivingKm.toFloat(), miles).roundToInt(), distUnit)
-            b.charging -> str(R.string.glass_card_charging_now)
+            // "Charging now" only while the readings are live; with core away, as it was ("Charging")
+            b.charging -> str(if (env.carLive) R.string.glass_card_charging_now else R.string.glass_card_charging)
             else -> ""
         }
         val newLit = if (b.socPct == NONE || cellCount <= 0) 0 else (b.socPct * cellCount / 100f).roundToInt().coerceIn(0, cellCount)
@@ -217,6 +218,11 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
 
     // lv2-fixmisc: the card opens the main app's charging and battery page
     override fun onTapCard(): Boolean = open(CardAction(CardAction.OPEN_CORE, text = "battery"))
+
+    override fun carLiveChanged(): Boolean {
+        rebuild() // "Charging now"
+        return true
+    }
 
     override fun draw(c: Canvas) {
         when (shape) {
@@ -339,6 +345,11 @@ class ChargingFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.CHARGING or GlassDataSource.BATTERY
     override val labelRes = R.string.glass_card_dc_charging
 
+    /** A host's light over the charging bar (a launcher's charging flow), drawn over the bar while set; null: none. */
+    var flow: CardChargeFlow? = null
+        set(v) { if (field !== v) { field = v; view?.invalidate() } }
+    private val trackRect = RectF()
+
     private var s: CardCharge? = null
     private var curve: CardSeries? = null
     private val chip = CardTxt(12)
@@ -421,7 +432,7 @@ class ChargingFace(ctx: Context) : CardFace(ctx) {
                 now.set(t.glow, t.glow, 7f * u, if (t.flat) 0f else 10f * u)
             }
         }
-        barShader = goodGlowShader(pad, w - pad)
+        barShader = partnerGlowShader(pad, w - pad)
         marker.color = t.ink
         rebuild()
     }
@@ -524,6 +535,7 @@ class ChargingFace(ctx: Context) : CardFace(ctx) {
                 CardIcons.bolt.draw(c, pad, padY, 24f * u, icon)
                 drawBig(c, pad, barT - 12f * u, soc, PCT)
                 drawTrack(c, pad, barT, w - pad, barB, frac, null, barShader)
+                drawFlow(c)
             }
             GlassShape.STRIP -> {
                 drawLabel(c, false)
@@ -536,6 +548,7 @@ class ChargingFace(ctx: Context) : CardFace(ctx) {
                 }
                 drawNote(c, chip, false, faint)
                 drawTrack(c, pad, barT, w - pad, barB, frac, null, barShader)
+                drawFlow(c)
                 drawTarget(c)
             }
             else -> drawCard(c)
@@ -567,7 +580,14 @@ class ChargingFace(ctx: Context) : CardFace(ctx) {
             }
         }
         drawTrack(c, pad, barT, w - pad, barB, frac, barGlow, barShader)
+        drawFlow(c)
         drawTarget(c)
+    }
+
+    private fun drawFlow(c: Canvas) {
+        val f = flow ?: return
+        trackRect.set(pad, barT, w - pad, barB)
+        f.draw(c, barRect, trackRect, s ?: CardCharge())
     }
 
     private fun drawTarget(c: Canvas) {
@@ -1002,4 +1022,13 @@ class TargetFace(ctx: Context) : CardFace(ctx) {
         /** The segmented control's one action slot, apart from the segments' own ids. */
         const val SLOT_TARGET = 15
     }
+}
+
+/**
+ * A host's moving light over the charging card's bar (the launcher's charging flow, on its own frame clock): the card
+ * calls it after drawing the bar, in the card's px. [ChargingFace.flow].
+ */
+fun interface CardChargeFlow {
+    /** Draws over the bar: [fill] its charged part, [track] the whole bar, for the session [charge] the card shows. */
+    fun draw(c: Canvas, fill: RectF, track: RectF, charge: CardCharge)
 }

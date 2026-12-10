@@ -183,7 +183,7 @@ class PhoneFace(ctx: Context) : CardFace(ctx) {
             drawHeaderChip(c, chip, CardIcons.bt, if (s?.connected == YES) Tone.ACCENT else Tone.MUTED)
         }
         if (!callBtn.isEmpty) {
-            fill.color = t.good
+            fill.color = t.good // the call key is green whatever the accent: the universal colour for a call
             c.drawRoundRect(callBtn, callBtn.height() / 2f, callBtn.height() / 2f, fill)
             drawFeedback(c, callBtn, callBtn.height() / 2f, ID_OPEN, nowMs)
             icon.color = 0xFFFFFFFF.toInt()
@@ -236,6 +236,8 @@ class PhoneFace(ctx: Context) : CardFace(ctx) {
 class PlacesFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.PLACES
     override val labelRes = R.string.glass_card_where_to
+    // destinations, not readings: nothing to caption while core is away
+    override val carReadings: Boolean get() = false
 
     private var s: CardPlaces? = null
     private var nav: CardNav? = null
@@ -510,6 +512,8 @@ class AppTileFace(ctx: Context, private val pkg: String) : CardFace(ctx) {
 class ShortcutsFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.SHORTCUTS
     override val labelRes = R.string.glass_card_shortcuts
+    // keys, not readings: nothing to caption while core is away (a key's run is refused in place then)
+    override val carReadings: Boolean get() = false
 
     private var slots: List<GlassShortcutsView.Slot>? = null
     private val rects = Array(3) { RectF() }
@@ -614,6 +618,8 @@ class ShortcutsFace(ctx: Context) : CardFace(ctx) {
 class SeatsFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.SEATS
     override val labelRes = R.string.glass_card_seats
+    // saved positions, not readings: nothing to caption while core is away (moving to one is refused in place then)
+    override val carReadings: Boolean get() = false
     // lv2-fixmisc: the card (outside its keys) opens the saved seat positions
     override fun onTapCard(): Boolean = open(CardAction(CardAction.OPEN_CORE, text = "seats"))
 
@@ -721,6 +727,7 @@ class SeatsFace(ctx: Context) : CardFace(ctx) {
 class MissingFace(ctx: Context) : CardFace(ctx) {
     override val parts = 0
     override val labelRes = R.string.glass_card_my_widget
+    override val carReadings: Boolean get() = false
 
     private var line = ""
     private val lineFit = Fit()

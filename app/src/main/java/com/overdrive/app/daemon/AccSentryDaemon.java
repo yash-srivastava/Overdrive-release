@@ -3376,6 +3376,11 @@ public class AccSentryDaemon {
                     + failure.getMessage());
             return null;
         }
+        // BYD100F (#1911): the camera daemon refuses to arm while parked without the opt-in,
+        // so asking for it would never confirm and the reconciler would retry all park.
+        if (com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
+            return false;
+        }
         try {
             com.overdrive.app.surveillance.SafeLocationManager safeLocation =
                     com.overdrive.app.surveillance.SafeLocationManager

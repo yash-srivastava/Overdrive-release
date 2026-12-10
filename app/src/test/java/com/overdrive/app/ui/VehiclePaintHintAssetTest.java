@@ -39,15 +39,46 @@ public class VehiclePaintHintAssetTest {
 
         assertTrue(vehicleControl.contains("modelEntry.paintMeshHint"));
         assertTrue(vehicleControl.contains(
-                "paintName.indexOf(paintMeshHint) >= 0"));
+                "self.findBodyPaintMeshes(self.carModel, paintMeshHint)"));
 
         assertTrue(evCard.contains("self._loadGlb(url, gen, modelEntry)"));
         assertTrue(evCard.contains("modelEntry.paintMeshHint"));
         assertTrue(evCard.contains(
-                "paintName.indexOf(paintMeshHint) < 0"));
+                "findBodyPaintMeshes(self.carModel, paintMeshHint)"));
 
         assertTrue(serviceWorker.contains(
-                "const CACHE_VERSION = 'overdrive-3d-v5';"));
+                "const CACHE_VERSION = 'overdrive-3d-v6';"));
+    }
+
+    @Test
+    public void bothThreeJsRenderersPickPartsNamedAsPaintBeforeTheBrightnessTest() throws Exception {
+        // The Tang's and Destroyer 05's dark factory paints failed the brightness test: their lamps and chrome took
+        // the owner's colour and the body kept its own. Named paint first, as the car pictures (carbaker) pick it.
+        String vehicleControl = read("app/src/main/assets/web/shared/vehicle-control.js");
+        String evCard = read("app/src/main/assets/web/shared/ev-card-3d.js");
+        for (String js : new String[] {vehicleControl, evCard}) {
+            int named = js.indexOf("named(meshes[i], 'paint')");
+            int brightness = js.indexOf("brightness >= 0.08");
+            assertTrue(named > 0);
+            assertTrue(brightness > named);
+            assertTrue(js.contains("userData.paintShade"));
+        }
+        assertTrue(read("app/src/main/assets/web/shared/ev-card-sprite-cache.js")
+                .contains("var SPRITE_VERSION = 6;"));
+    }
+
+    @Test
+    public void vehicleSelectionWritesUseFetchSoTheAppsWebViewSendsThem() throws Exception {
+        // Inside the app's WebView an XMLHttpRequest POST is re-sent as a GET (the request intercept has no body), so
+        // a colour, interior or model picked on the head unit was never saved. fetch() writes go through the bridge.
+        String vehicleControl = read("app/src/main/assets/web/shared/vehicle-control.js");
+        String performance = read("app/src/main/assets/web/shared/performance.js");
+        assertFalse(vehicleControl.contains("xhr.open('POST', '/api/models/selected'"));
+        assertTrue(vehicleControl.contains("fetch('/api/models/selected', {"));
+        assertFalse(vehicleControl.contains("xhr.open('POST', '/api/models/manifest/refresh'"));
+        assertTrue(vehicleControl.contains("fetch('/api/models/manifest/refresh'"));
+        assertFalse(performance.contains("xhr.open('POST', url, true)"));
+        assertFalse(performance.contains("xhr.open('POST', '/api/performance/soh/nominal'"));
     }
 
     @Test

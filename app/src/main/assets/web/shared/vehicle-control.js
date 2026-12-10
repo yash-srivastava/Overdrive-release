@@ -70,6 +70,7 @@ var VC = {
         acFan: 3,
         seatHeat: [0, 0],  // [driver, passenger]; 0=off, 1=low, 2=high
         seatCool: [0, 0],
+        seatCoolTop: [2, 2],
         // null = not read yet. The wheel heater is on/off only (no low/high), and
         // an unread state must not render as "off" — see updateSteeringHeatUI.
         steeringHeat: null,
@@ -199,6 +200,25 @@ var VC = {
         this.bindRemoteKeyDiagControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
+        // Simple hides the Diagnostics tab, so the new interface reads its options for the "Custom settings
+        // active" note: now with the cached mode, or when the car's answer arrives. Classic waits for the tab.
+        var vc = this, shellUi = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+        if (shellUi) {
+            var readDiag = function () { if (shellUi() && !vc._rkdiagLoaded) vc.fetchRemoteKeyDiag(); };
+            readDiag();
+            window.addEventListener('od:ui-mode', function () {
+                readDiag();
+                // A switch to Simple reads the engine sound now rather than at the next AC current tick.
+                if (shellUi() === 'simple') vc.fetchEngineSoundState();
+            });
+            // Show in the note opens the closed panel that holds a revealed setting (AC current in Charging).
+            document.addEventListener('od:reveal', function (e) {
+                var row = e.target && e.target.closest ? e.target.closest('.vc-panel-row') : null;
+                if (row && vc._activePanel !== row.id) {
+                    vc.togglePanel(row.id, document.querySelector('.vc-tab[data-panel="' + row.id + '"]'));
+                }
+            });
+        }
         this.startStateSync();
         this.startAcChargeCurrentSync();
         this.startCloudStatusSync();
@@ -605,22 +625,39 @@ var VC = {
     },
 
     _saveSelected: function(patch) {
-        // Fire-and-forget: a failed save just means next reload reverts. We don't
-        // block the UI on the round-trip so the user feels the click immediately.
-        try {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', '/api/models/selected', true);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.send(JSON.stringify(patch));
-        } catch(e) {}
-        // Sidebar EV card mirrors the same /api/models/selected. Tell it
-        // to re-fetch so the silhouette + paint colour update instantly,
-        // without waiting for a page navigation.
-        try {
-            if (window.OverdriveAppShell && typeof window.OverdriveAppShell.refreshVehicle === 'function') {
-                window.OverdriveAppShell.refreshVehicle();
+        // The UI doesn't wait for the round-trip, so the click is felt at once; a save that
+        // fails says so. fetch(), never XMLHttpRequest: inside the app's WebView only fetch()
+        // writes reach the daemon as writes (AndroidBridge.httpWrite). An XHR POST is re-sent
+        // by the WebView's request intercept as a GET, so a colour picked on the head unit was
+        // never saved (the 3D view showed it; the launcher, dashboard and next visit did not).
+        var self = this;
+        function saved(ok) {
+            if (!ok) {
+                self.toast(BYD.i18n.t('errors.save_failed'), 'error');
+                return;
             }
-        } catch(e) {}
+            // Sidebar EV card mirrors the same /api/models/selected. Tell it to re-fetch
+            // once the save has landed (a re-read racing the write repainted the old colour).
+            try {
+                if (window.OverdriveAppShell && typeof window.OverdriveAppShell.refreshVehicle === 'function') {
+                    window.OverdriveAppShell.refreshVehicle();
+                }
+            } catch(e) {}
+        }
+        try {
+            fetch('/api/models/selected', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch),
+                credentials: 'same-origin'
+            }).then(function(response) {
+                return response.json().then(function(reply) {
+                    return response.ok && !!reply && reply.ok === true;
+                }, function() { return false; });
+            }).then(saved, function() { saved(false); });
+        } catch(e) {
+            saved(false);
+        }
     },
 
     initThreeJS: function() {
@@ -1098,57 +1135,26 @@ var VC = {
                     ? modelEntry.paintMeshHint.toLowerCase()
                     : '';
 
+                // The body paint panels, picked the way the launcher's and the dashboard's
+                // car pictures pick them (see findBodyPaintMeshes).
+                var painted = self.findBodyPaintMeshes(self.carModel, paintMeshHint);
+                for (var pi = 0; pi < painted.length; pi++) {
+                    var paintNode = painted[pi];
+                    var paintMat = paintNode.material;
+                    // Store original color for reference
+                    paintNode.userData.originalColor = paintMat.color.clone();
+                    paintNode.userData.isBodyPaint = true;
+                    // Apply the user's chosen color (a trim shade keeps its tone of it)
+                    paintMat.color.copy(self.baseColor).multiplyScalar(paintNode.userData.paintShade || 1);
+                    paintMat.needsUpdate = true;
+                    self.bodyPaintMeshes.push(paintNode);
+                }
                 self.carModel.traverse(function(node) {
-                    if (node.isMesh) {
-                        // Identify body paint panels vs glass/chrome/rubber/interior
-                        // Body paint: opaque, non-transparent, typically the largest colored surfaces
-                        var mat = node.material;
-                        var isBodyPaint = false;
-
-                        // Some GLBs use a dark factory paint that looks like tyre
-                        // rubber to the generic brightness heuristic, or name an
-                        // accent rim "bodypaint". Their manifest hint identifies
-                        // the exact body mesh/material and takes precedence.
-                        if (paintMeshHint) {
-                            var paintName = ((node.name || '') + ' '
-                                + (mat && mat.name ? mat.name : '')).toLowerCase();
-                            isBodyPaint = !!(mat && mat.color
-                                && !mat.transparent && mat.opacity > 0.9
-                                && paintName.indexOf(paintMeshHint) >= 0);
-                        } else if (mat && !mat.transparent && mat.opacity > 0.9) {
-                            // Check if it's NOT glass (glass is usually transparent or has low opacity)
-                            // Check if it's NOT black rubber/tyre (very dark, roughness ~1)
-                            // Check if it's NOT chrome (metalness ~1, very light color)
-                            var col = mat.color;
-                            if (col) {
-                                var brightness = col.r * 0.299 + col.g * 0.587 + col.b * 0.114;
-                                var isVeryDark = brightness < 0.08;  // black rubber, tyres
-                                var isVeryBright = brightness > 0.85; // chrome, lights
-                                var isGlass = mat.transparent || (mat.opacity < 0.95);
-                                var metalness = mat.metalness !== undefined ? mat.metalness : 0;
-
-                                // Body paint: mid-range brightness, not chrome-level metalness
-                                if (!isVeryDark && !isVeryBright && !isGlass && metalness < 0.95) {
-                                    isBodyPaint = true;
-                                }
-                            }
-                        }
-
-                        if (isBodyPaint) {
-                            // Store original color for reference
-                            node.userData.originalColor = mat.color.clone();
-                            node.userData.isBodyPaint = true;
-                            // Apply the user's chosen color
-                            mat.color.set(self.baseColor);
-                            mat.needsUpdate = true;
-                            self.bodyPaintMeshes.push(node);
-                        }
-
-                        // Keep the model's original material for everything else
-                        if (mat && mat.isMeshStandardMaterial) {
-                            mat.envMapIntensity = 0.6;
-                            mat.needsUpdate = true;
-                        }
+                    // Keep the model's original material for everything else
+                    var mat = node.isMesh ? node.material : null;
+                    if (mat && mat.isMeshStandardMaterial) {
+                        mat.envMapIntensity = 0.6;
+                        mat.needsUpdate = true;
                     }
                 });
 
@@ -1509,6 +1515,71 @@ var VC = {
             }
         }
         this._acSonarMeshes = [];
+    },
+
+    /**
+     * The meshes that take the owner's body paint, picked the way the car pictures of the OverDrive
+     * Launcher and the dashboard pick them (carbaker's CarMesh classify and authoredPaint), so a colour
+     * lands on the same panels everywhere: the manifest's paintMeshHint when the model has one; else
+     * every opaque part named as paint, with untextured trim authored as a shade of that paint (its
+     * userData.paintShade is the shade's brightness against the paint's); else, for a model naming
+     * no paint, the brightness heuristic. A brightness test alone missed dark factory paints (Tang,
+     * Destroyer 05: lamps and chrome took the colour, the body kept its own). Keep in step with
+     * ev-card-3d.js findBodyPaintMeshes.
+     */
+    findBodyPaintMeshes: function(root, paintMeshHint) {
+        var meshes = [];
+        root.traverse(function(node) {
+            if (node.isMesh && node.material && node.material.color) meshes.push(node);
+        });
+        function opaque(mat) { return !mat.transparent && mat.opacity > 0.9; }
+        function named(node, what) {
+            return ((node.name || '') + ' ' + (node.material.name || '')).toLowerCase().indexOf(what) >= 0;
+        }
+        var out = [];
+        var i, node, mat;
+        if (paintMeshHint) {
+            for (i = 0; i < meshes.length; i++) {
+                if (opaque(meshes[i].material) && named(meshes[i], paintMeshHint)) out.push(meshes[i]);
+            }
+            return out;
+        }
+        var paint = null;
+        for (i = 0; i < meshes.length; i++) {
+            if (opaque(meshes[i].material) && named(meshes[i], 'paint')) {
+                out.push(meshes[i]);
+                if (!paint) paint = meshes[i].material.color;
+            }
+        }
+        if (paint) {
+            var pl = Math.sqrt(paint.r * paint.r + paint.g * paint.g + paint.b * paint.b);
+            var sat = Math.max(paint.r, paint.g, paint.b) - Math.min(paint.r, paint.g, paint.b);
+            if (pl > 1e-4 && sat > 0.08) {
+                for (i = 0; i < meshes.length; i++) {
+                    node = meshes[i];
+                    mat = node.material;
+                    if (out.indexOf(node) >= 0 || !opaque(mat) || mat.map || mat.metalness > 0.6) continue;
+                    var c = mat.color;
+                    var cl = Math.sqrt(c.r * c.r + c.g * c.g + c.b * c.b);
+                    if (cl < 1e-4 || (c.r * paint.r + c.g * paint.g + c.b * paint.b) / (cl * pl) <= 0.995) continue;
+                    node.userData.paintShade = cl / pl;
+                    out.push(node);
+                }
+            }
+            return out;
+        }
+        for (i = 0; i < meshes.length; i++) {
+            mat = meshes[i].material;
+            // Not glass (transparent), not black rubber or tyres (very dark), not chrome or lights
+            // (very bright, or chrome-level metalness).
+            var col = mat.color;
+            var brightness = col.r * 0.299 + col.g * 0.587 + col.b * 0.114;
+            var metalness = mat.metalness !== undefined ? mat.metalness : 0;
+            if (opaque(mat) && mat.opacity >= 0.95 && brightness >= 0.08 && brightness <= 0.85 && metalness < 0.95) {
+                out.push(meshes[i]);
+            }
+        }
+        return out;
     },
 
     // ==================== COLOR PICKER ====================
@@ -1900,7 +1971,7 @@ var VC = {
         for (var i = 0; i < this.bodyPaintMeshes.length; i++) {
             var mesh = this.bodyPaintMeshes[i];
             if (mesh.material && mesh.material.color) {
-                mesh.material.color.copy(linearColor);
+                mesh.material.color.copy(linearColor).multiplyScalar(mesh.userData.paintShade || 1);
                 mesh.material.needsUpdate = true;
             }
         }
@@ -1989,31 +2060,37 @@ var VC = {
          *                            Either callback may be null.
          */
         refreshManifest: function(onChanged, onResult) {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', '/api/models/manifest/refresh', true);
-            xhr.timeout = 15000;  // generous: a 302 + Azure blob read on slow LTE
-            xhr.onload = function() {
-                if (xhr.status < 200 || xhr.status >= 300) {
-                    if (onResult) onResult(true); // treat non-2xx as stale
-                    return;
-                }
-                try {
-                    var resp = JSON.parse(xhr.responseText);
-                    var stale = !!(resp && resp.stale);
-                    if (resp && resp.updated && resp.manifest && onChanged) {
-                        onChanged(resp.manifest);
-                    }
-                    if (onResult) onResult(stale);
-                } catch(e) {
-                    if (onResult) onResult(true);
-                }
-            };
-            // Local server is on loopback so onerror/ontimeout almost never fires —
-            // a network failure manifests as `stale:true` in the response body.
-            // But cover the timeout path in case the server itself stalls.
-            xhr.onerror = function() { if (onResult) onResult(true); };
-            xhr.ontimeout = function() { if (onResult) onResult(true); };
-            xhr.send();
+            // fetch(), not XMLHttpRequest: the app's WebView re-sends an XHR POST as a GET,
+            // which this endpoint refuses, so the in-app page never revalidated (and showed stale).
+            var finished = false;
+            function result(stale) {
+                if (finished) return;
+                finished = true;
+                if (onResult) onResult(stale);
+            }
+            // generous: a 302 + Azure blob read on slow LTE. Local server is on loopback, so a
+            // network failure shows as `stale:true` in the reply; this covers a stalled server.
+            var timer = setTimeout(function() { result(true); }, 15000);
+            try {
+                fetch('/api/models/manifest/refresh', { method: 'POST', credentials: 'same-origin' })
+                    .then(function(response) {
+                        if (!response.ok) return null; // treat non-2xx as stale
+                        return response.json();
+                    })
+                    .then(function(resp) {
+                        clearTimeout(timer);
+                        if (finished) return;
+                        if (!resp) { result(true); return; }
+                        if (resp.updated && resp.manifest && onChanged) onChanged(resp.manifest);
+                        result(!!resp.stale);
+                    }, function() {
+                        clearTimeout(timer);
+                        result(true);
+                    });
+            } catch(e) {
+                clearTimeout(timer);
+                result(true);
+            }
         },
 
         findEntry: function(manifest, id) {
@@ -2431,6 +2508,7 @@ var VC = {
             if (hint) hint.style.display = 'none';
             if (engineRow) engineRow.style.display = data.supported ? '' : 'none';
             self.vehicleState.engineSoundOn = data.on === true;
+            self._engineSoundKnown = true;
             if (typeof data.preset === 'number' && data.preset >= 1) {
                 self.vehicleState.enginePreset = data.preset;
             }
@@ -2449,6 +2527,11 @@ var VC = {
         if (toggle) {
             if (this.vehicleState.engineSoundOn) toggle.classList.add('active');
             else toggle.classList.remove('active');
+        }
+        // Simple hides the Sound tab; the note counts the engine sound while it is on, once known.
+        var shell = window.OverdriveAppShell, tab = document.querySelector('.vc-tab[data-panel="panelSound"]');
+        if (this._engineSoundKnown && shell && shell.setCustomized && tab) {
+            shell.setCustomized('engineSound', this.vehicleState.engineSoundOn ? [tab] : []);
         }
     },
 
@@ -3402,7 +3485,7 @@ var VC = {
         this.bindBtn('btnEngineToggle', function() {
             var next = !self.vehicleState.engineSoundOn;
             self.apiPost('/api/audio/engine-sound', { on: next, preset: self.vehicleState.enginePreset || 1 }).then(function(r) {
-                if (r.success) { self.vehicleState.engineSoundOn = next; self.updateEngineSoundUI(); }
+                if (r.success) { self.vehicleState.engineSoundOn = next; self._engineSoundKnown = true; self.updateEngineSoundUI(); }
                 self.toastFromResult(r, BYD.i18n.t('vehicle.engine_sound'), BYD.i18n.t('vehicle.avas_failed'));
             });
         });
@@ -3429,7 +3512,9 @@ var VC = {
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
-                : (BYD.i18n.t('vehicle.level_high') || 'High');
+                : level === 3
+                    ? (BYD.i18n.t('vehicle.level_max') || 'Max')
+                    : (BYD.i18n.t('vehicle.level_high') || 'High');
             if (kind === 'heating') {
                 if (level > 0) {
                     return BYD.i18n.t('vehicle.seat_heat_level', {
@@ -3535,7 +3620,8 @@ var VC = {
                         cool: self.vehicleState.seatCool.slice(0)
                     };
                     var cur = self.vehicleState.seatCool[pos - 1] || 0;
-                    var next = (cur + 1) % 3;
+                    var top = self.vehicleState.seatCoolTop[pos - 1] === 3 ? 3 : 2;
+                    var next = cur >= top ? 0 : cur + 1;
                     self.vehicleState.seatCool[pos - 1] = next;
                     self.vehicleState.seatHeat[pos - 1] = 0;
                     self.updateSeatUI();
@@ -3587,23 +3673,49 @@ var VC = {
         // seat's current position into that slot (mirrors the physical door memory
         // buttons). Two distinct SDK feature ids back these — see BydDataCollector
         // setSeatMemoryPosition (WAKE/recall) vs setSeatMemorySave (SET/store).
+        // The toast is the car's answer, so it waits for the reply: on a refusal,
+        // the server's reason, else a plain failure for the slot.
+        function seatMemoryHeldText(reason) {
+            // Held back on purpose (Sealion 7, #2018): nothing was sent, so it's not an error.
+            switch (reason) {
+                case 'seat_memory_moving': return BYD.i18n.t('vehicle.seat_memory_held_moving');
+                case 'seat_memory_just_sent': return BYD.i18n.t('vehicle.seat_memory_held_just_sent');
+                case 'seat_memory_unreadable': return BYD.i18n.t('vehicle.seat_memory_held_unreadable');
+                case 'seat_memory_busy': return BYD.i18n.t('vehicle.seat_memory_held_busy');
+                default: return null;
+            }
+        }
+        function submitSeatMemory(pos, save) {
+            self.apiPost('/api/vehicle/seat', { action: save ? 'save' : 'position', position: pos }).then(function(result) {
+                var okText = BYD.i18n.t(save ? 'vehicle.seat_memory_saved' : 'vehicle.seat_memory_position', {pos: pos});
+                var failText = BYD.i18n.t(save ? 'vehicle.seat_memory_save_failed' : 'vehicle.seat_memory_recall_failed', {pos: pos});
+                var held = result && !result.success ? seatMemoryHeldText(result.reason) : null;
+                if (result && result.success) {
+                    // The slot's own words with the path badge; the server's message is a generic "sent".
+                    self.toastFromResult({ success: true, path: result.path, message: okText }, okText, failText);
+                } else if (held) {
+                    self.toast(held, 'info');
+                } else {
+                    self.toastFromResult(result || { success: false }, okText, failText);
+                }
+            });
+        }
         for (var smi = 1; smi <= 2; smi++) {
             (function(pos) {
                 self.bindTileTapHold('btnSeatMemory' + pos,
                     function() {
-                        // TAP → recall. Blue sonar at the driver seat.
+                        // TAP → recall. Blue sonar at the driver seat, after the send: the
+                        // effect is decoration and must not keep the command from going out.
+                        submitSeatMemory(pos, false);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00BFFF));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_position', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'position', position: pos });
                     },
                     function() {
                         // LONG-PRESS → save current position. Green sonar to signal
                         // "stored" (distinct from the blue recall pulse).
+                        submitSeatMemory(pos, true);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00D4AA));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_saved', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
                     });
             })(smi);
         }
@@ -4263,6 +4375,7 @@ var VC = {
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
                 if (data.seats && data.seats.heat) self.vehicleState.seatHeat = data.seats.heat;
                 if (data.seats && data.seats.cool) self.vehicleState.seatCool = data.seats.cool;
+                if (data.seats && data.seats.coolTopLevel) self.vehicleState.seatCoolTop = data.seats.coolTopLevel;
             }
             // Steering-wheel heat is omitted from the payload when neither the SDK
             // nor a fresh cloud snapshot could read it — leave the state null in
@@ -5617,6 +5730,8 @@ var VC = {
         if (tab) {
             var nonDefault = (format && format.value === 'dynamic') || data.mcuReadyGate === false;
             if (nonDefault) tab.classList.add('has-active'); else tab.classList.remove('has-active');
+            var shell = window.OverdriveAppShell;
+            if (shell && shell.setCustomized) shell.setCustomized('remoteKey', nonDefault ? [tab] : []);
         }
         return true;
     },
@@ -6076,7 +6191,7 @@ var VC = {
                 if (heatLvl > 0) heatBtn.classList.add('on' + heatLvl);
             }
             if (coolBtn) {
-                coolBtn.classList.remove('on1', 'on2');
+                coolBtn.classList.remove('on1', 'on2', 'on3');
                 if (coolLvl > 0) coolBtn.classList.add('on' + coolLvl);
             }
         }
@@ -6433,6 +6548,14 @@ var VC = {
                 || state.supported !== true
                 || state.available !== true;
         }
+        // Simple hides this section; the note counts a limit below Max (5). An unread or failed read
+        // reports nothing, so the note neither flickers nor clears on a parked DiLink 5 null.
+        var shell = window.OverdriveAppShell;
+        if (shell && shell.setCustomized && section) {
+            if (state.supported === false || state.state === 5) shell.setCustomized('acCurrent', []);
+            else if (state.supported === true && state.available === true
+                    && state.state >= 1 && state.state <= 4) shell.setCustomized('acCurrent', [section]);
+        }
     },
 
     /**
@@ -6494,10 +6617,15 @@ var VC = {
         if (this.acChargeCurrentInterval) {
             clearInterval(this.acChargeCurrentInterval);
         }
-        this.fetchAcChargeCurrentLimit();
-        this.acChargeCurrentInterval = setInterval(function() {
+        // Simple hides the Sound tab, so its note follows the engine sound on this cadence too
+        // (boot, every 15 s, back on the page, reconnect); classic and Advanced read it on the tab.
+        var tick = function() {
             self.fetchAcChargeCurrentLimit();
-        }, 15 * 1000);
+            var ui = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+            if (ui && ui() === 'simple') self.fetchEngineSoundState();
+        };
+        tick();
+        this.acChargeCurrentInterval = setInterval(tick, 15 * 1000);
     },
 
     fetchAcChargeCurrentLimit: function() {
@@ -6862,7 +6990,7 @@ var VC = {
                 if (heatLvl > 0) {
                     colorHex = heatLvl === 2 ? 0xFF4500 : 0xFF8C00;
                 } else {
-                    colorHex = coolLvl === 2 ? 0x00BFFF : 0x87CEEB;
+                    colorHex = coolLvl >= 2 ? 0x00BFFF : 0x87CEEB;
                 }
 
                 // If already running with same color, skip
@@ -8549,7 +8677,7 @@ var VC = {
                 }
                 if (kpaEl) {
                     kpaEl.textContent = (mode === 'kpa')
-                        ? data.psi.toFixed(1) + ' PSI'
+                        ? (U && U.num ? U.num(data.psi, 1) : data.psi.toFixed(1)) + ' PSI'
                         : (data.kPa || 0) + ' kPa';
                 }
             } else {

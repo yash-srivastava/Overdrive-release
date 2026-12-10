@@ -20,9 +20,15 @@ final class AacGapFill {
     private final byte[] silence;
     private final double frameUs;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+    /** Told about each frame after the muxer took it (the recovery journal); may be null. */
+    Sink sink;
     long lastPtsUs;
     int silentFrames;
     int recoveredFrames;
+
+    interface Sink {
+        void written(ByteBuffer frame, int size, long ptsUs);
+    }
 
     /** {@code lastPtsUs} is the track's last written PTS, or -1 when nothing is written yet. */
     AacGapFill(MediaMuxer mux, int track, byte[] silence, int sampleRate, long lastPtsUs) {
@@ -57,7 +63,9 @@ final class AacGapFill {
         if (ptsUs < 0 || ptsUs <= lastPtsUs) return false;
         fillSilenceBefore(ptsUs);
         info.set(0, data.length, ptsUs, 0);
-        mux.writeSampleData(track, ByteBuffer.wrap(data), info);
+        ByteBuffer frame = ByteBuffer.wrap(data);
+        mux.writeSampleData(track, frame, info);
+        if (sink != null) sink.written(frame, data.length, ptsUs);
         lastPtsUs = ptsUs;
         recoveredFrames++;
         return true;
@@ -73,7 +81,9 @@ final class AacGapFill {
             long pts = nextPtsUs - Math.round(k * frameUs);
             if (pts < 0 || pts <= lastPtsUs) continue;
             info.set(0, silence.length, pts, 0);
-            mux.writeSampleData(track, ByteBuffer.wrap(silence), info);
+            ByteBuffer frame = ByteBuffer.wrap(silence);
+            mux.writeSampleData(track, frame, info);
+            if (sink != null) sink.written(frame, silence.length, pts);
             lastPtsUs = pts;
             silentFrames++;
         }

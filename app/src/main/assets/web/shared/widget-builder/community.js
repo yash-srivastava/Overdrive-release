@@ -16,6 +16,8 @@
   const C = { host: null, mounted: false, items: [], next: null, loading: false, error: '', q: '', sort: 'updated', cat: '', seq: 0, timer: 0, grid: null, more: null, status: null, theme: null };
   const base = '/api/community/widgets/';
   const enc = encodeURIComponent;
+  // previews write decimals and the motor's "rpm" in the page language, as the car does (an older builder: as stored)
+  const shown = () => (WB.shown ? WB.shown() : {});
 
   function cmError(r, key) {
     if (r.status === 0) return tr('err_offline');
@@ -61,8 +63,10 @@
     const s = el('span', 'wb-cm-stars', host);
     if (!item.ratingCount) { s.textContent = tr('cm_no_ratings'); return s; }
     const st = el('b', '', s); st.textContent = starsText(item.ratingAvg); st.setAttribute('aria-hidden', 'true');
-    el('span', '', s).textContent = ' ' + item.ratingAvg.toFixed(1) + ' (' + item.ratingCount + ')';
-    s.setAttribute('aria-label', tr('cm_rating_aria', { avg: item.ratingAvg.toFixed(1), n: item.ratingCount }));
+    // the app language's decimal point ("4,3" in French); the stars above read the number
+    const avg = window.BYD && BYD.units && typeof BYD.units.num === 'function' ? BYD.units.num(item.ratingAvg, 1) : item.ratingAvg.toFixed(1);
+    el('span', '', s).textContent = ' ' + avg + ' (' + item.ratingCount + ')';
+    s.setAttribute('aria-label', tr('cm_rating_aria', { avg, n: item.ratingCount }));
     return s;
   }
 
@@ -187,12 +191,12 @@
     paintRaf = requestAnimationFrame(() => {
       paintRaf = 0;
       if (!C.grid) return;
-      const theme = WB.theme(), units = WB.units();
-      const look = theme + '/' + units.distance + '/' + units.tyre;
+      const theme = WB.theme(), units = WB.units(), sh = shown();
+      const look = theme + '/' + units.distance + '/' + units.tyre + '/' + (sh.lang || '') + '/' + ODW.facesLoaded();
       Array.prototype.forEach.call(C.grid.querySelectorAll('canvas.wb-cm-preview'), cv => {
         if (cv._painted === look) return;
         if (!cv._doc) { cv._painted = look; return; }
-        if (ODW.renderStill(cv, cv._doc, { theme, units })) cv._painted = look;
+        if (ODW.renderStill(cv, cv._doc, Object.assign({ theme, units }, sh))) cv._painted = look;
       });
     });
   }
@@ -272,7 +276,7 @@
       const cv = el('canvas', 'wb-cm-big', cardEl);
       cv.setAttribute('role', 'img');
       cv.setAttribute('aria-label', tr('cm_preview_of', { name: item.name }));
-      if (item.widget) requestAnimationFrame(() => ODW.renderStill(cv, item.widget, { theme: WB.theme(), units: WB.units(), pad: 8 }));
+      if (item.widget) requestAnimationFrame(() => ODW.renderStill(cv, item.widget, Object.assign({ theme: WB.theme(), units: WB.units(), pad: 8 }, shown())));
       if (item.description) { const d = el('p', 'wb-cm-desc wb-cm-desc-full', cardEl); d.textContent = item.description; d.setAttribute('dir', 'auto'); }
       const meta = el('div', 'wb-cm-meta', cardEl);
       rating(item, meta);
@@ -370,7 +374,7 @@
           const tx = el('span', 'wb-tx', b);
           el('b', '', tx).textContent = name;
           el('small', '', tx).textContent = w.communityId ? tr('share_update') : tr('cm_publish');
-          requestAnimationFrame(() => ODW.renderStill(cv, w.doc, { theme: WB.theme(), units: WB.units(), pad: 6 }));
+          requestAnimationFrame(() => ODW.renderStill(cv, w.doc, Object.assign({ theme: WB.theme(), units: WB.units(), pad: 6 }, shown())));
         });
         const acts = el('div', 'soh-modal-actions', cardEl);
         btn('btn btn-secondary', acts, esc(tr('cancel')), close).setAttribute('data-autofocus', '');

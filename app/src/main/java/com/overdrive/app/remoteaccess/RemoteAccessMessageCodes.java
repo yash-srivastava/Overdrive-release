@@ -135,6 +135,8 @@ public final class RemoteAccessMessageCodes {
         exact("Command sent; vehicle confirmation off", "sent_confirmation_off");
         exact("Driver-door lock state confirmed", "lock_state_confirmed");
         exact("Driver-door unlock state confirmed", "unlock_state_confirmed");
+        exact("Driver door was unlocked with the key's button, not by OverDrive", "unlocked_by_key_button");
+        exact("Driver door was unlocked at the door handle, not by OverDrive", "unlocked_by_door_handle");
         exact("Command accepted; driver-door change could not be confirmed", "accepted_unconfirmed");
         exact("Driver door still locked; local command re-sent", "still_locked_resent");
         rule("Cloud command accepted; awaiting driver-door readback" + DETAIL, "cloud_accepted_awaiting", "detail");

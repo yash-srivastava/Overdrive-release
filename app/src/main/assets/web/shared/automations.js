@@ -3234,6 +3234,7 @@ BYD.automations = {
             case 'string': return this.createStringInput(data, defaultValue, eventListener);
             case 'int': return this.createIntInput(data, defaultValue, eventListener);
             case 'colour': return this.createColourInput(data, defaultValue, eventListener);
+            case 'accent': return this.createAccentInput(data, defaultValue, eventListener);
             case 'time': return this.createTimeInput(data, defaultValue, eventListener);
             case 'app': return this.createAppInput(data, defaultValue, eventListener);
             case 'savedSeatPosition': return this.createSeatPositionInput(data, defaultValue, eventListener);
@@ -3499,6 +3500,73 @@ BYD.automations = {
         return wrap;
     },
 
+    // lv2-ambientaccent: the OverDrive Launcher's accent. Chips to match the ambient light or the car's paint, the
+    // launcher's own colours, then the car's ambient colours. The stored value is the choice's id, or #RRGGBB for a
+    // colour; a saved colour this car doesn't offer stays shown (and chosen) after the car's own.
+    createAccentInput(data, defaultValue, eventListener) {
+        const wrap = document.createElement('div');
+        wrap.classList.add('input', 'accent-picker');
+        const options = data.options || [];
+        const hex = (v) => typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v);
+        let current = options.length ? options[0].id : 'ambient';
+        if (hex(defaultValue)) current = defaultValue.toUpperCase();
+        else if (options.some(o => o.id === defaultValue)) current = defaultValue;
+        const items = [];
+        const select = (v) => {
+            current = v;
+            for (let k = 0; k < items.length; k++) items[k].el.classList.toggle('active', items[k].value === current);
+            if (eventListener) eventListener(wrap, current);
+        };
+        const choice = (el, v) => {
+            el.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); select(v); });
+            el.addEventListener('touchend', function (e) { e.preventDefault(); e.stopPropagation(); select(v); });
+            if (v === current) el.classList.add('active');
+            items.push({ el: el, value: v });
+        };
+        const swatch = (colour, title, v) => {
+            const sw = document.createElement('div');
+            sw.classList.add('colour-swatch');
+            sw.style.backgroundColor = colour;
+            sw.title = title;
+            sw.setAttribute('aria-label', title);
+            choice(sw, v);
+            return sw;
+        };
+        const chips = document.createElement('div');
+        chips.classList.add('accent-chips');
+        const presets = document.createElement('div');
+        presets.classList.add('accent-swatches');
+        options.forEach(o => {
+            const label = this.optionLabel(o);
+            if (o.swatch) {
+                presets.append(swatch(o.swatch, label, o.id));
+                return;
+            }
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.classList.add('accent-chip', 'accent-' + o.id);
+            const dot = document.createElement('span');
+            dot.classList.add('accent-dot');
+            chip.append(dot, document.createTextNode(label));
+            choice(chip, o.id);
+            chips.append(chip);
+        });
+        wrap.append(chips, presets);
+        const codes = (data.colourCodes || []).map(c => String(c).toUpperCase()).filter(hex);
+        if (hex(current) && codes.indexOf(current) < 0) codes.push(current);
+        if (codes.length) {
+            const caption = document.createElement('div');
+            caption.classList.add('accent-caption');
+            caption.textContent = data.coloursLabel || '';
+            const car = document.createElement('div');
+            car.classList.add('accent-swatches', 'accent-car');
+            codes.forEach(c => car.append(swatch(c, c, c)));
+            wrap.append(caption, car);
+        }
+        if (eventListener) eventListener(wrap, current);
+        return wrap;
+    },
+
     createTimeInput(data, defaultValue, eventListener) {
         const input = document.createElement('input');
         input.classList.add('input', 'time');
@@ -3538,6 +3606,10 @@ BYD.automations = {
         const option = spec && spec.options && spec.options.find(o => o.id === rawVal);
         if (option && option.label != null) return this.optionLabel(option);
         if (spec && spec.type === 'time' && rawVal != null && !isNaN(rawVal)) return this.timeToString(rawVal);
+        // lv2-ambientaccent: a colour accent as its swatch and code (validated, so the style can't carry markup)
+        if (spec && spec.type === 'accent' && typeof rawVal === 'string' && /^#[0-9A-Fa-f]{6}$/.test(rawVal)) {
+            return '<span class="accent-dot" style="background:' + rawVal + '"></span>' + rawVal.toUpperCase();
+        }
         if (spec && spec.type === 'app' && rawVal != null) {
             // Prefer the friendly label if the app list is already cached; else the package name.
             const app = (this._appList || []).find(a => a.package === rawVal);

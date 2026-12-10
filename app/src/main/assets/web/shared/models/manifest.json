@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 18,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -136,6 +136,26 @@
       "nominalKwh": 18.3
     },
     {
+      "id": "seal6-ev",
+      "forwardAxis": "+Z",
+      "name": "BYD Seal 6 EV / Qin L EV",
+      "file": "seal.glb",
+      "sizeBytes": 1653240,
+      "sha256": "1030260cb7dc6b4483cc4f5fd2feb4746870234a87ee3ccf7f3d71e7bd0178fe",
+      "bundled": true,
+      "batteryChemistry": "lfp",
+      "batteryChemistryEvidence": {
+        "authority": "BYD",
+        "technology": "blade",
+        "nominalKwh": 56.64,
+        "configuration": "Malaysia 2026 SEAL 6 Dynamic / Premium 56.64 kWh BYD Blade Battery",
+        "sourceUrl": "https://byd.simemotors.my/pub/media/wysiwyg/2026-spec-price/BYD_26_SEAL_6_Brochure.pdf",
+        "publisher": "Sime Darby Motors, BYD's Malaysian distributor",
+        "verifiedOn": "2026-12-10"
+      },
+      "nominalKwh": 56.64
+    },
+    {
       "id": "dolphin",
       "forwardAxis": "+Z",
       "name": "BYD Dolphin",
@@ -178,9 +198,9 @@
       "id": "atto3-evo",
       "forwardAxis": "-Z",
       "name": "BYD Atto 3 Evo",
-      "file": "atto3-evo.glb",
-      "sizeBytes": 1606272,
-      "sha256": "1d28681aa2d0ca0dd90d5ac5c2cdc788d976fe1c004ffde837bbd86a1e70f486",
+      "file": "atto3-evo-v3.glb",
+      "sizeBytes": 1511436,
+      "sha256": "149db497a8ea6fbe13d18e4df11ab60a7899d11c344f2642b900c34e93818203",
       "bundled": false,
       "paintMeshHint": "body",
       "batteryChemistry": "lfp",
@@ -294,7 +314,7 @@
     {
       "id": "destroyer",
       "forwardAxis": "+Z",
-      "name": "BYD Destroyer 05",
+      "name": "BYD King GS / Destroyer 05",
       "file": "destroyer.glb",
       "sizeBytes": 1708884,
       "sha256": "f2728598afcaaafc09899a36bd3f06900644935b14ec373a825b03bc6b13799b",

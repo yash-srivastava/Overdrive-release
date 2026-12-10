@@ -27,4 +27,7 @@
     <string name="notif_channel_remote_voice">Voce remota</string>
     <string name="notif_channel_status_overlay">Overlay di stato</string>
     <string name="notif_channel_status_overlay_desc">Overlay di stato di registrazione e viaggio</string>
+    <string name="notif_channel_proximity_collector">Blocco di prossimità</string>
+    <string name="notif_proximity_collector_title">Prossimità</string>
+    <string name="notif_proximity_collector_text">Rilevamento del telefono durante la sosta</string>
 </resources>

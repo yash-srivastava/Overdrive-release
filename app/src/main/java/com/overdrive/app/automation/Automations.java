@@ -139,6 +139,8 @@ public class Automations {
         runIsolatedStartupStep("time poller", () -> TimeEvent.refresh());
         runIsolatedStartupStep("network poller",
                 () -> com.overdrive.app.automation.condition.NetworkEvent.refresh());
+        runIsolatedStartupStep("bluetooth poller",
+                () -> com.overdrive.app.automation.condition.BluetoothEvent.refresh());
         runIsolatedStartupStep("turn-signal poller",
                 () -> com.overdrive.app.automation.condition.TurnSignalEvent.refresh());
         runIsolatedStartupStep("drive-mode poller",
@@ -894,7 +896,7 @@ public class Automations {
      * @return true if an automation is stored under this id
      */
     public static boolean exists(String id) {
-        return id != null && automations.containsKey(id);
+        return id != null && !FeatureAutomations.isFeatureId(id) && automations.containsKey(id);
     }
 
     /**
@@ -903,7 +905,7 @@ public class Automations {
      * without running it.
      */
     public static List<AutomationAction> primaryActionsOf(String id) {
-        Automation automation = id == null ? null : automations.get(id);
+        Automation automation = id == null || FeatureAutomations.isFeatureId(id) ? null : automations.get(id);
         return automation == null ? null : automation.getActions();
     }
 
@@ -1178,6 +1180,10 @@ public class Automations {
      */
     public static boolean updateAutomation(String id, Automation automation) {
         if (id == null || id.isBlank()) id = UUID.randomUUID().toString();
+        if (FeatureAutomations.isFeatureId(id)) {
+            logger.warn("Refused to save automation " + id + ": a feature owns that id");
+            return false;
+        }
         final String automationId = id;
         AutomationQueue.runConfigurationMutation(() -> {
             synchronized (SAVE_LOCK) {
@@ -1203,6 +1209,7 @@ public class Automations {
      *         the persistence outcome.
      */
     public static boolean updateAutomation(String id, JSONObject json) {
+        if (FeatureAutomations.isFeatureId(id)) return false;
         Automation automation = Automation.fromJson(json);
         if (automation == null || hasInvalidMqttChannel(automation)) return false;
         updateAutomation(id, automation);
@@ -1226,6 +1233,7 @@ public class Automations {
         java.util.Iterator<String> keys = json.keys();
         while (keys.hasNext()) {
             String key = keys.next();
+            if (FeatureAutomations.isFeatureId(key)) continue; // a feature's own: never imported
             Automation a = Automation.fromJson(json.optJSONObject(key));
             if (a != null) {
                 // Mint a fresh id for a blank/duplicate-on-merge key so an import can't
@@ -1237,7 +1245,8 @@ public class Automations {
         if (parsed.isEmpty()) return 0;
         AutomationQueue.runConfigurationMutation(() -> {
             synchronized (SAVE_LOCK) {
-                if (replace) automations.clear();
+                // Replace means the owner's set: features keep theirs.
+                if (replace) automations.keySet().removeIf(id -> !FeatureAutomations.isFeatureId(id));
                 automations.putAll(parsed);
                 refreshEnabledCount();
             }
@@ -1259,6 +1268,7 @@ public class Automations {
      * @return true if an automation was actually removed, false if no mapping existed for this id
      */
     public static boolean deleteAutomation(String id) {
+        if (FeatureAutomations.isFeatureId(id)) return false;
         final boolean[] removed = {false};
         AutomationQueue.runConfigurationMutation(() -> {
             synchronized (SAVE_LOCK) {
@@ -1282,6 +1292,7 @@ public class Automations {
      * @return true if successfully disabled, false otherwise
      */
     public static boolean disableAutomation(String id, boolean disabled) {
+        if (FeatureAutomations.isFeatureId(id)) return false;
         final boolean[] updated = {false};
         AutomationQueue.runConfigurationMutation(() -> {
             synchronized (SAVE_LOCK) {
@@ -1308,7 +1319,7 @@ public class Automations {
      * @return true when the id exists and the mode was applied
      */
     public static boolean setAutomationMode(String id, String mode) {
-        if (!Automation.isValidMode(mode)) return false;
+        if (!Automation.isValidMode(mode) || FeatureAutomations.isFeatureId(id)) return false;
         final boolean[] updated = {false};
         AutomationQueue.runConfigurationMutation(() -> {
             synchronized (SAVE_LOCK) {
@@ -1348,7 +1359,7 @@ public class Automations {
      * unknown-target guard).
      */
     public static boolean automationExists(String id) {
-        return automations.containsKey(id);
+        return id != null && !FeatureAutomations.isFeatureId(id) && automations.containsKey(id);
     }
 
     /**
@@ -1362,6 +1373,7 @@ public class Automations {
         try {
             for (Map.Entry<String, Automation> e : automations.entrySet()) {
                 if (selfId != null && selfId.equals(e.getKey())) continue;
+                if (FeatureAutomations.isFeatureId(e.getKey())) continue;
                 String nm = e.getValue().getName();
                 if (nm.isEmpty()) {
                     String k = e.getKey();
@@ -1394,6 +1406,7 @@ public class Automations {
         java.util.List<JSONObject> rows = new java.util.ArrayList<>();
         try {
             for (Map.Entry<String, Automation> e : automations.entrySet()) {
+                if (FeatureAutomations.isFeatureId(e.getKey())) continue;
                 Automation a = e.getValue();
                 String nm = a.getName();
                 if (nm.isEmpty()) {
@@ -1497,6 +1510,8 @@ public class Automations {
 
         try {
             for (Map.Entry<String, Automation> automation : automations.entrySet()) {
+                // A feature's own automations are saved by FeatureAutomations, and never shown or exported.
+                if (FeatureAutomations.isFeatureId(automation.getKey())) continue;
                 json.put(automation.getKey(), automation.getValue().toJson());
             }
         } catch (Exception e) {
@@ -1511,7 +1526,7 @@ public class Automations {
      * explicit assistant diagnosis. Action parameters are intentionally omitted.
      */
     public static JSONObject diagnosticContext(String query) {
-        JSONObject context = AutomationDiagnostics.build(automations, conditionState, query);
+        JSONObject context = AutomationDiagnostics.build(ownerAutomations(), conditionState, query);
         try {
             context.put("recentExecutions", AutomationExecutionHistory.snapshot(30));
         } catch (Exception ignored) { }
@@ -1525,6 +1540,54 @@ public class Automations {
         if (failure != null) detail += ": " + failure.getClass().getSimpleName();
         AutomationExecutionHistory.record("signal:" + (signal == null ? "unknown" : signal),
                 "poller", status, durationMs, detail);
+    }
+
+    /** The owner's automations only: a copy without any feature's own. */
+    private static Map<String, Automation> ownerAutomations() {
+        Map<String, Automation> owner = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, Automation> e : automations.entrySet()) {
+            if (!FeatureAutomations.isFeatureId(e.getKey())) owner.put(e.getKey(), e.getValue());
+        }
+        return owner;
+    }
+
+    /** Where the automation files live. */
+    static File home() {
+        return AUTOMATION_HOME;
+    }
+
+    /** The engine ids of every feature-owned automation now. */
+    static List<String> featureIds() {
+        List<String> ids = new java.util.ArrayList<>();
+        for (String id : automations.keySet()) if (FeatureAutomations.isFeatureId(id)) ids.add(id);
+        return ids;
+    }
+
+    /**
+     * {@link FeatureAutomations#put}/{@link FeatureAutomations#clear}: {@code owner}'s automations become
+     * {@code byId} (engine ids already {@code feature:<owner>:<key>}), atomically for the queue, as any edit.
+     */
+    static void replaceFeatureAutomations(String owner, Map<String, Automation> byId) {
+        String prefix = FeatureAutomations.ID_PREFIX + owner + ":";
+        AutomationQueue.runConfigurationMutation(() -> {
+            synchronized (SAVE_LOCK) {
+                automations.keySet().removeIf(id -> id.startsWith(prefix));
+                automations.putAll(byId);
+                refreshEnabledCount();
+            }
+        });
+        AutomationQueue.checkWorkerState();
+        applyManualClipRetention();
+    }
+
+    /** Daemon start, from this class's own startup: {@code owner}'s saved automations, before the pollers start. */
+    static void installFeatureAutomationsAtStart(String owner, Map<String, Automation> byId) {
+        String prefix = FeatureAutomations.ID_PREFIX + owner + ":";
+        synchronized (SAVE_LOCK) {
+            automations.keySet().removeIf(id -> id.startsWith(prefix));
+            automations.putAll(byId);
+            refreshEnabledCount();
+        }
     }
 
     /**
@@ -1593,6 +1656,7 @@ public class Automations {
             int rejected = 0;
             while (keys.hasNext()) {
                 String key = keys.next();
+                if (FeatureAutomations.isFeatureId(key)) continue; // never the owner's file's to give
                 Automation automation = Automation.fromJson(json.optJSONObject(key));
                 if (automation != null) {
                     loaded.put(key, automation);
@@ -1617,7 +1681,7 @@ public class Automations {
             // Replace, don't merge: the file is the source of truth. Merging would resurrect an
             // automation deleted since the last load if this is ever wired to a runtime reload
             // (config-restore / OTA); replacement keeps the in-memory map exactly matching the file.
-            automations.keySet().retainAll(loaded.keySet());
+            automations.keySet().removeIf(id -> !FeatureAutomations.isFeatureId(id) && !loaded.containsKey(id));
             automations.putAll(loaded);
             refreshEnabledCount();
             logger.info("Loaded " + loaded.size() + " Automations from " + file);
@@ -1865,6 +1929,11 @@ public class Automations {
     public static void updateExpiring(EventData key, Integer value, long expiresAtMs) {
         if (value == null) return;
         update(key, new IntValue(value), false, expiresAtMs);
+    }
+
+    /** Expiring external enum signal, stored even when no automation is enabled. */
+    public static void updateExpiring(EventData key, String value, long expiresAtMs) {
+        update(key, new StringValue(value), true, expiresAtMs);
     }
 
     /**
@@ -2150,12 +2219,14 @@ public class Automations {
                 return false;
             case "btState":
                 // Bluetooth connection edge, relayed from the app-process
-                // BluetoothStateMonitor (the daemon can't reliably read BT from UID 2000).
+                // BluetoothStateMonitor (broadcast-driven; the daemon's own BluetoothEvent poll
+                // is the backup for when that process is not running).
                 // Only the two real states; anything else is dropped (no spurious edge).
                 // forceStore so the map is seeded even before the first BT rule is enabled
                 // and survives a daemon-only restart (the relay won't re-send otherwise).
                 if ("on".equals(value) || "off".equals(value)) {
                     update(com.overdrive.app.automation.condition.BydEvent.BT_STATE, value, true);
+                    com.overdrive.app.automation.condition.BluetoothEvent.noteAppRelay(event, value);
                     return true;
                 }
                 return false;
@@ -2168,6 +2239,7 @@ public class Automations {
                 if (value == null) value = "";
                 if (value.length() > 64) value = value.substring(0, 64);
                 update(com.overdrive.app.automation.condition.BydEvent.BT_DEVICE_NAME, value, true);
+                com.overdrive.app.automation.condition.BluetoothEvent.noteAppRelay(event, value);
                 return true;
             default:
                 return false;
@@ -2703,6 +2775,7 @@ public class Automations {
      * @param recordStats true for a real manual invocation (key mapping), false for Test
      */
     public static boolean triggerExplicitActions(String id, boolean recordStats) {
+        if (FeatureAutomations.isFeatureId(id)) return false;
         return triggerActionsInternal(id, false, recordStats, true);
     }
 
@@ -2837,13 +2910,13 @@ public class Automations {
         }
 
         runIsolatedStartupStep("saved automation load", Automations::loadFromFile);
+        runIsolatedStartupStep("feature automation load", FeatureAutomations::loadAll);
         runIsolatedStartupStep("action-group load", ActionGroups::loadFromFile);
 
-        // NOTE: btState / btDeviceName are NOT polled here. Bluetooth can't be read
-        // reliably from the daemon (UID 2000) — Bluetooth is only readable from a normal
-        // app process, not the shell-UID daemon. The app-process BluetoothStateMonitor
-        // watches ACL connect/disconnect and relays those events to the daemon via
-        // Automations.publishExternalEvent, exactly like callState.
+        // btState / btDeviceName come first from the app-process BluetoothStateMonitor
+        // (broadcasts and profile proxies, which the shell-UID daemon can't have), relayed via
+        // publishExternalEvent like callState. BluetoothEvent's conditional poll below reads
+        // the adapter-level profile states as the backup for when that process is not running.
 
         // Door callbacks are event-driven and stay subscribed. Every periodic source below is
         // configuration-driven: no enabled reference means no scheduled task and no parked

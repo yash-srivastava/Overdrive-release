@@ -1,11 +1,9 @@
 package com.overdrive.app.briefing.app
 
 import android.content.Context
-import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.appcompat.app.AppCompatDelegate
 import com.overdrive.app.R
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.navmap.NavSession
@@ -521,10 +519,6 @@ object TripBriefingPrompt {
         else -> R.string.trip_briefing_app_overdrive
     })
 
-    // the app's own day/night choice; a plain Service context doesn't carry it
-    private fun night(app: Context): Boolean = when (AppCompatDelegate.getDefaultNightMode()) {
-        AppCompatDelegate.MODE_NIGHT_YES -> true
-        AppCompatDelegate.MODE_NIGHT_NO -> false
-        else -> (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
+    // the app's own day/night choice (a plain Service context doesn't carry it); over OverDrive's home, its look
+    internal fun night(app: Context): Boolean = com.overdrive.app.overlay.HomeFront.night(app)
 }

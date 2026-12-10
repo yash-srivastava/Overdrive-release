@@ -96,6 +96,22 @@ public final class RailsHost extends RailsServer {
         }
     }
 
+    // lv2-power: an attached launcher shows the car's power now, as the widgets extension last heard
+    private static volatile boolean powerShown;
+
+    /**
+     * The widgets extension, any thread: whether an attached launcher shows the car's power now
+     * ({@link com.overdrive.rails.widgets.WidgetsContract#INTEREST_POWER}). While one does and the car is on, the
+     * reader reads the snapshot's power live.
+     */
+    public static void setPowerShown(boolean shown) {
+        powerShown = shown;
+    }
+
+    static boolean powerShown() {
+        return powerShown;
+    }
+
     /** Whether {@code uid} may use the rails and their extensions; false while the rails are down. */
     static boolean allowsCaller(int uid, String call) {
         RailsHost h = active;

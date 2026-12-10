@@ -31,4 +31,5 @@
     <string name="video_timeline_empty">ציר זמן של אירועים. אין אירועים שזוהו.</string>
     <string name="video_timeline_events">ציר זמן של אירועים. %1$d אירועים שזוהו. הקש כדי לקפוץ לאירוע הקרוב.</string>
     <string name="video_timeline_selected">אירוע %1$s ב־%2$s</string>
+    <string name="video_player_error_decoder_hint">בזמן ש-OverDrive מקליט, מסך הרכב עלול להיגמר ממפענחי וידאו. תצוגת ציר הזמן עדיין יכולה לנגן את הקליפ הזה, לאט יותר.</string>
 </resources>

@@ -51,6 +51,8 @@ public final class VoiceIntentExecutor {
             "For safety, use Vehicle Control for that. It needs Face ID or fingerprint.";
     static final String STEP_UP_REFUSAL_CAR =
             "For safety, use Vehicle Control on the car screen for that.";
+    /** What a command the on-car policy refuses answers ({@link com.overdrive.app.policy.OnCarPolicy}). */
+    static final String VETOED_TEXT = "That isn't available on the car right now.";
     // Seats a person may name that the car has no voice control for (the matcher reports "rear").
     private static final Set<String> UNSUPPORTED_SEATS = new HashSet<>(Arrays.asList(
             "rear", "back", "left", "right", "all"));
@@ -165,6 +167,10 @@ public final class VoiceIntentExecutor {
         if (slots == null) slots = new JSONObject();
         slots = withDefaults(intent, slots);
         int tier = tierOf(intent);
+        // A feature may turn voice control off on the car for now (the phone is never asked).
+        if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.VOICE, intent)) {
+            return response(false, REFUSED, tier, new JSONArray(), VETOED_TEXT);
+        }
         if (tier == 3) {
             return response(false, REFUSED, 3, new JSONArray(),
                     "adas.off".equals(intent) ? "Driver assistance can only be turned on by voice."

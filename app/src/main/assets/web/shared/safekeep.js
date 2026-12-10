@@ -546,7 +546,9 @@ window.SK = (function () {
             destinations().forEach(function (d) { if (d.id === c.dest) dn = d.name; });
             h += '<div class="sk-transfer"><div class="sk-transfer-top"><span class="sk-transfer-name">' + esc(c.name) + ' → ' + esc(dn) + '</span>'
                 + '<span class="sk-transfer-meta">' + fmtBytes(c.sent) + ' / ' + fmtBytes(c.size)
-                + (c.kbps ? ' · ' + (c.kbps >= 1000 ? (c.kbps / 1000).toFixed(1) + ' Mbps' : c.kbps + ' kbps') : '') + '</span></div>'
+                + (c.kbps ? ' · ' + esc(c.kbps >= 1000
+                    ? t('safekeep.speed_mbps', '{n} Mbps', { n: BYD.units.num(c.kbps / 1000, 1) })
+                    : t('safekeep.speed_kbps', '{n} kbps', { n: c.kbps })) : '') + '</span></div>'
                 + '<div class="storage-bar"><div class="storage-fill" style="width:' + pct + '%"></div></div></div>';
         });
         $('skCurrent').innerHTML = h;

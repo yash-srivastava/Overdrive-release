@@ -869,6 +869,17 @@ public final class VehicleControlCatalog {
             default: return BydVehicleData.UNAVAILABLE;
         }
     }
+    /**
+     * The screen now as an index into {@link #INFOTAINMENT_ROTATIONS} (horizontal 0, vertical 1), -1 when it can't
+     * be read: the rotation toggle's live state.
+     */
+    static int infotainmentRotationIndex() {
+        switch (com.overdrive.app.byd.ScreenOrientation.read()) {
+            case com.overdrive.app.byd.ScreenOrientation.UPRIGHT: return 1;
+            case com.overdrive.app.byd.ScreenOrientation.LANDSCAPE: return 0;
+            default: return -1;
+        }
+    }
     private static int infotainmentRotationValue(String payload) {
         if ("horizontal".equalsIgnoreCase(payload)) {
             return com.overdrive.app.byd.BydDataCollector.PAD_ROTATION_HORIZONTAL;
@@ -1356,17 +1367,19 @@ public final class VehicleControlCatalog {
                                 com.overdrive.app.byd.BydDataCollector.WIRELESS_PAD_RIGHT, truthy(payload)))));
 
         // ── Infotainment orientation + OEM native panorama view ─────────
-        // These are command-only selects: the connected SDK exposes a setter but no reliable
-        // orientation getter, and the native camera receiver publishes no selected-view state.
-        // Key mapping may additionally send "toggle" to the rotation select; the generic
-        // readback-less select cycle alternates horizontal ↔ vertical from its command cache.
+        // These are command-only selects: the connected SDK exposes a setter but no orientation
+        // getter, and the native camera receiver publishes no selected-view state.
+        // Key mapping, automations and the launcher's Rotate screen key may send "toggle" to the
+        // rotation select: it turns from where the screen stands now (ScreenOrientation: BYD's
+        // physical orientation, else display 0's size), so a core restart or BYD's own rotate key
+        // can't put it out of step; where neither reads, the select cycle's command cache decides.
         register(select("infotainment_rotation", "Infotainment Orientation",
                 "mdi:screen-rotation", "config", null, INFOTAINMENT_ROTATIONS,
                 (sub, payload, snap) -> {
                     int rotation = infotainmentRotationValue(payload);
                     return rotation < 0 ? null : ControlAction.of(
                             new VehicleCommandRouter.InfotainmentRotationCommand(rotation));
-        }));
+                }, VehicleControlCatalog::infotainmentRotationIndex));
         // OEM camera-view codes. This controls the native panorama app, not OverDrive's
         // /api/camview SurfaceControl overlay. It sends a view command only and never opens
         // the native panorama UI.

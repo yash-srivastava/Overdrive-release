@@ -262,6 +262,17 @@ final class PaneTasks {
         }
     }
 
+    /**
+     * projpane: BYD's physical orientation of the head unit's panel (IWindowManager.getPhysicalWindowOrientation, BYD
+     * firmware only; what the projection receivers read before they turn the screen): 0 or 2 landscape, 1 or 3
+     * upright; null where Android has no such call.
+     */
+    @Nullable
+    static Integer physicalOrientation() {
+        // One reader for the panes and the rotate toggle.
+        return com.overdrive.app.byd.ScreenOrientation.physical();
+    }
+
     /** Gives input focus to {@code taskId}'s display and task. */
     static boolean focusTask(int taskId) {
         Object svc = tasks();
@@ -417,6 +428,17 @@ final class PaneTasks {
         }
     }
 
+    /**
+     * panefit: an activity's shape for its pane's fit ({@link com.overdrive.rails.panes.PaneFit}{@code .SHAPE_*}):
+     * whether Android runs it in size compatibility mode, and the orientation it declares. 0 when unknown.
+     */
+    static int shape(@Nullable ActivityInfo info) {
+        if (info == null) return 0;
+        int s = com.overdrive.rails.panes.PaneFit.orientationShape(info.screenOrientation);
+        if (sizeCompat(info)) s |= com.overdrive.rails.panes.PaneFit.SHAPE_SIZE_COMPAT;
+        return s;
+    }
+
     /** Whether Android lets the shell start {@code intent} on {@code displayId}. Unknown counts as allowed. */
     static boolean startAllowed(Context ctx, int displayId, Intent intent) {
         try {
@@ -452,6 +474,34 @@ final class PaneTasks {
             else if (below) out.add(r);
         }
         return out;
+    }
+
+    /**
+     * paneapps: whether a root on {@code rootDisplay} (of {@code tasks} tasks, top task {@code topTask}) is the screen a
+     * pane's start of its app opened on the head unit: just one task, an ordinary app's (never a home), the pane app's
+     * ({@code holdsApp}), and either the task the pane learned for this start ({@code paneTask}, which the app's own
+     * start took along) or one that wasn't on the head unit before the start ({@code before}): a task of the app the
+     * owner had there already is not the start's.
+     */
+    static boolean openedForStart(int rootDisplay, int tasks, boolean standard, boolean holdsApp, int topTask,
+            int paneTask, java.util.Set<Integer> before) {
+        if (rootDisplay != android.view.Display.DEFAULT_DISPLAY || tasks != 1 || !standard || !holdsApp || topTask <= 0) {
+            return false;
+        }
+        return topTask == paneTask || !before.contains(topTask);
+    }
+
+    /**
+     * paneapps: whether a pane that shows takes its app back from a root on {@code rootDisplay}: just the app's one task,
+     * an ordinary app's, where nothing shows it: the head unit's background (not {@code visible}), or a pane
+     * ({@code onPane}) that is hidden ({@code paneShows} false). Never from the head unit's front, a pane that shows,
+     * the cluster or any other display.
+     */
+    static boolean takesBack(int rootDisplay, boolean visible, int tasks, boolean standard, boolean onPane,
+            boolean paneShows) {
+        if (tasks != 1 || !standard) return false;
+        if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return !visible;
+        return onPane && !paneShows;
     }
 
     /**

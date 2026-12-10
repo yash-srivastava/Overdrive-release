@@ -37,6 +37,36 @@ final class BarSystem {
 
     private BarSystem() {}
 
+    // getMethods() copies every public method into new objects on each call (hundreds on the activity manager), and
+    // the bar reads a global setting every few seconds through three of these lookups. A class's table does not change.
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Method[]> METHODS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.lang.reflect.Field> PROVIDER_FIELDS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile Method activityManagerGetService;
+    private static volatile Method activityManagerGetCurrentUser;
+
+    /** {@code c.getMethods()}, the same array (same order) every time. */
+    static Method[] methodsOf(Class<?> c) {
+        Method[] methods = METHODS.get(c);
+        if (methods == null) {
+            methods = c.getMethods();
+            Method[] raced = METHODS.putIfAbsent(c, methods);
+            if (raced != null) methods = raced;
+        }
+        return methods;
+    }
+
+    private static Object providerOf(Object holder) throws Exception {
+        Class<?> c = holder.getClass();
+        java.lang.reflect.Field field = PROVIDER_FIELDS.get(c);
+        if (field == null) {
+            field = c.getField("provider");
+            PROVIDER_FIELDS.putIfAbsent(c, field);
+        }
+        return field.get(holder);
+    }
+
     // ── Global settings ──────────────────────────────────────────────────────────────────────────────────────────
 
     /** A global setting, or null when unset. Throws when SettingsProvider can't be reached. */
@@ -84,7 +114,7 @@ final class BarSystem {
     static Object providerAcquire(String authority, int userId, IBinder token, String tag) throws Exception {
         bypassHiddenApi();
         Object am = activityManager();
-        for (Method m : am.getClass().getMethods()) {
+        for (Method m : methodsOf(am.getClass())) {
             if (!"getContentProviderExternal".equals(m.getName())) continue;
             Class<?>[] p = m.getParameterTypes();
             if (p.length == 4 && p[0] == String.class && p[1] == int.class && IBinder.class.isAssignableFrom(p[2])
@@ -114,13 +144,13 @@ final class BarSystem {
     static void providerRelease(String authority, IBinder token, int userId) {
         try {
             Object am = activityManager();
-            for (Method m : am.getClass().getMethods()) {
+            for (Method m : methodsOf(am.getClass())) {
                 if ("removeContentProviderExternalAsUser".equals(m.getName()) && m.getParameterTypes().length == 3) {
                     m.invoke(am, authority, token, userId);
                     return;
                 }
             }
-            for (Method m : am.getClass().getMethods()) {
+            for (Method m : methodsOf(am.getClass())) {
                 if ("removeContentProviderExternal".equals(m.getName()) && m.getParameterTypes().length == 2) {
                     m.invoke(am, authority, token);
                     return;
@@ -133,10 +163,10 @@ final class BarSystem {
 
     private static Bundle providerCall(Object holder, String authority, String method, String arg, Bundle extras)
             throws Exception {
-        Object provider = holder.getClass().getField("provider").get(holder);
+        Object provider = providerOf(holder);
         if (provider == null) throw new IllegalStateException("provider " + authority + " has no binder");
         Method q = null, r = null, s = null;
-        for (Method m : provider.getClass().getMethods()) {
+        for (Method m : methodsOf(provider.getClass())) {
             if (!"call".equals(m.getName())) continue;
             Class<?>[] t = m.getParameterTypes();
             if (t.length == 5 && t[0] == String.class && t[1] == String.class && t[2] == String.class
@@ -467,10 +497,15 @@ final class BarSystem {
             for (Method c : a.getClass().getMethods()) {
                 if (!"startActivityAsUser".equals(c.getName())) continue;
                 Class<?>[] p = c.getParameterTypes();
-                // (IApplicationThread caller, String callingPackage, Intent, String resolvedType, IBinder resultTo,
-                //  String resultWho, int requestCode, int flags, ProfilerInfo, Bundle options, int userId)
+                // Android 10: (IApplicationThread caller, String callingPackage, Intent, String resolvedType,
+                //  IBinder resultTo, String resultWho, int requestCode, int flags, ProfilerInfo, Bundle options,
+                //  int userId). lv2-addapp: Android 11 and later add String callingFeatureId after callingPackage; that
+                //  one was never found there, so every start through core failed on DiLink 4/5 (the bar editor
+                //  opened from Customise didn't open, and dock launches fell back to the shared launcher).
                 if (p.length == 11 && p[1] == String.class && p[2] == android.content.Intent.class
-                        && p[9] == Bundle.class && p[10] == int.class) {
+                        && p[9] == Bundle.class && p[10] == int.class
+                        || p.length == 12 && p[1] == String.class && p[2] == String.class
+                        && p[3] == android.content.Intent.class && p[10] == Bundle.class && p[11] == int.class) {
                     found = c;
                     break;
                 }
@@ -479,8 +514,10 @@ final class BarSystem {
             taskManager = atm = a;
             startAsUser = m = found;
         }
-        Object r = m.invoke(atm, null, SHELL_PACKAGE, intent, null, null, null, 0, 0, null, options,
-                userId < 0 ? 0 : userId);
+        int user = userId < 0 ? 0 : userId;
+        Object r = m.getParameterTypes().length == 12
+                ? m.invoke(atm, null, SHELL_PACKAGE, null, intent, null, null, null, 0, 0, null, options, user)
+                : m.invoke(atm, null, SHELL_PACKAGE, intent, null, null, null, 0, 0, null, options, user);
         return r instanceof Integer ? (Integer) r : 0;
     }
 
@@ -571,7 +608,12 @@ final class BarSystem {
     // ── Activity manager ─────────────────────────────────────────────────────────────────────────────────────────
 
     static Object activityManager() throws Exception {
-        Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+        Method getService = activityManagerGetService;
+        if (getService == null) {
+            getService = Class.forName("android.app.ActivityManager").getMethod("getService");
+            activityManagerGetService = getService;
+        }
+        Object am = getService.invoke(null);
         if (am == null) throw new IllegalStateException("no activity manager");
         return am;
     }
@@ -579,7 +621,12 @@ final class BarSystem {
     /** The foreground user, or -1. */
     static int currentUser() {
         try {
-            Object u = Class.forName("android.app.ActivityManager").getMethod("getCurrentUser").invoke(null);
+            Method getCurrentUser = activityManagerGetCurrentUser;
+            if (getCurrentUser == null) {
+                getCurrentUser = Class.forName("android.app.ActivityManager").getMethod("getCurrentUser");
+                activityManagerGetCurrentUser = getCurrentUser;
+            }
+            Object u = getCurrentUser.invoke(null);
             return u instanceof Integer ? (Integer) u : -1;
         } catch (Throwable t) {
             return -1;

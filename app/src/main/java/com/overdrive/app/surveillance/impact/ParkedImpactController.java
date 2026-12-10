@@ -51,6 +51,8 @@ public final class ParkedImpactController {
     private static String sensorName = "";
     private static long lastSensorReportMs;
     private static long lastSampleCount;
+    private static String sensorPath = "";
+    private static double sensorRateHz;
 
     private ParkedImpactController() {}
 
@@ -121,7 +123,7 @@ public final class ParkedImpactController {
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
             boolean changed = !serviceRunning || !sensitivity.equals(runningSensitivity);
-            if (want && (changed || now - lastStartMs >= REASSERT_MS)) {
+            if (want && (changed || shouldReassert(sensorState, now - lastStartMs))) {
                 ParkedImpactSensorService.start(sensitivity);
                 if (!serviceRunning) {
                     watchStartedAtElapsedMs = SystemClock.elapsedRealtime();
@@ -142,12 +144,30 @@ public final class ParkedImpactController {
                 sensorName = "";
                 lastSensorReportMs = 0L;
                 lastSampleCount = 0L;
+                sensorPath = "";
+                sensorRateHz = 0.0;
             }
         }
     }
 
+    /**
+     * A service that reported {@code unavailable} found no usable sensor; relaunching it every
+     * {@link #REASSERT_MS} cannot change that and only churns the app process. The verdict is held
+     * for this watch window (a sensitivity change or the next parking still retries).
+     */
+    static boolean shouldReassert(String state, long sinceLastStartMs) {
+        return !"unavailable".equals(state) && sinceLastStartMs >= REASSERT_MS;
+    }
+
+    /** An {@code unavailable} verdict does not age into "stale": the service is gone on purpose. */
+    static String presentedState(String state, long ageMs, boolean watching) {
+        if ("unavailable".equals(state) && watching) return state;
+        return ageMs > 45_000L ? (watching ? "stale" : "inactive") : state;
+    }
+
     /** Record the app-process sensor heartbeat. */
-    public static void onSensorStatus(String state, long samples, String name) {
+    public static void onSensorStatus(String state, long samples, String name,
+            String path, double rateHz) {
         if (!"registered".equals(state) && !"sampling".equals(state)
                 && !"unavailable".equals(state)) return;
         synchronized (LOCK) {
@@ -155,6 +175,8 @@ public final class ParkedImpactController {
             sensorName = name == null ? "" : name;
             lastSampleCount = Math.max(0L, samples);
             lastSensorReportMs = System.currentTimeMillis();
+            sensorPath = path == null ? "" : path;
+            sensorRateHz = rateHz > 0 && !Double.isInfinite(rateHz) ? rateHz : 0.0;
         }
     }
 
@@ -165,8 +187,7 @@ public final class ParkedImpactController {
         synchronized (LOCK) {
             long age = lastSensorReportMs == 0 ? Long.MAX_VALUE
                     : Math.max(0L, System.currentTimeMillis() - lastSensorReportMs);
-            String state = age > 45_000L ? (enabled && watchWindow ? "stale" : "inactive")
-                    : sensorState;
+            String state = presentedState(sensorState, age, enabled && watchWindow);
             JSONObject result = new JSONObject();
             try {
                 result.put("enabled", enabled);
@@ -175,6 +196,8 @@ public final class ParkedImpactController {
                 result.put("sensor", sensorName);
                 result.put("lastReportAgeMs", age == Long.MAX_VALUE ? JSONObject.NULL : age);
                 result.put("samples", lastSampleCount);
+                result.put("path", sensorPath);
+                result.put("rateHz", sensorRateHz);
             } catch (Exception ignored) {}
             return result;
         }

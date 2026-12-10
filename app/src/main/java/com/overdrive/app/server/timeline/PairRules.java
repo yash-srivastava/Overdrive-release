@@ -6,7 +6,7 @@ import java.util.Collection;
  * Which 360 clip (leader) owns a factory-dashcam clip (follower), from wall-clock spans only:
  * the largest overlap wins, and only when it covers at least half of the follower.
  */
-final class PairRules {
+public final class PairRules {
 
     enum Role { LEADER, FOLLOWER, NONE }
 
@@ -48,6 +48,13 @@ final class PairRules {
         if (kind == SpanRules.Kind.OEM || kind == SpanRules.Kind.OEM_PARKED) return Role.FOLLOWER;
         return kind == SpanRules.Kind.NORMAL || kind == SpanRules.Kind.EVENT
                 || kind == SpanRules.Kind.PROXIMITY ? Role.LEADER : Role.NONE;
+    }
+
+    /** SQL for roleOf(alias.filename) == LEADER. SUBSTRING, not LIKE: '_' is a LIKE wildcard. */
+    public static String leaderSql(String alias) {
+        String name = alias + ".filename";
+        return "(SUBSTRING(" + name + ", 1, 3) = 'cam' OR SUBSTRING(" + name + ", 1, 6) = 'event_'"
+                + " OR SUBSTRING(" + name + ", 1, 10) = 'proximity_')";
     }
 
     static long overlapMs(long s1, long e1, long s2, long e2) {

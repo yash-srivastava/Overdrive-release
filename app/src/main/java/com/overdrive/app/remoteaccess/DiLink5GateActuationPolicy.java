@@ -193,7 +193,22 @@ public final class DiLink5GateActuationPolicy {
      */
     public static boolean cloudFallbackImmediate(boolean diLink5,
                                                  BydDataCollector.DiLink5LockEvidence typedEvidence) {
-        return diLink5 && (typedEvidence == null || !typedEvidence.known());
+        return cloudFallbackImmediate(diLink5, typedEvidence, null, false);
+    }
+
+    /**
+     * Same rule, skipping the immediate parallel cloud leg when the local {@code setAllDoorsLock}
+     * write is verified on-car for this firmware and {@code carsvc} is confirming the write (so
+     * cloud fallback still fires via rule (c) only if {@code carsvc} fails to confirm).
+     */
+    public static boolean cloudFallbackImmediate(boolean diLink5,
+                                                 BydDataCollector.DiLink5LockEvidence typedEvidence,
+                                                 DiLink5LockRail actuationRail,
+                                                 boolean localWriteVerified) {
+        if (!diLink5) return false;
+        if (typedEvidence != null && typedEvidence.known()) return false;
+        if (localWriteVerified && actuationRail == DiLink5LockRail.CARSVC) return false;
+        return true;
     }
 
     /**

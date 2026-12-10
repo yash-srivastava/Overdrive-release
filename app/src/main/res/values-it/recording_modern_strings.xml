@@ -31,4 +31,5 @@
     <string name="video_timeline_empty">Timeline eventi. Nessun evento rilevato.</string>
     <string name="video_timeline_events">Timeline eventi. %1$d eventi rilevati. Tocca per passare all\'evento più vicino.</string>
     <string name="video_timeline_selected">Evento %1$s a %2$s</string>
+    <string name="video_player_error_decoder_hint">Mentre OverDrive registra, l\'unità principale potrebbe esaurire i decoder video. La vista Timeline può comunque riprodurre questa clip, più lentamente.</string>
 </resources>

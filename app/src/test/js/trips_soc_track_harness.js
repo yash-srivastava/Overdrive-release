@@ -36,7 +36,9 @@ const sandbox = {
         units: {
             minuteSuffix: function () { return 'm'; },
             speedVal: function (v) { return v; },
-            speedLabel: function () { return 'km/h'; }
+            speedLabel: function () { return 'km/h'; },
+            // French decimal mark, so the SoC read-outs must go through BYD.units.num
+            num: function (v, d) { return v.toFixed(d).replace('.', ','); }
         },
         theme: {}
     },
@@ -121,16 +123,16 @@ const heldY = pts.slice(3).map(p => p.y);
 assert.ok(heldY.every(y => Math.abs(y - heldY[0]) < 1e-9), 'held SoC must draw flat');
 assert.ok(pts[0].y < pts[3].y, '100% sits above 70%');
 assert.strictEqual(element('tlLegendSoc').style.display, 'flex');
-assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === '100.0%'));
-assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === '70.0%'));
+assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === '100,0%'));
+assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === '70,0%'));
 
 // Slider and tooltip read the recorded value, not an interpolation (which would say ~83% here).
 TRIPS.telemetryCache = hold;
 TRIPS.updateSliderDisplay(5);
-assert.strictEqual(element('sliderSoc').textContent, '70.0');
+assert.strictEqual(element('sliderSoc').textContent, '70,0');
 canvas = fakeCanvas();
 TRIPS.renderTimeline(canvas, hold, 5);
-assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === 'SoC: 70.0%'));
+assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === 'SoC: 70,0%'));
 
 // 3. Rows without a reading: held for up to _socHoldMs, then '--' and a break in the line.
 const gappy = rows([80, undefined, 0, null, undefined, 78]);

@@ -652,6 +652,8 @@
     <string name="recording_safekeep_failed">FAILED</string>
     <string name="recording_safekeep_uploading">UPLOADING %1$d%%</string>
     <string name="recording_safekeep_locked">LOCKED</string>
+    <!-- An event's pill when only one of its two videos is locked (#1656). -->
+    <string name="recording_safekeep_partly">PARTLY</string>
     <string name="cd_recording_safekeep_state">SafeKeep: %1$s</string>
     <string name="action_safekeep_upload_now">Upload now</string>
     <string name="action_safekeep_lock">Lock</string>
@@ -661,6 +663,14 @@
     <string name="toast_safekeep_no_storage">No storage connected yet</string>
     <string name="toast_safekeep_locked">Locked — kept on the car and uploaded first</string>
     <string name="toast_safekeep_unlocked">Unlocked</string>
+    <!-- An event = its 360° video and its dashcam front video, locked together or not at all (#1656). -->
+    <string name="action_safekeep_lock_event">Lock event</string>
+    <string name="action_safekeep_unlock_event">Unlock event</string>
+    <string name="action_safekeep_lock_front_too">Lock dashcam front video too</string>
+    <string name="action_safekeep_lock_360_too">Lock 360° video too</string>
+    <string name="toast_safekeep_event_locked">Event locked — both videos kept on the car and uploaded first</string>
+    <string name="safekeep_event_no_room_title">Can\'t lock this event</string>
+    <string name="safekeep_event_no_room_body">Locking an event keeps %1$d videos, but SafeKeep has room for only %2$d. Unlock a recording or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_lock_full">Locked-clip space is full — unlock something or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep couldn\'t do that: %1$s</string>
     <string name="safekeep_error_unreachable">The OverDrive service isn\'t responding</string>
@@ -835,6 +845,7 @@
     <string name="toast_soh_reset_success">SOH estimation reset — will recalculate from next data</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
     <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
+    <string name="toast_soh_reset_slow_reply">The OverDrive daemon didn\'t answer in time — the reset may still finish</string>
     <string name="toast_soh_reset_failed_with_message">Reset failed: %1$s</string>
     <string name="toast_select_at_least_one_category">Select at least one category</string>
     <string name="toast_reset_failed_with_error">Reset failed: %1$s</string>
@@ -1454,6 +1465,37 @@
     <string name="recordings_segment_all_count">All · %d</string>
     <!-- Layout-time placeholder for the counts subtitle before the scan completes. -->
     <string name="recordings_summary_pending">—</string>
+    <!-- Events mode (#1656): one row per moment, the 360° video with its dashcam front video. -->
+    <string name="rec_view_videos">Videos</string>
+    <string name="rec_view_events">Events</string>
+    <string name="rec_view_events_desc">Shows each moment once, with its dashcam front video</string>
+    <string name="rec_view_events_first">Dashcam front videos are now inside their events</string>
+    <string name="rec_view_save_failed">Couldn\'t save this choice. Try again.</string>
+    <plurals name="recordings_summary_events">
+        <item quantity="one">%1$d today · %2$d event · %3$s</item>
+        <item quantity="other">%1$d today · %2$d events · %3$s</item>
+    </plurals>
+    <string name="rec_event_badge">+ Dashcam front</string>
+    <string name="rec_event_item_description">%1$s, %2$s, includes the dashcam front video, %3$s. Open recording.</string>
+    <string name="rec_event_pending">Dashcam front · joins its event shortly</string>
+    <string name="dialog_delete_event_title">Delete this event?</string>
+    <string name="dialog_delete_event_body">Deletes the 360° video and its dashcam front video. This can\'t be undone.</string>
+    <string name="dialog_delete_event_body_overlap">Deletes the 360° video and its dashcam front video. The next event also loses its first few seconds of dashcam front. This can\'t be undone.</string>
+    <string name="dialog_delete_event_confirm">Delete event</string>
+    <plurals name="delete_events_title">
+        <item quantity="one">Delete %d event?</item>
+        <item quantity="other">Delete %d events?</item>
+    </plurals>
+    <string name="delete_events_body">Their dashcam front videos are deleted too. Where one runs into the next event, that event loses its first few seconds of dashcam front. This can\'t be undone.</string>
+    <string name="delete_events_body_plain">Their dashcam front videos are deleted too. This can\'t be undone.</string>
+    <string name="toast_event_deleted">Event deleted</string>
+    <plurals name="toast_events_deleted">
+        <item quantity="one">%d event deleted</item>
+        <item quantity="other">%d events deleted</item>
+    </plurals>
+    <string name="toast_event_delete_failed">Couldn\'t delete this event. Try again.</string>
+    <string name="toast_event_front_left">Couldn\'t delete the dashcam front video. It now shows on its own.</string>
+    <string name="rec_select_limit">You can select up to %1$d events at a time.</string>
     <!-- Landscape recordings preview placeholder (right pane). -->
     <string name="recordings_preview_placeholder_title">Select a recording</string>
     <string name="recordings_preview_placeholder_body">Tap any item on the left to play it.</string>
@@ -1927,6 +1969,10 @@
     <string name="settings_drive_mode_window_status_restart">On, but the head unit didn\'t accept the floating window. Restart the head unit once and try again.</string>
     <string name="settings_drive_mode_window_status_failed">Couldn\'t finish turning this on or off. Switch it again to retry.</string>
     <string name="settings_drive_mode_window_status_error">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
+    <string name="settings_new_interface_title">New interface (experimental)</string>
+    <string name="settings_new_interface_desc">A simpler menu with only the essentials. Turn it off any time to go back to the classic interface. Your settings are kept.</string>
+    <string name="settings_show_advanced_title">Show advanced options</string>
+    <string name="settings_show_advanced_desc">Shows every page in the menu.</string>
 
     <!-- ============================================================ -->
     <!-- Vehicle data pane — manifest permissions + integrations       -->

@@ -55,4 +55,10 @@ interface IRailsPanes {
 
     /** The pane's state now, or null. */
     PaneState state(int paneId);
+
+    /**
+     * panefit (contract 2): the owner chose {@code mode} (PaneFit.MODE_*) for {@code packageName}. The pane's display
+     * follows at once while that app runs here (the app relayouts once), else when it comes back.
+     */
+    oneway void setFit(int paneId, String packageName, int mode);
 }

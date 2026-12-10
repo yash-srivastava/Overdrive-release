@@ -78,6 +78,8 @@ class RecordingLibraryFragment : Fragment() {
         /** Portrait list width per column before a second column is added. */
         private const val PORTRAIT_MIN_ROW_WIDTH_DP = 340
         private const val DISABLED_ACTION_ALPHA = 0.38f
+        /** delete-events takes at most this many events per call. */
+        private const val EVENT_SELECT_MAX = 100
     }
 
     // -------- List + empty state --------
@@ -315,6 +317,15 @@ class RecordingLibraryFragment : Fragment() {
      */
     var onContentChanged: (() -> Unit)? = null
 
+    /** Events mode asked by the host ([applyAll]); in effect only when the reply echoes group=event. */
+    private var groupEvents = false
+    private var eventList = false
+    /** Videos <-> Events swaps every row: the other list starts at its top. */
+    private var scrollTopOnRender = false
+
+    /** Page 1's answer to an Events request: the echoed group and whether the car has dashcam clips. */
+    var onGroupReply: ((group: String?, hasDashcamClips: Boolean?) -> Unit)? = null
+
     /** Draws the selection bar outside this fragment; [selectToolbar] stays hidden while one is set. */
     fun interface SelectionHost {
         fun onSelectionChromeChanged(active: Boolean, count: Int, actionsEnabled: Boolean)
@@ -535,8 +546,11 @@ class RecordingLibraryFragment : Fragment() {
         places: Set<String> = emptySet(),
         placeContains: String? = null,
         storages: Set<String> = emptySet(),
-        parkingSessionId: String? = null
+        parkingSessionId: String? = null,
+        groupEvents: Boolean = false
     ) {
+        if (groupEvents != this.groupEvents) scrollTopOnRender = true
+        this.groupEvents = groupEvents
         currentFilter = source
         extraFilter = extraSource
         actorClassFilter.clear()
@@ -621,6 +635,12 @@ class RecordingLibraryFragment : Fragment() {
     }
 
     private fun onSelectionChanged(count: Int) {
+        // Every way in (tap, Select all, a restored selection) passes here: keep the first picked.
+        if (eventList && count > EVENT_SELECT_MAX) {
+            appToast?.show(getString(R.string.rec_select_limit, EVENT_SELECT_MAX), AppToast.Kind.INFO)
+            recordingAdapter.restoreSelection(true, recordingAdapter.getSelectedPaths().take(EVENT_SELECT_MAX))
+            return
+        }
         if (!selectionLoadInProgress) {
             allMatchingSelected = count > 0 &&
                 !pagingState.hasMore &&
@@ -665,6 +685,7 @@ class RecordingLibraryFragment : Fragment() {
         cancelPendingMenu()
         val request = menuRequest
         val name = recording.file.name
+        val names = listOf(name) + recording.partners.map { it.file.name }
         val executor = safeKeepExecutor?.takeUnless { it.isShutdown }
         if (!safeKeepActive || isSafeKeepStateFresh(name) || executor == null) {
             show()
@@ -684,10 +705,10 @@ class RecordingLibraryFragment : Fragment() {
         pendingMenuOpen = open
         mainHandler.postDelayed(open, SAFEKEEP_MENU_WAIT_MS)
         menuRead = executor.submit {
-            val result = SafeKeepClipClient.clipStates(listOf(name))
+            val result = SafeKeepClipClient.clipStates(names)
             mainHandler.post {
                 if (gen != safeKeepGeneration || view == null) return@post
-                applyClipState(name, result)
+                applyClipState(names, result)
                 if (request == menuRequest) {
                     mainHandler.removeCallbacks(open)
                     open.run()
@@ -712,18 +733,18 @@ class RecordingLibraryFragment : Fragment() {
         return SystemClock.uptimeMillis() - readAt < limit
     }
 
-    private fun applyClipState(name: String, result: SafeKeepClipClient.StatesResult?) {
+    private fun applyClipState(names: List<String>, result: SafeKeepClipClient.StatesResult?) {
         when {
             result?.disabled == true -> {
                 safeKeepActive = false
                 clearSafeKeep()
             }
             result != null && safeKeepActive -> {
-                mergeClipStates(listOf(name), result.states)
+                mergeClipStates(names, result.states)
                 recordingAdapter.setSafeKeepStates(true, HashMap(safeKeepStates))
                 // An upload found by this read keeps the pills polling like one found by a batch,
                 // without pushing back a poll that is already due.
-                if (safeKeepStates[name]?.inFlight == true && safeKeepResumed && !safeKeepPollScheduled) {
+                if (names.any { safeKeepStates[it]?.inFlight == true } && safeKeepResumed && !safeKeepPollScheduled) {
                     mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_POLL_MS)
                     safeKeepPollScheduled = true
                 }
@@ -758,10 +779,11 @@ class RecordingLibraryFragment : Fragment() {
         val gen = safeKeepGeneration
         // Only the latest previewed clip matters: drop a prefetch still waiting in the queue.
         prefetchRead?.cancel(false)
+        val names = listOf(name) + recording.partners.map { it.file.name }
         prefetchRead = executor.submit {
-            val result = SafeKeepClipClient.clipStates(listOf(name))
+            val result = SafeKeepClipClient.clipStates(names)
             mainHandler.post {
-                if (gen == safeKeepGeneration && view != null) applyClipState(name, result)
+                if (gen == safeKeepGeneration && view != null) applyClipState(names, result)
             }
         }
     }
@@ -885,7 +907,8 @@ class RecordingLibraryFragment : Fragment() {
                         return@selectionCommit
                     }
                     recordingAdapter.restoreSelection(true, selectedPaths)
-                    allMatchingSelected = restoredPaths == null
+                    // Not "all" when the Events cap cut it, so a reload doesn't select everything again.
+                    allMatchingSelected = restoredPaths == null && recordingAdapter.selectedCount == selectedPaths.size
                     finishSelectionLoad(showError = false)
                 }
             }
@@ -1030,7 +1053,8 @@ class RecordingLibraryFragment : Fragment() {
             place = filterState.exactPlace,
             placeContains = filterState.normalizedPlaceContains.takeIf { it.isNotEmpty() },
             storages = filterState.normalizedStorages,
-            parkingSessionId = filterState.normalizedParkingSessionId
+            parkingSessionId = filterState.normalizedParkingSessionId,
+            group = if (groupEvents) "event" else null
         )
     }
 
@@ -1127,8 +1151,14 @@ class RecordingLibraryFragment : Fragment() {
                 pagingState.accumulated.addAll(page.recordings)
                 // Server tells us totalPages directly — no need to guess.
                 pagingState.hasMore = pageNum < page.totalPages
-                renderRecordings(pagingState.accumulated.toList())
+                eventList = page.group == "event"
+                renderRecordings(pagingState.accumulated.toList()) {
+                    if (scrollTopOnRender && view != null) recyclerRecordings.scrollToPosition(0)
+                    scrollTopOnRender = false
+                }
                 hideLoadStatus()
+                // A reconciling reply carries no group: the last mode stands.
+                if (filter.group != null && !page.reconciling) onGroupReply?.invoke(page.group, page.hasDashcamClips)
 
                 // Server says it's reconciling (storage hot-plug, type-
                 // switch, etc.). Empty list now, but reconcile is in flight
@@ -1200,6 +1230,11 @@ class RecordingLibraryFragment : Fragment() {
                         showProgress = false,
                         retry = RetryTarget.NEXT_PAGE
                     )
+                    return@runOnUiThread
+                }
+                // The server fell back to the other mode mid-list: start again from page 1 rather than mix rows.
+                if (filter.group != null && (page.group == "event") != eventList) {
+                    loadRecordingsForSelectedDate()
                     return@runOnUiThread
                 }
 
@@ -1720,6 +1755,10 @@ class RecordingLibraryFragment : Fragment() {
     }
 
     private fun confirmDelete(recording: RecordingFile) {
+        if (recording.isEvent && !recording.recordingId.isNullOrEmpty()) {
+            confirmDeleteEvents(listOf(recording))
+            return
+        }
         MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
             .setIcon(R.drawable.ic_delete)
             .setTitle(getString(R.string.dialog_delete_recording_title))
@@ -1753,6 +1792,10 @@ class RecordingLibraryFragment : Fragment() {
     private fun confirmBatchDelete() {
         val selected = recordingAdapter.getSelectedRecordings()
         if (selected.isEmpty()) return
+        if (eventList && selected.any { it.isEvent } && selected.all { !it.recordingId.isNullOrEmpty() }) {
+            confirmDeleteEvents(selected)
+            return
+        }
 
         MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
             .setIcon(R.drawable.ic_delete)
@@ -1798,6 +1841,65 @@ class RecordingLibraryFragment : Fragment() {
                     // parent's chip set in sync after a multi-clip purge.
                     onContentChanged?.invoke()
                 }
+            }
+        }
+    }
+
+    /** Events mode: each 360° video goes with the dashcam front videos it owns, in one call. */
+    private fun confirmDeleteEvents(events: List<RecordingFile>) {
+        val one = events.size == 1
+        val overlap = events.any { it.overlapsNext }
+        val body = when {
+            one && overlap -> R.string.dialog_delete_event_body_overlap
+            one -> R.string.dialog_delete_event_body
+            overlap -> R.string.delete_events_body
+            else -> R.string.delete_events_body_plain
+        }
+        MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
+            .setIcon(R.drawable.ic_delete)
+            .setTitle(
+                if (one) getString(R.string.dialog_delete_event_title)
+                else resources.getQuantityString(R.plurals.delete_events_title, events.size, events.size)
+            )
+            .setMessage(getString(body))
+            .setNegativeButton(getString(R.string.action_cancel), null)
+            .setPositiveButton(getString(if (one) R.string.dialog_delete_event_confirm else R.string.dialog_delete)) { _, _ ->
+                deleteEvents(events)
+            }
+            .show()
+    }
+
+    private fun deleteEvents(events: List<RecordingFile>) {
+        if (scanExecutor.isShutdown) return
+        val ids = events.mapNotNull { it.recordingId }
+        // The dashcam front videos on screen: one that joined after the list was drawn stays.
+        val partnerIds = events.flatMap { e -> e.partners.mapNotNull { it.recordingId } }
+        scanExecutor.submit {
+            val result = RecordingsApiClient.deleteEvents(ids, partnerIds)
+            activity?.runOnUiThread {
+                if (!isAdded || view == null) return@runOnUiThread
+                when {
+                    result == null && events.size > 1 -> appToast?.show(
+                        getString(R.string.toast_batch_delete_partial, 0, events.size), AppToast.Kind.ERROR)
+                    result == null || (events.size == 1 && result.firstStatus == "failed") ->
+                        appToast?.show(getString(R.string.toast_event_delete_failed), AppToast.Kind.ERROR)
+                    events.size == 1 && result.firstStatus == "partial" ->
+                        appToast?.show(getString(R.string.toast_event_front_left), AppToast.Kind.WARNING)
+                    events.size == 1 ->
+                        appToast?.show(getString(R.string.toast_event_deleted), AppToast.Kind.SUCCESS)
+                    result.failed > 0 -> appToast?.show(
+                        getString(R.string.toast_batch_delete_partial, result.deleted, result.failed),
+                        AppToast.Kind.WARNING)
+                    else -> appToast?.show(
+                        resources.getQuantityString(R.plurals.toast_events_deleted, result.deleted, result.deleted),
+                        AppToast.Kind.SUCCESS)
+                }
+                if (events.size > 1 && result != null && result.partial > 0) {
+                    appToast?.show(getString(R.string.toast_event_front_left), AppToast.Kind.WARNING)
+                }
+                if (recordingAdapter.selectMode) exitSelectMode()
+                loadRecordingsForSelectedDate()
+                onContentChanged?.invoke()
             }
         }
     }
@@ -1935,6 +2037,7 @@ class RecordingLibraryFragment : Fragment() {
         val out = LinkedHashSet<String>()
         for (i in from..to) {
             out.add(list[i].file.name)
+            list[i].partners.forEach { out.add(it.file.name) }
             if (out.size >= SafeKeepClipClient.MAX_FILES_PER_CALL) break
         }
         return out.toList()
@@ -1953,6 +2056,10 @@ class RecordingLibraryFragment : Fragment() {
             } catch (e: Exception) {
                 appToast?.show(getString(R.string.toast_safekeep_open_failed), AppToast.Kind.ERROR)
             }
+            return
+        }
+        if (recording.isEvent) {
+            onEventSafeKeepAction(recording, action)
             return
         }
         val executor = safeKeepExecutor?.takeUnless { it.isShutdown } ?: return
@@ -2018,6 +2125,59 @@ class RecordingLibraryFragment : Fragment() {
                         else -> getString(R.string.toast_safekeep_action_failed, safeKeepFailureText(result))
                     }
                     appToast?.show(msg, AppToast.Kind.ERROR)
+                }
+                cancelSafeKeepPoll()
+                mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_ACTION_REFRESH_MS)
+            }
+        }
+    }
+
+    /**
+     * The row acts on the event: lock and unlock take every video together (lock-clips: all or none),
+     * Upload now sends each video not saved yet. Lock-rest locks the video a partly locked event lacks.
+     */
+    private fun onEventSafeKeepAction(recording: RecordingFile, action: RecordingAdapter.SafeKeepAction) {
+        val executor = safeKeepExecutor?.takeUnless { it.isShutdown } ?: return
+        val gen = safeKeepGeneration
+        val names = listOf(recording.file.name) + recording.partners.map { it.file.name }
+        names.forEach { safeKeepReadAt.remove(it) }
+        // Read on the main thread, where the cache lives.
+        val unlocked = names.filter { safeKeepStates[it]?.locked != true }.ifEmpty { names }
+        val notSaved = names.filter { safeKeepStates[it]?.state != "saved" && safeKeepStates[it]?.inFlight != true }
+        executor.execute {
+            val result = when (action) {
+                RecordingAdapter.SafeKeepAction.LOCK -> SafeKeepClipClient.lockClips(names, true)
+                RecordingAdapter.SafeKeepAction.UNLOCK -> SafeKeepClipClient.lockClips(names, false)
+                RecordingAdapter.SafeKeepAction.LOCK_REST -> SafeKeepClipClient.lockClips(unlocked, true)
+                else -> notSaved.map { SafeKeepClipClient.uploadNow(it) }
+                    .firstOrNull { !it.ok } ?: SafeKeepClipClient.ActionResult(true, null, null)
+            }
+            mainHandler.post {
+                if (gen != safeKeepGeneration || view == null) return@post
+                if (result.error == "disabled") {
+                    safeKeepActive = false
+                    clearSafeKeep()
+                }
+                when {
+                    result.ok -> appToast?.show(getString(when (action) {
+                        RecordingAdapter.SafeKeepAction.UNLOCK -> R.string.toast_safekeep_unlocked
+                        RecordingAdapter.SafeKeepAction.UPLOAD_NOW -> R.string.toast_safekeep_upload_queued
+                        else -> R.string.toast_safekeep_event_locked
+                    }), AppToast.Kind.SUCCESS)
+                    // Some room, not enough for the event: nothing was locked.
+                    result.error == "lock_quota" && result.fits.isNotEmpty() && result.fits.size < result.needed ->
+                        MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
+                            .setIcon(R.drawable.ic_security_lock)
+                            .setTitle(getString(R.string.safekeep_event_no_room_title))
+                            .setMessage(getString(R.string.safekeep_event_no_room_body, result.needed, result.fits.size))
+                            .setPositiveButton(getString(R.string.dialog_ok), null)
+                            .show()
+                    result.error == "lock_quota" || result.error == "lock_full" ->
+                        appToast?.show(getString(R.string.toast_safekeep_lock_full), AppToast.Kind.ERROR)
+                    result.error == "no_destination" ->
+                        appToast?.show(getString(R.string.toast_safekeep_no_storage), AppToast.Kind.ERROR)
+                    else -> appToast?.show(
+                        getString(R.string.toast_safekeep_action_failed, safeKeepFailureText(result)), AppToast.Kind.ERROR)
                 }
                 cancelSafeKeepPoll()
                 mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_ACTION_REFRESH_MS)

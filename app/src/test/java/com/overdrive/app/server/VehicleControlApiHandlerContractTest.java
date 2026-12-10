@@ -54,7 +54,7 @@ public class VehicleControlApiHandlerContractTest {
 
         assertTrue(source.contains("private static Boolean jsonBoolean"));
         assertTrue(source.contains("enabled must be boolean"));
-        assertTrue(source.contains("seat climate state must include all four levels (0-2)"));
+        assertTrue(source.contains("seat climate state must include all four levels (0-3)"));
         assertTrue(source.contains("hasFreshCompleteSeatState"));
         assertTrue(source.contains("snap.seatClimateAtMs"));
         assertTrue(source.contains("boolean localSeatStateFresh = hasFreshCompleteSeatState(snap);"));
@@ -310,6 +310,9 @@ public class VehicleControlApiHandlerContractTest {
                 .put("passengerVent", 0);
         assertEquals(Integer.valueOf(2), invokePrivate("optionalSeatLevel", new Class<?>[] {
                 org.json.JSONObject.class, String.class}, request, "driverHeat"));
+        request.put("driverVent", 3);
+        assertEquals(Integer.valueOf(3), invokePrivate("optionalSeatLevel", new Class<?>[] {
+                org.json.JSONObject.class, String.class}, request, "driverVent"));
         request.put("driverHeat", 2.5);
         assertNull(invokePrivate("optionalSeatLevel", new Class<?>[] {
                 org.json.JSONObject.class, String.class}, request, "driverHeat"));

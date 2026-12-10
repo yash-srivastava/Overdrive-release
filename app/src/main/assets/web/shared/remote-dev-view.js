@@ -409,7 +409,8 @@
             var elapsed = frameTimes[frameTimes.length - 1] - frameTimes[0];
             if (elapsed > 0) {
                 var fps = (frameTimes.length - 1) * 1000 / elapsed;
-                connectionState.textContent = t('remote_dev.live', 'Live') + ' · ' + fps.toFixed(1) + ' fps';
+                var fpsText = window.BYD && BYD.units && BYD.units.num ? BYD.units.num(fps, 1) : fps.toFixed(1);
+                connectionState.textContent = t('remote_dev.live', 'Live') + ' · ' + t('recording.unit_fps', fpsText + ' fps', { n: fpsText });
             }
         }
     }

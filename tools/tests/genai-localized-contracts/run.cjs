@@ -62,6 +62,15 @@ for (const locale of ['en', 'fr', 'he']) {
   const context = ai.contextRequestCard({mode: 'automation_diagnostics', query: 'Dummy query', resolved: true});
   check(text(context).includes(translate('genai.share_once')), true);
   check(text(context).includes(translate('genai.voice_request', {query: 'Dummy query'})), true);
+  // Decimals use the app language's mark through BYD.units.num, toFixed without core.js units.
+  const decimals = () => text(ai.historyCards([{kind: 'trip', distanceKm: 12.34}], {}))
+    + text(ai.communityCards([{ratingAvg: 4.25}]));
+  check(decimals().includes(translate('genai.history_km', {value: '12.3'})), true);
+  sandbox.BYD.units = {num: (v, d) => v.toFixed(d).replace('.', ',')};
+  const shown = decimals();
+  check(shown.includes(translate('genai.history_km', {value: '12,3'})), true);
+  check(shown.includes('4,3★'), true);
+  delete sandbox.BYD.units;
   for (const count of [0, 1, 2]) {
     const host = element();
     ai.communityCards = () => element();

@@ -290,6 +290,13 @@ public class StatusOverlayService extends Service {
     private volatile boolean replayConfigured = false;
     // Repaint tick for the 5s revert boundary; state itself decays via age.
     private final Runnable replayRevertRunnable = () -> updateUI();
+    // OverDrive's microphone changed (a capture opened or closed, or the voice assistant began or ended hearing a
+    // command): the MIC segment and the home's chip follow now, not at the next poll. Posted from any thread.
+    private final Runnable micRepaint = () -> updateUI();
+    private final Runnable micChanged = () -> {
+        handler.removeCallbacks(micRepaint);
+        handler.post(micRepaint);
+    };
     private boolean replayReceiverRegistered = false;
     private final android.content.BroadcastReceiver replayStateReceiver =
             new android.content.BroadcastReceiver() {
@@ -581,6 +588,9 @@ public class StatusOverlayService extends Service {
         registerReplayStateReceiver();
         // lv2-fixcore: step aside while OverDrive's home is in front (idempotent across restarts).
         registerHomeFrontReceiver();
+        // The MIC segment follows the microphone as it opens, closes and hears (idempotent across restarts).
+        com.overdrive.app.audio.AppAudioCaptureController.setMicListener(micChanged);
+        com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(micChanged);
 
         // Theme refresh — caller flipped the app's day/night setting.
         // Rebuild the overlay against the new uiMode. rebuildOverlay() also
@@ -738,71 +748,84 @@ public class StatusOverlayService extends Service {
      *  shell/UID-2000). */
     // ==================== lv2-fixcore: OverDrive's home in front ====================
 
-    /** OverDrive's home is the activity in front (it says so, see BarContract.ACTION_HOME_FRONT). Main thread. */
-    private boolean homeInFront = false;
-    private boolean homeFrontReceiverRegistered = false;
-    private android.os.IBinder homeAlive;
-    private final android.os.IBinder.DeathRecipient homeDied =
-            () -> handler.post(() -> setHomeInFront(false, null));
+    /**
+     * OverDrive's home in front ({@link HomeFront}): it shows the pill's segments as chips in its own header
+     * ({@link com.overdrive.rails.bar.BarContract#ACTION_HOME_STATUS}), so the floating pill steps aside instead of
+     * covering its clock and cards; the recording and microphone states stay on screen there. An older home that can't
+     * show them gets the floating pill, as any app does. Main thread.
+     */
+    private boolean homeListening = false;
+    /** The chips the home was last sent; null: send whatever comes next (the home just came to the front). */
+    private com.overdrive.rails.bar.HomeStatus sentHomeStatus = null;
+    /** The chips last logged: a resend to a home that came to the front isn't logged again. */
+    private com.overdrive.rails.bar.HomeStatus loggedHomeStatus = null;
+    /** Its binder dies with this process, so the home drops chips this process can no longer update. */
+    private final android.os.Messenger homeStatusAlive = new android.os.Messenger(handler);
 
-    private final android.content.BroadcastReceiver homeFrontReceiver = new android.content.BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            boolean front = intent.getBooleanExtra(com.overdrive.rails.bar.BarContract.EXTRA_HOME_FRONT, false);
-            android.os.Messenger alive = intent.getParcelableExtra(com.overdrive.rails.bar.BarContract.EXTRA_HOME_ALIVE);
-            setHomeInFront(front, alive != null ? alive.getBinder() : null);
-        }
+    private final HomeFront.Listener homeFrontListener = state -> {
+        if (!running.get()) return;
+        // the home came to the front or changed what it shows: tell it the chips again, from a fresh poll
+        sentHomeStatus = null;
+        if (state.front && state.showsStatus) removeOverlay();
+        rescheduleImmediatePoll();
     };
 
-    /**
-     * Only the launcher (signed like this app: the rails permission) can say its home is in front; its process dying
-     * says it left. On service start the home is asked, in case it came to the front first (at boot).
-     */
     private void registerHomeFrontReceiver() {
-        if (homeFrontReceiverRegistered) return;
+        if (homeListening) return;
+        homeListening = true;
+        HomeFront.addListener(homeFrontListener);
+        HomeFront.ensure(this);
+    }
+
+    /** The floating pill steps aside: OverDrive's home is in front and shows the chips itself. */
+    private static boolean homeShowsChips() {
+        HomeFront.State s = HomeFront.state();
+        return s.front && s.showsStatus;
+    }
+
+    /**
+     * Sends [chips] to OverDrive's home when they changed since the last send (or the home came to the front since),
+     * in front or not, so it never shows a stale state for a moment when it comes back; only once the home has been
+     * heard from in this process (a car without it gets nothing). Main thread.
+     */
+    private void publishHomeStatus(com.overdrive.rails.bar.HomeStatus chips) {
+        if (!HomeFront.heard()) return;
+        if (chips.equals(sentHomeStatus)) return;
+        if (!chips.equals(loggedHomeStatus)) {
+            loggedHomeStatus = chips;
+            Log.i(TAG, "home status " + chips);
+        }
+        sentHomeStatus = chips;
+        sendHomeStatus(chips);
+    }
+
+    private void sendHomeStatus(com.overdrive.rails.bar.HomeStatus chips) {
         try {
-            android.content.IntentFilter f =
-                    new android.content.IntentFilter(com.overdrive.rails.bar.BarContract.ACTION_HOME_FRONT);
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(homeFrontReceiver, f, com.overdrive.rails.RailsContract.PERMISSION, handler,
-                        Context.RECEIVER_EXPORTED);
-            } else {
-                registerReceiver(homeFrontReceiver, f, com.overdrive.rails.RailsContract.PERMISSION, handler);
-            }
-            homeFrontReceiverRegistered = true;
-            sendBroadcast(new Intent(com.overdrive.rails.bar.BarContract.ACTION_HOME_FRONT_QUERY)
-                    .setPackage(com.overdrive.rails.bar.BarContract.LAUNCHER_PACKAGE),
-                    com.overdrive.rails.RailsContract.PERMISSION);
+            Intent i = new Intent(com.overdrive.rails.bar.BarContract.ACTION_HOME_STATUS)
+                    .setPackage(com.overdrive.rails.bar.BarContract.LAUNCHER_PACKAGE)
+                    .putExtra(com.overdrive.rails.bar.HomeStatus.EXTRA_ALIVE, homeStatusAlive);
+            chips.writeTo(i);
+            sendBroadcast(i, com.overdrive.rails.RailsContract.PERMISSION);
         } catch (Throwable t) {
-            Log.w(TAG, "home-front receiver unavailable: " + t.getMessage());
+            Log.w(TAG, "home status not sent: " + t.getMessage());
         }
     }
 
-    private void setHomeInFront(boolean front, android.os.IBinder alive) {
-        if (homeAlive != null && homeAlive != alive) {
-            try { homeAlive.unlinkToDeath(homeDied, 0); } catch (Throwable ignored) {}
-            homeAlive = null;
-        }
-        if (front && alive != null && homeAlive == null) {
-            try {
-                alive.linkToDeath(homeDied, 0);
-                homeAlive = alive;
-            } catch (android.os.RemoteException dead) {
-                front = false;
-            }
-        }
-        if (!front && homeAlive != null) {
-            try { homeAlive.unlinkToDeath(homeDied, 0); } catch (Throwable ignored) {}
-            homeAlive = null;
-        }
-        if (front == homeInFront) return;
-        homeInFront = front;
-        Log.i(TAG, front ? "OverDrive's home is in front: the pill steps aside" : "OverDrive's home left the front");
-        if (front) {
-            removeOverlay();
-        } else if (running.get()) {
-            rescheduleImmediatePoll();
-        }
+    /** The home's chip labels, read once per language (rebuildOverlay drops them). Main thread. */
+    private StatusPillModel.Labels homeLabels;
+
+    /** The pill's labels in the app's language, for the home's chips. */
+    private StatusPillModel.Labels homeLabels() {
+        StatusPillModel.Labels cached = homeLabels;
+        if (cached != null) return cached;
+        Context text = themedContext();
+        return homeLabels = new StatusPillModel.Labels(
+                text.getString(R.string.overlay_mode_off_label),
+                text.getString(R.string.overlay_rec_inactive_label),
+                text.getString(R.string.overlay_mode_proximity_label),
+                text.getString(R.string.overlay_mic_inactive_label),
+                "CLIP",
+                text.getString(R.string.overlay_trip_inactive_label));
     }
 
     private void registerReplayStateReceiver() {
@@ -1093,6 +1116,8 @@ public class StatusOverlayService extends Service {
         //     stop() is documented (in AppAudioCaptureController) as fast —
         //     thread joins use a bounded wait inside cleanup().
         running.set(false);
+        com.overdrive.app.audio.AppAudioCaptureController.setMicListener(null);
+        com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(null);
         handler.removeCallbacksAndMessages(null);
         // No more polls: a Trip Briefing card can't learn the gear, so it goes now.
         com.overdrive.app.briefing.app.TripBriefingPrompt.setPollNow(null);
@@ -1116,10 +1141,12 @@ public class StatusOverlayService extends Service {
             try { unregisterReceiver(replayStateReceiver); } catch (Throwable ignored) {}
             replayReceiverRegistered = false;
         }
-        if (homeFrontReceiverRegistered) { // lv2-fixcore
-            try { unregisterReceiver(homeFrontReceiver); } catch (Throwable ignored) {}
-            homeFrontReceiverRegistered = false;
-            setHomeInFront(false, null);
+        if (homeListening) { // lv2-fixcore
+            HomeFront.removeListener(homeFrontListener);
+            homeListening = false;
+            // no more polls: the home's chips would go stale
+            if (HomeFront.heard()) sendHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
+            sentHomeStatus = null;
         }
         if (camCloseAttached && camCloseButton != null && windowManager != null) {
             try { windowManager.removeView(camCloseButton); } catch (Throwable ignored) {}
@@ -1158,6 +1185,9 @@ public class StatusOverlayService extends Service {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // the home's chips carry the labels too (a system language change under Auto)
+        homeLabels = null;
+        sentHomeStatus = null;
         if (overlayView == null) return;
         Log.i(TAG, "Configuration changed — rebuilding overlay so theme tokens reapply");
         rebuildOverlay();
@@ -1179,6 +1209,9 @@ public class StatusOverlayService extends Service {
             }
         } catch (Exception ignored) {}
         removeOverlay();
+        // a language change lands here too: the home's chips are read again, and sent again
+        homeLabels = null;
+        sentHomeStatus = null;
         // Targeted re-issue: same generation-counter pattern as
         // applyMode / onStartCommand re-entry. Wholesale-wipe would
         // also drop autocollapse and any pending updateUI/Toast posts
@@ -1669,6 +1702,29 @@ public class StatusOverlayService extends Service {
         pollStatus();
     }
 
+    // ── Debug builds: a scripted /status for the emulator (the debug source set's StatusOverlayDemoReceiver) ──
+    private static volatile JSONObject debugStatus;
+    private static volatile Boolean debugAudio;
+    private static volatile int debugMicUse = -1;
+    private static volatile boolean debugHearing;
+
+    /**
+     * Debug builds only (a no-op otherwise): polls read [status] instead of core's /status until it is set back to
+     * null, and [audio] stands in for the recording.audioEnabled switch (null: the config's). While it is set, no
+     * cabin audio capture and no voice assistant is started or stopped from here, and the microphone reads as
+     * [micUse] ({@link com.overdrive.app.audio.AppAudioCaptureController#micUse}'s bits; -1: the real captures') with
+     * the voice assistant [hearing] a command or not.
+     */
+    public static void debugFakeStatus(JSONObject status, Boolean audio, int micUse, boolean hearing) {
+        if (!com.overdrive.app.BuildConfig.DEBUG) return;
+        debugMicUse = micUse;
+        debugHearing = hearing;
+        debugAudio = audio;
+        debugStatus = status;
+        StatusOverlayService s = activeInstance;
+        if (s != null) s.handler.post(s::rescheduleImmediatePoll);
+    }
+
     private void pollStatus() {
         if (!running.get()) return;
 
@@ -1718,7 +1774,8 @@ public class StatusOverlayService extends Service {
                 // snapshot relative to locally-known broadcast events.
                 long fetchStartElapsedMs = android.os.SystemClock.elapsedRealtime();
                 pollStartedAtMs = fetchStartElapsedMs;
-                JSONObject status = fetchStatus();
+                JSONObject fake = debugStatus;
+                JSONObject status = fake != null ? fake : fetchStatus();
                 if (status != null) {
                     daemonReachable = true;
                     consecutivePollFailures = 0;
@@ -1902,9 +1959,14 @@ public class StatusOverlayService extends Service {
         } catch (Exception e) {
             audioEnabledConfig = false;
         }
+        // debug builds' scripted status: its switch stands in for the config's
+        Boolean fakeAudio = debugAudio;
+        if (debugStatus != null && fakeAudio != null) audioEnabledConfig = fakeAudio;
     }
 
     private void reconcileAudioCapture() {
+        // debug builds' scripted status: nothing is captured for it
+        if (debugStatus != null) return;
         // "Trip is in progress" semantics — we keep the audio controller
         // alive across P↔D gear changes within a single ACC-on session.
         // Tearing down on each gear change (which the old shouldRecordingBeActive()
@@ -1956,6 +2018,7 @@ public class StatusOverlayService extends Service {
     }
 
     private void reconcileVoiceAssistant() {
+        if (debugStatus != null) return; // debug builds' scripted status
         try {
             com.overdrive.app.voice.VoiceAssistantRuntime.reconcile(
                     getApplicationContext(), daemonReachable && running.get(), accOn);
@@ -2240,6 +2303,7 @@ public class StatusOverlayService extends Service {
             Log.d(TAG, "updateUI: daemon unreachable for " + consecutivePollFailures + " polls — hiding overlay");
             setActionBarExpanded(false);
             if (overlayView != null) overlayView.setVisibility(View.GONE);
+            publishHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
             return;
         }
 
@@ -2250,12 +2314,16 @@ public class StatusOverlayService extends Service {
             // still consumes a surface on BYD head units.
             Log.d(TAG, "updateUI: nothing to show — removing overlay");
             removeOverlay();
-            hadContentBefore = false;
+            // OverDrive's home still shows its chips: the camera switch is the floating pill's (homeChips)
+            com.overdrive.rails.bar.HomeStatus chips = homeChips(tripOverlayEnabled, replayOverlayEnabled);
+            publishHomeStatus(chips);
+            hadContentBefore = !chips.isEmpty();
             // If audio capture also isn't configured, nothing here needs the
             // fast poll — drop to the idle cadence (the poll can't stop
             // entirely because it still drives audio reconcile + ACC-edge
             // detection, but with audio off there's nothing to reconcile).
-            overlayFullyIdle = !audioEnabledConfig
+            // OverDrive's home keeps the normal cadence for its chips.
+            overlayFullyIdle = !HomeFront.heard() && !audioEnabledConfig
                     && !com.overdrive.app.voice.VoiceAssistantRuntime.isEnabled();
             return;
         }
@@ -2270,6 +2338,7 @@ public class StatusOverlayService extends Service {
             // ACC returns.
             setActionBarExpanded(false);
             if (overlayView != null) overlayView.setVisibility(View.GONE);
+            publishHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
             return;
         }
         
@@ -2284,13 +2353,11 @@ public class StatusOverlayService extends Service {
         // communicates the actual state (off / armed / recording).
         boolean shouldShowRec = cameraOverlayEnabled || keepAliveForActionBar;
         boolean shouldShowTrip = tripEnabled && tripOverlayEnabled;
-        // Mic visibility piggybacks on REC visibility. Show whenever audio
-        // is armed (configured + recording mode set) so the "armed/idle"
-        // amber state remains visible during P-gear standby — the user
-        // wants to know audio capture is poised to fire even when REC
-        // isn't currently recording. When mic is armed but REC is in
-        // standby, we keep the overlay visible specifically for the mic.
-        boolean shouldShowMic = audioEnabledConfig && recConfigured && cameraOverlayEnabled;
+        // Mic visibility piggybacks on the camera segment: it shows whenever OverDrive's microphone is open, and while
+        // cabin audio is armed (configured + recording mode set) so the amber state stays visible during P-gear
+        // standby (StatusPillModel).
+        StatusPillModel model = pillModel(cameraOverlayEnabled, tripOverlayEnabled, replayOverlayEnabled);
+        boolean shouldShowMic = model.micShown;
 
         if (!shouldShowRec && !shouldShowTrip && !shouldShowMic) {
             // Configured but conditions don't require display (e.g., drive mode in P).
@@ -2303,6 +2370,7 @@ public class StatusOverlayService extends Service {
             // the "fully remove rather than leave an empty shell" pattern used by
             // the both-segments-off branch just below.
             removeOverlay();
+            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
             return;
         }
 
@@ -2312,6 +2380,7 @@ public class StatusOverlayService extends Service {
         // here with both flags off means a partial config state — be safe.)
         if (!cameraOverlayEnabled && !tripOverlayEnabled) {
             removeOverlay();
+            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
             return;
         }
 
@@ -2327,9 +2396,10 @@ public class StatusOverlayService extends Service {
             hadContentBefore = true;
         }
         
-        // lv2-fixcore: OverDrive's home is in front: the pill would sit on its clock and cards. It comes back at its
-        // own position as soon as the home leaves the front (or dies there).
-        if (homeInFront) {
+        // lv2-fixcore: OverDrive's home in front shows the segments as chips in its own header; the pill would sit on
+        // its clock and cards. It comes back at its own position as soon as the home leaves the front (or dies there).
+        publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
+        if (homeShowsChips()) {
             removeOverlay();
             return;
         }
@@ -2342,213 +2412,65 @@ public class StatusOverlayService extends Service {
         applyChipOpacity(chipOpacity);
         applyIconAppearance(iconOpacity, iconSizeDp);
 
-        // Recording pill. The pill is the ONLY entry point to the mode
-        // action bar (tap → expand → OFF/CONT/DRIVE/PROX chips), so while
-        // the camera segment is enabled we keep it visible in EVERY state
-        // — including stopped (mode NONE) and standby (drive-mode parked).
-        // Previously those states set the pill GONE, which made it
-        // impossible to start recording from the overlay once it was off.
-        // The icon/label/color below still communicate the real state.
-        if (cameraOverlayEnabled || keepAliveForActionBar) {
+        // Recording pill: the ONLY entry point to the mode action bar (tap → expand → OFF/CONT/DRIVE/PROX chips), so
+        // while the camera segment is enabled it shows in EVERY state, stopped and standby included; its icon, label and
+        // colour say the state (StatusPillModel: off, live, proximity armed, fault, standby).
+        if (model.recShown) {
             recContainer.setVisibility(View.VISIBLE);
-
-            boolean shouldBeRecording = shouldRecordingBeActive();
-            boolean isProximity = "PROXIMITY_GUARD".equals(configuredMode);
-
-            // Compound "recording is live right now" truth. The daemon's raw
-            // isRecording (recorder.isRecording()) reads FALSE for the
-            // multi-second deferred-record window at cold start / ACC-on /
-            // hardReset (encoder format not yet published — pendingRecordingPrefix
-            // set, recordingMode=true) and on a transient writer-abort, even
-            // though a clip is genuinely being set up and frames land moments
-            // later. A 1-3s poll tick samples that window and used to paint a
-            // false red "REC" / "not recording". modeActive stays TRUE across it
-            // (RecordingModeManager continuousHealthy), so OR-ing (modeActive &&
-            // pipelineRunning) suppresses that false negative.
-            //
-            // BUT modeActive is ALSO re-affirmed true on every wedge-retry for a
-            // structurally stuck encoder (pending prefix that never resolves), so
-            // modeActive alone would mask a genuine fault as GREEN forever. We
-            // therefore also require !recordingWedged — the daemon publishes that
-            // flag from the SAME wedge detection that drives its retry, so a stuck
-            // activation falls through to the red shouldBeRecording branch below
-            // instead of showing a false "recording". PROXIMITY_GUARD is excluded
-            // (its not-recording state is the normal armed/idle state, handled by
-            // its own amber branch below).
-            boolean deferredActive = !isProximity && modeActive && pipelineRunning
-                    && !recordingWedged;
-            // FIX (false-GREEN): the daemon now reports wedged=true when a muxer
-            // is open (isRecording()==true) but no video sample has reached disk
-            // for >8s (SD unmount / ENOSPC / write failures). Previously the bare
-            // `isRecording` term sat OUTSIDE the !wedged guard, so the pill stayed
-            // GREEN over a dead writer. Gate isRecording on !recordingWedged too
-            // so a confirmed disk-write stall falls through to the red
-            // shouldBeRecording fault branch instead of a false "recording".
-            boolean recordingLive = (isRecording && !recordingWedged) || deferredActive;
-
-            if (!recConfigured) {
-                // Recording is OFF. Muted anchor so the user can tap to
-                // open the mode chips and turn it on. This is the state
-                // the previous code never rendered (pill was GONE).
-                ivRecIcon.setImageResource(R.drawable.ic_overlay_rec_inactive);
-                tvRecLabel.setText(R.string.overlay_mode_off_label);
-                tvRecLabel.setTextColor(getColor(R.color.status_stopped));
-            } else if (recordingLive) {
-                // All good — recording as expected. Green for every mode,
-                // including PROXIMITY_GUARD: when a radar trigger has actually
-                // started a clip, the pill goes green so the user can tell at a
-                // glance that recording is live RIGHT NOW. The "PROX" label
-                // still distinguishes radar-triggered recording from
-                // continuous/drive recording; armed-but-idle proximity stays
-                // amber (see the isProximity branch below).
-                ivRecIcon.setImageResource(R.drawable.ic_overlay_rec_active);
-                tvRecLabel.setText(isProximity ? R.string.overlay_mode_proximity_label : R.string.overlay_rec_inactive_label);
-                tvRecLabel.setTextColor(getColor(R.color.status_success));
-            } else if (isProximity) {
-                // Proximity guard is armed but not currently recording (no radar
-                // trigger). This is the NORMAL state for most of a drive — radar
-                // mode records only on triggers, so "not recording" is not a
-                // fault. Paint amber (armed/watching), NOT red. Checked BEFORE
-                // shouldBeRecording because shouldRecordingBeActive() returns
-                // true for proximity in any non-P gear, which would otherwise
-                // route the normal armed state into the red "problem" branch
-                // below and light the pill red for the whole drive.
-                ivRecIcon.setImageResource(R.drawable.ic_overlay_rec_inactive);
-                tvRecLabel.setText(R.string.overlay_mode_proximity_label);
-                tvRecLabel.setTextColor(getColor(R.color.status_warning));
-            } else if (shouldBeRecording) {
-                // Problem — a continuous/drive mode should be recording but
-                // isn't. (Proximity is handled above: its not-recording state
-                // is armed/normal, not a fault.)
-                ivRecIcon.setImageResource(R.drawable.ic_overlay_rec_inactive);
-                tvRecLabel.setText(R.string.overlay_rec_inactive_label);
-                tvRecLabel.setTextColor(getColor(R.color.status_danger));
-            } else {
-                // Configured (e.g. drive mode) but standby — not recording is
-                // expected here (drive mode in P gear). Keep the pill visible
-                // as a muted standby anchor instead of hiding it, so the user
-                // can still open the action bar to switch modes while parked.
-                ivRecIcon.setImageResource(R.drawable.ic_overlay_rec_inactive);
-                tvRecLabel.setText(R.string.overlay_rec_inactive_label);
-                tvRecLabel.setTextColor(getColor(R.color.status_stopped));
-            }
+            ivRecIcon.setImageResource(model.recIconActive
+                    ? R.drawable.ic_overlay_rec_active : R.drawable.ic_overlay_rec_inactive);
+            tvRecLabel.setText(model.recLabel == StatusPillModel.RecLabel.OFF ? R.string.overlay_mode_off_label
+                    : model.recLabel == StatusPillModel.RecLabel.PROX ? R.string.overlay_mode_proximity_label
+                    : R.string.overlay_rec_inactive_label);
+            tvRecLabel.setTextColor(getColor(toneColor(model.recTone)));
         } else {
             recContainer.setVisibility(View.GONE);
         }
 
-        // Mic: show only when audio recording is configured AND a recording
-        // mode that consumes audio is configured. Visible together with the
-        // REC pill so the user can tell at a glance "video AND audio are
-        // being captured" vs "video only". Tri-state color logic uses
-        // BOTH the live audio capture state and the daemon's isRecording
-        // flag so users distinguish capturing-but-not-muxing from off:
-        //   - status_success (green): audio is being captured AND the
-        //     daemon is currently muxing it into a segment.
-        //   - status_warning (amber): audio is being captured but the
-        //     daemon isn't muxing yet — pre-record buffer is filling /
-        //     PROXIMITY_GUARD is armed waiting for a trigger / segment
-        //     rotation in flight. Privacy-significant: this is the state
-        //     where the cabin mic is open but no clip is being saved.
-        //   - status_danger (red): we WANT to be capturing but the
-        //     controller failed (mic claimed by BT/voice asst, etc).
-        //     Held for AUDIO_FAILURE_HINT_WINDOW_MS so the user sees the
-        //     reason their clip is silent rather than a flickering RED.
-        boolean micVisibleByConfig = audioEnabledConfig && recConfigured && cameraOverlayEnabled;
-        if (micVisibleByConfig) {
+        // Mic: whenever OverDrive's microphone is open (a recording's cabin audio, the web console's cabin listener, the
+        // voice assistant), and with audio recording and a recording mode set. Green while the audio is heard or kept
+        // (muxed into a clip, streamed to the listener, a command the assistant hears), amber while the cabin audio
+        // is captured but no clip is being written (privacy-significant) or armed, red when the capture we want failed
+        // (held a while, so the user sees why a clip is silent), grey while only the assistant's wake word listens.
+        if (model.micShown) {
             micContainer.setVisibility(View.VISIBLE);
-            boolean isCapturing =
-                    com.overdrive.app.audio.AppAudioCaptureController
-                            .isRecordingCaptureRunning();
-            // Mode says we should be capturing right now (see reconcileAudioCapture).
-            boolean wantCapture = audioEnabledConfig && daemonReachable && accOn
-                && (configuredMode.equals("CONTINUOUS")
-                    || configuredMode.equals("DRIVE_MODE")
-                    || configuredMode.equals("PROXIMITY_GUARD"));
-            long now = android.os.SystemClock.elapsedRealtime();
-            boolean recentFailure = lastAudioStartFailureMs > 0
-                && (now - lastAudioStartFailureMs) < AUDIO_FAILURE_HINT_WINDOW_MS;
-            if (isCapturing && isRecording && !recordingWedged) {
-                // FIX (false-GREEN): require !recordingWedged so the mic icon
-                // can't stay green while the daemon reports the writer is
-                // wedged (muxer open but nothing reaching disk). Otherwise the
-                // cabin mic would read as "audio is being saved" while no clip
-                // is actually being written — falls through to the amber
-                // "capturing but not muxing" branch below instead.
-                ivMicIcon.setImageResource(R.drawable.ic_overlay_mic_active);
-                tvMicLabel.setText(R.string.overlay_mic_inactive_label);
-                tvMicLabel.setTextColor(getColor(R.color.status_success));
-            } else if (wantCapture && !isCapturing && recentFailure) {
-                // Mic claimed / capture failure recently. RED so the user
-                // knows their clip is silent and the app didn't just
-                // forget to record.
-                ivMicIcon.setImageResource(R.drawable.ic_overlay_mic_inactive);
-                tvMicLabel.setText(R.string.overlay_mic_inactive_label);
-                tvMicLabel.setTextColor(getColor(R.color.status_danger));
+            // The struck-through glyph only while no capture runs: an open microphone never reads as off.
+            if (model.micIconActive || !model.micOpen) {
+                ivMicIcon.setImageResource(model.micIconActive
+                        ? R.drawable.ic_overlay_mic_active : R.drawable.ic_overlay_mic_inactive);
+                ivMicIcon.setImageTintList(null);
             } else {
-                // Capturing but daemon isn't muxing yet, OR not capturing
-                // because mode/conditions don't require it (PROX armed in
-                // P, fresh ACC-on, segment rotation). Amber for "armed".
-                ivMicIcon.setImageResource(R.drawable.ic_overlay_mic_inactive);
-                tvMicLabel.setText(R.string.overlay_mic_inactive_label);
-                tvMicLabel.setTextColor(getColor(R.color.status_warning));
+                ivMicIcon.setImageResource(R.drawable.ic_overlay_mic_open);
+                ivMicIcon.setImageTintList(android.content.res.ColorStateList.valueOf(
+                        getColor(toneColor(model.micTone))));
             }
+            tvMicLabel.setText(R.string.overlay_mic_inactive_label);
+            tvMicLabel.setTextColor(getColor(toneColor(model.micTone)));
         } else {
             micContainer.setVisibility(View.GONE);
         }
 
-        // Instant-replay clip segment. Visible only when a replay binding or
-        // automation actually exists (daemon-reported `configured`) so the
-        // majority of installs — which never set one up — see no new pill
-        // segment. Piggybacks on the camera segment toggle like MIC, plus
-        // its own Settings switch. Color states:
-        //   - GREEN (status_success): a replay was accepted and is collecting
-        //     its post-roll / exporting right now.
-        //   - BLUE (status_info): the replay_*.mp4 finalized — held for 5s
-        //     (REPLAY_RESULT_HOLD_MS) so the driver gets a positive "saved"
-        //     confirmation, then decays to the idle gray.
-        //   - RED (status_danger): the press did NOT produce a clip (rejected
-        //     — no history / busy / restart required — or the accepted export
-        //     failed). Held 5s. This used to be log-only, i.e. invisible.
-        //   - GRAY (status_stopped): armed and idle.
-        boolean replayVisibleByConfig = replayConfigured
-                && cameraOverlayEnabled && replayOverlayEnabled;
-        if (replayVisibleByConfig && replayContainer != null) {
+        // Instant-replay clip: only when a replay binding or automation exists. Green while a clip is collected or
+        // exported, blue for 5 s once saved, red for 5 s when the press produced none, grey armed and idle.
+        if (model.clipShown && replayContainer != null) {
             replayContainer.setVisibility(View.VISIBLE);
-            String replayDisplay = computeReplayDisplay();
-            if ("recording".equals(replayDisplay)) {
-                ivReplayIcon.setImageResource(R.drawable.ic_overlay_replay_active);
-                tvReplayLabel.setText("CLIP");
-                tvReplayLabel.setTextColor(getColor(R.color.status_success));
-            } else if ("saved".equals(replayDisplay)) {
-                ivReplayIcon.setImageResource(R.drawable.ic_overlay_replay_saved);
-                tvReplayLabel.setText("CLIP");
-                tvReplayLabel.setTextColor(getColor(R.color.status_info));
-            } else if ("failed".equals(replayDisplay)) {
-                ivReplayIcon.setImageResource(R.drawable.ic_overlay_replay_inactive);
-                tvReplayLabel.setText("CLIP");
-                tvReplayLabel.setTextColor(getColor(R.color.status_danger));
-            } else {
-                ivReplayIcon.setImageResource(R.drawable.ic_overlay_replay_inactive);
-                tvReplayLabel.setText("CLIP");
-                tvReplayLabel.setTextColor(getColor(R.color.status_stopped));
-            }
+            ivReplayIcon.setImageResource(model.clipIcon == StatusPillModel.ClipIcon.RECORDING
+                    ? R.drawable.ic_overlay_replay_active
+                    : model.clipIcon == StatusPillModel.ClipIcon.SAVED
+                    ? R.drawable.ic_overlay_replay_saved : R.drawable.ic_overlay_replay_inactive);
+            tvReplayLabel.setText("CLIP");
+            tvReplayLabel.setTextColor(getColor(toneColor(model.clipTone)));
         } else if (replayContainer != null) {
             replayContainer.setVisibility(View.GONE);
         }
 
-        // Trip: show only if enabled in config AND user hasn't toggled the
-        // trip segment off in Settings → Status overlay.
-        if (tripEnabled && tripOverlayEnabled) {
+        // Trip: when trip detection is on and its segment isn't switched off in Settings → Status overlay.
+        if (model.tripShown) {
             tripContainer.setVisibility(View.VISIBLE);
-            if (tripActive) {
-                ivTripIcon.setImageResource(R.drawable.ic_overlay_trip_active);
-                tvTripLabel.setText(R.string.overlay_trip_inactive_label);
-                tvTripLabel.setTextColor(getColor(R.color.status_success));
-            } else {
-                ivTripIcon.setImageResource(R.drawable.ic_overlay_trip_inactive);
-                tvTripLabel.setText(R.string.overlay_trip_inactive_label);
-                tvTripLabel.setTextColor(getColor(R.color.status_danger));
-            }
+            ivTripIcon.setImageResource(model.tripIconActive
+                    ? R.drawable.ic_overlay_trip_active : R.drawable.ic_overlay_trip_inactive);
+            tvTripLabel.setText(R.string.overlay_trip_inactive_label);
+            tvTripLabel.setTextColor(getColor(toneColor(model.tripTone)));
         } else {
             tripContainer.setVisibility(View.GONE);
         }
@@ -2607,26 +2529,70 @@ public class StatusOverlayService extends Service {
      * - PROXIMITY_GUARD: should be active in all gears except P when ACC is ON
      */
     private boolean shouldRecordingBeActive() {
-        if (!accOn) return false;
-        
-        switch (configuredMode) {
-            case "CONTINUOUS":
-                return true;
-            case "DRIVE_MODE":
-                return isDrivingGear(currentGear) && !"R".equals(currentGear);
-            case "PROXIMITY_GUARD":
-                return !"P".equals(currentGear);
-            default:
-                return false;
-        }
+        String mode = configuredMode;
+        String gear = currentGear;
+        return StatusPillModel.shouldRecord(accOn, mode != null ? mode : "NONE", gear != null ? gear : "P");
     }
-    
+
+    /** The pill's segments from the poll's state (the same rules for the floating pill and the home's chips). */
+    private StatusPillModel pillModel(boolean camera, boolean trip, boolean replay) {
+        return StatusPillModel.of(pillInput(camera, trip, replay));
+    }
+
     /**
-     * Check if gear is a driving gear (D, R, S, M, N — not P).
-     * N is included because BYD Auto Hold reports N while stopped at traffic lights.
+     * OverDrive's home's chips with the car on and core answering: the pill's segments by its rules, except that the
+     * home always has the camera group ({@link StatusPillModel#home}: Settings → Status overlay's camera switch is the
+     * floating pill's, over other apps, and the REC chip is the way into the home's recording panel). None until the
+     * home has been heard (a car without it gets nothing) or with the car off. Main thread.
      */
-    private static boolean isDrivingGear(String gear) {
-        return "D".equals(gear) || "R".equals(gear) || "S".equals(gear) || "M".equals(gear) || "N".equals(gear);
+    private com.overdrive.rails.bar.HomeStatus homeChips(boolean trip, boolean replay) {
+        if (!HomeFront.heard() || !accOn || !daemonReachable) return com.overdrive.rails.bar.HomeStatus.NONE;
+        return StatusPillModel.home(pillInput(true, trip, replay)).homeStatus(homeLabels());
+    }
+
+    private StatusPillModel.Input pillInput(boolean camera, boolean trip, boolean replay) {
+        StatusPillModel.Input in = new StatusPillModel.Input();
+        in.cameraVisible = camera;
+        in.tripVisible = trip;
+        in.replayVisible = replay;
+        in.actionBarOpen = actionBarExpanded;
+        String mode = configuredMode;
+        in.mode = mode != null ? mode : "NONE";
+        in.isRecording = isRecording;
+        in.modeActive = modeActive;
+        in.pipelineRunning = pipelineRunning;
+        in.wedged = recordingWedged;
+        in.accOn = accOn;
+        String gear = currentGear;
+        in.gear = gear != null ? gear : "P";
+        in.daemonReachable = daemonReachable;
+        in.audioEnabled = audioEnabledConfig;
+        // what the microphone is open for, as its captures run (debug builds' scripted status: its stand-in)
+        boolean scripted = debugStatus != null && debugMicUse >= 0;
+        int mic = scripted ? debugMicUse : com.overdrive.app.audio.AppAudioCaptureController.micUse();
+        in.capturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_RECORDING) != 0;
+        in.listenerCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_LISTENER) != 0;
+        in.voiceCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_VOICE) != 0;
+        in.voiceHearing = scripted ? debugHearing : com.overdrive.app.voice.VoiceAssistantRuntime.hearing();
+        long now = android.os.SystemClock.elapsedRealtime();
+        in.audioFailedRecently = lastAudioStartFailureMs > 0
+                && (now - lastAudioStartFailureMs) < AUDIO_FAILURE_HINT_WINDOW_MS;
+        in.replayConfigured = replayConfigured;
+        in.replay = computeReplayDisplay();
+        in.tripEnabled = tripEnabled;
+        in.tripActive = tripActive;
+        return in;
+    }
+
+    /** The status colour token of [tone]. */
+    private static int toneColor(StatusPillModel.Tone tone) {
+        switch (tone) {
+            case LIVE: return R.color.status_success;
+            case ARMED: return R.color.status_warning;
+            case FAULT: return R.color.status_danger;
+            case SAVED: return R.color.status_info;
+            default: return R.color.status_stopped;
+        }
     }
 
     /**

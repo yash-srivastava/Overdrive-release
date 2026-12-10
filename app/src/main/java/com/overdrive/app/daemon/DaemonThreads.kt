@@ -36,7 +36,7 @@ object DaemonThreads {
     private const val TAG = "DaemonThreads"
     const val SWEEP_SECONDS = 30L
 
-    /** Interpreter threads for the background models (Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
+    /** Interpreter threads for the background models (Sentinel YOLO, Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
     const val INFERENCE_THREADS = 1
 
     /** [nice] is the thread's Linux nice. */
@@ -205,10 +205,11 @@ object DaemonThreads {
         val tasks = File("/proc/self/task").listFiles() ?: return 0
         var moved = 0
         val changes = StringBuilder()
+        val scratch = ByteArray(COMM_READ_BYTES)
         for (task in tasks) {
             val tid = task.name.toIntOrNull() ?: continue
             val comm = try {
-                File(task, "comm").readText().trim()
+                readComm(File(task, "comm"), scratch)
             } catch (gone: Exception) {
                 continue
             }
@@ -237,6 +238,26 @@ object DaemonThreads {
         }
         if (moved > 0) logger.info("Thread tiers: $moved library/SDK thread(s) set: $changes")
         return moved
+    }
+
+    /** A comm file holds at most 15 name bytes and a newline; read them into [scratch] and decode once. */
+    internal const val COMM_READ_BYTES = 64
+
+    /**
+     * `file.readText().trim()` without readText's 8 KB byte and 16 KB char buffers, which a sweep paid for every one
+     * of the daemon's ~220 threads. Content that fills [scratch] (never a comm file) falls back to readText().
+     */
+    @JvmStatic
+    internal fun readComm(file: File, scratch: ByteArray): String {
+        java.io.FileInputStream(file).use { input ->
+            var n = 0
+            while (n < scratch.size) {
+                val read = input.read(scratch, n, scratch.size - n)
+                if (read < 0) return String(scratch, 0, n, Charsets.UTF_8).trim()
+                n += read
+            }
+        }
+        return file.readText().trim()
     }
 
     // ── Plumbing ──────────────────────────────────────────────────────────────────────────────────────────────────

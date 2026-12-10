@@ -180,4 +180,41 @@ class DaemonThreadsTest {
     fun backgroundModelsRunOnOneInterpreterThread() {
         assertEquals(1, DaemonThreads.INFERENCE_THREADS)
     }
+
+    @Test
+    fun sentinelYoloUsesTheBackgroundInterpreterThreadCount() {
+        val rel = "app/src/main/java/com/overdrive/app/ai/YoloDetector.kt"
+        val src = (java.io.File(rel).takeIf { it.exists() } ?: java.io.File("..", rel)).readText()
+        assertTrue(src.contains("setNumThreads(DaemonThreads.INFERENCE_THREADS)"))
+        // No fixed count: with 4, three pool workers cost ~11 ms of CPU per run on DiLink 3.
+        assertFalse(Regex("""setNumThreads\(\d""").containsMatchIn(src))
+    }
+
+    @Test
+    fun threadNamesReadThroughTheSmallBufferMatchReadText() {
+        val dir = java.nio.file.Files.createTempDirectory("comm").toFile()
+        try {
+            val scratch = ByteArray(DaemonThreads.COMM_READ_BYTES)
+            val names = listOf("BydEvents\n", "pool-1-thread-1\n", "HwBinder:2500_1\n", "", "\n", "  spaced  \n",
+                "caf\u00e9\n", "x".repeat(DaemonThreads.COMM_READ_BYTES - 1), "y".repeat(DaemonThreads.COMM_READ_BYTES),
+                "z".repeat(3 * DaemonThreads.COMM_READ_BYTES) + "\n")
+            for ((i, name) in names.withIndex()) {
+                val file = java.io.File(dir, "comm$i")
+                file.writeText(name)
+                assertEquals(name, file.readText().trim(), DaemonThreads.readComm(file, scratch))
+            }
+            // The sweep reads its own task directory through it.
+            val self = java.io.File("/proc/self/task")
+            if (self.isDirectory) {
+                for (task in self.listFiles()!!) {
+                    val comm = java.io.File(task, "comm")
+                    val expected = try { comm.readText().trim() } catch (gone: java.io.IOException) { continue }
+                    val actual = try { DaemonThreads.readComm(comm, scratch) } catch (gone: java.io.IOException) { continue }
+                    assertEquals(expected, actual)
+                }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

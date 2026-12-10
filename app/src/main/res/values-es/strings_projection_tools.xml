@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">DPI de la app</string>
+    <string name="projection_app_keyboard">Teclado</string>
+    <string name="projection_app_guidance">Herramientas de la app</string>
+    <string name="projection_tools_select_app">Selecciona primero una app proyectada.</string>
+    <string name="projection_tools_daemon_unavailable">El daemon del panel no está disponible. Inténtalo de nuevo cuando esté conectado.</string>
+    <string name="projection_tools_save">Guardar</string>
+    <string name="projection_tools_save_failed">No se pudo guardar el ajuste. Inténtalo de nuevo.</string>
+    <string name="projection_density_description">Densidad para %1$s en su próxima proyección. Usa 0 para conservar la densidad de la pantalla, o 96–480 DPI.\n\nLa densidad afecta todos los mapas y superposiciones en esa pantalla durante la proyección. Al detenerla, la anulación anterior se restaura cuando la pantalla está disponible de forma segura.</string>
+    <string name="projection_density_range">Ingresa 0 o un entero entre 96 y 480.</string>
+    <string name="projection_density_saved">Guardado. Detén y vuelve a proyectar la app para aplicar su densidad.</string>
+    <string name="projection_density_not_applied">La última proyección no pudo aplicar esta densidad: %1$s</string>
+    <string name="projection_guidance_di3">Franja del panel DI3 y guía en el parabrisas (requiere comprobación en el vehículo)</string>
+    <string name="projection_guidance_di5">Franja del panel DI5 experimental</string>
+    <string name="projection_guidance_notifications">Acceso a notificaciones de mapas</string>
+    <string name="projection_guidance_setup">Guarda y luego inicia la navegación en RoadSense. Google Maps o Waze también necesitan acceso a notificaciones de mapas.\n\nMantén el HUD DI3 encendido y detén cualquier navegación integrada. Si tu vehículo ofrece un ajuste de HUD para contenido de navegación, actívalo; no todos los modelos lo tienen. Este interruptor no enciende el HUD, y el renderizado de flechas aún requiere comprobación en el vehículo.</string>
+    <string name="projection_guidance_setup_di5">Guarda y luego inicia la navegación en RoadSense. Google Maps o Waze también necesitan acceso a notificaciones de mapas.\n\nLa franja del panel DI5 es experimental. Detén cualquier proyección o mapa de panel a pantalla completa antes de probarla. La guía en el parabrisas no está disponible en DI5.</string>
+    <string name="projection_keyboard_auto">Abrir automáticamente el teclado DI5 en campos de texto del panel</string>
+    <string name="projection_guidance_saved">Guardado. La guía en el parabrisas es solo para DI3; el renderizado de la franja DI5 aún requiere comprobación en el vehículo.</string>
+    <string name="projection_tools_dialog_title">Herramientas de proyección</string>
+    <string name="projection_tools_description">Configura la navegación, el tamaño de las apps y la entrada de texto para el panel.</string>
+    <string name="projection_tools_navigation">Guía de navegación</string>
+    <string name="projection_tools_navigation_description">Elige dónde aparecen las indicaciones de RoadSense o de las notificaciones de mapas.</string>
+    <string name="projection_tools_density">Tamaño de pantalla de la app</string>
+    <string name="projection_tools_density_description">Ajusta la densidad de pantalla de la app seleccionada en su próxima proyección.</string>
+    <string name="projection_tools_keyboard_description">Ingresa texto en una app proyectada y gestiona los avisos automáticos. Solo DI5.</string>
+    <string name="projection_tools_density_value">Densidad de pantalla (DPI)</string>
+    <string name="projection_tools_density_default">0 conserva la densidad de la pantalla · 96–480 define un tamaño personalizado</string>
+    <string name="projection_tools_di3_title">HUD y panel DI3</string>
+    <string name="projection_tools_di3_description">Envía las indicaciones al HUD del parabrisas y a la franja del panel. Confirma el renderizado de flechas en el vehículo.</string>
+    <string name="projection_tools_di3_only">Disponible en modo DI3.</string>
+    <string name="projection_tools_di5_title">Franja del panel DI5</string>
+    <string name="projection_tools_di5_description">Indicaciones experimentales en la franja del panel. La guía en el parabrisas no está disponible en DI5.</string>
+    <string name="projection_tools_di5_only">Disponible en modo DI5.</string>
+    <string name="projection_tools_setup">Primeros pasos</string>
+</resources>

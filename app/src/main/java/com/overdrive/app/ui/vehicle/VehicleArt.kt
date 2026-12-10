@@ -16,7 +16,9 @@ object VehicleArt {
     /** @return the render for [modelId], or the generic fallback. */
     @DrawableRes
     fun drawableFor(modelId: String?): Int = when (normalize(modelId)) {
-        "seal" -> R.drawable.vehicle_seal
+        // seal6ev (#2095): no render or mesh of its own yet, so it shows the Seal, the same
+        // stand-in its 3D views draw (its manifest entry points at the bundled seal.glb).
+        "seal", "seal6ev" -> R.drawable.vehicle_seal
         "sealion7" -> R.drawable.vehicle_sealion7
         // Same body as the Seal U; only the drivetrain differs.
         "sealu", "sealudmi" -> R.drawable.vehicle_seal_u
@@ -28,7 +30,8 @@ object VehicleArt {
         "tang" -> R.drawable.vehicle_tang
         "m6" -> R.drawable.vehicle_m6
         "seagull" -> R.drawable.vehicle_seagull
-        "destroyer", "destroyer05" -> R.drawable.vehicle_destroyer05
+        // King GS is the export name of the Destroyer 05 / Seal 5 DM-i.
+        "destroyer", "destroyer05", "king", "kinggs" -> R.drawable.vehicle_destroyer05
         // Own still; the 3D views keep seal.glb until a shark model ships.
         "shark" -> R.drawable.vehicle_shark
         else -> R.drawable.vehicle_fallback

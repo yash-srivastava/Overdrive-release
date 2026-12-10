@@ -115,6 +115,8 @@ class RoadSenseOverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         ioThread = android.os.HandlerThread("roadsense-overlay-io").also { it.start() }
         ioHandler = Handler(ioThread!!.looper)
+        // OverDrive's home in front: the quiet pill steps aside there (render, RoadSenseOverlayPolicy.quietOnHome)
+        com.overdrive.app.overlay.HomeFront.ensure(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -236,6 +238,8 @@ class RoadSenseOverlayService : Service() {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         lp.x = prefs.getInt(PREF_X, DEFAULT_X)
         lp.y = prefs.getInt(PREF_Y, DEFAULT_Y)
+        // teardown saves the spot even when it was never dragged: the old first-run spot moves with the default
+        if (lp.x == DEFAULT_X && lp.y == OLD_DEFAULT_Y) lp.y = DEFAULT_Y
         layoutParams = lp
 
         setupInteractions()
@@ -533,10 +537,13 @@ class RoadSenseOverlayService : Service() {
      * applyExpanded(), not render()). Also keyed on warnMode (chip state) + theme.
      */
     private fun renderSignature(state: OverlayState?, warnMode: String): String {
-        if (state == null) return "null"
+        // OverDrive's home coming or going changes what shows (render's quietOnHome)
+        val home = com.overdrive.app.overlay.HomeFront.state().front
+        if (state == null) return "null|$home"
         val stale = isStale(state)
         // Recompute on a config/theme change too (themedCtx swap re-tints chips).
         return buildString {
+            append(home); append('|')
             append(warnMode); append('|')
             append(stale); append('|')
             append(state.calLevel()); append('|')
@@ -560,6 +567,11 @@ class RoadSenseOverlayService : Service() {
     /** Apply state to the views. MUST run on the main thread (view mutations).
      *  [state]/[warnMode] were read off the IO thread by the poll loop. */
     private fun render(state: OverlayState?, warnMode: String) {
+        // On OverDrive's home only what's worth seeing there: a hazard ahead, a detection to confirm, the open card.
+        val live = state != null && !isStale(state)
+        val quiet = RoadSenseOverlayPolicy.quietOnHome(com.overdrive.app.overlay.HomeFront.state().front, expanded,
+            live && state!!.hazardAhead, live && state!!.pendingConfirm != null)
+        overlayView?.let { v -> val want = if (quiet) View.GONE else View.VISIBLE; if (v.visibility != want) v.visibility = want }
         if (state == null) return
         // Staleness: if the daemon hasn't written recently, treat as no-data and
         // show the scanning/idle state rather than a frozen hazard.
@@ -916,7 +928,12 @@ class RoadSenseOverlayService : Service() {
         private const val PREF_X = "x"
         private const val PREF_Y = "y"
         private const val DEFAULT_X = 24
-        private const val DEFAULT_Y = 120
+        /**
+         * Under the status pill's default spot (StatusOverlayService: 20, 100; up to ~60 px tall at its largest icon
+         * size): at 120 the two first-run pills overlapped by about 23 px over every app. Saved positions are kept.
+         */
+        private const val DEFAULT_Y = 172
+        private const val OLD_DEFAULT_Y = 120
         private const val POLL_MS = 400L
         private const val STALE_MS = 4_000L
         private const val TOUCH_SLOP = 12

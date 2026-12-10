@@ -19,10 +19,12 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Recordings API Handler - serves recording list, metadata, and video files.
@@ -290,6 +292,12 @@ public class RecordingsApiHandler {
         // Batch delete recordings
         if (path.equals("/api/recordings/batch-delete") && method.equals("POST")) {
             batchDeleteRecordings(out, body);
+            return true;
+        }
+
+        // Events mode: each event's own file, then the dashcam clips it owns
+        if (path.equals("/api/recordings/delete-events") && method.equals("POST")) {
+            deleteEvents(out, body);
             return true;
         }
 
@@ -990,6 +998,13 @@ public class RecordingsApiHandler {
             totalPages = Math.max(1, (int) Math.ceil((double) totalCount / pageSize));
             rows = idx.queryRecordings(f, pageSize, offset);
         }
+        if ("event".equals(group)) {
+            // Outside the index monitor: openSegments() stats the writers' .tmp files, so mark
+            // calls it only when a row needs it.
+            com.overdrive.app.server.timeline.PairPending.mark(rows,
+                    com.overdrive.app.server.timeline.RecordingSpanHints::openSegments,
+                    System.currentTimeMillis());
+        }
 
         // Only raw, unfiltered first-page requests may trigger repair-on-read.
         // The non-empty drift check compares only scannable roots, not offline volumes.
@@ -1005,7 +1020,10 @@ public class RecordingsApiHandler {
         JSONObject response = new JSONObject();
         response.put("success", true);
         // A reconciling reply has no rows to read in a mode, so clients keep their last one.
-        if (group != null && !reconcileKicked) response.put("group", group);
+        if (group != null && !reconcileKicked) {
+            response.put("group", group);
+            putDashcamHint(response, idx);
+        }
         response.put("recordings", new JSONArray(rows));
         response.put("totalCount", totalCount);
         response.put("totalPages", totalPages);
@@ -1138,6 +1156,12 @@ public class RecordingsApiHandler {
     /** attachEvents is all or nothing, so the first row tells whether partners were attached. */
     static boolean eventsAttached(List<JSONObject> rows) {
         return rows.isEmpty() || rows.get(0).has("partners");
+    }
+
+    /** For the Events toggle; omitted when the probe fails, so clients keep their last value. */
+    private static void putDashcamHint(JSONObject response, RecordingsIndex idx) throws Exception {
+        Boolean dashcam = idx.hasDashcamClips();
+        if (dashcam != null) response.put("hasDashcamClips", dashcam.booleanValue());
     }
 
     /**
@@ -1481,6 +1505,9 @@ public class RecordingsApiHandler {
             warm.put("done", snap.done);
             warm.put("total", snap.total);
             response.put("indexState", warm);
+        } else {
+            // A half-built index would answer false: absent while warming means unknown.
+            putDashcamHint(response, RecordingsIndex.getInstance());
         }
         // Field diagnostics: nonzero means H2 closed the store under the
         // daemon at least once and it was re-opened. Cheap to surface and it
@@ -1915,6 +1942,171 @@ public class RecordingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
     
+    /**
+     * POST /api/recordings/delete-events {"ids": [...], "partnerIds": [...]}: ids are Events-mode
+     * rows, at most 100. Without partnerIds every partner an event owns goes; with it, only the
+     * listed ones (and their other copies), and the other owned partners are reported as keptIds.
+     */
+    private static void deleteEvents(OutputStream out, String body) throws Exception {
+        JSONObject request = null;
+        try {
+            if (body != null && !body.isEmpty()) request = new JSONObject(body);
+        } catch (Exception ignored) {
+            // answered as invalid_body below
+        }
+        if (request == null) {
+            sendRequestError(out, "invalid_body", Messages.get("errors.recordings_body_required"));
+            return;
+        }
+        JSONArray idArray = request.optJSONArray("ids");
+        if (idArray == null || idArray.length() == 0) {
+            sendRequestError(out, "no_ids", Messages.get("errors.recordings_no_filenames"));
+            return;
+        }
+        Set<String> ids = distinctIds(idArray);
+        JSONArray partnerArray = request.optJSONArray("partnerIds");
+        Set<String> partnerIds = partnerArray != null && partnerArray.length() <= 1000
+                ? distinctIds(partnerArray) : null;
+        if (ids == null || (request.has("partnerIds") && partnerIds == null)) {
+            sendRequestError(out, "invalid_id",
+                    Messages.get("errors.invalid_request_with_detail", "ids"));
+            return;
+        }
+        if (ids.size() > 100) {   // the cap counts events, not files
+            HttpResponse.sendJson(out, new JSONObject().put("success", false)
+                    .put("error", Messages.get("errors.recordings_max_batch_with_count", 100))
+                    .put("code", "max_batch").put("max", 100).toString());
+            return;
+        }
+        if (sendIndexUnavailable(out, "delete-events")) return;
+        RecordingsIndex idx = RecordingsIndex.getInstance();
+        // Adjacent's gate: during a cold boot or a rebuild, a row not indexed yet is not "gone".
+        if (!idx.isAvailable() || isWarming(idx.warmupState())) {
+            HttpResponse.sendJson(out, new JSONObject().put("success", false)
+                    .put("warming", true).put("code", "warming").toString());
+            return;
+        }
+        if (!idx.eventGroupsAvailable()) {
+            sendRequestError(out, "events_unsupported",
+                    Messages.get("errors.invalid_request_with_detail", "events"));
+            return;
+        }
+        JSONObject reply = runDeleteEvents(new ArrayList<>(ids), partnerIds, idx::eventFiles,
+                RecordingsApiHandler::deleteIndexedFile);
+        JSONArray results = reply.getJSONArray("results");
+        for (int i = 0; i < results.length(); i++) {
+            if ("unavailable".equals(results.getJSONObject(i).optString("error"))) {
+                reply.put("indexUnavailable", !idx.isAvailable());
+                break;
+            }
+        }
+        HttpResponse.sendJson(out, reply.toString());
+    }
+
+    // batch-delete's request-error style (HTTP 200, success:false), plus a stable code.
+    private static void sendRequestError(OutputStream out, String code, String error)
+            throws Exception {
+        HttpResponse.sendJson(out, new JSONObject().put("success", false).put("error", error)
+                .put("code", code).toString());
+    }
+
+    // In order and without duplicates; null when an entry is not a row id.
+    private static Set<String> distinctIds(JSONArray array) {
+        Set<String> out = new LinkedHashSet<>();
+        for (int i = 0; i < array.length(); i++) {
+            Object id = array.opt(i);
+            if (!(id instanceof String) || !validRecordingId((String) id)) return null;
+            out.add((String) id);
+        }
+        return out;
+    }
+
+    /**
+     * delete-events, per id in request order. Each event is resolved immediately before its own
+     * file is deleted (that delete drops its pairs, and ownership can move during a long
+     * request); its partners go only after it. A null resolve means the index could not answer:
+     * that event and the rest are left untouched. partnerIds null means every owned partner.
+     */
+    static JSONObject runDeleteEvents(List<String> ids, Set<String> partnerIds,
+                                      Function<String, RecordingsIndex.EventFiles> resolve,
+                                      Function<RecordingsIndex.RecordingRef, String> delete)
+            throws Exception {
+        Set<String> deletedIds = new HashSet<>();
+        int deleted = 0, partial = 0, gone = 0, failed = 0;
+        boolean unavailable = false;
+        JSONArray results = new JSONArray();
+        Set<String> selected = new LinkedHashSet<>(ids);
+        for (String id : selected) {
+            JSONObject result = new JSONObject().put("id", id);
+            results.put(result);
+            if (deletedIds.contains(id)) {   // went earlier in this request, as a partner
+                result.put("status", "deleted");
+                deleted++;
+                continue;
+            }
+            RecordingsIndex.EventFiles files = unavailable ? null : resolve.apply(id);
+            if (files != null && files.row == null) {   // already gone: a retry is safe
+                result.put("status", "gone");
+                gone++;
+                continue;
+            }
+            String error = files == null ? "unavailable"
+                    : !files.rowAvailable ? "offline" : delete.apply(files.row);
+            if (error != null) {   // no partner is touched
+                if (files == null) unavailable = true;
+                result.put("status", "failed").put("error", error);
+                failed++;
+                continue;
+            }
+            deletedIds.add(id);
+            // A listed partner takes its other owned copies (same file name) with it.
+            Set<String> names = new HashSet<>();
+            for (RecordingsIndex.RecordingRef partner : files.partners) {
+                if (partnerIds == null || partnerIds.contains(partner.id)) {
+                    names.add(partner.filename);
+                }
+            }
+            JSONArray done = new JSONArray().put(id);
+            JSONArray notDone = new JSONArray();
+            JSONArray kept = new JSONArray();
+            for (RecordingsIndex.RecordingRef partner : files.partners) {
+                if (!names.contains(partner.filename)) {
+                    // A selected row (paired after the list was drawn) is handled by its own entry.
+                    if (!selected.contains(partner.id)) kept.put(partner.id);
+                } else if (delete.apply(partner) == null) {
+                    deletedIds.add(partner.id);
+                    done.put(partner.id);
+                } else {
+                    notDone.put(partner.id);
+                }
+            }
+            deleted++;
+            result.put("status", notDone.length() > 0 ? "partial" : "deleted");
+            result.put("deletedIds", done);
+            if (notDone.length() > 0) {
+                partial++;
+                result.put("failedIds", notDone);
+            }
+            if (kept.length() > 0) result.put("keptIds", kept);
+        }
+        return new JSONObject().put("success", true).put("deleted", deleted)
+                .put("partial", partial).put("gone", gone).put("failed", failed)
+                .put("results", results);
+    }
+
+    /** deleteRecordingById's gate and tail: null when the file went, else delete_failed. */
+    private static String deleteIndexedFile(RecordingsIndex.RecordingRef ref) {
+        File file = ref.file();
+        if (!indexPathAllowed(file)
+                || (RemovableStorageFs.exists(file) && !RemovableStorageFs.isFile(file))) {
+            return "delete_failed";
+        }
+        try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
+        if (!RemovableStorageFs.delete(file)) return "delete_failed";
+        deleteSidecars(file, ref.filename);   // drops the index row, then its pairs
+        return null;
+    }
+
     /**
      * SOTA: Serve event timeline JSON for a recording.
      * Returns the JSON sidecar if it exists, or an empty events array for backward compatibility.

@@ -9,9 +9,10 @@ import org.json.JSONObject;
 
 /**
  * One shared, read-only cache for dashboard and proximity requests. Only existing HTTP
- * requests refresh it; there is no background executor, timer or feature dependency.
+ * requests, and the launcher's Bluetooth switch while it waits to confirm (lv2-conn), refresh
+ * it; there is no background executor, timer or feature dependency.
  */
-final class BluetoothRadioStatusReader {
+public final class BluetoothRadioStatusReader {
     private static final long CACHE_MS = 2_000L;
     private static final long FAILURE_RETRY_MS = 5_000L;
     private static final Cache CACHE = new Cache(
@@ -29,6 +30,15 @@ final class BluetoothRadioStatusReader {
 
     static void refreshIfNeeded() {
         CACHE.refreshIfNeeded();
+    }
+
+    /**
+     * lv2-conn: the adapter's state as the app process reads it (BluetoothAdapter.STATE_*, read again when due), or -1
+     * when no fresh reading is at hand. For the widgets extension's radio switch, which confirms on it.
+     */
+    public static int stateNow() {
+        JSONObject s = current();
+        return s.optBoolean("fresh", false) && s.optBoolean("available", false) ? s.optInt("state", -1) : -1;
     }
 
     private static JSONObject readBridge() {

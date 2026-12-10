@@ -2214,6 +2214,18 @@ public class RecordingModeManager {
     }
     
     /**
+     * The car-on recording size (RecordingOutput) before a car-on recording starts. Never
+     * blocks the recording: on any failure it records at the current size.
+     */
+    private void applyDrivingGeometry(com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline) {
+        try {
+            if (!pipeline.isRecording()) pipeline.applyRecordingGeometry(true);
+        } catch (Throwable t) {
+            logger.warn("Driving recording size not applied: " + t.getMessage());
+        }
+    }
+
+    /**
      * Notify of gear state change.
      * - DRIVE_MODE: activates on D/R/S/M, deactivates on P
      * - PROXIMITY_GUARD: ignores gear (ACC-gated in all gears; see onAccStateChanged)
@@ -2586,6 +2598,7 @@ public class RecordingModeManager {
                                 + "(likely SURVEILLANCE finalize) — calling startRecording to "
                                 + "drive transition");
                         }
+                        applyDrivingGeometry(pipeline);
                         pipeline.startRecording();
                         OemDashcamMirror.onPanoRecordingStarted();
                     }
@@ -2654,6 +2667,7 @@ public class RecordingModeManager {
                         } else {
                             logger.info("Starting DRIVE_MODE recording");
                         }
+                        applyDrivingGeometry(pipeline);
                         pipeline.startRecording();
                         OemDashcamMirror.onPanoRecordingStarted();
                     }
@@ -2691,6 +2705,14 @@ public class RecordingModeManager {
                         logger.info("Starting pipeline for PROXIMITY_GUARD mode");
                         pipeline.start(false, cameraStartEpoch);  // Don't auto-start recording
                         startedPipeline = true;
+                    }
+                    // Proximity clips are surveillance: native size, even when DRIVE_MODE left
+                    // the pipeline running at the car-on size. A failed switch stops the pipeline
+                    // and is caught by the running check below.
+                    try {
+                        pipeline.applySurveillanceGeometry();
+                    } catch (Exception e) {
+                        logger.warn("PROXIMITY_GUARD: native recording size failed: " + e.getMessage());
                     }
                     if (!pipeline.isRunning()) {
                         // Don't start the proximity controller against a

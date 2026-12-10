@@ -5,10 +5,10 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 
-/** A round glass key in the compass's glass (64 dp, tint .92) with an icon in the text colour: the HUD's Back. */
+/** A round glass key in the compass's glass (the size class's orb, tint .92) with an icon in the text colour: the HUD's Back. */
 class HudOrbKeyView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : HudPanelView(context, attrs) {
 
-    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.92f; radiusTop = SIZE / 2f; radiusBottom = SIZE / 2f }
+    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.92f; radiusTop = 24f; radiusBottom = 24f }
     override val round get() = true
 
     private var icon: Drawable? = null
@@ -25,20 +25,24 @@ class HudOrbKeyView @JvmOverloads constructor(context: Context, attrs: Attribute
         invalidate()
     }
 
-    override fun computePanel() { panelW = SIZE; panelH = SIZE }
+    override fun computePanel() { panelW = metrics.orbSize; panelH = metrics.orbSize }
+
+    override fun onMetricsChanged() { shell.radiusTop = metrics.orbSize / 2f; shell.radiusBottom = metrics.orbSize / 2f }
 
     override fun onThemeChanged() { icon?.setTint(theme.text) }
 
     override fun drawContent(c: Canvas) {
         icon?.let {
-            val o = (SIZE - ICON) / 2f
-            it.setBounds(o.toInt(), o.toInt(), (o + ICON).toInt(), (o + ICON).toInt())
+            val size = metrics.orbSize
+            val ic = size * ICON_K
+            val o = (size - ic) / 2f
+            it.setBounds(o.toInt(), o.toInt(), (o + ic).toInt(), (o + ic).toInt())
             it.draw(c)
         }
     }
 
     companion object {
-        const val SIZE = 64f
-        private const val ICON = 28f
+        /** Icon over orb, as in the mock (28 in 64). */
+        private const val ICON_K = 0.4375f
     }
 }

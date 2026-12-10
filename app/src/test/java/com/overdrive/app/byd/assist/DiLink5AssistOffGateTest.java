@@ -146,4 +146,14 @@ public class DiLink5AssistOffGateTest {
         assertFalse(DiLink5AssistOffGate.allows(true, "sealion7", "user", null, Control.CPD));
         assertFalse(DiLink5AssistOffGate.allows(true, "sealion7", "user", ALL_ON, null));
     }
+
+    @Test
+    public void whileDrivingNeedsTheAccEdgeSnapshotAndTheLiveConfig() {
+        assertTrue(DiLink5AssistOffGate.whileDrivingAllowed(true, true));
+        // Turned off during the run: back to the stationary rule for the remaining writes.
+        assertFalse(DiLink5AssistOffGate.whileDrivingAllowed(true, false));
+        // Turned on mid-cycle: waits for the next ignition.
+        assertFalse(DiLink5AssistOffGate.whileDrivingAllowed(false, true));
+        assertFalse(DiLink5AssistOffGate.whileDrivingAllowed(false, false));
+    }
 }

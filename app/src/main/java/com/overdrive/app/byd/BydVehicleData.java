@@ -239,7 +239,7 @@ public class BydVehicleData {
 
     // ==================== SEATS ====================
     public final int[] seatHeat;    // [driver, passenger] — 0=off, 1=low, 2=high
-    public final int[] seatCool;    // [driver, passenger] — 0=off, 1=low, 2=high
+    public final int[] seatCool;    // [driver, passenger] — 0=off, 1=low, 2=high, 3=max (some seats)
     /** Per-seat ventilation capability: 1=supported, 0=unsupported, UNAVAILABLE=unknown. */
     public final int[] seatVentilationSupport;
     /** Steering-wheel heater, raw setting-HAL domain: 2=on, 1=off, UNAVAILABLE=not read. */

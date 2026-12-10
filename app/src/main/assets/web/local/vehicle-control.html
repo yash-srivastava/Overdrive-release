@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/theme.js?v=14"></script>
     <script src="../shared/skeleton.js?v=4"></script>
     <!-- View-mode bootstrap. Runs before first paint so the lite/immersive
          chrome renders without flicker. 'lite' (default) boots controls-only:
@@ -35,10 +35,10 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=27"></script>
+    <script src="../shared/app-shell.js?v=34"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=58">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
 </head>
 <body>
     <div class="app-layout">
@@ -450,7 +450,7 @@
                         <!-- Windows controls — one card per aperture, each with
                              its own position readout and preset row. -->
                         <div class="vc-panel-row vc-window-grid" id="panelWindows" style="display:none;">
-                            <div class="vc-window-row" data-area="lf" data-area-num="1">
+                            <div class="vc-window-row" data-area="lf" data-area-num="1" data-advanced="1">
                                 <div class="vc-window-label"><span class="label-area" data-i18n="vehicle.pos_front_left">Front left</span><span class="label-pct" id="winLabel_lf">—%</span></div>
                                 <div class="vc-window-presets">
                                     <button class="vc-preset" data-preset="0" title="Closed" data-i18n-attr="title:vehicle.win_preset_closed">0%</button>
@@ -460,7 +460,7 @@
                                     <button class="vc-preset" data-preset="100" title="Fully open" data-i18n-attr="title:vehicle.win_preset_full">100%</button>
                                 </div>
                             </div>
-                            <div class="vc-window-row" data-area="rf" data-area-num="2">
+                            <div class="vc-window-row" data-area="rf" data-area-num="2" data-advanced="1">
                                 <div class="vc-window-label"><span class="label-area" data-i18n="vehicle.pos_front_right">Front right</span><span class="label-pct" id="winLabel_rf">—%</span></div>
                                 <div class="vc-window-presets">
                                     <button class="vc-preset" data-preset="0" title="Closed" data-i18n-attr="title:vehicle.win_preset_closed">0%</button>
@@ -470,7 +470,7 @@
                                     <button class="vc-preset" data-preset="100" title="Fully open" data-i18n-attr="title:vehicle.win_preset_full">100%</button>
                                 </div>
                             </div>
-                            <div class="vc-window-row" data-area="lr" data-area-num="3">
+                            <div class="vc-window-row" data-area="lr" data-area-num="3" data-advanced="1">
                                 <div class="vc-window-label"><span class="label-area" data-i18n="vehicle.pos_rear_left">Rear left</span><span class="label-pct" id="winLabel_lr">—%</span></div>
                                 <div class="vc-window-presets">
                                     <button class="vc-preset" data-preset="0" title="Closed" data-i18n-attr="title:vehicle.win_preset_closed">0%</button>
@@ -480,7 +480,7 @@
                                     <button class="vc-preset" data-preset="100" title="Fully open" data-i18n-attr="title:vehicle.win_preset_full">100%</button>
                                 </div>
                             </div>
-                            <div class="vc-window-row" data-area="rr" data-area-num="4">
+                            <div class="vc-window-row" data-area="rr" data-area-num="4" data-advanced="1">
                                 <div class="vc-window-label"><span class="label-area" data-i18n="vehicle.pos_rear_right">Rear right</span><span class="label-pct" id="winLabel_rr">—%</span></div>
                                 <div class="vc-window-presets">
                                     <button class="vc-preset" data-preset="0" title="Closed" data-i18n-attr="title:vehicle.win_preset_closed">0%</button>
@@ -533,7 +533,7 @@
                                     <span data-i18n="vehicle.btn_cabin_light">Cabin</span>
                                 </button>
                             </div>
-                            <div class="ambient-wrapper">
+                            <div class="ambient-wrapper" data-advanced="1">
                                 <div class="ambient-head">
                                     <span class="ambient-title" data-i18n="vehicle.ambient_lights">Ambient Lights</span>
                                     <label class="vc-ambient-rgb" title="Any colour" data-i18n-attr="title:vehicle.ambient_any_colour">
@@ -607,7 +607,7 @@
                                     </div>
                                     <input type="range" id="chargeCapSlider" class="vc-soc-slider" min="50" max="100" step="5" value="50" aria-label="Charge limit" data-i18n-attr="aria-label:vehicle_control.section_charge_cap" />
                                 </section>
-                                <section class="vc-block vc-block--divider" id="acChargeCurrentSection">
+                                <section class="vc-block vc-block--divider" id="acChargeCurrentSection" data-advanced="1">
                                     <div class="vc-block-head">
                                         <span class="vc-block-title" data-i18n="vehicle_control.section_ac_current">AC current</span>
                                     </div>
@@ -863,6 +863,9 @@
                         </div>
                     </div>
 
+                    <!-- Simple mode: "Custom settings active" note (app-shell.js) -->
+                    <div data-od-custom-slot></div>
+
                     <!-- Category tabs — always visible -->
                     <div class="vc-tabs">
                         <button class="vc-tab has-active" data-panel="panelSecurity" onclick="VC.togglePanel('panelSecurity', this)">
@@ -895,7 +898,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
                             <span data-i18n="vehicle.tab_lights">Lights</span>
                         </button>
-                        <button class="vc-tab" data-panel="panelAdas" onclick="VC.togglePanel('panelAdas', this)">
+                        <button class="vc-tab" data-panel="panelAdas" onclick="VC.togglePanel('panelAdas', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
                             <span data-i18n="vehicle.tab_adas">ADAS</span>
@@ -905,14 +908,14 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8z"/></svg>
                             <span data-i18n="vehicle_control.charging_tab">Charging</span>
                         </button>
-                        <button class="vc-tab" data-panel="panelSound" onclick="VC.togglePanel('panelSound', this)">
+                        <button class="vc-tab" data-panel="panelSound" onclick="VC.togglePanel('panelSound', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <!-- Speaker + sound waves — exterior speaker glyph. -->
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
                             <span data-i18n="vehicle.tab_sound">Sound</span>
                         </button>
                         <button class="vc-tab" data-panel="panelSystem"
-                                onclick="VC.togglePanel('panelSystem', this)">
+                                onclick="VC.togglePanel('panelSystem', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -929,7 +932,7 @@
                             <span data-i18n="automation.tab_safety">Safety</span>
                         </button>
                         <!-- Sliders glyph: experimental remote-key diagnostics. -->
-                        <button class="vc-tab" data-panel="panelRemoteKeyDiag" onclick="VC.togglePanel('panelRemoteKeyDiag', this)">
+                        <button class="vc-tab" data-panel="panelRemoteKeyDiag" onclick="VC.togglePanel('panelRemoteKeyDiag', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
                             <span data-i18n="vehicle.tab_remote_key_diag">Diagnostics</span>
@@ -958,7 +961,7 @@
     <!-- core.js polls /status every 5s and populates the sidebar status card
          (12V, ACC, SOC, range, SOH, fuel, network). Without it those values
          all stay unread since vehicle-control.js only manages the 3D scene. -->
-    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Mode-gated loader. In immersive mode this injects the heavy stack
          (SotaPlayer + three.js + Draco/GLTF/Orbit + gsap ≈ 820 KB of script,
@@ -980,7 +983,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite60');
+            chain.push('../shared/vehicle-control.js?v=vclite66');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

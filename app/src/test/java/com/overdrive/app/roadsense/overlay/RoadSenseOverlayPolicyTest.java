@@ -26,4 +26,18 @@ public class RoadSenseOverlayPolicyTest {
     public void bothDisabled_hidesOverlay() {
         assertFalse(RoadSenseOverlayPolicy.shouldShow(false, false));
     }
+
+    @Test
+    public void overDrivesHome_quietPillStepsAsideButWarningsShow() {
+        assertTrue(RoadSenseOverlayPolicy.quietOnHome(true, false, false, false));
+        // a hazard ahead, a detection to confirm, the card the driver opened
+        assertFalse(RoadSenseOverlayPolicy.quietOnHome(true, false, true, false));
+        assertFalse(RoadSenseOverlayPolicy.quietOnHome(true, false, false, true));
+        assertFalse(RoadSenseOverlayPolicy.quietOnHome(true, true, false, false));
+    }
+
+    @Test
+    public void otherApps_pillAlwaysShows() {
+        assertFalse(RoadSenseOverlayPolicy.quietOnHome(false, false, false, false));
+    }
 }

@@ -48,16 +48,29 @@ class AdasCanState internal constructor(
     private var laggingFromMs = -1L
     private var lagPeakMs = 0L
 
-    /** Decodes and stores one whole report. */
+    /**
+     * Decodes and stores one whole report: AdasCanDecoder.decode(frame), without its payload copy and one-reading list
+     * (about 250 owned frames a second while driving). Only the legacy lane report carries two readings.
+     */
     fun accept(frame: ByteArray, nowMs: Long) {
-        val counter = if (CanKey.idOf(frame) == AdasCanDecoder.BLIND_SPOT && frame[4].toInt() == 0) {
+        val id = CanKey.idOf(frame)
+        val counter = if (id == AdasCanDecoder.BLIND_SPOT && frame[4].toInt() == 0) {
             CanDeliveryLag.counterOf(frame)
         } else -1
-        val readings = AdasCanDecoder.decode(frame)
-        if (readings.isEmpty() && counter < 0) return
+        var reading: AdasCanReading? = null
+        var readings: List<AdasCanReading> = emptyList()
+        if (frame.size >= CanKey.HEADER_BYTES + AdasCanDecoder.PAYLOAD_BYTES && frame[5].toInt() == 0) {
+            val payload = PAYLOAD.get()!!
+            System.arraycopy(frame, CanKey.HEADER_BYTES, payload, 0, AdasCanDecoder.PAYLOAD_BYTES)
+            val mux = frame[4].toInt() and 0xff
+            if (id == AdasCanDecoder.LANE_LINES_LEGACY) readings = AdasCanDecoder.decode(id, mux, payload)
+            else reading = AdasCanDecoder.single(id, mux, payload)
+        }
+        if (reading == null && readings.isEmpty() && counter < 0) return
         var change: String? = null
         synchronized(lock) {
             if (counter >= 0) change = noteLag(counter, nowMs)
+            if (reading != null) store(reading, nowMs)
             for (i in readings.indices) store(readings[i], nowMs)  // per frame: no list iterator
         }
         change?.let(log)
@@ -148,12 +161,8 @@ class AdasCanState internal constructor(
             laneLeft = if (!states) null else laneLeft?.let { lane(it, nowMs) },
             laneRight = if (!states) null else laneRight?.let { lane(it, nowMs) },
             bsd = if (AdasCanGroup.BSD in demoted) null else blindSpot?.fresh(nowMs, BSD_MS, AdasCanSource.BLIND_SPOT) { it },
-            targets = if (AdasCanGroup.TARGETS in demoted) emptyList() else Collections.unmodifiableList(
-                slots.values.mapNotNull { stamped ->
-                    val target = stamped.value.target ?: return@mapNotNull null
-                    stamped.fresh(nowMs, TARGET_MS, targetSource(stamped.value)) { target }
-                }),
-            demoted = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) }),
+            targets = if (AdasCanGroup.TARGETS in demoted) emptyList() else freshTargets(nowMs),
+            demoted = demotedSet(),
             signState = if (AdasCanGroup.SIGN in demoted) null else sign?.fresh(nowMs, tsrMs, AdasCanSource.TSR) { it.state },
         )
     }
@@ -162,9 +171,34 @@ class AdasCanState internal constructor(
     private fun withheld(nowMs: Long) = AdasCanSnapshot(
         atMs = nowMs, sign = null, acc = null, ldw = null, iccEngaged = null, laneLeft = null, laneRight = null, bsd = null,
         targets = emptyList(),
-        demoted = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) }),
+        demoted = demotedSet(),
         signState = null,
     )
+
+    // Readers take a snapshot about 50 times a second while driving: the targets list is sized to the fresh ones and read
+    // without an iterator, and the snapshots without a demotion share one empty set.
+
+    /** The fresh occupied slots, in slot order (the EnumMap's), as an unmodifiable list. */
+    private fun freshTargets(nowMs: Long): List<Fresh<AdasTarget>> {
+        var n = 0
+        for (slot in SLOTS) {
+            val stamped = slots[slot] ?: continue
+            if (stamped.value.target != null && fresh(stamped, nowMs, TARGET_MS)) n++
+        }
+        if (n == 0) return NO_TARGETS
+        val out = ArrayList<Fresh<AdasTarget>>(n)
+        for (slot in SLOTS) {
+            val stamped = slots[slot] ?: continue
+            val target = stamped.value.target ?: continue
+            val f = stamped.fresh(nowMs, TARGET_MS, targetSource(stamped.value)) { target }
+            if (f != null) out.add(f)
+        }
+        return Collections.unmodifiableList(out)
+    }
+
+    /** The demoted groups, as an unmodifiable EnumSet. */
+    private fun demotedSet(): Set<AdasCanGroup> = if (demoted.isEmpty()) NO_DEMOTIONS
+        else Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) })
 
     /** Fresh and trusted blind-spot levels, or null. */
     fun blindSpotLevels(nowMs: Long): BlindSpotLevels? = synchronized(lock) {
@@ -395,6 +429,12 @@ class AdasCanState internal constructor(
         const val DISARM_MS = 30_000L
 
         private fun fresh(stamped: Stamped<*>, nowMs: Long, windowMs: Long) = nowMs - stamped.atMs in 0..windowMs
+
+        private val SLOTS = TargetSlot.values()
+        private val NO_TARGETS: List<Fresh<AdasTarget>> = Collections.unmodifiableList(ArrayList<Fresh<AdasTarget>>(0))
+        private val NO_DEMOTIONS: Set<AdasCanGroup> = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java))
+        // The payload accept() decodes, per frame thread (8 bytes, the most any decoder reads).
+        private val PAYLOAD = ThreadLocal.withInitial { ByteArray(AdasCanDecoder.PAYLOAD_BYTES) }
     }
 }
 

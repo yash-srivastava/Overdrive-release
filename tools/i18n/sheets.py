@@ -279,6 +279,7 @@ OverDrive translation sheet: {name} ({lang})
 2. The "where" column says where a line shows up (filter on it to do one part at a time):
 {where}
 3. Keep these exactly as they are: {{name}}, {{0}}, %s, %d, %1$s, ${{var:NAME}}, \\n, <b>...</b> and other tags.
+   A name to type, like <file> in /download <file>, may be translated: keep the < > around it.
 4. Don't translate brand names: OverDrive, BYD, DiLink, RoadSense, ABRP, MQTT, Telegram, Tailscale, Zrok, WireGuard...
 5. You don't have to finish: translate what you can. Fix existing translations the same way.
 6. Save (keep it as .xlsx, or CSV UTF-8) and attach the file to a "Translation update" issue on GitHub:
@@ -324,6 +325,21 @@ FMT = r'%%|%(?:\d+\$)?[-#+0,(]*\d*(?:\.\d+)?[sdfxXc]'
 PH = re.compile(FMT + r'|\$\{[^}]*\}|\{\{?\s*[\w.]+\s*\}?\}|\\n')
 TUNNELS = ['Tailscale', 'Zrok', 'Cloudflared', 'Sing-box', 'WireGuard']
 TAG = re.compile(r'</?\s*([A-Za-z][\w:-]*)[^>]*?>')
+# "/download <file>": a bare name in angle brackets says what to type, so a JSON catalog may translate it.
+# Known tags, tags closed later in the text, and machine-translation <unk> still count as markup.
+ARG = re.compile(r'<(?=[^\W\d_])[^<>/=\"\'&]+>')
+NOT_ARGS = {'a', 'b', 'i', 'u', 's', 'br', 'hr', 'wbr', 'em', 'strong', 'code', 'kbd', 'span', 'small', 'big', 'sub', 'sup',
+            'font', 'p', 'div', 'ul', 'ol', 'li', 'img', 'input', 'script', 'style', 'iframe', 'svg', 'object', 'embed',
+            'link', 'meta', 'unk'}
+
+
+def args_out(text):
+    """The text with its names in <...> blanked out, and how many there were."""
+    tags = NOT_ARGS | {t.lower() for t in re.findall(r'</\s*([A-Za-z][\w:-]*)', text)}
+    args = [a for a in ARG.findall(text) if a[1:-1].split()[0].lower() not in tags]
+    for a in args:
+        text = text.replace(a, ' ', 1)
+    return text, len(args)
 
 
 def check(en, tr, android):
@@ -332,7 +348,12 @@ def check(en, tr, android):
         return 'characters were lost when the file was saved; save as .xlsx or "CSV UTF-8"'
     if sorted(PH.findall(en)) != sorted(PH.findall(tr)):
         return 'placeholders differ (%s vs %s)' % (' '.join(sorted(PH.findall(en))) or 'none', ' '.join(sorted(PH.findall(tr))) or 'none')
-    if sorted(t.lower() for t in TAG.findall(en)) != sorted(t.lower() for t in TAG.findall(tr)):
+    en_t, tr_t = en, tr
+    if not android:
+        (en_t, n), (tr_t, m) = args_out(en), args_out(tr)
+        if n != m:
+            return 'names in <...> differ in number'
+    if sorted(t.lower() for t in TAG.findall(en_t)) != sorted(t.lower() for t in TAG.findall(tr_t)):
         return 'markup tags differ'
     lost = [b for b in BRANDS if b in en and not has_brand(tr, b)] + \
         [b for b in TUNNELS if b in tr and b.lower() not in en.lower()]

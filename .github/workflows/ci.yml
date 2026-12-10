@@ -62,14 +62,20 @@ jobs:
         run: node tools/tests/genai-localized-contracts/run.cjs
       - name: Link manager cancellation UI
         run: node tools/tests/link-manager-cancellation/ui.test.cjs
+      - name: Widget preview decimal mark
+        run: node app/src/test/js/widget_engine_decimal_mark_harness.js
       - name: Remote view localized clear
         run: node tools/tests/remote-view-localized-clear/run.cjs
+      - name: Module fault warning layout and request lifecycle
+        run: node app/src/test/js/module_faults_dashboard_timeout_harness.js
       - name: Vehicle state hydration
         run: node tools/tests/vehicle-state-hydration/run.cjs
       - name: Climate preset editing
         run: node tools/tests/climate-preset-edit/run.cjs
       - name: V2L stop stays usable
         run: node tools/tests/v2l-stop/run.cjs
+      - name: Vehicle control Simple-mode note
+        run: node tools/tests/vc-simple-custom/run.cjs
       - name: Automation async picker lifecycle
         run: node app/src/test/js/automation_async_picker_harness.js
       - name: Connectionless BLE monitoring lifecycle
@@ -84,6 +90,14 @@ jobs:
         run: node app/src/test/js/wireguard_file_order_harness.js
       - name: Storage index polling and recovery
         run: node app/src/test/js/storage_index_warming_harness.js
+      - name: App shell nav labels and interface mode
+        run: node app/src/test/js/app_shell_nav_labels_harness.js
+      - name: Search query activation and mode filter
+        run: node app/src/test/js/search_query_activation_harness.js
+      - name: Search index cache and advanced rows
+        run: node app/src/test/js/search_index_cache_harness.js
+      - name: Voice assistant push-to-talk label
+        run: node app/src/test/js/voice_assistant_state_harness.js
 
   build:
     name: OSS build

@@ -53,7 +53,10 @@ public final class Byd100fCameraRecovery {
      */
     static String pollStandDownResume(long nowMs) {
         if (!STAND_DOWN.active()) return null;
-        return STAND_DOWN.poll(ReverseViewCameraGate.freshGear(), accOnEdgeMs(), unlockMs(), nowMs);
+        // #1911: while parked without the opt-in an unlock does not reopen the camera; ACC ON
+        // (or a gear change) still ends the stand-down.
+        return STAND_DOWN.poll(ReverseViewCameraGate.freshGear(), accOnEdgeMs(), unlockMs(),
+                Byd100fParkedSentryGate.allowsUnlockReopenNow(), nowMs);
     }
 
     /** Starts a stand-down from the live signals; true only for the call that started it. */
@@ -125,6 +128,15 @@ public final class Byd100fCameraRecovery {
          * @return the reason the stand-down ended now, or null while it holds
          */
         synchronized String poll(int freshGear, long accOnEdgeMs, long unlockMs, long nowMs) {
+            return poll(freshGear, accOnEdgeMs, unlockMs, true, nowMs);
+        }
+
+        /**
+         * @param unlockReopens false while parked on BYD100F without the opt-in (#1911): an
+         *     unlock seen then is consumed without ending the stand-down
+         */
+        synchronized String poll(int freshGear, long accOnEdgeMs, long unlockMs,
+                boolean unlockReopens, long nowMs) {
             if (!active) return null;
             if (accOnEdgeMs > accOnEdgeAtStart) {
                 accOnEdgeAtStart = accOnEdgeMs;
@@ -132,7 +144,7 @@ public final class Byd100fCameraRecovery {
             }
             if (unlockMs > unlockAtStart) {
                 unlockAtStart = unlockMs;
-                if (pendingReason == null) pendingReason = "unlock";
+                if (pendingReason == null && unlockReopens) pendingReason = "unlock";
             }
             if (isGear(freshGear)) {
                 if (isGear(lastGear) && freshGear != lastGear && pendingReason == null) {

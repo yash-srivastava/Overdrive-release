@@ -35,15 +35,22 @@ import java.util.concurrent.Executors;
  *
  * <p>Feed: while a launcher is attached, a worker reads each section on its own period (the charging session every
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
- * climate bookings from the cloud every 15 min) and sends only the sections that changed, one way. With no client,
- * nothing runs. Widget Builder docs: an index and one doc per call, so no transaction grows large; a change of the
- * store's version or of the app's language is announced.
+ * climate bookings from the cloud every 15 min, the weather cache every few seconds, the dashcam recording every
+ * second) and sends only the sections that changed, one way. With no client, nothing runs. The forecast itself is refreshed
+ * only while a launcher shows a weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while
+ * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). The Widget Builder readings the home's own
+ * car feed lacks (the pedals and motor speeds, RoadSense's hazard, the terrain) are read once a second, and only for the
+ * groups a widget on screen reads ({@link WidgetsContract#INTEREST_SIGNALS}, lv2-widgetkeys). While a launcher shows the
+ * car's power ({@link WidgetsContract#INTEREST_POWER}, lv2-power), the rails read it live. The joined Wi-Fi network is
+ * read every couple of seconds, off this worker, only while a launcher's Connections dropdown is open
+ * ({@link WidgetsContract#INTEREST_CONNECTIONS}, lv2-conn). Widget Builder docs: an index and one doc per call, so no
+ * transaction grows large; a change of the store's version or of the app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
  *
  * <p>Threads: binder threads only check the caller and post; "RailsWidgets" reads and sends; "RailsWidgetsAct" runs
- * the actions, which can block (a seat move takes seconds).
+ * the actions, which can block (a seat move takes seconds); "RailsWidgetsNet" reads the joined network (lv2-conn).
  */
 public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final String TAG = "LauncherWidgets";
@@ -62,6 +69,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long SHORTCUTS_MS = 10_000L;
     private static final long SEATS_MS = 30_000L;
     private static final long DOCS_MS = 3_000L;
+    /** lv2-weather: the weather cache (memory only; the fetch runs on its own thread when due). */
+    private static final long WEATHER_MS = 5_000L;
+    /** The dashcam recording: a few field reads and the cached settings, so a change shows within a second. */
+    private static final long RECORDING_MS = 1_000L;
     private static final int MAX_CLIENTS = 4;
 
     private static WidgetsHost instance;
@@ -103,6 +114,14 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     });
     private final WidgetsSources sources = new WidgetsSources(logger);
     private volatile boolean ended;
+    // lv2-conn: the joined network's read can run bounded shell probes for seconds: on its own thread, never the worker's
+    private final ExecutorService netReads = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RailsWidgetsNet");
+        t.setDaemon(true);
+        return t;
+    });
+    private final RadioControls.Feed links = new RadioControls.Feed(RadioControls.NETWORK, netReads,
+            () -> { if (!ended) worker.post(() -> readAll(false)); });
 
     // ── worker thread ────────────────────────────────────────────────────────────────────────────────────────────
     private final ArrayList<Client> clients = new ArrayList<>();
@@ -113,18 +132,25 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long seq;
     private long tripAt, chargeAt, departAt, bookingsAt, rangeAt, placesAt, shortcutsAt, seatsAt, docsAt;
     private long unitsAt; // lv2-units
+    private long weatherAt; // lv2-weather
+    private long recordingAt;
     private long docsVersion = Long.MIN_VALUE;
     @Nullable private String docsLang;
     private int interest;
+    private int signalsLogged; // lv2-widgetkeys
+    private boolean powerLogged; // lv2-power
 
     private final class Client implements IBinder.DeathRecipient {
         final IWidgetsCallback callback;
         final int uid;
+        /** lv2-aqi: the contract version it attached with (what its interest bits can say). */
+        int version;
         int interest;
 
-        Client(IWidgetsCallback callback, int uid, int interest) {
+        Client(IWidgetsCallback callback, int uid, int version, int interest) {
             this.callback = callback;
             this.uid = uid;
+            this.version = version;
             this.interest = interest;
         }
 
@@ -150,6 +176,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             thread.quitSafely();
         });
         actions.shutdownNow();
+        netReads.shutdownNow();
         logger.info("Widgets extension stopped (" + why + ")");
     }
 
@@ -165,7 +192,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         if (!RailsExtensions.callerAllowed("widgets.attach")) return RailsContract.STATUS_REFUSED;
         if (callback == null || ended) return RailsContract.STATUS_INVALID;
         final int uid = getCallingUid();
-        worker.post(() -> addClient(callback, uid, interest));
+        worker.post(() -> addClient(callback, uid, clientVersion, interest));
         return RailsContract.STATUS_OK;
     }
 
@@ -235,11 +262,11 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
 
     // ── clients and the feed (worker thread) ─────────────────────────────────────────────────────────────────────
 
-    private void addClient(IWidgetsCallback callback, int uid, int interest) {
+    private void addClient(IWidgetsCallback callback, int uid, int version, int interest) {
         Client c = find(callback);
         if (c == null) {
             if (clients.size() >= MAX_CLIENTS) drop(clients.get(0), "replaced");
-            c = new Client(callback, uid, interest);
+            c = new Client(callback, uid, version, interest);
             try {
                 callback.asBinder().linkToDeath(c, 0);
             } catch (RemoteException dead) {
@@ -250,6 +277,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // the launcher's media listener: allowed once, as the shell, and journalled
             actions.execute(ListenerGrant::ensure);
         } else {
+            c.version = version;
             c.interest = interest;
         }
         updateInterest();
@@ -286,8 +314,29 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
 
     private void updateInterest() {
         int i = 0;
-        for (Client c : clients) i |= c.interest;
+        for (Client c : clients) i |= WidgetsContract.interestOf(c.version, c.interest); // lv2-aqi: an older client's card shows the air
+        // lv2-aqi: the owner showed the air quality again: core's next look at the card fetches it if it is due
+        if ((i & WidgetsContract.INTEREST_AIR) != 0 && (interest & WidgetsContract.INTEREST_AIR) == 0) weatherAt = 0L;
         if ((i & WidgetsContract.INTEREST_CHARGING) != 0 && (interest & WidgetsContract.INTEREST_CHARGING) == 0) chargeAt = 0L;
+        // lv2-weather: a card came into sight: look at the cache (and kick a due refresh) on the next tick
+        if ((i & WidgetsContract.INTEREST_WEATHER) != 0 && (interest & WidgetsContract.INTEREST_WEATHER) == 0) weatherAt = 0L;
+        // lv2-widgetkeys: which readings the home's widgets have core make, once per new set (not at every show and hide)
+        int signals = i & WidgetsContract.INTEREST_SIGNALS;
+        if (signals != 0 && signals != signalsLogged) {
+            signalsLogged = signals;
+            logger.info("Widgets: the home's Widget Builder widgets read"
+                    + ((signals & WidgetsContract.INTEREST_SIGNALS_PEDALS) != 0 ? " pedals" : "")
+                    + ((signals & WidgetsContract.INTEREST_SIGNALS_ROAD) != 0 ? " road" : "")
+                    + ((signals & WidgetsContract.INTEREST_SIGNALS_TERRAIN) != 0 ? " terrain" : "")
+                    + ": core reads them while they show");
+        }
+        // lv2-power: a launcher shows the car's power (a Power or Drive card in sight): the rails read it live
+        boolean power = (i & WidgetsContract.INTEREST_POWER) != 0;
+        if (power && !powerLogged) {
+            powerLogged = true;
+            logger.info("Widgets: the home shows the car's power: the rails read it live while the car is on");
+        }
+        com.overdrive.app.rails.host.RailsHost.setPowerShown(power);
         interest = i;
     }
 
@@ -315,6 +364,19 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             debug.fill(scratch, wall);
             // lv2-units: OverDrive's own settings stay real under the scripted car (its scene names the car's °C or °F)
             sources.settingsUnits(scratch);
+            // lv2-weather: the weather is the real one for the emulator's position, not the scripted car's
+            sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0,
+                    (interest & WidgetsContract.INTEREST_AIR) != 0, wall);
+            // the dashcam recording is core's own, not the scripted car's
+            if (all || due(now, recordingAt, RECORDING_MS)) {
+                recordingAt = now;
+                RecordingControls.fill(RecordingControls.DAEMON, scratch);
+            }
+            // lv2-conn: the head unit's own radios and network, not the scripted car's
+            links.fill(scratch, (interest & WidgetsContract.INTEREST_CONNECTIONS) != 0, now);
+            // lv2-widgetkeys: the scripted car's pedals, terrain and hazards, for the groups asked (fill emptied the rest)
+            int signals = interest & WidgetsContract.INTEREST_SIGNALS;
+            if (signals != 0) debug.signals(scratch, signals, now);
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -330,6 +392,21 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             if (all || due(now, placesAt, PLACES_MS)) { placesAt = now; sources.places(scratch); }
             if (all || due(now, shortcutsAt, SHORTCUTS_MS)) { shortcutsAt = now; sources.shortcuts(scratch); }
             if (all || due(now, seatsAt, SEATS_MS)) { seatsAt = now; sources.seats(scratch); }
+            if (all || due(now, weatherAt, WEATHER_MS)) { // lv2-weather
+                weatherAt = now;
+                sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0,
+                        (interest & WidgetsContract.INTEREST_AIR) != 0, wall); // lv2-aqi
+            }
+            if (all || due(now, recordingAt, RECORDING_MS)) {
+                recordingAt = now;
+                RecordingControls.fill(RecordingControls.DAEMON, scratch);
+            }
+            // lv2-conn: which radios core switches, and the joined network while a Connections dropdown is open
+            links.fill(scratch, (interest & WidgetsContract.INTEREST_CONNECTIONS) != 0, now);
+            // lv2-widgetkeys: the home's Widget Builder readings its own car feed lacks, every tick (the live rate) while
+            // a widget on screen reads them; once more to empty them when that stops; otherwise nothing at all
+            int signals = interest & WidgetsContract.INTEREST_SIGNALS;
+            if (signals != 0 || scratch.signalCount != 0) sources.signals(scratch, signals);
         }
         int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;
         primed = true;
@@ -383,7 +460,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     /** Read everything on the next tick (an action changed something). */
     private void refreshSoon() {
         worker.post(() -> {
-            tripAt = chargeAt = departAt = shortcutsAt = seatsAt = 0L;
+            tripAt = chargeAt = departAt = shortcutsAt = seatsAt = recordingAt = 0L;
             readAll(false);
         });
     }
@@ -408,6 +485,11 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 return true;
             case WidgetsContract.ACTION_SET_SHORTCUT: // lv2-fixmisc
                 return arg >= 0 && arg < com.overdrive.rails.widgets.WidgetsState.SHORTCUTS && (text == null || text.length() <= 128);
+            case WidgetsContract.ACTION_RECORDING_MODE:
+            case WidgetsContract.ACTION_STATUS_OVERLAY:
+                return RecordingControls.valid(action, arg, text);
+            case WidgetsContract.ACTION_RADIO: // lv2-conn
+                return RadioControls.valid(action, arg, text);
             default:
                 return false;
         }
@@ -422,7 +504,20 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         String why = "";
         try {
             DebugCarHooks debug = DebugCarHooks.get();
-            if (action == WidgetsContract.ACTION_SET_SHORTCUT) {
+            if (RecordingControls.handles(action)) {
+                // the floating status pill's own controls: core's settings, not a car action, so for real with the
+                // debug car too
+                RecordingControls.Outcome o = RecordingControls.run(RecordingControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (RadioControls.handles(action)) {
+                // lv2-conn: the head unit's radios, not the car's: switched for real with the debug car too
+                RecordingControls.Outcome o = RadioControls.run(RadioControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (action == WidgetsContract.ACTION_SET_SHORTCUT) {
                 // lv2-fixmisc: a setting, not a car action: saved for real with the debug car too
                 String why2 = setShortcut(arg, text);
                 if (why2 == null) { phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "saved"; }

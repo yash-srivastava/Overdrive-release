@@ -625,6 +625,9 @@ BYD.map = {
         if (meters < 1000) {
             return Math.round(meters) + ' m';
         }
+        if (typeof BYD !== 'undefined' && BYD.units && BYD.units.num) {
+            return BYD.units.num(meters / 1000, 1) + ' km';
+        }
         return (meters / 1000).toFixed(1) + ' km';
     },
     

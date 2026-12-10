@@ -42,6 +42,48 @@ public final class AmbientPalette {
         return String.format("#%06X", rgb & 0xFFFFFF);
     }
 
+    /** lv2-ambientaccent: the BYD 31-colour table as opaque ARGB, for the launcher's rails. */
+    public static final int[] AMBIENT_ARGB = argbOf(LightConstants.AMBIENT_COLOURS);
+
+    /** {@code palette} as opaque ARGB in its own order, or null when it is null or holds a colour that isn't one. */
+    public static int[] argbOf(String[] palette) {
+        if (palette == null) return null;
+        int[] argb = new int[palette.length];
+        for (int i = 0; i < palette.length; i++) {
+            int rgb = parseRgb(palette[i]);
+            if (rgb < 0) return null;
+            argb[i] = 0xFF000000 | rgb;
+        }
+        return argb;
+    }
+
+    /**
+     * lv2-ambientaccent: the palette a car's colour index means, as ARGB, or null where it isn't known. A DiLink 3/4
+     * car numbers its colours as the 31-entry table when it has 31 ({@code count}; BYD's own screen takes 31 when the
+     * trim doesn't say); a trim with 7, 64 or 127 has a table nobody has measured. DiLink 5 numbers them its own way:
+     * only the palette the car reported ({@code reported}, kept when it holds {@code count} colours) or the seven named
+     * colours, never the DiLink 4 table.
+     */
+    public static int[] carPalette(int count, boolean diLink5, String[] reported) {
+        if (count <= 1) return null;
+        if (diLink5) {
+            if (reported != null && reported.length == count) return argbOf(reported);
+            return count == DILINK5_SEVEN_COLOURS.length ? argbOf(DILINK5_SEVEN_COLOURS) : null;
+        }
+        return count == LightConstants.AMBIENT_COLOURS.length ? AMBIENT_ARGB : null;
+    }
+
+    /**
+     * lv2-ambientaccent: the colour the ambient light shows: {@code palette}'s entry for the 1-based {@code index}, or 0
+     * when there is none to show (no colour read, the light switched off, the index outside a palette, or no palette).
+     *
+     * @param enabled the ambient main switch: 1 on, 0 off, anything else unknown (a trim that doesn't report it)
+     */
+    public static int shownArgb(boolean known, int index, int enabled, int[] palette) {
+        if (!known || enabled == 0 || palette == null || index < 1 || index > palette.length) return 0;
+        return palette[index - 1];
+    }
+
     /**
      * 1-based index of the palette colour nearest {@code rgb} in CIELAB. Both sides are scaled to
      * full value first: brightness is the car's separate control, so only hue and saturation

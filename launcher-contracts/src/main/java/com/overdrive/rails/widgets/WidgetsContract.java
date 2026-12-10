@@ -7,14 +7,101 @@ public final class WidgetsContract {
     /** The extension's RailsExtensions name. */
     public static final String EXTENSION = "widgets";
 
-    /** This contract's version; sections and actions are only ever added. */
-    public static final int VERSION = 1;
+    /**
+     * This contract's version; sections and actions are only ever added. 2 (lv2-weather): the weather section
+     * (WidgetsState.SECTION_WEATHER) and {@link #INTEREST_WEATHER}. 3 (lv2-aqi): {@link #INTEREST_AIR}. 4: the dashcam
+     * recording (WidgetsState.SECTION_RECORDING, {@link #ACTION_RECORDING_MODE}, {@link #ACTION_STATUS_OVERLAY}).
+     * 5 (lv2-widgetkeys): the Widget Builder readings the launcher's own vehicle model lacks
+     * (WidgetsState.SECTION_SIGNALS), asked for by group ({@link #INTEREST_SIGNALS}). 6 (lv2-power):
+     * {@link #INTEREST_POWER}. 7 (lv2-conn): the home's Connections dropdown, which switches the head unit's radios
+     * through core ({@link #ACTION_RADIO}) and shows the joined Wi-Fi network core names for it
+     * (WidgetsState.SECTION_CONNECTIONS, {@link #INTEREST_CONNECTIONS}).
+     */
+    public static final int VERSION = 7;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
     public static final int INTEREST_CHARGING = 1;
     /** A trip card is up. */
     public static final int INTEREST_TRIP = 1 << 1;
+    /**
+     * lv2-weather: a weather card is in sight. Only then does core refresh the forecast for the home (every 20 min, or
+     * after a 5 km move); a head unit that is idle, or parked overnight with the card out of sight, asks nothing for it.
+     */
+    public static final int INTEREST_WEATHER = 1 << 2;
+    /**
+     * lv2-aqi: with {@link #INTEREST_WEATHER}, the weather card shows the air quality (the owner hasn't hidden it), so
+     * core refreshes that too, hourly. Without it core asks Open-Meteo for no air quality for the card. A client older
+     * than version 3 never sends it: its weather card always showed the air quality ({@link #interestOf}).
+     */
+    public static final int INTEREST_AIR = 1 << 3;
+
+    /**
+     * lv2-aqi: what a client that attached with {@code clientVersion} asks for with {@code interest}: as sent, except
+     * that a client older than version 3, which can't send {@link #INTEREST_AIR}, gets the air quality with its weather.
+     */
+    public static int interestOf(int clientVersion, int interest) {
+        if (clientVersion < 3 && (interest & INTEREST_WEATHER) != 0) return interest | INTEREST_AIR;
+        return interest;
+    }
+
+    // ── lv2-widgetkeys: Widget Builder readings the launcher can't make itself (version 5) ───────────────────────
+    // A launcher's Widget Builder widgets read the builder's catalog (CustomSignals). The launcher fills most of it from
+    // its own vehicle snapshot; these groups only core reads. A launcher asks for a group while a widget on screen
+    // reads one of its keys, and core then sends the group in WidgetsState.SECTION_SIGNALS with the values the builder's
+    // /api/widgets/values gives them. Nothing is read for a group no one asks for. An older core ignores the bits.
+
+    /**
+     * The pedals and the motors' speeds (accel_pct, brake_pct, motor_front_rpm, motor_rear_rpm): core reads them once
+     * a second, with the live sample only while the car drives forward, as the builder's values.
+     */
+    public static final int INTEREST_SIGNALS_PEDALS = 1 << 4;
+    /** RoadSense's hazard ahead: hazard_ahead, hazard_type, hazard_m, hazard_sev, hazard_count. */
+    public static final int INTEREST_SIGNALS_ROAD = 1 << 5;
+    /** The altitude and the road's grade while driving: altitude_m, grade_pct. */
+    public static final int INTEREST_SIGNALS_TERRAIN = 1 << 6;
+    /** Every INTEREST_SIGNALS_* group. */
+    public static final int INTEREST_SIGNALS = INTEREST_SIGNALS_PEDALS | INTEREST_SIGNALS_ROAD | INTEREST_SIGNALS_TERRAIN;
+
+    /**
+     * lv2-power (version 6): a card that shows the car's power is in sight (the Power or Drive card, or a Widget Builder
+     * widget that reads "power"). While the car is on, core then reads the drive power for the vehicle snapshot's
+     * packPowerKw twice a second, sharing a reading the cluster feed or core's own widgets just made; otherwise the
+     * snapshot keeps the 5 s telemetry poll's. An older core ignores it.
+     */
+    public static final int INTEREST_POWER = 1 << 7;
+
+    /**
+     * lv2-conn (version 7): the home's Connections dropdown is open. Core then reads the joined Wi-Fi network's name and
+     * signal every couple of seconds for WidgetsState.SECTION_CONNECTIONS (Android names a network only to an app that
+     * holds the location permission, which the launcher doesn't); otherwise it reads none. An older core ignores it.
+     */
+    public static final int INTEREST_CONNECTIONS = 1 << 8;
+
+    // the catalog's keys of each group, in the order WidgetsState carries them
+    private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};
+    private static final String[] ROAD_KEYS = {"hazard_ahead", "hazard_type", "hazard_m", "hazard_sev", "hazard_count"};
+    private static final String[] TERRAIN_KEYS = {"altitude_m", "grade_pct"};
+    private static final String[] NO_KEYS = new String[0];
+
+    /** The INTEREST_SIGNALS_* group that carries the builder's catalog key {@code key}; 0 for one the launcher reads itself. */
+    public static int signalGroup(String key) {
+        if (key == null) return 0;
+        for (int g = INTEREST_SIGNALS_PEDALS; g <= INTEREST_SIGNALS_TERRAIN; g <<= 1) {
+            for (String k : keysOf(g)) if (k.equals(key)) return g;
+        }
+        return 0;
+    }
+
+    /** The keys of {@code group} (one INTEREST_SIGNALS_* bit), none for anything else; not to be changed. */
+    static String[] keysOf(int group) {
+        switch (group) {
+            case INTEREST_SIGNALS_PEDALS: return PEDAL_KEYS;
+            case INTEREST_SIGNALS_ROAD: return ROAD_KEYS;
+            case INTEREST_SIGNALS_TERRAIN: return TERRAIN_KEYS;
+            default: return NO_KEYS;
+        }
+    }
 
     // ── Actions (IRailsWidgets.act) ──────────────────────────────────────────────────────────────────────────────
     /** Runs automation {@code text} (a shortcut key; {@code arg} its slot). */
@@ -34,6 +121,73 @@ public final class WidgetsContract {
      * their keys; an empty {@code text} clears the key.
      */
     public static final int ACTION_SET_SHORTCUT = 7;
+    /**
+     * Sets core's recording mode to {@code text}, one of the REC_MODE_* names ({@link #REC_MODE_NONE} stops recording),
+     * as the floating status pill's mode chips and {@code POST /api/recording/mode} do. CONFIRMED once core reads the
+     * mode back. Version 4.
+     */
+    public static final int ACTION_RECORDING_MODE = 8;
+    /**
+     * Shows ({@code arg} 1) or hides (0) a segment of core's floating status pill over other apps: {@code text} names
+     * Settings → Status overlay's switch ({@link #OVERLAY_CAMERA}, {@link #OVERLAY_REPLAY} or {@link #OVERLAY_TRIP}),
+     * as {@code POST /api/settings/status-overlay} takes it. CONFIRMED once the saved setting reads back. Version 4.
+     */
+    public static final int ACTION_STATUS_OVERLAY = 9;
+    /**
+     * lv2-conn: turns one of the head unit's radios on ({@code arg} 1) or off (0): {@code text} is {@link #RADIO_WIFI},
+     * {@link #RADIO_BLUETOOTH} or {@link #RADIO_DATA}, switched as automations and key mappings switch them (the Wi-Fi
+     * and mobile-data keep-alives follow, so an "off" isn't turned straight back on). CONFIRMED once the radio reads back
+     * as asked. Version 7; WidgetsState.connRadios says which radios a core switches.
+     */
+    public static final int ACTION_RADIO = 10;
+
+    // ── The head unit's radios (version 7) ───────────────────────────────────────────────────────────────────────
+    /** {@link #ACTION_RADIO}'s radios, by the names core's radio actions use. */
+    public static final String RADIO_WIFI = "wifi";
+    public static final String RADIO_BLUETOOTH = "bluetooth";
+    public static final String RADIO_DATA = "data";
+
+    /** WidgetsState.connRadios's bits: the radios {@link #ACTION_RADIO} switches on this core. */
+    public static final int RADIO_BIT_WIFI = 1, RADIO_BIT_BLUETOOTH = 1 << 1, RADIO_BIT_DATA = 1 << 2;
+
+    /** Whether {@code radio} is one of {@link #ACTION_RADIO}'s radios ({@code RADIO_*}). */
+    public static boolean validRadio(String radio) {
+        return radioBit(radio) != 0;
+    }
+
+    /** The RADIO_BIT_* of {@code radio} (a {@code RADIO_*} name); 0 for anything else. */
+    public static int radioBit(String radio) {
+        if (RADIO_WIFI.equals(radio)) return RADIO_BIT_WIFI;
+        if (RADIO_BLUETOOTH.equals(radio)) return RADIO_BIT_BLUETOOTH;
+        if (RADIO_DATA.equals(radio)) return RADIO_BIT_DATA;
+        return 0;
+    }
+
+    // ── The dashcam recording (version 4) ────────────────────────────────────────────────────────────────────────
+    /** Core's recording modes, by the names its own API uses (WidgetsState.recMode). */
+    public static final String REC_MODE_NONE = "NONE";
+    /** Records whenever the car is on. */
+    public static final String REC_MODE_CONTINUOUS = "CONTINUOUS";
+    /** Records while driving: in D, S, M or N. */
+    public static final String REC_MODE_DRIVE = "DRIVE_MODE";
+    /** A low-power ring while the car is on, recording when the radar sees something close. */
+    public static final String REC_MODE_PROXIMITY = "PROXIMITY_GUARD";
+
+    /** Settings → Status overlay's switches, by their keys in core's statusOverlay settings. */
+    public static final String OVERLAY_CAMERA = "cameraVisible";
+    public static final String OVERLAY_REPLAY = "replayVisible";
+    public static final String OVERLAY_TRIP = "tripVisible";
+
+    /** Whether {@code mode} is one of core's recording modes ({@code REC_MODE_*}). */
+    public static boolean validRecordingMode(String mode) {
+        return REC_MODE_NONE.equals(mode) || REC_MODE_CONTINUOUS.equals(mode) || REC_MODE_DRIVE.equals(mode)
+                || REC_MODE_PROXIMITY.equals(mode);
+    }
+
+    /** Whether {@code key} names one of Settings → Status overlay's switches ({@code OVERLAY_*}). */
+    public static boolean validOverlaySwitch(String key) {
+        return OVERLAY_CAMERA.equals(key) || OVERLAY_REPLAY.equals(key) || OVERLAY_TRIP.equals(key);
+    }
 
     // ── lv2-sentry: the Sentry card's still (IRailsWidgets.sentryStill) ────────────────────────────────────────────
     /** The width core makes a Sentry still at, at most: about a card's width. */
@@ -59,6 +213,9 @@ public final class WidgetsContract {
             case ACTION_SENTRY: return "sentry";
             case ACTION_REFRESH: return "refresh";
             case ACTION_SET_SHORTCUT: return "set-shortcut";
+            case ACTION_RECORDING_MODE: return "recording-mode";
+            case ACTION_STATUS_OVERLAY: return "status-overlay";
+            case ACTION_RADIO: return "radio";
             default: return "action-" + action;
         }
     }

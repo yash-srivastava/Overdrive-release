@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.assistant_title">Assistant - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=13"></script>
-    <script src="../shared/app-shell.js?v=27"></script>
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=34"></script>
     <script>
         window.OT_TABS = [
             { id: 'assistant', label: 'Assistant', i18n: 'genai.tab_assistant', svg: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>' },
@@ -15,14 +15,37 @@
             { id: 'privacy', label: 'Privacy', i18n: 'genai.tab_privacy', svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' }
         ];
         window.OT_setActiveTab = function (id) {
+            // 'voice' (the home's MIC chip): the Provider tab at the hands-free voice assistant's card
+            var card = id === 'voice' ? document.getElementById('voiceAssistantCard') : null;
+            if (card) id = 'provider';
             var button = document.querySelector('.bottom-tab[data-tab-target="' + id + '"]');
             if (button) button.click();
+            if (card && card.scrollIntoView) {
+                try {
+                    card.scrollIntoView(true);
+                    // the app's tab bar floats over the page's top: the card's title goes below it
+                    var bar = document.querySelector('.bottom-tabs');
+                    var r = bar && bar.getBoundingClientRect();
+                    if (r && r.bottom > 0 && r.top < window.innerHeight / 2) window.scrollBy(0, -(r.bottom + 8));
+                } catch (e) { /* ignore */ }
+            }
         };
     </script>
     <script src="../shared/app-tabs.js?v=4"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
+        /* Multi-line variant (extra request headers): the floating label still works
+           because the textarea uses a single-space placeholder like the inputs. */
+        textarea.md-input {
+            height: auto;
+            min-height: 84px;
+            padding-top: 24px;
+            line-height: 1.45;
+            resize: vertical;
+            font-family: inherit;
+        }
+
         /* Summary tile: the existing status block styled as the mock's .r-hero.
            genai.js colours the icon inline, so its chip stays tonal instead of solid primary. */
         .ai-state { margin-bottom: var(--card-gap); }
@@ -965,6 +988,13 @@
                                     </div>
                                     <span class="md-supporting" data-i18n="genai.base_url_hint">HTTPS is recommended. HTTP is accepted for a trusted local compatible endpoint.</span>
                                 </div>
+                                <div class="md-field wide">
+                                    <div class="md-field-box">
+                                        <textarea class="md-input md-textarea" id="genAiHeaders" rows="3" maxlength="8192" placeholder=" "></textarea>
+                                        <label class="md-label" for="genAiHeaders" data-i18n="genai.custom_headers">Additional request headers</label>
+                                    </div>
+                                    <span class="md-supporting" data-i18n="genai.custom_headers_hint">Optional. One per line as Name: value, for compatible endpoints that need extra routing or session headers. Authorization and Content-Type are set automatically.</span>
+                                </div>
                                 <div class="md-field">
                                     <div class="md-field-box">
                                         <input class="md-input" id="genAiApiKey" type="password" maxlength="8192" autocomplete="off" placeholder=" ">
@@ -1202,6 +1232,19 @@
 
                             <div class="setting-row">
                                 <div class="setting-info">
+                                    <div class="setting-name" data-i18n="voice_assistant.wake_word_title">Listen for the wake word</div>
+                                    <div class="setting-desc" data-i18n="voice_assistant.wake_word_desc">Wakes the assistant when you say “OverDrive”. Turn off to start it only with a mapped button, such as the voice button on the steering wheel; the cabin microphones then run only while you are talking.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="voiceWakeWord" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="setting-row">
+                                <div class="setting-info">
                                     <div class="setting-name" data-i18n="voice_assistant.pause_media_title">Pause media while listening</div>
                                     <div class="setting-desc" data-i18n="voice_assistant.pause_media_desc">When music or a podcast is playing, saying “OverDrive” pauses it for the command and resumes it afterwards. Turn off to only lower its volume instead.</div>
                                 </div>
@@ -1298,10 +1341,10 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <script src="../shared/auth.js?v=18"></script>
-    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/genai.js?v=21"></script>
-    <script src="../shared/voice-assistant.js?v=12"></script>
+    <script src="../shared/genai.js?v=23"></script>
+    <script src="../shared/voice-assistant.js?v=14"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
         function toggleSidebar() {

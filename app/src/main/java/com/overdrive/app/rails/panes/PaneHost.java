@@ -1,6 +1,7 @@
 package com.overdrive.app.rails.panes;
 
 import android.content.Context;
+import android.hardware.display.DisplayManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
@@ -14,9 +15,11 @@ import androidx.annotation.Nullable;
 
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.rails.host.RailsExtensions;
+import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.panes.IPaneCallback;
 import com.overdrive.rails.panes.IRailsPanes;
 import com.overdrive.rails.panes.PaneApp;
+import com.overdrive.rails.panes.PaneFit;
 import com.overdrive.rails.panes.PaneSpec;
 import com.overdrive.rails.panes.PaneState;
 import com.overdrive.rails.panes.PaneSurface;
@@ -91,6 +94,8 @@ public final class PaneHost {
     @Nullable private Context shell;
     @Nullable private IPaneCallback callback;
     private int clientUid = -1;
+    /** panefit: the attached launcher lays its panes' layers out by their fit (contract 2). */
+    private boolean clientFits;
     @Nullable private IBinder.DeathRecipient death;
     private long clientGoneAt;
     private int launcherTask = -1;
@@ -104,6 +109,8 @@ public final class PaneHost {
 
     /** panezoom: Android's task-moved notices, while panes exist (host thread). */
     @Nullable private PaneTaskMoves moves;
+    /** panefit: a pane display turned (its app asked for the other orientation), while panes exist (host thread). */
+    @Nullable private DisplayManager.DisplayListener turns;
 
     /** Binder threads look panes up here for touches and keys. */
     private final ConcurrentHashMap<Integer, Pane> live = new ConcurrentHashMap<>();
@@ -166,7 +173,8 @@ public final class PaneHost {
             if (cb == null) return PanesContract.ERR_INVALID;
             if (clientVersion < 1) return PanesContract.ERR_INCOMPATIBLE;
             int uid = Binder.getCallingUid();
-            return call(() -> attachClient(cb, uid), PanesContract.ERR_UNAVAILABLE);
+            boolean fits = clientVersion >= PanesContract.VERSION_FIT;
+            return call(() -> attachClient(cb, uid, fits), PanesContract.ERR_UNAVAILABLE);
         }
 
         @Override
@@ -299,6 +307,18 @@ public final class PaneHost {
             Pane p = live.get(paneId);
             return p == null || p.ownerUid != Binder.getCallingUid() ? null : p.state().copy();
         }
+
+        @Override
+        public void setFit(int paneId, String packageName, int mode) {
+            if (!RailsExtensions.callerAllowed("panes.setFit")) return;
+            // panefit: a package name the launcher knows (OverDrive Map's included), and a mode the owner can choose
+            if (packageName == null || !new PaneApp(packageName, null).valid() || !PaneFit.choosable(mode)) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.setFit(packageName, mode);
+            });
+        }
     };
 
     private void post(Runnable r) {
@@ -329,10 +349,13 @@ public final class PaneHost {
 
     // ── Host thread ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    private int attachClient(IPaneCallback cb, int uid) {
+    private int attachClient(IPaneCallback cb, int uid, boolean fits) {
         IBinder b = cb.asBinder();
         IPaneCallback old = callback;
-        if (old != null && old.asBinder() == b) return PanesContract.OK;
+        if (old != null && old.asBinder() == b) {
+            fitClient(fits);
+            return PanesContract.OK;
+        }
         dropClient();
         IBinder.DeathRecipient d = () -> post(() -> clientDied(b));
         try {
@@ -344,8 +367,16 @@ public final class PaneHost {
         death = d;
         clientUid = uid;
         clientGoneAt = 0L;
-        logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept)");
+        fitClient(fits);
+        logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept"
+                + (fits ? ", fits panes" : "") + ")");
         return PanesContract.OK;
+    }
+
+    /** panefit: the attached launcher does (or doesn't) lay layers out by their fit; every pane follows. Host thread. */
+    private void fitClient(boolean fits) {
+        clientFits = fits;
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setFitAware(fits);
     }
 
     private void dropClient() {
@@ -407,6 +438,7 @@ public final class PaneHost {
         Context ctx = shell();
         if (ctx == null) return PanesContract.ERR_UNAVAILABLE;
         Pane p = new Pane(nextId++, spec, uid, handler, ctx, this);
+        p.setFitAware(clientFits); // panefit
         panes.put(p.id, p);
         if (!p.create(spec)) {
             panes.remove(p.id);
@@ -455,6 +487,7 @@ public final class PaneHost {
 
     /** panezoom: listens for tasks moving to the head unit while there are panes, and only then. Host thread. */
     private void watchMoves() {
+        watchTurns(); // panefit
         if (panes.size() > 0 && !ended) {
             if (moves == null) {
                 PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit);
@@ -467,6 +500,52 @@ public final class PaneHost {
         } else if (moves != null) {
             moves.stop();
             moves = null;
+        }
+    }
+
+    /** panefit: listens for pane displays turning while there are panes, and only then. Host thread. */
+    private void watchTurns() {
+        Context c = shell();
+        DisplayManager dm = c == null ? null : c.getSystemService(DisplayManager.class);
+        if (dm == null) return;
+        if (panes.size() > 0 && !ended) {
+            if (turns != null) return;
+            DisplayManager.DisplayListener l = new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    // Delivered by DisplayManager's own handler on this thread, outside the host handler's guard: a
+                    // throw here would end the thread, and every pane with it
+                    try {
+                        for (int i = 0; i < panes.size(); i++) {
+                            Pane p = panes.valueAt(i);
+                            if (p.displayId == displayId) p.onDisplayChanged();
+                        }
+                    } catch (Throwable t) {
+                        logger.warn("Panes: display " + displayId + " change not followed: " + t);
+                    }
+                }
+
+                @Override
+                public void onDisplayAdded(int displayId) {
+                }
+
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                }
+            };
+            try {
+                dm.registerDisplayListener(l, handler);
+                turns = l;
+            } catch (Throwable t) {
+                logger.info("Panes: no display notices here; a turned pane keeps its fit (" + t + ")");
+            }
+        } else if (turns != null) {
+            try {
+                dm.unregisterDisplayListener(turns);
+            } catch (Throwable ignored) {
+                // Gone with the daemon.
+            }
+            turns = null;
         }
     }
 
@@ -490,6 +569,92 @@ public final class PaneHost {
         if (isPaneDisplay(PaneTasks.focusedDisplay())) PaneTasks.focusTask(front.topTask());
     }
 
+    // ── projpane: phone projection in a pane ─────────────────────────────────────────────────────────────────────
+
+    private long uprightAt;
+    private boolean upright;
+
+    /**
+     * projpane: whether the head unit's screen stands upright now, as the projection receivers read it (BYD's
+     * physical orientation, else display 0's real size); read at most every 500 ms. Host thread.
+     */
+    boolean upright() {
+        long now = SystemClock.uptimeMillis();
+        if (uprightAt != 0L && now - uprightAt < 500L) return upright;
+        uprightAt = now;
+        int[] raw = headUnitRaw();
+        upright = ProjectionApps.upright(PaneTasks.physicalOrientation(), raw == null ? 0 : raw[0],
+                raw == null ? 0 : raw[1]);
+        return upright;
+    }
+
+    /** projpane: display 0's real size as it stands now (width, height, density), or null. */
+    @Nullable
+    private int[] headUnitRaw() {
+        try {
+            Context c = shell();
+            DisplayManager dm = c == null ? null : c.getSystemService(DisplayManager.class);
+            android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d == null) return null;
+            android.graphics.Point p = new android.graphics.Point();
+            d.getRealSize(p);
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            d.getRealMetrics(m);
+            return new int[] {p.x, p.y, m.densityDpi};
+        } catch (Throwable unreadable) {
+            return null;
+        }
+    }
+
+    /**
+     * projpane: display 0's real size and density, landscape (the longer side first) whichever way it stands: what a
+     * projection receiver's window takes there, as its phone picture is negotiated (CarPlay's panel size takes the
+     * longer side as its width). An upright head unit never turns a projection pane's display upright. Null when
+     * unreadable.
+     */
+    @Nullable
+    int[] headUnitReal() {
+        int[] raw = headUnitRaw();
+        if (raw == null) return null;
+        int w = Math.max(raw[0], raw[1]);
+        int h = Math.min(raw[0], raw[1]);
+        return PanesContract.validSize(w, h, raw[2]) ? new int[] {w, h, raw[2]} : null;
+    }
+
+    /**
+     * projpane: whether a task of {@code pkg} is on the cluster's projection display (Custom Layouts' Navigator, which
+     * the main app hosts): a pane never takes it from there.
+     */
+    boolean onCluster(@Nullable List<PaneTasks.Root> roots, @Nullable String pkg) {
+        if (roots == null || pkg == null) return false;
+        Context c = shell();
+        DisplayManager dm = c == null ? null : c.getSystemService(DisplayManager.class);
+        if (dm == null) return false;
+        for (PaneTasks.Root r : roots) {
+            if (r.displayId <= 0 || isPaneDisplay(r.displayId) || !r.holdsPackage(pkg)) continue;
+            android.view.Display d = dm.getDisplay(r.displayId);
+            if (d != null && ProjectionApps.isProjectionDisplay(d.getName())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * projpane: a pane lets go of CarPlay's screen (replaced, closed, released): it hears what BYD's bar tells it when
+     * the driver leaves it, so it closes its screen and tells the iPhone the head unit took the screen. Moved to the
+     * head unit's background instead, its screen stayed there unseen, and its icon did nothing (its entry closes itself
+     * while the screen runs). Android Auto's entry brings its own screen forward, so it needs none.
+     */
+    void handOverCarPlay(String why) {
+        Context c = shell();
+        if (c == null) return;
+        try {
+            c.sendBroadcast(ProjectionApps.handOver(LAUNCHER));
+            logger.info("Panes: told CarPlay the head unit took its screen (" + why + ")");
+        } catch (Throwable t) {
+            logger.warn("Panes: CarPlay hand-over not sent: " + t);
+        }
+    }
+
     /**
      * panenav: moves root {@code r} off a pane's display to the head unit's background (host thread). Android 10 puts
      * it behind the head unit's front task; where that call is missing (Android 12+) it goes to the head unit, and the
@@ -510,6 +675,16 @@ public final class PaneHost {
     boolean isPaneDisplay(int displayId) {
         if (displayId <= 0) return false;
         for (int i = 0; i < panes.size(); i++) if (panes.valueAt(i).displayId == displayId) return true;
+        return false;
+    }
+
+    /** paneapps: whether the pane on display {@code displayId} shows now; false for a display that is no pane's. */
+    boolean paneShows(int displayId) {
+        if (displayId <= 0) return false;
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (p.displayId == displayId) return p.shown;
+        }
         return false;
     }
 

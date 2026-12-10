@@ -78,6 +78,7 @@ public class HttpServerPreAuthBodyTest {
         @Override public OutputStream getOutputStream() { return out; }
         @Override public InetAddress getInetAddress() { return remote.getAddress(); }
         @Override public SocketAddress getRemoteSocketAddress() { return remote; }
+        @Override public int getPort() { return remote.getPort(); }
         @Override public int getLocalPort() { return 8080; }
         @Override public InetAddress getLocalAddress() { return InetAddress.getLoopbackAddress(); }
         @Override public void setSoTimeout(int timeout) {}
@@ -172,14 +173,39 @@ public class HttpServerPreAuthBodyTest {
                 wire.consumed <= beforeThirdData + HttpServer.REQUEST_INPUT_BUFFER_BYTES);
     }
 
+    /** The kernel's socket table with the fake loopback client's row (port 50123 to 8080) owned by {@code uid}. */
+    private static void peerOwnedBy(int uid) throws Exception {
+        java.io.File table = java.io.File.createTempFile("tcp6", null);
+        table.deleteOnExit();
+        String row = String.format("   0: 0000000000000000FFFF00000100007F:%04X 0000000000000000FFFF00000100007F:%04X 01"
+                + " 00000000:00000000 00:00000000 00000000 %5d        0 4242 1 0 20 4 30 10 -1\n", 50123, 8080, uid);
+        java.nio.file.Files.write(table.toPath(), ("  sl  local_address remote_address st\n" + row)
+                .getBytes(StandardCharsets.US_ASCII));
+        PeerUid.setTablesForTest(table.getPath());
+        OverDriveApps.setPackagesForTest(new LoopbackPeerAuthTest.FakePackages());
+    }
+
+    @org.junit.After public void restorePeers() {
+        PeerUid.setTablesForTest((String[]) null);
+        OverDriveApps.setPackagesForTest(null);
+    }
+
     @Test public void callersTheRouteAdmitsAndPublicRoutesStillHaveTheirBodiesRead() throws Exception {
         long declared = 300_000;
-        // Loopback with no tunnel headers: the existing loopback rule admits it, so it is read; the
-        // route then answers as before (no such route: 404).
+        // OverDrive's app over loopback with no tunnel headers: the loopback rule admits it, so it is
+        // read; the route then answers as before (no such route: 404).
+        peerOwnedBy(LoopbackPeerAuthTest.MAIN_APP);
         Wire local = new Wire(post("/api/no-such-route", "127.0.0.1:8080", "", declared), declared);
         FakeSocket admitted = serve(local, "127.0.0.1");
         assertEquals(local.headLength() + declared, local.consumed);
         assertTrue(admitted.reply(), admitted.reply().startsWith("HTTP/1.1 404 "));
+
+        // The same request from the shell UID (adb shell, a tunnel helper) has no session: refused unread.
+        peerOwnedBy(OverDriveApps.SHELL_UID);
+        Wire shell = new Wire(post("/api/no-such-route", "127.0.0.1:8080", "", declared), declared);
+        assertTrue(serve(shell, "127.0.0.1").reply().startsWith("HTTP/1.1 401 "));
+        assertTrue(shell.consumed <= shell.headLength() + HttpServer.REQUEST_INPUT_BUFFER_BYTES);
+        peerOwnedBy(LoopbackPeerAuthTest.MAIN_APP);
 
         // A tunnel header turns the loopback rule off: refused unread.
         Wire tunnel = new Wire(post("/api/no-such-route", "127.0.0.1:8080", "X-Forwarded-For: 203.0.113.9\r\n",

@@ -447,7 +447,8 @@
     "trips_range_calibration_save_failed": "Le calibrage n'a pas pu être enregistré",
     "trips_range_calibration_remove_failed": "Le calibrage n'a pas pu être supprimé",
     "trips_analytics_not_initialized": "L'analyse des trajets n'est pas initialisée",
-    "charging_analytics_not_initialized": "L'analyse des recharges n'est pas initialisée"
+    "charging_analytics_not_initialized": "L'analyse des recharges n'est pas initialisée",
+    "vehicle_seat_level_range": "Le niveau doit être un nombre entier de 0 à {0}"
   },
   "notifications": {
     "charging_started": "Recharge démarrée",
@@ -628,7 +629,8 @@
       "verification_failed": "La vérification du paquet a échoué.",
       "install_failed": "L'installation a échoué.",
       "unknown_daemon": "Le service demandé est inconnu.",
-      "generic": "Voir les journaux de l'appareil pour plus de détails."
+      "generic": "Voir les journaux de l'appareil pour plus de détails.",
+      "caller_refused": "OverDrive a refusé cette demande du bot. Redémarrez OverDrive et réessayez."
     },
     "router": {
       "unknown_command": "Commande inconnue. Utilisez /help pour les commandes disponibles."
@@ -675,7 +677,7 @@
       "error": "⚠️ Erreur : {0}"
     },
     "help": {
-      "text": "📖 *Commandes*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Démarrer la surveillance\n`/stop` - Arrêter la surveillance\n`/status` - État du système\n\n*Événements*\n`/events [heures] [page]` - Liste des enregistrements\n`/download <file>` - Télécharger la vidéo\n\n*Services*\n`/daemons` - Liste de tous les services\n`/daemon <name> start|stop`\n\n*Système*\n`/url` - URL du tunnel\n`/update` - Rechercher une mise à jour\n`/backup` - Exporter une sauvegarde des paramètres\n`/backup trips` - Sauvegarde avec l'historique des trajets\n`/where` - Où suis-je garé ?\n`/help` - Ce message"
+      "text": "📖 *Commandes*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Démarrer la surveillance\n`/stop` - Arrêter la surveillance\n`/status` - État du système\n\n*Événements*\n`/events [heures] [page]` - Liste des enregistrements\n`/download <fichier>` - Télécharger la vidéo\n\n*Services*\n`/daemons` - Liste de tous les services\n`/daemon <nom> start|stop`\n\n*Système*\n`/url` - URL du tunnel\n`/update` - Rechercher une mise à jour\n`/backup` - Exporter une sauvegarde des paramètres\n`/backup trips` - Sauvegarde avec l'historique des trajets\n`/where` - Où suis-je garé ?\n`/help` - Ce message"
     },
     "surveillance": {
       "started": "✅ La surveillance a commencé",
@@ -693,7 +695,7 @@
       "start_deferred": "✅ Surveillance activée — elle démarrera quand la voiture sera éteinte"
     },
     "daemon": {
-      "usage": "Utilisation : /daemon <name> start|stop|status\n\nDisponibles : {0}",
+      "usage": "Utilisation : /daemon <nom> start|stop|status\n\nDisponibles : {0}",
       "unknown": "❌ Service inconnu : {0}\n\nDisponibles : {1}",
       "cannot_control_telegram": "⚠️ Le service Telegram ne peut pas être contrôlé via Telegram.",
       "already_running": "ℹ️ {0} est déjà en cours d'exécution.",
@@ -711,7 +713,7 @@
     },
     "events": {
       "invalid_hours": "⚠️ Valeur d'heures invalide. Utilisation : `/events [heures] [page]`\nExemple : `/events 12 2`",
-      "download_usage": "⚠️ Utilisation : `/download <filename>`\nExemple : `/download event_20260113_143022.mp4`",
+      "download_usage": "⚠️ Utilisation : `/download <fichier>`\nExemple : `/download event_20260113_143022.mp4`",
       "directory_missing": "📁 Répertoire des événements introuvable",
       "none_found": "📭 Aucun enregistrement d'événement trouvé",
       "none_recent": "📭 Aucun événement dans les dernières {0} heures",
@@ -780,7 +782,7 @@
       "upload_failed": "⚠️ Impossible d'envoyer le fichier de sauvegarde sur Telegram."
     },
     "sendlog": {
-      "choose": "📄 *Envoyer un journal de service*\n\nChoisissez un service ou utilisez `/sendlog <name>` :",
+      "choose": "📄 *Envoyer un journal de service*\n\nChoisissez un service ou utilisez `/sendlog <nom>` :",
       "daemon_button": "{0}",
       "unknown_daemon": "❌ Service inconnu `{0}`.\nEssayez : {1}",
       "uploading": "⏳ Envoi du journal *{0}*…",
@@ -1563,7 +1565,7 @@
     "mqtt_payload": "Charge utile",
     "mqtt_retain": "Conserver",
     "mqtt_trigger": "Message MQTT",
-    "mqtt_trigger_description": "Se déclenche quand votre broker MQTT publie sur <base>/automation/<channel> (p. ex. depuis Home Assistant). Saisissez le nom du canal (lettres, chiffres, '.', '_' et '-' uniquement) et comparez sa valeur.",
+    "mqtt_trigger_description": "Se déclenche quand votre broker MQTT publie sur <base>/automation/<canal> (p. ex. depuis Home Assistant). Saisissez le nom du canal (lettres, chiffres, '.', '_' et '-' uniquement) et comparez sa valeur.",
     "mqtt_channel": "Canal",
     "mqtt_value": "Valeur",
     "wait_until_description": "Met en pause les actions restantes jusqu'à ce qu'un signal choisi satisfasse une comparaison. Exemple : attendre jusqu'à Vitesse = 0 avant de fermer les vitres. Si le délai expire avant, les actions restantes sont IGNORÉES — l'événement attendu ne s'est jamais produit.",
@@ -1974,11 +1976,11 @@
       "sentry_pipeline_down": "caméra arrêtée",
       "sentry_unknown": "inconnu",
       "btn_walk": "Me guider jusqu'à la voiture",
-      "energy_charged_soc": "+{0}% SoC (recharge)",
-      "energy_used_soc": "−{0}% SoC",
+      "energy_charged_soc": "+{0} % SoC (recharge)",
+      "energy_used_soc": "−{0} % SoC",
       "energy_charged": "{0} kWh rechargés{1}",
       "energy_used": "{0} kWh consommés{1}",
-      "energy_soc_delta": "({0}% SoC)"
+      "energy_soc_delta": "({0} % SoC)"
     }
   },
   "genai": {
@@ -2379,6 +2381,8 @@
       "sent_confirmation_off": "Commande envoyée ; confirmation du véhicule désactivée",
       "lock_state_confirmed": "Verrouillage de la porte conducteur confirmé",
       "unlock_state_confirmed": "Déverrouillage de la porte conducteur confirmé",
+      "unlocked_by_key_button": "La porte conducteur a été déverrouillée avec le bouton de la clé, pas par OverDrive",
+      "unlocked_by_door_handle": "La porte conducteur a été déverrouillée par la poignée, pas par OverDrive",
       "unlock_confirmed_local_cloud_not_sent": "Déverrouillage de la porte conducteur confirmé par commande locale ; commande cloud non envoyée{detail}",
       "unlock_confirmed_without_command_cloud_not_sent": "Déverrouillage de la porte conducteur confirmé sans commande (échec de la commande locale : {failure}) ; commande cloud non envoyée{detail}",
       "unlock_confirmed_via_cloud": "Déverrouillage de la porte conducteur confirmé par commande cloud{detail}",
@@ -2506,6 +2510,7 @@
     "confirm_action": "Confirmer cette action",
     "control_the_car_screen": "Contrôler l'écran de la voiture",
     "control_the_cluster_screen": "Contrôler l'écran du combiné",
+    "export_a_backup": "Exporter une sauvegarde",
     "install_an_update": "Installer une mise à jour",
     "open_trunk": "Ouvrir le coffre",
     "play_sound_in_the_car": "Jouer un son dans la voiture",

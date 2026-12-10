@@ -104,6 +104,12 @@ class CardGlass {
     fun drawBody(c: Canvas) {
         if (rect.isEmpty) return
         c.drawRoundRect(rect, radius, radius, fill)
+        drawEdge(c)
+    }
+
+    /** lv2-weather: the edge alone (lit top, etched sides, dark bottom), over a face that paints the whole panel. */
+    fun drawEdge(c: Canvas) {
+        if (rect.isEmpty) return
         val i = edgeInset
         c.drawRoundRect(i, i, rect.right - i, rect.bottom - i, radius - i, radius - i, edge)
     }

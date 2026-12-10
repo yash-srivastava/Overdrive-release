@@ -142,4 +142,26 @@
     <string name="glass_last_seen_min">%1$d분 전 확인됨</string>
     <string name="glass_last_seen_h">%1$d시간 전 확인됨</string>
     <string name="glass_drive_5min_ago">5분 전</string>
+    <string name="glass_tpl_charge_ring">충전 링</string>
+    <string name="glass_tpl_tyres_regen">타이어 및 재생</string>
+    <string name="glass_tpl_hazard_ahead">앞에 위험 요소가 있습니다</string>
+    <string name="glass_tpl_battery_pack">배터리 팩</string>
+    <string name="glass_tpl_speed_power">속도와 파워</string>
+    <string name="glass_tpl_efficiency">여행 효율성</string>
+    <string name="glass_tpl_battery_rebuilt">배터리 셀</string>
+    <string name="glass_dyn_rpm">%1$d rpm</string>
+    <string name="glass_dyn_slowing">속도를 늦추다</string>
+    <string name="glass_dyn_speeding_up">속도를 높이다</string>
+    <string name="glass_eff_vs_usual">평소 대비 %1$s</string>
+    <string name="glass_seats_empty">아직 저장된 좌석 위치가 없습니다.</string>
+    <string name="glass_seats_empty_hint">좌석 위치 페이지에 저장하세요</string>
+    <string name="glass_seats_waiting">차를 기다리는 중</string>
+    <string name="glass_seats_park">자리를 바꾸려면 주차하세요</string>
+    <string name="glass_seats_unnamed">좌석 위치</string>
+    <string name="glass_seats_position_n">위치 %1$d</string>
+    <string name="glass_seats_car_off">먼저 차 시동을 켜세요</string>
+    <string name="glass_seats_unreachable">차에 닿을 수 없었어요</string>
+    <string name="glass_seats_not_moved">좌석이 움직이지 않았습니다</string>
+    <string name="glass_seats_confirm">좌석 위치 페이지에서 확인하세요</string>
+    <string name="glass_seats_pick_hint">좌석을 이동하려면 하나를 탭하세요.</string>
 </resources>

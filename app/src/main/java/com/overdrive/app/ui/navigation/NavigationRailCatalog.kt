@@ -62,4 +62,8 @@ object NavigationRailCatalog {
     )
 
     val customizableKeys: Set<String> = customizableOptions.mapTo(linkedSetOf()) { it.key }
+
+    // Hidden by the new interface's Simple mode: their web pages are `advanced` in app-shell.js NAV_ITEMS.
+    val advancedKeys: Set<String> =
+        setOf(ASSISTANT, AUTOMATIONS, KEY_MAPPING, ROAD_SENSE, MAP, NETWORK, DIAGNOSTICS)
 }

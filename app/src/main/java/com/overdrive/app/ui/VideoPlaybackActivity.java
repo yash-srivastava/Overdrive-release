@@ -209,8 +209,9 @@ public final class VideoPlaybackActivity extends Activity {
         Uri uri;
         if (libName != null && !libName.trim().isEmpty()) {
             // Library file streams from the daemon over LOOPBACK (127.0.0.1); the auth
-            // middleware's loopback safety net trusts 127.0.0.1 with no tunnel headers, so
-            // no auth cookie is needed (ZoomableVideoView.setVideoURI has no header overload,
+            // middleware's loopback tier trusts this app's own sockets with no tunnel headers
+            // (MediaPlayer fetches http through MediaHTTPConnection in this process), so no
+            // auth cookie is needed (ZoomableVideoView.setVideoURI has no header overload,
             // and the raw endpoint is Range-aware so the MediaPlayer can seek the moov atom).
             uri = Uri.parse(DAEMON_BASE + "/api/audio/library/raw?name=" + Uri.encode(libName));
         } else if (filePath != null && !filePath.trim().isEmpty()) {

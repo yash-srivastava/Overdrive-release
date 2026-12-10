@@ -241,6 +241,10 @@ class GlassWidgetsOverlayService : Service() {
     private var controls = GlassControlsView.State()
     private var road: GlassWidgetsFeed.Road? = null
     private var homeHidden = false
+    // OverDrive's home is in front: it has its own cards (battery, charging, trip...), so ours stay off it in either
+    // mode, and off its app drawer and editors, which are in the same window (main thread)
+    private var ourHome = false
+    private val homeFront = HomeFront.Listener { s -> if (s.front != ourHome) { ourHome = s.front; refreshStack() } }
     private var offline = false
     private var lockHoldUntil = 0L
     private var climateHoldUntil = 0L
@@ -388,6 +392,9 @@ class GlassWidgetsOverlayService : Service() {
             addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
         }
         wakeOn = try { registerReceiver(wakeReceiver, wakeFilter); true } catch (_: Exception) { false }
+        HomeFront.ensure(this)
+        HomeFront.addListener(homeFront)
+        ourHome = HomeFront.state().front
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -445,6 +452,7 @@ class GlassWidgetsOverlayService : Service() {
         // work already posted from the io and feed threads must not bring windows back
         destroyed = true
         if (instance === this) instance = null
+        HomeFront.removeListener(homeFront)
         running = false
         io?.removeCallbacksAndMessages(null)
         feed?.removeCallbacksAndMessages(null)
@@ -1038,14 +1046,15 @@ class GlassWidgetsOverlayService : Service() {
         wantVehicleState = "controls" in ids
         wantCalibrated = "battery" in ids || (need and NEED_RANGE) != 0
         wantAutos = "shortcuts" in ids || s.floating
-        val hidden = homeHidden || snapshot?.reversing == true
+        val away = GlassHomeRule.awayFromScreen(homeHidden, ourHome)
+        val hidden = away || snapshot?.reversing == true
         sf.setHidden(hidden)
         customHost?.let { it.setHidden(hidden); setCustomTouchable(!hidden) }
         if (hidden) closePicker()
         val wasHidden = feedHidden
-        feedHidden = homeHidden
+        feedHidden = away
         // back on screen after a slow hidden poll: fresh figures now rather than in up to ten seconds
-        if (wasHidden && !homeHidden) feed?.post { pollSummary(); if (wantCalibrated) refreshCalibrated() }
+        if (wasHidden && !away) feed?.post { pollSummary(); if (wantCalibrated) refreshCalibrated() }
         setTouchable(!hidden && (if (customHost == null) ids.isNotEmpty() else ids.any { !GlassWidgets.isCustom(it) }))
         // the live poll feeds the drive trace, drive dynamics and the power widget's blind-spot zones;
         // custom widgets that read live signals get it once a second (or with whichever runs faster)

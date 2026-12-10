@@ -47,7 +47,8 @@ public class SurveillanceApiHandler {
                 JSONObject report = new JSONObject(body == null ? "{}" : body);
                 com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
                         report.optString("state", ""), report.optLong("samples", 0L),
-                        report.optString("sensor", ""));
+                        report.optString("sensor", ""), report.optString("path", ""),
+                        report.optDouble("rateHz", 0.0));
             } catch (Exception e) {
                 HttpResponse.sendJsonError(out, "Invalid JSON");
                 return true;
@@ -745,6 +746,12 @@ public class SurveillanceApiHandler {
         // the user's own platform declaration.
         config.put("di5ParkedKeepAlive",
                 survConfig.optBoolean("di5ParkedKeepAlive", false));
+        // BYD100F (#1911): parked Surveillance opens the camera only with this experimental
+        // opt-in (default off). The row is shown only where the gate applies.
+        config.put("byd100fParkedSentrySupported",
+                com.overdrive.app.camera.DiLink100Platform.isByd100f());
+        config.put("byd100fParkedSentry", survConfig.optBoolean(
+                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false));
         // Opt-in DiLink 5 assist-off profile (per control, all default OFF). The
         // preferences live in the "vehicle" section next to the model selection
         // they depend on. assistOffAvailable is true only in DiLink 5 mode with
@@ -754,6 +761,9 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                 .fromVehicle(vehicleConfig).toJson();
+        assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
+                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
+                        .whileDrivingFromVehicle(vehicleConfig));
         config.put("assistOff", assistOffJson);
         config.put("assistOffAvailable",
                 com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
@@ -961,6 +971,8 @@ public class SurveillanceApiHandler {
                 // Recording engine (Camera probe): what the running pipeline uses and why.
                 com.overdrive.app.surveillance.GpuSurveillancePipeline enginePipeline =
                     CameraDaemon.getGpuPipeline();
+                config.put("recordingEngineCpu",
+                    com.overdrive.app.surveillance.RecordingEngine.prefersCpu());
                 if (enginePipeline != null) {
                     config.put("recordingEngineActive", enginePipeline.getRecordingEngineActive());
                     String engineWhy = enginePipeline.getRecordingEngineWhy();
@@ -1029,6 +1041,22 @@ public class SurveillanceApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
     
+    /**
+     * Restarts the camera service after a web recording-engine change, through the daemon's
+     * trip-safe restart (the watchdog relaunches it). Delayed so the reply reaches the page.
+     */
+    private static void restartForRecordingEngine() {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            CameraDaemon.requestProcessRestartPreservingTrip("recording engine changed in the web settings");
+        }, "RecEngineRestart");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private static void handleConfigPost(OutputStream out, String body) throws Exception {
         GpuSurveillancePipeline gpuPipeline = CameraDaemon.getGpuPipeline();
 
@@ -1142,6 +1170,7 @@ public class SurveillanceApiHandler {
             }
             
             boolean configChanged = false;
+            boolean engineRestart = false;
             boolean reconcileOperatingMode = false;
             boolean reconcileDi5CloudKeepAlive = false;
 
@@ -1796,6 +1825,37 @@ public class SurveillanceApiHandler {
                 reconcileDi5CloudKeepAlive = true;
             }
 
+            // BYD100F parked Surveillance opt-in (#1911, Experimental). Pure persist: the
+            // ACC-OFF dispatch and every parked arm path read it fresh, so it applies from the
+            // next switch-off (or daemon restart while parked). Only a real boolean is accepted.
+            if (configJson.has(com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN)) {
+                Object raw = configJson.opt(
+                        com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN);
+                if (!(raw instanceof Boolean)) {
+                    HttpResponse.sendJsonError(out,
+                            "BYD100F parked surveillance setting must be a boolean");
+                    return;
+                }
+                boolean optIn = (Boolean) raw;
+                boolean persisted =
+                        com.overdrive.app.config.UnifiedConfigManager.updateValues(
+                                "surveillance",
+                                java.util.Collections.singletonMap(
+                                        com.overdrive.app.camera.Byd100fParkedSentryGate
+                                                .KEY_OPT_IN,
+                                        optIn));
+                if (!persisted) {
+                    CameraDaemon.log("Failed to persist "
+                            + com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN
+                            + "=" + optIn);
+                    HttpResponse.sendJsonError(out,
+                            "Failed to save BYD100F parked surveillance setting");
+                    return;
+                }
+                CameraDaemon.log("BYD100F parked surveillance opt-in (Experimental, #1911) set to: "
+                        + optIn + " (applies from the next switch-off)");
+            }
+
             // DiLink 5 parked keep-alive (Experimental). Pure persist: the lease
             // in acc_sentry_daemon re-reads this on its next 10 s parked tick (so
             // OFF releases within one tick) and on the next ACC-OFF transition.
@@ -1846,7 +1906,7 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw: bool}}.
+            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw|whileDriving: bool}}.
             // Pure persist into the "vehicle" section; the app-process applier re-reads
             // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
             // explicitly confirmed Sealion 7 selection, so an off-platform preference is
@@ -1864,10 +1924,18 @@ public class SurveillanceApiHandler {
                                     assistOff.optBoolean(control.key(), false));
                         }
                     }
+                    String whileDriving =
+                            com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING;
+                    if (assistOff.has(whileDriving)) {
+                        assistOffValues.put(
+                                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
+                                        .KEY_WHILE_DRIVING,
+                                assistOff.optBoolean(whileDriving, false));
+                    }
                 }
                 if (assistOffValues.isEmpty()) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms, slw");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
                     return;
                 }
                 boolean persisted = com.overdrive.app.config.UnifiedConfigManager
@@ -2361,18 +2429,22 @@ public class SurveillanceApiHandler {
                 configChanged = true;
             }
             // Recording engine: "cpu" / "gpu"; anything else = platform default.
-            // Persist-only like the lane above: applies on the next camera restart.
+            // Like the app's Camera Mapping switch, a change that flips the engine in
+            // effect restarts the camera service (trip-safe) once the reply is sent:
+            // the camera reader and encoder are chosen when the camera opens.
             if (configJson.has("recordingEngine")) {
                 String engine = com.overdrive.app.surveillance.RecordingEngine
                     .normalize(configJson.optString("recordingEngine", ""));
+                boolean wasCpu = com.overdrive.app.surveillance.RecordingEngine.prefersCpu();
                 if (!com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngineMode(engine)) {
                     CameraDaemon.log("Failed to persist recordingEngine=" + engine);
                     HttpResponse.sendJsonError(out,
                         Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
+                engineRestart = com.overdrive.app.surveillance.RecordingEngine.prefersCpu() != wasCpu;
                 CameraDaemon.log("recordingEngine set to " + (engine.isEmpty() ? "auto" : engine)
-                    + " (takes effect on next camera restart)");
+                    + (engineRestart ? " (restarting the camera service)" : " (no change in effect)"));
                 configChanged = true;
             }
             if (configJson.has("clearManualCameraId")
@@ -2590,7 +2662,12 @@ public class SurveillanceApiHandler {
                 CameraDaemon.reconcileDi5CloudKeepAliveFromConfig();
             }
             
-            HttpResponse.sendJsonSuccess(out);
+            if (engineRestart) {
+                HttpResponse.sendJson(out, "{\"success\":true,\"restarting\":true}");
+                restartForRecordingEngine();
+            } else {
+                HttpResponse.sendJsonSuccess(out);
+            }
             
         } catch (Exception e) {
             CameraDaemon.log("Error applying surveillance config: " + e.getMessage());

@@ -12,6 +12,16 @@
         return key;
     }
 
+    // Number with the app language's decimal mark ("12,3" in French).
+    function num(value, decimals) {
+        try {
+            if (window.BYD && BYD.units && typeof BYD.units.num === 'function') {
+                return BYD.units.num(value, decimals);
+            }
+        } catch (e) {}
+        return value.toFixed(decimals);
+    }
+
     // Date and time in the app language and the head unit's 12/24 h setting.
     function dateTime(ms) {
         var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
@@ -331,6 +341,7 @@
             if (!s) return;
             this.setValue('genAiProvider', s.provider || 'openai');
             this.setValue('genAiBaseUrl', s.baseUrl || DEFAULT_URLS[s.provider] || '');
+            this.setValue('genAiHeaders', this.headersToText(s.customHeaders));
             this.setValue('genAiModel', s.model || '');
             this.setValue('genAiRealtimeModel', s.realtimeModel || '');
             this.setValue('genAiMaxTokens', s.maxOutputTokens || 1200);
@@ -584,14 +595,47 @@
             }
         },
 
+        headersToText: function (headers) {
+            if (!headers || typeof headers !== 'object') return '';
+            var lines = [];
+            for (var name in headers) {
+                if (!Object.prototype.hasOwnProperty.call(headers, name)) continue;
+                var value = headers[name];
+                // Only names come back from the daemon; a blank value keeps the saved one.
+                lines.push(value == null || String(value) === ''
+                    ? name + ':'
+                    : name + ': ' + value);
+            }
+            return lines.join('\n');
+        },
+
+        textToHeaders: function (text) {
+            var headers = {};
+            var lines = String(text || '').split(/\r?\n/);
+            for (var i = 0; i < lines.length; i++) {
+                var line = lines[i].trim();
+                if (!line) continue;
+                var at = line.indexOf(':');
+                if (at <= 0) return null;
+                var name = line.slice(0, at).trim();
+                var value = line.slice(at + 1).trim();
+                if (!name) return null;
+                headers[name] = value;
+            }
+            return headers;
+        },
+
         configPayload: function () {
+            var headers = this.textToHeaders(this.value('genAiHeaders'));
+            if (!headers) return null;
             var payload = {
                 enabled: !!document.getElementById('genAiEnabled').checked,
                 provider: this.value('genAiProvider'),
                 baseUrl: this.value('genAiBaseUrl'),
                 model: this.value('genAiModel'),
                 realtimeModel: this.value('genAiRealtimeModel'),
-                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 1200
+                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 1200,
+                customHeaders: headers
             };
             var key = this.value('genAiApiKey').trim();
             if (key) payload.apiKey = key;
@@ -600,13 +644,18 @@
 
         saveConfig: function () {
             var self = this;
+            var payload = this.configPayload();
+            if (!payload) {
+                this.toast(t('genai.custom_headers_invalid'), 'error');
+                return;
+            }
             this.cancelChat('Provider settings changed', true);
             this.stopVoice('Provider settings changed', true);
             this.setButtonBusy('genAiSaveBtn', true, t('genai.saving'));
             return this.request('/api/genai/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(this.configPayload())
+                body: JSON.stringify(payload)
             }).then(function (status) {
                 self.statusSaves = (self.statusSaves || 0) + 1;
                 self.status = status;
@@ -2540,14 +2589,14 @@
                     if (item.distanceKm != null) {
                         var distance = Number(item.distanceKm);
                         if (isFinite(distance)) {
-                            detailParts.push(t('genai.history_km', { value: distance.toFixed(1) }));
+                            detailParts.push(t('genai.history_km', { value: num(distance, 1) }));
                         }
                     }
                     if (item.energyUsedKwh != null) {
                         var tripEnergy = Number(item.energyUsedKwh);
                         if (isFinite(tripEnergy)) {
                             detailParts.push(
-                                t('genai.history_kwh', { value: tripEnergy.toFixed(1) }));
+                                t('genai.history_kwh', { value: num(tripEnergy, 1) }));
                         }
                     }
                     if (item.overallScore != null) {
@@ -2561,14 +2610,14 @@
                         var chargeEnergy = Number(item.energyAdded);
                         if (isFinite(chargeEnergy)) {
                             detailParts.push(
-                                t('genai.history_kwh', { value: chargeEnergy.toFixed(1) }));
+                                t('genai.history_kwh', { value: num(chargeEnergy, 1) }));
                         }
                     }
                     if (item.peakPower != null) {
                         var peakPower = Number(item.peakPower);
                         if (isFinite(peakPower)) {
                             detailParts.push(
-                                t('genai.history_kw_peak', { value: peakPower.toFixed(1) }));
+                                t('genai.history_kw_peak', { value: num(peakPower, 1) }));
                         }
                     }
                     if (item.startSoc != null && item.endSoc != null) {
@@ -2697,7 +2746,7 @@
                     meta.className = 'ai-result-meta';
                     var rating = Number(item.ratingAvg || 0);
                     meta.textContent = (isFinite(rating) && rating > 0
-                        ? rating.toFixed(1) + '★ · ' : '')
+                        ? num(rating, 1) + '★ · ' : '')
                         + t('genai.community_downloads', { count: item.downloadCount || 0 });
                     card.appendChild(meta);
                     var controls = document.createElement('div');

@@ -81,7 +81,7 @@ public class DashboardFreshnessAssetTest {
         assertTrue(page.contains(
                 "setText('dash12v', batteryFresh"));
         assertTrue(core.contains("status.battery.isStale !== true"));
-        assertTrue(core.contains("? voltage.toFixed(1) + 'V' : '--'"));
+        assertTrue(core.contains("? BYD.units.num(voltage, 1) + 'V' : '--'"));
         assertTrue(page.contains("var climateKnown = remoteKnown || localKnown"));
         assertTrue(page.contains(": '--';"));
         assertTrue(page.contains("setStatusHealth: function(state)"));

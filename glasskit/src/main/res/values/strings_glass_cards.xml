@@ -28,6 +28,7 @@
     <string name="glass_card_target">Charge target</string>
     <string name="glass_card_lock">Lock</string>
     <string name="glass_card_boot">Boot</string>
+    <string name="glass_card_clock">Clock</string>
     <string name="glass_card_windows">Windows</string>
     <string name="glass_card_find_car">Find car</string>
     <string name="glass_card_app">App</string>
@@ -100,6 +101,8 @@
     <string name="glass_card_bt">BT</string>
     <string name="glass_card_nothing_playing">Nothing playing</string>
     <string name="glass_card_open_music">Tap to open your music</string>
+    <!-- Nothing playing, with the music app the card opens: "Tap to open Radio" -->
+    <string name="glass_card_open_app">Tap to open %1$s</string>
 
     <!-- Trip -->
     <string name="glass_card_live">Live</string>
@@ -169,6 +172,14 @@
     <!-- A key's state line for a few seconds after its command did not happen -->
     <string name="glass_card_not_confirmed">Not confirmed</string>
     <string name="glass_card_not_on_car">Not on this car</string>
+    <!-- A tap on a car control while the launcher can't reach the OverDrive app: nothing was sent (nor will be later).
+         A full form where it fits, a short one on a small key. -->
+    <string name="glass_card_waiting_core">Waiting for OverDrive…</string>
+    <string name="glass_card_waiting_short">Waiting…</string>
+    <!-- While the OverDrive app is away, a card's readings are captioned with the time they were taken (after the card's
+         name, in its small capitals): %1$s is "18:42", "6:42 PM", "Tue 18:42" or "3 Dec". The weather card says when its
+         forecast is from the same way once it is old. -->
+    <string name="glass_card_as_of">As of %1$s</string>
     <!-- The car's own controls (locks, boot, windows, lights) work only in P: a short form on a key, a full one on the card -->
     <string name="glass_card_parked_only">Parked only</string>
     <string name="glass_card_when_parked">Available when parked</string>
@@ -213,6 +224,75 @@
     <string name="glass_card_shortcut_gone">Removed</string>
     <string name="glass_card_seat_blocked">Seats can\'t move now</string>
     <string name="glass_card_no_seats">No saved positions</string>
+
+    <!-- Weather (lv2-weather): the card's name, conditions (WMO codes), labels and empty states -->
+    <string name="glass_card_weather">Weather</string>
+    <string name="glass_card_wx_sunny">Sunny</string>
+    <string name="glass_card_wx_clear">Clear</string>
+    <string name="glass_card_wx_mostly_sunny">Mostly sunny</string>
+    <string name="glass_card_wx_mostly_clear">Mostly clear</string>
+    <string name="glass_card_wx_partly_cloudy">Partly cloudy</string>
+    <string name="glass_card_wx_cloudy">Cloudy</string>
+    <string name="glass_card_wx_fog">Fog</string>
+    <string name="glass_card_wx_freezing_fog">Freezing fog</string>
+    <string name="glass_card_wx_light_drizzle">Light drizzle</string>
+    <string name="glass_card_wx_drizzle">Drizzle</string>
+    <string name="glass_card_wx_freezing_drizzle">Freezing drizzle</string>
+    <string name="glass_card_wx_light_rain">Light rain</string>
+    <string name="glass_card_wx_rain">Rain</string>
+    <string name="glass_card_wx_heavy_rain">Heavy rain</string>
+    <string name="glass_card_wx_freezing_rain">Freezing rain</string>
+    <string name="glass_card_wx_light_snow">Light snow</string>
+    <string name="glass_card_wx_snow">Snow</string>
+    <string name="glass_card_wx_heavy_snow">Heavy snow</string>
+    <string name="glass_card_wx_snow_grains">Snow grains</string>
+    <string name="glass_card_wx_light_showers">Light showers</string>
+    <string name="glass_card_wx_showers">Showers</string>
+    <string name="glass_card_wx_heavy_showers">Heavy showers</string>
+    <string name="glass_card_wx_snow_showers">Snow showers</string>
+    <string name="glass_card_wx_thunder">Thunderstorm</string>
+    <string name="glass_card_wx_thunder_hail">Thunder and hail</string>
+    <!-- The hourly strip's first column -->
+    <string name="glass_card_weather_now">Now</string>
+    <!-- Today's high and low, e.g. "H 31°" "L 24°" -->
+    <string name="glass_card_weather_high">H %1$s</string>
+    <string name="glass_card_weather_low">L %1$s</string>
+    <string name="glass_card_weather_today">Today</string>
+    <string name="glass_card_weather_feels">Feels like</string>
+    <string name="glass_card_weather_wind">Wind</string>
+    <string name="glass_card_weather_humidity">Humidity</string>
+    <string name="glass_card_weather_uv">UV index</string>
+    <string name="glass_card_weather_rain">Rain</string>
+    <string name="glass_card_weather_air">Air quality</string>
+    <string name="glass_card_weather_sunrise">Sunrise</string>
+    <string name="glass_card_weather_sunset">Sunset</string>
+    <!-- How old the forecast is, when it is not fresh -->
+    <string name="glass_card_weather_age_min">%1$d min ago</string>
+    <string name="glass_card_weather_age_h">%1$d h ago</string>
+    <string name="glass_card_weather_waiting">Waiting for the car\'s location</string>
+    <string name="glass_card_weather_loading">Getting the forecast</string>
+    <string name="glass_card_weather_offline">No forecast while offline</string>
+    <string name="glass_card_weather_none">Weather isn\'t here yet</string>
+    <string name="glass_card_uv_low">Low</string>
+    <string name="glass_card_uv_moderate">Moderate</string>
+    <string name="glass_card_uv_high">High</string>
+    <string name="glass_card_uv_very_high">Very high</string>
+    <string name="glass_card_uv_extreme">Extreme</string>
+    <string name="glass_card_aqi_good">Good</string>
+    <string name="glass_card_aqi_moderate">Moderate</string>
+    <string name="glass_card_aqi_sensitive">Unhealthy for some</string>
+    <string name="glass_card_aqi_unhealthy">Unhealthy</string>
+    <string name="glass_card_aqi_very_unhealthy">Very unhealthy</string>
+    <string name="glass_card_aqi_hazardous">Hazardous</string>
+    <!-- Compass points the wind blows from -->
+    <string name="glass_card_wind_n">N</string>
+    <string name="glass_card_wind_ne">NE</string>
+    <string name="glass_card_wind_e">E</string>
+    <string name="glass_card_wind_se">SE</string>
+    <string name="glass_card_wind_s">S</string>
+    <string name="glass_card_wind_sw">SW</string>
+    <string name="glass_card_wind_w">W</string>
+    <string name="glass_card_wind_nw">NW</string>
 
     <!-- Widget Builder -->
     <string name="glass_card_my_widget">My widget</string>

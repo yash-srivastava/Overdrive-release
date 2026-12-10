@@ -994,7 +994,7 @@ BYD.performance = {
 
     _formatOne(value) {
         if (!isFinite(value)) return '--';
-        return value.toFixed(1).replace(/\.0$/, '');
+        return this._localNum(value, 0, 1);
     },
     
     async fetchData() {
@@ -1155,7 +1155,7 @@ BYD.performance = {
         if (el) {
             if (typeof value === 'number' && !isNaN(value)) {
                 // Format number: show 1 decimal place, remove trailing .0
-                el.textContent = value.toFixed(1).replace(/\.0$/, '') + (suffix || '');
+                el.textContent = this._localNum(value, 0, 1) + (suffix || '');
             } else if (value === '--' || value == null || value === '') {
                 // Placeholder value
                 el.textContent = '--' + (suffix || '');
@@ -1501,7 +1501,7 @@ BYD.performance = {
 
                 this._drawHoverPoint(ctx, x, y, s.color, 6);
 
-                tooltipData.push({ label: s.label, value: value.toFixed(1), color: s.color });
+                tooltipData.push({ label: s.label, value: this._localNum(value, 1, 1), color: s.color });
             }
         });
         
@@ -3096,21 +3096,24 @@ BYD.performance = {
         }
         var modelId = modelSel ? modelSel.value : '';
 
+        // fetch(), not XMLHttpRequest: the app's WebView re-sends an XHR POST as a GET, so
+        // the model and capacity picked here on the head unit were never saved.
         function postJson(url, payload, successKey, done) {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', url, true);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.onload = function() {
-                var data;
-                try { data = JSON.parse(xhr.responseText); } catch (_) { data = {}; }
-                if (xhr.status >= 200 && xhr.status < 300 && data[successKey] === true) {
-                    done(null);
-                } else {
-                    done(data.error || ('HTTP ' + xhr.status));
-                }
-            };
-            xhr.onerror = function() { done(BYD.i18n.t('errors.network')); };
-            xhr.send(JSON.stringify(payload));
+            fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                credentials: 'same-origin'
+            }).then(function(response) {
+                return response.json().then(function(data) { return data || {}; }, function() { return {}; })
+                    .then(function(data) {
+                        if (response.ok && data[successKey] === true) {
+                            done(null);
+                        } else {
+                            done(data.error || ('HTTP ' + response.status));
+                        }
+                    });
+            }, function() { done(BYD.i18n.t('errors.network')); });
         }
 
         function finish(error) {
@@ -3162,17 +3165,18 @@ BYD.performance = {
 
     resetSohCapacityToAuto: function() {
         var self = this;
-        var xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/performance/soh/nominal', true);
-        xhr.setRequestHeader('Content-Type', 'application/json');
-        xhr.onload = function() {
+        // fetch(), not XMLHttpRequest (the app's WebView turns an XHR POST into a GET)
+        fetch('/api/performance/soh/nominal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nominalKwh: null }),
+            credentials: 'same-origin'
+        }).then(function() {
             self.closeSohCapacityModal();
             self.fetchSohStatus();
-        };
-        xhr.onerror = function() {
+        }, function() {
             self.closeSohCapacityModal();
-        };
-        xhr.send(JSON.stringify({ nominalKwh: null }));
+        });
     },
 
     async resetSoh() {

@@ -70,6 +70,11 @@ public class ModelsApiHandler {
             new ConcurrentHashMap<>();
     private static final Object MODEL_SELECTION_LOCK = new Object();
 
+    static {
+        // A folder made owner-only by an earlier version stays that way until the next download; open it now.
+        openToApps(new File(MODELS_DIR));
+    }
+
     public static final class SelectedModelConfigUnavailableException
             extends IllegalStateException {
         SelectedModelConfigUnavailableException(Throwable cause) {
@@ -258,6 +263,7 @@ public class ModelsApiHandler {
         File cache = new File(MANIFEST_REMOTE_CACHE);
         File parent = cache.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
+        openToApps(parent);
 
         File tmp = new File(parent, cache.getName() + ".tmp");
         try (FileOutputStream fos = new FileOutputStream(tmp)) {
@@ -295,7 +301,9 @@ public class ModelsApiHandler {
             selectedModelId = null;
             modelSource = VehicleModelSelection.SOURCE_UNSET;
         }
-        String modelId = selectedModelId != null ? selectedModelId : defaultId;
+        String modelId = selectedModelId != null
+                ? selectedModelId
+                : displayFallback(rawModelId, manifest, defaultId);
         JSONObject response = new JSONObject();
         response.put("modelId", modelId);
         response.put("selectedModelId",
@@ -309,6 +317,19 @@ public class ModelsApiHandler {
         // notifications page reads this field to paint the LHD/RHD picker.
         response.put("driveSide", vehicle.optString("driveSide", "rhd"));
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /**
+     * The car to draw when the owner hasn't confirmed one: the config's own model when the manifest has it (the
+     * platform's default, written unconfirmed: the Sealion 7 on DiLink 5, the Seal elsewhere), else the manifest's
+     * default. The OverDrive Launcher draws the config's model too, so every car picture shows the same car; without
+     * this a DiLink 5 car's web page and cluster showed a Seal while its launcher showed a Sealion 7.
+     * {@code selectedModelId} stays null: camera and battery logic never take this for the owner's choice.
+     */
+    public static String displayFallback(String rawModelId, JSONObject manifest, String defaultId) {
+        String raw = rawModelId != null ? rawModelId.trim() : "";
+        if (!raw.isEmpty() && (manifest == null || findModel(manifest, raw) != null)) return raw;
+        return defaultId;
     }
 
     /**
@@ -480,6 +501,13 @@ public class ModelsApiHandler {
             HttpResponse.sendJsonError(out, Messages.get("errors.models_nothing_to_update"));
             return;
         }
+        // What the save changes, for the log line below (a pick that never reaches the daemon leaves none).
+        JSONObject before;
+        try {
+            before = UnifiedConfigManager.getVehicle();
+        } catch (Throwable unreadable) {
+            before = new JSONObject();
+        }
         final boolean changesModelSelection = modelSelectionChanged;
         final boolean changesNominal = nominalChangeRequested;
         final double replacementNominal = requestedNominalKwh;
@@ -563,7 +591,40 @@ public class ModelsApiHandler {
             }
         }
 
+        logger.info(TAG + ": vehicle saved: " + vehicleChange(before, patch));
         HttpResponse.sendJson(out, "{\"ok\":true}");
+    }
+
+    /** The vehicle settings in {@code patch}, each with its value {@code before} it: "color #E8E8EC -> #1E3A5F". */
+    static String vehicleChange(JSONObject before, JSONObject patch) {
+        StringBuilder sb = new StringBuilder();
+        for (String key : new String[] {"modelId", "modelSource", "color", "interior", "driveSide", "nominalKwh"}) {
+            if (!patch.has(key)) continue;
+            String now = String.valueOf(patch.opt(key));
+            String was = before != null && before.has(key) ? String.valueOf(before.opt(key)) : "unset";
+            // "" is the model's own interior
+            if (now.isEmpty()) now = "default";
+            if (was.isEmpty()) was = "default";
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(key).append(' ').append(was.equals(now) ? now + " (unchanged)" : was + " -> " + now);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * The models folder as the apps need it: the main app's own renderer (the dashboard's car, Custom Layouts) reads a
+     * downloaded model straight from it, so the folder must be searchable by others, not just the file readable. The
+     * daemon's umask may make a fresh folder owner-only, which left a downloaded model (the Sealion 7 and every other
+     * model but the bundled Seal) on its stock picture there. Best effort: a folder the daemon doesn't own stays as is.
+     */
+    static void openToApps(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        try {
+            dir.setReadable(true, false);
+            dir.setExecutable(true, false);
+        } catch (Throwable t) {
+            logger.warn(TAG + ": could not open " + dir + " to apps: " + t.getMessage());
+        }
     }
 
     /** Returns true when the GLB exists in the persistent download cache. */
@@ -836,6 +897,7 @@ public class ModelsApiHandler {
             logger.warn(TAG + ": mkdir failed for " + MODELS_DIR);
             return;
         }
+        openToApps(modelsDir);
 
         File tmp = new File(modelsDir, fileName + ".tmp");
         File dest = new File(modelsDir, fileName);
@@ -1055,6 +1117,13 @@ public class ModelsApiHandler {
     }
 
     private static void notifyDownloaded(String id) {
+        // Custom Layouts' feed shows the bundled stand-in until the selected model is on disk: it reads the model
+        // again now rather than at its next 30 s re-read.
+        try {
+            com.overdrive.app.customlayouts.daemon.feed.CustomLayoutsFeed.invalidate();
+        } catch (Throwable t) {
+            logger.warn(TAG + ": Custom Layouts refresh failed: " + t.getMessage());
+        }
         DownloadListener l = downloadListener;
         if (l == null) return;
         try {

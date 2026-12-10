@@ -30,7 +30,12 @@ import com.overdrive.rails.bar.BarContract;
  * </ul>
  *
  * Touches and keys go straight to the {@link Sink} on this window thread, as the window's input queue batched them
- * (one MotionEvent per input frame). Window thread only.
+ * (one MotionEvent per input frame). A window can be made untouchable (FLAG_NOT_TOUCHABLE), passing every touch to the
+ * window under it: the bar's edge strip while BYD's own screen is up. Window thread only.
+ *
+ * <p>lv2-reverse: the bar's window can also paint a plain cover under the launcher's surface ({@link #setCover}), over
+ * BYD's own bar parked below it while BYD's camera view holds ours away; it may swallow the touches then, so none
+ * reaches BYD's bar under it.
  */
 final class BarWindows {
     interface Sink {
@@ -44,6 +49,9 @@ final class BarWindows {
 
         void systemUi(int visibility);
     }
+
+    /** lv2-reverse: the cover's paint, black like the panel's edge below the overscan and most camera pictures. */
+    static final int COVER_COLOR = 0xFF000000;
 
     /** WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL (hidden in the SDK). */
     static final int TYPE_NAVIGATION_BAR_PANEL = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 24;
@@ -69,7 +77,18 @@ final class BarWindows {
      * resizes it. Throws when the window manager refuses it.
      */
     void show(int id, Rect frame, int parentLeft, int parentTop) {
+        show(id, frame, parentLeft, parentTop, true);
+    }
+
+    /**
+     * {@link #show(int, Rect, int, int)}, taking touches or not: an untouchable window passes every touch through to
+     * the window under it (the bar's edge strip while BYD's own screen is up, see {@link BarNativeScreens}).
+     */
+    void show(int id, Rect frame, int parentLeft, int parentTop, boolean touchable) {
         Slot s = slots[id];
+        s.touchable = touchable;
+        s.parentLeft = parentLeft;
+        s.parentTop = parentTop;
         WindowManager.LayoutParams lp = s.params(frame, parentLeft, parentTop);
         if (!s.added) {
             if (s.root == null) s.build();
@@ -95,6 +114,32 @@ final class BarWindows {
         if (s.root.getSystemUiVisibility() != visibility) s.root.setSystemUiVisibility(visibility);
     }
 
+    /**
+     * Window id takes touches again, or passes them through to the window under it, staying where it is and keeping
+     * its surface (a slide the launcher is drawing goes on undisturbed). Nothing to do for a window not added.
+     */
+    void setTouchable(int id, boolean touchable) {
+        Slot s = slots[id];
+        if (s.touchable == touchable) return;
+        s.touchable = touchable;
+        if (!s.added || s.root == null) return;
+        wm.updateViewLayout(s.root, s.params(s.frame, s.parentLeft, s.parentTop));
+        if (listenerFieldMissing && id == BarContract.SURFACE_BAR) {
+            s.root.setOnSystemUiVisibilityChangeListener(sink::systemUi);
+        }
+    }
+
+    /**
+     * lv2-reverse: window id paints a plain cover under its surface (seen wherever the launcher draws nothing, as over
+     * a slid-away bar), and, with {@code swallow}, takes every touch that starts on it without passing it on.
+     */
+    void setCover(int id, boolean cover, boolean swallow) {
+        Slot s = slots[id];
+        s.cover = cover;
+        s.swallow = swallow;
+        if (s.coverView != null) s.coverView.setVisibility(cover ? View.VISIBLE : View.GONE);
+    }
+
     /** Hides window id and frees its surface, keeping the window for a fast show. */
     void hide(int id) {
         Slot s = slots[id];
@@ -112,6 +157,7 @@ final class BarWindows {
         }
         s.root = null;
         s.view = null;
+        s.coverView = null;
     }
 
     void removeAll() {
@@ -146,9 +192,17 @@ final class BarWindows {
         final int id;
         Root root;
         SurfaceView view;
+        /** lv2-reverse: the plain cover under the surface, and whether touches that start on the window stop here. */
+        View coverView;
+        boolean cover;
+        boolean swallow;
         boolean added;
         int generation;
         final Rect frame = new Rect();
+        /** Takes touches (false: FLAG_NOT_TOUCHABLE, every touch goes to the window under it). */
+        boolean touchable = true;
+        int parentLeft;
+        int parentTop;
 
         Slot(int id) {
             this.id = id;
@@ -156,6 +210,13 @@ final class BarWindows {
 
         void build() {
             root = new Root(context, id);
+            // lv2-reverse: drawn in the window's own surface, so under the SurfaceView's (on top): it shows only where
+            // the launcher draws nothing.
+            coverView = new View(context);
+            coverView.setBackgroundColor(COVER_COLOR);
+            coverView.setVisibility(cover ? View.VISIBLE : View.GONE);
+            root.addView(coverView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
             view = new SurfaceView(context);
             view.setZOrderOnTop(true);
             SurfaceHolder holder = view.getHolder();
@@ -189,6 +250,7 @@ final class BarWindows {
             int flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                     | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH;
+            if (!touchable) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             if (id == BarContract.SURFACE_BAR) {
                 flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
             } else {
@@ -223,10 +285,12 @@ final class BarWindows {
         }
     }
 
-    /** The window's root: hands every touch and key to the sink, draws nothing. */
+    /** The window's root: hands every touch and key to the sink, draws nothing (but the cover, when it is on). */
     @SuppressLint("ViewConstructor")
     private final class Root extends FrameLayout {
         private final int id;
+        /** lv2-reverse: the gesture under way started on the cover while it swallowed touches. */
+        private boolean swallowing;
 
         Root(Context c, int id) {
             super(c);
@@ -238,6 +302,9 @@ final class BarWindows {
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
+            // lv2-reverse: decided once per gesture, so the launcher never gets half of one
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) swallowing = slots[id].swallow;
+            if (swallowing) return true;
             sink.touch(id, ev);
             return true;
         }

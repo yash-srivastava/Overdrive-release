@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import com.overdrive.app.rails.host.RailsExtensions;
 import com.overdrive.app.util.ScratchRoot;
 import com.overdrive.rails.RailsContract;
+import com.overdrive.rails.RailsSigners;
 import com.overdrive.rails.bundle.BundleContract;
 import com.overdrive.rails.bundle.BundleStatus;
 import com.overdrive.rails.bundle.IBundleListener;
@@ -47,12 +48,19 @@ import java.util.function.Supplier;
  *   The head unit's home is never disabled, and turning the launcher off hands HOME back first, so the launcher is
  *   never the only HOME.</li>
  *   <li><b>The main app removed.</b> HOME goes back to the head unit's home and the launcher is turned off.</li>
+ *   <li><b>A contributor's build (lv2-contribcore).</b> A main app that carries no launcher, signed with its own key,
+ *   accepts the official launcher already installed ({@link BundleContract#SIGNER_OFFICIAL}): on, off and HOME as for
+ *   its own, and nothing to install over it.</li>
  *   <li><b>Keeping HOME (lv2-fixcore).</b> Once the launcher is the default HOME, core reads the default every
  *   {@link #HOME_WATCH_MS} ms, for as long as the launcher is on, wanted as the home or a notice is out (a launcher
  *   that is off cannot be a home). When something takes HOME from it (BYD's software does, for one when a phone connects,
  *   and Android clears a third-party home that crashed) core tells the main app, which offers one tap to put it back.
  *   When the launcher keeps stopping while it is the home, the app offers its recovery screen. Core never moves HOME by
  *   itself for this: the owner chooses.</li>
+ *   <li><b>After a restart (lv2-boothome).</b> The exception: the first daemon start after the head unit boots, with
+ *   the launcher wanted as the home and not seen losing it before, looks at HOME at once and puts the launcher back
+ *   when the head unit's own home (or nobody) has it, and the bar host holds our bar until that is done
+ *   ({@link BootHome} has the rules, and what it leaves to the owner).</li>
  *   <li><b>Journal.</b> Every decision goes to {@code launcher-bundle/journal.log} in core's scratch directory.</li>
  * </ul>
  * One background thread does all the work, in order; binder threads only check the caller, read the package manager
@@ -157,6 +165,17 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     /** When another home was first seen in the launcher's place; it counts as taken once it is still there later. */
     private long otherHomeSince;
 
+    // lv2-boothome: putting HOME back after a restart (bundle thread, except bootPhase and homeOursSeen).
+    private final long startedAt = SystemClock.elapsedRealtime();
+    /** This start arms the restore ({@link BootHome#arm}). */
+    private final boolean bootArmed;
+    /** BootHome.NONE..FAILED; the bar host reads it through {@link #barHold}. */
+    private volatile int bootPhase;
+    /** The last read of HOME found the launcher (for the bar hold). */
+    private volatile boolean homeOursSeen;
+    private int bootRestores;
+    private final Runnable bootLookTask = this::bootLook;
+
     private final Runnable retryTask = () -> runCheck("retry", false);
     private final Runnable appChangedTask = () -> runCheck("main app changed", false);
     private final Runnable pollTask = this::poll;
@@ -167,6 +186,17 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         this.state = journal.load();
         // lv2-fixcore: a notice from before this start may still be up; it is cleared when it no longer applies.
         noticeShown = state.homeTakenAtMs > 0 ? BundleContract.NOTICE_HOME_TAKEN : BundleContract.NOTICE_CLEAR;
+        // lv2-boothome: the first start in a new boot, with the launcher wanted as the home and not seen taken, arms
+        // the restore before anything else runs (the bar host asks at its first renderer).
+        String boot = BootHome.bootId();
+        long sinceBoot = SystemClock.elapsedRealtime();
+        boolean newBoot = boot != null ? !boot.equals(state.lastBoot) : sinceBoot < BootHome.RECENT_BOOT_MS;
+        bootArmed = BootHome.arm(newBoot, sinceBoot, state.homeWanted, state.homeTakenAtMs);
+        bootPhase = bootArmed ? BootHome.LOOKING : BootHome.NONE;
+        if (boot != null && !boot.equals(state.lastBoot)) {
+            state.lastBoot = boot;
+            journal.save(state.copy());
+        }
         thread.start();
         handler = new Handler(thread.getLooper());
     }
@@ -205,6 +235,13 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         journal.write("start", "core " + com.overdrive.app.BuildConfig.VERSION_NAME + ", user " + userId());
         RailsExtensions.register(BundleContract.EXTENSION, this);
+        if (bootArmed) {
+            // lv2-boothome
+            journal.write("boot-home", "first start since the head unit booted " + startedAt / 1000 + " s ago, with the "
+                    + "launcher wanted as the home: HOME is read now (the bar waits for it) and kept for "
+                    + BootHome.WINDOW_MS / 60_000 + " min");
+            handler.postDelayed(bootLookTask, BootHome.FIRST_LOOK_MS);
+        }
         handler.postDelayed(() -> runCheck("daemon start", false), START_DELAY_MS);
         handler.post(this::watchPackages); // lv2-optin: events, or the poll where there are none
         // lv2-fixcore; lv2-optin: its first round decides whether it keeps going (not while the launcher is off).
@@ -351,8 +388,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             f.installed = false;
         }
         if (f.installed && f.appSigners != null) {
-            f.signer = BundleSource.sameSigners(f.signers, f.appSigners)
-                    ? BundleContract.SIGNER_MATCH : BundleContract.SIGNER_FOREIGN;
+            boolean same = BundleSource.sameSigners(f.signers, f.appSigners);
+            // lv2-contribcore: only a main app that carries no launcher reads the official certificate.
+            boolean carries = f.bundle != null || f.bundleError != null;
+            f.signer = LauncherSigner.of(same, carries, !same && !carries
+                    && RailsSigners.only(RailsSigners.current(pm, LAUNCHER), RailsSigners.OFFICIAL_SHA256));
         }
         f.home = HomeRole.current(pm);
         List<ComponentName> stock = HomeRole.stockHomes(pm, previousHome());
@@ -460,8 +500,12 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         appGoneHandled = false;
         if (f.bundle == null) {
+            // lv2-contribcore: nothing to install, and an official launcher already there is managed as ours.
+            if (f.installed) setSignerOk(LauncherSigner.accepted(f.signer));
             note("no-bundle", f.bundleError != null ? "the bundle is unreadable: " + f.bundleError
-                    : "the main app carries no launcher (" + why + ")");
+                    : "the main app carries no launcher (" + why + ")"
+                    + (f.installed && f.signer == BundleContract.SIGNER_OFFICIAL
+                    ? "; the official launcher " + f.versionCode + " is installed and accepted" : ""));
             return new Outcome(BundleContract.RESULT_NO_BUNDLE, "the main app carries no launcher");
         }
         if (f.installed) {
@@ -717,7 +761,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         if (f.enabled) {
             markOn("turned on in the main app");
             return new Outcome(BundleContract.RESULT_OK, "already on");
@@ -740,7 +784,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             setWantOn(false);
             return new Outcome(BundleContract.RESULT_OK, "not installed");
         }
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         setHomeWanted(false, "the launcher is turned off"); // lv2-fixcore
         String home = "";
         if (f.launcherIsHome() || f.homeEligible) {
@@ -769,7 +813,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         clearFailing("BYD home restored");
         Outcome home = handBackHome(ctx, f, "restore requested");
         if (home.result != BundleContract.RESULT_OK) return home;
-        if (!f.installed || f.signer != BundleContract.SIGNER_MATCH) return home;
+        if (!f.installed || !LauncherSigner.accepted(f.signer)) return home;
         Outcome off = disable(ctx);
         return off.result == BundleContract.RESULT_OK
                 ? new Outcome(BundleContract.RESULT_OK, home.detail + "; " + off.detail) : off;
@@ -780,7 +824,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         if (f.launcherIsHome() && f.enabled && f.homeEligible) return new Outcome(BundleContract.RESULT_OK, "already the home");
         StringBuilder how = new StringBuilder();
         if (!f.enabled) how.append("on: ").append(setPackageEnabled(ctx, true)).append("; ");
@@ -807,7 +851,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome handBackHome(Context ctx, Facts f, String why) {
         ComponentName target = f.stock;
         // With the main app gone its signer cannot be read; the last verdict on the launcher stands.
-        boolean ours = f.installed && (f.signer == BundleContract.SIGNER_MATCH
+        boolean ours = f.installed && (LauncherSigner.accepted(f.signer)
                 || f.signer == BundleContract.SIGNER_UNKNOWN && signerOk());
         if (target == null) {
             if (f.installed && (f.homeEligible || f.launcherIsHome())) {
@@ -868,7 +912,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         StringBuilder how = new StringBuilder();
         if (!f.enabled) how.append("on: ").append(setPackageEnabled(ctx, true)).append("; ");
         if (!f.homeEligible) how.append("home entry: ").append(setAliasEnabled(ctx, true)).append("; ");
@@ -886,7 +930,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome restartLauncher(Context ctx) {
         Facts f = read(ctx);
         if (!f.installed) return new Outcome(BundleContract.RESULT_NOT_INSTALLED, "the launcher is not installed");
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         ignoreOwnStops();
         clearFailing("restart requested");
         ShellCmd.Result stop = ShellCmd.run(15_000, "/system/bin/am", "force-stop", "--user", "" + userId(), LAUNCHER);
@@ -904,7 +948,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome resetLauncher(Context ctx) {
         Facts f = read(ctx);
         if (!f.installed) return new Outcome(BundleContract.RESULT_NOT_INSTALLED, "the launcher is not installed");
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         boolean wasHome = f.launcherIsHome() || Boolean.TRUE.equals(homeWanted());
         ignoreOwnStops();
         clearFailing("reset requested");
@@ -1148,6 +1192,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         boolean changed = false;
         Boolean wanted = homeWanted();
+        homeOursSeen = ours; // lv2-boothome
         if (ours) {
             // A role request, Android's picker or core made it the home: from now on it is wanted as the home.
             if (!Boolean.TRUE.equals(wanted)) {
@@ -1156,11 +1201,21 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             }
             markOn("the launcher is the home"); // lv2-optin
             changed |= setTaken(0, null);
+            if (bootPhase == BootHome.FAILED) setBootPhase(BootHome.NONE, "the launcher is the home again"); // lv2-boothome
         } else if (Boolean.TRUE.equals(wanted) && installed && !enabled) {
             // lv2-optin: turned off outside OverDrive (Android's app settings): no longer wanted as the home, nothing
             // to offer back, and nothing left to watch.
             setHomeWanted(false, "the launcher was turned off outside OverDrive");
             changed = true;
+        } else if (Boolean.TRUE.equals(wanted) && installed && signerOk() && !aliasOn(pm)) {
+            // lv2-boothome: the launcher's own "Use as home" switch turned its HOME entry off (core only does after HOME
+            // stopped being wanted): the owner's choice, so nothing to offer back.
+            setHomeWanted(false, "the launcher's own Use as home is off");
+            changed = true;
+        } else if (Boolean.TRUE.equals(wanted) && installed && signerOk()
+                && (bootPhase == BootHome.LOOKING || bootPhase == BootHome.RESTORING)) {
+            // lv2-boothome: the restore after the restart decides first; the notice waits for it.
+            otherHomeSince = 0;
         } else if (Boolean.TRUE.equals(wanted) && installed && signerOk()) {
             String by = home != null ? home.getPackageName() : null;
             long now = SystemClock.elapsedRealtime();
@@ -1265,6 +1320,9 @@ public final class LauncherBundle extends IRailsBundle.Stub {
                 state.homeTakenBy = null;
             }
         }
+        if (!on && bootPhase != BootHome.NONE && bootPhase != BootHome.WATCHING) {
+            setBootPhase(BootHome.NONE, "the launcher is no longer wanted as the home"); // lv2-boothome
+        }
         if (!changed) return;
         saveState();
         journal.write(on ? "home-wanted" : "home-not-wanted", why);
@@ -1290,6 +1348,224 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         saveState();
         if (back) journal.write("home-back", "the launcher is the home again, or HOME isn't wanted any more");
         return true;
+    }
+
+    // ── lv2-boothome: HOME after a restart (bundle thread) ───────────────────────────────────────────────────────
+
+    /** Why the bar host holds our bar now (the launcher wanted as the home, a restart's restore not done), or null. */
+    public static String barHold() {
+        LauncherBundle b = instance;
+        if (b == null || b.stopped) return null;
+        int p = b.bootPhase;
+        Boolean wanted = b.homeWanted();
+        if (!BootHome.holds(p, Boolean.TRUE.equals(wanted), b.homeOursSeen)) return null;
+        switch (p) {
+            case BootHome.LOOKING: return "waiting for HOME after the restart";
+            case BootHome.RESTORING: return "putting OverDrive Launcher back as the home";
+            default: return "OverDrive Launcher is wanted as the home but isn't it";
+        }
+    }
+
+    /** One look at HOME during the window after a restart ({@link BootHome#step}). */
+    private void bootLook() {
+        if (stopped) return;
+        int was = bootPhase;
+        if (was == BootHome.NONE || was == BootHome.FAILED) return;
+        long since = SystemClock.elapsedRealtime() - startedAt;
+        Context ctx = context();
+        if (ctx == null) {
+            if (was == BootHome.LOOKING && since > BootHome.LOOK_GIVE_UP_MS) {
+                setBootPhase(BootHome.NONE, "no context to read HOME with after " + since / 1000 + " s; the bar stops waiting");
+            } else {
+                handler.postDelayed(bootLookTask, 1_000);
+            }
+            return;
+        }
+        PackageManager pm = ctx.getPackageManager();
+        android.content.pm.ResolveInfo resolved = resolveHome(pm);
+        ComponentName home = HomeRole.current(pm);
+        BootHome.Look l = new BootHome.Look();
+        l.sinceStartMs = since;
+        l.wanted = Boolean.TRUE.equals(homeWanted());
+        l.ours = home != null && LAUNCHER.equals(home.getPackageName());
+        l.launcherOn = launcherOn(pm);
+        l.signerOk = signerOk();
+        l.aliasOn = aliasOn(pm);
+        l.homePackage = home != null ? home.getPackageName() : null;
+        l.homeSystem = home != null && systemApp(pm, l.homePackage);
+        l.homeBootFallback = home != null && resolved != null && resolved.priority < 0;
+        ComponentName frontActivity = frontActivity(ctx);
+        String front = frontActivity != null ? frontActivity.getPackageName() : null;
+        l.pickerInFront = BootHome.picker(front, isHomeActivity(frontActivity, homeActivities(pm)));
+        l.restores = bootRestores;
+        homeOursSeen = l.ours;
+        String who = l.homePackage != null ? l.homePackage : "nobody (Android would ask)";
+        switch (BootHome.step(l)) {
+            case OURS:
+                if (was != BootHome.WATCHING) setBootPhase(BootHome.WATCHING, "the launcher is the home after the restart");
+                break;
+            case RESTORE:
+                restoreAtBoot(ctx, who);
+                if (bootPhase == BootHome.FAILED || bootPhase == BootHome.NONE) return;
+                break;
+            case NOT_WANTED:
+                setHomeWanted(false, "the launcher's own Use as home is off");
+                setBootPhase(BootHome.NONE, null);
+                return;
+            case GIVE_UP:
+                setBootPhase(BootHome.FAILED, who + " keeps HOME after " + bootRestores + " tries; the main app offers the "
+                        + "launcher back, and the bar waits for it");
+                watchHomeNow(ctx);
+                return;
+            case LEAVE:
+                setBootPhase(BootHome.NONE, l.wanted ? who + " has HOME after the restart; left to the owner ("
+                        + leaveReason(l, front) + ")" : null);
+                watchHomeNow(ctx);
+                return;
+            case DONE:
+                setBootPhase(BootHome.NONE, "the " + BootHome.WINDOW_MS / 60_000 + " min after the start are over; the "
+                        + "HOME watch carries on as always");
+                return;
+            case WAIT:
+                if (was == BootHome.LOOKING && since > BootHome.LOOK_GIVE_UP_MS) {
+                    setBootPhase(BootHome.NONE, "Android's boot-time home is still up after " + since / 1000
+                            + " s (the head unit is locked); the bar stops waiting");
+                    return;
+                }
+                handler.postDelayed(bootLookTask, 1_000);
+                return;
+        }
+        handler.postDelayed(bootLookTask, BootHome.LOOK_MS);
+    }
+
+    private static String leaveReason(BootHome.Look l, String front) {
+        if (!l.launcherOn) return "the launcher is off";
+        if (!l.signerOk) return "the launcher isn't signed like OverDrive";
+        if (l.pickerInFront) return front + " is on screen, choosing a home";
+        return "another app the owner installed";
+    }
+
+    /** Puts the launcher back as the home; the bar waits for it unless it is already up over the launcher. */
+    private void restoreAtBoot(Context ctx, String who) {
+        if (bootPhase != BootHome.WATCHING) setBootPhase(BootHome.RESTORING, null);
+        bootRestores++;
+        String how;
+        boolean back;
+        try {
+            how = HomeRole.set(ctx, userId(), HOME_ALIAS);
+            back = awaitHome(ctx, true);
+        } catch (Exception e) {
+            how = e.getMessage();
+            back = false;
+        }
+        if (!back) {
+            journal.write("boot-home-failed", who + " has HOME after the restart; putting the launcher back failed (try "
+                    + bootRestores + " of " + BootHome.MAX_RESTORES + "): " + how);
+            if (bootRestores >= BootHome.MAX_RESTORES) {
+                setBootPhase(BootHome.FAILED, "the main app offers the launcher back, and the bar waits for it");
+                watchHomeNow(ctx);
+            }
+            return;
+        }
+        homeOursSeen = true;
+        otherHomeSince = 0;
+        setTaken(0, null);
+        // The head unit's home (or Android's chooser) on screen: the launcher comes forward before our bar does.
+        String pressed = "";
+        ComponentName front = frontActivity(ctx);
+        if (front != null && BootHome.homeInFront(front.getPackageName(), front.getClassName(),
+                homeActivities(ctx.getPackageManager()))) {
+            pressed = "; " + front.flattenToShortString() + " was on screen, Home pressed (" + pressHome().brief() + ")";
+        }
+        journal.write("boot-home-restored", who + " had HOME after the restart; the launcher is the home again (" + how
+                + ", try " + bootRestores + ")" + pressed);
+        setBootPhase(BootHome.WATCHING, null);
+        publish(ctx);
+    }
+
+    /** Moves the restart's restore to {@code p}; the bar host hears when its hold may have changed. */
+    private void setBootPhase(int p, String why) {
+        int was = bootPhase;
+        if (was == p) return;
+        bootPhase = p;
+        if (why != null) journal.write("boot-home", why + " (" + BootHome.phaseName(was) + " to " + BootHome.phaseName(p) + ")");
+        com.overdrive.app.rails.bar.BarHost.onHomeHoldChanged();
+    }
+
+    /** The launcher's HOME entry (its HomeAlias) is on; true when that can't be read. */
+    private static boolean aliasOn(PackageManager pm) {
+        try {
+            return pm.getComponentEnabledSetting(HOME_ALIAS) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        } catch (RuntimeException unknown) {
+            return true;
+        }
+    }
+
+    private static boolean systemApp(PackageManager pm, String pkg) {
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            return (ai.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (PackageManager.NameNotFoundException | RuntimeException unknown) {
+            return false;
+        }
+    }
+
+    /** The default HOME as Android resolves it (the chooser, a boot-time fallback), or null. */
+    private static android.content.pm.ResolveInfo resolveHome(PackageManager pm) {
+        try {
+            return pm.resolveActivity(HomeRole.homeIntent(), PackageManager.MATCH_DEFAULT_ONLY);
+        } catch (RuntimeException unknown) {
+            return null;
+        }
+    }
+
+    /** "package/class" of every HOME activity (an alias as itself and as its target), the launcher's included. */
+    private static java.util.Set<String> homeActivities(PackageManager pm) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(HomeRole.homeIntent(), 0)) {
+                if (ri.activityInfo == null) continue;
+                out.add(ri.activityInfo.packageName + "/" + ri.activityInfo.name);
+                if (ri.activityInfo.targetActivity != null) {
+                    out.add(ri.activityInfo.packageName + "/" + ri.activityInfo.targetActivity);
+                }
+            }
+        } catch (RuntimeException unknown) {
+            // None known: no Home press.
+        }
+        return out;
+    }
+
+    private static boolean isHomeActivity(ComponentName c, java.util.Set<String> homes) {
+        return c != null && homes.contains(c.getPackageName() + "/" + c.getClassName());
+    }
+
+    /** The activity on the head unit's screen (display 0; the panes' displays aside), or null. */
+    @SuppressWarnings("deprecation")
+    private static ComponentName frontActivity(Context ctx) {
+        try {
+            com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass();
+        } catch (Throwable ignored) {
+            // displayId may stay unreadable: the first task counts.
+        }
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            List<android.app.ActivityManager.RunningTaskInfo> tasks = am != null ? am.getRunningTasks(8) : null;
+            if (tasks == null) return null;
+            for (android.app.ActivityManager.RunningTaskInfo t : tasks) {
+                if (t == null || t.topActivity == null) continue;
+                int display = 0;
+                try {
+                    display = t.getClass().getField("displayId").getInt(t);
+                } catch (Throwable unreadable) {
+                    // Display 0 then.
+                }
+                if (display == 0) return t.topActivity;
+            }
+        } catch (Throwable unknown) {
+            // Unknown: no Home press, no picker.
+        }
+        return null;
     }
 
     // ── Package changes (bundle thread) ──────────────────────────────────────────────────────────────────────────

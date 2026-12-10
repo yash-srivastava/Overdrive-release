@@ -24,6 +24,19 @@ public final class VoiceAssistantApiHandler {
     private static final double MOVING_KMH = 3.0;
     private static final java.util.regex.Pattern PLAIN =
             java.util.regex.Pattern.compile("[^a-z0-9 ]");
+    // The app reports every 2 s while the engine runs; String.matches/replaceAll compiled each of these per call.
+    private static final java.util.regex.Pattern SPACES = java.util.regex.Pattern.compile("\\s+");
+    private static final java.util.regex.Pattern SNAKE_16 = java.util.regex.Pattern.compile("[a-z_]{1,16}");
+    private static final java.util.regex.Pattern SNAKE_24 = java.util.regex.Pattern.compile("[a-z_]{1,24}");
+    private static final java.util.regex.Pattern SNAKE_32 = java.util.regex.Pattern.compile("[a-z_]{1,32}");
+    private static final java.util.regex.Pattern LOWER_8 = java.util.regex.Pattern.compile("[a-z]{1,8}");
+    private static final java.util.regex.Pattern LOWER_10 = java.util.regex.Pattern.compile("[a-z]{1,10}");
+    private static final java.util.regex.Pattern LOWER_16 = java.util.regex.Pattern.compile("[a-z]{1,16}");
+    private static final java.util.regex.Pattern ENROLL_ID = java.util.regex.Pattern.compile("[A-Za-z0-9-]{1,40}");
+    private static final java.util.regex.Pattern INTENTS = java.util.regex.Pattern.compile("[A-Za-z0-9_.,]{1,120}");
+    private static final java.util.regex.Pattern MEDIA_PACKAGE = java.util.regex.Pattern.compile("[A-Za-z0-9_.]{1,32}");
+    private static final java.util.regex.Pattern DECODE_TEXT =
+            java.util.regex.Pattern.compile("[\\p{L}\\p{N} ]{0,120}");
 
     /** Runtime states the app may report; the settings page maps each to one status label. */
     static final String[] RUNTIME_STATES = {
@@ -225,7 +238,7 @@ public final class VoiceAssistantApiHandler {
                             + ", with learned " + clamp(input.optInt("hits"), 0, 10) + ")" + matchSummary(input);
                 } else {
                     String reason = input.optString("reason", action);
-                    summary = action + ": " + (reason.matches("[a-z_]{1,24}") ? reason : action);
+                    summary = action + ": " + (SNAKE_24.matcher(reason).matches() ? reason : action);
                 }
                 if (!UnifiedConfigManager.updateSection(VoiceAssistantConfig.SECTION, patch)) {
                     return error(500, "save_failed", "Could not save the voice training.");
@@ -299,7 +312,7 @@ public final class VoiceAssistantApiHandler {
         StringBuilder out = new StringBuilder(" | takes: ");
         for (int i = 0; i < decodes.length() && i < 6; i++) {
             String d = decodes.optString(i, "");
-            if (!d.matches("[\\p{L}\\p{N} ]{0,120}")) d = "?";
+            if (!DECODE_TEXT.matcher(d).matches()) d = "?";
             if (i > 0) out.append("; ");
             out.append(d.isEmpty() ? "-" : d);
             if (peaks != null && i < peaks.length()) {
@@ -446,7 +459,7 @@ public final class VoiceAssistantApiHandler {
         // by the head unit, and the echo-canceller probe (experimental mic source); a short token
         // only, the flags only when the app sent them.
         String micSource = input.optString("micSource", "");
-        if (micSource.matches("[a-z_]{1,24}")) clean.put("micSource", micSource);
+        if (SNAKE_24.matcher(micSource).matches()) clean.put("micSource", micSource);
         copyBoolean(input, clean, "micSourceFailed");
         copyBoolean(input, clean, "aecAvailable");
         copyBoolean(input, clean, "aecEnabled");
@@ -505,7 +518,7 @@ public final class VoiceAssistantApiHandler {
             clean.put("lastVerify", new JSONObject()
                     .put("at", Math.max(0L, verify.optLong("at")))
                     .put("heard", verify.optBoolean("heard"))
-                    .put("by", verify.optString("by", "").matches("[a-z]{1,8}")
+                    .put("by", LOWER_8.matcher(verify.optString("by", "")).matches()
                             ? verify.optString("by") : "none")
                     .put("levelDb", clamp(verify.optInt("levelDb", -150), -150, 0))
                     .put("gainDb", clamp(verify.optInt("gainDb"), -20, 40))
@@ -530,7 +543,7 @@ public final class VoiceAssistantApiHandler {
                 if (c == null || !(c.opt("heard") instanceof Boolean)) continue;
                 out.put(new JSONObject()
                         .put("heard", c.optBoolean("heard"))
-                        .put("by", c.optString("by", "").matches("[a-z]{1,8}")
+                        .put("by", LOWER_8.matcher(c.optString("by", "")).matches()
                                 ? c.optString("by") : "none")
                         .put("levelDb", clamp(c.optInt("levelDb", -150), -150, 0))
                         .put("gainDb", clamp(c.optInt("gainDb"), -20, 40))
@@ -564,7 +577,7 @@ public final class VoiceAssistantApiHandler {
         }
         // The car array's measured echo-canceller health.
         JSONObject echo = input.optJSONObject("echo");
-        if (echo != null && echo.optString("state", "").matches("[a-z]{1,10}")) {
+        if (echo != null && LOWER_10.matcher(echo.optString("state", "")).matches()) {
             JSONObject e = new JSONObject().put("state", echo.optString("state"));
             copyClamped(echo, e, "erleDb", -30, 90);
             copyClamped(echo, e, "delayMs", -1, 2000);
@@ -577,16 +590,16 @@ public final class VoiceAssistantApiHandler {
         if (dropped > 0) clean.put("checksDropped", dropped);
         // Wake-word enrollment progress for the settings page.
         JSONObject enroll = input.optJSONObject("enroll");
-        if (enroll != null && enroll.optString("state", "").matches("[a-z_]{1,16}")) {
+        if (enroll != null && SNAKE_16.matcher(enroll.optString("state", "")).matches()) {
             JSONObject e = new JSONObject()
                     .put("state", enroll.optString("state"))
                     .put("take", clamp(enroll.optInt("take"), 0, 10))
                     .put("takes", clamp(enroll.optInt("takes"), 0, 10))
                     .put("at", Math.max(0L, enroll.optLong("at")));
             String id = enroll.optString("id", "");
-            if (id.matches("[A-Za-z0-9-]{1,40}")) e.put("id", id);
+            if (ENROLL_ID.matcher(id).matches()) e.put("id", id);
             String reason = enroll.optString("reason", "");
-            if (reason.matches("[a-z_]{1,24}")) e.put("reason", reason);
+            if (SNAKE_24.matcher(reason).matches()) e.put("reason", reason);
             clean.put("enroll", e);
         }
         // Stage-1 near misses while media played (the engine only records them then).
@@ -622,16 +635,16 @@ public final class VoiceAssistantApiHandler {
 
     private static JSONObject sanitizeTurn(JSONObject turn) throws JSONException {
         String outcome = turn == null ? "" : turn.optString("outcome", "");
-        if (!outcome.matches("[a-z_]{1,32}")) return null;
+        if (!SNAKE_32.matcher(outcome).matches()) return null;
         JSONObject t = new JSONObject()
                 .put("at", Math.max(0L, turn.optLong("at")))
                 .put("outcome", outcome)
                 .put("via", "button".equals(turn.optString("via")) ? "button" : "wake");
         String intents = turn.optString("intents", "");
-        if (intents.matches("[A-Za-z0-9_.,]{1,120}")) t.put("intents", intents);
+        if (INTENTS.matcher(intents).matches()) t.put("intents", intents);
         t.putOpt("text", plainText(turn.optString("text", "")));
         String by = turn.optString("by", "");
-        if (by.matches("[a-z]{1,8}")) t.put("by", by);
+        if (LOWER_8.matcher(by).matches()) t.put("by", by);
         int asrMs = clamp(turn.optInt("asrMs"), 0, 60_000);
         if (asrMs > 0) t.put("asrMs", asrMs);
         int held = clamp(turn.optInt("held"), 0, 16);
@@ -641,7 +654,7 @@ public final class VoiceAssistantApiHandler {
         copyClamped(turn, t, "cueVol", -1, 100);
         // The channel the wake cue moved to when the selected stream was muted: a short token only.
         String cueFallback = turn.optString("cueFallback", "");
-        if (cueFallback.matches("[a-z]{1,16}")) t.put("cueFallback", cueFallback);
+        if (LOWER_16.matcher(cueFallback).matches()) t.put("cueFallback", cueFallback);
         copyClamped(turn, t, "cueDb", -150, 0);
         copyClamped(turn, t, "listenMs", 0, 60_000);
         copyClamped(turn, t, "micDb", -150, 0);
@@ -655,7 +668,7 @@ public final class VoiceAssistantApiHandler {
         // Which player the daemon paused (a short package token only) and how long the pause
         // took to confirm; -1 means it could not be confirmed in time.
         Object mediaPkg = turn.opt("mediaPkg");
-        if (mediaPkg instanceof String && ((String) mediaPkg).matches("[A-Za-z0-9_.]{1,32}")) {
+        if (mediaPkg instanceof String && MEDIA_PACKAGE.matcher((String) mediaPkg).matches()) {
             t.put("mediaPkg", mediaPkg);
         }
         copyClamped(turn, t, "pauseMs", -1, 60_000);
@@ -889,8 +902,8 @@ public final class VoiceAssistantApiHandler {
     /** Log-safe transcript: lowercase letters, digits and single spaces, capped. */
     private static String plainText(String raw) {
         if (raw == null) return null;
-        String clean = PLAIN.matcher(raw.toLowerCase(java.util.Locale.ROOT)).replaceAll(" ")
-                .replaceAll("\\s+", " ").trim();
+        String clean = SPACES.matcher(PLAIN.matcher(raw.toLowerCase(java.util.Locale.ROOT)).replaceAll(" "))
+                .replaceAll(" ").trim();
         if (clean.isEmpty()) return null;
         return clean.length() <= MAX_TEXT_CHARS ? clean : clean.substring(0, MAX_TEXT_CHARS);
     }
