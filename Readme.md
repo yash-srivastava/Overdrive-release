@@ -505,7 +505,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 - **Mode shortcuts** — Pin a mode's own tile to the dock. A tap turns it on with the PIN, or ends it.
 - **Connections dropdown** — Tap the connection icons in the header to switch Wi-Fi, Bluetooth and mobile data.
 - **Apps fit their pane** — Auto picks a tablet, phone or scaled fit for each app, with a Fit choice and a Now playing view in the pane menu.
-- **And more** — Remove a tile from the dock, Sentry and connection icons in Clear's header, a MIC chip whenever OverDrive's microphone is open, and cards that keep their look while OverDrive reconnects.
+- **And more** — Remove a tile from the dock, Sentry and connection icons in Clear's header, a MIC chip whenever OverDrive's microphone is open, cards that keep their look while OverDrive reconnects, and card text that no longer shrinks when you come back to the home.
 
 #### ✨ New
 
