@@ -5906,6 +5906,26 @@ var VC = {
             // uses to stop.
             if (hasReading) this.markWindowPresetFromActual(area, val);
         }
+        this.updateWindowsSummary();
+    },
+
+    // Simple hides the per-window rows, so All Windows says how many side windows are open.
+    // Side windows only: the All Windows buttons never move the sunroof or sunshade.
+    updateWindowsSummary: function() {
+        var el = document.getElementById('winLabel_all');
+        if (!el) return;
+        var sides = ['lf', 'rf', 'lr', 'rr'], open = 0, unknown = 0;
+        for (var i = 0; i < sides.length; i++) {
+            var val = this.vehicleState.windows[sides[i]];
+            var flag = this.vehicleState.windowOpen ? this.vehicleState.windowOpen[sides[i]] : null;
+            if (typeof val === 'number' && val >= 0) { if (val > 0) open++; }
+            else if (flag === true) open++;
+            else unknown++;
+        }
+        // An unread window is never reported as closed.
+        el.textContent = open
+            ? this.translatedText('dashboard.glance_windows_open', '{n} open').replace('{n}', open)
+            : (unknown ? '—' : this.translatedText('dashboard.glance_windows_closed', 'All closed'));
     },
 
     /** Visually mark one preset as the active target for a window. */
