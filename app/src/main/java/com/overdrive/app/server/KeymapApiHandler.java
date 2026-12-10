@@ -1228,6 +1228,7 @@ public final class KeymapApiHandler {
     private static final String[] STEP_UP_API_PREFIXES = {
         "/api/vehicle", "/api/keymap", "/api/quick-controls", "/api/automations",
         "/api/action-groups", "/api/dev-view", "/api/debug", "/api/launcher",
+        "/api/surveillance/disable",
     };
 
     /**

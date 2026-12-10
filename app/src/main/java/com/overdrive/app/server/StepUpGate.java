@@ -180,6 +180,18 @@ public final class StepUpGate {
         return false;
     }
 
+    /**
+     * While the lock is on, only callers on this head unit (any local process, not relayed through a
+     * tunnel) or in-process; network callers get 403 step_up_car_only. For daemon-to-daemon calls.
+     */
+    public static boolean loopbackOnly(OutputStream out) throws Exception {
+        if (!isEnabled()) return true;
+        HttpServer.CallerFacts f = HttpServer.callerFacts();
+        if (f == null || (f.loopback && !f.tunnelRelayed)) return true;
+        reply(out, 403, "step_up_car_only", MSG_CAR_ONLY, null);
+        return false;
+    }
+
     /** The lock's own settings: asks whenever the lock is on, even with no action ticked. */
     public static boolean requireWhenEnabled(String gateId, String description, OutputStream out)
             throws Exception {

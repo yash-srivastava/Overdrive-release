@@ -25,7 +25,30 @@ import java.io.OutputStream;
 public class SurveillanceApiHandler {
     
     private static final String UNIFIED_CONFIG_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_config.json");
-    
+
+    /** Turns Sentry off or decides when it stays off: asks like /disable. Sensitivity saves don't. */
+    static boolean mayTurnSentryOff(JSONObject data) {
+        // A schedule that is switched off leaves Sentry always on.
+        boolean scheduleOff = Boolean.FALSE.equals(data.opt("scheduleEnabled"));
+        return turnsOff(data, "surveillanceEnabled") || turnsOff(data, "di5ParkedKeepAlive")
+                || turnsOff(data, "byd100fParkedSentry")
+                || (!scheduleOff && (data.has("scheduleEnabled") || data.has("scheduleRules")))
+                || "onOnly".equals(data.optString("operatingMode", ""));
+    }
+
+    private static boolean turnsOff(JSONObject data, String key) {
+        return data.has(key) && !data.optBoolean(key, false);
+    }
+
+    // A body that doesn't parse is refused by handleConfigPost.
+    private static JSONObject parseOrEmpty(String body) {
+        try {
+            return new JSONObject(body);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
     /**
      * Handle surveillance API requests.
      * @return true if handled
@@ -39,6 +62,8 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/config") && method.equals("POST")) {
+            if (mayTurnSentryOff(parseOrEmpty(body))
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             handleConfigPost(out, body);
             return true;
         }
@@ -89,6 +114,7 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/disable")) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             handleDisable(out);
             return true;
         }
@@ -114,6 +140,8 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/prepare-restart") && method.equals("POST")) {
+            // Keeps Sentry off until a restart; its callers (updater, app, Telegram bot) are local.
+            if (!StepUpGate.loopbackOnly(out)) return true;
             handlePrepareRestart(out, body);
             return true;
         }

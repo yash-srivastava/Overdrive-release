@@ -57,6 +57,8 @@ public final class SafeKeepApi {
         boolean get = "GET".equals(method);
         boolean post = "POST".equals(method);
         try {
+            if (post && sendsUploadsElsewhere(op, body) && !com.overdrive.app.server.StepUpGate.requireBundle(
+                    "storage", Messages.get("stepup.change_safekeep_uploads"), out)) return true;
             if (get && op.equals("status")) return json(out, status());
             if (get && op.equals("config")) return json(out, config());
             if (post && op.equals("enable")) return enable(body, out);
@@ -136,6 +138,9 @@ public final class SafeKeepApi {
                 case "backfill/trips":
                     return post && backfillTrips(e, body, out);
                 case "share":
+                    // A link can be public and outlives the session that made it.
+                    if (post && !com.overdrive.app.server.StepUpGate.requireBundle(
+                            "storage", com.overdrive.app.server.Messages.get("stepup.create_a_share_link"), out)) return true;
                     return post && share(e, body, out);
                 case "restore/list":
                     return post && restoreList(e, body, out);
@@ -172,6 +177,25 @@ public final class SafeKeepApi {
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
+
+    /**
+     * Turns uploads on, or changes where they go or who can read them: a new or relinked
+     * destination, its credentials, pins or encryption, or the routes. Package-private for tests.
+     */
+    static boolean sendsUploadsElsewhere(String op, String body) throws Exception {
+        switch (op) {
+            case "dest/add":
+            case "dest/update":
+            case "link/start":
+                return true;
+            case "enable":
+                return new JSONObject(safe(body)).optBoolean("enabled", false);
+            case "config":
+                return new JSONObject(safe(body)).has("routes");
+            default:
+                return false;
+        }
+    }
 
     private static boolean json(OutputStream out, JSONObject o) throws Exception {
         HttpResponse.sendJson(out, o.toString());

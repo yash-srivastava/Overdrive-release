@@ -1937,6 +1937,8 @@ public class HttpServer {
             HttpResponse.sendJson(out, "{\"status\":\"ok\",\"action\":\"view\",\"camera\":" + camId + "}");
             return true;
         } else if (path.startsWith("/api/stop/")) {
+            // Stops every camera and keeps Sentry from re-arming until a start.
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             int camId = Integer.parseInt(path.substring(10));
             if (CameraDaemon.stopAllCamerasForExplicitUserStop()) {
                 HttpResponse.sendJson(out,
@@ -1950,6 +1952,7 @@ public class HttpServer {
             }
             return true;
         } else if (path.equals("/api/stopall")) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             if (CameraDaemon.stopAllCamerasForExplicitUserStop()) {
                 HttpResponse.sendJson(out, "{\"status\":\"ok\",\"action\":\"stopall\"}");
             } else {

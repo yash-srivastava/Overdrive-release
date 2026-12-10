@@ -24,6 +24,12 @@ public class SafeLocationApiHandler {
         // Strip query params for path matching
         String pathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
 
+        // A zone, or the feature toggle, decides where Sentry stays off.
+        boolean write = method.equals("POST") || method.equals("PUT") || method.equals("DELETE");
+        if (write && (pathOnly.equals("/api/surveillance/safe-locations")
+                || pathOnly.equals("/api/surveillance/safe-locations/toggle"))
+                && !StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
+
         // POST /api/surveillance/safe-locations/toggle
         if (pathOnly.equals("/api/surveillance/safe-locations/toggle") && method.equals("POST")) {
             JSONObject req = new JSONObject(body);
