@@ -2385,6 +2385,7 @@ class DashboardFragment : Fragment() {
             "sealion7" -> "BYD Sealion 7"
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
+            "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
             else -> modelId.replaceFirstChar { it.uppercase() }
         }
     }

@@ -137,4 +137,14 @@ public class SohModelCapacityTest {
             Locale.setDefault(previous);
         }
     }
+
+    /** #2095: the generic "BYD AUTO" build names no car, so the car-type code names the pack. */
+    @Test
+    public void genericDiLink3BuildWithCarType191IsTheSeal6Pack() {
+        assertEquals(0.0, SohEstimator.mapCarTypeToCapacity("BYD AUTO"), 0.001);
+        assertEquals(56.64, SohEstimator.carTypeCodeCapacity("BYD AUTO", "DiLink3.0", "191", "191"), 0.001);
+        assertEquals(0.0, SohEstimator.carTypeCodeCapacity("BYD AUTO", "DiLink3.0", "", ""), 0.001);
+        assertEquals(0.0, SohEstimator.carTypeCodeCapacity("BYD AUTO", "DiLink4.0", "191", "191"), 0.001);
+        assertEquals(0.0, SohEstimator.carTypeCodeCapacity("BYD Seal", "DiLink3.0", "191", "191"), 0.001);
+    }
 }

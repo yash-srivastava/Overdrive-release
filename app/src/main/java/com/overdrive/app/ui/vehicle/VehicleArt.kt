@@ -16,7 +16,9 @@ object VehicleArt {
     /** @return the render for [modelId], or the generic fallback. */
     @DrawableRes
     fun drawableFor(modelId: String?): Int = when (normalize(modelId)) {
-        "seal" -> R.drawable.vehicle_seal
+        // seal6ev (#2095): no render or mesh of its own yet, so it shows the Seal, the same
+        // stand-in its 3D views draw (its manifest entry points at the bundled seal.glb).
+        "seal", "seal6ev" -> R.drawable.vehicle_seal
         "sealion7" -> R.drawable.vehicle_sealion7
         // Same body as the Seal U; only the drivetrain differs.
         "sealu", "sealudmi" -> R.drawable.vehicle_seal_u

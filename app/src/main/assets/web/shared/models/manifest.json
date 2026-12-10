@@ -1,5 +1,5 @@
 {
-  "version": 16,
+  "version": 17,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -134,6 +134,26 @@
         "verifiedOn": "2026-08-02"
       },
       "nominalKwh": 18.3
+    },
+    {
+      "id": "seal6-ev",
+      "forwardAxis": "+Z",
+      "name": "BYD Seal 6 EV / Qin L EV",
+      "file": "seal.glb",
+      "sizeBytes": 1653240,
+      "sha256": "1030260cb7dc6b4483cc4f5fd2feb4746870234a87ee3ccf7f3d71e7bd0178fe",
+      "bundled": true,
+      "batteryChemistry": "lfp",
+      "batteryChemistryEvidence": {
+        "authority": "BYD",
+        "technology": "blade",
+        "nominalKwh": 56.64,
+        "configuration": "Malaysia 2026 SEAL 6 Dynamic / Premium 56.64 kWh BYD Blade Battery",
+        "sourceUrl": "https://byd.simemotors.my/pub/media/wysiwyg/2026-spec-price/BYD_26_SEAL_6_Brochure.pdf",
+        "publisher": "Sime Darby Motors, BYD's Malaysian distributor",
+        "verifiedOn": "2026-12-10"
+      },
+      "nominalKwh": 56.64
     },
     {
       "id": "dolphin",
