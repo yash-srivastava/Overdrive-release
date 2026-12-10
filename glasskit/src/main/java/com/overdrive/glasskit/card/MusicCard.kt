@@ -324,7 +324,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
             drawHeaderChip(c, chip, if (m?.bluetooth == true) CardIcons.bt else null)
             if (!t.flat) artShadow.draw(c)
         }
-        val ar = if (shape == GlassShape.PILL) max(0f, t.radius * u - 6f * u) else artRect.width() * .17f
+        val ar = if (shape == GlassShape.PILL) max(0f, cardRadius - 6f * u) else artRect.width() * .17f
         c.drawRoundRect(artRect, ar, ar, artPaint)
         if (shape == GlassShape.PILL) {
             drawControl(c, 1, playing, nowMs)

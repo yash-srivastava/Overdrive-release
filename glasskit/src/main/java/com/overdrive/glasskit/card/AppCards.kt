@@ -168,7 +168,7 @@ class PhoneFace(ctx: Context) : CardFace(ctx) {
     override fun draw(c: Canvas) {
         val nowMs = SystemClock.uptimeMillis()
         if (shape == GlassShape.PILL) {
-            drawFeedback(c, callBtn, t.radius * u, ID_OPEN, nowMs)
+            drawFeedback(c, callBtn, cardRadius, ID_OPEN, nowMs)
             val r = min(w, h) * .26f
             fill.color = t.good
             c.drawCircle(w / 2f, h * .44f, r, fill)
@@ -361,7 +361,7 @@ class PlacesFace(ctx: Context) : CardFace(ctx) {
     override fun draw(c: Canvas) {
         val nowMs = SystemClock.uptimeMillis()
         if (shape == GlassShape.PILL) {
-            drawFeedback(c, search, t.radius * u, ID_SEARCH, nowMs)
+            drawFeedback(c, search, cardRadius, ID_SEARCH, nowMs)
             icon.color = t.accent
             CardIcons.pin.drawCentered(c, w / 2f, h * .42f, min(w, h) * .32f, icon)
             faint.color = t.ink2
@@ -482,7 +482,7 @@ class AppTileFace(ctx: Context, private val pkg: String) : CardFace(ctx) {
     }
 
     override fun draw(c: Canvas) {
-        drawFeedback(c, whole, t.radius * u, 0, SystemClock.uptimeMillis())
+        drawFeedback(c, whole, cardRadius, 0, SystemClock.uptimeMillis())
         val ic: Bitmap? = app?.icon?.takeIf { !it.isRecycled }
         if (ic != null) {
             c.drawBitmap(ic, src, iconRect, bmp)

@@ -254,7 +254,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         val live = cs.powered != NO || cs.on == YES
         when (shape) {
             GlassShape.PILL -> {
-                drawFeedback(c, whole, t.radius * u, ID_POWER, nowMs)
+                drawFeedback(c, whole, cardRadius, ID_POWER, nowMs)
                 val on = if (want[ID_POWER] >= 0) want[ID_POWER] == 1 else cs.on == YES
                 icon.color = if (on) t.accent else t.ink3
                 CardIcons.fan.draw(c, pad, padY, 24f * u, icon)
