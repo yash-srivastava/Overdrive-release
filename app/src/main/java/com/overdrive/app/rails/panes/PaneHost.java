@@ -19,6 +19,7 @@ import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.panes.IPaneCallback;
 import com.overdrive.rails.panes.IRailsPanes;
 import com.overdrive.rails.panes.PaneApp;
+import com.overdrive.rails.panes.PaneFit;
 import com.overdrive.rails.panes.PaneSpec;
 import com.overdrive.rails.panes.PaneState;
 import com.overdrive.rails.panes.PaneSurface;
@@ -93,6 +94,8 @@ public final class PaneHost {
     @Nullable private Context shell;
     @Nullable private IPaneCallback callback;
     private int clientUid = -1;
+    /** panefit: the attached launcher lays its panes' layers out by their fit (contract 2). */
+    private boolean clientFits;
     @Nullable private IBinder.DeathRecipient death;
     private long clientGoneAt;
     private int launcherTask = -1;
@@ -106,6 +109,8 @@ public final class PaneHost {
 
     /** panezoom: Android's task-moved notices, while panes exist (host thread). */
     @Nullable private PaneTaskMoves moves;
+    /** panefit: a pane display turned (its app asked for the other orientation), while panes exist (host thread). */
+    @Nullable private DisplayManager.DisplayListener turns;
 
     /** Binder threads look panes up here for touches and keys. */
     private final ConcurrentHashMap<Integer, Pane> live = new ConcurrentHashMap<>();
@@ -168,7 +173,8 @@ public final class PaneHost {
             if (cb == null) return PanesContract.ERR_INVALID;
             if (clientVersion < 1) return PanesContract.ERR_INCOMPATIBLE;
             int uid = Binder.getCallingUid();
-            return call(() -> attachClient(cb, uid), PanesContract.ERR_UNAVAILABLE);
+            boolean fits = clientVersion >= PanesContract.VERSION_FIT;
+            return call(() -> attachClient(cb, uid, fits), PanesContract.ERR_UNAVAILABLE);
         }
 
         @Override
@@ -301,6 +307,18 @@ public final class PaneHost {
             Pane p = live.get(paneId);
             return p == null || p.ownerUid != Binder.getCallingUid() ? null : p.state().copy();
         }
+
+        @Override
+        public void setFit(int paneId, String packageName, int mode) {
+            if (!RailsExtensions.callerAllowed("panes.setFit")) return;
+            // panefit: a package name the launcher knows (OverDrive Map's included), and a mode the owner can choose
+            if (packageName == null || !new PaneApp(packageName, null).valid() || !PaneFit.choosable(mode)) return;
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.setFit(packageName, mode);
+            });
+        }
     };
 
     private void post(Runnable r) {
@@ -331,10 +349,13 @@ public final class PaneHost {
 
     // ── Host thread ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    private int attachClient(IPaneCallback cb, int uid) {
+    private int attachClient(IPaneCallback cb, int uid, boolean fits) {
         IBinder b = cb.asBinder();
         IPaneCallback old = callback;
-        if (old != null && old.asBinder() == b) return PanesContract.OK;
+        if (old != null && old.asBinder() == b) {
+            fitClient(fits);
+            return PanesContract.OK;
+        }
         dropClient();
         IBinder.DeathRecipient d = () -> post(() -> clientDied(b));
         try {
@@ -346,8 +367,16 @@ public final class PaneHost {
         death = d;
         clientUid = uid;
         clientGoneAt = 0L;
-        logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept)");
+        fitClient(fits);
+        logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept"
+                + (fits ? ", fits panes" : "") + ")");
         return PanesContract.OK;
+    }
+
+    /** panefit: the attached launcher does (or doesn't) lay layers out by their fit; every pane follows. Host thread. */
+    private void fitClient(boolean fits) {
+        clientFits = fits;
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setFitAware(fits);
     }
 
     private void dropClient() {
@@ -409,6 +438,7 @@ public final class PaneHost {
         Context ctx = shell();
         if (ctx == null) return PanesContract.ERR_UNAVAILABLE;
         Pane p = new Pane(nextId++, spec, uid, handler, ctx, this);
+        p.setFitAware(clientFits); // panefit
         panes.put(p.id, p);
         if (!p.create(spec)) {
             panes.remove(p.id);
@@ -457,6 +487,7 @@ public final class PaneHost {
 
     /** panezoom: listens for tasks moving to the head unit while there are panes, and only then. Host thread. */
     private void watchMoves() {
+        watchTurns(); // panefit
         if (panes.size() > 0 && !ended) {
             if (moves == null) {
                 PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit);
@@ -469,6 +500,52 @@ public final class PaneHost {
         } else if (moves != null) {
             moves.stop();
             moves = null;
+        }
+    }
+
+    /** panefit: listens for pane displays turning while there are panes, and only then. Host thread. */
+    private void watchTurns() {
+        Context c = shell();
+        DisplayManager dm = c == null ? null : c.getSystemService(DisplayManager.class);
+        if (dm == null) return;
+        if (panes.size() > 0 && !ended) {
+            if (turns != null) return;
+            DisplayManager.DisplayListener l = new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    // Delivered by DisplayManager's own handler on this thread, outside the host handler's guard: a
+                    // throw here would end the thread, and every pane with it
+                    try {
+                        for (int i = 0; i < panes.size(); i++) {
+                            Pane p = panes.valueAt(i);
+                            if (p.displayId == displayId) p.onDisplayChanged();
+                        }
+                    } catch (Throwable t) {
+                        logger.warn("Panes: display " + displayId + " change not followed: " + t);
+                    }
+                }
+
+                @Override
+                public void onDisplayAdded(int displayId) {
+                }
+
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                }
+            };
+            try {
+                dm.registerDisplayListener(l, handler);
+                turns = l;
+            } catch (Throwable t) {
+                logger.info("Panes: no display notices here; a turned pane keeps its fit (" + t + ")");
+            }
+        } else if (turns != null) {
+            try {
+                dm.unregisterDisplayListener(turns);
+            } catch (Throwable ignored) {
+                // Gone with the daemon.
+            }
+            turns = null;
         }
     }
 

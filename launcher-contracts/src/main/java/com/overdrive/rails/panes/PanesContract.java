@@ -15,8 +15,18 @@ public final class PanesContract {
     /** The rails extension name. */
     public static final String EXTENSION = "panes";
 
-    /** Contract version. Parcels are forward compatible: fields are only ever appended, calls only appended. */
-    public static final int VERSION = 1;
+    /**
+     * Contract version. Parcels are forward compatible: fields are only ever appended, calls only appended.
+     *
+     * <p>2 (panefit): the client lays each layer into its pane uniformly scaled and centred where its fit leaves bands
+     * ({@link PaneState#fitKind}), fills those itself and sends no touches from them; core then plans each pane's
+     * display by its app's fit ({@link PaneFit}, {@link PaneApp#fit}, {@code setFit}). A version 1 client keeps the
+     * display the pane's size (the head unit's for an app that can't resize), as before.
+     */
+    public static final int VERSION = 2;
+
+    /** panefit: the first client version that lays its panes out by their fit. */
+    public static final int VERSION_FIT = 2;
 
     /** Most panes one launcher may hold open at once (layout panes, the split pair and the floating pane). */
     public static final int MAX_PANES = 6;
