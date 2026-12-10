@@ -97,7 +97,12 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         String start = "            ConfirmJob job = new ConfirmJob(decision, settings, collector, command, result, finalEvidence,\n"
                 + "                    actuationRail, typedEvidence, target, cloudFallback, legacyDispatch, dispatchedAtElapsed);\n"
                 + "            pendingConfirmJob = job;\n"
-                + "            job.start();\n"
+                + "            try {\n"
+                + "                job.start();\n"
+                + "                decision.confirmJobStarted = true;\n"
+                + "            } finally {\n"
+                + "                if (!decision.confirmJobStarted) pendingConfirmJob = null;\n"
+                + "            }\n"
                 + "        }";
         int job = decision.indexOf(start, accepted);
         assertTrue(dispatch > 0 && accepted > dispatch && job > accepted);

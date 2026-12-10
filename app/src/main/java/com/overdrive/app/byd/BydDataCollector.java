@@ -13924,8 +13924,18 @@ public class BydDataCollector {
 
     /** Reject disagreement between the SDK door mapping and the AAOS driver seat. */
     public int[] poweredParkedDoors(int seatArea) {
-        if (seatArea != (isRightHandDriveForDoorMapping() ? 4 : 1)) return null;
+        if (seatArea != configuredDriverDoorSeatArea()) return null;
         return readAllDoorOpenStates();
+    }
+
+    /** App producer's existing SDK door samples in seat order, each subject to its normal expiry. */
+    public int[] observedDiLink5DoorsByArea() {
+        return diLink5DoorSafety.snapshot(SystemClock.elapsedRealtime()).states;
+    }
+
+    /** Configured SDK door mapping, for comparison with the car-reported driver seat. */
+    public int configuredDriverDoorSeatArea() {
+        return isRightHandDriveForDoorMapping() ? 4 : 1;
     }
 
     /** Physical-order DI5 states, each expiring from its own SDK read time. */
