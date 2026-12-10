@@ -27,7 +27,8 @@ import java.util.function.Supplier;
  * nothing has changed for 2 s, back to 50 ms at the next change) and sends only the groups that changed, one way, with
  * a heartbeat every 5 s when nothing did. While a client has traffic enabled it also sends the radar's objects at
  * 15 Hz. With no client, nothing runs: no tick, no reader, no ADAS report demand. Feed buffers and parcels are reused;
- * the feed allocates nothing per tick of its own.
+ * the feed allocates nothing per tick of its own. While ACC is off and the panel is dark it samples every 2 s and the
+ * reader and widgets read less often; it goes live again at once when the panel lights or ACC comes on.
  *
  * <p>Threads: RailsFeed (memory reads, diff, send), RailsReader (SDK and storage reads on per-field periods, waking
  * every 100 ms while driving and about once a second while parked), RailsCommand (vehicle commands, one at a time), RailsLink (registration), and binder threads for incoming
@@ -44,6 +45,10 @@ public final class RailsHost extends RailsServer {
     /** Traffic frames: three per 200 ms, 15 Hz. */
     private static final long TRAFFIC_3_FRAMES_MS = 200L;
     private static final long HEARTBEAT_MS = 5_000L;
+    /** ACC off and the panel dark: the feed samples this often; the heartbeat then goes out about every 6 s. */
+    static final long DARK_TICK_MS = 2_000L;
+    /** The panel probe is a binder call: at most this often. */
+    private static final long DARK_CHECK_MS = 1_000L;
     private static final long TRAFFIC_KEEPALIVE_MS = 1_000L;
     private static final long READER_PERIOD_MS = 100L;
     private static final long DIAGNOSTICS_MS = 60_000L;
@@ -53,6 +58,7 @@ public final class RailsHost extends RailsServer {
     private static final int MSG_ATTACHED = 3;
     private static final int MSG_CLIENTS = 4;
     private static final int MSG_DIAGNOSTICS = 5;
+    private static final int MSG_WAKE = 6;
     private static final int MSG_READ = 1;
 
     /** Where the snapshot and traffic come from; {@link DaemonVehicleSource} in the daemon. */
@@ -112,6 +118,25 @@ public final class RailsHost extends RailsServer {
         return powerShown;
     }
 
+    // ACC known off and the panel reads off; written by the reader, read anywhere
+    private static volatile boolean dark;
+
+    /** Whether the rails back off (ACC off, panel dark); false while either is unknown. Any thread. */
+    public static boolean dark() {
+        return dark;
+    }
+
+    /** The gate after a reader pass: off unless ACC is known off; between probes the last answer holds. */
+    static boolean darkNext(boolean was, boolean accKnownOff, boolean probed, boolean panelOff) {
+        return accKnownOff && (probed ? panelOff : was);
+    }
+
+    /** The feed's next tick: 2 s while dark (ahead of the fast window), else 50 ms or 200 ms once idle. */
+    static long feedPeriod(boolean dark, boolean traffic, long sinceChangeMs) {
+        if (dark) return DARK_TICK_MS;
+        return traffic || sinceChangeMs < IDLE_AFTER_MS ? SNAPSHOT_PERIOD_MS : IDLE_PERIOD_MS;
+    }
+
     /** Whether {@code uid} may use the rails and their extensions; false while the rails are down. */
     static boolean allowsCaller(int uid, String call) {
         RailsHost h = active;
@@ -149,6 +174,7 @@ public final class RailsHost extends RailsServer {
     }
 
     private final Source source;
+    private final Supplier<Context> context;
     private final RailsCallerVerifier verifier;
     private final RailsCommandRunner commands;
     private final RailsBrokerLink link;
@@ -161,6 +187,7 @@ public final class RailsHost extends RailsServer {
     private Handler reader;
     private volatile boolean reading;
     private volatile boolean ended;
+    private long darkCheckedAt; // reader thread
 
     // ── Feed thread ──────────────────────────────────────────────────────────────────────────────────────────────
     private final VehicleSnapshot scratch = new VehicleSnapshot();
@@ -188,6 +215,7 @@ public final class RailsHost extends RailsServer {
 
     private RailsHost(Source source, RailsCommandRunner.Vehicle vehicle, Supplier<Context> context) {
         this.source = source;
+        this.context = context;
         this.verifier = new RailsCallerVerifier(context, logger);
         this.commands = new RailsCommandRunner(vehicle, (client, result) -> sendCommandResult(client, result),
                 source::refreshSoon, logger);
@@ -203,11 +231,15 @@ public final class RailsHost extends RailsServer {
             public void handleMessage(Message msg) {
                 if (msg.what != MSG_READ || !reading) return;
                 long delay = READER_PERIOD_MS;
+                boolean woke = false;
                 try {
-                    delay = source.readSlow(SystemClock.uptimeMillis(), commands.busy());
+                    long now = SystemClock.uptimeMillis();
+                    woke = checkDark(now);
+                    delay = source.readSlow(now, commands.busy());
                 } catch (Throwable t) {
                     warnOnce("reader", t);
                 }
+                if (woke) feed.sendEmptyMessage(MSG_WAKE); // after the full read, so the tick carries it
                 if (reading) sendEmptyMessageDelayed(MSG_READ, Math.max(50L, Math.min(delay, 1_000L)));
             }
         };
@@ -216,12 +248,30 @@ public final class RailsHost extends RailsServer {
         logger.info("Launcher rails up" + (register ? "; registering with the main app" : ""));
     }
 
+    /** Reader thread: updates the dark gate; on the way back to live, restarts the reader and returns true. */
+    private boolean checkDark(long now) {
+        boolean accOff = com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && !com.overdrive.app.monitor.AccMonitor.isAccOn();
+        boolean probe = accOff && now - darkCheckedAt >= DARK_CHECK_MS;
+        if (probe) darkCheckedAt = now;
+        boolean was = dark;
+        boolean d = darkNext(was, accOff, probe,
+                probe && com.overdrive.app.power.StealthPanel.isPanelOff(context.get()));
+        if (d == was) return false;
+        dark = d;
+        logger.info(d ? "Feed backs off: ACC off, panel dark" : "Feed live again");
+        if (d) return false;
+        source.restart(); // this pass reads every field
+        return true;
+    }
+
     private void end(String why) {
         ended = true;
         if (active == this) active = null;
         link.stop();
         commands.shutdown();
         reading = false;
+        reader.post(() -> dark = false); // fail open: no reader checks the panel now
         Handler f = feed;
         if (f != null) {
             f.removeCallbacksAndMessages(null);
@@ -307,6 +357,7 @@ public final class RailsHost extends RailsServer {
                     case MSG_ATTACHED: sendFull((Client) msg.obj); break;
                     case MSG_CLIENTS: applyClients(msg.arg1, msg.arg2); break;
                     case MSG_DIAGNOSTICS: diagnostics(); break;
+                    case MSG_WAKE: wake(); break;
                     default: break;
                 }
             } catch (Throwable t) {
@@ -328,11 +379,23 @@ public final class RailsHost extends RailsServer {
         long started = SystemClock.elapsedRealtimeNanos();
         if (update(now, false) != 0) lastChangeAt = now;
         stats.tick(SystemClock.elapsedRealtimeNanos() - started);
-        long period = trafficTicking || now - lastChangeAt < IDLE_AFTER_MS ? SNAPSHOT_PERIOD_MS : IDLE_PERIOD_MS;
+        // ACC on ends the slow cadence here too, even if the reader is stuck in a long read
+        long period = feedPeriod(dark && !com.overdrive.app.monitor.AccMonitor.isAccOn(), trafficTicking,
+                now - lastChangeAt);
         nextTickAt += period;
         // Late (a long GC or a busy core): skip the missed ticks rather than bursting.
         if (nextTickAt <= now) nextTickAt = now + period;
         feed.sendMessageAtTime(feed.obtainMessage(MSG_TICK), nextTickAt);
+    }
+
+    /** The panel lit or ACC came on: tick now, at the fast rate; the reader has just read everything. */
+    private void wake() {
+        if (!ticking) return;
+        long now = SystemClock.uptimeMillis();
+        nextTickAt = now;
+        lastChangeAt = now;
+        feed.removeMessages(MSG_TICK);
+        feed.sendMessage(feed.obtainMessage(MSG_TICK));
     }
 
     /** Samples, and sends the groups that changed (or a due heartbeat) to every client. Returns those groups. */
@@ -414,6 +477,7 @@ public final class RailsHost extends RailsServer {
             feed.removeMessages(MSG_DIAGNOSTICS);
             reading = false;
             reader.removeMessages(MSG_READ);
+            reader.post(() -> dark = false);
             logger.info("Feed off; " + stats.summary(now));
         }
         boolean trafficOn = traffic > 0;
