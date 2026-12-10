@@ -12,7 +12,8 @@ import java.util.Objects;
 /**
  * What the launcher's home widgets need beyond the vehicle snapshot, in sections ({@code SECTION_*}): the last or live
  * trip, the charging session, the next departure, the learned range, destinations, the shortcut keys, the seat
- * positions, the weather, the dashcam recording and the Widget Builder readings the launcher asked for. Core sends only
+ * positions, the weather, the dashcam recording, the Widget Builder readings the launcher asked for and the head unit's
+ * connections (the radios core switches, the joined Wi-Fi network while the Connections dropdown is open). Core sends only
  * the sections that changed ({@link #changed}), a few times a minute at most (the readings: once a second at most,
  * while asked for); a client merges them with {@link #copyFrom}.
  *
@@ -50,7 +51,15 @@ public final class WidgetsState implements Parcelable {
      * before it); an older launcher skips it by its size prefix.
      */
     public static final int SECTION_SIGNALS = 1 << 9;
-    public static final int SECTION_COUNT = 10;
+    /**
+     * lv2-conn: the head unit's connections for the home's Connections dropdown (WidgetsContract.VERSION 7): the radios
+     * core switches (WidgetsContract.ACTION_RADIO) and, while the dropdown is open (WidgetsContract.INTEREST_CONNECTIONS),
+     * the joined Wi-Fi network's name and signal. An older core never sends it, so a newer launcher keeps
+     * {@link #connRadios} 0 (nothing to switch through core) and no network name; an older launcher skips it by its size
+     * prefix.
+     */
+    public static final int SECTION_CONNECTIONS = 1 << 10;
+    public static final int SECTION_COUNT = 11;
     public static final int SECTIONS_ALL = (1 << SECTION_COUNT) - 1;
 
     public static final int SPARK_MAX = 32;
@@ -259,6 +268,14 @@ public final class WidgetsState implements Parcelable {
     /** A TEXT's text; null otherwise. */
     public final String[] signalText = new String[SIGNALS_MAX];
 
+    // ── CONNECTIONS (lv2-conn): the head unit's radios, for the home's Connections dropdown ──────────────────────
+    /** The radios WidgetsContract.ACTION_RADIO switches on this core (WidgetsContract.RADIO_BIT_*); 0 for none. */
+    public int connRadios;
+    /** The joined Wi-Fi network's name, as core reads it; null while not joined, hidden, or not asked for. */
+    @Nullable public String wifiSsid;
+    /** The joined Wi-Fi network's signal, 0..100 %, or UNKNOWN. */
+    public int wifiSignalPct;
+
     public WidgetsState() {
         reset(SECTIONS_ALL);
     }
@@ -324,6 +341,9 @@ public final class WidgetsState implements Parcelable {
             signalCount = 0;
             Arrays.fill(signalKey, null); Arrays.fill(signalKind, SIGNAL_NONE);
             Arrays.fill(signalValue, Double.NaN); Arrays.fill(signalText, null);
+        }
+        if ((sections & SECTION_CONNECTIONS) != 0) {
+            connRadios = 0; wifiSsid = null; wifiSignalPct = UNKNOWN;
         }
     }
 
@@ -413,6 +433,9 @@ public final class WidgetsState implements Parcelable {
             System.arraycopy(o.signalValue, 0, signalValue, 0, SIGNALS_MAX);
             System.arraycopy(o.signalText, 0, signalText, 0, SIGNALS_MAX);
         }
+        if ((sections & SECTION_CONNECTIONS) != 0) {
+            connRadios = o.connRadios; wifiSsid = o.wifiSsid; wifiSignalPct = o.wifiSignalPct;
+        }
     }
 
     /** The sections whose fields differ from {@code o}. */
@@ -464,6 +487,9 @@ public final class WidgetsState implements Parcelable {
             mask |= SECTION_RECORDING;
         }
         if (signalsDiffer(o)) mask |= SECTION_SIGNALS;
+        if (connRadios != o.connRadios || !Objects.equals(wifiSsid, o.wifiSsid) || wifiSignalPct != o.wifiSignalPct) {
+            mask |= SECTION_CONNECTIONS;
+        }
         return mask;
     }
 
@@ -667,6 +693,9 @@ public final class WidgetsState implements Parcelable {
                 }
                 break;
             }
+            case SECTION_CONNECTIONS: // lv2-conn
+                p.writeInt(connRadios); p.writeString(wifiSsid); p.writeInt(wifiSignalPct);
+                break;
             default:
                 break;
         }
@@ -775,6 +804,10 @@ public final class WidgetsState implements Parcelable {
                 break;
             case SECTION_SIGNALS:
                 readSignals(p, end);
+                break;
+            case SECTION_CONNECTIONS: // lv2-conn
+                connRadios = WidgetParcels.readInt(p, end, 0); wifiSsid = WidgetParcels.readString(p, end);
+                wifiSignalPct = WidgetParcels.readInt(p, end, u);
                 break;
             default:
                 break;
@@ -887,6 +920,6 @@ public final class WidgetsState implements Parcelable {
         return "WidgetsState{seq=" + seq + " changed=0x" + Integer.toHexString(changed) + " trip=" + tripKm + "km live="
                 + tripLive + " charge=" + chargeActive + " " + chargeAddedKwh + "kWh depart=" + departAtMs + " range="
                 + calibratedKm + " places=" + placeCount + " seats=" + seatCount + " weather=" + weatherStatus + "/"
-                + weatherCode + " rec=" + recMode + "/" + recStatus + " signals=" + signalCount + "}";
+                + weatherCode + " rec=" + recMode + "/" + recStatus + " signals=" + signalCount + " radios=" + connRadios + "}";
     }
 }
