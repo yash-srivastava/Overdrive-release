@@ -403,7 +403,7 @@ public class RemoteAccessApiHandlerBluetoothAliasApplyTest {
         String relay = handler.substring(start, end);
         String reply = "HttpResponse.sendJson(out, new JSONObject().put(\"success\", true).toString());";
         assertEquals(1, count(relay, reply));
-        assertEquals(2, count(handler, reply));
+        assertFalse(relay.contains("poweredVisitActive"));
         for (String hook : new String[] {"seedKeyFob", "relockGrace", "searchRequested",
                 "noteProximityUnlockDispatched", "lastDoorOpenedElapsed"})
             assertFalse(hook, relay.contains(hook));
