@@ -69,4 +69,15 @@ public class RecordingEngineHeadUnitTest {
         assertTrue(RecordingEngine.prefersCpu("CPU", false));
         assertFalse(RecordingEngine.prefersCpu("bogus", false));
     }
+
+    @Test
+    public void d50fDefaultsToCpuOnlyWithoutAWindshieldView() {
+        // #2039 follow-up: the windshield view keeps a D50F on the GPU engine by default.
+        assertTrue(RecordingEngine.defaultIsCpu("byd_trinket", "trinket", true, false));
+        assertFalse(RecordingEngine.defaultIsCpu("byd_trinket", "trinket", true, true));
+        assertFalse(RecordingEngine.defaultIsCpu("byd_trinket", "trinket", false, false));
+        // DiLink 3 keeps the CPU default with or without the windshield.
+        assertTrue(RecordingEngine.defaultIsCpu("DiLink3.0", "DiLink3.0", true, true));
+        assertTrue(RecordingEngine.defaultIsCpu("DiLink3.0", "DiLink3.0", true, false));
+    }
 }
