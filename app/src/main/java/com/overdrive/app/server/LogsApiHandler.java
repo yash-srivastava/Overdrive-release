@@ -19,11 +19,12 @@ import java.io.OutputStream;
  * the feature and this endpoint reports unavailable.
  *
  * Endpoints:
- *   GET  /api/logs/available           → {available, daemons:[key,…], descriptions:{key:{name,component,sendWhen}}}
+ *   GET  /api/logs/available            → {available, downloadAvailable, daemons:[key,…], descriptions:{key:{name,component,sendWhen}}}
  *   POST /api/logs/upload?daemon=camera → {code} | {error}
+ *   GET  /api/logs/download?daemon=camera → redacted log attachment
  *   GET|POST /api/logs/level            → {minLevel, savedLevel} (also /api/settings/logging)
  *
- * Public-mode is hard-blocked for /upload (mirrors /api/update/install): a
+ * Public-mode is hard-blocked for /upload and /download (mirrors /api/update/install): a
  * tunnel visitor must not be able to exfiltrate logs. /available is read-only.
  * Both remain behind AuthMiddleware.
  */
@@ -36,6 +37,10 @@ public class LogsApiHandler {
         }
         if (path.startsWith("/api/logs/upload") && method.equals("POST")) {
             handleUpload(path, out);
+            return true;
+        }
+        if (path.startsWith("/api/logs/download") && method.equals("GET")) {
+            handleDownload(path, out);
             return true;
         }
         if (path.split("\\?", 2)[0].equals("/api/logs/level")) {
@@ -91,6 +96,8 @@ public class LogsApiHandler {
         JSONObject r = new JSONObject();
         try {
             r.put("available", LogUploader.isUploadConfigured());
+            // Daemon log files are written only in debug and LOG_CAPTURE (braveheart) builds.
+            r.put("downloadAvailable", com.overdrive.app.BuildConfig.DEBUG || com.overdrive.app.BuildConfig.LOG_CAPTURE);
             JSONArray arr = new JSONArray();
             JSONObject descriptions = new JSONObject();
             for (String k : DaemonLogPaths.keys()) {
@@ -108,6 +115,37 @@ public class LogsApiHandler {
             r.put("descriptions", descriptions);
         } catch (Exception ignored) {}
         HttpResponse.sendJson(out, r.toString());
+    }
+
+    private static void handleDownload(String path, OutputStream out) throws Exception {
+        if (CameraDaemon.isPublicMode()) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_disabled_in_public_mode"));
+            return;
+        }
+        String daemon = queryParam(path, "daemon");
+        String logPath = DaemonLogPaths.pathFor(daemon);
+        if (logPath == null) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.logs_unknown_daemon", DaemonLogPaths.keyList()));
+            return;
+        }
+        String content;
+        try {
+            content = LogUploader.readRedactedForSupport(logPath);
+        } catch (Exception e) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_read_failed"));
+            return;
+        }
+        if (content == null || content.isEmpty()) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_empty"));
+            return;
+        }
+        String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date());
+        String safeDaemon = daemon == null ? "daemon" : daemon.replaceAll("[^a-zA-Z0-9._-]", "_");
+        String filename = "overdrive-" + safeDaemon + "-log-" + date + ".txt";
+        HttpResponse.sendAttachmentNoStoreHeaders(out, "text/plain; charset=utf-8", filename);
+        out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.flush();
     }
 
     private static void handleUpload(String path, OutputStream out) throws Exception {

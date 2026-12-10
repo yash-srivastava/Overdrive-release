@@ -240,6 +240,18 @@ public final class LogUploader {
         return redact(readTail(path, maxBytes));
     }
 
+    /**
+     * Same tail budget, previous-generation stitch and redaction as
+     * {@link #upload(String, String, String)}, without uploading.
+     *
+     * @return redacted log text, or null when empty/missing
+     */
+    public static String readRedactedForSupport(String logFilePath) throws Exception {
+        String content = readTailWithPrevious(logFilePath, MAX_TAIL_BYTES);
+        if (content == null || content.trim().isEmpty()) return null;
+        return withHeader(content);
+    }
+
     private static Result doUpload(String content, String daemonLabel, String appVersion)
             throws Exception {
         String url = BuildConfig.LOG_UPLOAD_URL;
