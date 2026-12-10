@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import com.overdrive.app.rails.host.RailsExtensions;
 import com.overdrive.app.util.ScratchRoot;
 import com.overdrive.rails.RailsContract;
+import com.overdrive.rails.RailsSigners;
 import com.overdrive.rails.bundle.BundleContract;
 import com.overdrive.rails.bundle.BundleStatus;
 import com.overdrive.rails.bundle.IBundleListener;
@@ -47,6 +48,9 @@ import java.util.function.Supplier;
  *   The head unit's home is never disabled, and turning the launcher off hands HOME back first, so the launcher is
  *   never the only HOME.</li>
  *   <li><b>The main app removed.</b> HOME goes back to the head unit's home and the launcher is turned off.</li>
+ *   <li><b>A contributor's build (lv2-contribcore).</b> A main app that carries no launcher, signed with its own key,
+ *   accepts the official launcher already installed ({@link BundleContract#SIGNER_OFFICIAL}): on, off and HOME as for
+ *   its own, and nothing to install over it.</li>
  *   <li><b>Keeping HOME (lv2-fixcore).</b> Once the launcher is the default HOME, core reads the default every
  *   {@link #HOME_WATCH_MS} ms, for as long as the launcher is on, wanted as the home or a notice is out (a launcher
  *   that is off cannot be a home). When something takes HOME from it (BYD's software does, for one when a phone connects,
@@ -384,8 +388,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             f.installed = false;
         }
         if (f.installed && f.appSigners != null) {
-            f.signer = BundleSource.sameSigners(f.signers, f.appSigners)
-                    ? BundleContract.SIGNER_MATCH : BundleContract.SIGNER_FOREIGN;
+            boolean same = BundleSource.sameSigners(f.signers, f.appSigners);
+            // lv2-contribcore: only a main app that carries no launcher reads the official certificate.
+            boolean carries = f.bundle != null || f.bundleError != null;
+            f.signer = LauncherSigner.of(same, carries, !same && !carries
+                    && RailsSigners.only(RailsSigners.current(pm, LAUNCHER), RailsSigners.OFFICIAL_SHA256));
         }
         f.home = HomeRole.current(pm);
         List<ComponentName> stock = HomeRole.stockHomes(pm, previousHome());
@@ -493,8 +500,12 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         appGoneHandled = false;
         if (f.bundle == null) {
+            // lv2-contribcore: nothing to install, and an official launcher already there is managed as ours.
+            if (f.installed) setSignerOk(LauncherSigner.accepted(f.signer));
             note("no-bundle", f.bundleError != null ? "the bundle is unreadable: " + f.bundleError
-                    : "the main app carries no launcher (" + why + ")");
+                    : "the main app carries no launcher (" + why + ")"
+                    + (f.installed && f.signer == BundleContract.SIGNER_OFFICIAL
+                    ? "; the official launcher " + f.versionCode + " is installed and accepted" : ""));
             return new Outcome(BundleContract.RESULT_NO_BUNDLE, "the main app carries no launcher");
         }
         if (f.installed) {
@@ -750,7 +761,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         if (f.enabled) {
             markOn("turned on in the main app");
             return new Outcome(BundleContract.RESULT_OK, "already on");
@@ -773,7 +784,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             setWantOn(false);
             return new Outcome(BundleContract.RESULT_OK, "not installed");
         }
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         setHomeWanted(false, "the launcher is turned off"); // lv2-fixcore
         String home = "";
         if (f.launcherIsHome() || f.homeEligible) {
@@ -802,7 +813,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         clearFailing("BYD home restored");
         Outcome home = handBackHome(ctx, f, "restore requested");
         if (home.result != BundleContract.RESULT_OK) return home;
-        if (!f.installed || f.signer != BundleContract.SIGNER_MATCH) return home;
+        if (!f.installed || !LauncherSigner.accepted(f.signer)) return home;
         Outcome off = disable(ctx);
         return off.result == BundleContract.RESULT_OK
                 ? new Outcome(BundleContract.RESULT_OK, home.detail + "; " + off.detail) : off;
@@ -813,7 +824,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         if (f.launcherIsHome() && f.enabled && f.homeEligible) return new Outcome(BundleContract.RESULT_OK, "already the home");
         StringBuilder how = new StringBuilder();
         if (!f.enabled) how.append("on: ").append(setPackageEnabled(ctx, true)).append("; ");
@@ -840,7 +851,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome handBackHome(Context ctx, Facts f, String why) {
         ComponentName target = f.stock;
         // With the main app gone its signer cannot be read; the last verdict on the launcher stands.
-        boolean ours = f.installed && (f.signer == BundleContract.SIGNER_MATCH
+        boolean ours = f.installed && (LauncherSigner.accepted(f.signer)
                 || f.signer == BundleContract.SIGNER_UNKNOWN && signerOk());
         if (target == null) {
             if (f.installed && (f.homeEligible || f.launcherIsHome())) {
@@ -901,7 +912,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         StringBuilder how = new StringBuilder();
         if (!f.enabled) how.append("on: ").append(setPackageEnabled(ctx, true)).append("; ");
         if (!f.homeEligible) how.append("home entry: ").append(setAliasEnabled(ctx, true)).append("; ");
@@ -919,7 +930,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome restartLauncher(Context ctx) {
         Facts f = read(ctx);
         if (!f.installed) return new Outcome(BundleContract.RESULT_NOT_INSTALLED, "the launcher is not installed");
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         ignoreOwnStops();
         clearFailing("restart requested");
         ShellCmd.Result stop = ShellCmd.run(15_000, "/system/bin/am", "force-stop", "--user", "" + userId(), LAUNCHER);
@@ -937,7 +948,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome resetLauncher(Context ctx) {
         Facts f = read(ctx);
         if (!f.installed) return new Outcome(BundleContract.RESULT_NOT_INSTALLED, "the launcher is not installed");
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         boolean wasHome = f.launcherIsHome() || Boolean.TRUE.equals(homeWanted());
         ignoreOwnStops();
         clearFailing("reset requested");
