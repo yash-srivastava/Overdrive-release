@@ -823,10 +823,15 @@ var RemoteAccess = (function () {
         el('raPoweredParkedRule').hidden = !sealion7WalkAway;
         el('raPoweredParked').disabled = !state.ready || state.saving || !sealion7WalkAway;
         var poweredReturnUnlock = el('raPoweredReturnUnlock');
-        el('raPoweredReturnUnlockRule').hidden = !sealion7WalkAway || actionsLocked();
-        poweredReturnUnlock.disabled = !state.ready || state.saving || !sealion7WalkAway || actionsLocked() ||
-            (!poweredReturnUnlock.checked && (!el('raPoweredParked').checked ||
-                !el('raUnlockOnArrival').checked || !el('raLockOnDeparture').checked));
+        var poweredReturnOffered = sealion7WalkAway && !actionsLocked();
+        var poweredReturnReady = el('raPoweredParked').checked &&
+            el('raUnlockOnArrival').checked && el('raLockOnDeparture').checked;
+        if (poweredReturnOffered && !poweredReturnReady && poweredReturnUnlock.checked) {
+            poweredReturnUnlock.checked = false;
+            state.poweredReturnUnlockEdited = true;
+        }
+        el('raPoweredReturnUnlockRule').hidden = !poweredReturnOffered;
+        poweredReturnUnlock.disabled = !state.ready || state.saving || !poweredReturnOffered || !poweredReturnReady;
         var cabinStatus = sealion7WalkAway && state.status.capabilities.poweredCabinAccess;
         el('raPoweredParkedUnavailable').hidden = !sealion7WalkAway || !state.config ||
             !state.config.sealion7PoweredParked || cabinStatus === 'available';

@@ -33,7 +33,10 @@ on in Park** allows walk-away locking after a witnessed driver exit. Only the
 driver's seat is checked. Passengers or pets can remain in the car with climate
 running. Return unlock has a separate switch that defaults off. Enabling it
 allows a trusted phone's Bluetooth signal to unlock a running car that OverDrive
-locked during this parking session.
+locked during this parking session. A relayed Bluetooth signal could unlock
+the car while the trusted phone is away. Turning off Automatic lock, Automatic
+unlock, or powered Park locking clears return-unlock consent. After turning the
+prerequisite back on, enable return unlock again if you want to use it.
 
 During supervised testing, compare the driver-seat and belt readings when the
 driver unbuckles while seated and when the driver actually leaves. Test a return
