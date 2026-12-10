@@ -31,7 +31,9 @@ class FakeGlassDataSource(scene: Scene = Scene.PARKED) : GlassDataBoard() {
         val charging = next == Scene.CHARGING
         val driving = next == Scene.DRIVING
         this.driving = driving
-        stale = false
+        offline = false
+        live = true
+        readingsAtMs = System.currentTimeMillis()
         battery = GlassBatteryView.State(socPct = if (charging) 64 else 72, rangeKm = if (charging) 281 else 318, phev = false, fuelPct = null, calibratedKm = if (charging) 270 else 305)
         this.charging = GlassChargingView.State(active = charging, socPct = if (charging) 64 else 72, targetPct = 80, etaMin = if (charging) 42 else null,
             kw = if (charging) 7.2f else 0f, kwEstimated = false, dc = if (charging) false else null)
@@ -54,12 +56,16 @@ class FakeGlassDataSource(scene: Scene = Scene.PARKED) : GlassDataBoard() {
         publish()
     }
 
-    /** Marks the feed gone ([stale]) for [minutes], or back. */
-    fun setStale(stale: Boolean, minutes: Int = 3) {
-        this.stale = stale
-        lastSeenMinutes = minutes
+    /** Marks core away ([offline]: not live), its readings taken [minutes] ago, or back. */
+    fun setOffline(offline: Boolean, minutes: Int = 3) {
+        this.offline = offline
+        live = !offline
+        readingsAtMs = System.currentTimeMillis() - minutes * 60_000L
         publish()
     }
+
+    /** [setOffline]'s old name. */
+    fun setStale(stale: Boolean, minutes: Int = 3) = setOffline(stale, minutes)
 
     /** A made-up live sample at [uptimeMs]: a gentle cruise around 50 km/h. */
     fun sampleAt(uptimeMs: Long) {

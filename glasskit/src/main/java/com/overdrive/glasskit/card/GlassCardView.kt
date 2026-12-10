@@ -3,26 +3,17 @@ package com.overdrive.glasskit.card
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import com.overdrive.app.overlay.glass.GlassEnv
-import com.overdrive.app.overlay.glass.GlassFonts
 import com.overdrive.app.overlay.glass.GlassTicker
 import com.overdrive.app.overlay.glass.GlassWidgetView
 import com.overdrive.glasskit.GlassDataSource
 import com.overdrive.glasskit.GlassShape
 import com.overdrive.glasskit.GlassSpan
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * A home grid card: one widget kind laid out for its span ([span]) in the grid's own glass ([GlassCardTokens],
@@ -30,8 +21,10 @@ import kotlin.math.min
  * grid must not clip. Nothing redraws while idle: a data change invalidates once, and frames run only while a
  * control's action is out or its outcome flashes, through the host's ticker (and its frame cap).
  *
- * It is a [GlassWidgetView], so a [com.overdrive.glasskit.GlassHost] makes, feeds, pauses, fogs and releases it
- * like any glass widget; only its look is the grid's. Main thread.
+ * It is a [GlassWidgetView], so a [com.overdrive.glasskit.GlassHost] makes, feeds, pauses and releases it like any
+ * glass widget; only its look is the grid's. It never fogs: with core away it keeps its look and stays tappable, its
+ * face holds still what would say the car is doing something now, refuses car commands in place, and says after the
+ * card's name when old readings are from ([CardFace.drawCaption]). Main thread.
  */
 @SuppressLint("ViewConstructor")
 class GlassCardView internal constructor(
@@ -75,6 +68,7 @@ class GlassCardView internal constructor(
 
     init {
         face.view = this
+        face.attachEnv(cardEnv)
         isClickable = false
         isLongClickable = true
     }
@@ -133,15 +127,21 @@ class GlassCardView internal constructor(
         glass.layout(w.toFloat(), h.toFloat(), t.radius * unit, t, unit, backdrop, pos[0], pos[1])
         face.configure(this, w.toFloat(), h.toFloat(), span.cols, span.rows, t, unit, cardEnv)
         data?.let { face.bind(it, GlassDataSource.ALL) }
-        fogReady = false
         contentDescription = face.describe()
         invalidate()
     }
 
     override fun onThemeChanged() = relayout()
 
+    // the env's carLive the face last heard
+    private var faceLive = cardEnv.carLive
+
     override fun envChanged() {
         face.onHidden(cardEnv.hidden || !inSight)
+        if (faceLive != cardEnv.carLive) {
+            faceLive = cardEnv.carLive
+            if (width > 0 && height > 0 && face.carLiveChanged()) contentDescription = face.describe()
+        }
         super.envChanged()
         if (cardEnv.hidden) scheduleFaceFrame() // lv2-weather: the face's own loop stops with the host
     }
@@ -158,16 +158,10 @@ class GlassCardView internal constructor(
     override fun onDraw(c: Canvas) {
         glass.drawShadow(c)
         glass.drawBody(c)
-        if (fogged) {
-            val save = c.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), stalePaint)
-            face.draw(c)
-            if (face.coversGlass) glass.drawEdge(c)
-            c.restoreToCount(save)
-            drawFog(c)
-        } else {
-            face.draw(c)
-            if (face.coversGlass) glass.drawEdge(c)
-        }
+        face.beginDraw()
+        face.draw(c)
+        face.drawCaption(c)
+        if (face.coversGlass) glass.drawEdge(c)
         scheduleFaceFrame()
     }
 
@@ -182,7 +176,7 @@ class GlassCardView internal constructor(
 
     /** The next frame of the face's own loop, at its interval, while the card is attached, in sight and live. */
     private fun scheduleFaceFrame() {
-        val ms = if (isAttachedToWindow && inSight && !cardEnv.hidden && !fogged) face.frameIntervalMs() else 0L
+        val ms = if (isAttachedToWindow && inSight && !cardEnv.hidden) face.frameIntervalMs() else 0L
         if (ms <= 0L) {
             if (faceFrameQueued) { removeCallbacks(faceFrame); faceFrameQueued = false }
             return
@@ -200,60 +194,6 @@ class GlassCardView internal constructor(
         face.onHidden(!isVisible || cardEnv.hidden)
         if (isVisible) invalidate() else scheduleFaceFrame()
         onSight?.invoke(isVisible)
-    }
-
-    /** Stale and showing it: a card on the host's own data stays live when core is away. */
-    private val fogged get() = stale && !face.ownData
-
-    // stale: the content dims and desaturates under fogged glass, with when it was last seen
-    private val stalePaint = Paint().apply {
-        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply {
-            setSaturation(0.08f)
-            postConcat(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0.42f, 0f)))
-        })
-    }
-    private val fogPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val fogPlate = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val fogText = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
-    private val fogIcon = iconPaint()
-    private val fogRect = RectF()
-    private var fogReady = false
-    private var fogMin = Int.MIN_VALUE
-    private var fogLabel = ""
-
-    private fun drawFog(c: Canvas) {
-        val t = tokens
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (!fogReady) {
-            fogReady = true
-            val fog = if (t.light) 0xFFFFFFFF.toInt() else t.tint(0xFFB2C2BC.toInt())
-            fogPlate.color = CardColor.alpha(if (t.light) 0xFFFFFFFF.toInt() else t.tint(0xFF08100D.toInt()), .84f)
-            val a = if (t.light) .5f else .26f
-            fogPaint.shader = RadialGradient(w * .3f, h * .2f, max(w, h) * 1.1f,
-                intArrayOf(CardColor.alpha(fog, a * .8f), CardColor.alpha(fog, a * 1.2f)), null, Shader.TileMode.CLAMP)
-            fogText.typeface = GlassFonts.get(context, 600)
-            fogText.textSize = 16f * unit
-            fogText.fontFeatureSettings = "'tnum' 1"
-            fogIcon.strokeWidth = 1.8f * unit
-        }
-        c.drawRoundRect(0f, 0f, w, h, glass.radius, glass.radius, fogPaint)
-        if (cardEnv.lastSeenMin != fogMin) { fogMin = cardEnv.lastSeenMin; fogLabel = lastSeenText(fogMin) }
-        // the plate: a clock and "Last seen …", low in the card (centred on a one-row card)
-        val tw = fogText.measureText(fogLabel)
-        val ph = min(34f * unit, h - 8f * unit)
-        val pw = min(w - 16f * unit, tw + (12f + 16f + 8f + 14f) * unit)
-        val cy = if (shape == GlassShape.PILL || shape == GlassShape.STRIP) h / 2f else h - 14f * unit - ph / 2f
-        fogRect.set(w / 2f - pw / 2f, cy - ph / 2f, w / 2f + pw / 2f, cy + ph / 2f)
-        c.drawRoundRect(fogRect, ph / 2f, ph / 2f, fogPlate)
-        fogIcon.color = CardColor.alpha(t.ink, .75f)
-        val ix = fogRect.left + 12f * unit + 8f * unit
-        c.drawCircle(ix, cy, 7.5f * unit, fogIcon)
-        c.drawLine(ix, cy - 4.2f * unit, ix, cy, fogIcon)
-        c.drawLine(ix, cy, ix + 3f * unit, cy + 2f * unit, fogIcon)
-        fogText.color = t.ink
-        val avail = fogRect.right - 12f * unit - (ix + 16f * unit)
-        if (avail > 0f) c.drawText(fogLabel, ix + 16f * unit, fogText.baselineFor(cy), fogText)
     }
 
     /** Fades apply alpha per draw: no offscreen layer, and the shadows fade with the card. */
@@ -275,7 +215,7 @@ class GlassCardView internal constructor(
         val id = downId
         clearPress()
         // lv2-fixmisc: a control can take its own long press (a shortcut key's edit); elsewhere the card's goes on
-        if (id >= 0 && !fogged && face.onLongPress(id)) { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate(); return@Runnable }
+        if (id >= 0 && face.onLongPress(id)) { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate(); return@Runnable }
         performLongClick()
     }
 
@@ -284,7 +224,7 @@ class GlassCardView internal constructor(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; downAt = SystemClock.uptimeMillis()
-                downId = if (fogged) -1 else face.hit(e.x, e.y)
+                downId = face.hit(e.x, e.y)
                 tracking = true
                 longFired = false
                 if (downId >= 0) { face.pressedId = downId; invalidate() }
@@ -319,7 +259,7 @@ class GlassCardView internal constructor(
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     face.onTap(id)
                     invalidate()
-                } else if (id < 0 && !fogged) {
+                } else if (id < 0) {
                     if (face.onTapCard()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 }
                 return true

@@ -22,6 +22,8 @@ import kotlin.math.roundToInt
 class TripFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.TRIP
     override val labelRes = R.string.glass_card_last_trip
+    // a finished trip carries its own time ("Today 18:05"); a trip still going is a reading like any other
+    override val carReadings: Boolean get() = s?.live == true
 
     private var s: CardTrip? = null
     private val note = CardTxt(24)
@@ -111,7 +113,8 @@ class TripFace(ctx: Context) : CardFace(ctx) {
         effUnit = if (miles) "kWh/100mi" else "kWh/100"
         labelText = str(if (tr.live) R.string.glass_card_this_trip else R.string.glass_card_last_trip).uppercase()
         note.clear()
-        if (tr.live) note.set(str(R.string.glass_card_live).uppercase())
+        // "Live" only while the readings are: with core away the trip shows as it was, captioned with its time
+        if (tr.live) { if (env.carLive) note.set(str(R.string.glass_card_live).uppercase()) }
         else if (tr.endedMin != NONE) {
             val day = when (tr.endedDaysAgo) { 0 -> str(R.string.glass_card_today); 1 -> str(R.string.glass_card_yesterday); else -> "" }
             note.set((if (day.isEmpty()) CardTxt().hhmm(tr.endedMin).toString() else str(R.string.glass_card_day_at, day, CardTxt().hhmm(tr.endedMin).toString())).uppercase())
@@ -132,6 +135,11 @@ class TripFace(ctx: Context) : CardFace(ctx) {
     }
 
     override fun describe(): CharSequence = labelText + " " + km + " " + kmUnit
+
+    override fun carLiveChanged(): Boolean {
+        rebuild() // the "Live" note
+        return true
+    }
 
     override fun onTapCard(): Boolean = open(CardAction(CardAction.OPEN_CORE, text = "trips"))
 
@@ -509,7 +517,9 @@ class DriveFace(ctx: Context) : CardFace(ctx) {
         kmhNow = kmh
         kwNow = kw
         var changed = format()
-        if (uptimeMs - lastAt >= SAMPLE_MS || uptimeMs < lastAt) {
+        // the trace moves only with live readings: a figure handed in again while core is away (a card made, the home
+        // shown) never adds a step, so the trace holds still where the drive left it
+        if (env.carLive && (uptimeMs - lastAt >= SAMPLE_MS || uptimeMs < lastAt)) {
             lastAt = uptimeMs
             kwA[next] = kw; kmhA[next] = kmh
             next = (next + 1) % CAP
