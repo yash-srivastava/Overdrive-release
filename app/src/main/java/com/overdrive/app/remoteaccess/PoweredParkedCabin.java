@@ -32,6 +32,18 @@ public final class PoweredParkedCabin {
         return value == 1 || value == 2;
     }
 
+    static boolean knownNonParkGear(int gear) {
+        switch (gear) {
+            case VehicleGear.GEAR_REVERSE: case VehicleGear.GEAR_NEUTRAL: case VehicleGear.GEAR_DRIVE:
+            case VehicleGear.GEAR_FIRST: case VehicleGear.GEAR_SECOND: case VehicleGear.GEAR_THIRD:
+            case VehicleGear.GEAR_FOURTH: case VehicleGear.GEAR_FIFTH: case VehicleGear.GEAR_SIXTH:
+            case VehicleGear.GEAR_SEVENTH: case VehicleGear.GEAR_EIGHTH: case VehicleGear.GEAR_NINTH:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     static String accessProblem(Context app) {
         try {
             PackageManager pm = app.getPackageManager();
@@ -67,8 +79,9 @@ public final class PoweredParkedCabin {
             long start = SystemClock.elapsedRealtime();
             int area = value(manager, VehiclePropertyIds.INFO_DRIVER_SEAT, 0).getValue();
             if (area != VehicleAreaSeat.SEAT_ROW_1_LEFT && area != VehicleAreaSeat.SEAT_ROW_1_RIGHT) return null;
-            CarPropertyValue<Integer> seat = value(manager, VehiclePropertyIds.SEAT_OCCUPANCY, area);
             CarPropertyValue<Integer> gear = value(manager, VehiclePropertyIds.GEAR_SELECTION, 0);
+            if (knownNonParkGear(gear.getValue())) return new JSONObject().put("leftPark", true).put("readMs", start);
+            CarPropertyValue<Integer> seat = value(manager, VehiclePropertyIds.SEAT_OCCUPANCY, area);
             if (gear.getValue() != VehicleGear.GEAR_PARK || !knownOccupancy(seat.getValue())) return null;
             return new JSONObject().put("area", area).put("occupied", seat.getValue() == 2)
                     .put("seatNs", seat.getTimestamp()).put("parkNs", gear.getTimestamp()).put("readMs", start);

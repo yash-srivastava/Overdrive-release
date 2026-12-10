@@ -35,6 +35,11 @@ public class PoweredParkedVisitTest {
     @Test public void onlyKnownOccupancyAndMatchingAvailablePropertyCanSupplyAReading() {
         int seat = android.car.VehiclePropertyIds.SEAT_OCCUPANCY;
         int info = android.car.VehiclePropertyIds.INFO_DRIVER_SEAT;
+        assertFalse(PoweredParkedCabin.knownNonParkGear(android.car.VehicleGear.GEAR_UNKNOWN));
+        assertFalse(PoweredParkedCabin.knownNonParkGear(android.car.VehicleGear.GEAR_PARK));
+        assertFalse(PoweredParkedCabin.knownNonParkGear(-1));
+        assertTrue(PoweredParkedCabin.knownNonParkGear(android.car.VehicleGear.GEAR_REVERSE));
+        assertTrue(PoweredParkedCabin.knownNonParkGear(android.car.VehicleGear.GEAR_DRIVE));
         assertTrue(PoweredParkedCabin.knownOccupancy(1));
         assertTrue(PoweredParkedCabin.knownOccupancy(2));
         for (int unknown : new int[]{0, -1, 3, 255}) assertFalse(PoweredParkedCabin.knownOccupancy(unknown));
