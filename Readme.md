@@ -5,7 +5,7 @@
 <h1 align="center">OverDrive</h1>
 <p align="center">Advanced Sentry Mode for BYD Vehicles</p>
 <p align="center">
-  <a href="https://github.com/yash-srivastava/Overdrive-release/releases/tag/alpha">Download Alpha</a> •
+  <a href="https://github.com/yash-srivastava/Overdrive-release/releases/latest">Download</a> •
   <a href="https://www.overdrive.qd.je">Website</a> •
   <a href="https://discord.gg/PZutk9fg4h">Discord</a> •
   <a href="#features">Features</a> •
@@ -31,7 +31,7 @@ Free, open-source dashcam and sentry mode app built specifically for BYD vehicle
 
 ## Quick Start (Use Pre-built APK)
 
-Download the latest APK from [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases/tag/alpha) and install it directly on your BYD head unit.
+Download the latest APK from [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases/latest) and install it directly on your BYD head unit.
 
 ### 1. Prerequisites
 - Ensure **Wireless ADB** is enabled on your device before launching the app.
