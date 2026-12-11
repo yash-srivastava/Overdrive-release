@@ -640,8 +640,20 @@ public final class BarHost {
         state.removeCallbacks(topHang);
         topHung = false;
         if (tasks != null && !topCover) tasks.stop();
-        // The top band's window goes with its renderer: BYD's status bar shows.
+        // The top band's window goes with its renderer: BYD's status bar shows. So does a sheet nobody draws any more
+        // (full screen and focusable, it would hold the whole screen).
         if (barTop != null) barTop.onRendererGone();
+        closeSheet("renderer gone");
+    }
+
+    /** Hides the sheet if it is open (no renderer to draw or close it, or no bar left to host it). State thread. */
+    private void closeSheet(String why) {
+        if (!expanded) return;
+        expanded = false;
+        log.info("Bar: sheet closed (" + why + ")");
+        ui.post(() -> {
+            if (windows != null) windows.hide(BarContract.SURFACE_SHEET);
+        });
     }
 
     private final Runnable ping = new Runnable() {
@@ -676,6 +688,9 @@ public final class BarHost {
         topHung = true;
         log.warn("Bar top: the launcher hasn't answered for " + (since / 1000) + " s; the band goes, BYD's bar shows");
         if (barTop != null) barTop.onRendererGone();
+        // A sheet the band opened goes with it (the bottom bar's own suspend takes down the one it hosts).
+        if (phase != BarContract.PHASE_UP) closeSheet("the launcher is not answering");
+        publishAndSend();
     };
 
     private void scheduleTopHang() {
@@ -1786,7 +1801,10 @@ public final class BarHost {
     // ── Expanded surface ─────────────────────────────────────────────────────────────────────────────────────────
 
     private void onExpanded(boolean open) {
-        if (open && (phase != BarContract.PHASE_UP || nativeHold.held())) {
+        // The sheet opens from the bottom bar, or from the top band where it is the only one up (the bottom bar off,
+        // or Android 11+ where it can't run): its climate, Connections and REC panels open over the app.
+        boolean host = phase == BarContract.PHASE_UP || (barTop != null && barTop.showsBand());
+        if (open && (!host || nativeHold.held())) {
             // (dock-native: nothing opens over BYD's own screen: the panel would cover the camera view.)
             if (nativeHold.held()) log.info("Bar: climate panel refused while BYD's screen is up");
             expanded = false;
@@ -2557,6 +2575,10 @@ public final class BarHost {
             if (wants != topLinkWanted) {
                 topLinkWanted = wants;
                 updateLink();
+            }
+            // A sheet the band hosted, the band gone (off, failed, its frame lost) and no bottom bar up: it closes.
+            if (expanded && phase != BarContract.PHASE_UP && barTop != null && !barTop.hostsSheet()) {
+                closeSheet("the top band went");
             }
             publishAndSend();
         }

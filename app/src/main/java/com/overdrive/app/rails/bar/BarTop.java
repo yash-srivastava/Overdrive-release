@@ -368,6 +368,19 @@ final class BarTop {
         return enabled && !supportFailed();
     }
 
+    /**
+     * The band shows now (supported, drawn, not aside): its pills may open the bar's sheet over the app (the climate,
+     * Connections and REC panels) where no bottom bar is up.
+     */
+    boolean showsBand() {
+        return windowShown && support == BarContract.TOP_OK && aside == BarContract.TOP_ASIDE_NONE
+                && (debugCover || (attached && drawn));
+    }
+
+    /** The band's window is up with a launcher drawing it: a sheet it opened may stay open while it steps aside. */
+    boolean hostsSheet() {
+        return windowShown && support == BarContract.TOP_OK && attached;
+    }
 
     // ── The self-check ───────────────────────────────────────────────────────────────────────────────────────────
 
