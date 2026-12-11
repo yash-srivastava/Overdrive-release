@@ -16,15 +16,20 @@ public final class BarContract {
      * (the bar's Rotate screen key), so a launcher shows that key only with a core this new or newer, and says in
      * {@link BarState#screenRotate} whether this head unit's screen turns. 6: core runs
      * {@link com.overdrive.rails.VehicleCommand#SEAT_MEMORY_RECALL} and {@code SEAT_MEMORY_SAVE} (the bar's Seat memory
-     * key) and says in {@link BarState#seatMemory} whether this car has seat memory.
+     * key) and says in {@link BarState#seatMemory} whether this car has seat memory. 7: the top band
+     * ({@link #SURFACE_TOP}) over BYD's status bar on every app, {@link BarSpec#topBar}, the top fields of
+     * {@link BarState} and {@link IRailsBar#openPullDown}.
      */
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
 
     /** The first {@link #VERSION} whose core runs the seat-memory commands and fills {@link BarState#seatMemory}. */
     public static final int VERSION_SEAT_MEMORY = 6;
+
+    /** The first {@link #VERSION} whose core shows the top band ({@link #SURFACE_TOP}) and opens BYD's pull-down. */
+    public static final int VERSION_TOP_BAR = 7;
 
     /** {@link IRailsBar#launchCore}: the extra the main app's MainActivity reads its page from. */
     public static final String EXTRA_CORE_PAGE = "navigate_to";
@@ -82,6 +87,11 @@ public final class BarContract {
      */
     public static final String EXTRA_HOME_SHOWS_STATUS = "com.overdrive.app.extra.HOME_SHOWS_STATUS";
     /**
+     * On {@link #ACTION_HOME_FRONT}, from {@link #VERSION_TOP_BAR}: the launcher's top band over apps shows the main
+     * app's status chips now, so its floating status pill steps aside while this is true and the broadcast's binder lives.
+     */
+    public static final String EXTRA_TOP_SHOWS_STATUS = "com.overdrive.app.extra.TOP_SHOWS_STATUS";
+    /**
      * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
      * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
      * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
@@ -92,6 +102,8 @@ public final class BarContract {
     public static final String OPEN_DRAWER = "drawer";
     public static final String OPEN_BAR_EDITOR = "bar_editor";
     public static final String OPEN_CLIMATE = "climate";
+    /** The home with the Modes PIN sheet: the top band's mode chip (the PIN lives in the home). */
+    public static final String OPEN_MODES = "modes";
 
     // ── Status of attach and calls ─────────────────────────────────────────────────────────────────────────────────
     public static final int STATUS_OK = 0;
@@ -110,6 +122,11 @@ public final class BarContract {
     public static final int SURFACE_BAR = 0;
     /** Full screen above every app while expanded: the climate panel, menus. */
     public static final int SURFACE_SHEET = 1;
+    /**
+     * From {@link #VERSION_TOP_BAR}: the band exactly over BYD's status bar at the top of display 0, over every app but
+     * the home. BYD's status bar stays shown under it; nothing about the display changes.
+     */
+    public static final int SURFACE_TOP = 2;
 
     // ── Keys ───────────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int KEY_BACK = 1;
@@ -170,6 +187,43 @@ public final class BarContract {
     public static final int PHASE_SUSPENDED = 4;
     /** The bar could not be shown (see {@link BarState#reason}). BYD's bar is shown. */
     public static final int PHASE_FAILED = 5;
+
+    // ── Top band ({@link #SURFACE_TOP}) ───────────────────────────────────────────────────────────────────────────
+    /** {@link BarState#topSupport}: the top band can run on this head unit (core's self-check passed). */
+    public static final int TOP_OK = 0;
+    /** Launcher-side only: core is older than {@link #VERSION_TOP_BAR}. */
+    public static final int TOP_OLD_CORE = 1;
+    /** Android older than 10 or newer than 13. */
+    public static final int TOP_SDK = 2;
+    /** The window manager refused the top band's window. */
+    public static final int TOP_NO_WINDOW = 3;
+    /** No status bar frame could be read, or the window didn't land exactly on it. */
+    public static final int TOP_NO_FRAME = 4;
+    /** Android 12+: the band's surface couldn't be made a trusted overlay (apps would see obscured touches). */
+    public static final int TOP_NOT_TRUSTED = 5;
+    /** No known pull-down window (BydQSBar, NotificationShade, or the expanding StatusBar). */
+    public static final int TOP_NO_PULLDOWN = 6;
+    /** BYD's pull-down didn't open from the band, by the status bar service nor a replayed swipe: off until core restarts. */
+    public static final int TOP_PULLDOWN_FAILED = 7;
+    /** Not checked yet (the band was never asked for since core started). */
+    public static final int TOP_UNCHECKED = 8;
+
+    /** {@link BarState#topAside}: the band shows. */
+    public static final int TOP_ASIDE_NONE = 0;
+    /** The toggle is off, the band can't run here, or no renderer has drawn it yet. */
+    public static final int TOP_ASIDE_OFF = 1;
+    /** The screen is off. */
+    public static final int TOP_ASIDE_SCREEN_OFF = 2;
+    /** BYD's camera view is up or the car is in R. */
+    public static final int TOP_ASIDE_NATIVE = 3;
+    /** BYD's pull-down or the shade is open or closing, or a heads-up the band would cover. */
+    public static final int TOP_ASIDE_PULLDOWN = 4;
+    /** BYD's voice assistant (or another known BYD overlay) shows inside the strip. */
+    public static final int TOP_ASIDE_OVERLAY = 5;
+    /** Our home is in front: it draws its own strip. */
+    public static final int TOP_ASIDE_HOME = 6;
+    /** The app in front hides the status bar (fullscreen). */
+    public static final int TOP_ASIDE_FULLSCREEN = 7;
 
     // ── Platform ───────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int PLATFORM_OK = 0;

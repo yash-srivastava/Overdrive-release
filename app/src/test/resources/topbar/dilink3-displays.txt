@@ -1,0 +1,18 @@
+  Display: mDisplayId=4
+    init=1048x944 240dpi cur=1048x944 app=1048x944 rng=944x944-1048x1048
+      InsetsSource type=TYPE_SIDE_BAR_1 frame=[0,0][0,0] visible=false
+      InsetsSource type=TYPE_TOP_BAR frame=[0,0][0,0] visible=false
+  Display: mDisplayId=0
+    init=1920x1080 240dpi cur=1920x1080 app=1920x990 rng=1080x906-1920x1746
+    mTopFullscreenOpaqueWindowState=Window{993fb3e u0 com.overdrive.launcher/com.overdrive.launcher.HomeAlias}
+    mTopFullscreenOpaqueOrDimmingWindowState=Window{993fb3e u0 com.overdrive.launcher/com.overdrive.launcher.HomeAlias}
+    mTopIsFullscreen=true    mForceStatusBar=false mForceStatusBarFromKeyguard=false
+      InsetsSource type=TYPE_UNKNOWN_10 frame=[0,0][0,0] visible=false
+      InsetsSource type=TYPE_BOTTOM_TAPPABLE_ELEMENT frame=[0,886][1920,976] visible=false
+      InsetsSource type=TYPE_TOP_TAPPABLE_ELEMENT frame=[0,0][1920,84] visible=false
+      InsetsSource type=TYPE_RIGHT_GESTURES frame=[1920,0][1920,1080] visible=false
+      InsetsSource type=TYPE_LEFT_GESTURES frame=[0,0][0,1080] visible=false
+      InsetsSource type=TYPE_BOTTOM_GESTURES frame=[0,886][1920,976] visible=false
+      InsetsSource type=TYPE_TOP_GESTURES frame=[0,0][1920,84] visible=false
+      InsetsSource type=TYPE_SIDE_BAR_1 frame=[0,886][1920,976] visible=false
+      InsetsSource type=TYPE_TOP_BAR frame=[0,0][1920,84] visible=false

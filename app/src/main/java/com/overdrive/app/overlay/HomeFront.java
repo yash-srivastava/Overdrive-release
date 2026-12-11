@@ -31,12 +31,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * leaves the front, and when it changes while away), for what the home shows outside its own window: a map in one of
  * its panes or in a layout slot keeps to it ({@link LookListener}). It goes with the home's process.
  *
+ * <p>So does {@link #topShowsStatus}: the launcher's top band over apps shows the main app's status chips
+ * ({@link BarContract#EXTRA_TOP_SHOWS_STATUS}), so the floating pill steps aside over apps too, and comes back the moment
+ * the band stops showing them or the launcher's process dies.
+ *
  * <p>Listeners and state changes run on the main thread; {@link #state} and {@link #look} may be read from any thread.
  */
 public final class HomeFront {
     private static final String TAG = "HomeFront";
 
-    /** Hears every change of {@link #state}. Main thread. */
+    /** Hears every change of {@link #state}, and of {@link #topShowsStatus} (with the state as it is). Main thread. */
     public interface Listener {
         void onHomeFront(@NonNull State state);
     }
@@ -68,6 +72,48 @@ public final class HomeFront {
             if (night == null) return false;
             night = null;
             return true;
+        }
+    }
+
+    /**
+     * Whether the launcher's top band shows the chips, as its last broadcast said, while its process lives. Pure, so it
+     * is tested on the JVM; the binder is the broadcast's {@link BarContract#EXTRA_HOME_ALIVE} (any token in tests).
+     */
+    static final class TopStatus {
+        private boolean shows;
+        @Nullable private Object alive;
+
+        boolean shows() {
+            return shows;
+        }
+
+        /**
+         * What one broadcast said, with the binder that dies with its process (null: none, so nothing to watch it by,
+         * and the pill stays); true when that changed whether the band shows the chips.
+         */
+        boolean take(boolean said, @Nullable Object binder) {
+            boolean next = said && binder != null;
+            alive = next ? binder : null;
+            if (next == shows) return false;
+            shows = next;
+            return true;
+        }
+
+        /** Process {@code binder} died; true when that was the band's and it showed the chips. */
+        boolean died(@Nullable Object binder) {
+            if (binder == null || binder != alive) return false;
+            alive = null;
+            if (!shows) return false;
+            shows = false;
+            return true;
+        }
+
+        /**
+         * The floating pill steps aside: OverDrive's home in front shows the chips itself, or the top band over the app
+         * in front does.
+         */
+        static boolean pillAside(@NonNull State home, boolean topShows) {
+            return (home.front && home.showsStatus) || topShows;
         }
     }
 
@@ -133,6 +179,15 @@ public final class HomeFront {
         lookAlive = null;
         if (lastLook.forget()) tellLook();
     });
+    /** The launcher's top band shows the chips ({@link TopStatus}), and the process it said so from. */
+    private static final TopStatus topStatus = new TopStatus();
+    private static volatile boolean topShows;
+    private static IBinder topAlive;
+    private static final IBinder.DeathRecipient topDied = () -> main.post(() -> {
+        IBinder b = topAlive;
+        topAlive = null;
+        if (topStatus.died(b)) tellTop();
+    });
     /** The home has spoken at least once in this process: it is installed, on and running. */
     private static volatile boolean heard;
     private static boolean registered;
@@ -150,6 +205,8 @@ public final class HomeFront {
             Boolean said = intent.hasExtra(BarContract.EXTRA_HOME_NIGHT)
                     ? intent.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
             takeLook(said, binder);
+            // an older launcher has no top band: it never says, which reads false
+            takeTop(intent.getBooleanExtra(BarContract.EXTRA_TOP_SHOWS_STATUS, false), binder);
         }
     };
 
@@ -257,6 +314,54 @@ public final class HomeFront {
                 l.onHomeLook(night);
             } catch (Throwable t) {
                 Log.w(TAG, "look listener failed: " + t.getMessage());
+            }
+        }
+    }
+
+    /**
+     * The launcher's top band over the app in front shows the main app's status chips now, so the floating pill steps
+     * aside; false the moment it stops or the launcher's process dies. Any thread.
+     */
+    public static boolean topShowsStatus() {
+        return topShows;
+    }
+
+    /** The floating pill steps aside now: the home in front or the top band shows the chips. Any thread. */
+    public static boolean pillAside() {
+        return TopStatus.pillAside(state, topShows);
+    }
+
+    @MainThread
+    private static void takeTop(boolean said, @Nullable IBinder binder) {
+        IBinder watch = said ? binder : null;
+        if (watch != topAlive) {
+            if (topAlive != null) {
+                try { topAlive.unlinkToDeath(topDied, 0); } catch (Throwable ignored) {}
+            }
+            topAlive = null;
+            if (watch != null) {
+                try {
+                    watch.linkToDeath(topDied, 0);
+                    topAlive = watch;
+                } catch (RemoteException dead) {
+                    // Dead already: the band shows nothing.
+                    watch = null;
+                }
+            }
+        }
+        if (topStatus.take(watch != null, watch)) tellTop();
+    }
+
+    @MainThread
+    private static void tellTop() {
+        topShows = topStatus.shows();
+        Log.i(TAG, topShows ? "OverDrive's top band shows the status chips" : "OverDrive's top band no longer shows the chips");
+        State s = state;
+        for (Listener l : listeners) {
+            try {
+                l.onHomeFront(s);
+            } catch (Throwable t) {
+                Log.w(TAG, "listener failed: " + t.getMessage());
             }
         }
     }

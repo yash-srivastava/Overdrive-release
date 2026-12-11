@@ -471,6 +471,120 @@ final class BarSystem {
         injectMethod = inject;
     }
 
+    private static volatile Method motionSetDisplay;
+    private static volatile boolean motionSetDisplayLooked;
+
+    /** Puts a touch on display 0 ({@code MotionEvent.setDisplayId} is hidden); left as it is where it can't be. */
+    static void onDisplayZero(android.view.MotionEvent e) {
+        try {
+            if (!motionSetDisplayLooked) {
+                bypassHiddenApi();
+                try {
+                    motionSetDisplay = android.view.MotionEvent.class.getMethod("setDisplayId", int.class);
+                } catch (NoSuchMethodException none) {
+                    motionSetDisplay = null;
+                }
+                motionSetDisplayLooked = true;
+            }
+            Method m = motionSetDisplay;
+            if (m != null) m.invoke(e, android.view.Display.DEFAULT_DISPLAY);
+        } catch (Throwable ignored) {
+            // Display 0 is a new event's display anyway.
+        }
+    }
+
+    /**
+     * The top band: injects one touch, asynchronously and in process, the way {@link #injectKey} injects keys (to the
+     * window under it, since the band is untouchable meanwhile).
+     */
+    static boolean injectMotion(android.view.MotionEvent e) {
+        try {
+            resolveInput();
+            Object ok = injectMethod.invoke(inputManager, e, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */);
+            return !(ok instanceof Boolean) || (Boolean) ok;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // ── The status bar service ───────────────────────────────────────────────────────────────────────────────────
+
+    /** The top band: {@code IStatusBarService.expandNotificationsPanel} (EXPAND_STATUS_BAR, the shell has it). */
+    static boolean expandStatusBar() {
+        try {
+            bypassHiddenApi();
+            IBinder b = serviceBinder("statusbar");
+            if (b == null) return false;
+            Object sb = Class.forName("com.android.internal.statusbar.IStatusBarService$Stub")
+                    .getMethod("asInterface", IBinder.class).invoke(null, b);
+            sb.getClass().getMethod("expandNotificationsPanel").invoke(sb);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** A system property ({@code android.os.SystemProperties.get}, hidden), or "" when unreadable. */
+    static String prop(String key) {
+        try {
+            bypassHiddenApi();
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, key);
+            return v != null ? String.valueOf(v) : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    // ── A service's dump, in process ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Service {@code service}'s own dump with {@code args} ({@code dumpsys window displays}, {@code dumpsys window
+     * StatusBar}, {@code dumpsys input}), read in this process (no dumpsys process): at most {@code maxBytes}, within
+     * {@code timeoutMs}. Null when unreadable or late. A named window dump is about 4 KB and 1-5 ms.
+     */
+    @Nullable
+    static String dump(String service, String[] args, int maxBytes, long timeoutMs) {
+        IBinder b = serviceBinder(service);
+        if (b == null) return null;
+        ParcelFileDescriptor[] pipe;
+        try {
+            pipe = ParcelFileDescriptor.createPipe();
+        } catch (Throwable t) {
+            return null;
+        }
+        try (ParcelFileDescriptor in = pipe[0]) {
+            try (ParcelFileDescriptor out = pipe[1]) {
+                // One way: the service writes on its own thread into its copy of the write end and closes it when
+                // done; ours closes here, so the end of its dump is the end of the pipe.
+                b.dumpAsync(out.getFileDescriptor(), args);
+            }
+            return readAll(in.getFileDescriptor(), maxBytes, timeoutMs);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String readAll(FileDescriptor fd, int maxBytes, long timeoutMs) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        StructPollfd poll = new StructPollfd();
+        poll.fd = fd;
+        poll.events = (short) OsConstants.POLLIN;
+        StructPollfd[] polls = {poll};
+        byte[] buf = new byte[8192];
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(8192);
+        while (out.size() < maxBytes) {
+            long left = deadline - SystemClock.uptimeMillis();
+            if (left <= 0) return null;
+            poll.revents = 0;
+            if (Os.poll(polls, (int) left) == 0) return null;
+            int n = Os.read(fd, buf, 0, Math.min(buf.length, maxBytes - out.size()));
+            if (n <= 0) break;
+            out.write(buf, 0, n);
+        }
+        return out.toString("UTF-8");
+    }
+
     // ── Starting activities ──────────────────────────────────────────────────────────────────────────────────────
 
     private static volatile Object taskManager;
