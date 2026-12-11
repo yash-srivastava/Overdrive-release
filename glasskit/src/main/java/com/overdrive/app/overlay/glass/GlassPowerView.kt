@@ -148,7 +148,7 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private var objectMode = false
     // object mode draws the pack every frame and socColor builds its ramp per call: the cells' colour per soc and theme
     private var cellSoc = -1
-    private var cellNight: Boolean? = null
+    private var cellTheme: GlassTheme? = null
     private var cellMc = 0
     private var restGeom: GlassTyres.Geom? = null
 
@@ -174,7 +174,7 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private val carWindows = Array(2) { i -> GlassPaths.svg(windows(GX, zoneY(i == 0) + 12f)) }
 
     // theme shaders, unit-sized and placed with local matrices
-    private var shaderNight: Boolean? = null
+    private var shaderTheme: GlassTheme? = null
     private lateinit var shadowSh: RadialGradient
     private lateinit var specSh: RadialGradient
     private lateinit var metalH: LinearGradient
@@ -438,7 +438,7 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     }
 
     override fun onThemeChanged() {
-        shaderNight = null
+        shaderTheme = null
         flowCol = 0
         if (bound) bind(state, false, force = true)
     }
@@ -446,8 +446,8 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     // ── drawing ──────────────────────────────────────────────────────────────
 
     private fun ensureShaders(t: GlassTheme) {
-        if (shaderNight == t.night) return
-        shaderNight = t.night
+        if (shaderTheme === t) return
+        shaderTheme = t
         val night = t.night
         val white = 0xFFFFFFFF.toInt()
         shadowSh = RadialGradient(0f, 0f, 1f, GlassColor.alpha(t.shadow, t.shadowA), GlassColor.clear(t.shadow), Shader.TileMode.CLAMP)
@@ -869,8 +869,8 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     }
 
     private fun cellColor(t: GlassTheme, soc: Int): Int {
-        if (soc != cellSoc || cellNight != t.night) {
-            cellSoc = soc; cellNight = t.night
+        if (soc != cellSoc || cellTheme !== t) {
+            cellSoc = soc; cellTheme = t
             cellMc = GlassColor.alpha(GlassBatteryView.socColor(t, soc.toFloat()), if (t.night) 0.95f else 0.9f)
         }
         return cellMc

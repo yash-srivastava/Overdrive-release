@@ -105,6 +105,11 @@ class GlassEnv {
     /** The Clock card's hours: 24 (true) or 12 (false), or null to follow Android's setting (the owner's choice in a host). */
     var clock24: Boolean? = null
     var tint = 0.82f
+    /**
+     * Android 12+: px the screen behind the floating widgets' glass is blurred by, as the host's glass is (0: none, as on
+     * Android 10, or while the head unit has cross-window blur off). Only widgets a host marks [GlassWidgetView.blurBehind].
+     */
+    var blurPx = 0
     var scale = 1f
     /** Data the launcher summary doesn't carry yet renders in its degraded form. */
     var powerLive = false
@@ -114,7 +119,7 @@ class GlassEnv {
     /** Everything but [hidden], for a window that shows and hides on its own (the floating button). */
     fun copyFrom(o: GlassEnv) {
         theme = o.theme; driving = o.driving; reduceMotion = o.reduceMotion; coreOffline = o.coreOffline
-        lastSeenMin = o.lastSeenMin; units = o.units; miles = o.miles; tint = o.tint; scale = o.scale
+        lastSeenMin = o.lastSeenMin; units = o.units; miles = o.miles; tint = o.tint; scale = o.scale; blurPx = o.blurPx
         fahrenheit = o.fahrenheit // lv2-units
         lowFidelity = o.lowFidelity // lv2-weather
         ambientUntilMs = o.ambientUntilMs
