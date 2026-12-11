@@ -123,7 +123,11 @@ public final class VehicleSnapshot implements Parcelable {
     public int acc;
     /** POWER_* or UNKNOWN. */
     public int powerLevel;
-    /** Signed high-voltage pack power: positive while drawing, negative while regenerating or charging. */
+    /**
+     * Signed high-voltage pack power: positive while drawing, negative while regenerating or charging. DiLink 3/4 have
+     * no pack reading: there it is the engine device's, a battery-electric car's bus power or a plug-in hybrid's drive
+     * power (its cluster's figure).
+     */
     public float packPowerKw;
     /**
      * lv2-drive2: the brakes are on (the pedal is pressed, or the stop lamps are lit), as Custom Layouts reads them;

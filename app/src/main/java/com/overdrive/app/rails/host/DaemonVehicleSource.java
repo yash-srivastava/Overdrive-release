@@ -271,7 +271,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         synchronized (shared) {
             applySlow(out, shared, now);
         }
-        sampleDrive(out, collector, vd);
+        sampleDrive(out, collector, vd, di5);
         sampleEnergy(out, vd);
         sampleBody(out, vd);
         sampleTyres(out, vd);
@@ -352,7 +352,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
     // Feed-thread copy of the live power reading while it is fresh, else NaN (lv2-power).
     private float livePowerKw = Float.NaN;
 
-    private void sampleDrive(VehicleSnapshot out, BydDataCollector collector, BydVehicleData vd) {
+    private void sampleDrive(VehicleSnapshot out, BydDataCollector collector, BydVehicleData vd, boolean di5) {
         out.gear = gear(vd);
         int power = vd != null && vd.powerLevel >= 0 && vd.powerLevel <= 3 ? vd.powerLevel : UNKNOWN;
         out.powerLevel = power;
@@ -369,7 +369,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         if (!live && vd != null && collector != null) {
             try {
                 double kw = packOrBusKw(vd.hvBatteryPowerKw, vd.enginePowerKw, vd.enginePowerAtMs,
-                        System.currentTimeMillis(), out.phev);
+                        System.currentTimeMillis(), out.phev, di5);
                 kw = collector.displayPackPowerKw(kw);
                 pack = finite(kw) && Math.abs(kw) < 1_000 ? round(kw, 10f) : Float.NaN;
             } catch (Throwable unavailable) {
@@ -377,7 +377,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             }
         }
         out.packPowerKw = pack;
-        notePower(pack, live, vd, out.phev);
+        notePower(pack, live, vd, out.phev, di5);
     }
 
     /** lv2-power: the live power reading while it is under {@link #POWER_LIVE_MAX_AGE_MS} old (uptime), else NaN. */
@@ -387,25 +387,27 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     /**
      * lv2-power: whether the reader reads the drive power live: a launcher shows it and the car is on. Not on DiLink 5,
-     * whose pack reading the feed already takes from memory, nor on a plug-in hybrid (no pack power to read).
+     * whose pack reading the feed already takes from memory. A DiLink 3/4 plug-in hybrid's is read as its cluster reads
+     * it ({@link #drivePowerNowKw}).
      */
-    static boolean livePowerWanted(boolean shown, boolean acc, boolean di5, int phev) {
-        return shown && acc && !di5 && phev != YES;
+    static boolean livePowerWanted(boolean shown, boolean acc, boolean di5) {
+        return shown && acc && !di5;
     }
 
     /** The engine device's bus power counts as power now this long after its read, as in the HTTP summary. */
     private static final long ENGINE_FRESH_MS = 15_000L;
 
     /**
-     * The pack power before the display fallbacks, kW, or NaN: the pack reading (DiLink 5's voltage × current), else,
-     * on a car not known to be a plug-in hybrid, the engine device's net bus power while its read is under 15 s old, as
-     * the HTTP summary takes it. DiLink 3/4 have no pack reading, and the collector's poll reads the engine device every
-     * 5 s with the car on. A plug-in hybrid's ENGINE_POWER is its drive power, which the engine flow shows instead.
+     * The pack power before the display fallbacks, kW, or NaN: the pack reading (DiLink 5's voltage × current), else the
+     * engine device's reading while it is under 15 s old: a battery-electric car's net bus power, as the HTTP summary
+     * takes it, or a DiLink 3/4 plug-in hybrid's signed drive power, the figure its cluster shows. DiLink 3/4 have no
+     * pack reading, and the collector's poll reads the engine device every 5 s with the car on. A DiLink 5 plug-in hybrid
+     * keeps to its pack reading and the display fallback.
      */
-    static double packOrBusKw(double packKw, double engineKw, long engineAtMs, long nowMs, int phev) {
+    static double packOrBusKw(double packKw, double engineKw, long engineAtMs, long nowMs, int phev, boolean di5) {
         if (!Double.isNaN(packKw)) return packKw;
         boolean fresh = engineAtMs > 0 && nowMs - engineAtMs < ENGINE_FRESH_MS;
-        return fresh && phev != YES ? engineKw : Double.NaN;
+        return fresh && (phev != YES || !di5) ? engineKw : Double.NaN;
     }
 
     // Feed thread: whether the last snapshot had a power reading (YES/NO), for the line that says when that changes.
@@ -415,21 +417,23 @@ final class DaemonVehicleSource implements RailsHost.Source {
      * One line when the snapshot's power comes or goes, which is when the launcher's Power and Drive cards turn from
      * "–" to a figure or back: at ACC on and off, or when the engine device stops answering.
      */
-    private void notePower(float pack, boolean live, BydVehicleData vd, int phev) {
+    private void notePower(float pack, boolean live, BydVehicleData vd, int phev, boolean di5) {
         int known = Float.isNaN(pack) ? NO : YES;
         if (known == powerKnown) return;
         powerKnown = known;
         boolean packRead = vd != null && !Double.isNaN(vd.hvBatteryPowerKw);
         long age = vd != null && vd.enginePowerAtMs > 0 ? System.currentTimeMillis() - vd.enginePowerAtMs : -1L;
+        boolean di5Hybrid = phev == YES && di5;
         if (known == YES) {
             log.info("Launcher power: " + pack + " kW, from " + (live ? "the live read (a power card is in sight)"
                     : packRead ? "the pack reading"
-                    : age >= 0 && age < ENGINE_FRESH_MS && phev != YES ? "the engine device's bus power (5 s poll)"
+                    : age >= 0 && age < ENGINE_FRESH_MS && !di5Hybrid
+                    ? "the engine device's " + (phev == YES ? "drive" : "bus") + " power (5 s poll)"
                     : "the DiLink 5 power fallback"));
             return;
         }
         log.info("Launcher power: none (" + (vd == null ? "no vehicle data" : packRead ? "pack reading out of range"
-                : phev == YES ? "a plug-in hybrid without a pack reading"
+                : di5Hybrid ? "a DiLink 5 plug-in hybrid without a pack reading"
                 : age < 0 ? "no engine power reading" : "engine power read " + (age / 1000) + " s ago") + ")");
     }
 
@@ -765,7 +769,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readEnergyMode(collector, acc);
             changed = true;
         }
-        if (livePowerWanted(RailsHost.powerShown(), acc, di5, next.phev)) { // lv2-power
+        if (livePowerWanted(RailsHost.powerShown(), acc, di5)) { // lv2-power
             if (due(now, powerAt, POWER_LIVE_MS)) {
                 powerAt = now;
                 readPowerLive(collector);
@@ -936,19 +940,29 @@ final class DaemonVehicleSource implements RailsHost.Source {
     }
 
     /**
-     * lv2-power: the drive power now, kW (+ drawing, − regen): on DiLink 3/4 the engine device's bus power, a reading
-     * the cluster feed or core's live widgets made at most {@link #POWER_LIVE_MS} ago reused. NaN without an answer, and
+     * lv2-power: the drive power now, kW (+ drawing, − regen), as {@link #drivePowerNowKw} reads it, a reading the
+     * cluster feed or core's live widgets made at most {@link #POWER_LIVE_MS} ago reused. NaN without an answer, and
      * then the feed takes the poll's.
      */
     private void readPowerLive(BydDataCollector collector) {
         double kw;
         try {
-            kw = collector != null ? collector.readDrivePowerNowKw(POWER_LIVE_MS) : Double.NaN;
+            kw = collector != null ? drivePowerNowKw(collector, POWER_LIVE_MS) : Double.NaN;
         } catch (Throwable unavailable) {
             kw = Double.NaN;
         }
         next.livePowerKw = finite(kw) && Math.abs(kw) < 1_000 ? round(kw, 10f) : Float.NaN;
         next.livePowerAtMs = SystemClock.uptimeMillis();
+    }
+
+    /**
+     * lv2-power: the DiLink 3/4 drive power now, kW (+ drawing, − regen), as the cluster's fast sampler reads it: a
+     * battery-electric car's bus power, else a plug-in hybrid's ENGINE_POWER (its drive power); the collector's own
+     * drivetrain verdict decides which answers. Either reuses another reader's reading at most maxAgeMs old.
+     */
+    static double drivePowerNowKw(BydDataCollector c, long maxAgeMs) {
+        double kw = c.readDrivePowerNowKw(maxAgeMs);
+        return finite(kw) ? kw : c.readHybridDrivePowerNowKw(maxAgeMs);
     }
 
     /** A plug-in hybrid's EV/HEV choice as its cluster shows it; never on a car without an engine. */

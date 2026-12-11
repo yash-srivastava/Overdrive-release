@@ -14,7 +14,10 @@ import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.LongSupplier
 
 /**
  * The OverDrive Launcher's power (the Power and Drive cards, a Widget Builder widget's "power") on a DiLink 3/4
@@ -23,6 +26,10 @@ import java.util.concurrent.atomic.AtomicReference
  * only when the snapshot said "not a plug-in hybrid", and that came from the model manifest, which flags only its
  * plug-in hybrids: every battery-electric model read "unknown" and the launcher's power stayed "–". lv2-power: while a
  * card that shows the power is in sight, the reader also reads it live, twice a second.
+ *
+ * <p>A DiLink 3/4 plug-in hybrid's power stayed "–" for good: the live read skipped it and the poll's figure was kept
+ * out, so its cards never moved. Its ENGINE_POWER is its signed drive power, the figure its cluster shows; the rails
+ * now read it as the cluster does.
  */
 class LauncherPowerReadingTest {
     private companion object {
@@ -91,9 +98,24 @@ class LauncherPowerReadingTest {
     }
 
     @Test
-    fun aPlugInHybridsEnginePowerIsNotItsPackPower() {
-        // a DiLink 3/4 plug-in hybrid's ENGINE_POWER is its drive power: the HTTP summary keeps it out of packKw too
-        assertTrue(sample(polled(15.0, 2_000), VehicleSnapshot.YES).packPowerKw.isNaN())
+    fun aDiLink3PlugInHybridsSnapshotCarriesItsPolledDrivePower() {
+        // no pack reading: its ENGINE_POWER, the signed drive power its cluster shows, as the 5 s poll read it
+        assertEquals(15f, sample(polled(15.0, 2_000), VehicleSnapshot.YES).packPowerKw, 0f)
+        // regeneration reads negative, as on a battery-electric car
+        assertEquals(-6f, sample(polled(-6.0, 1_000), VehicleSnapshot.YES).packPowerKw, 0f)
+        // and goes stale as a battery-electric car's does
+        assertTrue(sample(polled(15.0, 16_000), VehicleSnapshot.YES).packPowerKw.isNaN())
+    }
+
+    @Test
+    fun aDiLink5PlugInHybridKeepsToItsPackReading() {
+        val now = 10_000_000L
+        // DiLink 5 has a pack reading and its own display fallback: the engine device's reading stays out there
+        assertTrue(DaemonVehicleSource.packOrBusKw(Double.NaN, 15.0, now - 2_000, now, VehicleSnapshot.YES, true).isNaN())
+        assertEquals(15.0, DaemonVehicleSource.packOrBusKw(Double.NaN, 15.0, now - 2_000, now, VehicleSnapshot.NO, true), 0.0)
+        assertEquals(-30.0, DaemonVehicleSource.packOrBusKw(-30.0, 15.0, now - 2_000, now, VehicleSnapshot.YES, true), 0.0)
+        // a DiLink 3/4 one has no pack reading: its drive power
+        assertEquals(15.0, DaemonVehicleSource.packOrBusKw(Double.NaN, 15.0, now - 2_000, now, VehicleSnapshot.YES, false), 0.0)
     }
 
     @Test
@@ -134,19 +156,101 @@ class LauncherPowerReadingTest {
     }
 
     @Test
+    fun whileAPowerCardShowsAPlugInHybridsLiveReadingComesFirst() {
+        // the reader's live read of its drive power: the card follows the car, both ways round zero
+        assertEquals(31.5f, sample(polled(15.0, 2_000), VehicleSnapshot.YES, liveKw = 31.5f, liveAgoMs = 400).packPowerKw, 0f)
+        assertEquals(-8f, sample(polled(15.0, 2_000), VehicleSnapshot.YES, liveKw = -8f, liveAgoMs = 0).packPowerKw, 0f)
+        // the live read stopped (the card left sight, or reads stall): the poll's drive power, never a "–"
+        assertEquals(15f, sample(polled(15.0, 2_000), VehicleSnapshot.YES, liveKw = 31.5f, liveAgoMs = 1_600).packPowerKw, 0f)
+        assertEquals(15f, sample(polled(15.0, 2_000), VehicleSnapshot.YES, liveKw = Float.NaN, liveAgoMs = 100).packPowerKw, 0f)
+        // both stale: no power now
+        assertTrue(sample(polled(15.0, 16_000), VehicleSnapshot.YES, liveKw = 31.5f, liveAgoMs = 1_600).packPowerKw.isNaN())
+    }
+
+    @Test
     fun theLiveReadRunsOnlyWhileAPowerCardShowsAndTheCarIsOn() {
-        val unknown = VehicleSnapshot.UNKNOWN
-        assertTrue(DaemonVehicleSource.livePowerWanted(true, true, false, unknown))
-        assertTrue(DaemonVehicleSource.livePowerWanted(true, true, false, VehicleSnapshot.NO))
+        // whatever the drivetrain: a plug-in hybrid reads its drive power live too, as its cluster does
+        assertTrue(DaemonVehicleSource.livePowerWanted(true, true, false))
         // no card in sight, or the car off: nothing beyond the collector's own poll
-        assertFalse(DaemonVehicleSource.livePowerWanted(false, true, false, unknown))
-        assertFalse(DaemonVehicleSource.livePowerWanted(true, false, false, unknown))
-        // DiLink 5's pack reading is in memory already; a plug-in hybrid has no pack power to read
-        assertFalse(DaemonVehicleSource.livePowerWanted(true, true, true, unknown))
-        assertFalse(DaemonVehicleSource.livePowerWanted(true, true, false, VehicleSnapshot.YES))
+        assertFalse(DaemonVehicleSource.livePowerWanted(false, true, false))
+        assertFalse(DaemonVehicleSource.livePowerWanted(true, false, false))
+        // DiLink 5's pack reading is in memory already
+        assertFalse(DaemonVehicleSource.livePowerWanted(true, true, true))
         // twice a second, and a reading of another reader's at most that old is reused
         assertEquals(500L, DaemonVehicleSource.POWER_LIVE_MS)
         assertTrue(DaemonVehicleSource.POWER_LIVE_MAX_AGE_MS >= 2 * DaemonVehicleSource.POWER_LIVE_MS)
+    }
+
+    /** The SDK's engine device as the collector reads it on a DiLink 3/4 car, counting its getter calls. */
+    class EngineDevice {
+        val calls = AtomicInteger()
+        @Volatile var kw = 0.0
+
+        fun getEnginePower(): Double {
+            calls.incrementAndGet()
+            return kw
+        }
+    }
+
+    /** A collector over [engine], on a car the collector reads as a plug-in hybrid ([phev]) or not, with a hub on [clock]. */
+    private fun liveCollector(engine: EngineDevice, phev: Boolean, clock: AtomicLong, acc: Boolean = true): BydDataCollector {
+        val collector = BydDataCollector::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+        fun set(name: String, value: Any?) =
+            BydDataCollector::class.java.getDeclaredField(name).apply { isAccessible = true }.set(collector, value)
+        val hub = Class.forName("com.overdrive.app.byd.VehicleSignalHub")
+            .getDeclaredConstructor(LongSupplier::class.java).apply { isAccessible = true }
+            .newInstance(LongSupplier { clock.get() })
+        set("signalHub", hub)
+        set("engineDevice", engine)
+        set("accIsOn", acc)
+        // the drivetrain verdict as the collector cached it (fresh, so nothing probes)
+        set("cachedDrivetrain", if (phev) 2 else 1)
+        set("lastDrivetrainProbeMs", System.currentTimeMillis())
+        return collector
+    }
+
+    @Test
+    fun thePlugInHybridsLiveReadIsItsDrivePowerAsTheClusterReadsIt() {
+        val engine = EngineDevice()
+        val clock = AtomicLong(5_000_000L)
+        val hybrid = liveCollector(engine, phev = true, clock = clock)
+        // the battery-electric read has no answer on a plug-in hybrid: the hybrid's ENGINE_POWER, sign kept
+        engine.kw = 23.0
+        assertEquals(23.0, DaemonVehicleSource.drivePowerNowKw(hybrid, DaemonVehicleSource.POWER_LIVE_MS), 0.0)
+        clock.addAndGet(DaemonVehicleSource.POWER_LIVE_MS + 100L)
+        engine.kw = -7.0
+        assertEquals(-7.0, DaemonVehicleSource.drivePowerNowKw(hybrid, DaemonVehicleSource.POWER_LIVE_MS), 0.0)
+        // a battery-electric car's bus power, as before
+        assertEquals(12.0, DaemonVehicleSource.drivePowerNowKw(
+            liveCollector(EngineDevice().apply { kw = 12.0 }, phev = false, clock = clock), DaemonVehicleSource.POWER_LIVE_MS), 0.0)
+        // the car off: nothing
+        assertTrue(DaemonVehicleSource.drivePowerNowKw(
+            liveCollector(EngineDevice().apply { kw = 12.0 }, phev = true, clock = clock, acc = false), DaemonVehicleSource.POWER_LIVE_MS).isNaN())
+    }
+
+    @Test
+    fun besideTheClusterThePlugInHybridsLiveReadAddsNoGetterCalls() {
+        val engine = EngineDevice().apply { kw = 9.0 }
+        val clock = AtomicLong(5_000_000L)
+        val collector = liveCollector(engine, phev = true, clock = clock)
+        // a minute of 50 ms ticks: the cluster's fast sampler reads the power every 100 ms, the rails every 500 ms
+        fun minute(cluster: Boolean, rails: Boolean) {
+            for (tick in 0 until 1_200) {
+                if (cluster && tick % 2 == 1 && collector.readDrivePowerNowKw().isNaN()) collector.readHybridDrivePowerNowKw()
+                if (rails && tick % 10 == 1) {
+                    assertEquals(9.0, DaemonVehicleSource.drivePowerNowKw(collector, DaemonVehicleSource.POWER_LIVE_MS), 0.0)
+                }
+                clock.addAndGet(50L)
+            }
+        }
+        minute(cluster = true, rails = false)
+        assertEquals("the cluster alone", 600, engine.calls.getAndSet(0))
+        minute(cluster = true, rails = true)
+        assertEquals("the rails take the cluster's readings", 600, engine.calls.getAndSet(0))
+        minute(cluster = false, rails = true)
+        // alone, at most twice a second (a reading exactly one period old is its own, and may be taken again)
+        val alone = engine.calls.getAndSet(0)
+        assertTrue("the rails alone: $alone", alone in 60..120)
     }
 
     private fun manifest(): Path {
