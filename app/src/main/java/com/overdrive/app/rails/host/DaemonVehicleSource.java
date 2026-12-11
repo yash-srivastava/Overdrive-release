@@ -104,6 +104,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
     static final long POWER_LIVE_MS = 500L;
     /** A live power reading older than this gives way to the poll's. */
     static final long POWER_LIVE_MAX_AGE_MS = 1_500L;
+    /**
+     * seatcaps: while the car is on, the seats' heating and ventilation getters this often, for the seats not decided
+     * yet ([SeatFitment]); once each has answered, none is read again.
+     */
+    static final long SEAT_FIT_MS = 15_000L;
 
     private final DaemonLogger log;
     private final RailsTrafficSource traffic = new RailsTrafficSource();
@@ -120,6 +125,12 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private long powerAt; // lv2-power
     private long lightAt, displayDayNightAt;
     private long ambientAt; // lv2-ambientaccent
+    // seatcaps: what the car says its front seats have, and the drive (ACC on) it is reading for
+    private long seatFitAt;
+    private long seatFitDrive = -1L;
+    private final SeatFitment seatFit = new SeatFitment();
+    private final int[] seatFitLogged = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
+    private final boolean[] seatFitRawLogged = new boolean[4];
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
     private int loggedLightBand = Integer.MAX_VALUE, loggedDisplayDayNight = Integer.MAX_VALUE,
             loggedSun = Integer.MAX_VALUE;
@@ -218,6 +229,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // lv2-power: the drive power read live while a launcher shows it (uptime; 0 while not read)
         float livePowerKw = Float.NaN;
         long livePowerAtMs;
+        // seatcaps: YES, NO or UNKNOWN per front seat (SeatFitment)
+        final int[] seatHeatFitted = {UNKNOWN, UNKNOWN};
+        final int[] seatVentFitted = {UNKNOWN, UNKNOWN};
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -238,6 +252,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
             rearLow = o.rearLow; rearHigh = o.rearHigh; critical = o.critical;
             brake = o.brake; brakeAtMs = o.brakeAtMs; energyMode = o.energyMode; // lv2-drive2
             livePowerKw = o.livePowerKw; livePowerAtMs = o.livePowerAtMs; // lv2-power
+            System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
+            System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
         }
     }
 
@@ -310,6 +326,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.brake = s.brakeAtMs > 0 && now - s.brakeAtMs <= SPEED_MAX_AGE_MS ? s.brake : UNKNOWN;
         out.energyMode = s.energyMode;
         livePowerKw = liveOrNaN(s.livePowerKw, s.livePowerAtMs, now); // lv2-power
+        System.arraycopy(s.seatHeatFitted, 0, out.seatHeatFitted, 0, 2); // seatcaps
+        System.arraycopy(s.seatVentFitted, 0, out.seatVentFitted, 0, 2);
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -780,6 +798,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readClimateLive(collector, vd, di5);
             changed = true;
         }
+        if (due(now, seatFitAt, SEAT_FIT_MS)) { // seatcaps
+            seatFitAt = now;
+            readSeatFit(collector, vd, di5, now);
+            changed = true;
+        }
         if (due(now, sentryAt, SENTRY_MS)) {
             sentryAt = now;
             readSentryState();
@@ -850,6 +873,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
                 configAt = envAt = 0L;
         energyModeAt = 0L; // lv2-drive2
         powerAt = 0L; // lv2-power
+        seatFitAt = 0L; // seatcaps
         lightAt = displayDayNightAt = 0L;
         if (next.ambientPalette == null) ambientAt = 0L; // lv2-ambientaccent: a known palette is the trim's, kept
         eventsTotal = -1L;
@@ -1168,6 +1192,59 @@ final class DaemonVehicleSource implements RailsHost.Source {
         next.sync = yesNo(() -> collector.readAcTemperatureSyncNow());
         next.defrostFront = yesNo(() -> collector.readAcDefrostNow(1));
         next.defrostRear = yesNo(() -> collector.readAcDefrostNow(2));
+    }
+
+    /**
+     * seatcaps: what the car says each front seat has ([SeatFitment]): its reported levels, DiLink 5's seat
+     * configuration, and while the car is on DiLink 3/4's getters for the seats not decided yet. Logged as it changes.
+     */
+    private void readSeatFit(BydDataCollector collector, BydVehicleData vd, boolean di5, long now) {
+        boolean powered = vd != null && vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2;
+        long drive = com.overdrive.app.monitor.AccMonitor.lastAccOnElapsedMs();
+        if (!powered || drive != seatFitDrive) {
+            seatFit.carOff();
+            seatFitDrive = drive;
+            java.util.Arrays.fill(seatFitRawLogged, false);
+        }
+        if (vd != null) {
+            for (int i = 0; i < 2; i++) {
+                seatFit.level(i, true, at(vd.seatHeat, i));
+                seatFit.level(i, false, at(vd.seatCool, i));
+                if (di5) seatFit.config(i, false, at(vd.seatVentilationSupport, i));
+            }
+        }
+        if (powered && !di5 && collector != null) {
+            for (int c = 0; c < 4; c++) {
+                final int seat = c / 2;
+                final boolean heat = c % 2 == 0;
+                if (!seatFit.wantsRead(seat, heat)) continue;
+                int raw = readInt(() -> collector.readSeatClimateRaw(heat, seat + 1));
+                seatFit.read(seat, heat, raw, now);
+                // the car's first answer each drive, for the log (65535: BYD's "not available")
+                if (!seatFitRawLogged[c] && raw != BydVehicleData.UNAVAILABLE) {
+                    seatFitRawLogged[c] = true;
+                    log.info("Seat fitment read: " + (seat == 0 ? "driver" : "passenger") + (heat ? " heating " : " ventilation ")
+                            + "answered " + raw);
+                }
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            next.seatHeatFitted[i] = seatFit.fitted(i, true);
+            next.seatVentFitted[i] = seatFit.fitted(i, false);
+        }
+        for (int c = 0; c < 4; c++) {
+            int seat = c / 2;
+            boolean heat = c % 2 == 0;
+            int f = heat ? next.seatHeatFitted[seat] : next.seatVentFitted[seat];
+            if (f == seatFitLogged[c]) continue;
+            seatFitLogged[c] = f;
+            log.info("Seat fitment: " + (seat == 0 ? "driver" : "passenger") + (heat ? " heating " : " ventilation ")
+                    + (f == YES ? "yes" : f == NO ? "no" : "unknown") + (di5 ? " (DiLink 5)" : ""));
+        }
+    }
+
+    private static int at(int[] a, int i) {
+        return a != null && a.length > i ? a[i] : BydVehicleData.UNAVAILABLE;
     }
 
     private interface BoolRead {
