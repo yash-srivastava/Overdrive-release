@@ -212,6 +212,74 @@ public class PullDownTest {
     }
 
     @Test
+    public void replayWaitsForFingerUp() {
+        FakeScheduler s = new FakeScheduler();
+        Car car = new Car();
+        car.swipeOpens = true;
+        Outcome out = new Outcome();
+        PullDown p = new PullDown(car, car, car, s, car);
+        // The swipe that asked for it is still on the band.
+        p.fingerDown(true);
+        p.open(700, BAND, 1080, out);
+        s.advance(3_000L);
+        assertEquals(1, car.expands);
+        assertEquals("no replayed touch while the finger is down", 0, car.injected.size());
+        assertTrue("the band keeps its touches meanwhile: " + out.calls, out.calls.isEmpty());
+        p.fingerDown(false);
+        assertEquals(List.of("untouchable true"), out.calls);
+        assertEquals("still settling before the touch goes down", 0, car.injected.size());
+        s.advance(PullDown.SETTLE_MS + 200L);
+        assertEquals(10, car.injected.size());
+        s.advance(5_000L);
+        assertEquals(List.of("untouchable true", "untouchable false", "opened"), out.calls);
+    }
+
+    @Test
+    public void serviceOpenDoesntWait() {
+        FakeScheduler s = new FakeScheduler();
+        Car car = new Car();
+        car.expandOpens = true;
+        Outcome out = new Outcome();
+        PullDown p = new PullDown(car, car, car, s, car);
+        p.fingerDown(true);
+        p.open(700, BAND, 1080, out);
+        assertEquals("the status bar service is called at once, the finger down or not", 1, car.expands);
+        s.advance(PullDown.STEP_MS + 10L);
+        assertEquals(List.of("opened"), out.calls);
+        assertEquals(0, car.injected.size());
+    }
+
+    @Test
+    public void fingerNeverLifts_noReplay_failed() {
+        FakeScheduler s = new FakeScheduler();
+        Car car = new Car();
+        car.swipeOpens = true;
+        Outcome out = new Outcome();
+        PullDown p = new PullDown(car, car, car, s, car);
+        p.fingerDown(true);
+        p.open(700, BAND, 1080, out);
+        s.advance(PullDown.VERIFY_MS + PullDown.FINGER_WAIT_MS + 100L);
+        assertEquals(0, car.injected.size());
+        assertEquals(List.of("failed"), out.calls);
+        assertTrue(!p.busy());
+    }
+
+    @Test
+    public void fingerUpBeforeTheReplay_replaysAtOnce() {
+        FakeScheduler s = new FakeScheduler();
+        Car car = new Car();
+        car.swipeOpens = true;
+        Outcome out = new Outcome();
+        PullDown p = new PullDown(car, car, car, s, car);
+        p.fingerDown(true);
+        p.open(700, BAND, 1080, out);
+        s.advance(200L);
+        p.fingerDown(false);
+        s.advance(PullDown.VERIFY_MS - 200L + PullDown.SETTLE_MS + 200L);
+        assertEquals(10, car.injected.size());
+    }
+
+    @Test
     public void cancel_givesTouchesBackAndSaysNothing() {
         FakeScheduler s = new FakeScheduler();
         Car car = new Car();

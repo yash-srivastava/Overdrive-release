@@ -192,9 +192,12 @@ public class BarTopTest {
 
         @Override
         public boolean inject(MotionEvent e) {
+            injections++;
             if (swipeOpens && lastAction == MotionEvent.ACTION_UP) pull = TopDumps.PULL_OPEN;
             return true;
         }
+
+        int injections;
 
         void advance(long ms) {
             clock.advance(ms);
@@ -400,6 +403,31 @@ public class BarTopTest {
         u.advance(10_000L);
         assertFalse(u.shown);
         assertEquals(BarContract.TOP_PULLDOWN_FAILED, state(u.top).topSupport);
+    }
+
+
+
+
+
+    @Test
+    public void pullDownReplay_waitsForTheBandsFingerUp() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.swipeOpens = true;
+        // The launcher sees the swipe while the finger is still on the band.
+        u.top.onTouch(MotionEvent.ACTION_DOWN);
+        u.top.openPullDown(700);
+        u.advance(3_000L);
+        assertEquals("no replayed touch over the finger", 0, u.injections);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, state(u.top).topAside);
+        u.top.onTouch(MotionEvent.ACTION_UP);
+        u.advance(1_000L);
+        assertEquals(10, u.injections);
+        assertEquals(TopDumps.PULL_OPEN, u.pull);
+        assertEquals(BarContract.TOP_OK, state(u.top).topSupport);
+        u.pull = TopDumps.PULL_CLOSED;
+        u.advance(1_000L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
     }
 
     @Test

@@ -2405,9 +2405,10 @@ public final class BarHost {
         @Override
         public void touch(int id, @NonNull MotionEvent event) {
             if (id == BarContract.SURFACE_TOP) {
-                // The band reads the pull-down at once when a touch goes down or the system takes one.
+                // The band reads the pull-down at once when a touch goes down or the system takes one; a replay of the
+                // swipe waits for the gesture's end.
                 int a = event.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_CANCEL) {
+                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                     state.post(() -> {
                         if (barTop != null) barTop.onTouch(a);
                     });

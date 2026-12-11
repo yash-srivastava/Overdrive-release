@@ -285,13 +285,21 @@ final class BarTop {
         evaluate(on ? "screen on" : "screen off");
     }
 
-    /** A touch on the band's window (its action). DOWN and CANCEL read the pull-down at once. */
+    /**
+     * A touch on the band's window (its action): DOWN, UP and CANCEL. DOWN and CANCEL read the pull-down at once; the
+     * gesture's end lets a waiting replay of the swipe go ({@link PullDown#fingerDown}).
+     */
     void onTouch(int action) {
         if (!windowShown) return;
         if (action == MotionEvent.ACTION_DOWN) {
+            pullDown.fingerDown(true);
             readPull();
             evaluate("touch");
+        } else if (action == MotionEvent.ACTION_UP) {
+            // (A replay of the swipe waits for this.)
+            pullDown.fingerDown(false);
         } else if (action == MotionEvent.ACTION_CANCEL) {
+            pullDown.fingerDown(false);
             readPull();
             // Android 11+: a fast swipe from the top edge is the system's, which opens the shade itself and cancels
             // ours a moment in. Aside at once, until its window has opened and closed (or didn't open).
@@ -571,6 +579,8 @@ final class BarTop {
             windowTouchable = false;
             windowCover = false;
             drawn = false;
+            // (No gesture goes on in a window gone.)
+            pullDown.fingerDown(false);
             p.remove();
             p.cancel(verify);
             changed = true;

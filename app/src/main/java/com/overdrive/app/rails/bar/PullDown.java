@@ -15,6 +15,10 @@ import androidx.annotation.Nullable;
  * (a BYD car whose own panel that call doesn't open), the swipe is replayed to BYD's status bar under the band, the
  * band untouchable meanwhile, and checked again. Neither: {@link Result#failed}.
  *
+ * <p>The replay waits for the finger that swiped to lift ({@link #fingerDown}): injected touches would start a gesture
+ * of another device, which the dispatcher takes while the finger's own stream still goes to the band. The service's call
+ * goes at once either way. A finger still down after {@link #FINGER_WAIT_MS} gets no replay: the open failed.
+ *
  * <p>Once the service has failed and a replay worked, later opens replay at once (no second wasted). One attempt at a
  * time; another open meanwhile is ignored. The bar's state thread ({@link Handler}); a fake clock in tests.
  */
@@ -27,6 +31,8 @@ final class PullDown {
     static final long SETTLE_MS = 150L;
     /** After the replayed touch lifts, the band takes touches again this long later. */
     static final long RELEASE_MS = 50L;
+    /** How long the replay waits for the finger on the band to lift. */
+    static final long FINGER_WAIT_MS = 10_000L;
     private static final int MOVES = 8;
     private static final float SWIPE_MS = 160f;
     private static final float END_OF_SCREEN = 0.6f;
@@ -79,6 +85,8 @@ final class PullDown {
     @Nullable private Attempt current;
     /** Whether the status bar service opens this car's panel: unknown until an open showed it one way or the other. */
     @Nullable private Boolean expandOpens;
+    /** A gesture is under way on the band (its DOWN seen, not yet its UP or CANCEL). */
+    private boolean fingerDown;
 
     PullDown(@NonNull Expander expander, @NonNull Injector injector, @NonNull Reader reader, @NonNull Handler handler) {
         this(expander, injector, reader, handlerScheduler(handler), PullDown::touch);
@@ -112,6 +120,13 @@ final class PullDown {
         return current != null;
     }
 
+    /** The band's touch stream: a gesture went down (true), or ended with its UP or CANCEL (false). */
+    void fingerDown(boolean down) {
+        fingerDown = down;
+        Attempt a = current;
+        if (!down && a != null) a.lifted();
+    }
+
     /**
      * The replayed swipe, rows of {t ms, x, y}: down at x on the band's middle, {@value #MOVES} moves to six tenths
      * of the display's height over 160 ms, and up there.
@@ -139,6 +154,8 @@ final class PullDown {
         private static final int SWIPING = 1;
         private static final int RELEASING = 2;
         private static final int REPLAYED = 3;
+        /** The replay waits for the finger on the band to lift. */
+        private static final int WAITING = 4;
 
         private final int x;
         private final Rect band;
@@ -177,6 +194,22 @@ final class PullDown {
         }
 
         private void replay() {
+            if (fingerDown) {
+                stage = WAITING;
+                scheduler.post(this, FINGER_WAIT_MS);
+                return;
+            }
+            swipe();
+        }
+
+        /** The finger lifted: the replay goes now, if it was waiting for that. */
+        void lifted() {
+            if (done || stage != WAITING) return;
+            scheduler.cancel(this);
+            swipe();
+        }
+
+        private void swipe() {
             stage = SWIPING;
             untouchable = true;
             result.untouchable(true);
@@ -226,6 +259,10 @@ final class PullDown {
                     } else {
                         scheduler.post(this, Math.min(STEP_MS, until - scheduler.now()));
                     }
+                    return;
+                case WAITING:
+                    // The finger never lifted: no swipe over it. Opened meanwhile (the user's own way)? Fine too.
+                    end(isOpen());
                     return;
                 default:
                     break;
