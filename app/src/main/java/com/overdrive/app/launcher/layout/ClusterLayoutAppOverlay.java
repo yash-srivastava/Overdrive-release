@@ -38,6 +38,7 @@ public final class ClusterLayoutAppOverlay {
     });
     private static ClusterLayoutSurfaceHost.SlotResource current;
     private static long currentGeneration;
+    private static boolean currentWhole;
     private static volatile int currentDisplay = -1;
 
     private ClusterLayoutAppOverlay() {}
@@ -46,16 +47,26 @@ public final class ClusterLayoutAppOverlay {
      * The display to start an app on over the running layout, created when needed; -1 when no
      * layout runs or the display cannot be made. Blocking; call on a worker, not the main thread.
      */
-    public static int displayForApp() {
+    public static int displayForApp() { return displayForApp(false); }
+
+    /** As {@link #displayForApp()}; {@code wholeCluster}: the overlay covers the whole panel. */
+    public static int displayForApp(boolean wholeCluster) {
         synchronized (LOCK) {
             long generation = ClusterLayouts.generation();
             int physical = ClusterLayouts.physicalDisplayId();
             if (!ClusterLayouts.isActive() || physical <= 0 || generation <= 0) return -1;
-            if (current != null && currentGeneration == generation
+            if (current != null && currentGeneration == generation && currentWhole == wholeCluster
                     && !current.isReleased() && current.lastFailure().isEmpty())
                 return current.virtualDisplayId;
             retireLocked("replaced");
-            Rect area = projectionArea(ClusterLayouts.inputSlots());
+            Rect area;
+            try {
+                area = wholeCluster ? ClusterLayoutSurfaceHost.physicalDisplayBounds(physical)
+                        : projectionArea(ClusterLayouts.inputSlots());
+            } catch (ClusterLayoutSurfaceHost.CreateException e) {
+                CameraDaemon.log("Cluster layouts: app overlay failed: " + e.getMessage());
+                return -1;
+            }
             if (area == null) {
                 CameraDaemon.log("Cluster layouts: app overlay not made (layout has no slot)");
                 return -1;
@@ -79,6 +90,7 @@ public final class ClusterLayoutAppOverlay {
             }
             current = resource;
             currentGeneration = generation;
+            currentWhole = wholeCluster;
             currentDisplay = resource.virtualDisplayId;
             CameraDaemon.log("Cluster layouts: app overlay display=" + resource.virtualDisplayId
                     + " over physical=" + physical + " bounds=" + area.toShortString()
