@@ -752,7 +752,8 @@ public class StatusOverlayService extends Service {
      * OverDrive's home in front ({@link HomeFront}): it shows the pill's segments as chips in its own header
      * ({@link com.overdrive.rails.bar.BarContract#ACTION_HOME_STATUS}), so the floating pill steps aside instead of
      * covering its clock and cards; the recording and microphone states stay on screen there. An older home that can't
-     * show them gets the floating pill, as any app does. Main thread.
+     * show them gets the floating pill, as any app does. So does the launcher's top band over apps while it shows the
+     * chips ({@link HomeFront#topShowsStatus}): the pill comes back the moment the band steps aside. Main thread.
      */
     private boolean homeListening = false;
     /** The chips the home was last sent; null: send whatever comes next (the home just came to the front). */
@@ -766,7 +767,7 @@ public class StatusOverlayService extends Service {
         if (!running.get()) return;
         // the home came to the front or changed what it shows: tell it the chips again, from a fresh poll
         sentHomeStatus = null;
-        if (state.front && state.showsStatus) removeOverlay();
+        if (HomeFront.pillAside()) removeOverlay();
         rescheduleImmediatePoll();
     };
 
@@ -777,10 +778,9 @@ public class StatusOverlayService extends Service {
         HomeFront.ensure(this);
     }
 
-    /** The floating pill steps aside: OverDrive's home is in front and shows the chips itself. */
+    /** The floating pill steps aside: OverDrive's home in front, or its top band over the app, shows the chips. */
     private static boolean homeShowsChips() {
-        HomeFront.State s = HomeFront.state();
-        return s.front && s.showsStatus;
+        return HomeFront.pillAside();
     }
 
     /**
@@ -2398,6 +2398,7 @@ public class StatusOverlayService extends Service {
         
         // lv2-fixcore: OverDrive's home in front shows the segments as chips in its own header; the pill would sit on
         // its clock and cards. It comes back at its own position as soon as the home leaves the front (or dies there).
+        // The same while the launcher's top band over apps shows them, until the band steps aside.
         publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
         if (homeShowsChips()) {
             removeOverlay();
