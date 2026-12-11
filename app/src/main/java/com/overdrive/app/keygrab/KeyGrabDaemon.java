@@ -409,7 +409,8 @@ public final class KeyGrabDaemon {
                     Bridge b = bridge;
                     boolean forward = verdict == KeyFlow.Verdict.FORWARD || verdict == KeyFlow.Verdict.TELL_AND_FORWARD;
                     String why = verdict.name().toLowerCase(java.util.Locale.ROOT);
-                    if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL_AND_FORWARD) && code >= 0) {
+                    if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL
+                            || verdict == KeyFlow.Verdict.TELL_AND_FORWARD) && code >= 0) {
                         if (b == null) {
                             if (verdict == KeyFlow.Verdict.ASK) { forward = true; why = "pass (app away)"; }
                         } else {
