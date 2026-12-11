@@ -1803,9 +1803,14 @@ class RecordingLibraryFragment : Fragment() {
                 if (front.size == 1) shareSingleRecording(front[0]) else context?.let { shareFiles(it, front) }
             RecordingAdapter.VideoAction.DELETE_360 -> confirmDeleteVideo(
                 R.string.dialog_delete_360_only_title, R.string.dialog_delete_360_only_body) { deleteRecording(video360) }
-            RecordingAdapter.VideoAction.DELETE_FRONT -> confirmDeleteVideo(
-                R.string.dialog_delete_front_only_title, R.string.dialog_delete_front_only_body) {
-                if (front.size == 1) deleteRecording(front[0]) else batchDeleteRecordings(front)
+            RecordingAdapter.VideoAction.DELETE_FRONT -> {
+                // A front video that runs into the next event takes that event's first seconds with it.
+                val overlap = event.overlapsNext || front.any { it.overlapsNext }
+                val done = getString(R.string.toast_front_video_deleted)
+                confirmDeleteVideo(R.string.dialog_delete_front_only_title,
+                    if (overlap) R.string.dialog_delete_front_only_body_overlap else R.string.dialog_delete_front_only_body) {
+                    if (front.size == 1) deleteRecording(front[0], done) else batchDeleteRecordings(front, done)
+                }
             }
         }
     }
@@ -1820,7 +1825,7 @@ class RecordingLibraryFragment : Fragment() {
             .show()
     }
 
-    private fun deleteRecording(recording: RecordingFile) {
+    private fun deleteRecording(recording: RecordingFile, doneToast: String? = null) {
         if (scanExecutor.isShutdown) return
         scanExecutor.submit {
             val deleted = RecordingScanner.deleteRecording(recording)
@@ -1828,7 +1833,7 @@ class RecordingLibraryFragment : Fragment() {
                 if (!isAdded || view == null) return@runOnUiThread
                 if (deleted) {
                     appToast?.show(
-                        getString(R.string.toast_recording_deleted), AppToast.Kind.SUCCESS)
+                        doneToast ?: getString(R.string.toast_recording_deleted), AppToast.Kind.SUCCESS)
                     loadRecordingsForSelectedDate()
                     onContentChanged?.invoke()
                 } else {
@@ -1858,7 +1863,7 @@ class RecordingLibraryFragment : Fragment() {
             .show()
     }
 
-    private fun batchDeleteRecordings(recordings: List<RecordingFile>) {
+    private fun batchDeleteRecordings(recordings: List<RecordingFile>, doneToast: String? = null) {
         if (scanExecutor.isShutdown) return
 
         scanExecutor.submit {
@@ -1881,7 +1886,7 @@ class RecordingLibraryFragment : Fragment() {
                             AppToast.Kind.WARNING)
                     } else {
                         appToast?.show(
-                            resources.getQuantityString(
+                            doneToast ?: resources.getQuantityString(
                                 R.plurals.recordings_deleted_count, deleted, deleted),
                             AppToast.Kind.SUCCESS)
                     }

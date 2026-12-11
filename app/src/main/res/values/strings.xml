@@ -1150,6 +1150,7 @@
     <string name="evidence_pack_error_storage">The file could not be saved on the head unit</string>
     <string name="error_unknown">Unknown error</string>
     <string name="toast_recording_deleted">Recording deleted</string>
+    <string name="toast_front_video_deleted">Dashcam front video deleted</string>
     <string name="toast_recording_delete_failed">Failed to delete recording</string>
     <string name="toast_batch_delete_partial">%1$d deleted, %2$d failed</string>
     <string name="play_with_chooser">Play with</string>
@@ -1494,6 +1495,7 @@
     <string name="dialog_delete_360_only_body">The dashcam front video stays and shows on its own. This can\'t be undone.</string>
     <string name="dialog_delete_front_only_title">Delete only the dashcam front video?</string>
     <string name="dialog_delete_front_only_body">The 360° video stays. This can\'t be undone.</string>
+    <string name="dialog_delete_front_only_body_overlap">The 360° video stays. The next event loses its first few seconds of dashcam front. This can\'t be undone.</string>
     <string name="dialog_delete_video_confirm">Delete video</string>
     <string name="safekeep_lock_360_only">Lock 360° only</string>
     <string name="player_front_starts_later">Dashcam front starts %1$d s later</string>

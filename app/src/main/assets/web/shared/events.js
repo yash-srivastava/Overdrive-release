@@ -2939,10 +2939,12 @@ BYD.events = {
         if (!rec || !this._eventPartners(rec).length) return;
         const file = this._sourceFile(rec);
         const front = file !== rec;
+        // Only this front video is deleted; if it runs into the next event, that event loses its first seconds.
+        const overlap = front && !!file.overlapsNext;
         const t = (key) => BYD.i18n.t(key);
         const ok = await BYD.utils.confirmDialog({
             title: t(front ? 'events.delete_front_only_title' : 'events.delete_360_only_title'),
-            body: t(front ? 'events.delete_front_only_body' : 'events.delete_360_only_body'),
+            body: t(front ? (overlap ? 'events.delete_front_only_body_overlap' : 'events.delete_front_only_body') : 'events.delete_360_only_body'),
             confirmLabel: t('events.delete_video_confirm'),
             cancelLabel: t('common.cancel'),
             danger: true
@@ -2952,7 +2954,7 @@ BYD.events = {
         try {
             const res = await fetch(file.deleteUrl || ('/api/recordings/' + encodeURIComponent(file.filename)), { method: 'DELETE' });
             const data = await res.json();
-            BYD.core.toast(t(data.success ? 'events.toast_deleted' : 'events.alert_delete_failed_generic'), data.success ? 'success' : 'error');
+            BYD.core.toast(t(!data.success ? 'events.alert_delete_failed_generic' : front ? 'events.toast_front_deleted' : 'events.toast_deleted'), data.success ? 'success' : 'error');
         } catch (e) {
             BYD.core.toast(t('events.alert_delete_failed_generic'), 'error');
         }
