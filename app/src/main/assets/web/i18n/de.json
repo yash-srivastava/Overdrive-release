@@ -1182,7 +1182,7 @@
       "legend_brake": "Bremsen",
       "legend_soc": "SoC%",
       "accelerating": "Beschleunigung",
-      "coasting": "Küstenverkehr",
+      "coasting": "Leerlauf",
       "braking": "Bremsen"
     },
     "route": {
@@ -1901,7 +1901,7 @@
   },
   "events": {
     "select_date": "Datum auswählen",
-    "all": "Alle .",
+    "all": "Alle",
     "title_recordings": "{prefix} Aufnahmen",
     "title_sentry": "{prefix} Überwachungsereignisse",
     "title_proximity": "{prefix} Nähere Ereignisse",
@@ -1957,7 +1957,7 @@
       "one": "{count} Match",
       "other": "{count} Treffer"
     },
-    "actor_any": "Alle .",
+    "actor_any": "Alle",
     "actor_person": "Person",
     "actor_vehicle": "Fahrzeug",
     "actor_bike": "Fahrrad",
@@ -2326,7 +2326,7 @@
     "roi_enable": "Aktivierungszone",
     "roi_enable_desc": "Zeichnen Sie eine Detektionszone für diese Kamera",
     "roi_save": "Speicherzone",
-    "roi_all": "Alle .",
+    "roi_all": "Alle",
     "roi_none": "Keine .",
     "roi_status_off": "{camera}: Vollrahmen (ROI aus)",
     "schedule_title": "Aufsichtsplan",
@@ -2970,7 +2970,7 @@
     "reset_data_title": "Wiederherstellen von Daten",
     "btn_select_all": "Wählen Sie alle aus",
     "btn_clear": "Leeren",
-    "btn_reset_selected": "Wiederherstellung ausgewählt",
+    "btn_reset_selected": "Ausgewählte zurücksetzen",
     "cat_trips_desc": "Fahrgeschichte, Routen, wöchentliche/monatliche Aufnahmen, Verbrauchsbeutel",
     "cat_soc_history_label": "SoC & 12V-Geschichte",
     "cat_soc_history_desc": "Alle SOC-Probe, Ladungssitzungen und Batteriespannungsprotokolle",
@@ -3583,7 +3583,7 @@
   "pip": {
     "select_camera": "Wählen Sie die Kamera aus",
     "select_a_camera": "Wählen Sie eine Kamera aus",
-    "view_all": "Alle .",
+    "view_all": "Alle",
     "view_front": "Vorseite",
     "view_right": "Rechte Seite",
     "view_rear": "Rückseite",
