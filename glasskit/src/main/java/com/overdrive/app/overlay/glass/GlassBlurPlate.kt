@@ -61,7 +61,7 @@ internal class GlassBlurPlate(private val context: Context) {
             shownCorner = corner
         }
         if (radius != shownRadius) {
-            win.setBackgroundBlurRadius(radius)
+            try { win.setBackgroundBlurRadius(radius) } catch (e: RuntimeException) { Log.w(TAG, "blur: ${e.message}"); release(); return }
             shownRadius = radius
         }
         if (show != visible) {
@@ -104,6 +104,10 @@ internal class GlassBlurPlate(private val context: Context) {
             lp.windowAnimations = 0
             win.attributes = lp
             win.setBackgroundDrawable(background)
+            // the decor holds the blur: made now, so the radius can be set before the plate first shows
+            win.decorView
+            // a full-screen theme lays its window out in the screen: this one goes by its widget's window
+            win.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR)
         }
     } catch (e: RuntimeException) {
         Log.w(TAG, "no blur plate: ${e.message}")

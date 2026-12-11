@@ -229,8 +229,9 @@ class GlassTheme private constructor(val night: Boolean, val spec: GlassThemeSpe
         private const val C_INK = 0xFF15191C.toInt()
         private const val C_NIGHT_INK = 0xFFE9ECEE.toInt()
         private const val C_NIGHT_FILL = 0xFF1D2226.toInt()
-        private const val C_DAY_A = 0.92f
-        private const val C_NIGHT_A = 0.94f
+        // a touch more solid than the launcher's own cards, which sit on Clear's flat ground, not over any app
+        private const val C_DAY_A = 0.96f
+        private const val C_NIGHT_A = 0.96f
         /** How solid the glass gets at transparency 0. */
         private const val SOLID = 0.96f
         /** Lens: how flat its tint is, and how far toward the floor its alpha is, at today's transparency. */
