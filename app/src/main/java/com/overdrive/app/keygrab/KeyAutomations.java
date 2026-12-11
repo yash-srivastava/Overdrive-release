@@ -30,6 +30,14 @@ final class KeyAutomations {
     /** Keycode whose DOWN an automation consumed → that automation's label, until its UP. */
     private static final Map<Integer, String> held = new HashMap<>();
 
+    /** Longest a key waits for its automation check (the key loop drops keys older than 300 ms). */
+    static final long MATCH_DEADLINE_MS = 200;
+    private static final ExecutorService MATCHER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "KeyAutomationMatch");
+        t.setDaemon(true);
+        return t;
+    });
+
     private static final ExecutorService runner = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "KeyAutomation");
         t.setDaemon(true);
@@ -105,8 +113,15 @@ final class KeyAutomations {
 
         long t0 = System.nanoTime();
         Automations.KeyMatch m;
+        java.util.concurrent.Future<Automations.KeyMatch> f = MATCHER.submit(() -> Automations.matchKeyNow(code));
         try {
-            m = Automations.matchKeyNow(code);
+            m = f.get(MATCH_DEADLINE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException slow) {
+            // A condition read is stuck (seen: 650 ms). Hold the key no longer: it goes on to the
+            // bindings as if no automation matched, and the late result is thrown away.
+            f.cancel(true);
+            log.warn("key=" + code + " DOWN: automation check over " + MATCH_DEADLINE_MS + " ms, key goes on");
+            return null;
         } catch (Throwable t) {
             log.warn("key=" + code + " DOWN: automation match failed, pass: " + t);
             return null;

@@ -214,6 +214,14 @@ public final class KeyGrabDaemon {
                 }
             }
         } catch (Throwable ignored) { }
+        // Keys with a steering-key automation trigger count as bound too.
+        KeyLayout layout = SteeringKeys.layout();
+        if (layout != null) {
+            for (int i = 0; i < layout.size(); i++) {
+                int code = layout.toAndroid(layout.rawAt(i));
+                if (code > 0 && KeyAutomations.hasTrigger(code)) codes.add(code);
+            }
+        }
         boundCodes = Collections.unmodifiableSet(codes);
     }
 
@@ -388,7 +396,7 @@ public final class KeyGrabDaemon {
                 long now = SystemClock.elapsedRealtime();
                 lastTick = now;
                 if (stalled) return "watchdog: loop stalled (" + forwardHeld(ev, flow) + ")";
-                long tRead, tDecide = 0, tForward = 0;
+                long tRead, tPre = 0, tAuto = 0, tDecide = 0, tForward = 0;
                 if (!wantedFlag) return "setting off or car off";
                 phase = "read";
                 long r0 = System.nanoTime();
@@ -400,13 +408,16 @@ public final class KeyGrabDaemon {
                     int raw = ev[0], value = ev[1];
                     long evMs = ev[2] * 1000L + ev[3] / 1000;
                     int code = layout.toAndroid(raw);
+                    long p0 = System.nanoTime();
                     if (SteeringKeys.record(DEVICE_NAME, raw, code, layout.label(raw), value)) {
                         logLater("first key on '" + DEVICE_NAME + "': raw=" + raw + " key=" + code
                                 + " label=" + layout.label(raw));
                     }
-                    // A key is bound when it has a binding or a steering-key automation trigger.
+                    // A key is bound when it has a binding or a steering-key automation trigger (both in
+                    // boundCodes, read by the config watcher, so nothing here touches the automations).
                     KeyFlow.Verdict verdict = flow.decide(raw, value, evMs, SystemClock.uptimeMillis(),
-                            code >= 0 && (boundCodes.contains(code) || KeyAutomations.hasTrigger(code)));
+                            code >= 0 && boundCodes.contains(code));
+                    tPre = (System.nanoTime() - p0) / 1_000_000;
                     Bridge b = bridge;
                     boolean forward = verdict == KeyFlow.Verdict.FORWARD || verdict == KeyFlow.Verdict.TELL_AND_FORWARD;
                     String why = verdict.name().toLowerCase(java.util.Locale.ROOT);
@@ -415,7 +426,9 @@ public final class KeyGrabDaemon {
                     String auto = null;
                     if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL) && code >= 0) {
                         phase = "automations key " + code;
+                        long a0 = System.nanoTime();
                         auto = KeyAutomations.handle(code, value);
+                        tAuto = (System.nanoTime() - a0) / 1_000_000;
                     }
                     if (auto != null) {
                         forward = false;
@@ -459,7 +472,7 @@ public final class KeyGrabDaemon {
                 }
                 long total = SystemClock.elapsedRealtime() - now;
                 if (total > SLOW_ITERATION_MS) {
-                    logLater("slow iteration " + total + " ms: read=" + tRead
+                    logLater("slow iteration " + total + " ms: read=" + tRead + " pre=" + tPre + " automations=" + tAuto
                             + " decide=" + tDecide + " forward=" + tForward + " (" + what + ")");
                 }
             }
@@ -533,10 +546,10 @@ public final class KeyGrabDaemon {
         while (keepRunning()) {
             long c0 = System.nanoTime();
             boolean before = wantedFlag;
+            KeyAutomations.warmUp();   // before readConfig, which asks it for the trigger keys
             readConfig();
             long ms = (System.nanoTime() - c0) / 1_000_000;
             if (wantedFlag != before) log.info("wanted: " + (wantedFlag ? "on" : "off") + " (setting and car on/off)");
-            KeyAutomations.warmUp();
             if (ms > SLOW_ITERATION_MS) log.warn("config read took " + ms + " ms (off the key loop)");
             long now = SystemClock.elapsedRealtime();
             if (now >= nextFlush) {
