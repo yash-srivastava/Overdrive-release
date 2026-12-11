@@ -87,16 +87,16 @@ public final class BarContract {
      */
     public static final String EXTRA_HOME_SHOWS_STATUS = "com.overdrive.app.extra.HOME_SHOWS_STATUS";
     /**
+     * On {@link #ACTION_HOME_FRONT}, from {@link #VERSION_TOP_BAR}: the launcher's top band over apps shows the main
+     * app's status chips now, so its floating status pill steps aside while this is true and the broadcast's binder lives.
+     */
+    public static final String EXTRA_TOP_SHOWS_STATUS = "com.overdrive.app.extra.TOP_SHOWS_STATUS";
+    /**
      * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
      * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
      * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
      * the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
      */
-    /**
-     * On {@link #ACTION_HOME_FRONT}, from {@link #VERSION_TOP_BAR}: the launcher's top band over apps shows the main
-     * app's status chips now, so its floating status pill steps aside while this is true and the broadcast's binder lives.
-     */
-    public static final String EXTRA_TOP_SHOWS_STATUS = "com.overdrive.app.extra.TOP_SHOWS_STATUS";
     public static final String ACTION_HOME_STATUS = "com.overdrive.launcher.action.HOME_STATUS";
     public static final String OPEN_HOME = "home";
     public static final String OPEN_DRAWER = "drawer";
