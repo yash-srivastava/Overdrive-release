@@ -828,8 +828,8 @@ var NOTIFLOG = {
     },
 
     _groupLabel: function (group) {
-        // Registry groups are already human ("Surveillance"/"Vehicle"/...).
-        return group || this._t('notiflog.group_other', 'Other');
+        // Registry groups are English ids ("Surveillance"/"Vehicle"/...): show the catalog name, as the category cards do.
+        return group ? this._t('notif.category_groups.' + group.toLowerCase(), group) : this._t('notiflog.group_other', 'Other');
     },
 
     _sevLabel: function (sev) {

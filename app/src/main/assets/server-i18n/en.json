@@ -617,7 +617,7 @@
       "sentry_off": "Sentry not armed ({0})",
       "sentry_safe_zone": "safe zone",
       "sentry_schedule": "outside schedule",
-      "sentry_disabled": "surveillance off",
+      "sentry_disabled": "switched off",
       "sentry_vehicle_on_only": "vehicle-on-only mode",
       "sentry_pipeline_down": "camera not running",
       "sentry_unknown": "unknown",
@@ -679,7 +679,7 @@
     "daemon_names": {
       "camera": "Camera",
       "acc_sentry": "ACC Sentry",
-      "sentry": "Sentry",
+      "sentry": "Sentry Daemon",
       "telegram": "Telegram",
       "surveillance": "Surveillance",
       "cloudflare_tunnel": "Cloudflare Tunnel",
@@ -694,8 +694,8 @@
       "refresh": "🔄 Refresh",
       "status": "📊 Status",
       "events": "📹 Events",
-      "start_surveillance": "✅ Start Surveillance",
-      "stop_surveillance": "⛔ Stop Surveillance",
+      "start_surveillance": "✅ Start Sentry",
+      "stop_surveillance": "⛔ Stop Sentry",
       "daemons": "🤖 Daemons",
       "tunnel_url": "🌐 Tunnel URL",
       "check_update": "⬆️ Check Update",
@@ -718,12 +718,12 @@
       "error": "⚠️ Error: {0}"
     },
     "help": {
-      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Start surveillance\n`/stop` - Stop surveillance\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Daemons*\n`/daemons` - List all daemons\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
+      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Sentry*\n`/start` - Start Sentry\n`/stop` - Stop Sentry\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Daemons*\n`/daemons` - List all daemons\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
     },
     "parking": {
       "where": {
         "unavailable": "⚠️ Could not reach the camera daemon. Try `/daemon camera start`.",
-        "disabled": "🅿️ Parking Intelligence is off. Enable it under Surveillance settings → Parking.",
+        "disabled": "🅿️ Parking Intelligence is off. Turn it on in Parking → Settings.",
         "none": "🅿️ No parking session recorded yet.",
         "title_open": "🅿️ *Your car is parked*",
         "title_last": "🅿️ *Last parking session*",
@@ -737,14 +737,14 @@
       }
     },
     "surveillance": {
-      "started": "✅ Surveillance started",
-      "start_deferred": "✅ Surveillance enabled — it will start when the car is off",
-      "start_failed": "⚠️ Failed to start surveillance",
-      "stopped": "⛔ Surveillance stopped",
-      "stop_failed": "⚠️ Failed to stop surveillance",
+      "started": "✅ Sentry started",
+      "start_deferred": "✅ Sentry enabled — it will start when the car is off",
+      "start_failed": "⚠️ Failed to start Sentry",
+      "stopped": "⛔ Sentry stopped",
+      "stop_failed": "⚠️ Failed to stop Sentry",
       "status_title": "📊 *Status*\n\n",
-      "status_active": "*Surveillance:* ✅ Active\n",
-      "status_inactive": "*Surveillance:* ⛔ Inactive\n",
+      "status_active": "*Sentry:* ✅ Active\n",
+      "status_inactive": "*Sentry:* ⛔ Inactive\n",
       "temperature": "*Temp:* {0}\n\n",
       "daemons_heading": "*Daemons:*\n",
       "daemon_running": "✅ {0}\n",
@@ -848,7 +848,7 @@
       "upload_success": "✅ *{0}* log uploaded.\n\nShare this code with us and include a note describing what went wrong:\n`{1}`\n\nReport it on:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Secrets were removed before upload. The log expires automatically._"
     },
     "greeting": {
-      "online": "🤖 *Surveillance Bot Online*\n\nBot daemon started and ready.\nUse /help for available commands."
+      "online": "🤖 *OverDrive Bot Online*\n\nBot daemon started and ready.\nUse /help for available commands."
     },
     "callback": {
       "not_authorized": "⚠️ Not authorized",
@@ -1117,7 +1117,7 @@
     "category_media": "Media & Audio",
     "category_displays": "Displays",
     "category_sensors": "Sensors",
-    "category_surveillance": "Surveillance",
+    "category_surveillance": "Sentry",
     "category_advanced": "Advanced Calibration",
     "category_system": "System & Apps",
     "category_flow": "Flow Control",
@@ -1355,10 +1355,10 @@
     "window_vent": "Vent",
     "window_half": "Half",
     "window_full": "Full",
-    "set_surveillance": "Control Surveillance",
-    "set_surveillance_description": "Turn on or off Surveillance. If the vehicle is currently powered on, it will take effect when it next powers off.",
+    "set_surveillance": "Control Sentry",
+    "set_surveillance_description": "Turn Sentry on or off. If the vehicle is currently powered on, it will take effect when it next powers off.",
     "set_operating_mode": "OverDrive Action Mode",
-    "set_operating_mode_description": "Choose when OverDrive runs. On Only gracefully shuts down all OverDrive daemons after ACC turns off. On + Off keeps parked surveillance and background monitoring running.",
+    "set_operating_mode_description": "Choose when OverDrive runs. On Only gracefully shuts down all OverDrive daemons after ACC turns off. On + Off keeps Sentry and background monitoring running.",
     "operating_mode_on_only": "On Only",
     "operating_mode_on_and_off": "On + Off",
     "set_recording": "Control Recording Mode",
@@ -1674,7 +1674,7 @@
     "bt_device_name": "Bluetooth Device Name",
     "bt_device_name_description": "The name of the connected Bluetooth device. Empty when nothing is connected.",
     "location_zone": "Location",
-    "location_zone_description": "The name of the location zone the car is currently in (as set up in Safe Locations), or \"none\" when outside every zone. Fires when the car enters or leaves a zone. Define zones — map-picked, radius down to 15m — on the Surveillance page.",
+    "location_zone_description": "The name of the location zone the car is currently in (as set up in Safe Locations), or \"none\" when outside every zone. Fires when the car enters or leaves a zone. Define zones — map-picked, radius down to 15m — on the Sentry page.",
     "emergency_alarm": "Emergency Alarm",
     "emergency_alarm_description": "Legacy unsupported signal. This vehicle reports anti-theft/armed state here, not a collision or emergency.",
     "tyre_pressure_warn": "Tyre Pressure Warning",
@@ -1686,14 +1686,14 @@
     "tyre_over": "Over-pressure",
     "tyre_leak_slow": "Slow leak",
     "tyre_leak_fast": "Fast leak",
-    "surveillance_armed": "Surveillance Armed",
-    "surveillance_armed_description": "Fires when the parked-guard surveillance arms or disarms. Gate a rule on the car being watched (e.g. only while armed).",
-    "surveillance_threat": "Surveillance Threat",
+    "surveillance_armed": "Sentry Armed",
+    "surveillance_armed_description": "Fires when Sentry arms or disarms. Gate a rule on the car being watched (e.g. only while armed).",
+    "surveillance_threat": "Sentry Threat",
     "surveillance_threat_description": "The threat level of the most recent recorded sentry event: notice, alert, or critical. Fires once per event as the clip is saved.",
     "surveillance_notice": "Notice",
     "surveillance_alert": "Alert",
     "surveillance_critical": "Critical",
-    "surveillance_object": "Surveillance Object",
+    "surveillance_object": "Sentry Object",
     "surveillance_object_description": "The main object seen in the most recent sentry event: person, vehicle, bike, animal, or none.",
     "surveillance_object_kind": "Object",
     "surveillance_obj_person": "Person",
@@ -2504,7 +2504,7 @@
     }
   },
   "ipc": {
-    "surveillance_stopped": "Surveillance stopped"
+    "surveillance_stopped": "Sentry stopped"
   },
   "widget_templates": {
     "charge-ring": "Charge ring",
@@ -2517,7 +2517,7 @@
   },
   "pwa": {
     "name": "OverDrive Dashboard",
-    "description": "Vehicle dashboard, surveillance, and alerts for your BYD"
+    "description": "Vehicle dashboard, Sentry, and alerts for your BYD"
   },
   "trip_export": {
     "track_name": "{0} · {1} km",
@@ -2905,6 +2905,6 @@
   },
   "screen_deterrent": {
     "default_headline": "YOU ARE ON CAMERA",
-    "subtitle": "Surveillance recording in progress"
+    "subtitle": "Sentry recording in progress"
   }
 }

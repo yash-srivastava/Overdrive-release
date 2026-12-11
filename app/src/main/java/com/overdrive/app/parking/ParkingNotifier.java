@@ -289,7 +289,7 @@ public final class ParkingNotifier {
             case ParkingSession.SENTRY_SUPPRESSED_SCHEDULE:
                 return msg("parking.notify.sentry_schedule", "outside schedule");
             case ParkingSession.SENTRY_SURVEILLANCE_OFF:
-                return msg("parking.notify.sentry_disabled", "surveillance off");
+                return msg("parking.notify.sentry_disabled", "switched off");
             case ParkingSession.SENTRY_VEHICLE_ON_ONLY:
                 return msg("parking.notify.sentry_vehicle_on_only", "vehicle-on-only mode");
             case ParkingSession.SENTRY_PIPELINE_DOWN:
