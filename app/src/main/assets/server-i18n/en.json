@@ -2561,6 +2561,7 @@
     "send_key_to_screen": "Send a key to the car screen",
     "show_app_on_cluster": "Show an app on the cluster screen",
     "speak_in_the_car": "Speak in the car",
+    "stop_sentry_sooner": "Stop Sentry sooner on a low battery",
     "switch_v2l": "Switch V2L on or off",
     "turn_off_emergency_disable": "Turn off Emergency disable",
     "turn_on_cabin_listener": "Turn on the cabin listener",

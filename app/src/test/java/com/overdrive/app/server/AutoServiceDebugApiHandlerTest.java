@@ -60,6 +60,23 @@ public class AutoServiceDebugApiHandlerTest {
         assertEquals(1, directAccess.invocations);
     }
 
+    @Test public void aPostReachesTheMovementGateLikeAGet() throws Exception {
+        DebugActuationGate.movementBlockReason = () -> "moving";
+        FakeBackend backend = new FakeBackend("default");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        AutoServiceDebugApiHandler.handle("POST", "/api/debug/autoservice/remote-control?opcode=5&confirm=YES",
+                null, out, backend);
+        String response = out.toString(StandardCharsets.UTF_8.name());
+        assertTrue(response, response.startsWith("HTTP/1.1 409"));
+        assertEquals(0, backend.remoteControlCalls);
+
+        out = new ByteArrayOutputStream();
+        AutoServiceDebugApiHandler.handle("PUT", "/api/debug/autoservice/remote-control?opcode=5&confirm=YES",
+                null, out, backend);
+        assertTrue(out.toString(StandardCharsets.UTF_8.name()).startsWith("HTTP/1.1 405"));
+        assertEquals(0, backend.remoteControlCalls);
+    }
+
     @Test public void diLink5RejectsLegacyAndReflectiveEndpointsBeforeDispatch() throws Exception {
         String[] paths = {
                 "/api/debug/autoservice/get-int?area=1&cmd=2",

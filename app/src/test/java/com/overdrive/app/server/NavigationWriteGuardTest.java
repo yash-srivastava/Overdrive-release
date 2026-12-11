@@ -62,7 +62,7 @@ public class NavigationWriteGuardTest {
     public void theServerRefusesThemAfterAuthAndBeforeRouting() throws Exception {
         String server = read("app/src/main/java/com/overdrive/app/server/HttpServer.java");
         int auth = server.indexOf("if (!authenticated) {");
-        int guard = server.indexOf("if (isNavigableWrite(method, pathOnly, authHeader)) {", auth);
+        int guard = server.indexOf("if (isNavigableWrite(method, path, authHeader)) {", auth);
         int route = server.indexOf("routeToHandlers(method, path, body, rangeHeader", auth);
         assertTrue(auth > 0 && guard > auth && route > guard);
         assertTrue(server.substring(guard, route).contains("HttpResponse.sendJson(out, 405,"));

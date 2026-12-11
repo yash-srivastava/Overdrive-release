@@ -21,6 +21,7 @@
     var WAIT_LIMIT_MS = 10 * 60 * 1000;
     var STATUS_TIMEOUT_MS = 5000;
     var waitTimer = null;
+    var tapResume = null;
     var waitStartedAt = 0;
 
     function tr(key, fallback) {
@@ -222,6 +223,39 @@
         }
     }
 
+    // iOS can leave Web Audio suspended after the Face ID / fingerprint sheet and then only lets
+    // a tap resume it: when it isn't running as the socket opens, the next tap anywhere does.
+    // For touch only touchend, pointerup and click carry that gesture (pointerdown doesn't), and
+    // the listeners stay until the audio actually runs.
+    var TAP_EVENTS = ['touchend', 'pointerup', 'click'];
+
+    function resumeOnNextTap() {
+        clearTapResume();
+        if (!context || context.state === 'running' || typeof document === 'undefined') return;
+        tapResume = function () {
+            if (!context) {
+                clearTapResume();
+                return;
+            }
+            var resumed = null;
+            try { resumed = context.resume(); } catch (error) {}
+            Promise.resolve(resumed).then(function () {
+                if (!context || context.state === 'running') clearTapResume();
+            }, function () {});
+        };
+        for (var i = 0; i < TAP_EVENTS.length; i++) {
+            document.addEventListener(TAP_EVENTS[i], tapResume, true);
+        }
+    }
+
+    function clearTapResume() {
+        if (!tapResume) return;
+        for (var i = 0; i < TAP_EVENTS.length; i++) {
+            document.removeEventListener(TAP_EVENTS[i], tapResume, true);
+        }
+        tapResume = null;
+    }
+
     function openSocket(currentGeneration) {
         if (currentGeneration !== generation) return;
         if (state !== 'connecting') emit('connecting', '');
@@ -234,6 +268,7 @@
     function connect(currentGeneration, ticket) {
         // Some browsers suspend Web Audio while the passkey sheet is up.
         resumeContext();
+        resumeOnNextTap();
         socket = new WebSocket(websocketUrl(ticket));
         socket.binaryType = 'arraybuffer';
         socket.onmessage = function (event) {
@@ -350,6 +385,7 @@
     }
 
     function cleanup() {
+        clearTapResume();
         clearWaitTimer();
         waitStartedAt = 0;
         resetPlayback();

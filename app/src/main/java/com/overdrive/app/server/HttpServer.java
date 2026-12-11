@@ -1300,7 +1300,7 @@ public class HttpServer {
                 client.close();
                 return;
             }
-            if (isNavigableWrite(method, pathOnly, authHeader)) {
+            if (isNavigableWrite(method, path, authHeader)) {
                 HttpResponse.sendJson(out, 405, new JSONObject().put("success", false)
                         .put("error", Messages.get("errors.post_required")).toString());
                 client.close();
@@ -1756,9 +1756,13 @@ public class HttpServer {
      * A GET or HEAD without a bearer token on a route that changes state whatever the method.
      * Such writes need POST or the token; in-process automations never get here.
      */
-    static boolean isNavigableWrite(String method, String pathOnly, String authHeader) {
+    static boolean isNavigableWrite(String method, String path, String authHeader) {
         if (!"GET".equals(method) && !"HEAD".equals(method)) return false;
         if (authHeader != null && authHeader.startsWith("Bearer ")) return false;
+        int q = path.indexOf('?');
+        String pathOnly = q >= 0 ? path.substring(0, q) : path;
+        // Read with the light handler's own parser, so a repeated api= can't pass as the recorder.
+        if (LightDebugApiHandler.isRecordOnly(path)) return false;
         return pathOnly.equals("/api/surveillance/enable")
                 || pathOnly.equals("/api/surveillance/disable")
                 || (pathOnly.startsWith("/api/positions/") && !pathOnly.equals("/api/positions/current"))

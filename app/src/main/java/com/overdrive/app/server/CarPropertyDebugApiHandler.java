@@ -38,7 +38,7 @@ public final class CarPropertyDebugApiHandler {
     private CarPropertyDebugApiHandler() {}
 
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
-        if (!"GET".equals(method)) {
+        if (!DebugActuationGate.allowsMethod(method)) {
             HttpResponse.sendError(out, 405, "Method Not Allowed");
             return true;
         }

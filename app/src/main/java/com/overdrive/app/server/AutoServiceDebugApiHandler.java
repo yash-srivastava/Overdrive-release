@@ -181,7 +181,7 @@ public final class AutoServiceDebugApiHandler {
             OutputStream out,
             Backend backend,
             DirectAccess directAccess) throws Exception {
-        if (!"GET".equals(method)) {
+        if (!DebugActuationGate.allowsMethod(method)) {
             HttpResponse.sendError(out, 405, "Method Not Allowed");
             return true;
         }

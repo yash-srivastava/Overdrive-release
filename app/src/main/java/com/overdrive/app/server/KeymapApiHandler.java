@@ -1265,6 +1265,12 @@ public final class KeymapApiHandler {
                 if (path.startsWith("/api/vehicle/")) {
                     return vehicleApiStepUp(path, action.optString("body", ""));
                 }
+                // Asks only for the bodies that route asks for (Sentry off, a sooner cutoff).
+                if (path.startsWith("/api/surveillance/config")
+                        && "POST".equalsIgnoreCase(action.optString("method", "POST"))
+                        && SurveillanceApiHandler.configMayStopSentry(jsonOrEmpty(action.optString("body", "")))) {
+                    return STEP_UP_RUN;
+                }
                 for (String prefix : STEP_UP_API_PREFIXES) {
                     if (path.startsWith(prefix)) return STEP_UP_RUN;
                 }
@@ -1284,6 +1290,14 @@ public final class KeymapApiHandler {
                 return null;
             default: // shell, automation, actionGroup and unknown kinds
                 return STEP_UP_RUN;
+        }
+    }
+
+    private static JSONObject jsonOrEmpty(String body) {
+        try {
+            return new JSONObject(body == null ? "" : body);
+        } catch (Exception e) {
+            return new JSONObject();
         }
     }
 

@@ -24,14 +24,14 @@ import java.util.Map;
  *   <li>{@code GET /api/debug/light/resolve} — read-only: which feature IDs
  *       resolved (named SDK const vs CANFD fallback int) + the candidate list.
  *       Safe, no writes.</li>
- *   <li>{@code GET /api/debug/light/fire?candidate=A|B|C&hold=4&confirm=YES} —
+ *   <li>{@code POST /api/debug/light/fire?candidate=A|B|C&hold=4&confirm=YES} —
  *       fire one candidate (ON → hold seconds → OFF), returns each set()'s SDK
  *       result. Gated by {@code confirm=YES}.</li>
- *   <li>{@code GET /api/debug/light/fire-all?hold=3&confirm=YES} — fire A, B,
+ *   <li>{@code POST /api/debug/light/fire-all?hold=3&confirm=YES} — fire A, B,
  *       then C in sequence. Gated by {@code confirm=YES}.</li>
  *   <li>{@code GET /api/debug/light/cabin?api=inside|lamps|rearLamps|insideDoor|doorLight&value=0..3&confirm=YES}
  *       — DI5 cabin-light calibration: one raw write, not self-resetting. {@code api=next}
- *       runs the next step of a fixed candidate list per reload; {@code api=record} writes
+ *       runs the next step of a fixed candidate list per call; {@code api=record} writes
  *       nothing. All start the DI5 calibration recorder.</li>
  * </ul>
  *
@@ -46,7 +46,7 @@ public final class LightDebugApiHandler {
     private static final long MAX_HOLD_MS = 15000L;
     private static final java.util.List<String> CABIN_PROBE_APIS =
             java.util.Arrays.asList("inside", "lamps", "rearLamps", "insideDoor", "doorLight");
-    // One write per reload, so each step can be matched to what the cabin did. insideDoor is left
+    // One write per call, so each step can be matched to what the cabin did. insideDoor is left
     // out: it is the cabin tile's own call. doorLight ends on 1, its idle reading.
     private static final String[][] CABIN_STEPS = {
             {"lamps", "2"}, {"lamps", "0"}, {"lamps", "3"}, {"inside", "1"}, {"inside", "2"},
@@ -70,22 +70,35 @@ public final class LightDebugApiHandler {
         return ctx;
     }
 
-    public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
-        if (!"GET".equals(method)) {
-            HttpResponse.sendError(out, 405, "Method Not Allowed");
-            return true;
-        }
-
-        String pathOnly = path;
+    /** Query parameters as handle() reads them: no decoding, a repeated name keeps its last value. */
+    static Map<String, String> parseQuery(String path) {
         Map<String, String> q = new LinkedHashMap<>();
         int qIdx = path.indexOf('?');
         if (qIdx >= 0) {
-            pathOnly = path.substring(0, qIdx);
             for (String pair : path.substring(qIdx + 1).split("&")) {
                 int eq = pair.indexOf('=');
                 if (eq > 0) q.put(pair.substring(0, eq), pair.substring(eq + 1));
             }
         }
+        return q;
+    }
+
+    /** The cabin recorder: it only starts a capture and writes nothing to the car. */
+    static boolean isRecordOnly(String path) {
+        int qIdx = path.indexOf('?');
+        String pathOnly = qIdx >= 0 ? path.substring(0, qIdx) : path;
+        return pathOnly.equals("/api/debug/light/cabin") && "record".equals(parseQuery(path).get("api"));
+    }
+
+    public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
+        if (!DebugActuationGate.allowsMethod(method)) {
+            HttpResponse.sendError(out, 405, "Method Not Allowed");
+            return true;
+        }
+
+        int qIdx = path.indexOf('?');
+        String pathOnly = qIdx >= 0 ? path.substring(0, qIdx) : path;
+        Map<String, String> q = parseQuery(path);
 
         if (pathOnly.equals("/api/debug/light/resolve")) {
             return handleResolve(out);
@@ -122,7 +135,7 @@ public final class LightDebugApiHandler {
             cands.put(o);
         }
         r.put("candidates", cands);
-        r.put("note", "GET /api/debug/light/fire?candidate=A&hold=4&confirm=YES to actuate");
+        r.put("note", "POST /api/debug/light/fire?candidate=A&hold=4&confirm=YES to actuate");
         HttpResponse.sendJson(out, r.toString());
         return true;
     }
@@ -247,8 +260,8 @@ public final class LightDebugApiHandler {
             resp.put("of", CABIN_STEPS.length);
             resp.put("next", step + 1 < CABIN_STEPS.length
                     ? CABIN_STEPS[step + 1][0] + "=" + CABIN_STEPS[step + 1][1]
-                    : "none; the next reload starts again at step 1");
-            resp.put("note", "Look at the cabin lights, then reload for the next step. "
+                    : "none; the next call starts again at step 1");
+            resp.put("note", "Look at the cabin lights, then call it again (POST) for the next step. "
                     + "Report every step number that changed a light.");
         } else {
             resp.put("note", "Note whether the cabin light changed; the rc is logged as "

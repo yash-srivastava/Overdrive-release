@@ -36,6 +36,44 @@ public class SurveillanceApiHandler {
                 || "onOnly".equals(data.optString("operatingMode", ""));
     }
 
+    /** The low-battery cutoff (%) handleConfigPost stores from this body, or -1 when it sets none. */
+    static int requestedLowSocCutoff(JSONObject data) {
+        if (!data.has("lowSocCutoffPercent")) return -1;
+        int pct = data.optInt("lowSocCutoffPercent", 10);
+        return Math.max(0, Math.min(30, pct));
+    }
+
+    /** A higher cutoff stops Sentry sooner on a low battery (0 = never). */
+    static boolean raisesLowSocCutoff(JSONObject data, int currentPercent) {
+        int next = requestedLowSocCutoff(data);
+        return next >= 0 && next > currentPercent;
+    }
+
+    /** The stored cutoff; 0 when unreadable, so any cutoff in the request counts as a raise. */
+    private static int currentLowSocCutoff() {
+        try {
+            JSONObject power = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject("power");
+            return power != null ? power.optInt("lowSocCutoffPercent", 10) : 10;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** The step-up text a /api/surveillance/config body asks with, or null when it doesn't ask. */
+    static String configStepUpKey(JSONObject data, int currentCutoff) {
+        if (mayTurnSentryOff(data)) return "stepup.turn_off_sentry";
+        return raisesLowSocCutoff(data, currentCutoff) ? "stepup.stop_sentry_sooner" : null;
+    }
+
+    private static String configStepUpText(JSONObject data) {
+        return configStepUpKey(data, currentLowSocCutoff());
+    }
+
+    /** A /api/surveillance/config body that turns Sentry off or makes it stop sooner. */
+    static boolean configMayStopSentry(JSONObject data) {
+        return configStepUpText(data) != null;
+    }
+
     private static boolean turnsOff(JSONObject data, String key) {
         return data.has(key) && !data.optBoolean(key, false);
     }
@@ -62,8 +100,8 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/config") && method.equals("POST")) {
-            if (mayTurnSentryOff(parseOrEmpty(body))
-                    && !StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
+            String ask = configStepUpText(parseOrEmpty(body));
+            if (ask != null && !StepUpGate.requireBundle("config", Messages.get(ask), out)) return true;
             handleConfigPost(out, body);
             return true;
         }
@@ -1919,9 +1957,7 @@ public class SurveillanceApiHandler {
             // early-returns on pct<=0 before the cutoff compare, so it never
             // arms). Out-of-range is clamped, not rejected.
             if (configJson.has("lowSocCutoffPercent")) {
-                int pct = configJson.optInt("lowSocCutoffPercent", 10);
-                if (pct < 0) pct = 0;
-                if (pct > 30) pct = 30;
+                int pct = requestedLowSocCutoff(configJson);
                 boolean persisted = com.overdrive.app.config.UnifiedConfigManager.updateValues(
                         "power", java.util.Collections.singletonMap("lowSocCutoffPercent", pct));
                 if (!persisted) {

@@ -100,6 +100,8 @@ jobs:
         run: node app/src/test/js/search_index_cache_harness.js
       - name: Voice assistant push-to-talk label
         run: node app/src/test/js/voice_assistant_state_harness.js
+      - name: Cabin audio resumes on a tap after the step-up sheet
+        run: node app/src/test/js/cabin_audio_tap_resume_harness.js
 
   build:
     name: OSS build

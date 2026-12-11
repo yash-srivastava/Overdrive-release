@@ -142,8 +142,9 @@ public class StorageStepUpTest {
         assertTrue(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("scheduleEnabled", "false")));
 
         String sentryOff = "StepUpGate.requireBundle(\"config\", Messages.get(\"stepup.turn_off_sentry\")";
+        // Same gate; the text says "turn off Sentry" or, for a higher cutoff, "stop Sentry sooner".
         assertGatedRoute(read(SURVEILLANCE), "cleanPath.equals(\"/api/surveillance/config\") && method.equals(\"POST\")",
-                sentryOff, "handleConfigPost(out, body);");
+                "StepUpGate.requireBundle(\"config\", Messages.get(ask), out)", "handleConfigPost(out, body);");
         assertGatedRoute(read(SAFE_LOCATIONS), "boolean write =", sentryOff, "mgr.setFeatureEnabled(enabled);");
         assertGatedRoute(read(SAFE_LOCATIONS), "boolean write =", sentryOff, "mgr.addZone(req);");
         assertGatedRoute(read(QUALITY), "\"surveillance\".equals(section) && SurveillanceApiHandler.mayTurnSentryOff(data)",
