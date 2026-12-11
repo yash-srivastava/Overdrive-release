@@ -169,8 +169,9 @@ public class GlobalProxyDaemon {
      * sing-box config. Loopback destinations hit the block outbound before any other rule: this
      * proxy is for internet egress, local services are reached directly. A block outbound, not a
      * rule action, so it parses wherever the legacy inbound "sniff" field below does.
+     * Also used by SingboxLauncher, the ADB fallback start path, so both paths run this one config.
      */
-    static String buildConfig() {
+    public static String buildConfig() {
         String logPath = SINGBOX_LOG();
         return "{\n" +
                 "  \"log\": { \"level\": \"warn\", \"timestamp\": true, \"output\": \"" + logPath + "\" },\n" +
