@@ -1,0 +1,31 @@
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #4 Window{6443e9d u0 BydQSBar}:
+    mDisplayId=0 stackId=0 mSession=Session{aa7b0c5 1463:u0a10055} mClient=android.os.BinderProxy@ab80d47
+    mOwnerUid=10055 mShowToOwnerOnly=false package=com.android.systemui appop=NONE
+    mAttrs={(0,0)(fillx1080) gr=TOP START CENTER sim={adjust=pan} ty=STATUS_BAR_SUB_PANEL fmt=TRANSPARENT
+      fl=NOT_FOCUSABLE LAYOUT_NO_LIMITS TRANSLUCENT_NAVIGATION
+      vsysui=LAYOUT_STABLE LAYOUT_HIDE_NAVIGATION}
+    Requested w=0 h=0 mLayoutSeq=1698
+    mBaseLayer=191000 mSubLayer=0    mToken=WindowToken{537974 android.os.BinderProxy@ab80d47}
+    mViewVisibility=0x0 mHaveFrame=true mObscured=false
+    mSeq=0 mSystemUiVisibility=0x300
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+    Frames: containing=[0,0][1920,990] parent=[0,0][1920,990]
+        display=[-10000,-10000][10000,10000] overscan=[-10000,-10000][10000,10000]
+        content=[0,0][1920,0] visible=[0,0][1920,0]
+        decor=[0,0][1920,1080]
+        outset=[0,0][0,0]
+    mFrame=[0,0][1920,1080] last=[0,0][1920,1080]
+     cutout=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}} last=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}}
+    Cur insets: overscan=[0,0][0,0] content=[0,0][0,0] visible=[0,0][0,0] stable=[0,0][0,0] outsets=[0,0][0,0]    Lst insets: overscan=[0,0][0,0] content=[0,0][0,0] visible=[0,0][0,0] stable=[0,0][0,0] outset=[0,0][0,0]
+     surface=[0,0][0,0]
+    WindowStateAnimator{da902bb BydQSBar}:
+      mDrawState=NO_SURFACE       mLastHidden=false
+      mSystemDecorRect=[0,0][0,0] mLastClipRect=[0,0][0,0]
+      mShownAlpha=0.0 mAlpha=1.0 mLastAlpha=0.0
+    mOrientationChanging=false configOrientationChanging=true mAppFreezing=false mReportOrientationChanged=true
+    mForceSeamlesslyRotate=false seamlesslyRotate: pending=null finishedFrameNumber=0
+    isOnScreen=true
+    isVisible=true
+    mEmbeddedDisplayContents={}
