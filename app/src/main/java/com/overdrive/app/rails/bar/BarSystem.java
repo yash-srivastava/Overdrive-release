@@ -524,6 +524,17 @@ final class BarSystem {
         }
     }
 
+    /** A system property ({@code android.os.SystemProperties.get}, hidden), or "" when unreadable. */
+    static String prop(String key) {
+        try {
+            bypassHiddenApi();
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, key);
+            return v != null ? String.valueOf(v) : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     // ── A service's dump, in process ─────────────────────────────────────────────────────────────────────────────
 
     /**

@@ -123,7 +123,7 @@ public final class BarTasks {
         frontActivity = null;
         try {
             Object a = service();
-            Object raw = a.getClass().getMethod("getTasks", int.class).invoke(a, MAX_TASKS);
+            Object raw = getTasks(a);
             if (!(raw instanceof List)) return;
             List<?> tasks = (List<?>) raw;
             ArrayList<String> running = new ArrayList<>(tasks.size());
@@ -171,6 +171,36 @@ public final class BarTasks {
     @Nullable
     public String frontActivity() {
         return frontActivity;
+    }
+
+    /** IActivityTaskManager.getTasks as this Android has it; looked up once. */
+    @Nullable private java.lang.reflect.Method getTasks;
+
+    /**
+     * The running tasks, most recent first: {@code getTasks(max)} on Android 10 and 11; Android 12 adds
+     * (filterOnlyVisibleRecents, keepIntentExtra) and 13 a display id as well (INVALID_DISPLAY: every display, as
+     * before), so the app in front is known for the top band there too.
+     */
+    private Object getTasks(Object a) throws Exception {
+        java.lang.reflect.Method m = getTasks;
+        if (m == null) {
+            for (java.lang.reflect.Method c : a.getClass().getMethods()) {
+                if (!"getTasks".equals(c.getName())) continue;
+                Class<?>[] p = c.getParameterTypes();
+                boolean known = p.length == 1 && p[0] == int.class
+                        || p.length == 3 && p[0] == int.class && p[1] == boolean.class && p[2] == boolean.class
+                        || p.length == 4 && p[0] == int.class && p[1] == boolean.class && p[2] == boolean.class
+                        && p[3] == int.class;
+                if (known && (m == null || p.length < m.getParameterTypes().length)) m = c;
+            }
+            if (m == null) throw new NoSuchMethodException("getTasks");
+            getTasks = m;
+        }
+        switch (m.getParameterTypes().length) {
+            case 1: return m.invoke(a, MAX_TASKS);
+            case 3: return m.invoke(a, MAX_TASKS, false, false);
+            default: return m.invoke(a, MAX_TASKS, false, false, -1 /* INVALID_DISPLAY */);
+        }
     }
 
     private Object service() throws Exception {

@@ -50,6 +50,22 @@ public class TopSelfCheckTest {
     }
 
     @Test
+    public void trusted_notTheSensorsWindow() {
+        // Android 13 on the emulator: the band, its SurfaceView's layer trusted, and the fullscreen sensor (an
+        // ordinary window of the same uid, invisible and untouchable) whose title starts with the band's.
+        String dump = "    Windows:\n"
+                + "      0: name='SurfaceView[OverDriveBarTop](BLAST)#212', id=212, displayId=0,"
+                + " inputConfig=NO_INPUT_CHANNEL | TRUSTED_OVERLAY, alpha=1.00, frame=[0,0][1920,36]\n"
+                + "      1: name='8d1c0f2 OverDriveBarTop', id=209, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY,"
+                + " alpha=1.00, frame=[0,0][1920,36]\n"
+                + "      6: name='77a1b3e OverDriveBarTopSensor', id=207, displayId=0,"
+                + " inputConfig=NOT_FOCUSABLE | NOT_TOUCHABLE, alpha=0.00, frame=[0,0][1,1]\n";
+        assertTrue(TopSelfCheck.trusted(dump, "OverDriveBarTop"));
+        assertFalse(TopSelfCheck.trusted(dump.replace("NO_INPUT_CHANNEL | TRUSTED_OVERLAY", "NO_INPUT_CHANNEL"),
+                "OverDriveBarTop"));
+    }
+
+    @Test
     public void trusted_needsAnEntry() {
         assertFalse(TopSelfCheck.trusted(fixture("a13-input-trusted-synthetic.txt"), "OverDriveBarTop"));
         assertFalse(TopSelfCheck.trusted("", "OverDriveBarTop"));

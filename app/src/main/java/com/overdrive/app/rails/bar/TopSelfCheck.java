@@ -59,10 +59,13 @@ final class TopSelfCheck {
      * an app under or beside it as obscured, and drop the touches it passes through.
      */
     static boolean trusted(@NonNull String inputDump, @NonNull String windowTitle) {
+        // Ours by the whole title: "a1b2c3 OverDriveBarTop", "SurfaceView[OverDriveBarTop](BLAST)#9" (13) or
+        // "SurfaceView - OverDriveBarTop#9" (12), never "OverDriveBarTopSensor" (the sensor, untrusted and harmless).
+        Pattern ours = Pattern.compile("(?:^|[^A-Za-z0-9_])" + Pattern.quote(windowTitle) + "(?:$|[^A-Za-z0-9_])");
         boolean any = false;
         for (String line : inputDump.split("\n")) {
             Matcher m = INPUT_WINDOW.matcher(line);
-            if (!m.find() || !m.group(1).contains(windowTitle)) continue;
+            if (!m.find() || !ours.matcher(m.group(1)).find()) continue;
             any = true;
             String rest = m.group(2);
             boolean trust = rest.contains("trustedOverlay=true") || inputConfigTrusted(rest);
