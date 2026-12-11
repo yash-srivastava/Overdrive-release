@@ -172,6 +172,13 @@ public final class KeyGrabBridge {
         }
         Handler h = main;
         if (h == null) main = h = new Handler(Looper.getMainLooper());
+        if (!down) {
+            // An UP never waits and is never given up: the dispatcher must see it, even late, or
+            // its gesture state keeps the key held. Its answer doesn't matter: an UP whose DOWN
+            // was forwarded is forwarded and one whose DOWN was consumed stays consumed (KeyFlow).
+            h.post(() -> KeyMapDispatcher.INSTANCE.onKey(code, false, repeat));
+            return false;
+        }
         Boolean consumed = runWithin(h::post,
                 () -> KeyMapDispatcher.INSTANCE.onKey(code, down, repeat), DECIDE_WAIT_MS, RUNNING_GRACE_MS);
         if (consumed == null) {

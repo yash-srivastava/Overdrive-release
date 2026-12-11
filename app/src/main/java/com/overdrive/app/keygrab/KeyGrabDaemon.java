@@ -410,16 +410,18 @@ public final class KeyGrabDaemon {
                     Bridge b = bridge;
                     boolean forward = verdict == KeyFlow.Verdict.FORWARD || verdict == KeyFlow.Verdict.TELL_AND_FORWARD;
                     String why = verdict.name().toLowerCase(java.util.Locale.ROOT);
-                    // Automations first: a matched trigger consumes the DOWN, and then its repeats and UP.
+                    // Automations first: a matched trigger consumes the DOWN; its repeats and UP then come as
+                    // TELL and are handled here too, so the automation releases the key.
                     String auto = null;
-                    if (verdict == KeyFlow.Verdict.ASK && code >= 0) {
+                    if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL) && code >= 0) {
                         phase = "automations key " + code;
                         auto = KeyAutomations.handle(code, value);
                     }
                     if (auto != null) {
                         forward = false;
                         why = auto;
-                    } else if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL_AND_FORWARD) && code >= 0) {
+                    } else if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL
+                            || verdict == KeyFlow.Verdict.TELL_AND_FORWARD) && code >= 0) {
                         if (b == null) {
                             if (verdict == KeyFlow.Verdict.ASK) { forward = true; why = "pass (app away)"; }
                         } else {

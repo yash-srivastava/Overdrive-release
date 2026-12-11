@@ -45,10 +45,12 @@ public class KeyFlowTest {
     }
 
     @Test
-    public void consumedDownLetsTheAppDecideItsUp() {
+    public void consumedDownKeepsItsRepeatsAndUpFromAndroid() {
         KeyFlow f = new KeyFlow(GRAB);
         assertEquals(Verdict.ASK, step(f, 1, 2_000, 2_010, true, true));
-        assertEquals(Verdict.ASK, step(f, 0, 2_100, 2_110, true, true));
+        // Whatever the app answers (or a late answer read as pass), the UP is only told.
+        assertEquals(Verdict.TELL, step(f, 2, 2_400, 2_410, true, false));
+        assertEquals(Verdict.TELL, step(f, 0, 2_500, 2_510, true, false));
         // A fresh press starts over.
         assertEquals(Verdict.FORWARD, step(f, 1, 3_000, 3_010, false, false));
     }

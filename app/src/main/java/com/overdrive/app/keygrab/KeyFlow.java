@@ -14,7 +14,8 @@ import java.util.Set;
  *   <li>A key that is not bound is passed without asking the app.</li>
  *   <li>Once a DOWN was forwarded, its repeats and UP are always forwarded, whatever the app
  *       answers later. The app is still told (it keeps gesture state), but can't strand the key.</li>
- *   <li>A DOWN the app consumed: its repeats and UP follow the app's answer.</li>
+ *   <li>A DOWN the app consumed: its repeats and UP never reach Android, whatever the app
+ *       answers or if it answers too late. The app is still told, so its gesture state sees the UP.</li>
  *   <li>An UP or repeat with no DOWN seen (pressed before the grab): forwarded.</li>
  * </ul>
  */
@@ -29,6 +30,8 @@ final class KeyFlow {
         TELL_AND_FORWARD,
         /** Ask the app; forward only if it passes. */
         ASK,
+        /** Tell the app (its answer is ignored), don't write to the clone. */
+        TELL,
         /** Neither. */
         DROP
     }
@@ -55,7 +58,7 @@ final class KeyFlow {
         }
         if (forwarded.contains(raw)) return asked.contains(raw) ? Verdict.TELL_AND_FORWARD : Verdict.FORWARD;
         if (dropped.contains(raw)) return Verdict.DROP;
-        if (consumed.contains(raw)) return value == 2 && stale ? Verdict.DROP : Verdict.ASK;
+        if (consumed.contains(raw)) return value == 2 && stale ? Verdict.DROP : Verdict.TELL;
         return Verdict.FORWARD;
     }
 
