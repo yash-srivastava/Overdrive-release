@@ -332,8 +332,10 @@ public final class GenAiAutomation {
 
     private static boolean isForbiddenType(String raw) {
         String type = raw == null ? "" : raw.trim().toLowerCase();
-        // Send command to app is gated by the automation shell switch like shell itself.
-        return type.contains("shell") || "actiongroup".equals(type) || "appcommand".equals(type);
+        // Send command to app is gated by the automation shell switch like shell itself, and a window
+        // over the driver cluster is for the owner to set up, not the voice model.
+        return type.contains("shell") || "actiongroup".equals(type) || "appcommand".equals(type)
+                || "openappwindow".equals(type);
     }
 
     private static JSONObject compactCatalogOption(
