@@ -36,6 +36,10 @@ public class PreheatArrivalTest {
         assertFalse(PreheatArrival.watchConnection(SESSION, true, true, "attempt_accepted"));
         assertFalse(PreheatArrival.watchConnection(SESSION, false, false, "attempt_accepted"));
         assertFalse(PreheatArrival.watchConnection(OFF, true, false, "attempt_accepted"));
+        assertTrue(PreheatArrival.watchConnection(-1L, true, false, "attempt_accepted"));
+        assertFalse(Sealion7Preheat.phoneEligible(1, -1L, true, null, true));
+        assertFalse(Sealion7Preheat.phoneEligible(0, -1L, true, null, true));
+        assertFalse(PreheatArrival.watchConnection(Sealion7Preheat.INDEPENDENT_OFF, true, false, "attempt_accepted"));
         assertFalse(PreheatArrival.watchConnection(-2, true, false, "attempt_accepted"));
         assertFalse(PreheatArrival.watchConnection(SESSION, true, false, "profile_busy"));
         assertFalse(PreheatArrival.watchConnection(SESSION, true, false, "connection_timeout"));

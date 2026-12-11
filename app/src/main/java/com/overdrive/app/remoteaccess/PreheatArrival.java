@@ -9,7 +9,9 @@ public final class PreheatArrival {
     }
 
     public static boolean watchConnection(long session, boolean unlockEnabled, boolean connected, String reason) {
-        return session > 0 && unlockEnabled && !connected && "attempt_accepted".equals(reason);
+        // A vehicle read may expire between reconnect approval and the observation relay.
+        // Only the polling interval can use that unknown result. Arrival still needs fresh proof.
+        return (session > 0 || session == -1L) && unlockEnabled && !connected && "attempt_accepted".equals(reason);
     }
 
     public void resetEvidence() {
