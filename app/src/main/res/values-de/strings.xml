@@ -21,7 +21,7 @@
     <string name="action_cancel">Abbrechen</string>
     <string name="action_clear_plain">Leeren</string>
     <string name="action_select_all">Wählen Sie alle aus</string>
-    <string name="action_select_all_short">Alle .</string>
+    <string name="action_select_all_short">Alle</string>
     <string name="action_delete">Löschen</string>
     <string name="action_share">Teilen</string>
     <string name="action_done">GESTELLT</string>
@@ -348,7 +348,7 @@
     <string name="reset_cat_trip_files_desc">Fernmessung per Reise JSON auf Festplatte</string>
     <!-- fragment_abrp_settings -->
     <!-- fragment_recording_library -->
-    <string name="recording_lib_chip_any">Alle .</string>
+    <string name="recording_lib_chip_any">Alle</string>
     <string name="recording_lib_chip_person">Person</string>
     <string name="recording_lib_chip_vehicle">Fahrzeug</string>
     <string name="recording_lib_chip_bike">Fahrrad</string>
@@ -363,7 +363,7 @@
     <string name="recording_lib_filter_sheet_title">Filteraufnahmen</string>
     <string name="recording_lib_filter_apply">Anwenden</string>
     <string name="recording_lib_filter_reset">Zurücksetzen</string>
-    <string name="recording_lib_filter_section_what">Was ist das?</string>
+    <string name="recording_lib_filter_section_what">Was</string>
     <string name="recording_lib_filter_section_severity">Schwerheit</string>
     <string name="recording_lib_filter_section_type">Art</string>
     <string name="recording_lib_filter_section_place">Ort</string>
@@ -475,8 +475,8 @@
     <!-- Dynamic format strings -->
     <!-- Plurals -->
     <plurals name="recordings_deleted_count">
-        <item quantity="one">Aufzeichnung %d gelöscht</item>
-        <item quantity="other">Löschte Aufnahmen von %d</item>
+        <item quantity="one">%d Aufnahme gelöscht</item>
+        <item quantity="other">%d Aufnahmen gelöscht</item>
     </plurals>
     <plurals name="delete_recordings_title">
         <item quantity="one">Löschen Sie die Aufzeichnung %d</item>
@@ -562,7 +562,7 @@
     <string name="dialog_keep_enabled">Bleiben Sie aktiviert</string>
     <string name="dialog_keep_disabled">Behinderung aufrechtzuerhalten</string>
     <string name="dialog_regenerate">Regeneration</string>
-    <string name="dialog_reset_selected">Wiederherstellung ausgewählt</string>
+    <string name="dialog_reset_selected">Ausgewählte zurücksetzen</string>
     <string name="dialog_reset_soh_title">Zurücksetzen Sie die Schätzung SOH?</string>
     <string name="dialog_reset_soh_message">Dies wird alle SOH-Daten löschen und die Neuauswertung von Grund auf zwingen.\n\nVerwenden Sie dies, wenn:\n• Batterie ersetzt wurde\n• SOH-Lese scheint falsch\n• Sie möchten neu kalibrieren\n\nDas System wird von der nächsten verfügbaren Datenquelle (OEM, Ladekalibrierung oder Sofortlesung) neu ausgesät.</string>
     <string name="dialog_reset_following_title">Setzen Sie Folgendes zurück?</string>
