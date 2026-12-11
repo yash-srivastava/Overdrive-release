@@ -77,34 +77,97 @@ public final class HomeFront {
 
     /**
      * Whether the launcher's top band shows the chips, as its last broadcast said, while its process lives. Pure, so it
-     * is tested on the JVM; the binder is the broadcast's {@link BarContract#EXTRA_HOME_ALIVE} (any token in tests).
+     * is tested on the JVM (times are uptime ms, passed in); the binder is the broadcast's
+     * {@link BarContract#EXTRA_HOME_ALIVE} (any token in tests).
+     *
+     * <p>As the home leaves, the band over the next app says so a moment after the home does (core decides, then the
+     * launcher draws and says it). If this launcher's band has shown the chips, the pill waits for that word rather than
+     * flash in between, {@link #GRACE_MS} at most: the recording and microphone indicators are never missing longer.
      */
     static final class TopStatus {
+        /** The longest the pill waits for the band's word as the home leaves. */
+        static final long GRACE_MS = 500L;
+
         private boolean shows;
-        @Nullable private Object alive;
+        /** The launcher's process that spoke last, watched for dying. */
+        @Nullable private Object launcher;
+        /** That process's band has shown the chips over an app: it is on and has chips to show. */
+        private boolean showedChips;
+        /** The pill waits for the band until then; -1: not waiting. */
+        private long waitUntil = -1L;
 
         boolean shows() {
             return shows;
         }
 
+        /** The launcher's process to watch for dying (null: none). */
+        @Nullable
+        Object launcher() {
+            return launcher;
+        }
+
         /**
          * What one broadcast said, with the binder that dies with its process (null: none, so nothing to watch it by,
-         * and the pill stays); true when that changed whether the band shows the chips.
+         * and the pill stays); true when that changed whether the band shows the chips, or ended a wait for it.
          */
         boolean take(boolean said, @Nullable Object binder) {
+            if (binder != launcher) {
+                // Another process (the launcher restarted): what the last one's band did says nothing of this one's.
+                launcher = binder;
+                showedChips = false;
+            }
             boolean next = said && binder != null;
-            alive = next ? binder : null;
-            if (next == shows) return false;
+            boolean ended = false;
+            if (next) {
+                showedChips = true;
+                ended = waitUntil >= 0L;
+                waitUntil = -1L;
+            }
+            if (next == shows) return ended;
             shows = next;
             return true;
         }
 
-        /** Process {@code binder} died; true when that was the band's and it showed the chips. */
+        /** Process {@code binder} died; true when that was the band's and it showed the chips or was waited for. */
         boolean died(@Nullable Object binder) {
-            if (binder == null || binder != alive) return false;
-            alive = null;
-            if (!shows) return false;
+            if (binder == null || binder != launcher) return false;
+            launcher = null;
+            showedChips = false;
+            boolean was = shows || waitUntil >= 0L;
             shows = false;
+            waitUntil = -1L;
+            return was;
+        }
+
+        /**
+         * OverDrive's home left the front (it said so) at {@code now}: if this launcher's band has shown the chips, the
+         * pill waits for it; true when a wait began (end it at {@link #waitEndsAt}).
+         */
+        boolean homeLeft(long now) {
+            if (!showedChips || launcher == null || shows) return false;
+            waitUntil = now + GRACE_MS;
+            return true;
+        }
+
+        /** The home came to the front: no wait (it shows the chips itself). */
+        void homeCame() {
+            waitUntil = -1L;
+        }
+
+        /** When the current wait ends; -1 when not waiting. */
+        long waitEndsAt() {
+            return waitUntil;
+        }
+
+        /** The pill waits for the band at {@code now}. */
+        boolean waiting(long now) {
+            return waitUntil >= 0L && now < waitUntil;
+        }
+
+        /** At {@code now}: the wait is over without the band's word; true when it was waiting (the pill comes back). */
+        boolean waitOver(long now) {
+            if (waitUntil < 0L || now < waitUntil) return false;
+            waitUntil = -1L;
             return true;
         }
 
@@ -114,6 +177,11 @@ public final class HomeFront {
          */
         static boolean pillAside(@NonNull State home, boolean topShows) {
             return (home.front && home.showsStatus) || topShows;
+        }
+
+        /** {@link #pillAside(State, boolean)}, or the pill waits for the band at {@code now} as the home left. */
+        boolean pillAside(@NonNull State home, long now) {
+            return pillAside(home, shows) || waiting(now);
         }
     }
 
@@ -179,15 +247,24 @@ public final class HomeFront {
         lookAlive = null;
         if (lastLook.forget()) tellLook();
     });
-    /** The launcher's top band shows the chips ({@link TopStatus}), and the process it said so from. */
+    /** The launcher's top band shows the chips ({@link TopStatus}), and the launcher's process it said so from. */
     private static final TopStatus topStatus = new TopStatus();
     private static volatile boolean topShows;
+    /** The pill waits for the band until then (uptime ms; -1: not waiting), for {@link #pillAside} on any thread. */
+    private static volatile long topWaitUntil = -1L;
     private static IBinder topAlive;
     private static final IBinder.DeathRecipient topDied = () -> main.post(() -> {
         IBinder b = topAlive;
         topAlive = null;
         if (topStatus.died(b)) tellTop();
     });
+    /** The pill's wait for the band is over (it didn't say in time): the pill comes back. */
+    private static final Runnable topWaitOver = () -> {
+        if (topStatus.waitOver(android.os.SystemClock.uptimeMillis())) {
+            Log.i(TAG, "OverDrive's top band didn't say it shows the chips in " + TopStatus.GRACE_MS + " ms; the pill is back");
+            tellTop();
+        }
+    };
     /** The home has spoken at least once in this process: it is installed, on and running. */
     private static volatile boolean heard;
     private static boolean registered;
@@ -326,14 +403,19 @@ public final class HomeFront {
         return topShows;
     }
 
-    /** The floating pill steps aside now: the home in front or the top band shows the chips. Any thread. */
+    /**
+     * The floating pill steps aside now: the home in front or the top band shows the chips, or, the home having just
+     * left, the pill waits a moment for the band to say so ({@link TopStatus#GRACE_MS}). Any thread.
+     */
     public static boolean pillAside() {
-        return TopStatus.pillAside(state, topShows);
+        long wait = topWaitUntil;
+        return TopStatus.pillAside(state, topShows) || (wait >= 0L && android.os.SystemClock.uptimeMillis() < wait);
     }
 
     @MainThread
     private static void takeTop(boolean said, @Nullable IBinder binder) {
-        IBinder watch = said ? binder : null;
+        // The launcher's process, whatever it said: its band's word (and a wait for it) goes with it.
+        IBinder watch = binder;
         if (watch != topAlive) {
             if (topAlive != null) {
                 try { topAlive.unlinkToDeath(topDied, 0); } catch (Throwable ignored) {}
@@ -349,12 +431,23 @@ public final class HomeFront {
                 }
             }
         }
-        if (topStatus.take(watch != null, watch)) tellTop();
+        if (topStatus.take(said && watch != null, watch)) tellTop();
+    }
+
+    /** The home left the front by its own word: the pill may wait for the band. Before the listeners hear the home go. */
+    @MainThread
+    private static void homeLeft() {
+        main.removeCallbacks(topWaitOver);
+        if (!topStatus.homeLeft(android.os.SystemClock.uptimeMillis())) return;
+        topWaitUntil = topStatus.waitEndsAt();
+        main.postDelayed(topWaitOver, TopStatus.GRACE_MS);
     }
 
     @MainThread
     private static void tellTop() {
         topShows = topStatus.shows();
+        topWaitUntil = topStatus.waitEndsAt();
+        if (topWaitUntil < 0L) main.removeCallbacks(topWaitOver);
         Log.i(TAG, topShows ? "OverDrive's top band shows the status chips" : "OverDrive's top band no longer shows the chips");
         State s = state;
         for (Listener l : listeners) {
@@ -413,6 +506,14 @@ public final class HomeFront {
         state = next;
         if (was.front != next.front) {
             Log.i(TAG, next.front ? "OverDrive's home is in front: " + next : "OverDrive's home left the front");
+            if (next.front) {
+                topStatus.homeCame();
+                topWaitUntil = -1L;
+                main.removeCallbacks(topWaitOver);
+            } else if (binder != null) {
+                // (Not when its process died: nothing is coming.)
+                homeLeft();
+            }
         }
         for (Listener l : listeners) {
             try {

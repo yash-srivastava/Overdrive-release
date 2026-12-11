@@ -23,19 +23,25 @@ import java.util.List;
 /**
  * The app in front on display 0 and the running ones, for the dock's live underline and the Home highlight.
  *
- * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms later
- * coalesces a transition's burst of notices into one {@code getTasks} call. The listener is a plain Binder that answers
- * every ITaskStackListener call the same way, so it works whatever methods this Android version's interface has.
+ * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms after the
+ * last notice coalesces a transition's burst into one {@code getTasks} call. The bar also reads {@link #FIRST_READ_MS}
+ * after a burst's first notice ({@code onEarly}), for the top band to know a new app in front at once: Android 13 sends
+ * notices for most of a second while some apps open, which held the read back that long. The listener is a plain Binder that answers every ITaskStackListener call the same
+ * way, so it works whatever methods this Android version's interface has.
  * Bar state thread; {@link com.overdrive.app.foreground.ForegroundTracker} runs its own on its thread, for features
  * that need the app in front whether or not the bar is drawn.
  */
 public final class BarTasks {
-    private static final long COALESCE_MS = 80L;
+    static final long COALESCE_MS = 80L;
+    /** A burst's first notice is read this soon too (the notices of its first moment together). */
+    static final long FIRST_READ_MS = 20L;
     private static final int MAX_TASKS = 32;
     private static final String DESCRIPTOR = "android.app.ITaskStackListener";
 
     @Nullable private final Handler handler;
     private final Runnable onChange;
+    /** Runs {@link #FIRST_READ_MS} after a burst's first notice too; null: only at its end. */
+    @Nullable private final Runnable onEarly;
     private final DaemonLogger log;
     private Object atm;
     private Object listener;
@@ -44,10 +50,46 @@ public final class BarTasks {
     private long homeCheckedAt = -1L;
     /** The top activity's class in display 0's front task at the last {@link #read}; null when unknown. */
     @Nullable private volatile String frontActivity;
+    /** The notices of the burst under way (binder threads and the handler's). */
+    private final Burst burst = new Burst();
+
+    /** When a burst of notices reads the tasks: soon after its first notice, and once it has gone quiet. Pure. */
+    static final class Burst {
+        private long firstAt = -1L;
+        private int notices;
+
+        /** A notice at now; true when it starts a burst (read it soon). */
+        synchronized boolean notice(long now) {
+            notices++;
+            if (firstAt >= 0L) return false;
+            firstAt = now;
+            return true;
+        }
+
+        /** The burst went quiet at now: how long it lasted (ms) and how many notices, for the log; it is over. */
+        synchronized long[] end(long now) {
+            long[] r = {firstAt >= 0L ? now - firstAt : 0L, notices};
+            firstAt = -1L;
+            notices = 0;
+            return r;
+        }
+    }
+
+    private final Runnable early = new Runnable() {
+        @Override
+        public void run() {
+            Runnable r = onEarly;
+            if (r != null) r.run();
+        }
+    };
 
     private final Runnable changed = new Runnable() {
         @Override
         public void run() {
+            long[] b = burst.end(android.os.SystemClock.uptimeMillis());
+            if (com.overdrive.app.BuildConfig.DEBUG && onEarly != null && b[1] > 1) {
+                log.info("Bar tasks: " + b[1] + " notices over " + b[0] + " ms (read at its start and its end)");
+            }
             onChange.run();
         }
     };
@@ -57,6 +99,9 @@ public final class BarTasks {
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
             if (code >= FIRST_CALL_TRANSACTION && code <= LAST_CALL_TRANSACTION) {
                 if (handler == null) return true;
+                if (burst.notice(android.os.SystemClock.uptimeMillis()) && onEarly != null) {
+                    handler.postDelayed(early, FIRST_READ_MS);
+                }
                 handler.removeCallbacks(changed);
                 handler.postDelayed(changed, COALESCE_MS);
                 return true;
@@ -74,8 +119,14 @@ public final class BarTasks {
      * {@link #read}s.
      */
     public BarTasks(@Nullable Handler handler, Runnable onChange, DaemonLogger log) {
+        this(handler, onChange, null, log);
+    }
+
+    /** {@link #BarTasks(Handler, Runnable, DaemonLogger)}, and {@code onEarly} a moment after a burst's first notice. */
+    public BarTasks(@Nullable Handler handler, Runnable onChange, @Nullable Runnable onEarly, DaemonLogger log) {
         this.handler = handler;
         this.onChange = onChange;
+        this.onEarly = onEarly;
         this.log = log;
         binder.attachInterface(null, DESCRIPTOR);
     }
@@ -104,7 +155,11 @@ public final class BarTasks {
 
     /** Stops listening. Its handler's thread. */
     public void stop() {
-        if (handler != null) handler.removeCallbacks(changed);
+        if (handler != null) {
+            handler.removeCallbacks(early);
+            handler.removeCallbacks(changed);
+        }
+        burst.end(0L);
         if (!registered) return;
         registered = false;
         try {

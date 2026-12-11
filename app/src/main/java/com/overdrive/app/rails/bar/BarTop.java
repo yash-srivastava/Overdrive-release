@@ -25,9 +25,12 @@ import java.util.Objects;
  * <p>Watching, within the plan's limits: the pull-down window (and, where BYD's voice assistant is installed, its
  * overlays) once a second while the band shows, every {@link #PULL_WATCH_MS} while a pull-down is opening, open or
  * closing, and at once on a touch going down or cancelled on the band and before the band comes back; nothing while it
- * is off or the screen is. The policy's fullscreen flag is read after the app in front changes and to confirm a
- * visibility that says the status bar is back (the shade and heads-ups read "not fullscreen" meanwhile, so the band
- * stays aside while one shows).
+ * is off or the screen is. The policy's fullscreen flag is read after the app in front changes (at once, then as it
+ * starts) and to confirm a visibility that says the status bar is back (the shade and heads-ups read "not fullscreen"
+ * meanwhile, so the band stays aside while one shows). Leaving our home, whose own window hid the status bar, the band
+ * stays aside as for the home until a read names the arriving app's window, so an app hiding the status bar by its
+ * window's flag alone never gets the band for a moment: {@link #LEAVE_WAIT_MS} at most, longer only while that app's
+ * splash is up ({@link #LEAVE_STARTING_MS}).
  *
  * <p>The bar's state thread; Android behind {@link Platform}, so it runs on the JVM in tests.
  */
@@ -40,8 +43,25 @@ final class BarTop {
     static final long OPENING_MS = 1_000L;
     /** After a display change (a turn, a new size), when the status bar's frame is read again. */
     static final long[] FRAME_CHECKS_MS = {300L, 1_000L, 2_500L};
-    /** After the app in front changes, when the policy is read for a window hiding the status bar by its flag. */
-    static final long[] FULLSCREEN_CHECKS_MS = {400L, 1_500L, 4_000L};
+    /**
+     * After the app in front changes, when the policy is read for a window hiding the status bar by its flag (it is read
+     * at once too). The third is {@link #LEAVE_WAIT_MS}.
+     */
+    static final long[] FULLSCREEN_CHECKS_MS = {150L, 400L, 600L, 1_500L, 4_000L};
+    /**
+     * Leaving our home: the band waits, as for the home, until a read of the arriving app's window says it shows the
+     * status bar (an app hiding it by its window's flag alone tells no visibility, the home having hidden it already).
+     * Reads that fail or never name the app show it after this long, so it never stays away for nothing.
+     */
+    static final long LEAVE_WAIT_MS = 600L;
+    /**
+     * While a read finds the arriving app's starting window (its splash) in front, the app's own window is still to come:
+     * the band waits for it up to this long, reading every {@link #STARTING_READ_MS}.
+     */
+    static final long LEAVE_STARTING_MS = 1_500L;
+    static final long STARTING_READ_MS = 150L;
+    /** A visibility this shortly before the app in front changes is the arriving app's (Android 13 may tell it first). */
+    static final long VISIBILITY_AHEAD_MS = 500L;
     /** Without the sensor: while the app in front hides the status bar by its window's flag only, how often to look. */
     static final long FULLSCREEN_POLL_MS = 3_000L;
     /** After a visibility says the status bar is back, or a pull-down closed: when the policy confirms. */
@@ -106,6 +126,13 @@ final class BarTop {
         /** The band's state changed: publish it and tell the launcher. */
         void changed();
 
+        /**
+         * The launcher, attached afresh, now draws what the band shows (its strip's data and the main app's chips
+         * come to it from here on): the main app's chips go only as they change, so they are asked for again. Once per
+         * attach.
+         */
+        void launcherFeeds();
+
         void log(@NonNull String line);
     }
 
@@ -123,6 +150,8 @@ final class BarTop {
     private boolean attached;
     /** The launcher drew the band's first frame into the window as it is now. */
     private boolean drawn;
+    /** Since the launcher attached, it has drawn the band's data ({@link Platform#launcherFeeds}). */
+    private boolean fed;
     @Nullable private String fg;
     /** Our home is in front, or nothing known is: the home draws its own strip. */
     private boolean home = true;
@@ -136,6 +165,12 @@ final class BarTop {
     private boolean fullscreen;
     /** Fullscreen kept while a pull-down or heads-up showed: confirm it once that has gone. */
     private boolean fullscreenRecheck;
+    /** When the visibility last changed with the same app in front; -1 once a change of app took it. */
+    private long visChangedAt = -1L;
+    /** The app in front came from our home: aside as for the home until a read of its window ({@link #LEAVE_WAIT_MS}). */
+    private boolean leaving;
+    /** The last read found the arriving app's own starting window in front ({@link #LEAVE_STARTING_MS}). */
+    private boolean starting;
     private long fgAt;
     private int fsRound;
     private long fsDue = -1L;
@@ -218,6 +253,7 @@ final class BarTop {
         }
         if (this.attached) return;
         this.attached = true;
+        fed = false;
         evaluate("renderer attached");
     }
 
@@ -226,6 +262,7 @@ final class BarTop {
         if (!attached && !drawn) return;
         attached = false;
         drawn = false;
+        fed = false;
         cancelOpening();
         evaluate("renderer gone");
     }
@@ -242,30 +279,47 @@ final class BarTop {
         boolean hint = fullscreen;
         boolean homeNow = home || pkg == null;
         if (!Objects.equals(pkg, fg)) {
+            long now = p.now();
             // The flag is the last app's until this one's own visibility comes (this one shows the status bar until its
             // visibility or its window says otherwise), unless it changed with this very call: core reads who is in
-            // front when a visibility comes, so a new one that arrives with the app is that app's.
-            boolean hintNew = hint != visFull;
+            // front when a visibility comes, so a new one that arrives with the app is that app's. So is one that came
+            // a moment before it, the last app still read in front then: Android 13 may tell the arriving app's
+            // visibility before its task.
+            boolean ahead = visChangedAt >= 0L && now - visChangedAt <= VISIBILITY_AHEAD_MS;
+            boolean hintNew = hint != visFull || ahead;
+            // Leaving our home (or still waiting since it left): its own window hid the status bar, so an app hiding
+            // it by its window's flag alone changes no visibility, and only a read of that window can tell.
+            boolean fromHome = this.home || leaving;
             fg = pkg;
             this.home = homeNow;
             visFull = hint;
+            visChangedAt = -1L;
             hintFull = hintNew && hint;
+            if (ahead && hint && !homeNow) p.log("Bar top: " + pkg + " hides the status bar (its visibility came first)");
             policyFull = false;
             fullscreenRecheck = false;
             this.fullscreen = hintFull;
-            fgAt = p.now();
+            fgAt = now;
             fsRound = 0;
             p.cancel(fullscreenCheck);
             fsDue = -1L;
-            if (!homeNow) fullscreenSoon(FULLSCREEN_CHECKS_MS[0]);
+            leaving = fromHome && !homeNow;
+            starting = false;
+            if (!homeNow) {
+                // At once (an app already running has its window up), then as it starts.
+                if (readsAllowed()) readPolicy();
+                fullscreenSoon(FULLSCREEN_CHECKS_MS[0]);
+            }
             evaluate("front " + pkg);
             return;
         }
         boolean changed = homeNow != this.home;
         this.home = homeNow;
+        if (homeNow) leaving = false;
         if (hint != visFull) {
             visFull = hint;
             hintFull = hint;
+            visChangedAt = p.now();
             if (!hint) {
                 // The status bar back: the shade or a heads-up shows it too, so read the pull-down first, and have
                 // the policy confirm.
@@ -380,6 +434,21 @@ final class BarTop {
     /** The band's window is up (a renewal of its surface is possible). */
     boolean windowShown() {
         return windowShown;
+    }
+
+    /** The app in front as last told (null: unknown). */
+    @Nullable
+    String front() {
+        return fg;
+    }
+
+    /**
+     * The launcher reads what the band shows now (its own feed runs while the band is attached and neither off nor
+     * aside for the screen): its chips receiver is up from here on.
+     */
+    boolean launcherFeeds() {
+        return windowShown && attached && drawn && aside != BarContract.TOP_ASIDE_OFF
+                && aside != BarContract.TOP_ASIDE_SCREEN_OFF;
     }
 
     /** Whether core should keep the launcher running for the band: on, and not failed here. */
@@ -526,7 +595,7 @@ final class BarTop {
         in.screenOn = screenOn;
         in.nativeScreen = nativeUp;
         in.overlay = overlay;
-        in.homeFront = home;
+        in.homeFront = home || leavingNow();
         in.fullscreen = fullscreen;
         // The band is exactly the status bar's frame, and heads-ups sit below it (AOSP): it covers none.
         in.headsUpCovered = false;
@@ -613,6 +682,10 @@ final class BarTop {
         if (changed || stateDirty) {
             stateDirty = false;
             p.changed();
+        }
+        if (!fed && launcherFeeds()) {
+            fed = true;
+            p.launcherFeeds();
         }
     }
 
@@ -762,19 +835,42 @@ final class BarTop {
         p.post(fullscreenCheck, delayMs);
     }
 
+    /** The policy may be read now: the band's window is up (reading nothing while it is off) and the screen is on. */
+    private boolean readsAllowed() {
+        return windowShown && aside != BarContract.TOP_ASIDE_SCREEN_OFF;
+    }
+
+    /**
+     * The app in front came from our home and no read of its window has said yet that it shows the status bar: the
+     * band stays aside as for the home, {@link #LEAVE_WAIT_MS} at most ({@link #LEAVE_STARTING_MS} while its starting
+     * window is still up).
+     */
+    private boolean leavingNow() {
+        return leaving && p.now() - fgAt < (starting ? LEAVE_STARTING_MS : LEAVE_WAIT_MS);
+    }
+
     private final Runnable fullscreenCheck = new Runnable() {
         @Override
         public void run() {
             fsDue = -1L;
             // (While the band waits for its self-check or first frame it reads too: it may come up over a fullscreen
             // app.)
-            if (!windowShown || aside == BarContract.TOP_ASIDE_SCREEN_OFF) return;
+            if (!readsAllowed()) return;
             if (fg == null || home) return;
             readPolicy();
             long now = p.now();
             while (fsRound < FULLSCREEN_CHECKS_MS.length && fgAt + FULLSCREEN_CHECKS_MS[fsRound] <= now) fsRound++;
-            if (fsRound < FULLSCREEN_CHECKS_MS.length) {
-                fullscreenSoon(fgAt + FULLSCREEN_CHECKS_MS[fsRound] - now);
+            long next = fsRound < FULLSCREEN_CHECKS_MS.length ? fgAt + FULLSCREEN_CHECKS_MS[fsRound] - now : -1L;
+            if (starting && now - fgAt < FULLSCREEN_CHECKS_MS[FULLSCREEN_CHECKS_MS.length - 1]) {
+                // Its splash still up: its own window comes any moment, maybe hiding the status bar.
+                next = next < 0L ? STARTING_READ_MS : Math.min(next, STARTING_READ_MS);
+            }
+            if (leaving && !leavingNow()) {
+                leaving = false;
+                p.log("Bar top: no read of " + fg + "'s window in " + (now - fgAt) + " ms; the band shows");
+            }
+            if (next >= 0L) {
+                fullscreenSoon(next);
             } else if (policyFull && !hintFull && !sensorOn) {
                 // By its window's flag only, and nothing tells when that goes: look again now and then.
                 fullscreenSoon(FULLSCREEN_POLL_MS);
@@ -783,15 +879,24 @@ final class BarTop {
         }
     };
 
-    /** The policy's top fullscreen window: for the app in front, whether it hides the status bar. */
+    /**
+     * The policy's top fullscreen window: for the app in front, whether it hides the status bar. A read that names
+     * another window (the home still going, the app's splash) or fails says nothing; while leaving our home, one that
+     * names the app's own window ends the wait.
+     */
     private void readPolicy() {
+        long at = p.now();
         String d = p.displays();
-        if (d == null) return;
-        BarSystem.TopWindowLines lines = new BarSystem.TopWindowLines(0, true);
-        for (String line : d.split("\n")) {
-            if (lines.feed(line)) break;
+        BarSystem.TopWindow t = null;
+        if (d != null) {
+            BarSystem.TopWindowLines lines = new BarSystem.TopWindowLines(0, true);
+            for (String line : d.split("\n")) {
+                if (lines.feed(line)) break;
+            }
+            t = lines.result();
         }
-        BarSystem.TopWindow t = lines.result();
+        long readMs = p.now() - at;
+        starting = t != null && fg != null && fg.equals(t.starting);
         if (t == null || fg == null || !fg.equals(t.pkg)) return;
         boolean was = policyFull;
         if (t.fullscreen) {
@@ -802,6 +907,12 @@ final class BarTop {
         }
         if (policyFull != was) p.log("Bar top: " + fg + (policyFull ? " hides" : " shows") + " the status bar");
         updateFullscreen();
+        // (Not over a shade or a heads-up: the policy reads "not fullscreen" for every app meanwhile.)
+        if (leaving && (policyFull || pull == TopDumps.PULL_CLOSED)) {
+            leaving = false;
+            p.log("Bar top: " + fg + "'s window read " + (at - fgAt) + " ms after it came ("
+                    + (policyFull ? "it hides" : "it shows") + " the status bar; the read took " + readMs + " ms)");
+        }
     }
 
     private void updateFullscreen() {
