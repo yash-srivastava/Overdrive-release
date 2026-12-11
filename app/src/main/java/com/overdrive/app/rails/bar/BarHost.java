@@ -2306,6 +2306,11 @@ public final class BarHost {
 
     // ── The binder ───────────────────────────────────────────────────────────────────────────────────────────────
 
+    /** The top band's downward swipe from x (display px): opens BYD's pull-down. State thread. */
+    private void onOpenPullDown(int x) {
+        log.info("Bar: pull-down asked at x=" + x + " (no top band in this core yet)");
+    }
+
     private final class BarStub extends IRailsBar.Stub {
         @Override
         public int version() {
@@ -2434,6 +2439,15 @@ public final class BarHost {
             IBinder b = callback.asBinder();
             state.post(() -> {
                 if (rendererBinder == b) onRenewSurface(surface, generation);
+            });
+        }
+
+        @Override
+        public void openPullDown(IBarCallback callback, int x) {
+            if (!RailsExtensions.callerAllowed("bar.openPullDown") || callback == null) return;
+            IBinder b = callback.asBinder();
+            state.post(() -> {
+                if (rendererBinder == b) onOpenPullDown(x);
             });
         }
 

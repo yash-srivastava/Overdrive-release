@@ -55,6 +55,16 @@ public final class BarState implements Parcelable {
      * says it has no seat memory).
      */
     public int seatMemory;
+    /** From {@link BarContract#VERSION_TOP_BAR}: {@code TOP_*}, whether the top band can run here, else why not. */
+    public int topSupport = BarContract.TOP_UNCHECKED;
+    /** {@code PHASE_*}: the top band's own phase. */
+    public int topPhase;
+    /** {@code TOP_ASIDE_*}: why the top band is aside now; {@link BarContract#TOP_ASIDE_NONE} while it shows. */
+    public int topAside = BarContract.TOP_ASIDE_OFF;
+    /** The top band's frame on display 0 in px (BYD's status bar's); all 0 when there is none. */
+    public int topLeft, topTop, topRight, topBottom;
+    /** Why {@link #topSupport} isn't {@link BarContract#TOP_OK}, in English, for logs. */
+    @Nullable public String topReason;
 
     public BarState() {}
 
@@ -86,6 +96,14 @@ public final class BarState implements Parcelable {
         screenOff = o.screenOff;
         screenRotate = o.screenRotate;
         seatMemory = o.seatMemory;
+        topSupport = o.topSupport;
+        topPhase = o.topPhase;
+        topAside = o.topAside;
+        topLeft = o.topLeft;
+        topTop = o.topTop;
+        topRight = o.topRight;
+        topBottom = o.topBottom;
+        topReason = o.topReason;
     }
 
     /** Our bar is the system bar now (BYD's bar hidden or covered). */
@@ -116,6 +134,14 @@ public final class BarState implements Parcelable {
         p.writeInt(screenOff);
         p.writeInt(screenRotate);
         p.writeInt(seatMemory);
+        p.writeInt(topSupport);
+        p.writeInt(topPhase);
+        p.writeInt(topAside);
+        p.writeInt(topLeft);
+        p.writeInt(topTop);
+        p.writeInt(topRight);
+        p.writeInt(topBottom);
+        p.writeString(topReason);
         BarParcels.end(p, start);
     }
 
@@ -141,6 +167,14 @@ public final class BarState implements Parcelable {
         screenOff = BarParcels.readInt(p, end, BarContract.SCREEN_OFF_NONE);
         screenRotate = BarParcels.readInt(p, end, BarContract.SCREEN_ROTATE_NONE);
         seatMemory = BarParcels.readInt(p, end, BarContract.SEAT_MEMORY_NONE);
+        topSupport = BarParcels.readInt(p, end, BarContract.TOP_OLD_CORE);
+        topPhase = BarParcels.readInt(p, end, BarContract.PHASE_OFF);
+        topAside = BarParcels.readInt(p, end, BarContract.TOP_ASIDE_OFF);
+        topLeft = BarParcels.readInt(p, end, 0);
+        topTop = BarParcels.readInt(p, end, 0);
+        topRight = BarParcels.readInt(p, end, 0);
+        topBottom = BarParcels.readInt(p, end, 0);
+        topReason = BarParcels.readString(p, end);
         BarParcels.close(p, end);
     }
 
@@ -173,6 +207,8 @@ public final class BarState implements Parcelable {
                 + (screenOff == BarContract.SCREEN_OFF_BACKLIGHT ? " screenOff=backlight" : "")
                 + (screenRotate == BarContract.SCREEN_ROTATE_TOGGLE ? " rotate" : "")
                 + (seatMemory == BarContract.SEAT_MEMORY_DRIVER ? " seatMemory" : "")
+                + " top=" + topSupport + "/" + BarContract.phaseName(topPhase) + "/aside" + topAside
+                + (topBottom > topTop ? " [" + topLeft + "," + topTop + "][" + topRight + "," + topBottom + "]" : "")
                 + (reason != null ? " reason=" + reason : "") + "}";
     }
 }
