@@ -64,7 +64,7 @@ class GlassDynamicsView(context: Context, env: GlassEnv, ticker: GlassTicker) : 
     private var shownAccel = Int.MIN_VALUE
     private var shownBrake = Int.MIN_VALUE
     private var shownG = Int.MIN_VALUE
-    private var shaderNight: Boolean? = null
+    private var shaderTheme: GlassTheme? = null
     private var accelFill: LinearGradient? = null
     private var brakeFill: LinearGradient? = null
     private var headDrive: RadialGradient? = null
@@ -158,13 +158,13 @@ class GlassDynamicsView(context: Context, env: GlassEnv, ticker: GlassTicker) : 
         return busy
     }
 
-    override fun onThemeChanged() { shaderNight = null; shownRpm = Int.MAX_VALUE; updateTexts(force = true) }
+    override fun onThemeChanged() { shaderTheme = null; shownRpm = Int.MAX_VALUE; updateTexts(force = true) }
 
     override fun envChanged() { updateTexts(force = true); super.envChanged() }
 
     private fun ensureShaders(t: GlassTheme) {
-        if (shaderNight == t.night) return
-        shaderNight = t.night
+        if (shaderTheme === t) return
+        shaderTheme = t
         accelFill = LinearGradient(PX0, 0f, PX1, 0f, t.glowGood, t.glowAccent, Shader.TileMode.CLAMP)
         brakeFill = LinearGradient(PX0, 0f, PX1, 0f, t.glowWarn, t.glowDanger, Shader.TileMode.CLAMP)
         fun head(c: Int) = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(0xFFFFFFFF.toInt(), 0.95f), GlassColor.alpha(c, 0.55f), GlassColor.clear(c)), floatArrayOf(0f, 0.32f, 1f), Shader.TileMode.CLAMP)

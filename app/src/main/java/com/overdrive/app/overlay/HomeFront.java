@@ -15,6 +15,7 @@ import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.overlay.glass.GlassThemeSpec;
 import com.overdrive.rails.RailsContract;
 import com.overdrive.rails.bar.BarContract;
 
@@ -35,7 +36,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * ({@link BarContract#EXTRA_TOP_SHOWS_STATUS}), so the floating pill steps aside over apps too, and comes back the moment
  * the band stops showing them or the launcher's process dies.
  *
- * <p>Listeners and state changes run on the main thread; {@link #state} and {@link #look} may be read from any thread.
+ * <p>And so does {@link #launcherTheme}: the launcher's look, accent and glass ({@link BarContract#EXTRA_THEME_LOOK}),
+ * which the main app's floating glass widgets over other apps draw in while their theme follows it; an older launcher
+ * says none, and the launcher's process dying takes it away.
+ *
+ * <p>Listeners and state changes run on the main thread; {@link #state}, {@link #look} and {@link #launcherTheme} may be
+ * read from any thread.
  */
 public final class HomeFront {
     private static final String TAG = "HomeFront";
@@ -49,6 +55,110 @@ public final class HomeFront {
     public interface LookListener {
         /** The home's look: dark true, light false; null once nothing is known of it any more. */
         void onHomeLook(@Nullable Boolean night);
+    }
+
+    /** Hears every change of {@link #launcherTheme}. Main thread. */
+    public interface ThemeListener {
+        /** The launcher's theme as it says it now; null once there is none (an older launcher, or its process died). */
+        void onLauncherTheme(@Nullable LauncherTheme theme);
+    }
+
+    /** The launcher's theme as it said it last: its look, accent and glass, and its own day or night. Immutable. */
+    public static final class LauncherTheme {
+        /** The launcher's night, as its home shows it (Glass Day says day at night too). */
+        public final boolean night;
+        @NonNull public final GlassThemeSpec spec;
+
+        public LauncherTheme(boolean night, @NonNull GlassThemeSpec spec) {
+            this.night = night;
+            this.spec = spec;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof LauncherTheme)) return false;
+            LauncherTheme t = (LauncherTheme) o;
+            return night == t.night && spec.equals(t.spec);
+        }
+
+        @Override
+        public int hashCode() {
+            return spec.hashCode() * 2 + (night ? 1 : 0);
+        }
+
+        @NonNull
+        @Override
+        public String toString() {
+            return (night ? "night " : "day ") + spec;
+        }
+    }
+
+    /** What one broadcast carries, read by name: an {@link Intent}'s extras, or a map in tests. */
+    interface Extras {
+        boolean has(@NonNull String key);
+
+        @Nullable
+        String string(@NonNull String key);
+
+        int integer(@NonNull String key);
+
+        boolean bool(@NonNull String key);
+    }
+
+    /**
+     * The launcher's theme while the process that said it lives. Pure, so it is tested on the JVM; the binder is the
+     * broadcast's {@link BarContract#EXTRA_HOME_ALIVE} (any token in tests).
+     */
+    static final class ThemeState {
+        /**
+         * The launcher's theme as one {@link BarContract#ACTION_HOME_FRONT} says it, or null: an older launcher (no
+         * {@link BarContract#EXTRA_THEME_LOOK}), a look this app doesn't know, or no night said with it.
+         */
+        @Nullable
+        static LauncherTheme parse(@NonNull Extras e) {
+            if (!e.has(BarContract.EXTRA_THEME_LOOK) || !e.has(BarContract.EXTRA_HOME_NIGHT)) return null;
+            GlassThemeSpec spec = GlassThemeSpec.of(e.string(BarContract.EXTRA_THEME_LOOK),
+                    e.has(BarContract.EXTRA_THEME_ACCENT) ? Integer.valueOf(e.integer(BarContract.EXTRA_THEME_ACCENT)) : null,
+                    e.string(BarContract.EXTRA_THEME_STYLE),
+                    e.has(BarContract.EXTRA_THEME_TRANSPARENCY) ? Integer.valueOf(e.integer(BarContract.EXTRA_THEME_TRANSPARENCY)) : null,
+                    e.has(BarContract.EXTRA_THEME_BLUR) ? Integer.valueOf(e.integer(BarContract.EXTRA_THEME_BLUR)) : null);
+            return spec == null ? null : new LauncherTheme(e.bool(BarContract.EXTRA_HOME_NIGHT), spec);
+        }
+
+        @Nullable private LauncherTheme theme;
+        @Nullable private Object alive;
+
+        @Nullable
+        LauncherTheme theme() {
+            return theme;
+        }
+
+        @Nullable
+        Object alive() {
+            return alive;
+        }
+
+        /**
+         * What one broadcast said ([said] null: none, an older launcher), with the binder that dies with its process (null:
+         * nothing to watch it by, so none is taken); true when the theme changed.
+         */
+        boolean take(@Nullable LauncherTheme said, @Nullable Object binder) {
+            LauncherTheme next = binder != null ? said : null;
+            alive = next != null ? binder : null;
+            if (next == null ? theme == null : next.equals(theme)) return false;
+            theme = next;
+            return true;
+        }
+
+        /** Process {@code binder} died; true when that was the theme's, which is gone now. */
+        boolean died(@Nullable Object binder) {
+            if (binder == null || binder != alive) return false;
+            alive = null;
+            if (theme == null) return false;
+            theme = null;
+            return true;
+        }
     }
 
     /** The home's look as it said it last, in front or not. Pure, so it is tested on the JVM. */
@@ -266,6 +376,16 @@ public final class HomeFront {
             tellTop();
         }
     };
+    /** The launcher's theme ({@link ThemeState}), the process it said it from, and who hears it. */
+    private static final ThemeState themeState = new ThemeState();
+    private static volatile LauncherTheme theme;
+    private static IBinder themeAlive;
+    private static final CopyOnWriteArrayList<ThemeListener> themeListeners = new CopyOnWriteArrayList<>();
+    private static final IBinder.DeathRecipient themeDied = () -> main.post(() -> {
+        IBinder b = themeAlive;
+        themeAlive = null;
+        if (themeState.died(b)) tellTheme();
+    });
     /** The home has spoken at least once in this process: it is installed, on and running. */
     private static volatile boolean heard;
     private static boolean registered;
@@ -285,8 +405,37 @@ public final class HomeFront {
             takeLook(said, binder);
             // an older launcher has no top band: it never says, which reads false
             takeTop(intent.getBooleanExtra(BarContract.EXTRA_TOP_SHOWS_STATUS, false), binder);
+            // an older launcher says no theme: the widgets keep their own
+            takeTheme(ThemeState.parse(extras(intent)), binder);
         }
     };
+
+    /** [i]'s extras for {@link ThemeState#parse}. */
+    @NonNull
+    private static Extras extras(@NonNull Intent i) {
+        return new Extras() {
+            @Override
+            public boolean has(@NonNull String key) {
+                return i.hasExtra(key);
+            }
+
+            @Nullable
+            @Override
+            public String string(@NonNull String key) {
+                return i.getStringExtra(key);
+            }
+
+            @Override
+            public int integer(@NonNull String key) {
+                return i.getIntExtra(key, 0);
+            }
+
+            @Override
+            public boolean bool(@NonNull String key) {
+                return i.getBooleanExtra(key, false);
+            }
+        };
+    }
 
     private HomeFront() {}
 
@@ -456,6 +605,59 @@ public final class HomeFront {
                 l.onHomeFront(s);
             } catch (Throwable t) {
                 Log.w(TAG, "listener failed: " + t.getMessage());
+            }
+        }
+    }
+
+    /**
+     * The launcher's theme as it said it last, from a process that still lives: null until it said one (an older
+     * launcher never does), and again once that process died. Any thread.
+     */
+    @Nullable
+    public static LauncherTheme launcherTheme() {
+        return theme;
+    }
+
+    /** Hears every change of {@link #launcherTheme} from now on (not the current one). */
+    public static void addThemeListener(@NonNull ThemeListener l) {
+        themeListeners.addIfAbsent(l);
+    }
+
+    public static void removeThemeListener(@NonNull ThemeListener l) {
+        themeListeners.remove(l);
+    }
+
+    @MainThread
+    private static void takeTheme(@Nullable LauncherTheme said, @Nullable IBinder binder) {
+        IBinder watch = said != null ? binder : null;
+        if (watch != themeAlive) {
+            if (themeAlive != null) {
+                try { themeAlive.unlinkToDeath(themeDied, 0); } catch (Throwable ignored) {}
+            }
+            themeAlive = null;
+            if (watch != null) {
+                try {
+                    watch.linkToDeath(themeDied, 0);
+                    themeAlive = watch;
+                } catch (RemoteException dead) {
+                    // Dead already: no theme.
+                    watch = null;
+                }
+            }
+        }
+        if (themeState.take(watch != null ? said : null, watch)) tellTheme();
+    }
+
+    @MainThread
+    private static void tellTheme() {
+        LauncherTheme t = themeState.theme();
+        theme = t;
+        Log.i(TAG, t == null ? "the launcher's theme: none" : "the launcher's theme: " + t);
+        for (ThemeListener l : themeListeners) {
+            try {
+                l.onLauncherTheme(t);
+            } catch (Throwable e) {
+                Log.w(TAG, "theme listener failed: " + e.getMessage());
             }
         }
     }

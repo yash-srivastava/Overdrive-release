@@ -92,6 +92,27 @@ public final class BarContract {
      */
     public static final String EXTRA_TOP_SHOWS_STATUS = "com.overdrive.app.extra.TOP_SHOWS_STATUS";
     /**
+     * On {@link #ACTION_HOME_FRONT}: the launcher's look, {@link #THEME_LOOK_GLASS}, {@link #THEME_LOOK_GLASS_DAY} or
+     * {@link #THEME_LOOK_CLEAR}, so the main app's floating glass widgets over other apps draw in the launcher's theme
+     * (its day or night is {@link #EXTRA_HOME_NIGHT}: Glass Day says day at night too). Said in front and away, on every
+     * change, with the {@code EXTRA_THEME_*} extras below. An older launcher says none of them: the widgets keep their own
+     * theme, and so they do once the broadcast's binder dies.
+     */
+    public static final String EXTRA_THEME_LOOK = "com.overdrive.app.extra.THEME_LOOK";
+    public static final String THEME_LOOK_GLASS = "glass";
+    public static final String THEME_LOOK_GLASS_DAY = "glass_day";
+    public static final String THEME_LOOK_CLEAR = "clear";
+    /** {@link #EXTRA_THEME_LOOK}: the launcher's accent as it shows it now (ARGB int): after Pace, the ambient light or the wallpaper. */
+    public static final String EXTRA_THEME_ACCENT = "com.overdrive.app.extra.THEME_ACCENT";
+    /** {@link #EXTRA_THEME_LOOK}: the Glass family's glass, {@link #THEME_STYLE_FROSTED} or {@link #THEME_STYLE_LENS}. */
+    public static final String EXTRA_THEME_STYLE = "com.overdrive.app.extra.THEME_STYLE";
+    public static final String THEME_STYLE_FROSTED = "frosted";
+    public static final String THEME_STYLE_LENS = "lens";
+    /** {@link #EXTRA_THEME_LOOK}: the glass's transparency, int 0 (nearly solid) to 100 (very clear); 50 is today's glass. */
+    public static final String EXTRA_THEME_TRANSPARENCY = "com.overdrive.app.extra.THEME_TRANSPARENCY";
+    /** {@link #EXTRA_THEME_LOOK}: the glass's blur, int px 0 to 32. */
+    public static final String EXTRA_THEME_BLUR = "com.overdrive.app.extra.THEME_BLUR";
+    /**
      * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
      * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
      * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
