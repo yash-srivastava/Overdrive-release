@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -106,5 +107,52 @@ func TestUpstreamRefusalIsAnError(t *testing.T) {
 	defer cancel()
 	if _, err := dialViaConnect(ctx, ln.Addr().String(), "example.invalid:1"); err == nil {
 		t.Fatal("502 from upstream must fail the dial")
+	}
+}
+
+func TestAllowedOutside(t *testing.T) {
+	for _, s := range []string{"127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1", "0.0.0.0", "::",
+		"169.254.1.1", "fe80::1", "224.0.0.251", "ff02::1"} {
+		if allowedOutside(netip.MustParseAddr(s)) {
+			t.Errorf("%s must be refused outside the tunnel", s)
+		}
+	}
+	for _, s := range []string{"203.0.113.10", "192.168.1.20", "2001:db8::1"} {
+		if !allowedOutside(netip.MustParseAddr(s)) {
+			t.Errorf("%s must stay reachable", s)
+		}
+	}
+}
+
+func TestLoopbackRefusedOutsideTunnel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := uint16(ln.Addr().(*net.TCPAddr).Port)
+	proxy, targets := fakeConnectProxy(t)
+	cfg := &Config{Peers: []Peer{{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("192.168.13.0/24")}}}}
+	r := newRunner(cfg, nil, "")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, upstream := range []string{"", proxy} {
+		r.upstream = upstream
+		for _, host := range []string{"127.0.0.1", "::ffff:127.0.0.1"} {
+			c, err := r.dial(ctx, host, port)
+			if err == nil {
+				c.Close()
+				t.Fatalf("upstream %q: %s must be refused", upstream, host)
+			}
+			if !errors.Is(err, errNotAllowed) || errToReply(err) != repNotAllowed {
+				t.Fatalf("upstream %q: %s: %v, want a ruleset refusal", upstream, host, err)
+			}
+		}
+	}
+	select {
+	case got := <-targets:
+		t.Fatalf("refused destination reached the upstream: %q", got)
+	default:
 	}
 }

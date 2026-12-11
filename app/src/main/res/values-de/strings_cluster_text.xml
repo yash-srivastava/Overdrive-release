@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">Texteingabe im Kombiinstrument</string>
+    <string name="cluster_text_service_label">OverDrive-Texteingabe im Kombiinstrument</string>
+    <string name="cluster_text_service_description">Ermöglicht die Texteingabe auf der Head-Unit in das fokussierte Textfeld einer DiLink-5-Kombiinstrument-App. Passwortfelder sind ausgeschlossen. Aktivieren Sie automatische Hinweise nur, wenn der Tastaturdialog beim Fokussieren eines Textfelds im Kombiinstrument geöffnet werden soll.</string>
+    <string name="cluster_text_hint">Text für die Kombiinstrument-App</string>
+    <string name="cluster_text_auto_prompt">Bei Textfeldern im Kombiinstrument automatisch öffnen</string>
+    <string name="cluster_text_send">Text senden</string>
+    <string name="cluster_text_send_submit">Text senden und Eingabe bestätigen</string>
+    <string name="cluster_text_retry">Fokussiertes Feld prüfen</string>
+    <string name="cluster_text_enable_service">Bedienungshilfen</string>
+    <string name="cluster_text_enable_hint">Aktivieren Sie „OverDrive-Texteingabe im Kombiinstrument“ in den Bedienungshilfen, fokussieren Sie ein Textfeld in der übertragenen App und prüfen Sie erneut.</string>
+    <string name="cluster_text_checking">Textfeld im Kombiinstrument wird geprüft…</string>
+    <string name="cluster_text_target">Textfeld in %1$s</string>
+    <string name="cluster_text_requires_android11">Die Texteingabe im Kombiinstrument erfordert DiLink 5 mit Android 11 oder neuer sowie Zugriff auf die Bedienungshilfen-Fenster des Kombiinstruments. Diese Firmware kann nicht prüfen, welchem Display ein Textfeld gehört.</string>
+    <string name="cluster_text_requires_cast">Starten Sie eine DiLink-5-App-Übertragung, bevor Sie Text eingeben.</string>
+    <string name="cluster_text_no_field">Es wurde kein zugängliches, fokussiertes Textfeld auf dem Kombiinstrument gefunden. Fokussieren Sie ein Feld in der übertragenen App und prüfen Sie erneut. Passwortfelder sind ausgeschlossen.</string>
+    <string name="cluster_text_field_changed">Die Übertragungssitzung oder das fokussierte Feld hat sich geändert. Prüfen Sie das Feld vor dem Senden erneut.</string>
+    <string name="cluster_text_unavailable">Das Textfeld im Kombiinstrument konnte nicht verifiziert werden. Prüfen Sie Übertragungs- und Bedienungshilfen-Verbindung und versuchen Sie es erneut.</string>
+    <string name="cluster_text_rejected">Die App hat den Text nicht bestätigt. Prüfen Sie das Feld im Kombiinstrument, bevor Sie es erneut versuchen.</string>
+    <string name="cluster_text_submit_rejected">Text wurde gesendet, aber die App hat Eingabe (Enter) nicht angenommen. Bestätigen Sie in der Kombiinstrument-App.</string>
+</resources>

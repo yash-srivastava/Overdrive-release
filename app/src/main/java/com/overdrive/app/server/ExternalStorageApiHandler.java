@@ -64,6 +64,7 @@ public class ExternalStorageApiHandler {
         }
         
         if (path.equals("/api/storage/external/cleanup") && method.equals("POST")) {
+            if (!StepUpGate.requireBundle("storage", Messages.get("stepup.delete_old_dashcam_files"), out)) return true;
             triggerCleanup(body, out);
             return true;
         }
@@ -132,6 +133,8 @@ public class ExternalStorageApiHandler {
         }
 
         if (path.equals("/api/storage/external/format") && method.equals("POST")) {
+            // The identity token names the card; the step-up confirms who asks.
+            if (!StepUpGate.requireBundle("storage", Messages.get("stepup.format_the_sd_card"), out)) return true;
             formatSdCard(body, out);
             return true;
         }
@@ -249,6 +252,14 @@ public class ExternalStorageApiHandler {
         sendJson(out, 200, response);
     }
 
+    /** The change lets the cleaner delete more BYD dashcam files than it does now. */
+    static boolean cleansMore(JSONObject c, ExternalStorageCleaner cleaner) {
+        return (c.optBoolean("enabled", false) && !cleaner.isEnabled())
+                || c.optLong("reservedSpaceMb", Long.MIN_VALUE) > cleaner.getReservedSpaceMb()
+                || c.optInt("protectedHours", Integer.MAX_VALUE) < cleaner.getProtectedHours()
+                || c.optInt("minFilesKeep", Integer.MAX_VALUE) < cleaner.getMinFilesKeep();
+    }
+
     /**
      * POST /api/storage/external/config
      * Update cleanup configuration.
@@ -259,6 +270,8 @@ public class ExternalStorageApiHandler {
         
         try {
             JSONObject config = new JSONObject(body);
+            if (cleansMore(config, cleaner)
+                    && !StepUpGate.requireBundle("storage", Messages.get("stepup.delete_old_dashcam_files"), out)) return;
 
             // Batch the up-to-four field updates into ONE persist: apply each
             // field without saving (the *NoSave setters clamp + mutate only),

@@ -21,6 +21,7 @@
     var WAIT_LIMIT_MS = 10 * 60 * 1000;
     var STATUS_TIMEOUT_MS = 5000;
     var waitTimer = null;
+    var tapResume = null;
     var waitStartedAt = 0;
 
     function tr(key, fallback) {
@@ -108,14 +109,31 @@
         });
     }
 
-    function websocketUrl() {
+    function websocketUrl(ticket) {
         var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var url = protocol + '//' + location.host + '/ws/cabin-audio';
+        var params = [];
         if (typeof BYDAuth !== 'undefined') {
             var token = BYDAuth.getToken();
-            if (token) url += '?token=' + encodeURIComponent(token);
+            if (token) params.push('token=' + encodeURIComponent(token));
         }
-        return url;
+        if (ticket) params.push('ticket=' + encodeURIComponent(ticket));
+        return protocol + '//' + location.host + '/ws/cabin-audio'
+            + (params.length ? '?' + params.join('&') : '');
+    }
+
+    // A WebSocket can't carry the Face ID / fingerprint approval, so a POST gets a one-time ticket
+    // first; auth.js shows the confirm sheet when the lock asks.
+    function fetchTicket() {
+        return fetch('/api/communicate/listen-ticket', { method: 'POST', cache: 'no-store' })
+            .then(function (response) {
+                return response.json().catch(function () { return {}; }).then(function (data) {
+                    if (!response.ok || !data.ticket) {
+                        throw new Error(data.message || data.error
+                            || tr('communicate.listener_start_failed', 'Could not start cabin audio'));
+                    }
+                    return data.ticket;
+                });
+            });
     }
 
     function start() {
@@ -163,7 +181,7 @@
             if (carOff || (!status && state === 'waiting')) {
                 waitForCar(currentGeneration);
             } else {
-                openSocket(currentGeneration);
+                return openSocket(currentGeneration);
             }
         });
     }
@@ -196,16 +214,62 @@
         }
     }
 
-    function openSocket(currentGeneration) {
-        if (currentGeneration !== generation) return;
-        if (state !== 'connecting') emit('connecting', '');
+    function resumeContext() {
         if (context && context.state === 'suspended') {
             try {
                 var resumed = context.resume();
                 if (resumed && resumed.catch) resumed.catch(function () {});
             } catch (error) {}
         }
-        socket = new WebSocket(websocketUrl());
+    }
+
+    // iOS can leave Web Audio suspended after the Face ID / fingerprint sheet and then only lets
+    // a tap resume it: when it isn't running as the socket opens, the next tap anywhere does.
+    // For touch only touchend, pointerup and click carry that gesture (pointerdown doesn't), and
+    // the listeners stay until the audio actually runs.
+    var TAP_EVENTS = ['touchend', 'pointerup', 'click'];
+
+    function resumeOnNextTap() {
+        clearTapResume();
+        if (!context || context.state === 'running' || typeof document === 'undefined') return;
+        tapResume = function () {
+            if (!context) {
+                clearTapResume();
+                return;
+            }
+            var resumed = null;
+            try { resumed = context.resume(); } catch (error) {}
+            Promise.resolve(resumed).then(function () {
+                if (!context || context.state === 'running') clearTapResume();
+            }, function () {});
+        };
+        for (var i = 0; i < TAP_EVENTS.length; i++) {
+            document.addEventListener(TAP_EVENTS[i], tapResume, true);
+        }
+    }
+
+    function clearTapResume() {
+        if (!tapResume) return;
+        for (var i = 0; i < TAP_EVENTS.length; i++) {
+            document.removeEventListener(TAP_EVENTS[i], tapResume, true);
+        }
+        tapResume = null;
+    }
+
+    function openSocket(currentGeneration) {
+        if (currentGeneration !== generation) return;
+        if (state !== 'connecting') emit('connecting', '');
+        resumeContext();
+        return fetchTicket().then(function (ticket) {
+            if (currentGeneration === generation) connect(currentGeneration, ticket);
+        });
+    }
+
+    function connect(currentGeneration, ticket) {
+        // Some browsers suspend Web Audio while the passkey sheet is up.
+        resumeContext();
+        resumeOnNextTap();
+        socket = new WebSocket(websocketUrl(ticket));
         socket.binaryType = 'arraybuffer';
         socket.onmessage = function (event) {
             if (currentGeneration !== generation) return;
@@ -321,6 +385,7 @@
     }
 
     function cleanup() {
+        clearTapResume();
         clearWaitTimer();
         waitStartedAt = 0;
         resetPlayback();

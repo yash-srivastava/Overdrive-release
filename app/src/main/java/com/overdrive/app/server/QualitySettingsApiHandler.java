@@ -36,10 +36,11 @@ public class QualitySettingsApiHandler {
     private static final int MAX_ROAD_SENSE_VOLUME_WRITERS = 512;
     private static final Map<String, Long> roadSenseVolumeSequences =
             new LinkedHashMap<>();
-    // Generic-writer sections that can arm or reach a step-up gated vehicle action.
+    // Generic-writer sections that can arm or reach a step-up gated vehicle action, or stop Sentry
+    // (power: the low-battery cutoff, written by /api/surveillance/config only).
     private static final java.util.Set<String> STEP_UP_SECTIONS = java.util.Set.of(
             "keymap", "quickControls", "remoteAccess", "automation", "drivingSafety", "telegram",
-            "cloudflared", "updates", "adbRecovery");
+            "cloudflared", "updates", "adbRecovery", "remoteCommunication", "power");
 
     // Stored quality settings
     // Single user-facing recording quality tier (ECONOMY/STANDARD/HIGH/PREMIUM/MAX).
@@ -383,6 +384,13 @@ public class QualitySettingsApiHandler {
         }
     }
     
+    /** The request sets key below the current limit; 0 means no limit. */
+    static boolean lowersLimit(JSONObject settings, String key, long currentMb) {
+        if (!settings.has(key)) return false;
+        long next = settings.optLong(key, 0);
+        return (next == 0 ? Long.MAX_VALUE : next) < (currentMb == 0 ? Long.MAX_VALUE : currentMb);
+    }
+
     /**
      * Handle storage settings POST.
      */
@@ -390,7 +398,11 @@ public class QualitySettingsApiHandler {
         try {
             JSONObject settings = new JSONObject(body);
             StorageManager storage = StorageManager.getInstance();
-            
+            // A lower limit deletes the oldest recordings right away.
+            if ((lowersLimit(settings, "recordingsLimitMb", storage.getRecordingsLimitMb())
+                    || lowersLimit(settings, "surveillanceLimitMb", storage.getSurveillanceLimitMb()))
+                    && !StepUpGate.requireBundle("storage", Messages.get("stepup.delete_recordings"), out)) return;
+
             // Handle storage type changes first (before limit changes)
             boolean storageTypeChanged = false;
             // Track explicitly-requested storage type changes that the StorageManager
@@ -737,6 +749,20 @@ public class QualitySettingsApiHandler {
             }
             if (STEP_UP_SECTIONS.contains(section)
                     && !StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) {
+                return;
+            }
+            if ("recording".equals(section) && data.optBoolean("audioEnabled", false)
+                    && !mayRecordCabinAudio(out)) {
+                return;
+            }
+            if ("surveillance".equals(section) && SurveillanceApiHandler.mayTurnSentryOff(data)
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) {
+                return;
+            }
+            // The retention limits and the SD cleaner settings their own routes ask for.
+            String retention = "storage".equals(section) ? "stepup.delete_recordings"
+                    : "externalCleanup".equals(section) ? "stepup.delete_old_dashcam_files" : null;
+            if (retention != null && !StepUpGate.requireBundle("storage", Messages.get(retention), out)) {
                 return;
             }
             // Collect first: removing during keys() iteration would throw.
@@ -2330,6 +2356,12 @@ public class QualitySettingsApiHandler {
         return response;
     }
 
+    // Turning the cabin mic on in clips asks like remote listening; turning it off never does.
+    private static boolean mayRecordCabinAudio(OutputStream out) throws Exception {
+        return !VehicleControlApiHandler.isRemoteCaller()
+                || StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.record_cabin_audio"), out);
+    }
+
     /**
      * POST /api/settings/audio-recording — set audioEnabled. Hot-reload
      * applies at the next segment rotation (~2 min) or next event trigger;
@@ -2342,6 +2374,7 @@ public class QualitySettingsApiHandler {
         try {
             JSONObject settings = new JSONObject(body);
             boolean enabled = settings.optBoolean("enabled", false);
+            if (enabled && !mayRecordCabinAudio(out)) return;
 
             // Read current value BEFORE writing so we can detect an OFF→ON
             // transition. getRecording() returns the live shared JSONObject

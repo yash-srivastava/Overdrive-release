@@ -159,20 +159,18 @@ AllowedIPs = 10.99.0.0/24
 		t.Errorf("status: %s", b)
 	}
 
-	// A destination outside AllowedIPs is dialled directly.
+	// Loopback outside AllowedIPs is refused with reply 2.
 	plain, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer plain.Close()
-	go func() {
-		c, err := plain.Accept()
-		if err == nil {
-			_, _ = io.Copy(c, c)
-			c.Close()
-		}
-	}()
-	echo(plain.Addr().String())
+	if c, err := socksConnect(socks, plain.Addr().String()); err == nil {
+		c.Close()
+		t.Fatal("loopback outside AllowedIPs must be refused")
+	} else if !strings.Contains(err.Error(), "socks reply 2") {
+		t.Fatalf("loopback outside AllowedIPs: %v, want socks reply 2", err)
+	}
 
 	// Changing the config makes run() return errReload.
 	time.Sleep(10 * time.Millisecond)

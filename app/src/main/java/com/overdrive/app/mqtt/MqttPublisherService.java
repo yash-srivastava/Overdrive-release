@@ -228,8 +228,9 @@ public class MqttPublisherService implements MqttCallback {
             // lock's javadoc). Factory-proxied paths ignore the props and skip the lock.
             boolean setSocksProps = false;
             boolean clearSocksProps = false;
+            boolean useProxy = !isLoopbackBroker(brokerUri) && ProxyHelper.isProxyAvailable();
 
-            if (ProxyHelper.isProxyAvailable()) {
+            if (useProxy) {
                 if (isWebSocket && isSsl) {
                     // WSS + Proxy: Paho 1.2.0+ has a bug (eclipse/paho.mqtt.java#573) where
                     // WebSocketSecureNetworkModule bypasses the SocketFactory and calls
@@ -284,7 +285,7 @@ public class MqttPublisherService implements MqttCallback {
             options.setWill(lwtTopic, lwtPayload, 1, true);
 
             logger.info("Connecting to " + brokerUri + " as " + effectiveClientId
-                    + " (proxy=" + ProxyHelper.isProxyAvailable()
+                    + " (proxy=" + useProxy
                     + ", ssl=" + isSsl
                     + ", ws=" + isWebSocket
                     + ", trustAll=" + config.trustAllCerts + ")");
@@ -715,6 +716,15 @@ public class MqttPublisherService implements MqttCallback {
             return addrs + " via " + egress;
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** A broker on the head unit itself is dialled directly, never through a local SOCKS proxy. */
+    static boolean isLoopbackBroker(String brokerUri) {
+        try {
+            return ProxyHelper.isLoopbackHost(java.net.URI.create(brokerUri).getHost());
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 

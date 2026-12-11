@@ -4152,7 +4152,7 @@ public class VehicleControlApiHandler {
     /** Any caller off the car screen: remote cabin audio needs the lock's approval. */
     static boolean isRemoteCaller() {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        return f != null && (f.tunnelRelayed || !f.loopback);
+        return f != null && !StepUpGate.fromCarScreen(f);
     }
 
     private static void handlePlayAudio(OutputStream out, String body) throws Exception {

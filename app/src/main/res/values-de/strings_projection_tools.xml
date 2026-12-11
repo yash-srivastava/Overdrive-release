@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">App-DPI</string>
+    <string name="projection_app_keyboard">Tastatur</string>
+    <string name="projection_app_guidance">App-Werkzeuge</string>
+    <string name="projection_tools_select_app">Wählen Sie zuerst eine übertragene App aus.</string>
+    <string name="projection_tools_daemon_unavailable">Der Kombiinstrument-Daemon ist nicht verfügbar. Versuchen Sie es erneut, sobald er verbunden ist.</string>
+    <string name="projection_tools_save">Speichern</string>
+    <string name="projection_tools_save_failed">Einstellung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.</string>
+    <string name="projection_density_description">Dichte für %1$s bei der nächsten Übertragung. Verwenden Sie 0, um die Displaydichte beizubehalten, oder 96–480 DPI.\n\nDie Dichte beeinflusst während der Übertragung jede Karte und jedes Overlay auf diesem Display. Nach dem Beenden wird die vorherige Einstellung wiederhergestellt, sobald das Display sicher verfügbar ist.</string>
+    <string name="projection_density_range">Geben Sie 0 oder eine Ganzzahl von 96 bis 480 ein.</string>
+    <string name="projection_density_saved">Gespeichert. Beenden Sie die Übertragung und starten Sie die App erneut, um die Dichte anzuwenden.</string>
+    <string name="projection_density_not_applied">Die letzte Übertragung konnte diese Dichte nicht anwenden: %1$s</string>
+    <string name="projection_guidance_di3">DI3-Kombiinstrument-Leiste und Frontscheiben-Führung (Prüfung im Fahrzeug erforderlich)</string>
+    <string name="projection_guidance_di5">Experimentelle DI5-Kombiinstrument-Leiste</string>
+    <string name="projection_guidance_notifications">Karten-Benachrichtigungszugriff</string>
+    <string name="projection_guidance_setup">Speichern und dann die Navigation in RoadSense starten. Google Maps oder Waze benötigen ebenfalls Karten-Benachrichtigungszugriff.\n\nLassen Sie das DI3-HUD eingeschaltet und beenden Sie eine etwaige integrierte Navigation. Falls Ihr Fahrzeug eine HUD-Einstellung für Navigationsinhalte bietet, aktivieren Sie diese; nicht jedes Modell besitzt sie. Dieser Schalter schaltet das HUD nicht ein, und die Pfeildarstellung muss noch im Fahrzeug geprüft werden.</string>
+    <string name="projection_guidance_setup_di5">Speichern und dann die Navigation in RoadSense starten. Google Maps oder Waze benötigen ebenfalls Karten-Benachrichtigungszugriff.\n\nDie DI5-Kombiinstrument-Leiste ist experimentell. Beenden Sie vor dem Testen jede Vollbild-Kombiinstrument-Übertragung oder -Karte. Frontscheiben-Führung ist auf DI5 nicht verfügbar.</string>
+    <string name="projection_keyboard_auto">DI5-Tastatur bei Textfeldern im Kombiinstrument automatisch öffnen</string>
+    <string name="projection_guidance_saved">Gespeichert. Frontscheiben-Führung gilt nur für DI3; die DI5-Leistendarstellung muss noch im Fahrzeug geprüft werden.</string>
+    <string name="projection_tools_dialog_title">Projektionswerkzeuge</string>
+    <string name="projection_tools_description">Navigation, App-Größe und Texteingabe für das Kombiinstrument einrichten.</string>
+    <string name="projection_tools_navigation">Navigationsführung</string>
+    <string name="projection_tools_navigation_description">Wählen Sie, wo Wegbeschreibungen aus RoadSense oder Kartenbenachrichtigungen erscheinen.</string>
+    <string name="projection_tools_density">App-Anzeigegröße</string>
+    <string name="projection_tools_density_description">Passen Sie die Displaydichte der ausgewählten App bei der nächsten Übertragung an.</string>
+    <string name="projection_tools_keyboard_description">Text in eine übertragene App eingeben und automatische Hinweise verwalten. Nur DI5.</string>
+    <string name="projection_tools_density_value">Displaydichte (DPI)</string>
+    <string name="projection_tools_density_default">0 behält die Displaydichte · 96–480 legt eine benutzerdefinierte Größe fest</string>
+    <string name="projection_tools_di3_title">DI3-HUD und Kombiinstrument</string>
+    <string name="projection_tools_di3_description">Wegbeschreibungen an Frontscheiben-HUD und Kombiinstrument-Leiste senden. Pfeildarstellung im Fahrzeug bestätigen.</string>
+    <string name="projection_tools_di3_only">Im DI3-Modus verfügbar.</string>
+    <string name="projection_tools_di5_title">DI5-Kombiinstrument-Leiste</string>
+    <string name="projection_tools_di5_description">Experimentelle Wegbeschreibungen auf der Kombiinstrument-Leiste. Frontscheiben-Führung ist in DI5 nicht verfügbar.</string>
+    <string name="projection_tools_di5_only">Im DI5-Modus verfügbar.</string>
+    <string name="projection_tools_setup">Erste Schritte</string>
+</resources>
