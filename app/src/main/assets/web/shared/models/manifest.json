@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 21,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -78,11 +78,12 @@
     },
     {
       "id": "shark",
-      "forwardAxis": "+Z",
+      "forwardAxis": "-Z",
       "name": "BYD Shark",
-      "file": "seal.glb",
-      "sizeBytes": 1653240,
-      "sha256": "1030260cb7dc6b4483cc4f5fd2feb4746870234a87ee3ccf7f3d71e7bd0178fe",
+      "file": "shark.glb",
+      "paintMeshHint": "bodypaint",
+      "sizeBytes": 15821424,
+      "sha256": "6f35eae8b4a167167b776cada66e524806220a80249d1f5ee66a9cdf86d97034",
       "bundled": true,
       "phev": true,
       "batteryChemistry": "lfp",
