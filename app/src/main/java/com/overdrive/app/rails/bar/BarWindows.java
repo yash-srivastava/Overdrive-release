@@ -42,7 +42,7 @@ import com.overdrive.rails.bar.BarContract;
  * BYD's own bar parked below it while BYD's camera view holds ours away; it may swallow the touches then, so none
  * reaches BYD's bar under it.
  */
-final class BarWindows {
+final class BarWindows implements BarClose.Windows {
     interface Sink {
         void surface(int id, int generation, @NonNull Surface surface, int width, int height);
 
@@ -131,7 +131,8 @@ final class BarWindows {
      * Window id takes touches again, or passes them through to the window under it, staying where it is and keeping
      * its surface (a slide the launcher is drawing goes on undisturbed). Nothing to do for a window not added.
      */
-    void setTouchable(int id, boolean touchable) {
+    @Override
+    public void setTouchable(int id, boolean touchable) {
         Slot s = slots[id];
         if (s.touchable == touchable) return;
         s.touchable = touchable;
@@ -194,12 +195,14 @@ final class BarWindows {
     }
 
     /** Hides window id and frees its surface, keeping the window for a fast show. */
-    void hide(int id) {
+    @Override
+    public void hide(int id) {
         Slot s = slots[id];
         if (s.added && s.root.getVisibility() != View.GONE) s.root.setVisibility(View.GONE);
     }
 
-    void remove(int id) {
+    @Override
+    public void remove(int id) {
         Slot s = slots[id];
         if (!s.added) return;
         s.added = false;

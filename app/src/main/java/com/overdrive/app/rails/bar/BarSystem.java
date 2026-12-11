@@ -277,10 +277,17 @@ final class BarSystem {
         final boolean fullscreen;
         /** Its app, or null when the window is not an activity's (or there is none). */
         @Nullable final String pkg;
+        /** The app whose starting window (its splash, "Splash Screen pkg") it is: that app's own is still to come. */
+        @Nullable final String starting;
 
         TopWindow(boolean fullscreen, @Nullable String pkg) {
+            this(fullscreen, pkg, null);
+        }
+
+        TopWindow(boolean fullscreen, @Nullable String pkg, @Nullable String starting) {
             this.fullscreen = fullscreen;
             this.pkg = pkg;
+            this.starting = starting;
         }
     }
 
@@ -368,6 +375,7 @@ final class BarSystem {
         private boolean inSection;
         @Nullable private Boolean full;
         @Nullable private String owner;
+        @Nullable private String starting;
         private boolean ownerSeen;
         private boolean done;
 
@@ -389,7 +397,9 @@ final class BarSystem {
             if (!inSection) return false;
             int k = s.indexOf(OWNER);
             if (k >= 0) {
-                owner = windowPackage(s.substring(k + OWNER.length()));
+                String token = s.substring(k + OWNER.length());
+                owner = windowPackage(token);
+                starting = startingPackage(token);
                 ownerSeen = true;
             }
             k = s.indexOf(FULL);
@@ -400,8 +410,23 @@ final class BarSystem {
         /** What was seen; null when the display's policy fields never came. */
         @Nullable
         TopWindow result() {
-            return full != null ? new TopWindow(full, owner) : null;
+            return full != null ? new TopWindow(full, owner, starting) : null;
         }
+    }
+
+    /**
+     * "Window{5144c81 u0 Splash Screen com.example}" (Android 10 to 13 title an app's starting window so, "EXITING" may
+     * follow) → "com.example"; null for any other window.
+     */
+    @Nullable
+    static String startingPackage(String token) {
+        if (!token.startsWith("Window{")) return null;
+        int end = token.indexOf('}');
+        String[] parts = (end > 0 ? token.substring(7, end) : token.substring(7)).split(" ");
+        if (parts.length < 5 || !parts[1].matches("u\\d+") || !"Splash".equals(parts[2]) || !"Screen".equals(parts[3])) {
+            return null;
+        }
+        return parts[4].isEmpty() || parts[4].indexOf('/') >= 0 ? null : parts[4];
     }
 
     private static char at(String s, int i) {

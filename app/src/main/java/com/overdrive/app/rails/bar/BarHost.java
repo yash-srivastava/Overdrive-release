@@ -277,6 +277,8 @@ public final class BarHost {
     private IBarCallback renderer;
     private IBinder rendererBinder;
     private IBinder.DeathRecipient rendererDeath;
+    /** The renderer's uid: the main app it binds to runs in the same user. */
+    private int rendererUid;
     private boolean autoHidden;
     private boolean revealed;
     private boolean expanded;
@@ -452,7 +454,7 @@ public final class BarHost {
         spec.autoHide = journal.spec.autoHide;
         spec.edgePx = journal.spec.edgePx;
         byd = new BydBar(journal, deadman, log);
-        tasks = new BarTasks(state, this::onTasksChanged, log);
+        tasks = new BarTasks(state, this::onTasksChanged, this::onTasksEarly, log);
         screenOff = new BarScreenOff(context, state, tasks, log);
         ui.post(() -> windows = new BarWindows(context, sink));
         // The top band has its own support, whatever this platform says of the bottom bar.
@@ -582,6 +584,7 @@ public final class BarHost {
             renderer = cb;
             rendererBinder = b;
             rendererDeath = d;
+            rendererUid = uid;
             inputTarget = cb;
             lastPongAt = SystemClock.uptimeMillis();
             state.removeCallbacks(ping);
@@ -646,13 +649,18 @@ public final class BarHost {
         closeSheet("renderer gone");
     }
 
-    /** Hides the sheet if it is open (no renderer to draw or close it, or no bar left to host it). State thread. */
+    /**
+     * Closes the sheet if it is open (no renderer to draw or close it, or no bar left to host it). With no launcher to
+     * draw it (gone, or not answering) it takes no touch from this moment and goes at once: full screen and focusable,
+     * it would swallow the touches on the app under it until hidden. State thread.
+     */
     private void closeSheet(String why) {
         if (!expanded) return;
         expanded = false;
-        log.info("Bar: sheet closed (" + why + ")");
+        boolean gone = renderer == null || topHung;
+        log.info("Bar: sheet closed (" + why + ")" + (gone ? "; removed, taking no touch" : ""));
         ui.post(() -> {
-            if (windows != null) windows.hide(BarContract.SURFACE_SHEET);
+            if (windows != null) BarClose.close(windows, BarContract.SURFACE_SHEET, gone);
         });
     }
 
@@ -1877,6 +1885,22 @@ public final class BarHost {
 
     // ── Tasks, display, packages ─────────────────────────────────────────────────────────────────────────────────
 
+    /** Scratch for {@link #onTasksEarly}: what the first notice of a burst reads. State thread. */
+    private final BarApps earlyApps = new BarApps();
+
+    /**
+     * A burst of task notices has begun: the top band hears a new app in front at once, so it shows (or stays aside)
+     * as the app comes; everything else waits for the burst's end ({@link #onTasksChanged}). State thread.
+     */
+    private void onTasksEarly() {
+        if (barTop == null || (renderer == null && !topCover) || !(barTop.wantsLauncher() || topCover)) return;
+        tasks.read(context, earlyApps);
+        String front = earlyApps.foreground;
+        if (Objects.equals(front, barTop.front())) return;
+        if (com.overdrive.app.BuildConfig.DEBUG) log.info("Bar tasks: " + front + " in front (a burst's first notice)");
+        barTop.onForeground(front, isLauncher(front), topVisFull);
+    }
+
     private void onTasksChanged() {
         if (renderer == null && !topCover) return;
         readTasks();
@@ -2588,7 +2612,35 @@ public final class BarHost {
         public void log(@NonNull String line) {
             log.info(line);
         }
+
+        @Override
+        public void launcherFeeds() {
+            // (A moment after: the launcher hears the band's state on its own main thread first.)
+            int user = rendererUid / 100_000;
+            state.postDelayed(() -> {
+                if (ended || renderer == null) return;
+                work.execute(() -> askStatusAgain(user));
+            }, STATUS_AGAIN_DELAY_MS);
+        }
     };
+
+    /** After the launcher draws the band afresh, when core asks the main app for its chips. */
+    private static final long STATUS_AGAIN_DELAY_MS = 300L;
+
+    /**
+     * The main app sends its status chips only as they change, so a launcher that (re)started has none until they do:
+     * core asks it to send them again (its rails provider, which only the shell may call). Work thread.
+     */
+    private void askStatusAgain(int user) {
+        try {
+            android.os.Bundle reply = com.overdrive.app.rails.host.RailsHost.callApp(
+                    com.overdrive.app.rails.broker.RailsRegistrationProvider.METHOD_STATUS_AGAIN, new android.os.Bundle(),
+                    user);
+            log.info("Bar top: asked the main app for its status chips again" + (reply == null ? " (not taken)" : ""));
+        } catch (Throwable t) {
+            log.info("Bar top: couldn't ask the main app for its status chips: " + BarSystem.describe(t));
+        }
+    }
 
     // ── The binder ───────────────────────────────────────────────────────────────────────────────────────────────
 

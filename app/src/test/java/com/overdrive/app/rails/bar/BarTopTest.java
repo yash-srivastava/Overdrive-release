@@ -45,7 +45,14 @@ public class BarTopTest {
         boolean overlayShown;
         /** The app whose window hides the status bar, as the policy says (null: none). */
         @Nullable String topFullscreen;
+        /** The app owning the policy's top window (null: the app in front, as for an app whose window is up). */
         @Nullable String topOwner;
+        /** The policy's top window is this app's starting window (its splash) instead. */
+        @Nullable String splashOf;
+        /** The window manager's displays dump can't be read. */
+        boolean displaysUnreadable;
+        /** Every aside the band published, with when: {time, TOP_ASIDE_*}. */
+        final List<long[]> asides = new ArrayList<>();
         boolean refuseWindow;
         /** The window list has a StatusBar window (Android 10's pull-down is that window itself). */
         boolean statusWindow = true;
@@ -141,10 +148,13 @@ public class BarTopTest {
         @Override
         public String displays() {
             reads.add("displays");
+            if (displaysUnreadable) return null;
+            String owner = topOwner != null ? topOwner : top != null ? top.front() : null;
+            String title = splashOf != null ? "Splash Screen " + splashOf : owner != null ? owner + "/" + owner + ".Main"
+                    : null;
             String s = "  Display: mDisplayId=0 rootTasks=2\n";
-            s += "    mTopFullscreenOpaqueWindowState=" + (topOwner != null
-                    ? "Window{2 u0 " + topOwner + "/" + topOwner + ".Main}" : "null") + "\n";
-            s += "    mTopIsFullscreen=" + (topFullscreen != null && topFullscreen.equals(topOwner)
+            s += "    mTopFullscreenOpaqueWindowState=" + (title != null ? "Window{2 u0 " + title + "}" : "null") + "\n";
+            s += "    mTopIsFullscreen=" + (splashOf == null && topFullscreen != null && topFullscreen.equals(owner)
                     && pull == TopDumps.PULL_CLOSED) + "\n";
             if (status != null) {
                 s += "        InsetsSource type=ITYPE_STATUS_BAR frame=" + TopDumps.describe(status) + " visible=true\n";
@@ -172,8 +182,31 @@ public class BarTopTest {
             return new PullDown(this, this, reader, clock, this);
         }
 
-        @Override public void changed() { changed++; }
+        @Override
+        public void changed() {
+            changed++;
+            BarState s = new BarState();
+            top.fill(s);
+            asides.add(new long[] {clock.now(), s.topAside});
+        }
+
+        /** The band showed (aside none) at some moment from {@code since} on. */
+        boolean showedSince(long since) {
+            for (long[] a : asides) if (a[0] >= since && a[1] == BarContract.TOP_ASIDE_NONE) return true;
+            return false;
+        }
+
+        /** When the band first showed from {@code since} on; -1 if it didn't. */
+        long shownAt(long since) {
+            for (long[] a : asides) if (a[0] >= since && a[1] == BarContract.TOP_ASIDE_NONE) return a[0];
+            return -1L;
+        }
         @Override public void log(@NonNull String line) { log.add(line); }
+
+        /** How often core asked the main app for its status chips again. */
+        int feeds;
+
+        @Override public void launcherFeeds() { feeds++; }
 
         // The car's pull-down.
         @Override
@@ -653,14 +686,16 @@ public class BarTopTest {
     public void fullscreenByWindowFlag_readAfterTheAppComes() {
         Unit u = up(android10());
         assertFalse(u.sensor);
-        u.topFullscreen = VIDEO;
-        u.topOwner = VIDEO;
+        // Starting from another app: its window isn't up as it comes (the policy still names the last app's).
+        u.topOwner = APP;
         u.top.onForeground(VIDEO, false, false);
         assertEquals("no flag yet: the band shows as the app comes", BarContract.TOP_ASIDE_NONE,
                 state(u.top).topAside);
+        u.topFullscreen = VIDEO;
+        u.topOwner = VIDEO;
         u.advance(BarTop.FULLSCREEN_CHECKS_MS[0] + 50L);
         assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
-        u.advance(BarTop.FULLSCREEN_CHECKS_MS[2]);
+        u.advance(BarTop.FULLSCREEN_CHECKS_MS[BarTop.FULLSCREEN_CHECKS_MS.length - 1]);
         assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
         // It leaves fullscreen without a visibility (Android 10 says nothing of a window's flag): the poll sees it.
         u.topFullscreen = null;
@@ -674,7 +709,7 @@ public class BarTopTest {
         u.topFullscreen = VIDEO;
         u.topOwner = VIDEO;
         u.top.onForeground(VIDEO, false, false);
-        u.advance(BarTop.FULLSCREEN_CHECKS_MS[2] + 100L);
+        u.advance(BarTop.FULLSCREEN_CHECKS_MS[BarTop.FULLSCREEN_CHECKS_MS.length - 1] + 100L);
         assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
         u.reads.clear();
         u.advance(30_000L);
@@ -701,6 +736,285 @@ public class BarTopTest {
         u.top.onForeground(APP, false, false);
         u.advance(BarTop.FULLSCREEN_CONFIRM_MS + 50L);
         assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    // ── Leaving our home for an app hiding the status bar by its window's flag (no visibility comes) ────────────
+
+    /** The band over the home (aside), the home's own window hiding the status bar, on unit u. */
+    private static void atHome(Unit u, boolean homeHint) {
+        u.top.onForeground(HOME, true, homeHint);
+        u.advance(1_000L);
+        assertEquals(BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+        u.topOwner = HOME;
+        u.topFullscreen = HOME;
+    }
+
+    @Test
+    public void windowFlagAppFromTheHome_bandNeverShows() {
+        // Android 13: the sensor hears the home's window flag, so the visibility says hidden already and stays so.
+        Unit u = up();
+        atHome(u, true);
+        long at = u.clock.now();
+        u.top.onForeground(VIDEO, false, true);
+        // Its window comes a moment later, hiding the status bar by its flag.
+        u.advance(100L);
+        u.topOwner = VIDEO;
+        u.topFullscreen = VIDEO;
+        u.advance(5_000L);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        assertFalse("never shown over it: " + timeline(u, at), u.showedSince(at));
+    }
+
+    @Test
+    public void windowFlagAppFromTheHome_android10_bandNeverShows() {
+        // Android 10: the band's window hears no window flag at all; the visibility says shown throughout.
+        Unit u = up(android10());
+        atHome(u, false);
+        long at = u.clock.now();
+        u.top.onForeground(VIDEO, false, false);
+        u.advance(300L);
+        u.topOwner = VIDEO;
+        u.topFullscreen = VIDEO;
+        u.advance(5_000L);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        assertFalse("never shown over it: " + timeline(u, at), u.showedSince(at));
+    }
+
+    @Test
+    public void fromTheHome_appAlreadyUp_showsOnTheReadAtOnce() {
+        Unit u = up();
+        atHome(u, true);
+        // It was running: its window is the policy's as it comes, and shows the status bar.
+        u.topOwner = null;
+        u.topFullscreen = null;
+        u.top.onForeground(APP, false, true);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    @Test
+    public void fromTheHome_ordinaryApp_showsOnTheFirstReadNamingIt() {
+        Unit u = up();
+        atHome(u, true);
+        long at = u.clock.now();
+        u.top.onForeground(APP, false, true);
+        assertEquals("aside as for the home until a read names its window", BarContract.TOP_ASIDE_HOME,
+                state(u.top).topAside);
+        u.advance(250L);
+        u.topOwner = APP;
+        u.topFullscreen = null;
+        u.advance(BarTop.LEAVE_WAIT_MS);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        // Read at about 400 ms: the read after its window came.
+        long shown = u.shownAt(at) - at;
+        assertTrue("shown " + shown + " ms after it came", shown >= 250L && shown <= BarTop.FULLSCREEN_CHECKS_MS[1]);
+    }
+
+    @Test
+    public void fromTheHome_readsNeverNamingTheApp_showAtTheCap() {
+        Unit u = up();
+        atHome(u, true);
+        // A translucent app, say: the policy keeps the home's window.
+        long at = u.clock.now();
+        u.reads.clear();
+        u.top.onForeground(APP, false, true);
+        u.advance(BarTop.LEAVE_WAIT_MS - 10L);
+        assertEquals(BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+        u.advance(20L);
+        assertEquals("never away for nothing", BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertEquals("at once, ~150, ~400 and at the cap", 4, u.reads("displays"));
+        assertEquals(BarTop.LEAVE_WAIT_MS, u.shownAt(at) - at);
+    }
+
+    @Test
+    public void fromTheHome_unreadableDumps_showAtTheCap() {
+        Unit u = up();
+        atHome(u, true);
+        u.displaysUnreadable = true;
+        long at = u.clock.now();
+        u.top.onForeground(APP, false, true);
+        u.advance(BarTop.LEAVE_WAIT_MS + 10L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertEquals(BarTop.LEAVE_WAIT_MS, u.shownAt(at) - at);
+    }
+
+    @Test
+    public void fromTheHome_coldStart_waitsPastItsSplashForItsWindow() {
+        // Android 13 measured: a cold app's own window replaces its splash about 700 ms after its task comes.
+        Unit u = up();
+        atHome(u, true);
+        u.splashOf = VIDEO;
+        long at = u.clock.now();
+        u.top.onForeground(VIDEO, false, true);
+        u.advance(700L);
+        assertEquals("its splash is still up: waiting", BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+        u.splashOf = null;
+        u.topOwner = VIDEO;
+        u.topFullscreen = VIDEO;
+        u.advance(BarTop.STARTING_READ_MS + 10L);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        assertFalse("never shown over it: " + timeline(u, at), u.showedSince(at));
+    }
+
+    @Test
+    public void fromTheHome_coldStart_ordinaryApp_showsWithItsWindow() {
+        Unit u = up();
+        atHome(u, true);
+        u.splashOf = APP;
+        long at = u.clock.now();
+        u.top.onForeground(APP, false, true);
+        u.advance(800L);
+        assertEquals(BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+        u.splashOf = null;
+        u.topOwner = APP;
+        u.topFullscreen = null;
+        u.advance(BarTop.STARTING_READ_MS + 10L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertTrue(u.shownAt(at) - at <= 800L + BarTop.STARTING_READ_MS);
+    }
+
+    @Test
+    public void fromTheHome_splashThatStays_showsAtItsCap() {
+        Unit u = up();
+        atHome(u, true);
+        u.splashOf = APP;
+        long at = u.clock.now();
+        u.top.onForeground(APP, false, true);
+        u.advance(BarTop.LEAVE_STARTING_MS + 200L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        long shown = u.shownAt(at) - at;
+        assertTrue("shown at " + shown, shown >= BarTop.LEAVE_STARTING_MS
+                && shown <= BarTop.LEAVE_STARTING_MS + BarTop.STARTING_READ_MS);
+    }
+
+    @Test
+    public void fromTheHome_backHomeWhileWaiting_staysForTheHome() {
+        Unit u = up();
+        atHome(u, true);
+        u.top.onForeground(APP, false, true);
+        u.advance(100L);
+        u.top.onForeground(HOME, true, true);
+        u.advance(5_000L);
+        assertEquals(BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+    }
+
+    @Test
+    public void fromTheHome_aSecondAppWhileWaiting_waitsForItsWindowToo() {
+        Unit u = up();
+        atHome(u, true);
+        long at = u.clock.now();
+        u.top.onForeground(APP, false, true);
+        u.advance(100L);
+        // A trampoline: another app comes before the first's window did; it hides the status bar by its flag.
+        u.top.onForeground(VIDEO, false, true);
+        u.advance(200L);
+        u.topOwner = VIDEO;
+        u.topFullscreen = VIDEO;
+        u.advance(3_000L);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        assertFalse("never shown: " + timeline(u, at), u.showedSince(at));
+    }
+
+    // ── Android 13: the arriving app's visibility before its task ───────────────────────────────────────────────
+
+    @Test
+    public void visibilityJustBeforeTheTaskChange_isTheArrivingApps() {
+        // Settings in front, the band up; a fullscreen app opens from it. Its visibility (the status bar hidden) comes
+        // first, Settings still read in front; its task follows; its window a moment after.
+        Unit u = up();
+        u.topOwner = APP;
+        long at = u.clock.now();
+        u.top.onForeground(APP, false, true);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        u.advance(120L);
+        u.top.onForeground(VIDEO, false, true);
+        u.advance(150L);
+        u.topOwner = VIDEO;
+        u.topFullscreen = VIDEO;
+        u.advance(3_000L);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        assertFalse("no flap: " + timeline(u, at), u.showedSince(at + 1L));
+    }
+
+    @Test
+    public void visibilityLongBeforeTheTaskChange_staysTheLastApps() {
+        Unit u = up();
+        // The app in front itself went fullscreen; a while later another app comes, showing the status bar.
+        u.top.onForeground(APP, false, true);
+        u.advance(BarTop.VISIBILITY_AHEAD_MS + 300L);
+        u.top.onForeground(VIDEO, false, true);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    // ── The main app's chips after a launcher (re)start ──────────────────────────────────────────────────────────
+
+    @Test
+    public void launcherDrawingTheBand_asksForTheChipsOncePerAttach() {
+        Unit u = up();
+        assertEquals("once the launcher draws the band", 1, u.feeds);
+        // Aside and back, home and back: the same launcher, nothing to ask again.
+        u.top.onForeground(HOME, true, false);
+        u.advance(1_000L);
+        u.top.onForeground(APP, false, false);
+        u.advance(3_000L);
+        assertEquals(1, u.feeds);
+        // The launcher restarts: its new process has none of the chips until they change.
+        u.top.onRendererGone();
+        u.top.onRenderer(true);
+        u.top.onTrusted(true);
+        assertEquals("not before its first frame", 1, u.feeds);
+        u.top.onFirstFrame();
+        assertEquals(2, u.feeds);
+        u.advance(5_000L);
+        assertEquals(2, u.feeds);
+    }
+
+    @Test
+    public void launcherDrawingTheBand_asksOnlyOnceTheScreenIsOn() {
+        Unit u = up();
+        u.top.onScreen(false);
+        u.top.onRendererGone();
+        u.top.onRenderer(true);
+        u.top.onTrusted(true);
+        u.top.onFirstFrame();
+        u.advance(2_000L);
+        assertEquals("the launcher draws nothing of the band while the screen is off", 1, u.feeds);
+        u.top.onScreen(true);
+        assertEquals(2, u.feeds);
+    }
+
+    @Test
+    public void launcherDrawingTheBand_overTheHomeAsksToo() {
+        // The launcher restarts with our home in front: the band is aside for it, and draws its data all the same.
+        Unit u = up();
+        u.top.onForeground(HOME, true, false);
+        u.top.onRendererGone();
+        u.top.onRenderer(true);
+        u.top.onTrusted(true);
+        u.top.onFirstFrame();
+        assertEquals(BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+        assertEquals(2, u.feeds);
+    }
+
+    @Test
+    public void bandOff_neverAsks() {
+        Unit u = new Unit();
+        BarTop t = new BarTop(u);
+        u.top = t;
+        t.onScreen(true);
+        t.onForeground(APP, false, false);
+        t.onRenderer(true);
+        t.setSpec(false);
+        t.onFirstFrame();
+        u.advance(10_000L);
+        assertEquals(0, u.feeds);
+    }
+
+    private static String timeline(Unit u, long since) {
+        StringBuilder b = new StringBuilder();
+        for (long[] a : u.asides) {
+            if (a[0] >= since) b.append('+').append(a[0] - since).append(':').append(a[1]).append(' ');
+        }
+        return b.toString();
     }
 
     @Test
