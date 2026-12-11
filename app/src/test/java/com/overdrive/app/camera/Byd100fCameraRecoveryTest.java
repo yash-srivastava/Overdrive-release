@@ -301,6 +301,89 @@ public class Byd100fCameraRecoveryTest {
     }
 
     @Test
+    public void onlyEvents3And5WhileParkedOnByd100fAreAPowerDown() {
+        // #1911: 20:00:08 events 3 and 5, 5.5 min after switch-off.
+        assertTrue(Byd100fCameraRecovery.isParkedPowerDownEvent(true, Boolean.TRUE, 3));
+        assertTrue(Byd100fCameraRecovery.isParkedPowerDownEvent(true, Boolean.TRUE, 5));
+        // ACC ON (they flood there too while the cameras are dark) or not known: unchanged.
+        assertFalse(Byd100fCameraRecovery.isParkedPowerDownEvent(true, Boolean.FALSE, 3));
+        assertFalse(Byd100fCameraRecovery.isParkedPowerDownEvent(true, null, 5));
+        // Other head units never.
+        assertFalse(Byd100fCameraRecovery.isParkedPowerDownEvent(false, Boolean.TRUE, 3));
+        // Other events are not a power-down: 8 (daemon died), 1003, 1008/1009 (car view).
+        for (int e : new int[] {0, 1, 2, 4, 6, 8, 1002, 1003, 1008, 1009, -10086}) {
+            assertFalse(String.valueOf(e),
+                Byd100fCameraRecovery.isParkedPowerDownEvent(true, Boolean.TRUE, e));
+        }
+    }
+
+    @Test
+    public void powerDownIgnoresUnlocksEvenWhenAllowedAndEndsOnAccOn() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        assertTrue(s.enterPowerDown(P, 100L, 50L, 1_000L));
+        assertFalse(s.enterPowerDown(P, 100L, 50L, 2_000L));
+        assertTrue(s.active());
+        assertTrue(s.powerDown());
+        // Unlock with the opt-in on (unlockReopens=true) and without: both consumed.
+        assertNull(s.poll(P, 100L, 9_000L, true, 9_000L));
+        assertNull(s.poll(P, 100L, 12_000L, false, 12_000L));
+        assertTrue(s.active());
+        assertEquals("ACC ON after 19s", s.poll(P, 20_000L, 12_000L, true, 20_000L));
+        assertFalse(s.active());
+        assertFalse(s.powerDown());
+        // After ACC ON a fresh stand-down is the ordinary one again: an unlock ends it.
+        assertTrue(s.enter(UNKNOWN, 20_000L, 12_000L, 30_000L));
+        assertTrue(s.poll(UNKNOWN, 20_000L, 40_000L, true, 40_000L).startsWith("unlock"));
+    }
+
+    @Test
+    public void aProvenDeadStandDownTurnsIntoAPowerDownKeepingItsClock() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        assertTrue(s.enter(P, 100L, 0L, 1_000L));
+        assertTrue(s.enterPowerDown(P, 100L, 0L, 5_000L));
+        assertNull(s.poll(P, 100L, 8_000L, true, 8_000L));
+        assertEquals("ACC ON after 9s", s.poll(P, 10_000L, 8_000L, true, 10_000L));
+    }
+
+    @Test
+    public void restoredPowerDownWithAZeroBaselineEndsOnAnyAccOnReport() {
+        // A restarted daemon has no ACC ON edge yet (0); its first ON report ends the hold.
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        assertTrue(s.enterPowerDown(UNKNOWN, 0L, 0L, 0L));
+        for (long t = 1_000L; t < 3_600_000L; t += 60_000L) {
+            assertNull(s.poll(UNKNOWN, 0L, t, true, t));
+        }
+        assertTrue(s.poll(UNKNOWN, 3_700_000L, 0L, true, 3_700_000L).startsWith("ACC ON"));
+    }
+
+    @Test
+    public void powerDownWiringIsByd100fParkedOnlyAndClosesWithoutAReopen() throws Exception {
+        String coord = read("app/src/main/java/com/overdrive/app/camera/BydCameraCoordinator.java");
+        assertTrue(coord.contains("if (Byd100fCameraRecovery.isNoVideoEvent(eventType)"
+            + " && yieldCallback != null) {"));
+        String gpu = read("app/src/main/java/com/overdrive/app/camera/PanoramicCameraGpu.java");
+        int note = gpu.indexOf("private void noteByd100fNoVideoEvent(int eventType) {");
+        assertTrue(note > 0);
+        String noteBody = gpu.substring(note, gpu.indexOf("\n    }\n", note));
+        assertTrue(noteBody.contains("isParkedPowerDownEvent(byd100fRecovery,"));
+        assertTrue(noteBody.contains("CameraDaemon.admittedAccOffHint()"));
+        int run = gpu.indexOf("private void runByd100fPowerDownCheck(");
+        String runBody = gpu.substring(run, gpu.indexOf("\n    }\n", run));
+        assertTrue(runBody.contains("if (frameCounter != framesAtEvent) {"));
+        assertTrue(runBody.indexOf("Byd100fCameraRecovery.enterPowerDown(")
+            < runBody.indexOf("closeCameraForStandDown();"));
+        assertFalse(runBody.contains("restartCameraAfterError"));
+        assertFalse(runBody.contains("AvcHalWarmup.warmup"));
+        // The restart restore runs before the stand-down gate of the cold open.
+        int start = gpu.indexOf("private void startCamera() throws Exception {");
+        int restore = gpu.indexOf("Byd100fCameraRecovery.restorePowerDownAfterRestart(", start);
+        int gate = gpu.indexOf("if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {",
+            start);
+        int warm = gpu.indexOf("AvcHalWarmup.warmupBeforeColdOpen(", start);
+        assertTrue(restore > start && restore < gate && gate < warm);
+    }
+
+    @Test
     public void standDownIsOffByDefault() {
         assertFalse(Byd100fCameraRecovery.isStoodDown());
     }
