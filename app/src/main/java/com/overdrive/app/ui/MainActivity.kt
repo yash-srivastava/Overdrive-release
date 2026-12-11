@@ -241,6 +241,7 @@ open class MainActivity : AppCompatActivity() {
             R.id.railSectionSystem, R.string.rail_section_system,
             setOf(
                 NavigationRailCatalog.NOTIFICATIONS,
+                NavigationRailCatalog.MODULE_FAULTS,
                 NavigationRailCatalog.NETWORK,
                 NavigationRailCatalog.DIAGNOSTICS,
                 RAIL_KEY_SETTINGS,
@@ -2065,6 +2066,10 @@ open class MainActivity : AppCompatActivity() {
             RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
                 R.id.notificationsFragment,
                 R.drawable.ic_notifications, R.string.rail_notifications),
+            RailItem(NavigationRailCatalog.MODULE_FAULTS, R.id.railDestModuleFaults,
+                R.id.moduleFaultsFragment,
+                R.drawable.ic_diagnostics, R.string.diagnostics_section_module_faults,
+                simpleOnly = true),
             RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
                 R.id.networkFragment,
                 R.drawable.ic_hotspot, R.string.rail_network),
@@ -2176,8 +2181,10 @@ open class MainActivity : AppCompatActivity() {
             var node: NavDestination? = destination
             while (node != null && match == null) {
                 val nodeId = node.id
+                // A Simple-only row owns its page only in Simple; Advanced highlights the hub that owns it.
                 match = syncItems.firstOrNull {
-                    it.destinationId == nodeId || nodeId in it.ownedDestinationIds
+                    (!it.simpleOnly || railSimple)
+                        && (it.destinationId == nodeId || nodeId in it.ownedDestinationIds)
                 }
                 node = node.parent
             }
@@ -2199,6 +2206,7 @@ open class MainActivity : AppCompatActivity() {
         val iconRes: Int,
         val labelRes: Int,
         val ownedDestinationIds: Set<Int> = emptySet(),
+        val simpleOnly: Boolean = false,
         // When non-null, the row launches this Activity via startActivity()
         // instead of navigating to a nav-graph fragment. Such rows have no
         // NavController destination (destinationId == 0) and are skipped by
@@ -2216,7 +2224,8 @@ open class MainActivity : AppCompatActivity() {
         val destinationId = navController.currentDestination?.id
         val activeKey = destinationId?.let { id ->
             railItems.firstOrNull {
-                it.destinationId == id || id in it.ownedDestinationIds
+                (!it.simpleOnly || railSimple)
+                    && (it.destinationId == id || id in it.ownedDestinationIds)
             }?.key
         }
         applyNavigationRailVisibility(activeKey)
@@ -2246,6 +2255,10 @@ open class MainActivity : AppCompatActivity() {
         val visibleKeys = PreferencesManager.getVisibleNavigationKeys(customizableKeys)
         val shownKeys = mutableSetOf<String>()
         railItems.forEach { item ->
+            if (item.simpleOnly && !railSimple) {
+                navigationRail.findViewById<View>(item.rowId)?.visibility = View.GONE
+                return@forEach
+            }
             val fixed = item.key !in customizableKeys
             val visible = NavigationVisibilityPolicy.isRowVisible(
                 fixed, item.key in visibleKeys, item.key == activeKey,
