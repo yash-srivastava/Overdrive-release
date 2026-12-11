@@ -166,6 +166,19 @@ public class AacIngestServer implements Runnable {
                     continue;
                 }
 
+                // Only the main app captures cabin audio. Checked before the eviction below, so
+                // another app (or a UID that cannot be read) can neither feed audio nor drop the app.
+                int peerUid = PeerUid.of(client);
+                if (!OverDriveApps.isMainApp(peerUid)) {
+                    if (IpcCallerPolicy.logNow(peerUid, "aac-connect", System.currentTimeMillis())) {
+                        logger.warn("Refused a connection from uid "
+                                + (peerUid == PeerUid.UNKNOWN ? "unknown" : String.valueOf(peerUid))
+                                + ": not OverDrive's app (logged once a minute)");
+                    }
+                    try { client.close(); } catch (IOException ignored) {}
+                    continue;
+                }
+
                 // Evict the previous client cleanly. Critical ordering:
                 // PUBLISH the new client+worker as the active pair BEFORE
                 // closing/interrupting/joining the old one. The old
