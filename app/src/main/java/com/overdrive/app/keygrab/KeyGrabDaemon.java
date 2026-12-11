@@ -388,7 +388,7 @@ public final class KeyGrabDaemon {
                 long now = SystemClock.elapsedRealtime();
                 lastTick = now;
                 if (stalled) return "watchdog: loop stalled (" + forwardHeld(ev, flow) + ")";
-                long tRead, tDecide = 0, tForward = 0;
+                long tRead, tPre = 0, tDecide = 0, tForward = 0;
                 if (!wantedFlag) return "setting off or car off";
                 phase = "read";
                 long r0 = System.nanoTime();
@@ -400,12 +400,14 @@ public final class KeyGrabDaemon {
                     int raw = ev[0], value = ev[1];
                     long evMs = ev[2] * 1000L + ev[3] / 1000;
                     int code = layout.toAndroid(raw);
+                    long p0 = System.nanoTime();
                     if (SteeringKeys.record(DEVICE_NAME, raw, code, layout.label(raw), value)) {
                         logLater("first key on '" + DEVICE_NAME + "': raw=" + raw + " key=" + code
                                 + " label=" + layout.label(raw));
                     }
                     KeyFlow.Verdict verdict = flow.decide(raw, value, evMs, SystemClock.uptimeMillis(),
                             code >= 0 && boundCodes.contains(code));
+                    tPre = (System.nanoTime() - p0) / 1_000_000;
                     Bridge b = bridge;
                     boolean forward = verdict == KeyFlow.Verdict.FORWARD || verdict == KeyFlow.Verdict.TELL_AND_FORWARD;
                     String why = verdict.name().toLowerCase(java.util.Locale.ROOT);
@@ -448,7 +450,7 @@ public final class KeyGrabDaemon {
                 }
                 long total = SystemClock.elapsedRealtime() - now;
                 if (total > SLOW_ITERATION_MS) {
-                    logLater("slow iteration " + total + " ms: read=" + tRead
+                    logLater("slow iteration " + total + " ms: read=" + tRead + " pre=" + tPre
                             + " decide=" + tDecide + " forward=" + tForward + " (" + what + ")");
                 }
             }
