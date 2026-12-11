@@ -31,6 +31,16 @@ public class PreheatArrivalTest {
             assertFalse(tick(at, -55, true, OFF));
     }
 
+    @Test public void onlyPendingPreheatReconnectsNeedFasterObservation() {
+        assertTrue(PreheatArrival.watchConnection(SESSION, true, false, "attempt_accepted"));
+        assertFalse(PreheatArrival.watchConnection(SESSION, true, true, "attempt_accepted"));
+        assertFalse(PreheatArrival.watchConnection(SESSION, false, false, "attempt_accepted"));
+        assertFalse(PreheatArrival.watchConnection(OFF, true, false, "attempt_accepted"));
+        assertFalse(PreheatArrival.watchConnection(-2, true, false, "attempt_accepted"));
+        assertFalse(PreheatArrival.watchConnection(SESSION, true, false, "profile_busy"));
+        assertFalse(PreheatArrival.watchConnection(SESSION, true, false, "connection_timeout"));
+    }
+
     @Test public void actualOffDepartureSurvivesLongDisconnectionAndRemoteStart() throws Exception {
         away(1000);
         // Actual disconnected cadence is three seconds. The phone stays away through remote start.

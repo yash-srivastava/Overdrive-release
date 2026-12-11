@@ -105,7 +105,9 @@ With this option enabled, a trusted phone must show sustained weak connected Awa
 before reaching Near. The minimum Away time is the configured Near dwell with a
 two-second floor. The approach can begin before heating starts. Ending heating while
 the phone stays beside the car does not create another arrival, and a short Bluetooth
-dropout on its own does not establish Away.
+dropout on its own does not establish Away. During verified preconditioning, an accepted
+Bluetooth reconnect request is checked at the connected sampling interval while it is
+pending. This does not shorten the retry interval or count a request as a connection.
 OverDrive records the used session before dispatch so restarting it cannot grant
 another unlock for the same session. Pairing, safe zones and Learning mode still apply.
 

@@ -335,6 +335,7 @@ public final class RemoteAccessApiHandler {
         boolean usingPreheatArrival;
         final PreheatArrival preheatArrival;
         String lastDiagnostic = "";
+        String lastConnectionTransition = "";
         long nextDiagnosticAt;
         // 18 Oct multi-phone bookkeeping (daemon side; survives evaluator resets and signal revocation).
         long generationStartedElapsedMs = -1;   // first accepted observation of the current source instance
@@ -1035,6 +1036,11 @@ public final class RemoteAccessApiHandler {
         // sampling beyond its freshness window. Reuse this existing HTTP worker.
         JSONObject reply = new JSONObject().put("success", true);
         if (visitId != 0 || relockOwed) reply.put("poweredVisitActive", true);
+        JSONObject attempt = sample.optJSONObject("reconnect");
+        if (trackArrival && PreheatArrival.watchConnection(preheatSession, settings.optBoolean("unlockEnabled"),
+                sample.optBoolean("connected"), attempt == null ? "" : attempt.optString("reason"))) {
+            reply.put("watchPreheatConnection", true);
+        }
         if (safeZoneReply) reply.put("safeZoneBluetoothDisable", safeZoneBluetoothDisable)
                 .put("safeZoneBluetoothDirectiveAtElapsedMs", safeZoneBluetoothDirectiveAtElapsedMs);
         HttpResponse.sendJson(out, reply.toString());
@@ -2717,6 +2723,16 @@ public final class RemoteAccessApiHandler {
                                            boolean eligible, int power, long now) {
         JSONObject reconnect = sample.optJSONObject("reconnect");
         logReconnectDetail(phone, reconnect, now);
+        String connection = "native=" + diagnosticCode(sample.optString("connectionState"))
+                + " radioKnown=" + diagnosticBoolean(sample, "radioReadKnown")
+                + " radioOn=" + diagnosticBoolean(sample, "radioOn")
+                + " rssiAvailable=" + (sample.opt("rawRssi") instanceof Number)
+                + " evaluator=" + (phone.poweredVisitId != 0 ? "powered" : phone.usingPreheatArrival ? "approach" : "ordinary");
+        // Keep ordinary RSSI fluctuations on the existing log budget.
+        String transition = phone.preheatSession > 0
+                ? connection + " reason=" + diagnosticCode(evaluated.reason) : "";
+        boolean changedConnection = !transition.equals(phone.lastConnectionTransition);
+        phone.lastConnectionTransition = transition;
         String diagnostic = "connected=" + sample.optBoolean("connected")
                 + " reason=" + diagnosticCode(evaluated.reason)
                 + " state=" + evaluated.state.name() + " eligible=" + eligible
@@ -2731,10 +2747,10 @@ public final class RemoteAccessApiHandler {
                 + " disconnectedForMs=" + evaluated.disconnectedForMs
                 + " arrivalCandidate=" + evaluated.arrivalCandidate + " lockCandidate=" + evaluated.lockCandidate
                 + " evidence=" + diagnosticCode(evaluated.evidenceKind)
-                + " connectionKnown=" + evaluated.connectionKnown
-                + " radioKnown=" + diagnosticBoolean(phone.signal, "radioReadKnown")
-                + " radioOn=" + evaluated.radioOn;
-        if (diagnostic.equals(phone.lastDiagnostic) || now < phone.nextDiagnosticAt) return;
+                + " connectionKnown=" + diagnosticBoolean(sample, "connectionReadKnown")
+                + " evaluatorConnectionKnown=" + evaluated.connectionKnown + " " + connection
+                + " preheatSessionActive=" + (phone.preheatSession > 0);
+        if (diagnostic.equals(phone.lastDiagnostic) || (!changedConnection && now < phone.nextDiagnosticAt)) return;
         phone.lastDiagnostic = diagnostic;
         phone.nextDiagnosticAt = now + 30_000;
         int index = 1;

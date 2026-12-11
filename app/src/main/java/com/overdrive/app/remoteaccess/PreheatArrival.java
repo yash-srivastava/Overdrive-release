@@ -8,6 +8,10 @@ public final class PreheatArrival {
         evaluator = new ProximityEvaluator(config.forRssiArrival());
     }
 
+    public static boolean watchConnection(long session, boolean unlockEnabled, boolean connected, String reason) {
+        return session > 0 && unlockEnabled && !connected && "attempt_accepted".equals(reason);
+    }
+
     public void resetEvidence() {
         evaluator.reset();
     }
