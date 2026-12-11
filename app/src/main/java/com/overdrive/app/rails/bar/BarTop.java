@@ -30,7 +30,8 @@ import java.util.Objects;
  * meanwhile, so the band stays aside while one shows). Leaving our home, whose own window hid the status bar, the band
  * stays aside as for the home until a read names the arriving app's window, so an app hiding the status bar by its
  * window's flag alone never gets the band for a moment: {@link #LEAVE_WAIT_MS} at most, longer only while that app's
- * splash is up ({@link #LEAVE_STARTING_MS}).
+ * splash is up ({@link #LEAVE_STARTING_MS}). The status bar's frame is read again on a display change, as the band
+ * comes up or back, and as the screen comes on: it may have moved or changed size while the band was off or away.
  *
  * <p>The bar's state thread; Android behind {@link Platform}, so it runs on the JVM in tests.
  */
@@ -192,6 +193,11 @@ final class BarTop {
     // ── Readings ─────────────────────────────────────────────────────────────────────────────────────────────────
     @Nullable private Rect frame;
     private int frameRound;
+    /** When the status bar's frame was last read (-1: never). */
+    private long frameReadAt = -1L;
+    /** The last displays dump and when it was read: a frame read a moment after a policy read takes it again. */
+    @Nullable private String lastDisplays;
+    private long lastDisplaysAt = -1L;
     private int pull = TopDumps.PULL_CLOSED;
     /** The pull-down was open and hasn't read closed since. */
     private boolean pullCycle;
@@ -343,6 +349,8 @@ final class BarTop {
     void onScreen(boolean on) {
         if (screenOn == on) return;
         screenOn = on;
+        // (Nothing is read while the screen is off: the status bar may have moved or changed size meanwhile.)
+        if (on && bandOn() && !frameFresh()) readFrame("screen on");
         if (on && !home) fullscreenSoon(FULLSCREEN_CONFIRM_MS);
         evaluate(on ? "screen on" : "screen off");
     }
@@ -480,8 +488,9 @@ final class BarTop {
             fail(sdk, "Android SDK " + p.sdk() + " (the band runs on 10 to 13)");
             return;
         }
-        String displays = p.displays();
+        String displays = rememberDisplays(p.displays());
         String windows = p.windows(null);
+        frameReadAt = p.now();
         if (displays == null || windows == null) {
             if (++checkTries < CHECK_TRIES) {
                 p.post(retryCheck, CHECK_RETRY_MS);
@@ -583,9 +592,18 @@ final class BarTop {
         return enabled || debugCover;
     }
 
+    /** The band is on and checked here (or being checked): its frame is kept read. */
+    private boolean bandOn() {
+        return on() && !supportFailed() && (support == BarContract.TOP_OK || checking);
+    }
+
+    /** The window would be up if the status bar's frame is known. */
+    private boolean windowCouldShow() {
+        return bandOn() && (attached || debugCover);
+    }
+
     private boolean windowWanted() {
-        return on() && !supportFailed() && (support == BarContract.TOP_OK || checking) && (attached || debugCover)
-                && frame != null;
+        return windowCouldShow() && frame != null;
     }
 
     private TopDecision.TopInputs inputs() {
@@ -608,10 +626,14 @@ final class BarTop {
     private void evaluate(@NonNull String why) {
         if (openingBy == OPENING_SYSTEM && p.now() >= openingUntil) openingBy = OPENING_NONE;
         int a = TopDecision.aside(inputs());
-        if (a == BarContract.TOP_ASIDE_NONE && aside != BarContract.TOP_ASIDE_NONE && !fresh()) {
-            // Before the band comes back: the pull-down and BYD's overlays, which every other check reads past.
-            readPull();
-            readOverlay();
+        if (a == BarContract.TOP_ASIDE_NONE && aside != BarContract.TOP_ASIDE_NONE) {
+            // Before the band comes back: the status bar's frame (it may have moved or changed size while the band was
+            // away), the pull-down and BYD's overlays, which every other check reads past.
+            if (!frameFresh()) readFrame("the band comes back");
+            if (!fresh()) {
+                readPull();
+                readOverlay();
+            }
             a = TopDecision.aside(inputs());
         }
         apply(a, why);
@@ -624,6 +646,11 @@ final class BarTop {
                     + ")");
             aside = a;
             changed = true;
+        }
+        if (!windowShown && windowCouldShow() && !frameFresh()) {
+            // Coming up (turned on, a launcher back, or the frame lost): the status bar as it is now, which may have
+            // moved or changed size while the band was off and read nothing.
+            readFrame("the band comes up");
         }
         boolean want = windowWanted();
         if (want) {
@@ -803,27 +830,48 @@ final class BarTop {
         @Override
         public void run() {
             if (!on() || supportFailed() || (support == BarContract.TOP_UNCHECKED && !checking)) return;
-            String displays = p.displays();
-            boolean readable = displays != null;
-            Rect f = readable ? TopDumps.insetsStatusBarFrame(displays) : null;
-            if (readable && f == null) {
-                String bar = p.windows(TopDumps.STATUS_BAR);
-                readable = bar != null;
-                if (readable) f = TopDumps.statusBarFrame(bar);
-            }
-            // (Unreadable: as it was. Read and gone: no band, BYD's bar.)
-            if (readable && !TopDumps.same(f, frame)) {
-                p.log("Bar top: status bar now " + TopDumps.describe(f) + " (was " + TopDumps.describe(frame) + ")");
-                frame = f != null ? TopDumps.copy(f) : null;
-                if (f == null) overlay = false;
-                stateDirty = true;
-                evaluate("status bar frame");
-            }
+            if (readFrame("display changed")) evaluate("status bar frame");
             if (++frameRound < FRAME_CHECKS_MS.length) {
                 p.post(this, FRAME_CHECKS_MS[frameRound] - FRAME_CHECKS_MS[frameRound - 1]);
             }
         }
     };
+
+    private boolean frameFresh() {
+        return frameReadAt >= 0L && p.now() - frameReadAt < FRESH_MS;
+    }
+
+    /** d, kept as the last displays dump (null too). */
+    @Nullable
+    private String rememberDisplays(@Nullable String d) {
+        lastDisplays = d;
+        lastDisplaysAt = p.now();
+        return d;
+    }
+
+    /**
+     * The status bar's frame read now (a displays dump read a moment ago is taken again). Unreadable: as it was; read
+     * and gone: no band, BYD's bar. True when it changed, and the band is laid out on it at the next decision.
+     */
+    private boolean readFrame(@NonNull String why) {
+        String displays = lastDisplays != null && lastDisplaysAt >= 0L && p.now() - lastDisplaysAt < FRESH_MS
+                ? lastDisplays : rememberDisplays(p.displays());
+        boolean readable = displays != null;
+        Rect f = readable ? TopDumps.insetsStatusBarFrame(displays) : null;
+        if (readable && f == null) {
+            String bar = p.windows(TopDumps.STATUS_BAR);
+            readable = bar != null;
+            if (readable) f = TopDumps.statusBarFrame(bar);
+        }
+        frameReadAt = p.now();
+        if (!readable || TopDumps.same(f, frame)) return false;
+        p.log("Bar top: status bar now " + TopDumps.describe(f) + " (was " + TopDumps.describe(frame) + "; " + why
+                + ")");
+        frame = f != null ? TopDumps.copy(f) : null;
+        if (f == null) overlay = false;
+        stateDirty = true;
+        return true;
+    }
 
     // ── Fullscreen ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -886,7 +934,7 @@ final class BarTop {
      */
     private void readPolicy() {
         long at = p.now();
-        String d = p.displays();
+        String d = rememberDisplays(p.displays());
         BarSystem.TopWindow t = null;
         if (d != null) {
             BarSystem.TopWindowLines lines = new BarSystem.TopWindowLines(0, true);

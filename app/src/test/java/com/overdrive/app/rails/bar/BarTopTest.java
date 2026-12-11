@@ -378,6 +378,53 @@ public class BarTopTest {
     }
 
     @Test
+    public void frameChangedWhileOff_relaysOutOnShow() {
+        // The band turned off; the display changes meanwhile (a new density, say), and nothing is read while off.
+        Unit u = up();
+        u.top.setSpec(false);
+        assertFalse(u.shown);
+        u.status = TopDumps.rect(0, 0, 1920, 84);
+        u.top.onDisplayChanged();
+        u.advance(3_000L);
+        // On again: the window comes up on the status bar as it is now, and the launcher hears where that is.
+        u.top.setSpec(true);
+        assertTrue(u.shown);
+        assertEquals("[0,0][1920,84]", TopDumps.describe(u.shownFrame));
+        u.top.onTrusted(true);
+        u.top.onFirstFrame();
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertEquals("[0,0][1920,84]", TopDumps.describe(u.shownFrame));
+        assertEquals(84, state(u.top).topBottom);
+    }
+
+    @Test
+    public void frameChangedWhileAside_relaysOutOnShow() {
+        // Aside for our home a while; the status bar changes with no display change heard.
+        Unit u = up();
+        u.top.onForeground(HOME, true, false);
+        u.advance(1_000L);
+        u.status = TopDumps.rect(0, 0, 1920, 48);
+        u.top.onForeground(APP, false, false);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertEquals("[0,0][1920,48]", TopDumps.describe(u.shownFrame));
+        assertEquals(48, state(u.top).topBottom);
+    }
+
+    @Test
+    public void frameChangedWhileScreenOff_relaysOutOnScreenOn() {
+        Unit u = up();
+        u.top.onScreen(false);
+        u.status = TopDumps.rect(0, 0, 1920, 84);
+        u.reads.clear();
+        u.advance(30_000L);
+        assertTrue("nothing read while the screen is off: " + u.reads, u.reads.isEmpty());
+        u.top.onScreen(true);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertEquals("[0,0][1920,84]", TopDumps.describe(u.shownFrame));
+        assertEquals(84, state(u.top).topBottom);
+    }
+
+    @Test
     public void screenOffOn_noReadsWhileOff_showsAfter() {
         Unit u = up();
         u.top.onScreen(false);
