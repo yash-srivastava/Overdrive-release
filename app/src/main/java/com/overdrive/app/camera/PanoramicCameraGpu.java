@@ -1830,6 +1830,11 @@ public class PanoramicCameraGpu {
                 }
 
                 @Override
+                public void onNoVideoEvent(int eventType) {
+                    noteByd100fNoVideoEvent(eventType);
+                }
+
+                @Override
                 public void onCameraError(int eventType) {
                     // Camera HAL error — but only restart if frames have actually stopped.
                     // On DiLink5.0, event 8 fires immediately after camera open (after event 1004)
@@ -5621,12 +5626,21 @@ public class PanoramicCameraGpu {
         // BYD100F (#1911): a stood-down camera stays closed, before the AVC warmup, until a
         // fresh trigger. A trigger already seen makes this open the one attempt; otherwise the
         // watchdog runs it once the trigger comes.
+        if (byd100fRecovery) {
+            // #1911: a daemon restarted in the same parked cycle keeps the power-down hold.
+            String restored = Byd100fCameraRecovery.restorePowerDownAfterRestart(
+                CameraDaemon.admittedAccOffHint(), android.os.SystemClock.elapsedRealtime());
+            if (restored != null) logger.warn(restored);
+        }
         if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {
             String resumed = Byd100fCameraRecovery.pollStandDownResume(
                 android.os.SystemClock.elapsedRealtime());
             if (resumed == null) {
-                logger.info("Camera open skipped — dead camera stood down until ACC ON, a gear"
-                    + " change or an unlock (BYD100F)");
+                logger.info(Byd100fCameraRecovery.isPoweredDown()
+                    ? "Camera open skipped — the car powered the cameras down while parked;"
+                        + " closed until ACC ON (BYD100F)"
+                    : "Camera open skipped — dead camera stood down until ACC ON, a gear"
+                        + " change or an unlock (BYD100F)");
                 return;
             }
             logger.info("Camera stand-down over (" + resumed
@@ -10259,6 +10273,12 @@ public class PanoramicCameraGpu {
                 + " leaving it closed (no reopen, rebuild or " + FactoryCameraView.PACKAGE
                 + " launch) until ACC ON, a gear change or an unlock");
         }
+        closeCameraForStandDown();
+        return true;
+    }
+
+    /** GL thread, BYD100F: the stand-down's one clean close (no reopen follows). */
+    private void closeCameraForStandDown() {
         AvcHalWarmup.cancelRecoveryLaunch();
         if (cameraObj != null) {
             // Same bare close as the ACC ON reopen: the recorder and stream stay attached and
@@ -10271,7 +10291,55 @@ public class PanoramicCameraGpu {
             }
             logger.info("Camera closed for the stand-down");
         }
-        return true;
+    }
+
+    // GL-thread state for the parked power-down check (#1911).
+    private long byd100fPowerDownCheckOpenSeq = -1L;
+    private long byd100fPowerDownAliveLoggedOpenSeq = -1L;
+
+    /**
+     * Event-callback thread, BYD100F only (#1911). Event 3/5 while parked: the car is powering
+     * the AVM cameras down. Unless frames keep coming, close the camera once and keep it closed
+     * (no reopen, rebuild or com.byd.avc launch) until ACC ON. Before this the frame-stall
+     * watchdog treated it as a HAL stall: 3 reopens, 2 AVC warm-ups and a rebuild within 50 s,
+     * the churn that leaves the vendor camera provider dead until a hard reset. Cheap: the events
+     * repeat about 5-10 times a second.
+     */
+    private void noteByd100fNoVideoEvent(int eventType) {
+        if (!Byd100fCameraRecovery.isParkedPowerDownEvent(byd100fRecovery,
+                CameraDaemon.admittedAccOffHint(), eventType)) {
+            return;  // ACC ON, unknown, or another head unit: existing recovery, unchanged
+        }
+        if (Byd100fCameraRecovery.isPoweredDown()) return;
+        final Handler handler = glHandler;
+        if (handler == null) return;
+        final long openSeq = cameraOpenSeq;
+        handler.post(() -> {
+            if (cameraOpenSeq != openSeq || byd100fPowerDownCheckOpenSeq == openSeq) return;
+            byd100fPowerDownCheckOpenSeq = openSeq;
+            final int framesAtEvent = frameCounter;
+            handler.postDelayed(() -> runByd100fPowerDownCheck(openSeq, framesAtEvent),
+                Byd100fCameraRecovery.POWER_DOWN_VERIFY_MS);
+        });
+    }
+
+    /** GL thread. */
+    private void runByd100fPowerDownCheck(long openSeq, int framesAtEvent) {
+        if (byd100fPowerDownCheckOpenSeq == openSeq) byd100fPowerDownCheckOpenSeq = -1L;
+        if (!running || cameraOpenSeq != openSeq || Byd100fCameraRecovery.isPoweredDown()) return;
+        if (!Boolean.TRUE.equals(CameraDaemon.admittedAccOffHint())) return;  // ACC came on
+        if (frameCounter != framesAtEvent) {
+            if (byd100fPowerDownAliveLoggedOpenSeq != openSeq) {
+                byd100fPowerDownAliveLoggedOpenSeq = openSeq;
+                logger.info("Camera event 3/5 while parked but frames still arriving — keeping"
+                    + " the camera (BYD100F)");
+            }
+            return;
+        }
+        if (Byd100fCameraRecovery.enterPowerDown(android.os.SystemClock.elapsedRealtime())) {
+            logger.warn(Byd100fCameraRecovery.POWER_DOWN_LOG);
+        }
+        closeCameraForStandDown();
     }
 
     /**
