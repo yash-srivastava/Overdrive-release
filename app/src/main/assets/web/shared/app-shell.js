@@ -107,7 +107,7 @@
         // ===== Settings ===== — surveillance + recording + notifications
         // are settings sub-destinations under SettingsFragment on native.
         { divider: true, label: 'Settings', i18n: 'nav.settings_group', svg: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>' },
-        { href: 'surveillance.html',                      i18n: 'nav.surveillance',   label: 'Surveillance',   svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
+        { href: 'surveillance.html',                      i18n: 'nav.surveillance',   label: 'Sentry',   svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
         { href: 'recording.html',                         i18n: 'surveillance.tab_recording', label: 'Recording', svg: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>' },
         { href: 'storage.html',                           i18n: 'recording.tab_storage', label: 'Storage', svg: '<path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/>' },
         { href: 'road-sense.html', advanced: true,        i18n: 'nav.road_sense',     label: 'RoadSense',      svg: '<path d="M3.2 20.2 L8.6 11 L15.4 11 L20.8 20.2 Z"/><path d="M12 12.4v1.3M12 15.7v1.6M12 18.7v1.1"/><path d="M12 3.2v2.4"/><path d="M12 7.6h.01"/>', svgExtra: 'stroke-linecap="round" stroke-linejoin="round"' },
@@ -219,7 +219,7 @@
             +     '</div>'
             +     '<div class="brand-text">'
             +       '<span class="brand-name" data-i18n="app.name">OverDrive</span>'
-            +       '<span class="brand-tagline" data-i18n="app.tagline">Surveillance System</span>'
+            +       '<span class="brand-tagline" data-i18n="app.tagline">Dashcam &amp; Sentry</span>'
             +       '<span class="brand-version" id="appVersion"></span>'
             +     '</div>'
             +   '</a>'
@@ -259,7 +259,7 @@
             +       '<span class="status-value" id="batteryValue">--</span>'
             +     '</div>'
             +     '<div class="status-row">'
-            +       '<span class="status-label" data-i18n="status.sentry">Surveillance</span>'
+            +       '<span class="status-label" data-i18n="status.sentry">Sentry</span>'
             +       '<span class="status-value" id="survStatus" data-i18n="status.off">OFF</span>'
             +     '</div>'
             +     '<div class="status-row">'

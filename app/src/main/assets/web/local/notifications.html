@@ -10,7 +10,7 @@
     <title data-i18n="app.notifications_title">Notifications - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=37"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <!--
       WebView detection MUST run before app-tabs.js builds the tab bar so
       we can filter OT_TABS to the Telegram-only flow on the head unit.
@@ -1300,7 +1300,7 @@
                             <div class="notif-head-text setting-stack">
                                 <h2 data-i18n="notif.min_importance">Minimum importance</h2>
                                 <p class="notif-section-sub setting-desc" data-i18n="notif.min_importance_sub">
-                                    A device-wide floor applied on top of the categories above. Raise it to silence lower-importance pushes in one place — e.g. "Warn and up" drops every Notice/Info push (routine surveillance, charging started/stopped) while keeping Alerts and Criticals. Off tiers are still recorded in the log.
+                                    A device-wide floor applied on top of the categories above. Raise it to silence lower-importance pushes in one place — e.g. "Warn and up" drops every Notice/Info push (routine Sentry alerts, charging started/stopped) while keeping Alerts and Criticals. Off tiers are still recorded in the log.
                                 </p>
                             </div>
                         </div>
@@ -1326,7 +1326,7 @@
                             <div class="notif-head-text setting-stack">
                                 <h2 data-i18n="notif.telegram">Telegram delivery</h2>
                                 <p class="notif-section-sub setting-desc" data-i18n="notif.telegram_sub">
-                                    Send surveillance events to a paired Telegram chat. Pair the bot in the Telegram daemon settings; toggles below decide which severities reach the chat. Off tiers are still recorded — only the message is suppressed.
+                                    Send Sentry events to a paired Telegram chat. Pair the bot in the Telegram daemon settings; toggles below decide which severities reach the chat. Off tiers are still recorded — only the message is suppressed.
                                 </p>
                             </div>
                         </div>
@@ -1424,7 +1424,7 @@
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.motion_text">Motion text alerts</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.motion_text_desc">Send a motion alert (text, plus the snapshot photo when one is available) when surveillance detects motion. Video clips have their own toggle below.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.motion_text_desc">Send a motion alert (text, plus the snapshot photo when one is available) when Sentry detects motion. Video clips have their own toggle below.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefMotionText" onchange="TelegramPrefs.save()">
@@ -1475,7 +1475,7 @@
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.parking_messages">Parking messages</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence under Surveillance settings.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, Sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence under Sentry settings.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefParkingMessages" onchange="TelegramPrefs.save()">
@@ -1561,9 +1561,9 @@
          v2TelegramTierGroup controls hooked into surveillance.js wiring
          keep firing without a per-page bridge. -->
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/notif-log.js?v=5"></script>
+    <script src="../shared/notif-log.js?v=6"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

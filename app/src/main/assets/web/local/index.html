@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=37"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <link rel="stylesheet" href="../shared/leaflet.css">
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
@@ -2748,7 +2748,7 @@
                             </div>
                         </div>
                         <div class="dash-hero-status">
-                            <a class="dash-chip" id="dashSurvChip" href="surveillance.html" data-ico="shield"><span class="dash-chip-text" data-i18n="dashboard.chip_surveillance_pending">Surveillance --</span></a>
+                            <a class="dash-chip" id="dashSurvChip" href="surveillance.html" data-ico="shield"><span class="dash-chip-text" data-i18n="dashboard.chip_surveillance_pending">Sentry --</span></a>
                             <a class="dash-chip alert is-live" id="dashRecChip" href="events.html" hidden><span class="dash-chip-text" data-i18n="dashboard.chip_recording">Recording</span></a>
                             <span class="dash-chip" id="dashGpsChip" data-ico="nav"><span class="dash-chip-text" data-i18n="dashboard.chip_gps_pending">GPS --</span></span>
                             <a class="dash-chip" id="dashConnChip" href="network.html" data-ico="wifi"><span class="dash-chip-text" data-i18n="dashboard.chip_network_pending">Network --</span></a>
@@ -4506,7 +4506,7 @@
                     ? 'dashboard.drive_detail_parked_sentry'
                     : 'dashboard.drive_detail_parked';
                 var detailFallback = status.gpuSurveillance
-                    ? 'Vehicle off · surveillance active'
+                    ? 'Vehicle off · Sentry active'
                     : 'Vehicle powered down';
                 var detailVars = null;
 
@@ -4776,7 +4776,7 @@
                     CONTINUOUS: ['recording.mode_continuous_name', 'Continuous'],
                     DRIVE_MODE: ['recording.mode_drive_name', 'Drive Mode'],
                     PROXIMITY_GUARD: ['recording.mode_proximity_name', 'Proximity Guard'],
-                    SURVEILLANCE: ['status.sentry', 'Surveillance']
+                    SURVEILLANCE: ['status.sentry', 'Sentry']
                 }[clip.kind];
                 if (mode) parts.push(tr(mode[0], mode[1]));
                 parts.push(clip.layout === 'dashcam'
@@ -4882,9 +4882,9 @@
                         ? tr('dashboard.chip_safe_zone_named', 'Safe zone · {name}', { name: status.safeZoneName })
                         : tr('dashboard.chip_safe_zone', 'Safe zone'), '', 'home');
                 } else if (status.gpuSurveillance) {
-                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_armed', 'Surveillance armed'), 'good is-live');
+                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_armed', 'Sentry armed'), 'good is-live');
                 } else {
-                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_off', 'Surveillance off'), '', 'shield-off');
+                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_off', 'Sentry off'), '', 'shield-off');
                 }
                 var recChip = document.getElementById('dashRecChip');
                 var isRecording = !!(status.recordingStatus && status.recordingStatus.isRecording);

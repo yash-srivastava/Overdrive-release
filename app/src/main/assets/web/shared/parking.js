@@ -37,7 +37,7 @@
         'parking.gps_fresh': 'GPS fresh', 'parking.gps_recent': 'GPS recent', 'parking.gps_stale': 'GPS stale · garage?', 'parking.gps_unknown': 'No GPS',
         'parking.sentry_armed': 'Sentry armed', 'parking.sentry_lock_wait': 'Waiting for lock', 'parking.sentry_pipeline_down': 'Camera off',
         'parking.sentry_suppressed_safe_zone': 'Safe zone', 'parking.sentry_suppressed_schedule': 'Outside schedule',
-        'parking.sentry_surveillance_off': 'Surveillance off', 'parking.sentry_vehicle_on_only': 'Vehicle-on only', 'parking.sentry_unknown': 'Sentry unknown',
+        'parking.sentry_surveillance_off': 'Sentry off', 'parking.sentry_vehicle_on_only': 'Vehicle-on only', 'parking.sentry_unknown': 'Sentry unknown',
         'parking.back': 'All sessions', 'common.nav_previous': 'Previous', 'common.nav_next': 'Next', 'parking.started': 'Parked', 'parking.ended': 'Returned', 'parking.duration': 'Duration',
         'parking.trigger': 'Return signal', 'parking.stills': 'Stills', 'parking.arrived': 'Arrived', 'parking.returned': 'Returned',
         'parking.no_stills': 'No stills for this session', 'parking.signage': 'Garage signage',
