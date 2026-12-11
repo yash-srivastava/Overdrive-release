@@ -234,15 +234,17 @@ final class BarTop {
         boolean hint = fullscreen;
         boolean homeNow = home || pkg == null;
         if (!Objects.equals(pkg, fg)) {
+            // The flag is the last app's until this one's own visibility comes (this one shows the status bar until its
+            // visibility or its window says otherwise), unless it changed with this very call: core reads who is in
+            // front when a visibility comes, so a new one that arrives with the app is that app's.
+            boolean hintNew = hint != visFull;
             fg = pkg;
             this.home = homeNow;
             visFull = hint;
-            // The flag is the last app's until this one's own visibility comes: this one shows the status bar until
-            // its visibility or its window says otherwise.
-            hintFull = false;
+            hintFull = hintNew && hint;
             policyFull = false;
             fullscreenRecheck = false;
-            this.fullscreen = false;
+            this.fullscreen = hintFull;
             fgAt = p.now();
             fsRound = 0;
             p.cancel(fullscreenCheck);

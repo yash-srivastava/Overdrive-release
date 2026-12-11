@@ -582,6 +582,23 @@ public class BarTopTest {
     }
 
     @Test
+    public void newAppsOwnVisibility_takenAtOnce_theLastAppsIgnored() {
+        Unit u = up();
+        // Core read who is in front as the visibility came: a new hint with a new app is that app's.
+        u.top.onForeground(VIDEO, false, true);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        u.top.onForeground(HOME, true, true);
+        assertEquals(BarContract.TOP_ASIDE_HOME, state(u.top).topAside);
+        // The home hides the status bar too; the next app's task notice repeats that flag: not this app's.
+        u.top.onForeground(APP, false, true);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        // Its own visibility then says the status bar shows: nothing changes.
+        u.top.onForeground(APP, false, false);
+        u.advance(BarTop.FULLSCREEN_CONFIRM_MS + 50L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    @Test
     public void headsUpOverFullscreen_staysAside() {
         Unit u = up();
         u.topFullscreen = APP;
