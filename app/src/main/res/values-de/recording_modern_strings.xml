@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">Aufnahmen werden geladen</string>
+    <string name="recording_library_refreshing">Aufnahmen werden aktualisiert</string>
+    <string name="recording_library_loading_more">Weitere Aufnahmen werden geladen</string>
+    <string name="recording_library_page_error">Weitere Aufnahmen konnten nicht geladen werden.</string>
+    <string name="recording_library_page_unavailable">Weitere Aufnahmen sind vorübergehend nicht verfügbar.</string>
+    <string name="recording_library_refresh_error">Aktualisierung fehlgeschlagen. Bereits geladene Aufnahmen werden angezeigt.</string>
+    <string name="recording_library_fatal_title">Aufnahmen konnten nicht geöffnet werden</string>
+    <string name="recording_library_fatal_body">Prüfen Sie den Aufnahmedienst und den Speicher und versuchen Sie es erneut.</string>
+    <string name="recording_library_select">Aufnahmen auswählen</string>
+    <string name="recording_library_open_filters">Aufnahmen filtern</string>
+    <string name="recording_library_clear_search">Ortssuche löschen</string>
+    <string name="recording_preview_details">Aufnahmedetails</string>
+    <string name="cd_expand_recording_details">Aufnahmedetails anzeigen</string>
+    <string name="cd_collapse_recording_details">Aufnahmedetails ausblenden</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. Aufnahme öffnen.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">Ausgewählt. Doppeltippen zum Abwählen.</string>
+    <string name="recording_item_not_selected_action">Nicht ausgewählt. Doppeltippen zum Auswählen.</string>
+    <string name="recording_item_select">%1$s auswählen</string>
+    <string name="recording_item_deselect">%1$s abwählen</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_player_unmute">Ton einschalten</string>
+    <string name="cd_player_mute_audio">Ton stummschalten</string>
+    <string name="video_player_buffering">Video wird geladen</string>
+    <string name="video_player_error_title">Diese Aufnahme kann nicht abgespielt werden</string>
+    <string name="video_player_error_decoder_hint">Während OverDrive aufnimmt, können der Head-Unit die Videodecoder ausgehen. Die Zeitleistenansicht kann diesen Clip dennoch abspielen, allerdings langsamer.</string>
+    <string name="video_player_error_body">Die Datei ist möglicherweise nicht verfügbar oder das Speichergerät wurde getrennt.</string>
+    <string name="video_player_retry">Erneut versuchen</string>
+    <string name="video_player_next">Nächste Aufnahme</string>
+    <string name="video_timeline_empty">Ereigniszeitleiste. Keine erkannten Ereignisse.</string>
+    <string name="video_timeline_events">Ereigniszeitleiste. %1$d erkannte Ereignisse. Tippen, um zum nächsten Ereignis zu springen.</string>
+    <string name="video_timeline_selected">%1$s-Ereignis um %2$s</string>
+</resources>
