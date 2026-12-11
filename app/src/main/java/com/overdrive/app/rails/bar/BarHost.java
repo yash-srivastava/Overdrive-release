@@ -778,7 +778,7 @@ public final class BarHost {
         ui.post(() -> {
             try {
                 windows.setCover(BarContract.SURFACE_BAR, false, false);
-                windows.removeAll();
+                windows.removeBottom();
                 windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop, touchable);
             } catch (Throwable t) {
                 state.post(() -> onWindowFailed(t));
@@ -1050,7 +1050,7 @@ public final class BarHost {
     }
 
     private final Runnable removeWindows = () -> {
-        if (windows != null) windows.removeAll();
+        if (windows != null) windows.removeBottom();
     };
 
     private void layoutBar() {
@@ -2301,6 +2301,16 @@ public final class BarHost {
         @Override
         public void systemUi(int visibility) {
             state.post(() -> onSystemUi(visibility));
+        }
+
+        @Override
+        public void topSystemUi(int visibility) {
+            // (The top band's controller comes with the next change.)
+        }
+
+        @Override
+        public void trusted(int id, boolean ok) {
+            if (!ok) log.warn("Bar: surface " + id + " not made a trusted overlay");
         }
     };
 
