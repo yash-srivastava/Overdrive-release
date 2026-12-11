@@ -35,6 +35,8 @@ object NavigationRailCatalog {
     const val NOTIFICATIONS = "notifications"
     const val NETWORK = "network"
     const val DIAGNOSTICS = "diagnostics"
+    /** Simple-mode rail shortcut to module faults; not in [customizableOptions]. */
+    const val MODULE_FAULTS = "module_faults"
 
     val customizableOptions: List<NavigationRailOption> = listOf(
         NavigationRailOption(ASSISTANT, R.string.rail_assistant, R.drawable.ic_smart_toy),

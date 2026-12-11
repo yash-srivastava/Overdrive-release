@@ -15,7 +15,11 @@ class DaemonLogGuidanceWebAssetTest {
         val api = readRepositoryFile("app/src/main/java/com/overdrive/app/server/LogsApiHandler.java")
 
         assertTrue(html.contains("send the tunnel you use"))
-        assertTrue(html.contains("send-logs.js?v=6"))
+        assertTrue(html.contains("send-logs.js?v=7"))
+        assertTrue(script.contains("logs.download"))
+        assertTrue(script.contains("/api/logs/download"))
+        assertTrue(api.contains("/api/logs/download"))
+        assertTrue(api.contains("downloadAvailable"))
         assertTrue(script.contains("res.descriptions"))
         assertTrue(script.contains("diag-component"))
         assertTrue(script.contains("diag-when"))
