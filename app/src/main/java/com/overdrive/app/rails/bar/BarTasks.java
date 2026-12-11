@@ -26,8 +26,9 @@ import java.util.List;
  * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms after the
  * last notice coalesces a transition's burst into one {@code getTasks} call. The bar also reads {@link #FIRST_READ_MS}
  * after a burst's first notice ({@code onEarly}), for the top band to know a new app in front at once: Android 13 sends
- * notices for most of a second while some apps open, which held the read back that long. The listener is a plain Binder that answers every ITaskStackListener call the same
- * way, so it works whatever methods this Android version's interface has.
+ * notices for most of a second while some apps open, which held the read back that long. The listener is a plain
+ * Binder that answers every ITaskStackListener call the same way, so it works whatever methods this Android version's
+ * interface has.
  * Bar state thread; {@link com.overdrive.app.foreground.ForegroundTracker} runs its own on its thread, for features
  * that need the app in front whether or not the bar is drawn.
  */

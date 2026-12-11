@@ -261,7 +261,8 @@ public final class HomeFront {
     /** The pill's wait for the band is over (it didn't say in time): the pill comes back. */
     private static final Runnable topWaitOver = () -> {
         if (topStatus.waitOver(android.os.SystemClock.uptimeMillis())) {
-            Log.i(TAG, "OverDrive's top band didn't say it shows the chips in " + TopStatus.GRACE_MS + " ms; the pill is back");
+            Log.i(TAG, "OverDrive's top band didn't say it shows the chips in " + TopStatus.GRACE_MS
+                    + " ms; the pill is back");
             tellTop();
         }
     };

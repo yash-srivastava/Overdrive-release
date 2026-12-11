@@ -1011,7 +1011,9 @@ public class BarTopTest {
 
     private static String timeline(Unit u, long since) {
         StringBuilder b = new StringBuilder();
-        for (long[] a : u.asides) if (a[0] >= since) b.append('+').append(a[0] - since).append(':').append(a[1]).append(' ');
+        for (long[] a : u.asides) {
+            if (a[0] >= since) b.append('+').append(a[0] - since).append(':').append(a[1]).append(' ');
+        }
         return b.toString();
     }
 
