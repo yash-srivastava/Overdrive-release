@@ -56,6 +56,10 @@ final class BarTop {
     private static final long FRESH_MS = 100L;
     /** BYD's voice assistant's overlays (the DiLink 3 dump has one at (100,30)). */
     static final String OVERLAY_PREFIX = "com.byd.vrassistant";
+    /** An open from the band failed both ways: the band stays aside this long, BYD's own bar right there to swipe. */
+    static final long PULL_FAILED_ASIDE_MS = 60_000L;
+    /** Opens from the band failed this many times in a row: the band is off until core restarts. */
+    static final int PULL_FAILURES_OFF = 2;
 
     /** Android, as the band needs it. Every call on the bar's state thread. */
     interface Platform {
@@ -158,6 +162,10 @@ final class BarTop {
     private boolean pullCycle;
     private int openingBy = OPENING_NONE;
     private long openingUntil;
+    /** Opens from the band that failed both ways in a row (an open that worked starts it again). */
+    private int pullFailures;
+    /** After a failed open: aside until then (uptime ms), BYD's own bar shown under the band. */
+    private long pullAsideUntil = -1L;
     private boolean overlay;
     private long pullReadAt = -1L;
 
@@ -316,6 +324,7 @@ final class BarTop {
         Rect f = frame;
         if (!windowShown || support != BarContract.TOP_OK || f == null || pullDown.busy()) return;
         if (aside != BarContract.TOP_ASIDE_NONE && aside != BarContract.TOP_ASIDE_PULLDOWN) return;
+        if (failedAside()) return;
         p.log("Bar top: pull-down at x=" + x);
         openingBy = OPENING_OURS;
         evaluate("pull-down asked");
@@ -523,7 +532,7 @@ final class BarTop {
         in.headsUpCovered = false;
         in.support = support;
         in.pull = pull;
-        in.pullClosing = openingBy != OPENING_NONE || pullCycle;
+        in.pullClosing = openingBy != OPENING_NONE || pullCycle || failedAside();
         return in;
     }
 
@@ -634,10 +643,17 @@ final class BarTop {
         return openingBy != OPENING_NONE || pullCycle || pull == TopDumps.PULL_OPEN;
     }
 
+    /** A failed open keeps the band aside a while, BYD's own bar under it to swipe instead. */
+    private boolean failedAside() {
+        return pullAsideUntil >= 0L && p.now() < pullAsideUntil;
+    }
+
     private long watchDelay() {
         if (!windowShown || aside == BarContract.TOP_ASIDE_OFF || aside == BarContract.TOP_ASIDE_SCREEN_OFF) return -1L;
         if (pulling()) return PULL_WATCH_MS;
         if (aside == BarContract.TOP_ASIDE_NONE || aside == BarContract.TOP_ASIDE_OVERLAY) return WATCH_MS;
+        // After a failed open: whether BYD's own panel opens meanwhile (the band stays aside until it has closed).
+        if (failedAside()) return WATCH_MS;
         // Fullscreen kept while a heads-up showed: until it has gone.
         if (fullscreenRecheck) return WATCH_MS;
         return -1L;
@@ -815,6 +831,7 @@ final class BarTop {
         @Override
         public void opened() {
             openingBy = OPENING_NONE;
+            pullFailures = 0;
             p.log("Bar top: pull-down open");
             evaluate("pull-down open");
         }
@@ -830,9 +847,28 @@ final class BarTop {
         public void failed() {
             openingBy = OPENING_NONE;
             replayHold = false;
-            fail(BarContract.TOP_PULLDOWN_FAILED,
-                    "BYD's pull-down didn't open from the band (status bar service, then a replayed swipe)");
+            pullFailures++;
+            if (pullFailures >= PULL_FAILURES_OFF) {
+                fail(BarContract.TOP_PULLDOWN_FAILED, "BYD's pull-down didn't open from the band " + pullFailures
+                        + " times in a row (status bar service, then a replayed swipe)");
+                evaluate("pull-down failed");
+                return;
+            }
+            // Once: aside a while, so BYD's own bar is there to swipe; the next failure in a row turns the band off.
+            pullAsideUntil = p.now() + PULL_FAILED_ASIDE_MS;
+            p.cancel(failedAsideOver);
+            p.post(failedAsideOver, PULL_FAILED_ASIDE_MS);
+            p.log("Bar top: pull-down didn't open (" + pullFailures + " of " + PULL_FAILURES_OFF + "); aside "
+                    + (PULL_FAILED_ASIDE_MS / 1000L) + " s for BYD's own bar");
             evaluate("pull-down failed");
+        }
+    };
+
+    private final Runnable failedAsideOver = new Runnable() {
+        @Override
+        public void run() {
+            pullAsideUntil = -1L;
+            evaluate("aside after a failed pull-down over");
         }
     };
 }

@@ -385,8 +385,11 @@ public class BarTopTest {
         Unit u = up();
         u.expandOpens = false;
         u.swipeOpens = false;
+        // Twice in a row (see twoFailuresInARow_off): off.
         u.top.openPullDown(700);
         assertEquals(BarContract.TOP_ASIDE_PULLDOWN, state(u.top).topAside);
+        u.advance(BarTop.PULL_FAILED_ASIDE_MS + 5_000L);
+        u.top.openPullDown(700);
         u.advance(5_000L);
         BarState s = state(u.top);
         assertEquals(BarContract.TOP_PULLDOWN_FAILED, s.topSupport);
@@ -405,9 +408,83 @@ public class BarTopTest {
         assertEquals(BarContract.TOP_PULLDOWN_FAILED, state(u.top).topSupport);
     }
 
+    @Test
+    public void oneFailure_asideFor60s_thenBack() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.swipeOpens = false;
+        u.top.openPullDown(700);
+        // Both ways tried within about 2.3 s: the status bar service, then the replayed swipe.
+        u.advance(3_000L);
+        BarState s = state(u.top);
+        assertEquals("one failure doesn't turn the band off", BarContract.TOP_OK, s.topSupport);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, s.topAside);
+        assertTrue("the window stays, aside", u.shown);
+        assertFalse("BYD's own bar under it takes the touches", u.touchable);
+        u.advance(BarTop.PULL_FAILED_ASIDE_MS - 3_000L);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, state(u.top).topAside);
+        u.advance(3_000L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertTrue(u.touchable);
+        assertEquals(BarContract.TOP_OK, state(u.top).topSupport);
+    }
 
+    @Test
+    public void oneFailure_noOpenWhileAside() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.top.openPullDown(700);
+        u.advance(3_000L);
+        int injected = u.injections;
+        u.expandOpens = true;
+        u.top.openPullDown(700);
+        u.advance(3_000L);
+        assertEquals("a band aside opens nothing", injected, u.injections);
+        assertEquals(TopDumps.PULL_CLOSED, u.pull);
+    }
 
+    @Test
+    public void twoFailuresInARow_off() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.swipeOpens = false;
+        u.top.openPullDown(700);
+        u.advance(3_000L);
+        assertEquals(BarContract.TOP_OK, state(u.top).topSupport);
+        u.advance(BarTop.PULL_FAILED_ASIDE_MS);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        u.top.openPullDown(700);
+        u.advance(5_000L);
+        BarState s = state(u.top);
+        assertEquals(BarContract.TOP_PULLDOWN_FAILED, s.topSupport);
+        assertEquals(BarContract.TOP_ASIDE_OFF, s.topAside);
+        assertEquals(BarContract.PHASE_FAILED, s.topPhase);
+        assertNotNull(s.topReason);
+        assertFalse(u.shown);
+    }
 
+    @Test
+    public void anOpenThatWorked_startsTheCountAgain() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.swipeOpens = false;
+        u.top.openPullDown(700);
+        u.advance(BarTop.PULL_FAILED_ASIDE_MS + 3_000L);
+        // It works this time, and the panel closes.
+        u.expandOpens = true;
+        u.top.openPullDown(700);
+        u.advance(1_000L);
+        u.pull = TopDumps.PULL_CLOSED;
+        u.advance(1_000L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        // A failure again: the first in a row, aside, not off.
+        u.expandOpens = false;
+        u.top.openPullDown(700);
+        u.advance(5_000L);
+        assertEquals(BarContract.TOP_OK, state(u.top).topSupport);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, state(u.top).topAside);
+        assertTrue(u.shown);
+    }
 
     @Test
     public void pullDownReplay_waitsForTheBandsFingerUp() {
