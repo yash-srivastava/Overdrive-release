@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wgsetup_title">WireGuard-Einrichtung</string>
+    <string name="wgsetup_status_loading">Status wird geprüft…</string>
+    <string name="wgsetup_status_none">Noch keine Konfiguration</string>
+    <string name="wgsetup_status_stopped">Konfiguriert, Tunnel läuft nicht. Schalten Sie ihn in der Daemon-Liste ein.</string>
+    <string name="wgsetup_status_connected">Verbunden mit %1$s</string>
+    <string name="wgsetup_status_connecting">Verbinde mit %1$s…</string>
+    <string name="wgsetup_status_reloading">Neue Konfiguration wird angewendet…</string>
+    <string name="wgsetup_status_error">Fehler: %1$s</string>
+    <string name="wgsetup_status_unavailable">Status nicht verfügbar, der Daemon ist nicht erreichbar</string>
+    <string name="wgsetup_handshake_seconds">Letzter Handshake vor %1$ds</string>
+    <string name="wgsetup_handshake_minutes">Letzter Handshake vor %1$dm</string>
+    <string name="wgsetup_handshake_hours">Letzter Handshake vor %1$dh</string>
+    <string name="wgsetup_handshake_none">Noch kein Handshake</string>
+    <string name="wgsetup_detail_address">Tunneladresse: %1$s</string>
+    <string name="wgsetup_detail_routes">Routen: %1$s</string>
+    <string name="wgsetup_expose">Dashboard über WireGuard erreichbar</string>
+    <string name="wgsetup_expose_warning">Jeder Peer, der die Tunneladresse des Fahrzeugs erreichen kann, kann die Anmeldeseite öffnen. Beschränken Sie den Zugriff auf dem WireGuard-Server.</string>
+    <string name="wgsetup_expose_url">Dashboard: %1$s</string>
+    <string name="wgsetup_expose_failed">Dashboard-Einstellung konnte nicht geändert werden</string>
+    <string name="wgsetup_config_hint">Fügen Sie Ihre WireGuard-Konfiguration ein ([Interface] … [Peer] …)</string>
+    <string name="wgsetup_key_note">Der private Schlüssel verbleibt auf dem Fahrzeug und wird nie wieder angezeigt. Das Speichern einer neuen Konfiguration ersetzt die alte.</string>
+    <string name="wgsetup_paste">Einfügen</string>
+    <string name="wgsetup_import">Datei importieren</string>
+    <string name="wgsetup_phone">Vom Smartphone einrichten</string>
+    <string name="wgsetup_delete">Konfiguration löschen</string>
+    <string name="wgsetup_clipboard_empty">Die Zwischenablage ist leer</string>
+    <string name="wgsetup_import_failed">Diese Datei konnte nicht gelesen werden</string>
+    <string name="wgsetup_import_too_large">Diese Datei ist zu groß</string>
+    <string name="wgsetup_import_no_qr">In diesem Bild wurde kein QR-Code gefunden</string>
+    <string name="wgsetup_imported">Importiert. Prüfen Sie den Text und tippen Sie auf „Speichern“.</string>
+    <string name="wgsetup_import_pick_title">Konfigurationsdatei auswählen</string>
+    <string name="wgsetup_import_qr_picture">Bild eines QR-Codes…</string>
+    <string name="wgsetup_import_none_found">Keine .conf-Datei in Download, Documents oder Overdrive bzw. auf einem USB-Laufwerk gefunden. Kopieren Sie die Datei in den Hauptordner eines USB-Laufwerks oder nach Download und versuchen Sie es erneut.</string>
+    <string name="wgsetup_import_no_picker">Auf dieser Head-Unit ist keine Dateiauswahl verfügbar</string>
+    <string name="wgsetup_phone_title">Auf Ihrem Smartphone öffnen</string>
+    <string name="wgsetup_phone_steps">Scannen Sie den Code, melden Sie sich an und laden Sie die von Ihrem Router exportierte Konfiguration hoch oder fügen Sie sie ein. Das Smartphone muss das Fahrzeug erreichen können (gleiches WLAN oder Hotspot oder über einen aktiven Tunnel).</string>
+    <string name="wgsetup_phone_lan_note">Öffnen Sie dies nur in Ihrem eigenen WLAN oder im Fahrzeug-Hotspot.</string>
+    <string name="wgsetup_phone_no_url">Keine Adresse verfügbar. Verbinden Sie das Fahrzeug mit WLAN, schalten Sie den Hotspot ein oder starten Sie zuerst einen Tunnel.</string>
+    <string name="wgsetup_empty">Fügen Sie zuerst eine Konfiguration ein oder importieren Sie eine</string>
+    <string name="wgsetup_saved">WireGuard-Konfiguration gespeichert</string>
+    <string name="wgsetup_delete_title">WireGuard-Konfiguration löschen?</string>
+    <string name="wgsetup_delete_message">Die gespeicherte Konfiguration einschließlich des privaten Schlüssels wird entfernt und der Tunnel gestoppt.</string>
+    <string name="wgsetup_deleted">WireGuard-Konfiguration gelöscht</string>
+    <string name="wgsetup_delete_failed">Konfiguration konnte nicht gelöscht werden</string>
+</resources>

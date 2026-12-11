@@ -479,6 +479,8 @@ BYD.surveillance = {
         // race) or hit a transient daemon-not-ready window. Mirrors what
         // visibilitychange already does — same idempotent reload.
         var self = this;
+        // A live Simple/Advanced switch changes which tabs Apply covers.
+        window.addEventListener('od:ui-mode', function () { self.markChanged(); });
         document.addEventListener('ot-tabs:active-changed', function (ev) {
             self.markChanged();
             try {
@@ -930,11 +932,10 @@ BYD.surveillance = {
         }
         this._dirtyByTab = dirtyByTab;
 
-        // Apply button reflects the active tab only.
+        // Apply button reflects the active tab only; flat Simple shows every tab, so any of them.
         var btn = document.getElementById('btnApply');
         if (btn) {
-            var activeTab = this._activeTabId();
-            var activeIsDirty = !!dirtyByTab[activeTab];
+            var activeIsDirty = this._flatSimple() ? this.hasUnsavedChanges : !!dirtyByTab[this._activeTabId()];
             btn.disabled = !activeIsDirty;
             btn.classList.toggle('has-changes', activeIsDirty);
         }
@@ -1846,7 +1847,7 @@ BYD.surveillance = {
                 title: t('surveillance.usb_off_confirm_title', 'Turn off USB power?'),
                 body: t('surveillance.usb_off_confirm_body',
                     'The SD card shares the USB power rail, so it will be unpowered while parked. '
-                    + 'Surveillance will be switched to Internal storage so recording keeps working. '
+                    + 'Sentry will be switched to Internal storage so recording keeps working. '
                     + 'You can switch back to the SD card after turning USB power on again.'),
                 confirmLabel: t('surveillance.usb_off_confirm_ok', 'Turn off & use Internal'),
                 cancelLabel: t('common.cancel', 'Cancel'),
@@ -1934,7 +1935,7 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   if (alsoStorage) {
                       BYD.utils.toast(t('surveillance.usb_off_switched_internal',
-                          'USB power off — surveillance now records to Internal storage'), 'success');
+                          'USB power off — Sentry now records to Internal storage'), 'success');
                   } else {
                       const wakeOnly = self.config.keepUsbPowerControl === 'android_wake_only';
                       const msg = wakeOnly
@@ -2393,7 +2394,7 @@ BYD.surveillance = {
             self.config.byd100fParkedSentry = previous;
             if (BYD.utils && BYD.utils.toast) {
                 BYD.utils.toast(t('surveillance.byd100f_parked_sentry_confirm_unavailable',
-                    'Confirmation unavailable — parked surveillance was not enabled'), 'error');
+                    'Confirmation unavailable — Sentry while parked was not enabled'), 'error');
             }
             return;
         }
@@ -2421,7 +2422,7 @@ BYD.surveillance = {
             self.config.byd100fParkedSentry = previous;
             if (BYD.utils && BYD.utils.toast) {
                 BYD.utils.toast(t('surveillance.byd100f_parked_sentry_save_failed',
-                    'Could not save the parked surveillance setting'), 'error');
+                    'Could not save the Sentry while parked setting'), 'error');
             }
         });
     },
@@ -2443,9 +2444,9 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
                       ? t('surveillance.byd100f_parked_sentry_saved_on',
-                          'Parked surveillance enabled (applies from the next switch-off)')
+                          'Sentry while parked enabled (applies from the next switch-off)')
                       : t('surveillance.byd100f_parked_sentry_saved_off',
-                          'Parked surveillance disabled (applies from the next switch-off)');
+                          'Sentry while parked disabled (applies from the next switch-off)');
                   BYD.utils.toast(msg, 'success');
               }
           }).catch(function (error) {
@@ -2459,7 +2460,7 @@ BYD.surveillance = {
               self.applyByd100fParkedSentryUI();
               if (BYD.utils && BYD.utils.toast) {
                   const fallback = error && error.message
-                      ? error.message : 'Could not save the parked surveillance setting';
+                      ? error.message : 'Could not save the Sentry while parked setting';
                   BYD.utils.toast(t(
                       'surveillance.byd100f_parked_sentry_save_failed',
                       fallback), 'error');
@@ -3822,6 +3823,12 @@ BYD.surveillance = {
         return 'general';
     },
 
+    // Simple mode lays every tab of this page out at once (app-tabs.js, data-ot-flat-simple).
+    _flatSimple: function () {
+        return document.documentElement.getAttribute('data-od-ui') === 'simple'
+            && !!document.querySelector('.page-body[data-ot-flat-simple]');
+    },
+
     applySettings() {
         return this._enqueueWrite(() => this._applySettingsNow());
     },
@@ -3833,11 +3840,18 @@ BYD.surveillance = {
         btn.disabled = true;
 
         try {
-            const activeTab = this._activeTabId();
-            const fields = this._tabFieldMap[activeTab] || [];
+            // Flat Simple shows every tab, so Apply saves each dirty one, not just the remembered tab.
+            const flat = this._flatSimple();
+            const dirty = this._tabDirty();
+            const tabs = flat ? Object.keys(dirty).filter(t => dirty[t]) : [this._activeTabId()];
+            // Values as of the tap: an edit made while the requests below run is not marked saved.
+            const sent = JSON.parse(JSON.stringify(this.config));
+            // General and Detection share the surveillance config writer below.
+            const fields = [].concat(...tabs.filter(t => t !== 'oem' && t !== 'recording')
+                .map(t => this._tabFieldMap[t] || []));
             // Storage location + limit are saved on storage.html; every tab here
             // writes its own endpoint only.
-            if (activeTab === 'oem') {
+            if (tabs.indexOf('oem') >= 0) {
                 // OEM tab — write the chosen OEM surveillance mode through
                 // the dedicated endpoint. recording.html owns the OEM
                 // telemetry burn-in toggle; this page only flips the mode.
@@ -3860,7 +3874,8 @@ BYD.surveillance = {
                     try { await this.loadOemDashcam(); } catch (_) {}
                 }
                 if (oemErr) throw oemErr;
-            } else if (activeTab === 'recording') {
+            }
+            if (tabs.indexOf('recording') >= 0) {
                 // Recording tab — quality/codec/fps belong to the shared
                 // /api/settings/quality endpoint; pre/post-record buffers
                 // remain on the surveillance config writer. Sequential
@@ -3878,20 +3893,24 @@ BYD.surveillance = {
                 const survKeys = ['preRecordSeconds', 'postRecordSeconds'];
                 const committed = {};
                 let firstError = null;
+                // Only changed values are sent, as the General/Detection writer below does: codec, clip
+                // length and lens correction are shared with the dashcam page, so resending them would
+                // overwrite a change made there (or on another device) since this page loaded.
+                const changed = k => !this.savedConfig
+                    || JSON.stringify(this.config[k]) !== JSON.stringify(this.savedConfig[k]);
+                const pick = keys => keys.filter(changed).reduce((body, k) => {
+                    body[k] = this.config[k];
+                    return body;
+                }, {});
+                // ACC-off surveillance quality/fps (live-applied to a parked recording) plus the codec and
+                // clip length shared with the dashcam page; the endpoint only touches the fields it gets.
+                const qBody = pick(qualityKeys);
+                const sBody = pick(survKeys);
 
-                try {
-                    const qData = await this._fetchJson('/api/settings/quality', {
-                        // ACC-off surveillance knobs — server persists to
-                        // recording.surveillanceQuality / camera.surveillanceTargetFps
-                        // and live-applies to a running parked recording.
-                        surveillanceQuality: this.config.surveillanceQuality,
-                        surveillanceCameraFps: this.config.surveillanceCameraFps,
-                        // Shared with the dashcam page (device-compat + clip length).
-                        recordingCodec: this.config.recordingCodec,
-                        segmentDurationMinutes: this.config.segmentDurationMinutes
-                    });
+                if (Object.keys(qBody).length) try {
+                    const qData = await this._fetchJson('/api/settings/quality', qBody);
                     const rejected = (qData.rejected || []).map(r => r.field);
-                    qualityKeys.forEach(k => {
+                    Object.keys(qBody).forEach(k => {
                         if (rejected.indexOf(k) === -1) committed[k] = true;
                     });
                     if (rejected.length) {
@@ -3905,12 +3924,9 @@ BYD.surveillance = {
                 } catch (e) {
                     firstError = e;
                 }
-                try {
-                    await this._fetchJson('/api/surveillance/config', {
-                        preRecordSeconds: this.config.preRecordSeconds,
-                        postRecordSeconds: this.config.postRecordSeconds
-                    });
-                    survKeys.forEach(k => { committed[k] = true; });
+                if (Object.keys(sBody).length) try {
+                    await this._fetchJson('/api/surveillance/config', sBody);
+                    Object.keys(sBody).forEach(k => { committed[k] = true; });
                 } catch (e) {
                     if (firstError == null) firstError = e;
                 }
@@ -3918,8 +3934,9 @@ BYD.surveillance = {
                 // with the dashcam page slider). Persist via /api/settings/unified
                 // so the live listener fires and any reload of the recording
                 // page reads the same value.
-                try {
-                    var rs = (typeof this.config.rectifyStrength === 'number')
+                var rs = this.config.rectifyStrength;
+                if (changed('rectifyStrength')) try {
+                    rs = (typeof this.config.rectifyStrength === 'number')
                         ? this.config.rectifyStrength : 0;
                     if (rs < 0) rs = 0; if (rs > 100) rs = 100;
                     await this._fetchJson('/api/settings/unified', {
@@ -3938,8 +3955,10 @@ BYD.surveillance = {
                 // would clobber the dirty signal — skip it for this branch
                 // and short-circuit by re-throwing if we had any failure.
                 if (!this.savedConfig) this.savedConfig = {};
+                // The value sent, not the current one: an edit made while saving stays unsaved.
+                const sentValues = Object.assign({ rectifyStrength: rs }, qBody, sBody);
                 Object.keys(committed).forEach(k => {
-                    this.savedConfig[k] = this.config[k];
+                    this.savedConfig[k] = sentValues[k];
                 });
                 if (qualityKeys.some(k => committed[k])) this.refetchQualityOptions();
                 if (firstError) throw firstError;
@@ -3947,7 +3966,8 @@ BYD.surveillance = {
                 // generic "savedConfig = clone(config)" below doesn't
                 // overwrite our partial commit.
                 this._skipSavedConfigSnapshot = true;
-            } else {
+            }
+            if (fields.length) {
                 // Build a partial body containing only the active tab's DIRTY
                 // fields (config differs from the savedConfig baseline). The
                 // daemon's surveillance config endpoint is a partial-merge
@@ -4011,9 +4031,19 @@ BYD.surveillance = {
 
             // Recording-tab branch handles per-key savedConfig promotion
             // already; skip the blanket snapshot so a partial failure
-            // doesn't get overwritten with a clean copy.
-            if (!this._skipSavedConfigSnapshot) {
-                this.savedConfig = JSON.parse(JSON.stringify(this.config));
+            // doesn't get overwritten with a clean copy. Flat Simple only
+            // gets here once every dirty tab saved, so it snapshots all.
+            if (flat || !this._skipSavedConfigSnapshot) {
+                // Only the tabs sent become saved: another tab's pending edit keeps its old baseline
+                // (and stays unsaved) instead of being marked saved without being sent.
+                const prev = this.savedConfig || {}, next = JSON.parse(JSON.stringify(sent));
+                Object.keys(this._tabFieldMap).forEach(t => {
+                    if (tabs.indexOf(t) >= 0) return;
+                    (this._tabFieldMap[t] || []).forEach(k => {
+                        if (k in prev) next[k] = JSON.parse(JSON.stringify(prev[k])); else delete next[k];
+                    });
+                });
+                this.savedConfig = next;
             }
             this._skipSavedConfigSnapshot = false;
             this.hasUnsavedChanges = false;
@@ -4034,6 +4064,8 @@ BYD.surveillance = {
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
         } catch (e) {
             console.error('applySettings error:', e);
+            // Flat Simple can fail on a later tab after Recording set this.
+            this._skipSavedConfigSnapshot = false;
             btn.innerHTML = origText;
             btn.disabled = false;
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('surveillance.save_failed', {error: e.message || BYD.i18n.t('errors.generic')}), 'error');

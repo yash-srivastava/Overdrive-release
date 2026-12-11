@@ -180,7 +180,7 @@ public final class PoweredParkedCabin {
                 return null;
             }
             if (details != null) details.append("status:").append(value.getStatus()).append(",raw:").append(value.getValue())
-                    .append(",eventOffsetNs:").append(value.getTimestamp() == 0 ? "none" : value.getTimestamp() - baselineNs);
+                    .append(",timestampPresent:").append(value.getTimestamp() > 0);
             if (id != INFO && config.getChangeMode() != CarPropertyConfig.VEHICLE_PROPERTY_CHANGE_MODE_ONCHANGE) return null;
             return value.getValue() != null && propertyAvailable(id, area, value.getPropertyId(), value.getAreaId(),
                     value.getStatus(), value.getTimestamp(), SystemClock.elapsedRealtimeNanos()) ? value : null;

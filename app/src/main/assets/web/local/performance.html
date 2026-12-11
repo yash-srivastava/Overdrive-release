@@ -6,7 +6,7 @@
     <title data-i18n="app.performance_title">Performance - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=34"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <!--
       Bottom-tab manifest — performance dashboard splits into 4 tabs
       so the long single-scroll page stops being a wall of charts:
@@ -26,7 +26,7 @@
             { id: 'reset',   label: 'Reset',   i18n: 'performance.tab_reset',   svg: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', readOnly: true }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -1416,7 +1416,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="performance.cat_sentry_events">Sentry events</div>
-                                <div class="setting-desc" data-i18n="performance.cat_sentry_events_desc">Surveillance event clips and JSON sidecars</div>
+                                <div class="setting-desc" data-i18n="performance.cat_sentry_events_desc">Sentry event clips and JSON sidecars</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch"><input type="checkbox" data-cat="mediaSurveillance"><span class="toggle-slider"></span></label>
@@ -1455,7 +1455,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/performance.js?v=33"></script>

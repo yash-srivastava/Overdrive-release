@@ -42,10 +42,25 @@ class GlassCardView internal constructor(
     span: GlassSpan,
 ) : GlassWidgetView(context, cardEnv, ticker, DESIGN_W, DESIGN_H) {
 
+    /**
+     * The cells it spans. A new span lays the face out at the card's next layout, at the size that comes with it (a grid
+     * moves a card to a new span and a new size together): never first at the old size.
+     */
     var span: GlassSpan = span
-        set(v) { if (field != v) { field = v; relayout() } }
+        set(v) {
+            if (field == v) return
+            field = v
+            spanChanged = true
+            requestLayout()
+            invalidate()
+        }
 
     val shape: GlassShape get() = CardFace.shapeOf(span.cols, span.rows)
+
+    private val kindInfo = CardCatalog.kind(kind)
+
+    /** How much its face's contents grow at its [span] ([CardScale]): 1 at and below its kind's design size. */
+    val contentScale: Float get() = CardScale.of(kindInfo, span.cols, span.rows)
 
     var tokens: GlassCardTokens = GlassCardTokens.NIGHT
         set(v) { if (field !== v) { field = v; relayout() } }
@@ -71,7 +86,7 @@ class GlassCardView internal constructor(
      */
     val bare: Boolean get() = !style.glass && bareAllowed && !tokens.flat
 
-    private val bareAllowed = CardCatalog.kind(kind)?.styles?.contains(CardStyle.Option.GLASS) == true
+    private val bareAllowed = kindInfo?.styles?.contains(CardStyle.Option.GLASS) == true
 
     /** Device px per design px (the launcher's mock-to-screen scale). */
     var unit: Float = resources.displayMetrics.density
@@ -97,6 +112,9 @@ class GlassCardView internal constructor(
     private var laidY = Float.NaN
     private var laidW = 0
     private var laidH = 0
+    private var spanChanged = false
+    /** Device px per design px for the face as last laid out: [unit] times [contentScale]. */
+    private var faceUnit = unit
     private var data: GlassDataSource? = null
 
     init {
@@ -147,7 +165,7 @@ class GlassCardView internal constructor(
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         CardGlass.windowOffset(this, pos)
-        if (width != laidW || height != laidH || pos[0] != laidX || pos[1] != laidY) relayout()
+        if (spanChanged || width != laidW || height != laidH || pos[0] != laidX || pos[1] != laidY) relayout()
     }
 
     private fun relayout() {
@@ -156,8 +174,10 @@ class GlassCardView internal constructor(
         if (w <= 0 || h <= 0) return
         CardGlass.windowOffset(this, pos)
         laidW = w; laidH = h; laidX = pos[0]; laidY = pos[1]
+        spanChanged = false
         var t = tokens
-        glass.layout(w.toFloat(), h.toFloat(), t.radius * unit, t, unit, backdrop, pos[0], pos[1])
+        val radius = t.radius * unit
+        glass.layout(w.toFloat(), h.toFloat(), radius, t, unit, backdrop, pos[0], pos[1])
         val bare = this.bare
         if (bare) {
             bareLight = CardBare.lightInk(luminanceUnder(w, h), t)
@@ -167,7 +187,9 @@ class GlassCardView internal constructor(
         }
         laidBare = bare
         layoutGen++
-        face.configure(this, w.toFloat(), h.toFloat(), span.cols, span.rows, t, unit, cardEnv, style, bare)
+        // the face's contents grow with a card past its kind's design size; its glass keeps the host's unit
+        faceUnit = unit * contentScale
+        face.configure(this, w.toFloat(), h.toFloat(), span.cols, span.rows, t, faceUnit, cardEnv, style, bare, radius)
         data?.let { face.bind(it, GlassDataSource.ALL) }
         contentDescription = face.describe()
         invalidate()
@@ -251,7 +273,7 @@ class GlassCardView internal constructor(
             }
             return
         }
-        halo.bake(face, width, height, unit, bareLight)
+        halo.bake(face, width, height, faceUnit, bareLight)
         haloGen = layoutGen
         haloAt = now
     }

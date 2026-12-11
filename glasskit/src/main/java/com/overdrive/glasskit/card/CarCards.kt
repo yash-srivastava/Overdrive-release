@@ -233,7 +233,7 @@ class SentryFace(ctx: Context) : CardFace(ctx) {
     override fun draw(c: Canvas) {
         val nowMs = SystemClock.uptimeMillis()
         if (compact) {
-            drawFeedback(c, chipRect, t.radius * u, ID_ARM, nowMs)
+            drawFeedback(c, chipRect, cardRadius, ID_ARM, nowMs)
             icon.color = if (armed) t.accent else t.ink3
             val x = pad + 34f * u
             if (shape == GlassShape.PILL) {

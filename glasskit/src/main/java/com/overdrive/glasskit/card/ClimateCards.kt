@@ -16,7 +16,8 @@ private const val DEG = "°"
 /**
  * Climate (`climateW`): the set temperature, cabin and outside, and the quick controls: fan, seat heat, steering
  * heat and both defrosts. Each control sends its command and shows the requested state until the car confirms it;
- * the header chip switches the climate on or off.
+ * the header chip switches the climate on or off. seatcaps: the seat key is the driver's heating, its ventilation, or
+ * not there ([CardClimate.seatKey]), and the keys after it close up.
  */
 class ClimateFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.CLIMATE
@@ -37,6 +38,9 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
     private val chipRect = RectF()
     private val whole = RectF()
     private var shownBtns = 5
+    // seatcaps: the controls laid out, in order (ids: 0 fan, 1 seat, 2 steering, 3 and 4 the defrosts), for the seat key
+    private var order = buttonOrder(CardClimate.SEAT_KEY_HEAT)
+    private var seatKey = CardClimate.SEAT_KEY_HEAT
     // the state each control asked for, while its command is out (-1: none)
     private val want = IntArray(6) { -1 }
     // lv2-car2: a confirmed value outlasts the car's lagging reading (until the reading moves, or HOLD_MS)
@@ -62,17 +66,19 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
                 val bh = min(52f * u, h - padY * 2)
                 val gap = 8f * u
                 val bw = min(56f * u, bh * 1.1f)
-                // fan, seat and steering at the right, as many as the strip has room for
+                // fan, seat and steering at the right, as many as the strip has room for (seatcaps: without a seat key,
+                // the first three the card has)
                 val room = w - pad - (pad + 150f * u)
                 shownBtns = ((room + gap) / (bw + gap)).toInt().coerceIn(0, 3)
                 clearRegions()
+                for (b in btns) b.setEmpty()
                 var x = w - pad
                 for (i in shownBtns - 1 downTo 0) {
-                    btns[i].set(x - bw, (h - bh) / 2f, x, (h + bh) / 2f)
-                    region(i, btns[i])
+                    val id = order[i]
+                    btns[id].set(x - bw, (h - bh) / 2f, x, (h + bh) / 2f)
+                    region(id, btns[id])
                     x -= bw + gap
                 }
-                for (i in shownBtns until 5) btns[i].setEmpty()
             }
             else -> {
                 val square = shape == GlassShape.SQUARE
@@ -99,7 +105,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         val bh = min(56f * u, st.height(iBtn))
         val fanW = (14f + 28f + 8f + 14f) * u + text.measureText("7")
         // the mock's flex row: buttons shrink to fit, and drop off the end below 40 px
-        var n = 5
+        var n = order.size
         var bw = 60f * u
         while (n > 1) {
             bw = min(60f * u, (inner - fanW - gap * (n - 1)) / (n - 1))
@@ -109,11 +115,15 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         shownBtns = n
         val top = st.top(iBtn) + (st.height(iBtn) - bh) / 2f
         clearRegions()
+        for (b in btns) b.setEmpty()
         btns[0].set(pad, top, pad + fanW, top + bh)
         region(0, btns[0])
         var x = pad + fanW + gap
-        for (i in 1 until 5) {
-            if (i < n) { btns[i].set(x, top, x + bw, top + bh); region(i, btns[i]); x += bw + gap } else btns[i].setEmpty()
+        for (i in 1 until n) {
+            val id = order[i]
+            btns[id].set(x, top, x + bw, top + bh)
+            region(id, btns[id])
+            x += bw + gap
         }
     }
 
@@ -121,6 +131,15 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         val n = data.card(CardKeys.CLIMATE)
         if (n == s && n != null) return false
         s = n
+        // seatcaps: the seat key came, went or changed function: the row again, without the old key's ask
+        val key = n?.seatKey ?: CardClimate.SEAT_KEY_HEAT
+        if (key != seatKey) {
+            seatKey = key
+            order = buttonOrder(key)
+            want[1] = -1
+            wantUntil[1] = 0L
+            if (w > 0f) layout()
+        }
         rebuild()
         return true
     }
@@ -185,13 +204,16 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
                 rebuild()
             }
             1 -> {
-                val cur = if (want[1] >= 0) want[1] else c.seatHeatDriver.coerceAtLeast(0)
+                // seatcaps: the driver's heating, or ventilation where that is the seat key
+                if (seatKey == CardClimate.SEAT_KEY_NONE) return
+                val type = if (seatKey == CardClimate.SEAT_KEY_VENT) CardAction.SEAT_VENT else CardAction.SEAT_HEAT
+                val cur = if (want[1] >= 0) want[1] else reading(1, c).coerceAtLeast(0)
                 val next = if (cur >= SEAT_MAX) 0 else cur + 1
                 asking(1)
                 want[1] = next
                 actLatest(1) {
                     val level = want[1]
-                    if (level >= 0) act(1, CardAction(CardAction.SEAT_HEAT, 0, level)) { settled(1, it) }
+                    if (level >= 0) act(1, CardAction(type, 0, level)) { settled(1, it) }
                 }
                 invalidate()
             }
@@ -204,7 +226,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
     /** lv2-car2: the car's reading behind key [id] now. */
     private fun reading(id: Int, c: CardClimate): Int = when (id) {
         0 -> c.fan
-        1 -> c.seatHeatDriver
+        1 -> if (seatKey == CardClimate.SEAT_KEY_VENT) c.seatVentDriver else c.seatHeatDriver // seatcaps
         2 -> c.steering
         3 -> c.defrostFront
         4 -> c.defrostRear
@@ -254,7 +276,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         val live = cs.powered != NO || cs.on == YES
         when (shape) {
             GlassShape.PILL -> {
-                drawFeedback(c, whole, t.radius * u, ID_POWER, nowMs)
+                drawFeedback(c, whole, cardRadius, ID_POWER, nowMs)
                 val on = if (want[ID_POWER] >= 0) want[ID_POWER] == 1 else cs.on == YES
                 icon.color = if (on) t.accent else t.ink3
                 CardIcons.fan.draw(c, pad, padY, 24f * u, icon)
@@ -291,8 +313,10 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         val fan = if (want[0] >= 0) want[0] else cs.fan
         val climateOn = if (want[ID_POWER] >= 0) want[ID_POWER] == 1 else cs.on == YES
         drawCbtn(c, btns[0], CardIcons.fan, climateOn && fan > 0, warm = false, id = 0, nowMs = nowMs, label = if (climateOn) fanTxt else null, enabled = live || !climateOn)
-        val seat = if (want[1] >= 0) want[1] else cs.seatHeatDriver
-        if (!btns[1].isEmpty) drawCbtn(c, btns[1], CardIcons.seatHeat, seat > 0, warm = true, id = 1, nowMs = nowMs, level = seat.coerceAtLeast(0), levels = 3, enabled = live)
+        // seatcaps: the seat key's function, its glyph and tone (ventilation is cool, as the bar's key)
+        val vent = seatKey == CardClimate.SEAT_KEY_VENT
+        val seat = if (want[1] >= 0) want[1] else reading(1, cs)
+        if (!btns[1].isEmpty) drawCbtn(c, btns[1], if (vent) CardIcons.seatVent else CardIcons.seatHeat, seat > 0, warm = !vent, id = 1, nowMs = nowMs, level = seat.coerceAtLeast(0), levels = 3, enabled = live)
         if (!btns[2].isEmpty) drawCbtn(c, btns[2], CardIcons.steer, on(2, cs.steering), warm = true, id = 2, nowMs = nowMs, enabled = live)
         if (!btns[3].isEmpty) drawCbtn(c, btns[3], CardIcons.defrostF, on(3, cs.defrostFront), warm = true, id = 3, nowMs = nowMs, enabled = live)
         if (!btns[4].isEmpty) drawCbtn(c, btns[4], CardIcons.defrostR, on(4, cs.defrostRear), warm = true, id = 4, nowMs = nowMs, enabled = live)
@@ -300,12 +324,17 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
 
     private fun on(id: Int, state: Int) = if (want[id] >= 0) want[id] == 1 else state == YES
 
-    private companion object {
+    internal companion object {
         const val ID_POWER = 5
         /** lv2-car2: how long a confirmed value outlasts a reading that hasn't caught up. */
         const val HOLD_MS = 8_000L
         const val FAN_MAX = 7
         const val SEAT_MAX = 2
+        private val ORDER = intArrayOf(0, 1, 2, 3, 4)
+        private val ORDER_NO_SEAT = intArrayOf(0, 2, 3, 4)
+
+        /** seatcaps: the controls the card lays out for [seatKey], in order: the seat key's place closes up without one. */
+        fun buttonOrder(seatKey: Int): IntArray = if (seatKey == CardClimate.SEAT_KEY_NONE) ORDER_NO_SEAT else ORDER
     }
 }
 

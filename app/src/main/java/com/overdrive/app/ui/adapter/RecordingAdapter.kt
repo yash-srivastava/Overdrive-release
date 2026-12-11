@@ -57,6 +57,13 @@ class RecordingAdapter(
     /** LOCK_REST: a partly locked event's other video. */
     enum class SafeKeepAction { UPLOAD_NOW, LOCK, UNLOCK, OPEN_CLOUD, LOCK_REST }
 
+    /** "Show advanced options": one video of an event on its own. */
+    enum class VideoAction { SHARE_360, SHARE_FRONT, DELETE_360, DELETE_FRONT }
+
+    /** Set by the host from recordings.listAdvanced (off in Simple mode); the ⋮ of an event then offers [VideoAction]s. */
+    var advancedOptions = false
+    var onVideoAction: ((RecordingFile, VideoAction) -> Unit)? = null
+
     // SafeKeep pill state keyed by file name. Empty, with every pill hidden, while SafeKeep is off.
     var safeKeepEnabled = false
         private set
@@ -230,9 +237,25 @@ class RecordingAdapter(
                 if (restTitle != null) menu.add(restTitle)
                 menu.add(lockTitle)
             }
+            // Advanced options: each video of the event on its own, just above "Delete event".
+            // A submenu, so the car-screen menu still fits without scrolling "Delete event" out of view.
+            val videoActions = if (advancedOptions && event && onVideoAction != null) listOf(
+                R.string.action_event_share_360 to VideoAction.SHARE_360,
+                R.string.action_event_share_front to VideoAction.SHARE_FRONT,
+                R.string.action_event_delete_360 to VideoAction.DELETE_360,
+                R.string.action_event_delete_front to VideoAction.DELETE_FRONT,
+            ).associate { (res, action) -> anchor.context.getString(res) to action } else emptyMap()
+            if (videoActions.isNotEmpty()) {
+                val one = menu.addSubMenu(anchor.context.getString(R.string.action_event_one_video))
+                videoActions.keys.forEach { one.add(it) }
+            }
             if (includeDelete) menu.add(deleteTitle)
             if (menu.size() == 0) return
             setOnMenuItemClickListener { item ->
+                videoActions[item.title?.toString()]?.let {
+                    onVideoAction?.invoke(recording, it)
+                    return@setOnMenuItemClickListener true
+                }
                 when (item.title?.toString()) {
                     timelineTitle -> {
                         showInTimeline?.invoke(recording)

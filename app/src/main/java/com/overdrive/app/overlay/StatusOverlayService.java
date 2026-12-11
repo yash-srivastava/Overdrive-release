@@ -752,7 +752,8 @@ public class StatusOverlayService extends Service {
      * OverDrive's home in front ({@link HomeFront}): it shows the pill's segments as chips in its own header
      * ({@link com.overdrive.rails.bar.BarContract#ACTION_HOME_STATUS}), so the floating pill steps aside instead of
      * covering its clock and cards; the recording and microphone states stay on screen there. An older home that can't
-     * show them gets the floating pill, as any app does. Main thread.
+     * show them gets the floating pill, as any app does. So does the launcher's top band over apps while it shows the
+     * chips ({@link HomeFront#topShowsStatus}): the pill comes back the moment the band steps aside. Main thread.
      */
     private boolean homeListening = false;
     /** The chips the home was last sent; null: send whatever comes next (the home just came to the front). */
@@ -766,7 +767,13 @@ public class StatusOverlayService extends Service {
         if (!running.get()) return;
         // the home came to the front or changed what it shows: tell it the chips again, from a fresh poll
         sentHomeStatus = null;
-        if (state.front && state.showsStatus) removeOverlay();
+        if (HomeFront.pillAside()) {
+            removeOverlay();
+        } else if (overlayView == null) {
+            // the pill comes back at once from what the last poll read (the home left, or the band stopped showing
+            // the chips or didn't say in time), not a poll later
+            updateUI();
+        }
         rescheduleImmediatePoll();
     };
 
@@ -777,10 +784,9 @@ public class StatusOverlayService extends Service {
         HomeFront.ensure(this);
     }
 
-    /** The floating pill steps aside: OverDrive's home is in front and shows the chips itself. */
+    /** The floating pill steps aside: OverDrive's home in front, or its top band over the app, shows the chips. */
     private static boolean homeShowsChips() {
-        HomeFront.State s = HomeFront.state();
-        return s.front && s.showsStatus;
+        return HomeFront.pillAside();
     }
 
     /**
@@ -796,6 +802,37 @@ public class StatusOverlayService extends Service {
             Log.i(TAG, "home status " + chips);
         }
         sentHomeStatus = chips;
+        sendHomeStatus(chips);
+    }
+
+    /** After core's ask, when the chips go once more: the launcher's receiver may come up a moment after its band. */
+    private static final long HOME_STATUS_AGAIN_MS = 1_500L;
+
+    /**
+     * Core says the launcher (re)attached and draws its top band: a launcher that restarted has none of the chips, which
+     * otherwise go only as they change, so they go again now and once more a moment later. Any thread.
+     */
+    public static void sendHomeStatusAgain() {
+        StatusOverlayService s = activeInstance;
+        if (s == null) return;
+        s.handler.post(s.homeStatusAgain);
+        s.handler.removeCallbacks(s.homeStatusAgainLater);
+        s.handler.postDelayed(s.homeStatusAgainLater, HOME_STATUS_AGAIN_MS);
+    }
+
+    private final Runnable homeStatusAgain = () -> resendHomeStatus("the launcher's band (re)attached");
+    private final Runnable homeStatusAgainLater = () -> resendHomeStatus(null);
+
+    /** The chips last sent go again, at once (a fresh poll sends what changed since). Main thread. */
+    private void resendHomeStatus(@androidx.annotation.Nullable String why) {
+        if (!running.get() || !HomeFront.heard()) return;
+        com.overdrive.rails.bar.HomeStatus chips = sentHomeStatus;
+        if (chips == null) {
+            // Nothing sent yet (or a resend is due anyway): the next poll sends them.
+            rescheduleImmediatePoll();
+            return;
+        }
+        if (why != null) Log.i(TAG, "home status sent again (" + why + "): " + chips);
         sendHomeStatus(chips);
     }
 
@@ -1320,6 +1357,7 @@ public class StatusOverlayService extends Service {
         if (overlayView != null && windowManager != null) {
             try {
                 windowManager.removeView(overlayView);
+                Log.i(TAG, "Overlay window removed");
             } catch (Exception ignored) {}
             overlayView = null;
             appliedIconOpacity = -1;
@@ -2398,6 +2436,7 @@ public class StatusOverlayService extends Service {
         
         // lv2-fixcore: OverDrive's home in front shows the segments as chips in its own header; the pill would sit on
         // its clock and cards. It comes back at its own position as soon as the home leaves the front (or dies there).
+        // The same while the launcher's top band over apps shows them, until the band steps aside.
         publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
         if (homeShowsChips()) {
             removeOverlay();

@@ -33,9 +33,24 @@ public class AutomationActionRouteContractTest {
 
         for (Action action : actionMap(actionsField, actions).values()) {
             if (!(action instanceof ApiAction)) continue;
-            String path = (String) pathField.get(action);
-            assertTrue(action.getLabel().getId() + " is outside the automation allowlist: " + path,
-                    (Boolean) allowed.invoke(null, path));
+            // ApiAction fills its placeholders before the allowlist check: test every path it can send.
+            List<String> paths = new ArrayList<>();
+            paths.add((String) pathField.get(action));
+            for (Type variable : ((ApiAction) action).getVariables()) {
+                if (!(variable instanceof EnumType)) continue;
+                String placeholder = "${" + variable.getLabel().getId() + "}";
+                List<String> filled = new ArrayList<>();
+                for (String p : paths) {
+                    for (Label option : ((EnumType) variable).getOptions()) {
+                        filled.add(p.replace(placeholder, option.getId()));
+                    }
+                }
+                paths = filled;
+            }
+            for (String path : paths) {
+                assertTrue(action.getLabel().getId() + " is outside the automation allowlist: " + path,
+                        (Boolean) allowed.invoke(null, path));
+            }
         }
     }
 

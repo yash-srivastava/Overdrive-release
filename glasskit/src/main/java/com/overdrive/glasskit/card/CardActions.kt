@@ -43,6 +43,8 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
         const val AUTO = 27
         /** [arg] the fan level, 1..7: absolute, so the latest of rapid taps can go out alone. */
         const val FAN_SET = 28
+        /** seatcaps: [arg] seat (0 driver, 1 passenger), [arg2] ventilation level 0..2. */
+        const val SEAT_VENT = 29
 
         // charging and sentry
         /** [arg] the charge limit in percent. */
@@ -87,7 +89,7 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
         /** See [CardAction.toCar]. */
         fun toCar(type: Int): Boolean = when (type) {
             LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, WINDOWS_CLOSE, WINDOWS_VENT, FIND_CAR, FLASH_LIGHTS,
-            CLIMATE_POWER, FAN_STEP, TEMP_STEP, SEAT_HEAT, STEERING_HEAT, DEFROST, RECIRC, AUTO, FAN_SET,
+            CLIMATE_POWER, FAN_STEP, TEMP_STEP, SEAT_HEAT, SEAT_VENT, STEERING_HEAT, DEFROST, RECIRC, AUTO, FAN_SET,
             CHARGE_TARGET, BATTERY_WARM, SENTRY, RUN_SHORTCUT, APPLY_SEAT -> true
             else -> false
         }
@@ -95,7 +97,7 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
         fun name(type: Int): String = when (type) {
             LOCK -> "lock"; UNLOCK -> "unlock"; TRUNK_OPEN -> "trunk-open"; TRUNK_CLOSE -> "trunk-close"
             WINDOWS_CLOSE -> "windows-close"; WINDOWS_VENT -> "windows-vent"; FIND_CAR -> "find-car"; FLASH_LIGHTS -> "flash"
-            CLIMATE_POWER -> "climate-power"; FAN_STEP -> "fan-step"; FAN_SET -> "fan-set"; TEMP_STEP -> "temp-step"; SEAT_HEAT -> "seat-heat"
+            CLIMATE_POWER -> "climate-power"; FAN_STEP -> "fan-step"; FAN_SET -> "fan-set"; TEMP_STEP -> "temp-step"; SEAT_HEAT -> "seat-heat"; SEAT_VENT -> "seat-vent"
             STEERING_HEAT -> "steering-heat"; DEFROST -> "defrost"; RECIRC -> "recirc"; AUTO -> "auto"
             CHARGE_TARGET -> "charge-target"; BATTERY_WARM -> "battery-warm"; SENTRY -> "sentry"
             MEDIA_PLAY_PAUSE -> "play-pause"; MEDIA_NEXT -> "next"; MEDIA_PREV -> "prev"; MEDIA_OPEN -> "open-player"

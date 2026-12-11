@@ -236,7 +236,8 @@ class GlassWidgetsOverlayService : Service() {
     private var screenW = 0
     private var screenH = 0
     private var settings: Settings? = null
-    private var night: Boolean? = null
+    // the theme the widgets draw in now (main thread)
+    private var glassTheme: GlassTheme? = null
     private var snapshot: GlassWidgetsFeed.Snapshot? = null
     private var controls = GlassControlsView.State()
     private var road: GlassWidgetsFeed.Road? = null
@@ -245,6 +246,11 @@ class GlassWidgetsOverlayService : Service() {
     // mode, and off its app drawer and editors, which are in the same window (main thread)
     private var ourHome = false
     private val homeFront = HomeFront.Listener { s -> if (s.front != ourHome) { ourHome = s.front; refreshStack() } }
+    // OverDrive Launcher's theme (its look, accent and glass) came, changed or went: "auto" widgets follow it
+    private val launcherTheme = HomeFront.ThemeListener { _ -> if (!destroyed) settings?.let { applyTheme(it) } }
+    // Android 12+: the head unit blurs across windows now (off in power saving, or where the GPU can't)
+    private var crossBlur = false
+    private var blurListener: java.util.function.Consumer<Boolean>? = null
     private var offline = false
     private var lockHoldUntil = 0L
     private var climateHoldUntil = 0L
@@ -394,7 +400,13 @@ class GlassWidgetsOverlayService : Service() {
         wakeOn = try { registerReceiver(wakeReceiver, wakeFilter); true } catch (_: Exception) { false }
         HomeFront.ensure(this)
         HomeFront.addListener(homeFront)
+        HomeFront.addThemeListener(launcherTheme)
         ourHome = HomeFront.state().front
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // told at once and on every change: the launcher's blur goes behind the widgets only while it can draw
+            val l = java.util.function.Consumer<Boolean> { on -> if (!destroyed) { crossBlur = on; applyBlur() } }
+            try { windowManager.addCrossWindowBlurEnabledListener(mainExecutor, l); blurListener = l } catch (t: Throwable) { Log.w(TAG, "no blur listener: ${t.message}") }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -453,6 +465,11 @@ class GlassWidgetsOverlayService : Service() {
         destroyed = true
         if (instance === this) instance = null
         HomeFront.removeListener(homeFront)
+        HomeFront.removeThemeListener(launcherTheme)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) blurListener?.let { l ->
+            try { windowManager.removeCrossWindowBlurEnabledListener(l) } catch (_: Throwable) { }
+        }
+        blurListener = null
         running = false
         io?.removeCallbacksAndMessages(null)
         feed?.removeCallbacksAndMessages(null)
@@ -530,16 +547,35 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     private fun applyTheme(s: Settings) {
-        val n = GlassAppNight.of(this, s.theme).isNight()
-        if (n == night) return
-        night = n
-        env.theme = GlassTheme.of(n)
+        // the same theme again (made once per look) re-themes nothing
+        val t = GlassAppNight.theme(this, s.theme)
+        if (t === glassTheme) return
+        val was = glassTheme
+        glassTheme = t
+        if (was != null && (was.spec != null) != (t.spec != null)) {
+            Log.i(TAG, if (t.spec != null) "widgets follow the launcher's theme: $t" else "widgets back to their own theme: $t")
+        }
+        env.theme = t
         surface?.themeChanged()
         customRow { it.themeChanged() }
         // custom widgets' colour expressions read the theme: every one runs again
         bindCustom(animate = false, force = true)
         orb?.themeChanged()
         (picker?.getChildAt(0) as? GlassWidgetView)?.themeChanged()
+        applyBlur()
+    }
+
+    /**
+     * Android 12+: the launcher's glass blur behind the floating widgets ([GlassEnv.blurPx]) while its theme is theirs and
+     * the head unit blurs across windows; none otherwise (Android 10 and 11 only tint).
+     */
+    private fun applyBlur() {
+        val px = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && crossBlur) glassTheme?.blur ?: 0 else 0
+        if (px == env.blurPx) return
+        env.blurPx = px
+        Log.i(TAG, if (px > 0) "widgets blur behind at $px px" else "widgets: no blur behind")
+        surface?.envChanged()
+        customRow { it.envChanged() }
     }
 
     /** The floating shortcuts button, when chosen: a window of its own, over every app. */

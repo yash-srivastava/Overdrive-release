@@ -1,5 +1,6 @@
 package com.overdrive.app.remoteaccess;
 
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
@@ -25,7 +26,8 @@ public final class PoweredParkedRelock {
     private long started, doorEdge, unlockWriteExpires, firstLockedRead = -1;
     private long park, seat, lastCabinRead = -1;
     private int driverArea;
-    private boolean entrySeen, retrySave;
+    private boolean entrySeen;
+    private byte[] pendingSave;
     private long obligationStarted;
 
     public PoweredParkedRelock(File marker, String bootId, Consumer<String> log) {
@@ -80,7 +82,7 @@ public final class PoweredParkedRelock {
         entrySeen = false;
         firstLockedRead = -1;
         lastReset = null;
-        retrySave = !save();
+        queueSave();
     }
 
     boolean beginUnlock(String address, Object command, long now, long edge, long expires) {
@@ -90,10 +92,7 @@ public final class PoweredParkedRelock {
             return false;
         }
         stage = Stage.UNLOCK_REQUESTED;
-        if (!recordReturn(now, expires)) {
-            stage = Stage.LOCKED;
-            return false;
-        }
+        recordReturn(now, expires);
         doorEdge = edge;
         entrySeen = false;
         unlockInFlight = command;
@@ -101,12 +100,11 @@ public final class PoweredParkedRelock {
         return true;
     }
 
-    private boolean recordReturn(long now, long expires) {
+    private void recordReturn(long now, long expires) {
         obligationStarted = started = now;
         unlockWriteExpires = expires;
         firstLockedRead = -1;
-        retrySave = !save();
-        return !retrySave;
+        queueSave();
     }
 
     void finishWrite(Object command) {
@@ -123,11 +121,20 @@ public final class PoweredParkedRelock {
         firstLockedRead = -1;
         if (stage == Stage.UNLOCKED) return;
         stage = Stage.UNLOCKED;
-        retrySave = !save();
+        queueSave();
     }
 
-    void retryOwnershipSave() {
-        if (stage == Stage.LOCKED && retrySave) retrySave = !save();
+    public boolean reserved(Object command) {
+        return command != null && command == unlockInFlight && unlockBelongsToRecord
+                && stage == Stage.UNLOCK_REQUESTED && pendingSave == null;
+    }
+
+    public void cancelReservation(Object command) {
+        if (command != unlockInFlight || !unlockBelongsToRecord || stage != Stage.UNLOCK_REQUESTED) return;
+        stage = Stage.LOCKED;
+        unlockInFlight = null;
+        unlockBelongsToRecord = false;
+        queueSave();
     }
 
     boolean keyReturn(String address, long readAt, long now, long cabinRead, int area, long gearNs,
@@ -155,44 +162,59 @@ public final class PoweredParkedRelock {
         if (readyEpoch <= 0 || (ignition > 0 && readyEpoch != ignition)
                 || (ignition == 0 && readyEpoch / 1_000_000L > obligationStarted)) return false;
         if (area != driverArea || time < lastCabinRead) return false;
-        if (gearNs != park || seatNs != seat || ignition == 0 || retrySave) {
+        if (gearNs != park || seatNs != seat || ignition == 0) {
             if ((gearNs != park || seatNs != seat) && (lastCabinRead < 0 || time - lastCabinRead > stale
                     || gearNs < park || seatNs < seat)) return false;
             park = gearNs;
             seat = seatNs;
             ignition = readyEpoch;
-            retrySave = !save();
+            queueSave();
         }
         lastCabinRead = time;
         return true;
     }
 
-    private boolean save() {
-        if (marker == null) return true;
+    private void queueSave() {
+        if (marker == null) return;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeUTF(bootId);
+            out.writeUTF(owner);
+            out.writeLong(obligationStarted);
+            out.writeLong(unlockWriteExpires);
+            out.writeInt(driverArea);
+            out.writeLong(park);
+            out.writeLong(seat);
+            out.writeLong(ignition);
+            out.writeUTF(stage.name());
+            pendingSave = bytes.toByteArray();
+        } catch (IOException invalidRecord) {
+            throw new IllegalStateException(invalidRecord);
+        }
+    }
+
+    public void flush(Object state) {
+        if (Thread.holdsLock(state)) throw new IllegalStateException("Relock sync under state lock");
+        byte[] snapshot;
+        synchronized (state) {
+            snapshot = pendingSave;
+        }
+        if (snapshot == null) return;
         File temporary = null;
         try {
-            // NIO temp files on the daemon's POSIX scratch filesystem are owner-readable/writable only.
             temporary = Files.createTempFile(marker.getParentFile().toPath(), "od_relock_", null).toFile();
-            try (FileOutputStream stream = new FileOutputStream(temporary);
-                 DataOutputStream out = new DataOutputStream(stream)) {
-                out.writeUTF(bootId);
-                out.writeUTF(owner);
-                out.writeLong(obligationStarted);
-                out.writeLong(unlockWriteExpires);
-                out.writeInt(driverArea);
-                out.writeLong(park);
-                out.writeLong(seat);
-                out.writeLong(ignition);
-                out.writeUTF(stage.name());
-                out.flush();
+            try (FileOutputStream stream = new FileOutputStream(temporary)) {
+                stream.write(snapshot);
                 stream.getFD().sync();
             }
-            Files.move(temporary.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-            return true;
-        } catch (IOException e) {
-            log.accept("cannot record owed lock: " + e);
-            return false;
+            synchronized (state) {
+                if (pendingSave != snapshot) return;
+                Files.move(temporary.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+                pendingSave = null;
+            }
+        } catch (IOException failure) {
+            log.accept("cannot record owed lock: " + failure);
         } finally {
             if (temporary != null) temporary.delete();
         }
@@ -207,17 +229,14 @@ public final class PoweredParkedRelock {
         if (owner == null) return;
         log.accept("cleared=" + reason);
         owner = null;
+        pendingSave = null;
         unlockBelongsToRecord = false;
         if (marker == null) return;
         try {
             Files.deleteIfExists(marker.toPath());
         } catch (IOException deleteFailed) {
-            // A durable empty record also revokes the obligation when unlinking is unavailable.
-            try (FileOutputStream out = new FileOutputStream(marker)) {
-                out.getFD().sync();
-            } catch (IOException e) {
-                log.accept("could not revoke owed record on disk: " + e + " (unlink: " + deleteFailed + ")");
-            }
+            pendingSave = new byte[0];
+            log.accept("cannot unlink owed record, queued empty marker: " + deleteFailed);
         }
     }
 
@@ -258,7 +277,7 @@ public final class PoweredParkedRelock {
             // The original lock is still ours. Keep watching for either the delayed write or a key return.
             stage = Stage.LOCKED;
             obligationStarted = unlockWriteExpires = readAt;
-            retrySave = !save();
+            queueSave();
             log.accept("return_unlock_not_observed");
         } else {
             clear("confirmed_lock");

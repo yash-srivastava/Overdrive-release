@@ -345,7 +345,8 @@ const BYDAuth = {
     let sheetOpen = false;
     // Gates whose heading is generic: the car's own description says what will run or change.
     const DESCRIBED_GATES = {
-        run: true, config: true, settings: true, screenControl: true, keyInject: true, cabinAudio: true
+        run: true, config: true, settings: true, screenControl: true, keyInject: true, cabinAudio: true,
+        storage: true
     };
 
     function has(map, key) {

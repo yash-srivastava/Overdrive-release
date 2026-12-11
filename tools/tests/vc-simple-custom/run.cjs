@@ -1,6 +1,7 @@
 'use strict';
 // Simple mode hides Vehicle control's AC charge current section and Sound tab, so both report to the
 // "Custom settings active" note (OverdriveAppShell.setCustomized), and Show opens the panel holding them.
+// It also hides the per-window rows, so the All Windows row counts the open side windows.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,6 +19,7 @@ const calls = [], listeners = {};
 let tick = null;
 const section = {id: 'acChargeCurrentSection', setAttribute() {}};
 const soundTab = {id: 'soundTab'};
+const winSummary = {id: 'winLabel_all', textContent: ''};
 const context = {window: null, BYD: {}, VC_LITE: true, Promise, console: {log() {}, warn() {}, error() {}},
   localStorage: {getItem: () => null, setItem() {}}, navigator: {language: 'en'},
   setInterval: fn => { tick = fn; return 1; }, clearInterval() {},
@@ -25,7 +27,7 @@ const context = {window: null, BYD: {}, VC_LITE: true, Promise, console: {log() 
   addEventListener: (type, fn) => { listeners['window:' + type] = fn; },
   document: {readyState: 'loading', documentElement: {setAttribute() {}, getAttribute() {}},
     addEventListener: (type, fn) => { listeners[type] = fn; },
-    getElementById: id => (id === 'acChargeCurrentSection' ? section : null),
+    getElementById: id => (id === 'acChargeCurrentSection' ? section : id === 'winLabel_all' ? winSummary : null),
     querySelector: sel => (sel === '.vc-tab[data-panel="panelSound"]' ? soundTab : null),
     querySelectorAll: () => []}};
 context.window = context;
@@ -63,6 +65,17 @@ check(calls.pop(), ['engineSound', ['soundTab']]);
 vc.vehicleState.engineSoundOn = false;
 vc.updateEngineSoundUI();
 check(calls.pop(), ['engineSound', []]);
+
+// Windows: side windows only (All Windows never moves the sunroof), and an unread window is never called closed.
+const windows = (w, open) => {
+  vc.vehicleState.windows = w; vc.vehicleState.windowOpen = open || null; vc.updateWindowBars();
+  return winSummary.textContent;
+};
+check(windows({lf: 0, rf: 0, lr: 0, rr: 0, sunroof: 60}), 'All closed');
+check(windows({lf: 40, rf: 0, lr: 0, rr: 100}), '2 open');
+check(windows({lf: 0, rf: 0, lr: -1, rr: -1}), '\u2014', 'unread windows and none open');
+check(windows({lf: 0, rf: 0, lr: -1, rr: 30}), '1 open', 'an open window outranks an unread one');
+check(windows({lf: -1, rf: 0, lr: 0, rr: 0}, {lf: true}), '1 open', 'an open flag without a percentage counts');
 
 // Cadence: Simple re-reads the engine sound with every AC current tick; classic and Advanced never do.
 let acReads = 0, soundReads = 0;

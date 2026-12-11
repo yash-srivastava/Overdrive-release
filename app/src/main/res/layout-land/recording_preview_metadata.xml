@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Recording details: 3-column grid (Detected, Distance, Recorded / Duration, Storage, File size). -->
+<!-- Recording details: 3-column grid (Detected, Distance, Recorded / Duration, Storage, File size),
+     then the dashcam front video of an event. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
@@ -153,5 +154,30 @@
                 android:layout_marginTop="@dimen/od_space_2"
                 tools:text="48 MB" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- Events mode: the dashcam front video the event includes. -->
+    <LinearLayout
+        android:id="@+id/previewFrontRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/od_space_12"
+        android:orientation="vertical"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <TextView
+            style="@style/Widget.Overdrive.Rec.DetailLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/timeline_source_oem" />
+
+        <TextView
+            android:id="@+id/tvPreviewFrontValue"
+            style="@style/Widget.Overdrive.Rec.DetailValue"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_2"
+            tools:text="Starts 5 s later · 1:13 · 13 MB" />
     </LinearLayout>
 </LinearLayout>

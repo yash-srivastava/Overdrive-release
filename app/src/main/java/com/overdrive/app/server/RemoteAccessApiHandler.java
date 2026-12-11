@@ -1015,6 +1015,7 @@ public final class RemoteAccessApiHandler {
             logPhoneDiagnostic(phone, sample, evaluated, eligible, power, now);
             changed();
         }
+        POWERED_RELOCK.flush(STATE);
         publishProximityAutomation();
         // The safe-zone decision is computed in this camera-daemon process, which
         // owns the loaded geometry and the confirmed-lock latch. AccSentryDaemon's
@@ -1250,8 +1251,43 @@ public final class RemoteAccessApiHandler {
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) allowed = false;
             if (allowed && scope.poweredParked()) {
                 allowed = pending.decision.beginPoweredWrite(scope.expiresAt);
-                // The signed powered reply starts aging after its durable relock record is ready.
                 observed = SystemClock.elapsedRealtime();
+            }
+        }
+        if (allowed && scope.poweredParked() && "unlock".equals(scope.action)) {
+            allowed = false;
+            try {
+                POWERED_RELOCK.flush(STATE);
+                JSONObject cabin = request.optJSONObject("poweredCabin");
+                BydDataCollector collector = BydDataCollector.getInstance();
+                long edge = lastEntryDoorEdgeElapsed;
+                int[] doors = collector.poweredParkedDoors(cabin.optInt("area"));
+                BydDataCollector.DiLink5LockEvidence latestLock = carsvcScope
+                        ? collector.readDiLink5GateDoorLockEvidence() : null;
+                boolean stillSafe = doors != null && doors.length >= 6
+                        && DiLink5GateActuationPolicy.doorBlockReason(doors) == null
+                        && collector.readDriverOccupancyNow() != 1
+                        && captured.decision.vehicleEligible(RemoteAccessSettings.read());
+                synchronized (STATE) {
+                    refreshSettings();
+                    allowed = stillSafe && pendingActuation == captured && edge == lastEntryDoorEdgeElapsed
+                            && (!carsvcScope || DiLink5GateActuationPolicy.carsvcEvidenceAllowsWrite(
+                                    latestLock, scope, SystemClock.elapsedRealtime()))
+                            && POWERED_RELOCK.reserved(captured.decision)
+                            && captured.decision.cabinStillCurrent(cabin)
+                            && captured.decision.validForDelayedActuation()
+                            && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                            && scope.locallyCurrent();
+                    observed = SystemClock.elapsedRealtime();
+                }
+            } finally {
+                if (!allowed) {
+                    synchronized (STATE) {
+                        POWERED_RELOCK.cancelReservation(captured.decision);
+                        captured.decision.discardUnconfirmedPoweredWrite();
+                    }
+                    POWERED_RELOCK.flush(STATE);
+                }
             }
         }
         JSONObject response = scope.toJson().put("command", "remoteAccessActuationResponse")
@@ -1459,7 +1495,9 @@ public final class RemoteAccessApiHandler {
         void revokePoweredVisit(String reason) {}
         boolean beginPoweredWrite(long expires) { return false; }
         void discardUnconfirmedPoweredWrite() {}
-        boolean powerAllows(int power) { return power == 0; }
+        boolean powerAllows(int power) {
+            return power == 0;
+        }
         void confirmedWrite() throws Exception { satisfied(); }
         long preheatSession() { return 0L; }
         final boolean vehicleEligible(JSONObject settings) {
@@ -1624,6 +1662,7 @@ public final class RemoteAccessApiHandler {
                     }
                     satisfied();
                 }
+                POWERED_RELOCK.flush(STATE);
             }
             @Override long preheatSession() { return session; }
             @Override boolean publishesTransition() { return !timedRelock && reading.event != ProximityEvaluator.Event.NONE; }
@@ -1722,10 +1761,16 @@ public final class RemoteAccessApiHandler {
             }
             private boolean visitCurrentLocked() {
                 PhoneState current = PHONES.get(reading.address);
-                return current != null && current.usingPreheatArrival == useApproach
-                        && current.preheatSession == session && current.poweredVisitId == visit && (visit == 0
-                        || current.poweredVisit.permits(visit, arriving, lastEntryDoorEdgeElapsed,
-                                SystemClock.elapsedRealtime(), settings.optLong("staleMs")));
+                if (current == null || current.usingPreheatArrival != useApproach
+                        || current.preheatSession != session || current.poweredVisitId != visit) return false;
+                if (visit == 0) return true;
+                long now = SystemClock.elapsedRealtime();
+                long stale = settings.optLong("staleMs");
+                if (arriving && writingVisit != null) {
+                    return current.poweredVisit == writingVisit
+                            && writingVisit.reservedReturn(this, visit, lastEntryDoorEdgeElapsed, now, stale);
+                }
+                return current.poweredVisit.permits(visit, arriving, lastEntryDoorEdgeElapsed, now, stale);
             }
             private boolean poweredLockValidLocked() throws Exception {
                 PhoneState owner = PHONES.get(reading.address);

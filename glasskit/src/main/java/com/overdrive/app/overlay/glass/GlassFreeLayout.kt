@@ -92,6 +92,8 @@ class GlassFreeLayout(
         init {
             clipChildren = false; clipToPadding = false
             addView(view, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            // floating over other apps: blurred behind where the host's glass is ([GlassEnv.blurPx])
+            view.blurBehind = true
         }
 
         override fun onAttachedToWindow() {

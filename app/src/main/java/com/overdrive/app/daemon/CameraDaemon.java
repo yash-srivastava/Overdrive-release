@@ -11233,6 +11233,9 @@ public class CameraDaemon {
             try { return super.getPackageName(); } catch (NullPointerException e) { return APP_PACKAGE_NAME(); }
         }
         @Override public Object getSystemService(String name) {
+            // No autofill in the daemon: Android 13's AutofillManager reads DeviceConfig through an Application this
+            // hand-made process doesn't have, and a window's first touch asks for it (a NullPointerException there).
+            if ("autofill".equals(name)) return null; // Context.AUTOFILL_MANAGER_SERVICE, hidden
             try { return super.getSystemService(name); } catch (NullPointerException e) { return null; }
         }
         @Override public android.content.pm.ApplicationInfo getApplicationInfo() {

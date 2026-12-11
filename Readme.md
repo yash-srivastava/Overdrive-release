@@ -5,7 +5,7 @@
 <h1 align="center">OverDrive</h1>
 <p align="center">Advanced Sentry Mode for BYD Vehicles</p>
 <p align="center">
-  <a href="https://github.com/yash-srivastava/Overdrive-release/releases/tag/alpha">Download Alpha</a> •
+  <a href="https://github.com/yash-srivastava/Overdrive-release/releases/latest">Download</a> •
   <a href="https://www.overdrive.qd.je">Website</a> •
   <a href="https://discord.gg/PZutk9fg4h">Discord</a> •
   <a href="#features">Features</a> •
@@ -31,7 +31,7 @@ Free, open-source dashcam and sentry mode app built specifically for BYD vehicle
 
 ## Quick Start (Use Pre-built APK)
 
-Download the latest APK from [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases/tag/alpha) and install it directly on your BYD head unit.
+Download the latest APK from [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases/latest) and install it directly on your BYD head unit.
 
 ### 1. Prerequisites
 - Ensure **Wireless ADB** is enabled on your device before launching the app.
@@ -492,6 +492,47 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v70.3: Top Bar Over Every App, Maps Over the Home, Both Event Videos & 35+ Improvements
+
+#### 🏠 OverDrive Launcher
+
+- **Top bar over every app** — OverDrive's top bar now sits over BYD's status bar in every app. It's on by default, with a switch to turn it off.
+- **Maps over the home** — Parked, the dock's Maps tile opens the map live over the home in every layout, with close, full screen and Fit. Leaving P hands it to the Drive layout's map pane. Turn it off in Customise › Bar & dock.
+- **Glass widgets match the home** — Floating Glass widgets on Auto take the launcher's look, accent, transparency and blur.
+- **Seat keys that fit the car** — The bar, the climate panel and the home Climate card show only the seat heating and ventilation your car has.
+- **Clearer climate keys** — Keys that are on stand out in Glass and Clear, and the fan key shows "A" while the climate is automatic.
+- **Pace: choose when it turns red** — Anywhere from 5% to 20% over the limit, plus the speed to use where there's no limit sign.
+- **And more** — Cards grow their contents with their size, Edit home's resize shows the card at the size it lands at, Clear's bar keeps the dock beside the navigation keys, and accent changes fade without flicker. Power and Drive cards now work on DiLink 3/4 plug-in hybrids, the home's lamps keep blinking after BYD's camera view, and animations recover by themselves after low memory.
+
+#### 🎛️ Custom Layouts
+
+- **More lamps on the full panel** — Auto hold, low beam and the fog lamps now light where BYD's layer draws nothing, and band rails gain the fog lamps.
+- **Dashboard Builder follows your car** — It opens at the car's own cluster size, keeps the cluster's own lamp spots free, and adds the fog lamps.
+
+#### ✨ New
+
+- **Both videos of an event in the app** — Share sends the 360° and dashcam front videos together, the player switches between them at the same moment, and the details show when the dashcam front video starts. With Show advanced options, you can share or delete one video on its own.
+- **One name for Sentry** — The parked guard is now called Sentry everywhere in English.
+- **New interface preview** — In Simple mode, Sentry is one page without tabs, Module Faults gets its own rail entry, and the All Windows row says how many windows are open.
+- **Unlock on arrival while preconditioning** — When an OverDrive climate preset starts the AC on a parked, locked car, an approved phone can still unlock it on arrival. Opening a door during the session turns this off until the next one.
+- **Download logs to your phone** — About › Diagnostics can save a daemon log straight to your phone.
+- **Languages** — German across the web UI, messages, the app and Glass widgets, and more Brazilian Portuguese.
+
+#### ⚡ Optimizations
+
+- **Less CPU while parked** — With ACC off and the screen dark, the launcher's data feed slows down, the stores write in the background far less often, and cabin audio stops encoding while the cameras are stopped.
+
+#### 🛠️ Fixes
+
+- **Atto 2 DM-i** — Sentry no longer reopens the cameras after the car powers them down while parked.
+- **Sentry recording settings** — Apply sends only what you changed, so it no longer overwrites a clip length or codec set on the Dashcam page.
+- **Security** — Face ID / fingerprint and caller checks on more pages, local proxies skip loopback, and the fallback proxy start uses your configured proxy.
+- **Log upload** — An upload right after a restart now includes the previous run's log.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the recordings work, the new interface, the Sentry name and the CPU savings, [HTTPS1121](https://github.com/HTTPS1121) for unlock while preconditioning, log downloads and Module Faults in Simple mode, [vlaskz](https://github.com/vlaskz) for Brazilian Portuguese, and [vitals5](https://github.com/vitals5) for German.
 
 ### v70.2: Showcase Layout, Photo Wallpapers & Lens Glass, Recordings by Event & 30+ Improvements
 

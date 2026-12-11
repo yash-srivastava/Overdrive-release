@@ -75,7 +75,7 @@ class GlassPickerSheet(
     private val r = RectF()
     private val names = items?.map { it.name } ?: emptyList()
     private val shownNames = arrayOfNulls<String>(names.size)
-    private var fadeNight: Boolean? = null
+    private var fadeTheme: GlassTheme? = null
     private lateinit var fadeTop: LinearGradient
     private lateinit var fadeBottom: LinearGradient
 
@@ -253,8 +253,8 @@ class GlassPickerSheet(
 
     // the list melts into the glass at its top and bottom edges while there's more to scroll
     private fun drawFades(c: Canvas, t: GlassTheme) {
-        if (fadeNight != t.night) {
-            fadeNight = t.night
+        if (fadeTheme !== t) {
+            fadeTheme = t
             val g = GlassColor.alpha(t.glassBot, if (t.night) 0.9f else 0.85f)
             fadeTop = LinearGradient(0f, listTop, 0f, listTop + 18f, g, GlassColor.clear(t.glassBot), Shader.TileMode.CLAMP)
             fadeBottom = LinearGradient(0f, listBottom - 18f, 0f, listBottom, GlassColor.clear(t.glassBot), g, Shader.TileMode.CLAMP)

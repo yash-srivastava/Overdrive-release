@@ -35,7 +35,7 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=34"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
@@ -491,7 +491,7 @@
                                 </div>
                             </div>
                             <div class="vc-window-row vc-window-row-wide">
-                                <div class="vc-window-label"><span class="label-area" data-i18n="vehicle.all_windows">All Windows</span></div>
+                                <div class="vc-window-label"><span class="label-area" data-i18n="vehicle.all_windows">All Windows</span><span class="label-pct" id="winLabel_all">—</span></div>
                                 <div class="vc-window-presets">
                                     <button class="vc-preset" id="btnWinAllClose" title="All Windows Closed" data-i18n-attr="title:vehicle.win_all_closed">0%</button>
                                     <button class="vc-preset" id="btnWinAllOpen" title="All Windows Open" data-i18n-attr="title:vehicle.win_all_open">100%</button>
@@ -956,7 +956,7 @@
     <!-- auth.js MUST load before any other script that calls fetch(), so it can
          install its global fetch override that auto-attaches the JWT bearer
          token (works through tunnels where cookies are stripped). -->
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <!-- core.js polls /status every 5s and populates the sidebar status card
          (12V, ACC, SOC, range, SOH, fuel, network). Without it those values
@@ -983,7 +983,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite66');
+            chain.push('../shared/vehicle-control.js?v=vclite67');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];
