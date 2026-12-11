@@ -2952,6 +2952,7 @@
     "alert_delete_failed": "Failed to delete: {error}",
     "alert_delete_failed_generic": "Failed to delete recording",
     "toast_deleted": "Recording deleted",
+    "toast_front_deleted": "Dashcam front video deleted",
     "n_selected": "{n} selected",
     "confirm_delete_n": {
       "one": "Delete {count} recording? This cannot be undone.",
@@ -3121,6 +3122,7 @@
     "delete_360_only_body": "The dashcam front video stays and shows on its own. This can't be undone.",
     "delete_front_only_title": "Delete only the dashcam front video?",
     "delete_front_only_body": "The 360° video stays. This can't be undone.",
+    "delete_front_only_body_overlap": "The 360° video stays. The next event loses its first few seconds of dashcam front. This can't be undone.",
     "delete_video_confirm": "Delete video"
   },
   "surveillance": {
