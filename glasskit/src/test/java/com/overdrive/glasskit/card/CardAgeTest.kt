@@ -95,8 +95,9 @@ class CardAgeTest {
         for (t in intArrayOf(CardAction.LOCK, CardAction.UNLOCK, CardAction.TRUNK_OPEN, CardAction.TRUNK_CLOSE,
                 CardAction.WINDOWS_CLOSE, CardAction.WINDOWS_VENT, CardAction.FIND_CAR, CardAction.FLASH_LIGHTS,
                 CardAction.CLIMATE_POWER, CardAction.FAN_STEP, CardAction.FAN_SET, CardAction.TEMP_STEP, CardAction.SEAT_HEAT,
-                CardAction.STEERING_HEAT, CardAction.DEFROST, CardAction.RECIRC, CardAction.AUTO, CardAction.CHARGE_TARGET,
-                CardAction.BATTERY_WARM, CardAction.SENTRY, CardAction.RUN_SHORTCUT, CardAction.APPLY_SEAT)) {
+                CardAction.SEAT_VENT, CardAction.STEERING_HEAT, CardAction.DEFROST, CardAction.RECIRC, CardAction.AUTO,
+                CardAction.CHARGE_TARGET, CardAction.BATTERY_WARM, CardAction.SENTRY, CardAction.RUN_SHORTCUT,
+                CardAction.APPLY_SEAT)) {
             assertTrue(CardAction.name(t), CardAction.toCar(t))
         }
         // opening something, media, a call and the cards' own settings work as usual while core is away

@@ -5028,6 +5028,22 @@ public class BydDataCollector {
         return BydVehicleData.UNAVAILABLE;
     }
 
+    /**
+     * seatcaps: BYD's raw answer for seat {@code area}'s heating ({@code heat}) or ventilation on DiLink 3/4 (1 off,
+     * 2 low, 3 high, 4 max cooling; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
+     * reads its seats in the app process, so it always gets UNAVAILABLE here.
+     */
+    public int readSeatClimateRaw(boolean heat, int area) {
+        if (area < 1 || area > 2 || settingDevice == null || isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        try {
+            Object v = BydDeviceHelper.callGetter(settingDevice,
+                    heat ? "getSeatHeatingState" : "getSeatVentilatingState", area);
+            return v instanceof Number ? ((Number) v).intValue() : BydVehicleData.UNAVAILABLE;
+        } catch (Throwable t) {
+            return BydVehicleData.UNAVAILABLE;
+        }
+    }
+
     /** Live bodywork power level: 0=off, 1=ACC, 2=on, 3=OK, or UNAVAILABLE for any other answer. */
     public int readPowerLevelNow() {
         if (bodyworkDevice == null) return BydVehicleData.UNAVAILABLE;

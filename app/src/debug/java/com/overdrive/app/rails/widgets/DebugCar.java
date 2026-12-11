@@ -25,7 +25,8 @@ import java.util.Calendar;
  * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a car with
  * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
  * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
- * (no ventilation level, and the command not supported). lv2-seatmem: {@code nomemory} is a car without seat memory,
+ * (no ventilation level, and the command not supported); seatcaps: {@code noheat} likewise for seat heating, and both
+ * tell the launcher the seats lack it (VehicleSnapshot.seatHeatFitted). lv2-seatmem: {@code nomemory} is a car without seat memory,
  * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
  * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
  * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
@@ -203,6 +204,12 @@ public final class DebugCar implements DebugCarHooks {
         o.seatHeat[0] = seatHeatDriver; o.seatHeat[1] = seatHeatPassenger;
         o.seatVent[0] = seatVentDriver; o.seatVent[1] = seatVentPassenger;
         if (has("novent")) { o.seatVent[0] = VehicleSnapshot.UNKNOWN; o.seatVent[1] = VehicleSnapshot.UNKNOWN; }
+        // seatcaps: what the seats have, as core would tell it ("noheat", "novent": the car says the seats lack it)
+        if (has("noheat")) { o.seatHeat[0] = VehicleSnapshot.UNKNOWN; o.seatHeat[1] = VehicleSnapshot.UNKNOWN; }
+        for (int i = 0; i < 2; i++) {
+            o.seatHeatFitted[i] = has("noheat") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+            o.seatVentFitted[i] = has("novent") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+        }
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -316,6 +323,7 @@ public final class DebugCar implements DebugCarHooks {
             }
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
             if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
+            if (heat && has("noheat")) return reply(false, "not_supported", "No heated seats"); // seatcaps
             // what the car was asked, for the emulator check of seats and sides
             android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
             later(() -> {
