@@ -17,6 +17,7 @@ import androidx.annotation.Nullable;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.panes.PaneApp;
+import com.overdrive.rails.panes.PaneFit;
 import com.overdrive.rails.panes.PaneSpec;
 import com.overdrive.rails.panes.PaneState;
 import com.overdrive.rails.panes.PaneSurface;
@@ -69,6 +70,11 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final int OPENED_TAKES = 2;
     /** paneapps: how long a pane that shows looks for its app to come back after the launcher asked for it. */
     private static final long BACK_WAIT_MS = 3_000L;
+    /** panefit: an app turning its display is followed this many times a minute at most (never a tug of war). */
+    private static final int MAX_TURNS = 4;
+    private static final long TURNS_MS = 60_000L;
+    /** panefit: a display is read for a turn this long after its last change (a resize and Android's turn after it). */
+    private static final long TURN_SETTLE_MS = 500L;
 
     final int id;
     final String key;
@@ -100,8 +106,21 @@ final class Pane implements PaneLayers.ProbeListener {
      * panezoom: the pane's app can't resize (Android's size compatibility mode). It runs at the head unit's app size,
      * which the launcher scales into the tile: Android keeps such an app at the first size it got, so one started at
      * the tile's size stayed tile-sized full screen, letterboxed, and one started full screen tiny in the tile.
+     * panefit: also an app the owner set to Scaled; either way its plan is {@link PaneFit#KIND_SCALED}.
      */
     private boolean fixedSize;
+    /** panefit: the launcher lays layers out by their fit (contract 2): the display follows the app's fit plan. */
+    private boolean fitAware;
+    /** panefit: the owner's fit ({@link PaneFit}{@code .MODE_*}) for {@link #fitPkg}; any other app here gets Auto. */
+    private int fitMode = PaneFit.MODE_AUTO;
+    @Nullable private String fitPkg;
+    /** panefit: the shape of the app here ({@link PaneFit}{@code .SHAPE_*}), from its activity and what panefit knows. */
+    private int shape;
+    /** panefit: the display's plan now (null before an app came, and for a phone projection receiver). */
+    @Nullable private PaneFit.Plan plan;
+    /** panefit: when the app here last turned its display (asked for the other orientation), and how often since. */
+    private long turnedAt;
+    private int turns;
     private boolean trusted;
     private int backdropArgb;
     @Nullable private SurfaceControl backdrop;
@@ -212,6 +231,8 @@ final class Pane implements PaneLayers.ProbeListener {
         state.height = height;
         state.densityDpi = density;
         state.flags = trusted ? PanesContract.STATE_IME_IN_PANE : 0;
+        state.fitKind = PaneFit.KIND_FILL; // panefit: the pane as it is until an app comes
+        state.fitMode = fitAware ? PaneFit.MODE_AUTO : PaneFit.MODE_UNSET;
         set(PanesContract.PHASE_EMPTY, PanesContract.REASON_NONE);
         logger.info("Pane " + key + " #" + id + ": display " + did + " " + width + "x" + height + "@" + density
                 + (trusted ? " trusted" : "") + (backdrop == null ? " (no backdrop)" : ""));
@@ -256,6 +277,11 @@ final class Pane implements PaneLayers.ProbeListener {
     /** Starts {@code a} here, or moves its running task here. */
     void launch(PaneApp a) {
         if (vd == null) return;
+        // panefit: the owner's fit for this app, before its size is decided (standDown)
+        if (PaneFit.choosable(a.fit) && a.packageName != null) {
+            fitPkg = a.packageName;
+            fitMode = a.fit;
+        }
         if ((a.flags & PanesContract.APP_TAKE_BACK) != 0) {
             askBack(a); // paneapps: not a start
             return;
@@ -317,8 +343,8 @@ final class Pane implements PaneLayers.ProbeListener {
         state.flags = PaneTasks.resizeable(info) ? state.flags & ~PanesContract.STATE_UNRESIZEABLE
                 : state.flags | PanesContract.STATE_UNRESIZEABLE;
         // panezoom: first the size this app gets here (the tile's; the head unit's for one that can't resize), then an
-        // output of that size.
-        standDown(projection || PaneTasks.sizeCompat(info));
+        // output of that size. panefit: its fit's plan.
+        standDown(PaneTasks.shape(info) | PaneFit.tuned(a.packageName));
         wake();
         // The app's first frame decides when the launcher reveals the pane. paneapps: on a fresh output where the pane
         // showed one already (see renderAnew)
@@ -340,7 +366,8 @@ final class Pane implements PaneLayers.ProbeListener {
                 + " in " + (SystemClock.elapsedRealtimeNanos() - t0) / 1000 + " us"
                 + (projection ? " (phone projection: the head unit's full size " + width + "x" + height + "@" + density
                         + ", scaled into the tile)"
-                        : fixedSize ? " (can't resize: runs at the head unit's size " + width + "x" + height + ")" : ""));
+                        : fixedSize ? " (can't resize: runs at the head unit's size " + width + "x" + height + ")" : "")
+                + (plan != null && !projection ? " (fit " + PaneFit.modeName(mode()) + ": " + plan + ")" : ""));
         // projpane: CarPlay's service opens its screen with no display once the phone answers: on the head unit
         if (projection && r >= 0) screenUntil = SystemClock.uptimeMillis() + SCREEN_WAIT_MS;
         // paneapps: so may any app's entry (a splash) open its real screen: for a while that one comes here too
@@ -545,7 +572,7 @@ final class Pane implements PaneLayers.ProbeListener {
             logger.info("Pane " + key + ": promoted task " + task + (live ? " (moved live)" : ""));
             standIn("its app went full screen");
         } else if (live) {
-            standDown(fixedSize); // it stays: the pane's size again
+            standDown(shape); // it stays: the pane's size again
         }
         host.watchSoon();
     }
@@ -610,8 +637,8 @@ final class Pane implements PaneLayers.ProbeListener {
             state.className = r.top.getClassName();
             app = new PaneApp(state.packageName, null);
         }
-        // panezoom: the size it gets here first (see launch).
-        standDown(projection || PaneTasks.sizeCompat(r.top == null ? null : PaneTasks.activityInfo(shell, r.top)));
+        // panezoom: the size it gets here first (see launch). panefit: its fit's plan.
+        standDown(shapeOf(r.top));
         wake();
         if (!renderAnew(PaneLayers.PROBE_RESIZE)) startProbe(PaneLayers.PROBE_RESIZE, output); // paneapps
         boolean moved = PaneTasks.moveRoot(r.id, displayId);
@@ -644,9 +671,10 @@ final class Pane implements PaneLayers.ProbeListener {
     // ── Size ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /**
-     * The launcher's size for this pane (its tile, at the head unit's density). The display takes it, unless it stands
-     * in for the head unit (panezoom: {@link #away}, {@link #fixedSize}); then it applies when an app that can resize
-     * comes back.
+     * The launcher's size for this pane (its tile, at the head unit's density). The display takes its app's plan for
+     * it (panefit: {@link #planned}), unless it stands in for the head unit (panezoom: {@link #away}); then it applies
+     * when an app comes back. An app that can't resize keeps the head unit's size, which may have changed (a
+     * display-size setting).
      */
     void resize(int w, int h, int dpi) {
         if (vd == null || !PanesContract.validSize(w, h, dpi)) return;
@@ -654,13 +682,133 @@ final class Pane implements PaneLayers.ProbeListener {
         askedHeight = h;
         askedDensity = dpi;
         if (away) return;
-        if (fixedSize) {
-            // It keeps the head unit's size; that may have changed (a display-size setting).
-            int[] hu = headUnit();
-            if (hu != null) resizeDisplay(hu[0], hu[1], hu[2]);
+        int[] s = planned();
+        resizeDisplay(s[0], s[1], s[2]);
+        publish(); // panefit: the plan may differ at the same size
+    }
+
+    /**
+     * panefit: the owner's fit for {@code pkg}, from the launcher's pane menu. While that app runs here the display
+     * takes its new plan at once (the app relayouts once); otherwise it applies when the app comes here.
+     */
+    void setFit(String pkg, int mode) {
+        if (vd == null || pkg == null || !PaneFit.choosable(mode)) return;
+        if (pkg.equals(fitPkg) && mode == fitMode) return;
+        fitPkg = pkg;
+        fitMode = mode;
+        if (!pkg.equals(fitApp()) || away || app == null) {
+            publish();
             return;
         }
-        resizeDisplay(w, h, dpi);
+        logger.info("Pane " + key + ": fit " + PaneFit.modeName(mode) + " for " + pkg);
+        standDown(shape);
+    }
+
+    /**
+     * panefit: whether the launcher lays this pane's layers out by their fit (contract 2). A change re-plans the app
+     * here, so a launcher that went back to an older one gets the pane's size again.
+     */
+    void setFitAware(boolean on) {
+        if (fitAware == on) return;
+        fitAware = on;
+        if (vd != null && !away && app != null) standDown(shape);
+    }
+
+    /**
+     * panefit: the app this pane's fit is for: the one put here (by the launcher's name for it), else the one on top.
+     * Another app it opens on top for a while (a sign-in page, say) shows at its fit.
+     */
+    @Nullable
+    private String fitApp() {
+        return app != null && app.packageName != null ? app.packageName : state.packageName;
+    }
+
+    /** panefit: the owner's fit for the app here: the launcher's for it, else Auto. */
+    private int mode() {
+        String pkg = fitApp();
+        return pkg != null && pkg.equals(fitPkg) ? fitMode : PaneFit.MODE_AUTO;
+    }
+
+    /**
+     * panefit: this pane's display changed: once it has settled ({@link #TURN_SETTLE_MS} after the last change, so a
+     * resize of ours and Android's own turn after it read as one), {@link #checkTurn} sees whether its app turned it.
+     */
+    void onDisplayChanged() {
+        if (vd == null) return;
+        handler.removeCallbacks(turnCheck);
+        handler.postDelayed(turnCheck, TURN_SETTLE_MS);
+    }
+
+    private final Runnable turnCheck = this::checkTurn;
+
+    /**
+     * panefit: Android turned this pane's display (rotation 90 or 270): its app asked for the other orientation at run
+     * time, as a portrait app on phones does in a landscape window, or a video going landscape in a phone column.
+     * Android 10 then shows it turned inside the display, letterboxed in black. With Auto the display takes the shape
+     * the app asks for (the phone column, or the pane as it is), at most {@link #MAX_TURNS} times a minute.
+     */
+    private void checkTurn() {
+        if (vd == null || away || projection || !fitAware || app == null) return;
+        // its own Display: the shell context's DisplayManager can't make one for a display other than the head unit's
+        Display d = vd.getDisplay();
+        if (d == null) return;
+        int r = d.getRotation();
+        int asks = PaneFit.asks(r == android.view.Surface.ROTATION_90 || r == android.view.Surface.ROTATION_270,
+                height > width);
+        if (asks == 0 || (shape & asks) != 0) return;
+        if (mode() != PaneFit.MODE_AUTO) {
+            logger.info("Pane " + key + ": " + state.packageName + " turned its display; its fit is "
+                    + PaneFit.modeName(mode()) + ", so it stays");
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - turnedAt > TURNS_MS) turns = 0;
+        turnedAt = now;
+        if (++turns > MAX_TURNS) {
+            if (turns == MAX_TURNS + 1) logger.info("Pane " + key + ": " + state.packageName + " keeps turning its display; "
+                    + "its fit stays");
+            return;
+        }
+        logger.info("Pane " + key + ": " + state.packageName + " turned its display "
+                + (asks == PaneFit.SHAPE_ASKS_PORTRAIT ? "upright" : "landscape") + "; the display follows");
+        standDown((shape & ~PaneFit.SHAPE_ASKS) | asks);
+    }
+
+    /** panefit: the shape of {@code top}, the activity an app comes here with; 0 when unknown. */
+    private int shapeOf(@Nullable ComponentName top) {
+        if (top == null) return 0;
+        return PaneTasks.shape(PaneTasks.activityInfo(shell, top)) | PaneFit.tuned(PaneMap.packageOf(top));
+    }
+
+    /**
+     * panefit: the size and density ({@code {w, h, dpi}}) of the display for the app here, and its fit in the state.
+     * A phone projection receiver runs at the head unit's real size whatever the fit (projpane). Every other app gets
+     * its fit's plan from the launcher's size, the head unit's app area and its {@link #shape}; for a launcher that
+     * doesn't lay layers out by their fit, the plan from before panefit (the launcher's size, or the head unit's app
+     * size for an app that can't resize).
+     */
+    private int[] planned() {
+        int[] hu = headUnit();
+        state.fitMode = fitAware ? mode() : PaneFit.MODE_UNSET;
+        if (projection) {
+            plan = null;
+            fixedSize = hu != null;
+            state.fitKind = hu != null ? PaneFit.KIND_SCALED : PaneFit.KIND_FILL;
+            state.fitShape = shape | PaneFit.SHAPE_PROJECTION;
+            return hu != null ? hu : new int[] {askedWidth, askedHeight, askedDensity};
+        }
+        int hw = hu == null ? 0 : hu[0];
+        int hh = hu == null ? 0 : hu[1];
+        int hd = hu == null ? 0 : hu[2];
+        // Nothing here yet: the pane as it is, until an app comes with its shape
+        PaneFit.Plan p = fitAware && app != null
+                ? PaneFit.plan(askedWidth, askedHeight, askedDensity, hw, hh, hd, shape, mode())
+                : PaneFit.legacy(askedWidth, askedHeight, askedDensity, hw, hh, hd, app != null ? shape : 0);
+        plan = p;
+        fixedSize = p.kind == PaneFit.KIND_SCALED;
+        state.fitKind = p.kind;
+        state.fitShape = shape;
+        return new int[] {p.width, p.height, p.densityDpi};
     }
 
     /**
@@ -774,21 +922,20 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     /**
-     * An app comes into this pane: the display first takes the size the app gets here. One that can resize gets the
-     * launcher's (the tile's); one that can't ({@code fixed}, see {@link #fixedSize}) the head unit's app size, so its
-     * size never changes between the pane and full screen.
+     * An app of {@code shape} comes into this pane: the display first takes the size the app gets here, its fit's
+     * plan ({@link #planned}). One that can resize gets one from the launcher's (the tile's); one that can't (see
+     * {@link #fixedSize}) the head unit's app size, so its size never changes between the pane and full screen.
      */
-    private void standDown(boolean fixed) {
+    private void standDown(int shape) {
         if (vd == null) return;
-        boolean was = away;
         away = false;
-        int[] hu = fixed ? headUnit() : null;
-        fixedSize = hu != null;
-        int w = hu != null ? hu[0] : askedWidth;
-        int h = hu != null ? hu[1] : askedHeight;
-        int dpi = hu != null ? hu[2] : askedDensity;
+        this.shape = shape;
+        int[] s = planned();
+        int w = s[0];
+        int h = s[1];
+        int dpi = s[2];
         if (w == width && h == height && dpi == density) {
-            if (was) publish();
+            publish(); // back from standing in, or a new fit at the same size
             return;
         }
         if (parked) {
@@ -1051,7 +1198,7 @@ final class Pane implements PaneLayers.ProbeListener {
                 publish();
                 return;
             }
-            standDown(projection || PaneTasks.sizeCompat(top.top == null ? null : PaneTasks.activityInfo(shell, top.top)));
+            standDown(shapeOf(top.top));
             if (shown) wake();
         }
         if (top != null && app != null) clearUnder(roots, app.packageName, now); // panenav
@@ -1280,6 +1427,7 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     void destroy() {
+        handler.removeCallbacks(turnCheck); // panefit
         if (probe != null) {
             probe.release();
             probe = null;
@@ -1316,8 +1464,9 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     String describe() {
-        return key + "#" + id + " d" + displayId + " " + width + "x" + height + " gen " + generation
+        return key + "#" + id + " d" + displayId + " " + width + "x" + height + "@" + density + " gen " + generation
                 + (width != askedWidth || height != askedHeight ? " (tile " + askedWidth + "x" + askedHeight + ")" : "")
+                + (plan != null ? " fit " + PaneFit.modeName(mode()) + "/" + PaneFit.kindName(plan.kind) : "")
                 + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "") + (projection ? " projection" : "")
                 + (uprightHold ? " upright-hold" : "")
                 + (parked ? " parked" : "") + (shown ? " shown" : " hidden") + " " + state;

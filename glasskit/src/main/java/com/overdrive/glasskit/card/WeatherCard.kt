@@ -37,6 +37,8 @@ import kotlin.math.roundToInt
 class WeatherFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.WEATHER
     override val labelRes = R.string.glass_card_weather
+    // the forecast says when it is from itself, once old ([STALE_NOTE_MIN]), whether core is there or not
+    override val carReadings: Boolean get() = false
     override val coversGlass: Boolean get() = true
 
     private var s: CardWeather? = null
@@ -139,7 +141,7 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
     override fun layout() {
         clearRegions()
         hourFmt = null // the language may have changed
-        val r = min(t.radius * u, min(w, h) / 2f)
+        val r = min(cardRadius, min(w, h) / 2f)
         clip.reset()
         clip.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
         // Clear's pale sky by day only: at night its dark home takes the sky made to carry light text, as Glass's
@@ -308,11 +310,10 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
             str(R.string.glass_card_weather_high, deg(w0.highDeci[d], f)) + "  " + str(R.string.glass_card_weather_low, deg(w0.lowDeci[d], f))
         } else ""
         val ageMin = ((now - w0.fetchedAtMs) / 60_000L).toInt()
-        note = when {
-            ageMin < STALE_NOTE_MIN || now < w0.fetchedAtMs -> ""
-            ageMin < 90 -> str(R.string.glass_card_weather_age_min, ageMin)
-            else -> str(R.string.glass_card_weather_age_h, (ageMin + 30) / 60)
-        }
+        // an old forecast says when it is from, as the cards' readings do while core is away: "As of 14:05", in the
+        // owner's hours ([STALE_NOTE_MIN])
+        note = if (ageMin < STALE_NOTE_MIN || now < w0.fetchedAtMs) "" else str(R.string.glass_card_as_of,
+            CardAge.time(w0.fetchedAtMs, now, w0.clock24, java.util.TimeZone.getDefault(), com.overdrive.app.overlay.glass.GlassStrings.locale))
         hours(w0, now, f)
         details(w0, d, now)
         // the sky
@@ -776,6 +777,11 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         private const val OLD_MS = 90 * 60_000L
         /** A forecast older than this shows as none (core itself sends none older). */
         private const val MAX_AGE_MS = 24 * HOUR_MS
+        /**
+         * A forecast this old says when it is from. Core asks again every 20 min while a Weather card shows, so by 45 two
+         * refreshes have gone by without one (core away, or no network); younger, it is as good as new (the forecast is
+         * hourly) and its time would only be noise.
+         */
         private const val STALE_NOTE_MIN = 45
         private const val FADE_MS = 220L
         private val EMPTY = RectF()

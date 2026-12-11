@@ -6,7 +6,7 @@
     <title data-i18n="remote_access.document_title">Proximity - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/remote-access.css?v=21">
@@ -318,7 +318,7 @@
                                 <legend data-i18n="remote_access.safe_zones_selected">Selected safe locations</legend>
                                 <div id="raSafeZoneChoices"><p class="ra-hint" data-i18n="remote_access.safe_zones_loading">Loading saved locations…</p></div>
                             </fieldset>
-                            <p class="ra-hint" id="raSafeZoneListHint" data-i18n="remote_access.safe_zones_independent" aria-live="polite">Uses saved locations independently of Surveillance switches. Save rules to apply your selection.</p>
+                            <p class="ra-hint" id="raSafeZoneListHint" data-i18n="remote_access.safe_zones_independent" aria-live="polite">Uses saved locations independently of Sentry switches. Save rules to apply your selection.</p>
                             <div class="ra-safe-zone-status" id="raSafeZonePanel" data-state="disabled" role="status" aria-live="polite">
                                 <strong id="raSafeZoneState" data-i18n="remote_access.safe_zones_off">Restrictions off</strong>
                                 <span id="raSafeZoneDetail" data-i18n="remote_access.safe_zones_off_detail">Proximity follows your saved signal rules.</span>
@@ -326,7 +326,7 @@
                         </div>
                         <label class="ra-rule ra-radio-rule">
                             <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg></span>
-                            <span class="ra-rule-copy"><strong data-i18n="remote_access.bluetooth_shared">Keep Bluetooth on while parked</strong><span data-i18n="remote_access.bluetooth_shared_keyfob_desc">Shared with Surveillance, Automations and key bindings. Saves immediately. Turning this off stops parked phone proximity and reconnect; enabled keyfob rules remain active.</span><span data-i18n="remote_access.parked_bluetooth_audio_warning">When enabled, Bluetooth calls and media may stay connected, and wireless phone projection may remain active while parked. Phone proximity requires a live Bluetooth connection; audio and projection are not suspended separately.</span></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.bluetooth_shared">Keep Bluetooth on while parked</strong><span data-i18n="remote_access.bluetooth_shared_keyfob_desc">Shared with Sentry, Automations and key bindings. Saves immediately. Turning this off stops parked phone proximity and reconnect; enabled keyfob rules remain active.</span><span data-i18n="remote_access.parked_bluetooth_audio_warning">When enabled, Bluetooth calls and media may stay connected, and wireless phone projection may remain active while parked. Phone proximity requires a live Bluetooth connection; audio and projection are not suspended separately.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raKeepBluetoothOn"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
                         <label class="ra-rule ra-parked-audio-rule" id="raParkedPhoneAudioOffRule">
@@ -380,10 +380,10 @@
     </div>
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/remote-access.js?v=48"></script>
+    <script src="../shared/remote-access.js?v=50"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');

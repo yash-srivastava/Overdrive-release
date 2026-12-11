@@ -60,7 +60,7 @@ public final class AutomationCategories {
     static {
         // ── Vehicle composite (remote-ish) ──
         put(VEHICLE, "lock", "unlock", "flash", "findCar", "find_car", "powerOn", "powerOff",
-                "unlockSource", "proximityPresence");
+                "unlockSource", "proximityPresence", "keyFobProximity");
         // ── Climate ──
         put(CLIMATE, "setAc", "setAcTemp", "stepAcTemp", "setAcFan", "stepAcFan", "ac", "temperature", "outsideTemp",
                 "seat", "seatClimate", "seat_heat_driver", "seat_heat_passenger",
@@ -105,7 +105,7 @@ public final class AutomationCategories {
         put(MEDIA, "mediaVolume", "channelVolume", "engineSound", "volumeStep", "mediaControl",
                 "playAudio", "playVideo", "stopAudio", "speak");
         // ── Displays ──
-        put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness",
+        put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness", "launcherAccent",
                 "hudPower", "screenPower");
         // ── System / apps / notification ──
         put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "openAppSplit",

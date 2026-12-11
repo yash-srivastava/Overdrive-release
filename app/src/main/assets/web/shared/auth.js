@@ -338,14 +338,15 @@ const BYDAuth = {
         unlock: 'Unlock the car?', trunkOpen: 'Open the trunk?', powerOff: 'Switch the car off?',
         powerOn: 'Switch the car on?', run: 'Run this action?', config: 'Save this change?',
         settings: 'Change the lock settings?', screenControl: 'Control the car screen?',
-        keyInject: 'Send a key to the car screen?'
+        keyInject: 'Send a key to the car screen?', backup: 'Export a backup?'
     };
     const STATUS_TEXT = { 403: 'Forbidden', 503: 'Service Unavailable' };
     // True while the confirm sheet or the passkey prompt is up; another 428 then gets step_up_busy at once.
     let sheetOpen = false;
     // Gates whose heading is generic: the car's own description says what will run or change.
     const DESCRIBED_GATES = {
-        run: true, config: true, settings: true, screenControl: true, keyInject: true, cabinAudio: true
+        run: true, config: true, settings: true, screenControl: true, keyInject: true, cabinAudio: true,
+        storage: true
     };
 
     function has(map, key) {

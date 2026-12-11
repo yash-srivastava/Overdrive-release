@@ -125,6 +125,11 @@ public final class BundleContract {
     public static final int SIGNER_MATCH = 1;
     /** Signed with another certificate. */
     public static final int SIGNER_FOREIGN = 2;
+    /**
+     * lv2-contribcore: signed with the official certificate, not the main app's: a main app that carries no launcher (a
+     * contributor's build) accepts the official one already installed. Core never installs over it or removes it.
+     */
+    public static final int SIGNER_OFFICIAL = 3;
 
     private BundleContract() {}
 

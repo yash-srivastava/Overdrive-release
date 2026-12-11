@@ -19,7 +19,9 @@ import com.overdrive.app.overlay.glass.GlassTicker
 import com.overdrive.app.overlay.glass.GlassTripView
 import com.overdrive.app.overlay.glass.GlassWidgetView
 import com.overdrive.app.overlay.glass.GlassWidgets
+import com.overdrive.glasskit.card.CardAge
 import com.overdrive.glasskit.card.CardCatalog
+import com.overdrive.glasskit.card.CardStyle
 import com.overdrive.glasskit.card.GlassBackdrop
 import com.overdrive.glasskit.card.GlassCardActions
 import com.overdrive.glasskit.card.GlassCardTokens
@@ -86,6 +88,14 @@ class GlassHost(
     var cardBackdrop: GlassBackdrop? = null
         set(v) { if (field !== v) { field = v; forCards { it.backdrop = v } } }
 
+    /**
+     * The frosted wallpaper a card with no glass behind it reads its ink's tone from (light or dark by what is under it):
+     * a host that draws its own glass under the cards, and so gives them no [cardBackdrop], still gives them this. Null:
+     * [cardBackdrop].
+     */
+    var cardTone: GlassBackdrop? = null
+        set(v) { if (field !== v) { field = v; forCards { it.tone = v } } }
+
     /** Device px per design px for the cards (the launcher's mock-to-screen scale); the density by default. */
     var cardUnit: Float = context.resources.displayMetrics.density
         set(v) { if (field != v && v > 0f) { field = v; forCards { it.unit = v } } }
@@ -137,6 +147,14 @@ class GlassHost(
 
     private val docsListener = GlassDocSource.Listener { ids -> if (!released) docsChanged(ids) }
 
+    // the readings' caption changes by itself (they turn old, a new day comes): [scheduleAge] posts this for then
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val ageTick = Runnable {
+        if (paused || released) return@Runnable
+        if (updateCaption()) forCards { it.invalidate() }
+        scheduleAge()
+    }
+
     init {
         GlassStrings.attach(context, localize)
         // The cards' decimal separator follows the host's language from the start, not only after a change (a host
@@ -173,6 +191,7 @@ class GlassHost(
         val card = GlassCardView(context, env, ticker, id, face, span)
         card.tokens = cardTokens
         card.backdrop = cardBackdrop
+        card.tone = cardTone
         card.unit = cardUnit
         card.actions = cardActions
         return adopt(card, id, fromDocs = false)
@@ -181,6 +200,11 @@ class GlassHost(
     /** Moves a card to [span] (an edit-mode resize, a mode switch); its layout follows. */
     fun setSpan(view: GlassWidgetView, span: GlassSpan) {
         (view as? GlassCardView)?.span = span
+    }
+
+    /** The owner's [style] for a card (its glass, the Clock's type); a Widget Builder widget keeps its own design. */
+    fun setStyle(view: GlassWidgetView, style: CardStyle) {
+        (view as? GlassCardView)?.style = style
     }
 
     /**
@@ -195,7 +219,7 @@ class GlassHost(
     }
 
     private fun adopt(v: GlassWidgetView, id: String, fromDocs: Boolean): GlassWidgetView {
-        v.stale = data.stale()
+        // a home's widgets never fog: with core away they keep their look (env.carLive, env.readingsCaption)
         hosted.add(Hosted(v, id, fromDocs))
         wire(v)
         bind(v, GlassDataSource.ALL, animate = false)
@@ -240,6 +264,7 @@ class GlassHost(
     fun release() {
         if (released) return
         released = true
+        main.removeCallbacks(ageTick)
         data.removeListener(dataListener)
         docs.removeListener(docsListener)
         for (i in hosted.indices) hosted[i].view.release()
@@ -256,6 +281,7 @@ class GlassHost(
     fun pause() {
         if (paused || released) return
         paused = true
+        main.removeCallbacks(ageTick)
         data.removeListener(dataListener)
         env.hidden = true
         ticker.pause()
@@ -322,6 +348,7 @@ class GlassHost(
         // the cards' separator follows the host's language, as in init, before they lay out again
         val lang = try { localize(context) } catch (t: Throwable) { context }
         com.overdrive.glasskit.card.CardTxt.localeChanged(lang.resources.configuration.locales[0])
+        updateCaption()
         for (i in hosted.indices) hosted[i].view.themeChanged()
     }
 
@@ -373,6 +400,24 @@ class GlassHost(
             for (i in hosted.indices) hosted[i].view.envChanged()
         }
 
+    /** The Clock card's hours: 24 (true) or 12 (false), or null to follow Android's setting. */
+    var clock24: Boolean?
+        get() = env.clock24
+        set(v) {
+            if (env.clock24 == v) return
+            env.clock24 = v
+            clockChanged()
+        }
+
+    /**
+     * The time's format, the wall clock or its zone changed (or a debug pin): the Clock cards format the time again now,
+     * not at their next minute.
+     */
+    fun clockChanged() {
+        if (updateCaption()) forCards { it.invalidate() } // the readings' "As of" caption, in the new hours
+        forCards { if (it.face is com.overdrive.glasskit.card.ClockFace) it.relocalize() }
+    }
+
     /** The glass body's opacity, 0.7–0.95 as the overlay offers it (0.82 by default). */
     var tint: Float
         get() = env.tint
@@ -409,27 +454,60 @@ class GlassHost(
 
     // ── binding ──────────────────────────────────────────────────────────────
 
+    /**
+     * The car's state every widget reads: driving, whether its readings come live, whether core is away, and when the
+     * readings were taken. Nothing fogs while core is away: every widget keeps its look, what says the car is doing
+     * something now holds still ([GlassEnv.carLive]) and the cards caption old readings with their time.
+     */
     private fun syncCar() {
         val driving = data.driving()
-        val stale = data.stale()
-        val seen = data.lastSeenMinutes()
+        val live = data.live()
+        val away = data.offline()
+        val at = data.readingsAtMs()
         val drivingChanged = env.driving != driving
-        val seenChanged = env.lastSeenMin != seen
+        // the readings' time alone matters only through the caption (it moves with every update while live)
+        val carChanged = env.carLive != live || env.coreOffline != away
         env.driving = driving
-        env.coreOffline = stale
-        env.lastSeenMin = seen
+        env.carLive = live
+        env.coreOffline = away
+        env.readingsAtMs = at
+        val captionChanged = updateCaption()
         // lv2-weather: a drive's end counts as use, so a sky that moved all the way doesn't stop as the car parks
         if (drivingChanged && !driving && ambientHoldMs > 0L && env.ambientUntilMs != 0L) {
             env.ambientUntilMs = android.os.SystemClock.uptimeMillis() + ambientHoldMs
         }
-        for (i in hosted.indices) {
-            val v = hosted[i].view
-            when {
-                v.stale != stale -> v.stale = stale
-                drivingChanged -> v.envChanged()
-                seenChanged && stale -> v.invalidate()
-            }
+        if (drivingChanged || carChanged || captionChanged) for (i in hosted.indices) hosted[i].view.envChanged()
+        scheduleAge()
+    }
+
+    // ── the readings' age ────────────────────────────────────────────────────
+
+    /** The cards' caption for the readings now ([CardAge]): "As of 18:42" while core is away and they are old; true when it changed. */
+    private fun updateCaption(): Boolean {
+        val now = System.currentTimeMillis()
+        var text = ""
+        var short = ""
+        if (CardAge.captioned(env.coreOffline, env.readingsAtMs, now)) {
+            val is24 = env.clock24 ?: android.text.format.DateFormat.is24HourFormat(context)
+            val zone = java.util.TimeZone.getDefault()
+            text = GlassStrings.get(com.overdrive.glasskit.R.string.glass_card_as_of,
+                CardAge.time(env.readingsAtMs, now, is24, zone, GlassStrings.locale))
+            short = CardAge.shortTime(env.readingsAtMs, now, is24, zone, GlassStrings.locale)
         }
+        if (text == env.readingsCaption && short == env.readingsCaptionShort) return false
+        env.readingsCaption = text
+        env.readingsCaptionShort = short
+        return true
+    }
+
+    /** The caption changes by itself (the readings turn old, a new day comes): a check is posted for then. */
+    private fun scheduleAge() {
+        main.removeCallbacks(ageTick)
+        if (paused || released || !env.coreOffline) return
+        val now = System.currentTimeMillis()
+        val next = CardAge.nextChangeMs(env.coreOffline, env.readingsAtMs, now, java.util.TimeZone.getDefault())
+        if (next == CardAge.NEVER) return
+        main.postDelayed(ageTick, (next - now + 500L).coerceIn(1_000L, AGE_CHECK_MAX_MS))
     }
 
     // the parts of [parts] that [v] shows, from the source; a part it has no value for is left as it is
@@ -449,16 +527,17 @@ class GlassHost(
         }
     }
 
+    // while the car's readings aren't live nothing goes to it: a press is answered "not done" at once, never sent later
     private fun wire(v: GlassWidgetView) {
         val a = actions
         when (v) {
-            is GlassControlsView -> v.onCommand = if (a == null) null else { cmd, done -> a.command(cmd, done) }
+            is GlassControlsView -> v.onCommand = if (a == null) null else { cmd, done -> if (env.carLive) a.command(cmd, done) else done(false) }
             is GlassShortcutsView -> {
-                v.onRun = if (a == null) null else { slot, id, done -> a.runShortcut(slot, id, done) }
+                v.onRun = if (a == null) null else { slot, id, done -> if (env.carLive) a.runShortcut(slot, id, done) else done(false) }
                 v.onEdit = if (a == null) null else { slot -> a.editShortcut(slot) }
             }
             is GlassSeatsView -> {
-                v.onApply = if (a == null) null else { id -> a.applySeat(id) }
+                v.onApply = if (a == null) null else { id -> if (env.carLive) a.applySeat(id) }
                 v.onMore = if (a == null) null else { -> a.moreSeats() }
             }
         }
@@ -484,6 +563,8 @@ class GlassHost(
     companion object {
         private const val DRIVE_SAMPLE_MS = 900L
         private const val DYNAMICS_SAMPLE_MS = 250L
+        /** The longest wait between checks of the readings' caption (the clock may be set meanwhile). */
+        private const val AGE_CHECK_MAX_MS = 15 * 60_000L
 
         /**
          * Sizes [view] for a [boxW]×[boxH] px box: its glass as large as fits at its design aspect, between

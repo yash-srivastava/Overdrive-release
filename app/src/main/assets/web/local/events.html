@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <script>
         // Timeline first (deep link or remembered): the List stays hidden from the first paint; the loader at the end undoes it on failure.
         // A List-first load is never a return to the Timeline, so a playhead stashed for one (timeline-view.js) is dropped.
@@ -19,6 +19,11 @@
             try {
                 if (new URLSearchParams(location.search).get('view') === 'timeline' || localStorage.getItem('byd.events.view') === 'timeline') document.documentElement.classList.add('tlv-on');
                 else sessionStorage.removeItem('byd.tlview.resume');
+                // Videos | Events from the last visit, so the first list request is already grouped (events.js corrects it).
+                if (localStorage.getItem('byd.events.hasDashcam') === '1') {
+                    document.documentElement.classList.add('ev-dashcam');
+                    if (localStorage.getItem('byd.events.groupBy') === 'event') document.documentElement.setAttribute('data-list-group', 'event');
+                }
             } catch (e) { /* storage blocked: List first */ }
         })();
     </script>
@@ -199,6 +204,29 @@
         [dir="rtl"] .events-top-bar > * { margin: 0 0 8px 8px; }
         /* Notification hero image (events.js inserts it into this bar): its own line, first. */
         #eventsHeroBanner { order: -1; flex: 0 0 auto; max-width: calc(100% - 8px); }
+
+        /* View switch: "List | Timeline", or "Videos | Events | Timeline" once the car has dashcam clips. */
+        .tlv-seg-btn .seg-label-videos,
+        .tlv-seg-btn[data-list-group="event"],
+        html.ev-dashcam .tlv-seg-btn .seg-label-list { display: none; }
+        html.ev-dashcam .tlv-seg-btn .seg-label-videos { display: inline; }
+        html.ev-dashcam .tlv-seg-btn[data-list-group="event"] { display: inline-block; }
+        .tlv-seg-btn:disabled { opacity: 0.38; cursor: default; }
+        /* Long press explains Events: no text selection. */
+        html.ev-dashcam .tlv-seg-btn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        /* Phones: three segments and the date chip still share a line; under 380px the empty chip keeps only its icon. */
+        @media (max-width: 420px) { html.ev-dashcam .tlv-seg-btn { padding: 0 12px; } }
+        @media (max-width: 380px) {
+            html.ev-dashcam .calendar-toggle:not(.has-date) { min-width: 48px; padding: 0; }
+            html.ev-dashcam .calendar-toggle:not(.has-date) svg { margin: 0; }
+            html.ev-dashcam .calendar-toggle:not(.has-date) > span {
+                position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+            }
+        }
+        /* Videos <-> Events: the new list fades in. */
+        #recordingsList.ev-fadein { animation: evFadeIn 120ms var(--easing-standard, ease); }
+        @keyframes evFadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { #recordingsList.ev-fadein { animation: none; } }
 
         /* Date chip (mock .date-chip) */
         .calendar-toggle {
@@ -650,8 +678,17 @@
             gap: 8px 12px;
         }
         .events-playlist-bar { margin: 4px 0 12px; }
-        .events-playlist-settings { color: var(--on-surface); font-size: var(--fs-label); }
-        .events-playlist-settings summary { cursor: pointer; padding: 8px 0; }
+        .events-playlist-settings { color: var(--on-surface); font-size: var(--fs-label); max-width: 100%; }
+        .events-playlist-settings > summary {
+            cursor: pointer;
+            padding: 8px 0;
+            width: -webkit-fit-content;
+            width: fit-content;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+        .video-disclosures .events-playlist-settings > summary { padding: 6px 8px; }
+        .events-playlist-settings:not([open]) > .events-playlist-options { display: none; }
         .events-playlist-options { padding: 8px; background: var(--tile); border-radius: 8px; }
         .events-playlist-options label { display: inline-flex; align-items: center; gap: 4px; }
         .events-playlist-options select { color: var(--on-surface); background: var(--tile); font: inherit; }
@@ -812,7 +849,8 @@
 
         /* Thumbnail badges (mock .clip-type / .clip-dur): dark pills so they read on any frame, in both themes. */
         .recording-thumbnail .clip-type,
-        .recording-thumbnail .clip-type.proximity {
+        .recording-thumbnail .clip-type.proximity,
+        .recording-thumbnail .clip-pair {
             position: absolute;
             top: 8px;
             left: 8px;
@@ -833,7 +871,10 @@
             white-space: nowrap;
             text-overflow: ellipsis;
         }
-        [dir="rtl"] .recording-thumbnail .clip-type { left: auto; right: 8px; margin: 0; }
+        [dir="rtl"] .recording-thumbnail .clip-type,
+        [dir="rtl"] .recording-thumbnail .clip-pair { left: auto; right: 8px; margin: 0; }
+        /* Events mode: "+ Dashcam front" under the type pill, same dark glass, no dot. */
+        .recording-thumbnail .clip-pair { top: 36px; }
         .recording-thumbnail .clip-type::before {
             content: "";
             display: inline-block;
@@ -1123,6 +1164,14 @@
         }
         /* File names are LTR: keep their order and cut the end in RTL too. */
         [dir="rtl"] .recording-name { direction: ltr; text-align: right; }
+        /* Advanced options: an event's file names, one per line. */
+        .recording-names { flex: 1 1 auto; min-width: 0; }
+        .recording-names > .recording-name { display: block; }
+        /* SafeKeep sheet of an event: one line per video. */
+        .sk-event-lines { margin: 0 0 12px; padding: 0; list-style: none; }
+        .sk-event-lines li { padding: 8px 0; border-bottom: 1px solid var(--outline-variant); font-size: var(--fs-body); }
+        .sk-event-lines li:last-child { border-bottom: 0; }
+        .sk-event-lines li > span { color: var(--on-surface-variant); }
 
         /* v3 Actor / Severity / Proximity / Storage / Place chip rows (mock .filter-panel + .fchips).
            One tile; each row is its label then chips that wrap. Margins stand in for flex gap. */
@@ -1528,7 +1577,7 @@
         }
         
     </style>
-    <link rel="stylesheet" href="../shared/video-player.css?v=4">
+    <link rel="stylesheet" href="../shared/video-player.css?v=7">
     <link rel="stylesheet" href="../shared/timeline-view.css?v=3">
     <style>
         /* Timeline on phones fills the screen exactly: nothing to scroll under the strip, steady under iOS toolbars. */
@@ -1711,6 +1760,7 @@
             .action-btn,
             .calendar-nav button { width: 44px; height: 44px; }
             .select-mode-btn { width: 48px; height: 48px; }
+            html.ev-dashcam .tlv-seg-btn { min-height: 44px; }
             .pagination-btn,
             .select-action-btn { min-height: 44px; }
             .calendar-close { min-height: 48px; }
@@ -1756,7 +1806,10 @@
         :root[data-android-embed="1"] .recording-thumbnail .play-icon svg { width: 24px; height: 24px; }
         :root[data-android-embed="1"] .recording-thumbnail .thumb-meta,
         :root[data-android-embed="1"] .recording-thumbnail .sk-badge { font-size: var(--fs-label); }
-        :root[data-android-embed="1"] .recording-thumbnail .clip-type { height: 28px; padding: 0 11px; font-size: var(--fs-label); line-height: 28px; }
+        :root[data-android-embed="1"] .recording-thumbnail .clip-type,
+        :root[data-android-embed="1"] .recording-thumbnail .clip-pair { height: 28px; padding: 0 11px; font-size: var(--fs-label); line-height: 28px; }
+        :root[data-android-embed="1"] .recording-thumbnail .clip-pair { top: 40px; }
+        :root.ev-dashcam[data-android-embed="1"] .tlv-seg-btn { min-height: 56px; padding: 0 20px; font-size: var(--fs-body); }
         :root[data-android-embed="1"] .select-checkbox-wrap { width: 56px; height: 56px; }
         :root[data-android-embed="1"] .select-checkbox { width: 28px; height: 28px; }
         :root[data-android-embed="1"] .selected-count { font-size: var(--fs-body); }
@@ -1797,8 +1850,9 @@
                 <div class="events-sticky-shell" id="eventsStickyShell">
                 <!-- Toolbar: date chip + type segments, then storage meter + Select at the end -->
                 <div class="events-top-bar">
-                    <div class="tlv-seg" id="tlvModeSwitch" role="group">
-                        <button type="button" class="tlv-seg-btn" data-tlv-mode="list" aria-pressed="true" data-i18n="tlview.tabList">List</button>
+                    <div class="tlv-seg" id="tlvModeSwitch" role="group" aria-label="Recordings view" data-i18n-attr="aria-label:events.view_group_aria">
+                        <button type="button" class="tlv-seg-btn" data-tlv-mode="list" aria-pressed="true"><span class="seg-label-list" data-i18n="tlview.tabList">List</span><span class="seg-label-videos" data-i18n="events.view_videos">Videos</span></button>
+                        <button type="button" class="tlv-seg-btn" data-tlv-mode="list" data-list-group="event" aria-pressed="false" disabled title="Shows each moment once, with its dashcam front video" data-i18n-attr="title:events.view_events_desc" data-i18n="events.view_events">Events</button>
                         <button type="button" class="tlv-seg-btn" data-tlv-mode="timeline" aria-pressed="false" data-i18n="tlview.tabTimeline">Timeline</button>
                     </div>
                     <button class="calendar-toggle" id="calendarToggle" onclick="BYD.events.toggleCalendar()">
@@ -1813,7 +1867,7 @@
 
                     <div class="filter-tabs">
                         <button class="filter-tab active" data-filter="all" onclick="BYD.events.setFilter('all')" data-i18n="events.all">All</button>
-                        <button class="filter-tab" data-filter="sentry" onclick="BYD.events.setFilter('sentry')" data-i18n="events.badge_sentry">Surveillance</button>
+                        <button class="filter-tab" data-filter="sentry" onclick="BYD.events.setFilter('sentry')" data-i18n="events.badge_sentry">Sentry</button>
                         <button class="filter-tab" data-filter="normal" onclick="BYD.events.setFilter('normal')" data-i18n="events.badge_normal">Normal</button>
                         <button class="filter-tab" data-filter="proximity" onclick="BYD.events.setFilter('proximity')" data-i18n="events.badge_proximity">Proximity</button>
                         <button class="filter-tab" data-filter="replay" onclick="BYD.events.setFilter('replay')" data-i18n="events.tab_replays">Replays</button>
@@ -2016,7 +2070,7 @@
         </main>
     </div>
     
-    <script src="../shared/video-player.js?v=3"></script>
+    <script src="../shared/video-player.js?v=6"></script>
     <script src="../shared/lens-dewarp.js?v=5"></script>
     
     <!-- Calendar Popup -->
@@ -2047,14 +2101,14 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep-badges.js?v=7"></script>
+    <script src="../shared/safekeep-badges.js?v=9"></script>
     <script src="../shared/dashcam-export.js?v=5"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp43"></script>
+    <script src="../shared/events.js?v=revamp47"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -2066,12 +2120,16 @@
         // ?file= first; if they fail to load, the List shows and works as before.
         (function () {
             var html = document.documentElement, root = document.getElementById('tlvRoot');
-            var SRC = ['../shared/timeline-strip.js?v=5', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=9'];
+            var SRC = ['../shared/timeline-strip.js?v=5', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=10'];
             var loaded = {}, wait = null, chosen = null, first = html.classList.contains('tlv-on'), listReady = !first, waiters = [];
             function view() { return window.BYD && BYD.tlview && BYD.tlview.setMode ? BYD.tlview : null; }
             function paint(mode) {
-                var b = document.querySelectorAll('[data-tlv-mode]');
-                for (var i = 0; i < b.length; i++) b[i].setAttribute('aria-pressed', b[i].getAttribute('data-tlv-mode') === mode ? 'true' : 'false');
+                // List buttons are Videos and Events: html[data-list-group] says which one is in effect.
+                var b = document.querySelectorAll('[data-tlv-mode]'), group = html.getAttribute('data-list-group') === 'event' ? 'event' : 'video';
+                for (var i = 0; i < b.length; i++) {
+                    var on = b[i].getAttribute('data-tlv-mode') === mode && (mode !== 'list' || (b[i].getAttribute('data-list-group') || 'video') === group);
+                    b[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+                }
             }
             function busy(on) {
                 if (!root || view()) return;

@@ -85,14 +85,61 @@ window.SafeKeepBadges = (function () {
         return document.querySelectorAll('.sk-badge[data-sk-file]');
     }
 
+    // Events mode: an event's badge also names its dashcam front videos (data-sk-partners, '/'-separated).
+    function filesOf(el) {
+        var f = el.getAttribute('data-sk-file');
+        var out = f ? [f] : [];
+        var more = (el.getAttribute('data-sk-partners') || '').split('/');
+        for (var i = 0; i < more.length; i++) if (more[i] && out.indexOf(more[i]) < 0) out.push(more[i]);
+        return out;
+    }
+
+    // One state for an event: the least advanced video wins, the progress counts every video's bytes,
+    // and it is locked only when every video is (partly when some are). A video outside the SafeKeep
+    // rules (none) does not hold the others back: the event reads "Not saved" only when all are.
+    var ORDER = ['failed', 'uploading', 'queued', 'waiting', 'saved'];
+    function combined(files, sizes) {
+        var main = states[files[0]];
+        if (!main || files.length < 2) return main;
+        var worst = null, locked = 0, known = 0, total = 0, sent = 0;
+        for (var i = 0; i < files.length; i++) {
+            var st = states[files[i]];
+            if (!st) continue;
+            known++;
+            if (st.locked) locked++;
+            if (ORDER.indexOf(st.state) < 0) continue;
+            if (!worst || ORDER.indexOf(st.state) < ORDER.indexOf(worst.state)) worst = st;
+            var w = sizes[i] > 0 ? sizes[i] : 1;
+            total += w;
+            sent += w * (st.state === 'saved' ? 100 : st.state === 'uploading' ? (st.progress || 0) : 0);
+        }
+        worst = worst || main;
+        return { state: worst.state, reason: worst.reason, errorClass: worst.errorClass, link: main.link,
+            progress: total ? Math.floor(sent / total) : 0, locked: locked === known, partly: locked > 0 && locked < known,
+            own: worst };
+    }
+
+    function sizesOf(el) {
+        var raw = (el.getAttribute('data-sk-sizes') || '').split('/'), out = [];
+        for (var i = 0; i < raw.length; i++) out.push(parseFloat(raw[i]) || 0);
+        return out;
+    }
+
+    // The kept video of a partly locked event.
+    function partlyText(files) {
+        return states[files[0]] && states[files[0]].locked
+            ? t('safekeep.partly_360', 'Partly locked · only the 360° video is kept')
+            : t('safekeep.partly_front', 'Partly locked · only the dashcam front video is kept');
+    }
+
     function fetchStates() {
         if (enabled === false) return;
         var generation = ++statesGeneration;
         var els = badgeEls();
         var files = [];
         for (var i = 0; i < els.length && files.length < 200; i++) {
-            var f = els[i].getAttribute('data-sk-file');
-            if (f && files.indexOf(f) < 0) files.push(f);
+            var own = filesOf(els[i]);
+            for (var j = 0; j < own.length && files.length < 200; j++) if (files.indexOf(own[j]) < 0) files.push(own[j]);
         }
         if (!files.length) {
             scheduleRefresh();
@@ -131,11 +178,14 @@ window.SafeKeepBadges = (function () {
         if (enabled === false || document.hidden) return;
         // Only clips still present in the recordings list should drive polling.
         var els = badgeEls();
-        for (var i = 0; i < els.length; i++) {
-            var st = states[els[i].getAttribute('data-sk-file')];
-            if (st && (st.state === 'uploading' || st.state === 'queued')) {
-                refreshTimer = setTimeout(fetchStates, 4000);
-                break;
+        for (var i = 0; i < els.length && refreshTimer === null; i++) {
+            var own = filesOf(els[i]);
+            for (var j = 0; j < own.length; j++) {
+                var st = states[own[j]];
+                if (st && (st.state === 'uploading' || st.state === 'queued')) {
+                    refreshTimer = setTimeout(fetchStates, 4000);
+                    break;
+                }
             }
         }
     }
@@ -163,22 +213,23 @@ window.SafeKeepBadges = (function () {
         var els = badgeEls();
         for (var i = 0; i < els.length; i++) {
             var el = els[i];
-            var f = el.getAttribute('data-sk-file');
-            var st = states[f];
+            var files = filesOf(el);
+            var st = combined(files, files.length > 1 ? sizesOf(el) : []);
             if (!st) { el.setAttribute('hidden', ''); continue; }
-            el.className = 'sk-badge sk-' + (st.state === 'uploading' ? 'up' : st.state);
-            el.textContent = label(st);
-            if (st.locked) el.insertAdjacentHTML('afterbegin', LOCK_ICON);
-            el.title = st.state === 'failed' ? failedText(st) : reasonText(st.reason);
+            // Partly locked shows in warning tones, whatever the uploads are doing.
+            el.className = 'sk-badge sk-' + (st.partly ? 'queued' : st.state === 'uploading' ? 'up' : st.state);
+            el.textContent = st.partly ? t('safekeep.badge_partly', 'Partly locked') : label(st);
+            if (st.locked || st.partly) el.insertAdjacentHTML('afterbegin', LOCK_ICON);
+            el.title = st.partly ? partlyText(files) : st.state === 'failed' ? failedText(st) : reasonText(st.reason);
             el.removeAttribute('hidden');
-            el.onclick = (function (file) {
+            el.onclick = (function (files, st) {
                 return function (e) {
                     // In select mode the tap belongs to the card (toggle selection), not the sheet.
                     if (window.BYD && BYD.events && BYD.events.selectMode) return;
                     if (e) { e.stopPropagation(); e.preventDefault(); }
-                    openSheet(file);
+                    openSheet(files, st);
                 };
-            })(f);
+            })(files, st);
         }
     }
 
@@ -248,9 +299,8 @@ window.SafeKeepBadges = (function () {
         return r.message && r.message !== r.error ? r.message : t('safekeep.err_generic', 'Something went wrong');
     }
 
-    function openSheet(file) {
-        var st = states[file] || { state: 'none' };
-        var statusLine = {
+    function statusText(st) {
+        return {
             saved: t('safekeep.s_saved', 'Saved to your storage.'),
             uploading: t('safekeep.s_uploading', 'Uploading — {p}% done.', { p: st.progress || 0 }),
             queued: t('safekeep.s_queued', 'Queued; it uploads when your rules allow.'),
@@ -258,6 +308,13 @@ window.SafeKeepBadges = (function () {
             failed: failedText(st),
             none: t('safekeep.s_none', 'Not backed up. This kind of clip isn\'t in your SafeKeep rules.')
         }[st.state] || '';
+    }
+
+    // Like BYD.utils' dialogs: named by its title, focus inside, Esc closes, focus goes back.
+    var sheetSeq = 0;
+    function sheet(title, html) {
+        var u = window.BYD && BYD.utils && BYD.utils._modalStack ? BYD.utils : null;
+        var prevFocus = document.activeElement, id = 'sk-sheet-' + (++sheetSeq);
         var backdrop = document.createElement('div');
         backdrop.className = 'modal-backdrop';
         backdrop.style.display = 'flex';
@@ -265,43 +322,138 @@ window.SafeKeepBadges = (function () {
         card.className = 'modal-card';
         card.setAttribute('role', 'dialog');
         card.setAttribute('aria-modal', 'true');
-        card.innerHTML = '<h3 class="soh-modal-title">' + esc(file) + '</h3><p>' + esc(statusLine) + '</p>'
+        card.setAttribute('aria-labelledby', id);
+        card.innerHTML = '<h3 class="soh-modal-title" id="' + id + '">' + esc(title) + '</h3>' + html
             + '<div class="soh-modal-actions" style="flex-wrap:wrap;"></div>';
         backdrop.appendChild(card);
         document.body.appendChild(backdrop);
         var actions = card.querySelector('.soh-modal-actions');
-        function close() { if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop); }
+        var entry = { dismiss: close };
+        if (u) {
+            if (u._ensureModalEscHandler) u._ensureModalEscHandler();
+            u._modalStack.push(entry);
+        }
+        function close() {
+            if (!backdrop.parentNode) return;
+            backdrop.parentNode.removeChild(backdrop);
+            var at = u ? u._modalStack.indexOf(entry) : -1;
+            if (at >= 0) u._modalStack.splice(at, 1);
+            try { if (prevFocus && prevFocus.focus) prevFocus.focus(); } catch (e) { /* gone */ }
+        }
         function add(labelText, cls, fn) {
             var b = document.createElement('button');
             b.className = 'btn ' + (cls || 'btn-secondary');
+            b.type = 'button';
             b.textContent = labelText;
             b.onclick = function () { fn(b); };
             actions.appendChild(b);
         }
-        backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
-        if (st.link && /^https?:\/\//i.test(st.link)) add(t('safekeep.open_cloud', 'Open in cloud'), 'btn-secondary', function () { window.open(st.link, '_blank'); close(); });
-        if (st.state !== 'saved' && st.state !== 'uploading') {
-            add(t('safekeep.upload_now', 'Upload now'), 'btn-primary', function () { upload(file, false, close); });
-            if (metered) add(t('safekeep.upload_mobile', 'Upload now on mobile data'), 'btn-secondary', function () { upload(file, true, close); });
+        // Called once the buttons are in: the dialog itself takes focus, so no button looks picked on touch.
+        card.setAttribute('tabindex', '-1');
+        card.style.outline = 'none';
+        function focus() {
+            try { card.focus(); } catch (e) { /* not focusable */ }
         }
-        add(st.locked ? t('safekeep.unlock', 'Unlock') : t('safekeep.lock', 'Lock'), 'btn-secondary', function () {
-            post('/api/safekeep/lock', { file: file, locked: !st.locked }).then(function (r) {
-                if (!r.success) {
-                    toast((r.error === 'lock_quota' || r.error === 'lock_full') ? t('safekeep.lock_full', 'Locked-clip space is full — unlock something or raise the limit in SafeKeep.') : actionError(r), 'error');
-                } else {
-                    toast(st.locked ? t('safekeep.unlocked', 'Unlocked') : t('safekeep.locked_toast', 'Locked — kept on the car and uploaded first'), 'success');
-                }
-                close();
-                fetchStates();
-            });
-        });
-        add(t('common.close', 'Close'), 'btn-secondary', close);
+        backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
+        return { add: add, close: close, focus: focus };
     }
 
-    function upload(file, mobileOk, done) {
-        post('/api/safekeep/upload', { file: file, mobileOk: mobileOk }).then(function (r) {
-            if (r.success) toast(t('safekeep.upload_queued', 'Uploading as soon as possible'), 'success');
-            else toast(r.error === 'no_destination' ? t('safekeep.no_storage', 'No storage connected yet') : actionError(r), 'error');
+    function advanced() {
+        return !!(window.BYD && BYD.events && BYD.events.listAdvanced === true);
+    }
+
+    function openSheet(files, st) {
+        var file = files[0], event = files.length > 1;
+        st = st || states[file] || { state: 'none' };
+        // An event's summary follows the video that sets its state, so its numbers match that video's line.
+        var html = '<p>' + esc(statusText(st.own || st)) + '</p>';
+        var locked = 0;
+        if (event) {
+            // One line per video, named by camera; file names only with advanced options.
+            var lines = '';
+            for (var i = 0; i < files.length; i++) {
+                var s = states[files[i]] || { state: 'none' };
+                if (s.locked) locked++;
+                var parts = [label(s)];
+                if (st.locked || st.partly) parts.push(s.locked ? t('safekeep.is_locked', 'Locked') : t('safekeep.not_locked', 'Not locked'));
+                lines += '<li>' + esc(i ? t('safekeep.line_front', 'Dashcam front video') : t('safekeep.line_360', '360° video'))
+                    + '<span> · ' + esc(parts.join(' · ')) + '</span></li>';
+            }
+            html = '<ul class="sk-event-lines">' + lines + '</ul>' + html;
+        }
+        var s = sheet(event && !advanced() ? t('safekeep.page_title', 'SafeKeep') : file, html);
+        if (st.link && /^https?:\/\//i.test(st.link)) s.add(t('safekeep.open_cloud', 'Open in cloud'), 'btn-secondary', function () { window.open(st.link, '_blank'); s.close(); });
+        if (st.state !== 'saved' && st.state !== 'uploading') {
+            s.add(t('safekeep.upload_now', 'Upload now'), 'btn-primary', function () { upload(files, false, s.close); });
+            if (metered) s.add(t('safekeep.upload_mobile', 'Upload now on mobile data'), 'btn-secondary', function () { upload(files, true, s.close); });
+        }
+        if (!event) {
+            s.add(st.locked ? t('safekeep.unlock', 'Unlock') : t('safekeep.lock', 'Lock'), 'btn-secondary', function () { lockOne(file, !st.locked, s.close); });
+        } else if (locked > 0 && locked < files.length) {
+            s.add(states[file] && states[file].locked ? t('safekeep.lock_front_too', 'Lock dashcam front video too')
+                : t('safekeep.lock_360_too', 'Lock 360° video too'), 'btn-secondary', function () { lockEvent(files, true, s.close); });
+            s.add(t('safekeep.unlock_event', 'Unlock event'), 'btn-secondary', function () { lockEvent(files, false, s.close); });
+        } else {
+            s.add(locked ? t('safekeep.unlock_event', 'Unlock event') : t('safekeep.lock_event', 'Lock event'), 'btn-secondary', function () { lockEvent(files, !locked, s.close); });
+        }
+        s.add(t('common.close', 'Close'), 'btn-secondary', s.close);
+        s.focus();
+    }
+
+    function lockFullText() {
+        return t('safekeep.lock_full', 'Locked-clip space is full — unlock something or raise the limit in SafeKeep.');
+    }
+
+    function lockOne(file, on, done) {
+        post('/api/safekeep/lock', { file: file, locked: on }).then(function (r) {
+            if (!r.success) {
+                toast((r.error === 'lock_quota' || r.error === 'lock_full') ? lockFullText() : actionError(r), 'error');
+            } else {
+                toast(on ? t('safekeep.locked_toast', 'Locked — kept on the car and uploaded first') : t('safekeep.unlocked', 'Unlocked'), 'success');
+            }
+            done();
+            fetchStates();
+        });
+    }
+
+    // The daemon checks room for every video before locking any; unlock always releases them all.
+    function lockEvent(files, on, done) {
+        post('/api/safekeep/lock-clips', { files: files, locked: on }).then(function (r) {
+            done();
+            if (r.success) {
+                toast(on ? t('safekeep.event_locked_toast', 'Event locked — both videos kept on the car and uploaded first') : t('safekeep.unlocked', 'Unlocked'), 'success');
+            } else if (r.error === 'lock_quota' && r.fits && r.fits.length && r.fits.length < r.needed) {
+                noRoom(files, r);
+            } else {
+                toast(r.error === 'lock_quota' ? lockFullText() : actionError(r), 'error');
+            }
+            fetchStates();
+        });
+    }
+
+    // Some room, not enough for the event: nothing was locked.
+    function noRoom(files, r) {
+        var s = sheet(t('safekeep.event_no_room_title', 'Can\'t lock this event'), '<p>' + esc(t('safekeep.event_no_room_body',
+            'Locking an event keeps {needed} videos, but SafeKeep has room for only {fits}. Unlock a recording or raise the limit in SafeKeep.',
+            { needed: r.needed, fits: r.fits.length })) + '</p>');
+        if (advanced() && r.fits.indexOf(files[0]) >= 0) {
+            s.add(t('safekeep.lock_360_only', 'Lock 360° only'), 'btn-secondary', function () { lockOne(files[0], true, s.close); });
+        }
+        s.add(t('common.ok', 'OK'), 'btn-primary', s.close);
+        s.focus();
+    }
+
+    function upload(files, mobileOk, done) {
+        var todo = [];
+        for (var i = 0; i < files.length; i++) {
+            var s = states[files[i]];
+            if (files.length === 1 || !s || (s.state !== 'saved' && s.state !== 'uploading')) todo.push(files[i]);
+        }
+        Promise.all(todo.map(function (f) { return post('/api/safekeep/upload', { file: f, mobileOk: mobileOk }); })).then(function (rs) {
+            var bad = null;
+            for (var j = 0; j < rs.length && !bad; j++) if (!rs[j].success) bad = rs[j];
+            if (!bad) toast(t('safekeep.upload_queued', 'Uploading as soon as possible'), 'success');
+            else toast(bad.error === 'no_destination' ? t('safekeep.no_storage', 'No storage connected yet') : actionError(bad), 'error');
             done();
             setTimeout(fetchStates, 800);
         });

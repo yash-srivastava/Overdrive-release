@@ -62,7 +62,7 @@ public class RemoteAccessCollectorStateAssetTest {
         String html = readRepositoryFile(PAGE);
         // 18 Oct snappy-proximity run bumped the script (new Advanced fields and the sent outcome label);
         // 19 Oct bumped it again for the keyfob unlock-trigger switch; 20 Oct for the snappy-locks controls.
-        assertTrue(html.contains("<script src=\"../shared/remote-access.js?v=48\"></script>"));
+        assertTrue(html.contains("<script src=\"../shared/remote-access.js?v=50\"></script>"));
         assertFalse(html.contains("remote-access.js?v=23"));
         assertFalse(html.contains("remote-access.js?v=24"));
         assertFalse(html.contains("remote-access.js?v=25"));

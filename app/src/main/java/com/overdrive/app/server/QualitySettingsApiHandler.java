@@ -36,10 +36,11 @@ public class QualitySettingsApiHandler {
     private static final int MAX_ROAD_SENSE_VOLUME_WRITERS = 512;
     private static final Map<String, Long> roadSenseVolumeSequences =
             new LinkedHashMap<>();
-    // Generic-writer sections that can arm or reach a step-up gated vehicle action.
+    // Generic-writer sections that can arm or reach a step-up gated vehicle action, or stop Sentry
+    // (power: the low-battery cutoff, written by /api/surveillance/config only).
     private static final java.util.Set<String> STEP_UP_SECTIONS = java.util.Set.of(
             "keymap", "quickControls", "remoteAccess", "automation", "drivingSafety", "telegram",
-            "cloudflared", "updates", "adbRecovery");
+            "cloudflared", "updates", "adbRecovery", "remoteCommunication", "power");
 
     // Stored quality settings
     // Single user-facing recording quality tier (ECONOMY/STANDARD/HIGH/PREMIUM/MAX).
@@ -383,6 +384,13 @@ public class QualitySettingsApiHandler {
         }
     }
     
+    /** The request sets key below the current limit; 0 means no limit. */
+    static boolean lowersLimit(JSONObject settings, String key, long currentMb) {
+        if (!settings.has(key)) return false;
+        long next = settings.optLong(key, 0);
+        return (next == 0 ? Long.MAX_VALUE : next) < (currentMb == 0 ? Long.MAX_VALUE : currentMb);
+    }
+
     /**
      * Handle storage settings POST.
      */
@@ -390,7 +398,11 @@ public class QualitySettingsApiHandler {
         try {
             JSONObject settings = new JSONObject(body);
             StorageManager storage = StorageManager.getInstance();
-            
+            // A lower limit deletes the oldest recordings right away.
+            if ((lowersLimit(settings, "recordingsLimitMb", storage.getRecordingsLimitMb())
+                    || lowersLimit(settings, "surveillanceLimitMb", storage.getSurveillanceLimitMb()))
+                    && !StepUpGate.requireBundle("storage", Messages.get("stepup.delete_recordings"), out)) return;
+
             // Handle storage type changes first (before limit changes)
             boolean storageTypeChanged = false;
             // Track explicitly-requested storage type changes that the StorageManager
@@ -537,9 +549,7 @@ public class QualitySettingsApiHandler {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
             if (RemovableStorageFs.exists(unifiedFile)) {
                 JSONObject config = readSettingsFile(unifiedFile);
-                // (never the device secret: it's the login code, and loopback callers get here without one)
-                JSONObject auth = config.optJSONObject("auth");
-                if (auth != null) auth.remove("deviceSecret");
+                redactSecrets(config);
                 response.put("config", config);
                 response.put("lastModified", RemovableStorageFs.lastModified(unifiedFile));
             } else {
@@ -572,7 +582,95 @@ public class QualitySettingsApiHandler {
         
         HttpResponse.sendJson(out, response.toString());
     }
-    
+
+    /*
+     * Secrets never cross GET/POST /api/settings/unified. Any session (including remote
+     * tunnel callers) reaches it, and the ENC: values decrypt with the device id GET /status
+     * returns. Each feature's own API is the only way in or out: it masks secrets on read and
+     * (for routing and AI) clears a key when its provider or origin changes. No shipped client
+     * reads or writes these keys here (they read navMap.autoProjectCluster, recording, ...).
+     */
+
+    /** Sections only their own API reads or writes: dropped from GET, refused by POST. */
+    private static final java.util.Set<String> OWN_API_SECTIONS = java.util.Set.of(
+            "pinLock",   // the PIN verifier; changing it asks for the current PIN
+            "safeKeep",  // destination servers and webhook URLs (often bearer URLs themselves)
+            com.overdrive.app.safekeep.SafeKeepSecrets.SECTION);
+
+    private static final String[] NO_KEYS = new String[0];
+
+    /**
+     * Secret values per section. Named keys also catch plaintext and legacy
+     * (pre-encryption) values the ENC: sweep would miss.
+     */
+    private static String[] secretKeys(String section) {
+        switch (section) {
+            // deviceSecret is the login code; loopback callers reach here without one.
+            case "auth": return new String[]{"deviceSecret"};
+            case "bydCloud": return new String[]{"loginKey", "signPassword", "commandPwd", "rawPassword"};
+            case "telegram": return new String[]{"botToken", "pairPin", "pairPinExpiry"};
+            case "navMap": return new String[]{"routingApiKey", "googleApiKey"};
+            case "genAi": return new String[]{"apiKey", "customHeaders"};
+            case "cloudflared": return new String[]{"token"};
+            case "hotspot": return new String[]{"password"};
+            case "hotspotState": return new String[]{"activePassword"};
+            case "community": return new String[]{"publisherId"}; // the ownership key
+            // Seeds community.publisherId, so for most installs it is the same key.
+            case "roadSense": return new String[]{"deviceId"};
+            default: return NO_KEYS;
+        }
+    }
+
+    /**
+     * Keys that decide where a stored secret is sent, or who gets the bot's messages.
+     * Readable, but not written here: written here, they would send the kept key to a server
+     * the caller picked. (roadSense.syncWorkerUrl stays writable: the RoadSense page saves it here.)
+     */
+    private static String[] secretDestinationKeys(String section) {
+        switch (section) {
+            case "telegram": return new String[]{"ownerChatId"};
+            case "navMap": return new String[]{"routingEndpoint"};
+            case "genAi": return new String[]{"provider", "baseUrl"};
+            case "community": return new String[]{"workerUrl"};
+            default: return NO_KEYS;
+        }
+    }
+
+    /**
+     * Strip secrets before the unified config leaves the daemon over HTTP. The ENC: sweep
+     * last (shared with the SafeKeep cloud copy) catches every CredentialCipher value,
+     * including ones later features add. Package-private for direct unit testing.
+     */
+    static void redactSecrets(JSONObject config) {
+        if (config == null) return;
+        for (String section : OWN_API_SECTIONS) config.remove(section);
+        // Only nested sections change, so iterating the top level is safe.
+        java.util.Iterator<String> sections = config.keys();
+        while (sections.hasNext()) {
+            String section = sections.next();
+            removeKeys(config.optJSONObject(section), secretKeys(section));
+        }
+        com.overdrive.app.safekeep.Staging.stripEncrypted(config);
+    }
+
+    /** False for a section the generic writer must refuse. Package-private for tests. */
+    static boolean isWritableSection(String section) {
+        return !OWN_API_SECTIONS.contains(section);
+    }
+
+    /** Drops what the generic writer must not write from one section's data. Package-private for tests. */
+    static void stripUnwritableKeys(String section, JSONObject data) {
+        if (section == null || data == null) return;
+        removeKeys(data, secretKeys(section));
+        removeKeys(data, secretDestinationKeys(section));
+        com.overdrive.app.safekeep.Staging.stripEncrypted(data);
+    }
+
+    private static void removeKeys(JSONObject section, String... keys) {
+        if (section == null) return;
+        for (String k : keys) section.remove(k);
+    }
+
     private static JSONObject defaultProximityGuard() throws Exception {
         JSONObject proximityGuard = new JSONObject();
         proximityGuard.put("triggerLevel", "RED");
@@ -641,8 +739,30 @@ public class QualitySettingsApiHandler {
                         .toString());
                 return;
             }
+            // Secrets and their servers go through each feature's own API (see OWN_API_SECTIONS).
+            if (!isWritableSection(section)) {
+                HttpResponse.sendJson(out, 403, new JSONObject()
+                        .put("success", false)
+                        .put("error", "This setting must be changed through its own page.")
+                        .toString());
+                return;
+            }
             if (STEP_UP_SECTIONS.contains(section)
                     && !StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) {
+                return;
+            }
+            if ("recording".equals(section) && data.optBoolean("audioEnabled", false)
+                    && !mayRecordCabinAudio(out)) {
+                return;
+            }
+            if ("surveillance".equals(section) && SurveillanceApiHandler.mayTurnSentryOff(data)
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) {
+                return;
+            }
+            // The retention limits and the SD cleaner settings their own routes ask for.
+            String retention = "storage".equals(section) ? "stepup.delete_recordings"
+                    : "externalCleanup".equals(section) ? "stepup.delete_old_dashcam_files" : null;
+            if (retention != null && !StepUpGate.requireBundle("storage", Messages.get(retention), out)) {
                 return;
             }
             // Collect first: removing during keys() iteration would throw.
@@ -658,6 +778,9 @@ public class QualitySettingsApiHandler {
                 data.remove("deviceSecret");
                 data.remove("handedOff");
             }
+            // Nor a credential, the server it's sent to, or any ENC: value. updateSection merges,
+            // so the stored values survive and every other key in the request still writes.
+            stripUnwritableKeys(section, data);
 
             // This is a GENERIC section writer, so without this it is a way straight around
             // the shell-execution gates in KeymapApiHandler.handleSaveConfig and
@@ -1630,6 +1753,8 @@ public class QualitySettingsApiHandler {
             // effect on the next ACC-off transition. Byte-identical to the pre-split
             // world until the user sends one of these keys.
             boolean surveillanceDirty = false;
+            // A DVR in follow mode reads the parked fps only when a session starts.
+            boolean oemFollowsParkedFps = false;
             if (settings.has("surveillanceQuality")) {
                 String tier = settings.getString("surveillanceQuality").toUpperCase(Locale.ROOT);
                 if (tier.equals("ECONOMY") || tier.equals("STANDARD")
@@ -1669,6 +1794,7 @@ public class QualitySettingsApiHandler {
                         camCfg.put("surveillanceTargetFps", fps);
                         com.overdrive.app.config.UnifiedConfigManager.updateSection("camera", camCfg);
                         surveillanceDirty = true;
+                        oemFollowsParkedFps = com.overdrive.app.config.UnifiedConfigManager.isOemFpsFollow();
                         CameraDaemon.log("Surveillance camera FPS set to: " + fps);
                     } catch (Exception e) {
                         CameraDaemon.log("Failed to persist surveillanceTargetFps: " + e.getMessage());
@@ -1689,6 +1815,16 @@ public class QualitySettingsApiHandler {
                             + (applied ? "applied (parked)" : "deferred (ACC-on or idle)"));
                     } catch (Exception e) {
                         CameraDaemon.log("Surveillance profile re-assert failed: " + e.getMessage());
+                    }
+                }
+                // A running OEM DVR re-reads its parked bitrate and fixed fps live; a following DVR gets
+                // the restart below instead (it reads the parked fps only at session start).
+                if (!oemFollowsParkedFps) {
+                    try {
+                        com.overdrive.app.camera.OemDashcamPipeline oem = CameraDaemon.getOemDashcamPipeline();
+                        if (oem != null) oem.reapplyAxisProfileFromUcm();
+                    } catch (Exception e) {
+                        CameraDaemon.log("OEM parked profile reapply failed: " + e.getMessage());
                     }
                 }
             }
@@ -1723,7 +1859,8 @@ public class QualitySettingsApiHandler {
                     CameraDaemon.log("Failed to save camera FPS: " + e.getMessage());
                 }
             }
-            if (oemFollowsFps) {
+            // A codec/quality change above already queued the restart; a parked fps alone queues it here.
+            if (oemFollowsFps || (oemFollowsParkedFps && oemDelta.length() == 0)) {
                 com.overdrive.app.config.UnifiedConfigManager.forceReload();
                 scheduleOemQualityRestart();
             }
@@ -2219,6 +2356,12 @@ public class QualitySettingsApiHandler {
         return response;
     }
 
+    // Turning the cabin mic on in clips asks like remote listening; turning it off never does.
+    private static boolean mayRecordCabinAudio(OutputStream out) throws Exception {
+        return !VehicleControlApiHandler.isRemoteCaller()
+                || StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.record_cabin_audio"), out);
+    }
+
     /**
      * POST /api/settings/audio-recording — set audioEnabled. Hot-reload
      * applies at the next segment rotation (~2 min) or next event trigger;
@@ -2231,6 +2374,7 @@ public class QualitySettingsApiHandler {
         try {
             JSONObject settings = new JSONObject(body);
             boolean enabled = settings.optBoolean("enabled", false);
+            if (enabled && !mayRecordCabinAudio(out)) return;
 
             // Read current value BEFORE writing so we can detect an OFF→ON
             // transition. getRecording() returns the live shared JSONObject

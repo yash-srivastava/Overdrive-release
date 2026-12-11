@@ -27,9 +27,50 @@ object SafeKeepClipClient {
     /** [disabled] = SafeKeep was switched off since the status check (HTTP 409). */
     data class StatesResult(val states: Map<String, ClipState>, val disabled: Boolean)
 
-    data class ActionResult(val ok: Boolean, val error: String?, val message: String?)
+    /** On a lock_quota refusal of lockClips: how many videos needed room and which would have fit. */
+    data class ActionResult(
+        val ok: Boolean,
+        val error: String?,
+        val message: String?,
+        val needed: Int = 0,
+        val fits: List<String> = emptyList()
+    )
 
     const val MAX_FILES_PER_CALL = 200
+
+    /** An event's pill: [partly] when some of its videos are locked and not all. */
+    data class EventState(val state: ClipState, val partly: Boolean)
+
+    private val ORDER = listOf("failed", "uploading", "queued", "waiting", "saved")
+
+    /**
+     * One state for an event ([files] = names and sizes, the 360° video first): the least advanced video wins,
+     * the progress counts every video's bytes, locked only when every video is. A video outside the SafeKeep
+     * rules ("none") does not hold the others back. Null while the 360° video has no state.
+     */
+    fun combine(files: List<Pair<String, Long>>, states: Map<String, ClipState>): EventState? {
+        val main = states[files.firstOrNull()?.first] ?: return null
+        if (files.size < 2) return EventState(main, false)
+        var worst: ClipState? = null
+        var locked = 0
+        var known = 0
+        var total = 0L
+        var sent = 0L
+        for ((name, size) in files) {
+            val st = states[name] ?: continue
+            known++
+            if (st.locked) locked++
+            val rank = ORDER.indexOf(st.state)
+            if (rank < 0) continue
+            if (worst == null || rank < ORDER.indexOf(worst.state)) worst = st
+            val weight = size.coerceAtLeast(1L)
+            total += weight
+            sent += weight * when (st.state) { "saved" -> 100; "uploading" -> st.progress; else -> 0 }
+        }
+        val base = worst ?: main
+        val progress = if (total > 0L) (sent / total).toInt() else 0
+        return EventState(base.copy(progress = progress, link = main.link, locked = locked == known), locked in 1 until known)
+    }
 
     /** On, with at least one storage linked. Null when the daemon can't be reached or answers an error. */
     fun isActive(): Boolean? {
@@ -70,13 +111,20 @@ object SafeKeepClipClient {
     fun setLocked(name: String, locked: Boolean): ActionResult =
         action("/api/safekeep/lock", JSONObject().put("file", name).put("locked", locked))
 
+    /** An event's videos (the 360° one first), locked together all or none, or unlocked together. */
+    fun lockClips(names: List<String>, locked: Boolean): ActionResult =
+        action("/api/safekeep/lock-clips", JSONObject().put("files", JSONArray(names)).put("locked", locked))
+
     private fun action(path: String, body: JSONObject): ActionResult {
         val (_, json) = request(path, "POST", body) ?: return ActionResult(false, "unreachable", null)
         if (json == null) return ActionResult(false, "bad_response", null)
+        val fits = json.optJSONArray("fits")
         return ActionResult(
             json.optBoolean("success", false),
             json.optString("error", "").ifEmpty { null },
-            json.optString("message", "").ifEmpty { null }
+            json.optString("message", "").ifEmpty { null },
+            json.optInt("needed", 0),
+            if (fits == null) emptyList() else (0 until fits.length()).map { fits.optString(it) }
         )
     }
 

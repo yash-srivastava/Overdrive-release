@@ -9,7 +9,13 @@ public class PoweredParkedVisitTest {
     private static final int[] CLOSED = {0, 0, 0, 0, 0, 0};
     private static final String PHONE = "AA:BB:CC:DD:EE:01";
     private final java.util.List<String> log = new java.util.ArrayList<>();
-    private PoweredParkedVisit visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(null, "boot-a", log::add));
+    private PoweredParkedRelock relock = new PoweredParkedRelock(null, "boot-a", log::add);
+    private PoweredParkedVisit visit = new PoweredParkedVisit(PHONE, relock);
+
+    private void restore(java.io.File marker) {
+        relock = new PoweredParkedRelock(marker, "boot-a", log::add);
+        visit = new PoweredParkedVisit(PHONE, relock);
+    }
 
     private static JSONObject cabin(long ms, boolean occupied, long seatMs) throws Exception {
         return new JSONObject().put("area", 1).put("occupied", occupied).put("seatNs", seatMs * 1000000)
@@ -21,7 +27,9 @@ public class PoweredParkedVisitTest {
     }
 
     private boolean lock(boolean locked, boolean unlocked, boolean changed, long readAt, long now) throws Exception {
-        return visit.observeLock(locked, unlocked, changed, readAt, now, cabin(now, false, 2500), 1000000, STALE);
+        boolean result = visit.observeLock(locked, unlocked, changed, readAt, now, cabin(now, false, 2500), 1000000, STALE);
+        relock.flush(this);
+        return result;
     }
 
     private long exit() throws Exception {
@@ -105,7 +113,9 @@ public class PoweredParkedVisitTest {
 
     private void confirm(long id, boolean unlock, boolean timedRelock, long now) {
         assertTrue(visit.beginWrite(this, unlock, now, now));
+        relock.flush(this);
         visit.confirmed(this, id, unlock, timedRelock, now);
+        relock.flush(this);
         visit.discardUnconfirmedWrite(this); // confirmation job finished
     }
 
@@ -222,17 +232,22 @@ public class PoweredParkedVisitTest {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
         java.io.File marker = dir.resolve("owed").toFile();
         try {
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            restore(marker);
             long id = exit();
             confirm(id, false, false, 3100);
             assertTrue(visit.beginWrite(this, true, 3300, 4300));
+            assertFalse(visit.reservedReturn(this, id, 3, 3300, STALE));
+            relock.flush(this);
+            assertTrue(visit.reservedReturn(this, id, 3, 3300, STALE));
+            assertFalse(visit.reservedReturn(this, id, 4, 3300, STALE));
+            assertFalse(visit.reservedReturn(this, id, 3, 9000, STALE));
             assertTrue(marker.isFile());
             visit.discardUnconfirmedWrite(this);
             assertTrue(log.contains("reset=unconfirmed_write"));
             lock(true, false, false, 4000, 4000);
             lock(true, false, false, 4100, 4100);
             assertTrue(visit.owesRelock()); // locked samples can predate execution of the unlock
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            restore(marker);
             assertTrue(log.contains("reset=daemon_restart"));
             assertFalse(new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-b", log::add)).owesRelock());
             lock(true, false, false, 4150, 4150);
@@ -250,7 +265,7 @@ public class PoweredParkedVisitTest {
             lock(true, false, false, 5400, 5400);
             assertTrue(marker.isFile()); // still the lock issued by this feature
             assertFalse(visit.owesRelock());
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            restore(marker);
             assertTrue(lock(false, true, true, 6000, 6000)); // key after the refused unlock and a second restart
             resumed = observe(cabin(6100, false, 2500), CLOSED, 5, 6100);
             assertTrue(visit.permits(resumed, false, 5, 6100, STALE));
@@ -266,13 +281,40 @@ public class PoweredParkedVisitTest {
         }
     }
 
+    @Test public void revokedReservationCannotBePublishedOrReused() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
+        java.io.File marker = dir.resolve("owed").toFile();
+        try {
+            restore(marker);
+            long id = exit();
+            confirm(id, false, false, 3100);
+            assertTrue(visit.beginWrite(this, true, 3300, 4300));
+            synchronized (this) {
+                try {
+                    relock.flush(this);
+                    fail("Saving under the phone state lock must fail");
+                } catch (IllegalStateException expected) {
+                    assertFalse(relock.reserved(this));
+                }
+                visit.endRelock("power_off");
+            }
+            relock.flush(this);
+            assertFalse(marker.exists());
+            assertFalse(visit.reservedReturn(this, id, 3, 3400, STALE));
+            assertFalse(relock.reserved(this));
+        } finally {
+            java.nio.file.Files.deleteIfExists(marker.toPath());
+            java.nio.file.Files.delete(dir);
+        }
+    }
+
     @Test public void confirmedDepartureLockSurvivesRestartBeforeAnyReturn() throws Exception {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
         java.io.File marker = dir.resolve("owed").toFile();
         try {
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            restore(marker);
             confirm(exit(), false, false, 3100);
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker, "boot-a", log::add));
+            restore(marker);
             assertFalse(visit.owesRelock());
             long id = observe(cabin(4100, false, 2500), CLOSED, 3, 4100);
             assertFalse(visit.permits(id, true, 3, 4100, STALE));
@@ -355,10 +397,14 @@ public class PoweredParkedVisitTest {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("powered-visit");
         java.nio.file.Path marker = dir.resolve("missing/owed");
         try {
-            visit = new PoweredParkedVisit(PHONE, new PoweredParkedRelock(marker.toFile(), "boot-a", log::add));
+            restore(marker.toFile());
             long id = exit();
             confirm(id, false, false, 3100);
-            assertFalse(visit.beginWrite(this, true, 3300, 4300));
+            assertTrue(visit.beginWrite(this, true, 3300, 4300));
+            relock.flush(this);
+            assertFalse(relock.reserved(this));
+            relock.cancelReservation(this);
+            visit.discardUnconfirmedWrite(this);
             assertFalse(visit.owesRelock());
             java.nio.file.Files.createDirectory(marker.getParent()); // storage becomes writable again
             lock(true, false, false, 4400, 4400);

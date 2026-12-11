@@ -1931,6 +1931,11 @@ public class Automations {
         update(key, new IntValue(value), false, expiresAtMs);
     }
 
+    /** Expiring external enum signal, stored even when no automation is enabled. */
+    public static void updateExpiring(EventData key, String value, long expiresAtMs) {
+        update(key, new StringValue(value), true, expiresAtMs);
+    }
+
     /**
      * Hide a previously stored state without deleting its transition history. A later valid
      * publication clears this expiration normally, so capability discovery cannot manufacture

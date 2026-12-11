@@ -55,6 +55,12 @@ public class BydCameraCoordinator {
         /** AVMCamera event 1008: the car's own camera view took the stream (BYD100F, #1001). */
         default void onCarViewTookStream() {
         }
+        /**
+         * AVMCamera event 3 or 5: the stream has no video (#1911). Repeats about 5-10 times a
+         * second while it lasts, so implementations must be cheap.
+         */
+        default void onNoVideoEvent(int eventType) {
+        }
     }
 
     private CameraYieldCallback yieldCallback;
@@ -411,6 +417,9 @@ public class BydCameraCoordinator {
             logInfoEvent(eventType, argSuffix);
             if (eventType == CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM && yieldCallback != null) {
                 yieldCallback.onCarViewTookStream();
+            }
+            if (Byd100fCameraRecovery.isNoVideoEvent(eventType) && yieldCallback != null) {
+                yieldCallback.onNoVideoEvent(eventType);
             }
         }
     }

@@ -7,6 +7,8 @@ import com.overdrive.app.logging.DaemonLogger;
 
 import org.json.JSONObject;
 
+import java.util.function.UnaryOperator;
+
 /**
  * BYD Cloud API configuration.
  * Reads credentials from the bydCloud section of UnifiedConfigManager.
@@ -111,11 +113,10 @@ public final class BydCloudConfig {
         }
 
         String storedRawPassword = bydCloud.optString("rawPassword", "");
-        String rawPassword = CredentialCipher.decrypt(storedRawPassword);
 
         // Migrate legacy plaintext to protected form on first read
         if (!storedRawPassword.isEmpty() && !CredentialCipher.isEncrypted(storedRawPassword)) {
-            migrateRawPassword(bydCloud, rawPassword);
+            migrateRawPassword(bydCloud, storedRawPassword);
         } else {
             // Upgrade a legacy firmware-fingerprint-bound ciphertext to the
             // stable device-id-only key so a future OTA can't strand it (same
@@ -125,13 +126,18 @@ public final class BydCloudConfig {
             CredentialUpgrade.reEncryptKeyIfLegacy("bydCloud", "rawPassword");
         }
 
+        return fromSection(bydCloud, CredentialCipher::decrypt);
+    }
+
+    /** decrypt passes plaintext through, so each credential loads whether stored as ENC: or not. */
+    static BydCloudConfig fromSection(JSONObject bydCloud, UnaryOperator<String> decrypt) {
         return new BydCloudConfig(
                 bydCloud.optBoolean("enabled", false),
                 bydCloud.optString("username", ""),
-                bydCloud.optString("loginKey", ""),
-                bydCloud.optString("signPassword", ""),
-                bydCloud.optString("commandPwd", ""),
-                rawPassword,
+                decrypt.apply(bydCloud.optString("loginKey", "")),
+                decrypt.apply(bydCloud.optString("signPassword", "")),
+                decrypt.apply(bydCloud.optString("commandPwd", "")),
+                decrypt.apply(bydCloud.optString("rawPassword", "")),
                 bydCloud.optString("vin", ""),
                 bydCloud.optString("countryCode", BydCloudRegionCatalog.DEFAULT_COUNTRY_CODE),
                 bydCloud.optString("language", BydCloudRegionCatalog.DEFAULT_LANGUAGE),

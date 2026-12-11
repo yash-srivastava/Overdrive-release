@@ -413,8 +413,11 @@ object CardMasks {
         return Mask(alpha, spread * down, k, bk, hk).also { cache.add(it) }
     }
 
-    /** Drops every mask (memory pressure); views holding one keep drawing it. */
-    fun clear() = cache.clear()
+    /** Drops every mask (memory pressure); views holding one keep drawing it. The halos' scratch goes too. */
+    fun clear() {
+        cache.clear()
+        CardHalo.trimMemory()
+    }
 
     private const val MAX = 96
 

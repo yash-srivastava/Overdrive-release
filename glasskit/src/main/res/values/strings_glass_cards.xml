@@ -28,6 +28,7 @@
     <string name="glass_card_target">Charge target</string>
     <string name="glass_card_lock">Lock</string>
     <string name="glass_card_boot">Boot</string>
+    <string name="glass_card_clock">Clock</string>
     <string name="glass_card_windows">Windows</string>
     <string name="glass_card_find_car">Find car</string>
     <string name="glass_card_app">App</string>
@@ -171,6 +172,14 @@
     <!-- A key's state line for a few seconds after its command did not happen -->
     <string name="glass_card_not_confirmed">Not confirmed</string>
     <string name="glass_card_not_on_car">Not on this car</string>
+    <!-- A tap on a car control while the launcher can't reach the OverDrive app: nothing was sent (nor will be later).
+         A full form where it fits, a short one on a small key. -->
+    <string name="glass_card_waiting_core">Waiting for OverDrive…</string>
+    <string name="glass_card_waiting_short">Waiting…</string>
+    <!-- While the OverDrive app is away, a card's readings are captioned with the time they were taken (after the card's
+         name, in its small capitals): %1$s is "18:42", "6:42 PM", "Tue 18:42" or "3 Dec". The weather card says when its
+         forecast is from the same way once it is old. -->
+    <string name="glass_card_as_of">As of %1$s</string>
     <!-- The car's own controls (locks, boot, windows, lights) work only in P: a short form on a key, a full one on the card -->
     <string name="glass_card_parked_only">Parked only</string>
     <string name="glass_card_when_parked">Available when parked</string>

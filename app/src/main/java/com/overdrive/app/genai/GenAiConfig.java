@@ -8,7 +8,12 @@ import com.overdrive.app.logging.DaemonLogger;
 import org.json.JSONObject;
 
 import java.net.URI;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Typed access to the {@code genAi} section of UnifiedConfigManager.
@@ -40,6 +45,17 @@ public final class GenAiConfig {
     private static final int MAX_API_KEY_CHARS = 8192;
     private static final int MAX_MODEL_CHARS = 200;
     private static final int MAX_BASE_URL_CHARS = 2048;
+    static final int MAX_CUSTOM_HEADERS = 16;
+    private static final int MAX_HEADER_NAME_CHARS = 64;
+    private static final int MAX_HEADER_VALUE_CHARS = 2048;
+    private static final int MAX_HEADER_TOTAL_CHARS = 8192;
+    private static final Pattern HEADER_NAME =
+            Pattern.compile("[A-Za-z0-9-]+");
+    /** Transport headers the runtime owns; a custom value here would corrupt the request. */
+    private static final Set<String> RESERVED_HEADERS = new HashSet<>(Arrays.asList(
+            "accept", "accept-encoding", "authorization", "connection",
+            "content-length", "content-type", "host", "proxy-authorization",
+            "te", "trailer", "transfer-encoding", "upgrade"));
 
     private static final DaemonLogger logger =
             DaemonLogger.getInstance("GenAiConfig");
@@ -52,6 +68,8 @@ public final class GenAiConfig {
     /** Optional realtime model for one setup retry when the main one is busy or out of quota; "" = none. */
     public final String realtimeFallbackModel;
     public final String apiKey;
+    /** Extra request headers for OpenAI-compatible endpoints (name to value); never blank. */
+    public final JSONObject customHeaders;
     public final int maxOutputTokens;
     public final String insightSchedule;
     public final int insightHour;
@@ -100,6 +118,20 @@ public final class GenAiConfig {
                 int insightDay, String insightMode,
                 boolean insightDashboard, boolean insightNotifications,
                 boolean routineLearningEnabled, String realtimeFallbackModel) {
+        this(enabled, provider, baseUrl, model, realtimeModel, apiKey,
+                maxOutputTokens, insightSchedule, insightHour, insightMinute,
+                insightDay, insightMode, insightDashboard,
+                insightNotifications, routineLearningEnabled,
+                realtimeFallbackModel, null);
+    }
+
+    GenAiConfig(boolean enabled, String provider, String baseUrl, String model,
+                String realtimeModel, String apiKey, int maxOutputTokens,
+                String insightSchedule, int insightHour, int insightMinute,
+                int insightDay, String insightMode,
+                boolean insightDashboard, boolean insightNotifications,
+                boolean routineLearningEnabled, String realtimeFallbackModel,
+                Object customHeaders) {
         this.enabled = enabled;
         this.provider = normalizeProvider(provider);
         this.baseUrl = normalizeBaseUrlOrDefault(baseUrl, this.provider);
@@ -107,6 +139,7 @@ public final class GenAiConfig {
         this.realtimeModel = cleanModel(realtimeModel);
         this.realtimeFallbackModel = cleanModel(realtimeFallbackModel);
         this.apiKey = apiKey == null ? "" : apiKey;
+        this.customHeaders = normalizeCustomHeaders(customHeaders);
         this.maxOutputTokens = clampTokens(maxOutputTokens);
         this.insightSchedule = normalizeInsightSchedule(insightSchedule);
         this.insightHour = insightHour;
@@ -152,7 +185,8 @@ public final class GenAiConfig {
                 section.optBoolean("insightDashboard", false),
                 section.optBoolean("insightNotifications", false),
                 section.optBoolean("routineLearningEnabled", false),
-                section.optString("realtimeFallbackModel", "")
+                section.optString("realtimeFallbackModel", ""),
+                decryptCustomHeaders(section.optJSONObject("customHeaders"))
         );
     }
 
@@ -252,6 +286,12 @@ public final class GenAiConfig {
             boolean enabled = input.has("enabled")
                     ? input.optBoolean("enabled", false)
                     : existing.optBoolean("enabled", false);
+            JSONObject savedHeaders = savedHeadersForTarget(
+                    decryptCustomHeaders(existing.optJSONObject("customHeaders")),
+                    oldProvider, oldBaseUrl, provider, baseUrl);
+            JSONObject customHeaders = input.has("customHeaders")
+                    ? mergeCustomHeaders(input.opt("customHeaders"), savedHeaders)
+                    : savedHeaders;
 
             String storedKey = existing.optString("apiKey", "");
             if ((!provider.equals(oldProvider)
@@ -285,7 +325,8 @@ public final class GenAiConfig {
                     plainKey, maxOutputTokens, insightSchedule,
                     insightHour, insightMinute, insightDay, insightMode,
                     insightDashboard, insightNotifications,
-                    routineLearningEnabled, realtimeFallbackModel);
+                    routineLearningEnabled, realtimeFallbackModel,
+                    customHeaders);
             String validationError = candidate.validationError();
             if (validationError != null) return SaveResult.error(validationError);
 
@@ -297,6 +338,17 @@ public final class GenAiConfig {
             section.put("realtimeModel", candidate.realtimeModel);
             if (!candidate.realtimeFallbackModel.isEmpty()) {
                 section.put("realtimeFallbackModel", candidate.realtimeFallbackModel);
+            }
+            if (candidate.customHeaders.length() > 0) {
+                JSONObject storedHeaders =
+                        encryptCustomHeaders(candidate.customHeaders);
+                if (storedHeaders == null) {
+                    logger.warn("Header value encryption failed; GenAI config was not saved");
+                    return SaveResult.error(GenAiText.get(
+                            "genai.config_headers_unprotected",
+                            "Could not protect the header values on this device."));
+                }
+                section.put("customHeaders", storedHeaders);
             }
             section.put("apiKey", storedKey);
             section.put("maxOutputTokens", candidate.maxOutputTokens);
@@ -356,6 +408,13 @@ public final class GenAiConfig {
             json.put("model", model);
             json.put("realtimeModel", realtimeModel);
             json.put("realtimeFallbackModel", realtimeFallbackModel);
+            // Values are credentials: only the names leave the daemon.
+            JSONObject headerNames = new JSONObject();
+            Iterator<String> names = customHeaders.keys();
+            while (names.hasNext()) {
+                headerNames.put(names.next(), "");
+            }
+            json.put("customHeaders", headerNames);
             json.put("maxOutputTokens", maxOutputTokens);
             json.put("apiKeyConfigured", !apiKey.isEmpty());
             json.put("configured", isConfigured());
@@ -530,6 +589,152 @@ public final class GenAiConfig {
         } catch (Exception e) {
             throw new InvalidSetting("config_url_invalid", "Provider URL is invalid.");
         }
+    }
+
+    /**
+     * Validates the optional extra-header map sent with every provider request
+     * (for OpenAI-compatible endpoints that need routing or session headers).
+     * Blank values drop the entry; transport headers cannot be overridden.
+     */
+    static JSONObject normalizeCustomHeaders(Object raw) {
+        JSONObject out = new JSONObject();
+        JSONObject input = parseCustomHeaders(raw);
+        if (input.length() > MAX_CUSTOM_HEADERS) {
+            throw new InvalidSetting("config_headers_too_many",
+                    "Too many additional headers (maximum " + MAX_CUSTOM_HEADERS + ").");
+        }
+        int total = 0;
+        Iterator<String> keys = input.keys();
+        while (keys.hasNext()) {
+            String name = keys.next();
+            String value = input.optString(name, "");
+            value = value == null ? "" : value.trim();
+            if (value.isEmpty()) continue;
+            String cleanName = name == null ? "" : name.trim();
+            if (cleanName.isEmpty() || cleanName.length() > MAX_HEADER_NAME_CHARS
+                    || !HEADER_NAME.matcher(cleanName).matches()) {
+                throw new InvalidSetting("config_header_name_invalid",
+                        "Header names may contain only letters, digits and hyphens.");
+            }
+            if (RESERVED_HEADERS.contains(cleanName.toLowerCase(Locale.US))) {
+                throw new InvalidSetting("config_header_reserved",
+                        "Authorization, Content-Type and other transport headers are set automatically.");
+            }
+            if (value.length() > MAX_HEADER_VALUE_CHARS) {
+                throw new InvalidSetting("config_header_value_too_long",
+                        "A header value is too long.");
+            }
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                // OkHttp 4 rejects anything outside tab and printable ASCII.
+                if (c != '\t' && (c < 0x20 || c > 0x7E)) {
+                    throw new InvalidSetting("config_header_value_invalid",
+                            "A header value contains unsupported characters.");
+                }
+            }
+            total += cleanName.length() + value.length();
+            try {
+                out.put(cleanName, value);
+            } catch (Exception e) {
+                throw new InvalidSetting("config_header_name_invalid",
+                        "Header names may contain only letters, digits and hyphens.");
+            }
+        }
+        if (total > MAX_HEADER_TOTAL_CHARS) {
+            throw new InvalidSetting("config_headers_too_large",
+                    "Additional headers are too long.");
+        }
+        return out;
+    }
+
+    private static JSONObject parseCustomHeaders(Object raw) {
+        if (raw == null || raw == JSONObject.NULL) return new JSONObject();
+        if (raw instanceof JSONObject) return (JSONObject) raw;
+        try {
+            return new JSONObject(String.valueOf(raw));
+        } catch (Exception e) {
+            throw new InvalidSetting("config_headers_invalid",
+                    "Additional headers must be a JSON object of names and values.");
+        }
+    }
+
+    /**
+     * Resolves the map posted by the settings form against the saved values:
+     * an entry with a blank value keeps the saved value for that name, and a
+     * name that is not posted is removed.
+     */
+    static JSONObject mergeCustomHeaders(Object raw, JSONObject savedPlain) {
+        JSONObject input = parseCustomHeaders(raw);
+        JSONObject out = new JSONObject();
+        Iterator<String> keys = input.keys();
+        while (keys.hasNext()) {
+            String name = keys.next();
+            String cleanName = name == null ? "" : name.trim();
+            String value = input.optString(name, "");
+            value = value == null ? "" : value.trim();
+            if (value.isEmpty() && savedPlain != null) {
+                value = savedPlain.optString(cleanName, "");
+            }
+            if (cleanName.isEmpty() || value.isEmpty()) continue;
+            try {
+                out.put(cleanName, value);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Saved header values belong to the provider and origin they were entered
+     * for, like the API key: a different provider or origin starts empty, so
+     * only newly typed values are kept.
+     */
+    static JSONObject savedHeadersForTarget(JSONObject savedPlain,
+            String oldProvider, String oldBaseUrl,
+            String provider, String baseUrl) {
+        if (!normalizeProvider(provider).equals(normalizeProvider(oldProvider))
+                || !sameCredentialOrigin(oldBaseUrl, baseUrl)) {
+            return new JSONObject();
+        }
+        return savedPlain == null ? new JSONObject() : savedPlain;
+    }
+
+    /** Decrypts saved header values for runtime use; unreadable entries are dropped. */
+    static JSONObject decryptCustomHeaders(JSONObject stored) {
+        JSONObject out = new JSONObject();
+        if (stored == null) return out;
+        Iterator<String> keys = stored.keys();
+        while (keys.hasNext()) {
+            String name = keys.next();
+            String value = CredentialCipher.decrypt(stored.optString(name, ""));
+            if (value == null || value.isEmpty()) continue;
+            try {
+                out.put(name, value);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Encrypts every header value for storage; null when one cannot be protected. */
+    private static JSONObject encryptCustomHeaders(JSONObject plain) {
+        JSONObject out = new JSONObject();
+        Iterator<String> keys = plain.keys();
+        while (keys.hasNext()) {
+            String name = keys.next();
+            String value = plain.optString(name, "");
+            String encrypted = CredentialCipher.encrypt(value);
+            if (!CredentialCipher.isEncrypted(encrypted)
+                    || !value.equals(CredentialCipher.decrypt(encrypted))) {
+                return null;
+            }
+            try {
+                out.put(name, encrypted);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return out;
     }
 
     private static boolean isPrivateHttpHost(String rawHost) {

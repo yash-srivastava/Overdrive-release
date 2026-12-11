@@ -6,6 +6,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Represents a recorded video file.
@@ -58,8 +59,27 @@ data class RecordingFile(
     val thumbnailUrl: String? = null,
     val deleteUrl: String? = null,
     val eventUrl: String? = null,
-    val available: Boolean = true
+    val available: Boolean = true,
+    /** Events mode (#1656): the dashcam front videos this 360° video owns. */
+    val partners: List<RecordingFile> = emptyList(),
+    /** The 360° video and its dashcam front videos together (the file's size outside Events mode). */
+    val eventSize: Long = sizeBytes,
+    /** Event row or partner: it runs into the next event, which loses its first seconds of dashcam front with it. */
+    val overlapsNext: Boolean = false,
+    /** On a partner: how much later than its 360° video it starts (negative: earlier); null when unknown. */
+    val offsetMs: Long? = null,
+    /** A lone dashcam front video that joins its event within about a minute. */
+    val pairPending: Boolean = false
 ) {
+    val isEvent: Boolean get() = partners.isNotEmpty()
+
+    /** What Share sends: the video, or an event's 360° video first, then its dashcam front videos. */
+    val videosToShare: List<RecordingFile> get() = listOf(this) + partners
+
+    /** On an event: how many whole seconds after the 360° video its dashcam front video starts; null when not later. */
+    val frontStartsLaterSec: Int?
+        get() = partners.firstOrNull()?.offsetMs?.let { (it / 1000.0).roundToInt() }?.takeIf { it >= 1 }
+
     // Secondary constructor for MediaStore results
     constructor(
         file: File,

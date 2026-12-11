@@ -288,6 +288,12 @@ public final class BluetoothAccessMonitor {
             if (!persisted.optBoolean("keepBluetoothOn")) return "shared_bluetooth_off";
             if (UnifiedConfigManager.isVehicleOnOnlyMode()) return "vehicle_on_only";
             int power = VehiclePowerReader.readNow(context);
+            // Remote preconditioning only: keep sampling so an arrival can
+            // unlock. This runs in the app process, so the remote session is
+            // read from the daemon over the loopback channel (cached, see
+            // AcParkedProximity). A departure sampled here still cannot lock:
+            // dispatch keeps the strict power gate for locks.
+            if (power > 0 && AcParkedProximity.allowsUnlockFromAppProcess(power)) return null;
             return power == 0 ? null : power > 0 ? "vehicle_on" : "power_unknown";
         } catch (Throwable unavailable) { return "settings_unavailable"; }
     }

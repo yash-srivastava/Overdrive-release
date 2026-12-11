@@ -133,7 +133,11 @@ public final class PoweredParkedVisit {
                 && BluetoothProximityDecisionGuard.fresh(lastRead, now, staleMs);
     }
 
-    /** The daemon persists the obligation before replying to the app's final write check. */
+    public boolean reservedReturn(Object command, long visit, long edge, long now, long staleMs) {
+        return writer == command && phase == Phase.LOCKED && relock.reserved(command)
+                && current(visit, edge, now, staleMs);
+    }
+
     public boolean beginWrite(Object command, boolean unlocking, long now, long expires) {
         if (writer != null || relock.writingUnlock()) return false;
         if (unlocking && (phase != Phase.LOCKED || recovered || !returnArmed
@@ -158,7 +162,6 @@ public final class PoweredParkedVisit {
         }
         if (!relock.ownsLock(address) || writer != null || cabin == null || readyEpoch <= 0
                 || !BluetoothProximityDecisionGuard.fresh(cabin.optLong("readMs", -1), now, staleMs)) return false;
-        relock.retryOwnershipSave();
         if (phase == Phase.LOCKED && locked && unlockEdgeChanged) {
             endRelock("owned_lock_changed");
             return false;

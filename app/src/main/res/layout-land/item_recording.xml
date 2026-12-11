@@ -120,6 +120,18 @@
                     android:visibility="gone"
                     tools:text="Alert"
                     tools:visibility="visible" />
+
+                <!-- Events mode, instead of the type badge. Last: a narrow row drops severity first (the stripe keeps it). -->
+                <TextView
+                    android:id="@+id/tvEventBadge"
+                    style="@style/Widget.Overdrive.Rec.Badge"
+                    android:layout_width="wrap_content"
+                    android:layout_marginStart="@dimen/od_space_6"
+                    android:drawablePadding="@dimen/od_space_4"
+                    android:importantForAccessibility="no"
+                    android:text="@string/rec_event_badge"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
             </com.overdrive.app.ui.widget.BadgeLine>
 
             <TextView

@@ -26,7 +26,7 @@ import org.junit.Test;
 public class HttpServerPreAuthBodyTest {
 
     /** Request bytes, then an endless body of 'x', counting what the server takes. */
-    private static final class Wire extends InputStream {
+    static final class Wire extends InputStream {
         private final byte[] head;
         private final long bodyBytes;
         long consumed;
@@ -63,7 +63,7 @@ public class HttpServerPreAuthBodyTest {
     }
 
     /** handleClient's socket: the wire as input, the reply captured. */
-    private static final class FakeSocket extends Socket {
+    static final class FakeSocket extends Socket {
         final Wire in;
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         final InetSocketAddress remote;
@@ -89,7 +89,7 @@ public class HttpServerPreAuthBodyTest {
         String reply() { return new String(out.toByteArray(), StandardCharsets.UTF_8); }
     }
 
-    private static FakeSocket serve(Wire wire, String peer) throws Exception {
+    static FakeSocket serve(Wire wire, String peer) throws Exception {
         FakeSocket socket = new FakeSocket(wire, peer);
         Method handle = HttpServer.class.getDeclaredMethod("handleClient", Socket.class);
         handle.setAccessible(true);
@@ -174,7 +174,7 @@ public class HttpServerPreAuthBodyTest {
     }
 
     /** The kernel's socket table with the fake loopback client's row (port 50123 to 8080) owned by {@code uid}. */
-    private static void peerOwnedBy(int uid) throws Exception {
+    static void peerOwnedBy(int uid) throws Exception {
         java.io.File table = java.io.File.createTempFile("tcp6", null);
         table.deleteOnExit();
         String row = String.format("   0: 0000000000000000FFFF00000100007F:%04X 0000000000000000FFFF00000100007F:%04X 01"

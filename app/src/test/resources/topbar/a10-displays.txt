@@ -1,0 +1,13 @@
+  Display: mDisplayId=0
+    init=1920x1080 240dpi cur=1920x1080 app=1920x1008 rng=1080x972-1920x1812
+    mTopFullscreenOpaqueWindowState=Window{61dcc21 u0 android/com.android.internal.app.ResolverActivity}
+    mTopFullscreenOpaqueOrDimmingWindowState=Window{61dcc21 u0 android/com.android.internal.app.ResolverActivity}
+    mTopIsFullscreen=false    mForceStatusBar=false mForceStatusBarFromKeyguard=false
+      InsetsSource type=TYPE_BOTTOM_TAPPABLE_ELEMENT frame=[0,876][1920,948] visible=true
+      InsetsSource type=TYPE_TOP_TAPPABLE_ELEMENT frame=[0,0][1920,36] visible=true
+      InsetsSource type=TYPE_RIGHT_GESTURES frame=[1920,0][1920,1080] visible=true
+      InsetsSource type=TYPE_LEFT_GESTURES frame=[0,0][0,1080] visible=true
+      InsetsSource type=TYPE_BOTTOM_GESTURES frame=[0,876][1920,948] visible=true
+      InsetsSource type=TYPE_TOP_GESTURES frame=[0,0][1920,36] visible=true
+      InsetsSource type=TYPE_SIDE_BAR_1 frame=[0,876][1920,948] visible=true
+      InsetsSource type=TYPE_TOP_BAR frame=[0,0][1920,36] visible=true

@@ -221,8 +221,10 @@ class BundleClient(context: Context) {
             s.homeEligible = pm.getComponentEnabledSetting(
                 ComponentName(BundleContract.LAUNCHER_PACKAGE, BundleContract.LAUNCHER_HOME_ALIAS)
             ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            s.installedSigner = if (pm.checkSignatures(app.packageName, BundleContract.LAUNCHER_PACKAGE) ==
-                PackageManager.SIGNATURE_MATCH) BundleContract.SIGNER_MATCH else BundleContract.SIGNER_FOREIGN
+            val same = pm.checkSignatures(app.packageName, BundleContract.LAUNCHER_PACKAGE) == PackageManager.SIGNATURE_MATCH
+            // lv2-contribcore: as core reads it
+            s.installedSigner = LauncherSigner.of(same, s.bundled,
+                !same && !s.bundled && LauncherSettingsCard.officialInstalled(app))
         } catch (_: Throwable) {
             s.installed = false
         }

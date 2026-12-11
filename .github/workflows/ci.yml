@@ -66,12 +66,16 @@ jobs:
         run: node app/src/test/js/widget_engine_decimal_mark_harness.js
       - name: Remote view localized clear
         run: node tools/tests/remote-view-localized-clear/run.cjs
+      - name: Module fault warning layout and request lifecycle
+        run: node app/src/test/js/module_faults_dashboard_timeout_harness.js
       - name: Vehicle state hydration
         run: node tools/tests/vehicle-state-hydration/run.cjs
       - name: Climate preset editing
         run: node tools/tests/climate-preset-edit/run.cjs
       - name: V2L stop stays usable
         run: node tools/tests/v2l-stop/run.cjs
+      - name: Vehicle control Simple-mode note
+        run: node tools/tests/vc-simple-custom/run.cjs
       - name: Automation async picker lifecycle
         run: node app/src/test/js/automation_async_picker_harness.js
       - name: Connectionless BLE monitoring lifecycle
@@ -88,12 +92,18 @@ jobs:
         run: node app/src/test/js/storage_index_warming_harness.js
       - name: App shell nav labels and interface mode
         run: node app/src/test/js/app_shell_nav_labels_harness.js
+      - name: Surveillance flat layout in Simple mode
+        run: node app/src/test/js/app_tabs_flat_simple_harness.js
       - name: Search query activation and mode filter
         run: node app/src/test/js/search_query_activation_harness.js
       - name: Search index cache and advanced rows
         run: node app/src/test/js/search_index_cache_harness.js
       - name: Voice assistant push-to-talk label
         run: node app/src/test/js/voice_assistant_state_harness.js
+      - name: Cabin audio resumes on a tap after the step-up sheet
+        run: node app/src/test/js/cabin_audio_tap_resume_harness.js
+      - name: Events delete front video only warns and names the front video
+        run: node app/src/test/js/events_delete_front_harness.js
 
   build:
     name: OSS build

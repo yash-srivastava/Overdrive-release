@@ -6,7 +6,7 @@
     <title data-i18n="app.recordings_title">Recordings - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <!--
       Bottom-tab manifest. 4 tabs grouping the settings cards:
         Status      — live recording status pill
@@ -27,7 +27,7 @@
             { id: 'oem',     label: 'Dashcam',   i18n: 'recording.tab_oem', svg: '<rect x="3" y="6" width="14" height="12" rx="2"/><path d="M17 10l4-2v8l-4-2"/><circle cx="10" cy="12" r="2.5"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -508,10 +508,37 @@
                         <div class="setting-row rec-sub-row" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" data-i18n="recording.geocoding_custom_url_name">Custom Nominatim URL</div>
-                                <div class="setting-desc" data-i18n="recording.geocoding_custom_url_desc">Optional. Point to a self-hosted instance to skip the public OSM endpoint entirely. Shared with surveillance.</div>
+                                <div class="setting-desc" data-i18n="recording.geocoding_custom_url_desc">Optional. Point to a self-hosted instance to skip the public OSM endpoint entirely. Shared with Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <input type="url" id="geocodingCustomUrl" class="text-input" inputmode="url" placeholder="https://nominatim.example.com" disabled onchange="RecSettings.saveGeocodingCustomUrl()" />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recordings list (#1656): only once the car has dashcam clips. Advanced, so the Simple interface hides it. -->
+                <div class="card" data-tab="capture" id="recordingsListCard" data-advanced="1" style="display:none">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+                                <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                            </svg>
+                            <span data-i18n="recording.list_card_title">Recordings list</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="recording.list_advanced">Show advanced options</div>
+                                <div class="setting-desc" data-i18n="recording.list_advanced_desc">Shows file names, and lets you share, lock or delete each video of an event on its own.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="recordingsListAdvanced" disabled onchange="RecSettings.toggleListAdvanced()">
+                                    <span class="toggle-slider"></span>
+                                </label>
                             </div>
                         </div>
                     </div>
@@ -750,7 +777,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="recording.camera_fps">Camera FPS</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.camera_fps_desc">Frame rate for recording &amp; surveillance.</div>
+                                <div class="setting-desc" data-i18n="recording.camera_fps_desc">Frame rate for recording &amp; Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="fpsBtns">
@@ -768,7 +795,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="recording.driving_resolution">Driving resolution</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.driving_resolution_desc">Size of the recorded mosaic while the car is on. Smaller means less work for the head unit and smoother video; parked surveillance always records at native size. Applies from the next drive.</div>
+                                <div class="setting-desc" data-i18n="recording.driving_resolution_desc">Size of the recorded mosaic while the car is on. Smaller means less work for the head unit and smoother video; Sentry always records at native size. Applies from the next drive.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="outputWidthBtns">
@@ -806,7 +833,7 @@
                                     <span data-i18n="recording.clip_duration">Clip Duration</span>
                                     <span class="setting-badge" data-i18n="recording.applies_next_rotation">Next clip</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and parked surveillance (ACC off) recordings, on the next segment rotation.</div>
+                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and Sentry (ACC off) recordings, on the next segment rotation.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="clipDurationBtns">
@@ -862,7 +889,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.rectify_label">Correction Strength</div>
-                                <div class="setting-desc" data-i18n="recording.rectify_desc">Straightens the residual fisheye barrel curve in recordings and surveillance clips. 0 = off (raw HAL output). Higher values pull peripheral pixels inward.</div>
+                                <div class="setting-desc" data-i18n="recording.rectify_desc">Straightens the residual fisheye barrel curve in recordings and Sentry clips. 0 = off (raw HAL output). Higher values pull peripheral pixels inward.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
@@ -977,7 +1004,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.audio_label">Record Cabin Audio</div>
-                                <div class="setting-desc" data-i18n="recording.audio_desc">Captures the cabin microphone alongside video. Active only during ACC-on recording (Continuous, Drive, Proximity Guard); never during Surveillance.</div>
+                                <div class="setting-desc" data-i18n="recording.audio_desc">Captures the cabin microphone alongside video. Active only during ACC-on recording (Continuous, Drive, Proximity Guard); never during Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1007,12 +1034,12 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

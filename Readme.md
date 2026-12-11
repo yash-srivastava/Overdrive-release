@@ -5,7 +5,7 @@
 <h1 align="center">OverDrive</h1>
 <p align="center">Advanced Sentry Mode for BYD Vehicles</p>
 <p align="center">
-  <a href="https://github.com/yash-srivastava/Overdrive-release/releases/tag/alpha">Download Alpha</a> •
+  <a href="https://github.com/yash-srivastava/Overdrive-release/releases/latest">Download</a> •
   <a href="https://www.overdrive.qd.je">Website</a> •
   <a href="https://discord.gg/PZutk9fg4h">Discord</a> •
   <a href="#features">Features</a> •
@@ -31,7 +31,7 @@ Free, open-source dashcam and sentry mode app built specifically for BYD vehicle
 
 ## Quick Start (Use Pre-built APK)
 
-Download the latest APK from [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases/tag/alpha) and install it directly on your BYD head unit.
+Download the latest APK from [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases/latest) and install it directly on your BYD head unit.
 
 ### 1. Prerequisites
 - Ensure **Wireless ADB** is enabled on your device before launching the app.
@@ -83,7 +83,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
-- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters.
+- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
 
 ### DVR frame rate
 
@@ -492,6 +492,87 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v70.3: Top Bar Over Every App, Maps Over the Home, Both Event Videos & 35+ Improvements
+
+#### 🏠 OverDrive Launcher
+
+- **Top bar over every app** — OverDrive's top bar now sits over BYD's status bar in every app. It's on by default, with a switch to turn it off.
+- **Maps over the home** — Parked, the dock's Maps tile opens the map live over the home in every layout, with close, full screen and Fit. Leaving P hands it to the Drive layout's map pane. Turn it off in Customise › Bar & dock.
+- **Glass widgets match the home** — Floating Glass widgets on Auto take the launcher's look, accent, transparency and blur.
+- **Seat keys that fit the car** — The bar, the climate panel and the home Climate card show only the seat heating and ventilation your car has.
+- **Clearer climate keys** — Keys that are on stand out in Glass and Clear, and the fan key shows "A" while the climate is automatic.
+- **Pace: choose when it turns red** — Anywhere from 5% to 20% over the limit, plus the speed to use where there's no limit sign.
+- **And more** — Cards grow their contents with their size, Edit home's resize shows the card at the size it lands at, Clear's bar keeps the dock beside the navigation keys, and accent changes fade without flicker. Power and Drive cards now work on DiLink 3/4 plug-in hybrids, the home's lamps keep blinking after BYD's camera view, and animations recover by themselves after low memory.
+
+#### 🎛️ Custom Layouts
+
+- **More lamps on the full panel** — Auto hold, low beam and the fog lamps now light where BYD's layer draws nothing, and band rails gain the fog lamps.
+- **Dashboard Builder follows your car** — It opens at the car's own cluster size, keeps the cluster's own lamp spots free, and adds the fog lamps.
+
+#### ✨ New
+
+- **Both videos of an event in the app** — Share sends the 360° and dashcam front videos together, the player switches between them at the same moment, and the details show when the dashcam front video starts. With Show advanced options, you can share or delete one video on its own.
+- **One name for Sentry** — The parked guard is now called Sentry everywhere in English.
+- **New interface preview** — In Simple mode, Sentry is one page without tabs, Module Faults gets its own rail entry, and the All Windows row says how many windows are open.
+- **Unlock on arrival while preconditioning** — When an OverDrive climate preset starts the AC on a parked, locked car, an approved phone can still unlock it on arrival. Opening a door during the session turns this off until the next one.
+- **Download logs to your phone** — About › Diagnostics can save a daemon log straight to your phone.
+- **Languages** — German across the web UI, messages, the app and Glass widgets, and more Brazilian Portuguese.
+
+#### ⚡ Optimizations
+
+- **Less CPU while parked** — With ACC off and the screen dark, the launcher's data feed slows down, the stores write in the background far less often, and cabin audio stops encoding while the cameras are stopped.
+
+#### 🛠️ Fixes
+
+- **Atto 2 DM-i** — Sentry no longer reopens the cameras after the car powers them down while parked.
+- **Sentry recording settings** — Apply sends only what you changed, so it no longer overwrites a clip length or codec set on the Dashcam page.
+- **Security** — Face ID / fingerprint and caller checks on more pages, local proxies skip loopback, and the fallback proxy start uses your configured proxy.
+- **Log upload** — An upload right after a restart now includes the previous run's log.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the recordings work, the new interface, the Sentry name and the CPU savings, [HTTPS1121](https://github.com/HTTPS1121) for unlock while preconditioning, log downloads and Module Faults in Simple mode, [vlaskz](https://github.com/vlaskz) for Brazilian Portuguese, and [vitals5](https://github.com/vitals5) for German.
+
+### v70.2: Showcase Layout, Photo Wallpapers & Lens Glass, Recordings by Event & 30+ Improvements
+
+#### 🏠 OverDrive Launcher
+
+- **Showcase layout** — A new Glass layout built around a big Clock card. Cards fade when idle while parked, and photo wallpapers dim while driving.
+- **Photo wallpapers** — Photos crop around faces and detail, each mode can keep its own wallpaper, and Match wallpaper gives the accent the photo's colour. The header stays readable on bright photos, and photos dim a little at night.
+- **Card options** — Select a card in Edit home and tap Card options. Cards can drop their glass, with a soft halo that keeps the text readable on any photo, and the Clock gets weight, alignment, date, AM/PM and colour.
+- **Lens glass** — A see-through glass style that bends the wallpaper, plus Transparency and Blur in Customise › Theme. At their defaults the glass looks as before.
+- **Accents that follow the car** — Match the car's ambient light colour, or turn on Pace: green under the speed limit, amber up to 10% over and red beyond.
+- **Mode shortcuts** — Pin a mode's own tile to the dock. A tap turns it on with the PIN, or ends it.
+- **Connections dropdown** — Tap the connection icons in the header to switch Wi-Fi, Bluetooth and mobile data.
+- **Apps fit their pane** — Auto picks a tablet, phone or scaled fit for each app, with a Fit choice and a Now playing view in the pane menu.
+- **And more** — Remove a tile from the dock, Sentry and connection icons in Clear's header, a MIC chip whenever OverDrive's microphone is open, cards that keep their look while OverDrive reconnects, and card text that no longer shrinks when you come back to the home.
+
+#### ✨ New
+
+- **Recordings by event** — The Events view shows each moment once, with its dashcam front video inside, in the app and on the web. Delete, download, lock and SafeKeep act on both videos, and the web player switches between the two views at the same moment.
+- **New interface preview** — A "Custom settings active" note shows when a hidden setting is changed, and Simple mode tucks away more advanced settings in Surveillance and Vehicle control.
+- **Sealion 7 walk-away** — An optional rule that locks only after weak Bluetooth readings, so the car doesn't lock when the phone drops while you're beside it.
+- **Key fob proximity** — A new automation trigger and condition for the physical key: Near, Away or Unknown.
+- **Vehicles** — The BYD Seal 6 EV / Qin L EV, and the King GS recognised as the Destroyer 05.
+- **GenAI** — Extra request headers for OpenAI-compatible providers, stored encrypted.
+- **Languages** — Over 4,500 new Spanish strings, more Brazilian Portuguese, and OverDrive Launcher in German and Brazilian Portuguese.
+
+#### ⚡ Optimizations
+
+- **Lower idle CPU** — The cluster overlay and Sentry's location check wake far less often when nothing is happening, saving about 0.4% of a core each on DiLink 3.
+
+#### 🛠️ Fixes
+
+- **D50F recording** — With the windshield view on, recording stays on the GPU engine again, without the slowdowns of v70.1.
+- **Security** — Secrets no longer appear in the settings API, a backup export asks for step-up when the lock is on, and SafeKeep updates can't move a destination.
+- **Proximity Guard** — Clips end when the radar clears.
+- **DiLink 5 cluster** — Projection no longer gets stuck after it is closed with the car off.
+- **Web** — Fullscreen recordings keep their full size, the module fault warning no longer reshuffles the dashboard, deleting a recording uses the app's own dialog, and the Delete button is readable in dark theme.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the Events view and the new interface, [Obegg](https://github.com/Obegg) for key fob proximity and the web fixes, [phantasma2983](https://github.com/phantasma2983) for Sealion 7 walk-away, [vlaskz](https://github.com/vlaskz) for the GenAI headers and the King GS, [francescodoffizi](https://github.com/francescodoffizi) for the DiLink 5 cluster fix, and [ramirezcarlos-png](https://github.com/ramirezcarlos-png), [ninjastic](https://github.com/ninjastic) and [vitals5](https://github.com/vitals5) for the translations.
 
 ### v70.1: Fan Control on the Bar, Smoother Reverse on DiLink 3 & 10+ Improvements
 

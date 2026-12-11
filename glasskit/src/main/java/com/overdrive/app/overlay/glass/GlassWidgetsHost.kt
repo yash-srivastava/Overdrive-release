@@ -106,7 +106,8 @@ class GlassWidgetsHost(context: Context, val env: GlassEnv, private val ticker: 
         if (ids == shown && !layoutChanged) return
         for (id in ids) if (id !in views) {
             // a widget that joins while the stack is hidden or fogged starts that way too
-            views[id] = GlassWidgets.create(id, context, env, ticker).also { it.stale = staleNow; if (hiddenNow) it.alpha = 0f }
+            // floating over other apps: blurred behind where the host's glass is ([GlassEnv.blurPx])
+            views[id] = GlassWidgets.create(id, context, env, ticker).also { it.stale = staleNow; if (hiddenNow) it.alpha = 0f; it.blurBehind = true }
             entering += id
         }
         for (id in shown) if (id !in ids) views.remove(id)?.let { v -> exiting += v; if (!hiddenNow) v.exit() }

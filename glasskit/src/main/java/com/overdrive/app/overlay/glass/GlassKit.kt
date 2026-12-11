@@ -51,15 +51,37 @@ class Spring(initial: Float, private val omega: Float, private val zeta: Float) 
 /**
  * State every widget reads: theme, driving, reduce motion, hidden, core offline. Loop rules:
  * ambient loops run only when parked; drive loops run parked or driving; both stop under reduce
- * motion; urgent loops (hazards) always run. Nothing runs while hidden or stale.
+ * motion; urgent loops (hazards) always run. Nothing runs while hidden or stale, or while the car's
+ * readings aren't live ([carLive]): every loop here shows something the car is doing.
  */
 class GlassEnv {
     var theme: GlassTheme = GlassTheme.NIGHT
     var driving = false
     var reduceMotion = false
     var hidden = false
+    /**
+     * Core has been away past the host's grace (not only reconnecting). The app's overlay fogs its widgets then; a home
+     * host's cards keep their look and caption readings older than [com.overdrive.glasskit.card.CardAge.CAPTION_AFTER_MS]
+     * with their time ([readingsAtMs]).
+     */
     var coreOffline = false
     var lastSeenMin = 0
+    /**
+     * The car's readings come live: core answers. While false (the host waits for core) every widget keeps its last
+     * values at full colour, motion that says the car is doing something now (the charging flow, a streaming trace, a
+     * running fan) holds still, and the cards refuse car commands in place, sending nothing. The app's overlay never
+     * clears it (it has its own stale fog).
+     */
+    var carLive = true
+    /** When the car's readings shown were taken, wall-clock ms; 0 when not known (then nothing is captioned). */
+    var readingsAtMs = 0L
+    /**
+     * What a home card showing the car's readings captions them with now ("As of 18:42"), or "" for nothing. The home
+     * host keeps it ([com.overdrive.glasskit.card.CardAge]).
+     */
+    var readingsCaption = ""
+    /** [readingsCaption]'s short form, the time alone ("18:42", "Tue"), for a header with little room. */
+    var readingsCaptionShort = ""
     var units = "bar"
     /** Distances, speeds and heights in miles, feet and yards: the unit picked for trips. */
     var miles = false
@@ -80,7 +102,14 @@ class GlassEnv {
      * ([com.overdrive.glasskit.card.WeatherPace]) instead of holding still; on unless the host turns it off.
      */
     var ambientWhileDriving = true
+    /** The Clock card's hours: 24 (true) or 12 (false), or null to follow Android's setting (the owner's choice in a host). */
+    var clock24: Boolean? = null
     var tint = 0.82f
+    /**
+     * Android 12+: px the screen behind the floating widgets' glass is blurred by, as the host's glass is (0: none, as on
+     * Android 10, or while the head unit has cross-window blur off). Only widgets a host marks [GlassWidgetView.blurBehind].
+     */
+    var blurPx = 0
     var scale = 1f
     /** Data the launcher summary doesn't carry yet renders in its degraded form. */
     var powerLive = false
@@ -90,16 +119,18 @@ class GlassEnv {
     /** Everything but [hidden], for a window that shows and hides on its own (the floating button). */
     fun copyFrom(o: GlassEnv) {
         theme = o.theme; driving = o.driving; reduceMotion = o.reduceMotion; coreOffline = o.coreOffline
-        lastSeenMin = o.lastSeenMin; units = o.units; miles = o.miles; tint = o.tint; scale = o.scale
+        lastSeenMin = o.lastSeenMin; units = o.units; miles = o.miles; tint = o.tint; scale = o.scale; blurPx = o.blurPx
         fahrenheit = o.fahrenheit // lv2-units
         lowFidelity = o.lowFidelity // lv2-weather
         ambientUntilMs = o.ambientUntilMs
         ambientWhileDriving = o.ambientWhileDriving
+        clock24 = o.clock24
         powerLive = o.powerLive; roadLive = o.roadLive; controlsLive = o.controlsLive
+        carLive = o.carLive; readingsAtMs = o.readingsAtMs; readingsCaption = o.readingsCaption; readingsCaptionShort = o.readingsCaptionShort
     }
 
     fun allows(kind: Loop, stale: Boolean): Boolean = when {
-        hidden || stale -> false
+        hidden || stale || !carLive -> false
         kind == Loop.URGENT -> true
         kind == Loop.DRIVE -> !reduceMotion
         else -> !driving && !reduceMotion

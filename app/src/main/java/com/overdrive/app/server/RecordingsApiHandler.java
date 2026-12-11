@@ -135,6 +135,10 @@ public class RecordingsApiHandler {
         if (path.startsWith(DashcamViewExportApi.PREFIX)) {
             return DashcamViewExportApi.handle(method, path, body, out);
         }
+        // Every delete route asks while the step-up lock is on; the car screen never does.
+        boolean delete = method.equals("DELETE") || (method.equals("POST")
+                && (path.equals("/api/recordings/batch-delete") || path.equals("/api/recordings/delete-events")));
+        if (delete && !StepUpGate.requireBundle("storage", Messages.get("stepup.delete_recordings"), out)) return true;
         // List recordings (with optional query params)
         if ((path.equals("/api/recordings") || path.startsWith("/api/recordings?")) && method.equals("GET")) {
             Map<String, String> params = queryParams(path);

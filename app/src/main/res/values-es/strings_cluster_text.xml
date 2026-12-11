@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">Entrada de texto en el panel</string>
+    <string name="cluster_text_service_label">Entrada de texto en el panel de OverDrive</string>
+    <string name="cluster_text_service_description">Permite ingresar texto desde la unidad central en el campo de texto enfocado de una app proyectada al panel de DiLink 5. Los campos de contraseña están excluidos. Activa los avisos automáticos solo si quieres que el diálogo del teclado se abra cuando un campo de texto del panel recibe el foco.</string>
+    <string name="cluster_text_hint">Texto para la app del panel</string>
+    <string name="cluster_text_auto_prompt">Abrir automáticamente para campos de texto del panel</string>
+    <string name="cluster_text_send">Enviar texto</string>
+    <string name="cluster_text_send_submit">Enviar texto y Enter</string>
+    <string name="cluster_text_retry">Comprobar campo enfocado</string>
+    <string name="cluster_text_enable_service">Ajustes de accesibilidad</string>
+    <string name="cluster_text_enable_hint">Activa «Entrada de texto en el panel de OverDrive» en los ajustes de accesibilidad, luego enfoca un campo de texto en la app proyectada y comprueba de nuevo.</string>
+    <string name="cluster_text_checking">Comprobando el campo de texto del panel…</string>
+    <string name="cluster_text_target">Campo de texto en %1$s</string>
+    <string name="cluster_text_requires_android11">La entrada de texto en el panel requiere DiLink 5 con Android 11 o más reciente y acceso a las ventanas de accesibilidad del panel. Este firmware no puede verificar qué pantalla posee un campo de texto.</string>
+    <string name="cluster_text_requires_cast">Inicia una proyección de app de DiLink 5 antes de ingresar texto.</string>
+    <string name="cluster_text_no_field">No se encontró ningún campo de texto accesible y enfocado en el panel. Enfoca un campo en la app proyectada y comprueba de nuevo. Los campos de contraseña están excluidos.</string>
+    <string name="cluster_text_field_changed">La sesión de proyección o el campo enfocado cambió. Comprueba el campo de nuevo antes de enviar.</string>
+    <string name="cluster_text_unavailable">No se pudo verificar el campo de texto del panel. Comprueba la conexión de proyección y accesibilidad, luego inténtalo de nuevo.</string>
+    <string name="cluster_text_rejected">La app no confirmó el texto. Comprueba el campo del panel antes de intentarlo de nuevo.</string>
+    <string name="cluster_text_submit_rejected">El texto se envió, pero la app no aceptó Enter. Envíalo desde la app del panel.</string>
+</resources>

@@ -351,12 +351,20 @@ final class RailsBrokerLink {
 
     /** {@code ContentResolver.call(AUTHORITY, method, null, extras)} in {@code userId}, as the shell UID. Blocks. */
     static Bundle call(String method, Bundle extras, int userId) throws Exception {
+        return call(RailsContract.AUTHORITY, method, null, extras, userId);
+    }
+
+    /**
+     * lv2-ambientaccent: {@code ContentResolver.call(authority, method, arg, extras)} in {@code userId}, as the shell
+     * UID: another package's provider (the launcher's), started for the call when its process isn't running. Blocks.
+     * {@link IllegalStateException} when the provider isn't there.
+     */
+    static Bundle call(String authority, String method, String arg, Bundle extras, int userId) throws Exception {
         try {
             com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass();
         } catch (Throwable ignored) {
             // The daemon normally lifts the restriction at startup.
         }
-        String authority = RailsContract.AUTHORITY;
         Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         if (am == null) throw new IllegalStateException("no activity manager");
         IBinder externalToken = new Binder();
@@ -365,7 +373,7 @@ final class RailsBrokerLink {
         try {
             Object provider = holder.getClass().getField("provider").get(holder);
             if (provider == null) throw new IllegalStateException("provider " + authority + " has no binder");
-            return invokeCall(provider, authority, method, extras);
+            return invokeCall(provider, authority, method, arg, extras);
         } finally {
             // Release at once: an external reference would keep the main app at foreground priority.
             release(am, authority, externalToken, userId);
@@ -387,7 +395,7 @@ final class RailsBrokerLink {
         throw new NoSuchMethodException("getContentProviderExternal");
     }
 
-    private static Bundle invokeCall(Object provider, String authority, String method, Bundle extras)
+    private static Bundle invokeCall(Object provider, String authority, String method, String arg, Bundle extras)
             throws Exception {
         Method q = null, r = null, s = null, p = null;
         for (Method m : provider.getClass().getMethods()) {
@@ -411,13 +419,13 @@ final class RailsBrokerLink {
         if (s != null && Build.VERSION.SDK_INT >= 31) {
             Object attribution = new android.content.AttributionSource.Builder(Process.myUid())
                     .setPackageName(SHELL_PACKAGE).build();
-            result = s.invoke(provider, attribution, authority, method, null, extras);
+            result = s.invoke(provider, attribution, authority, method, arg, extras);
         } else if (r != null) {
-            result = r.invoke(provider, SHELL_PACKAGE, null, authority, method, null, extras);
+            result = r.invoke(provider, SHELL_PACKAGE, null, authority, method, arg, extras);
         } else if (q != null) {
-            result = q.invoke(provider, SHELL_PACKAGE, authority, method, null, extras);
+            result = q.invoke(provider, SHELL_PACKAGE, authority, method, arg, extras);
         } else if (p != null) {
-            result = p.invoke(provider, SHELL_PACKAGE, method, null, extras);
+            result = p.invoke(provider, SHELL_PACKAGE, method, arg, extras);
         } else {
             throw new NoSuchMethodException("IContentProvider.call");
         }

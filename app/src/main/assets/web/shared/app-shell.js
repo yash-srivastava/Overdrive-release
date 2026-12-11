@@ -100,14 +100,14 @@
         // head-unit performance diagnostics.
         { divider: true, label: 'Diagnostics', i18n: 'nav.diagnostics_group', svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>' },
         { href: 'performance.html', advanced: true,       i18n: 'nav.performance',    label: 'Performance',    svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>' },
-        { href: 'module-faults.html', advanced: true,     i18n: 'nav.module_faults',  label: 'Module Faults',  svg: '<path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="4"/>' },
+        { href: 'module-faults.html',                     i18n: 'nav.module_faults',  label: 'Module Faults',  svg: '<path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="4"/>' },
         { href: 'network.html', advanced: true,           i18n: 'nav.network',        label: 'Network',        svg: '<path d="M12 20h.01"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M5 13a9 9 0 0 1 14 0"/><path d="M1.8 9.6a14 14 0 0 1 20.4 0"/>', svgExtra: 'stroke-linecap="round"' },
         { href: 'remote-dev-view.html', advanced: true,   i18n: 'nav.remote_dev_view', label: 'Remote Dev View',  svg: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m9 8 2 2-2 2M13 12h2"/>' },
 
         // ===== Settings ===== — surveillance + recording + notifications
         // are settings sub-destinations under SettingsFragment on native.
         { divider: true, label: 'Settings', i18n: 'nav.settings_group', svg: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>' },
-        { href: 'surveillance.html',                      i18n: 'nav.surveillance',   label: 'Surveillance',   svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
+        { href: 'surveillance.html',                      i18n: 'nav.surveillance',   label: 'Sentry',   svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
         { href: 'recording.html',                         i18n: 'surveillance.tab_recording', label: 'Recording', svg: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>' },
         { href: 'storage.html',                           i18n: 'recording.tab_storage', label: 'Storage', svg: '<path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/>' },
         { href: 'road-sense.html', advanced: true,        i18n: 'nav.road_sense',     label: 'RoadSense',      svg: '<path d="M3.2 20.2 L8.6 11 L15.4 11 L20.8 20.2 Z"/><path d="M12 12.4v1.3M12 15.7v1.6M12 18.7v1.1"/><path d="M12 3.2v2.4"/><path d="M12 7.6h.01"/>', svgExtra: 'stroke-linecap="round" stroke-linejoin="round"' },
@@ -219,7 +219,7 @@
             +     '</div>'
             +     '<div class="brand-text">'
             +       '<span class="brand-name" data-i18n="app.name">OverDrive</span>'
-            +       '<span class="brand-tagline" data-i18n="app.tagline">Surveillance System</span>'
+            +       '<span class="brand-tagline" data-i18n="app.tagline">Dashcam &amp; Sentry</span>'
             +       '<span class="brand-version" id="appVersion"></span>'
             +     '</div>'
             +   '</a>'
@@ -259,7 +259,7 @@
             +       '<span class="status-value" id="batteryValue">--</span>'
             +     '</div>'
             +     '<div class="status-row">'
-            +       '<span class="status-label" data-i18n="status.sentry">Surveillance</span>'
+            +       '<span class="status-label" data-i18n="status.sentry">Sentry</span>'
             +       '<span class="status-value" id="survStatus" data-i18n="status.off">OFF</span>'
             +     '</div>'
             +     '<div class="status-row">'
@@ -834,7 +834,26 @@
         var R = 'html:not([data-android-embed="1"]) ', C = 'html[data-od-ui][data-android-embed="1"] ';
         var s = document.createElement('style');
         s.id = 'odUiStyle';
-        s.textContent = 'html[data-od-ui="simple"] [data-advanced]{display:none!important}'
+        s.textContent = 'html[data-od-ui="simple"] [data-advanced]:not([data-od-reveal]){display:none!important}'
+            // "Custom settings active" note: Simple only; the page's slot places it.
+            + '.od-custom-note{display:none}'
+            + 'html[data-od-ui="simple"] .od-custom-note{display:flex;align-items:center;padding:6px 6px 6px 16px;border-radius:var(--radius-md);'
+            +   'background:var(--well);color:var(--on-surface-variant);font-size:var(--fs-label);line-height:1.45}'
+            + '.od-custom-note>svg{flex:none;width:18px;height:18px;margin-right:10px;color:var(--tertiary)}'
+            + '.od-custom-note>p{flex:1;min-width:0;margin:0}'
+            + '.od-custom-note b{font-weight:600;color:var(--on-surface)}'
+            + '.od-custom-note>button{flex:none;min-height:44px;margin-left:8px;padding:0 16px;border:0;border-radius:var(--radius-full);'
+            +   'background:transparent;color:var(--primary);font:inherit;font-weight:600;cursor:pointer}'
+            + '.od-custom-note>button:hover,.od-custom-note>button:focus{background:var(--primary-soft)}'
+            + '[dir="rtl"] .od-custom-note{padding:6px 16px 6px 6px}'
+            + '[dir="rtl"] .od-custom-note>svg{margin-right:0;margin-left:10px}'
+            + '[dir="rtl"] .od-custom-note>button{margin-left:0;margin-right:8px}'
+            + C + '.od-custom-note>button{min-height:56px}'
+            + '.od-custom-named{flex-wrap:wrap}.od-custom-tag{white-space:nowrap}'
+            // Pages with a summary tile in <main> (Surveillance): the note lines up with it.
+            + '.main-content>[data-od-custom-slot]>.od-custom-note{margin:16px var(--page-pad-x) 0}'
+            + '@media (max-width:768px){.main-content>[data-od-custom-slot]>.od-custom-note{margin:12px 16px 0}}'
+            + 'html:not([data-od-ui="simple"]) .od-custom-tag{display:none}'
             + '.sidebar-nav label.od-ui-row{padding-top:0;padding-bottom:0;font-size:14px;cursor:pointer}'
             + '.od-ui-row>span{overflow-wrap:normal;word-break:normal}'
             + '.od-ui-row>.toggle-switch{flex:none}'
@@ -898,6 +917,10 @@
         // Rows the mode reveals get their More / Less folds measured.
         var main = document.querySelector('.main-content');
         if (main) requestAnimationFrame(function () { refreshFolds(main); });
+        // Pages that read hidden settings only in the new interface learn the mode here (it may arrive after boot).
+        try { window.dispatchEvent(new CustomEvent('od:ui-mode')); } catch (e) {}
+        // The note names only the tabs this mode shows.
+        renderCustom();
     }
 
     function syncUi() {
@@ -959,6 +982,92 @@
         main.insertBefore(gap, ref);
         main.parentNode.insertBefore(strip, main);
         syncHeaderHeight();
+    }
+
+    // "Custom settings active" (#1944 D3): pages report, per source, the elements (a [data-advanced]
+    // element or a settings row inside one) whose setting differs from its default. In Simple a note in
+    // the page's [data-od-custom-slot] counts them, and Show reveals just those for this visit, tagging rows.
+    var customSets = {}, customShown = false, customI18n = false;
+
+    function renderCustom() {
+        var slot = document.querySelector('[data-od-custom-slot]');
+        if (!slot) return;
+        var els = [], k, i;
+        for (k in customSets) {
+            for (i = 0; i < customSets[k].length; i++) {
+                if (els.indexOf(customSets[k][i]) < 0) els.push(customSets[k][i]);
+            }
+        }
+        if (!els.length) customShown = false;
+        var old = document.querySelectorAll('[data-od-reveal],.od-custom-tag,.od-custom-named');
+        for (i = 0; i < old.length; i++) {
+            if (old[i].classList.contains('od-custom-tag')) old[i].parentNode.removeChild(old[i]);
+            else { old[i].removeAttribute('data-od-reveal'); old[i].classList.remove('od-custom-named'); }
+        }
+        var tabIds = [], n, name, tag;
+        for (i = 0; i < els.length; i++) {
+            n = els[i].closest ? els[i].closest('[data-tab]') : null;
+            if (n && tabIds.indexOf(n.getAttribute('data-tab')) < 0) tabIds.push(n.getAttribute('data-tab'));
+            if (!customShown) continue;
+            // Every hidden block around the setting opens; its row gets a "Changed from default" tag.
+            for (n = els[i]; n && n.hasAttribute; n = n.parentNode) {
+                if (n.hasAttribute('data-advanced')) n.setAttribute('data-od-reveal', '');
+            }
+            name = els[i].querySelector('.setting-name');
+            if (name) {
+                tag = document.createElement('span');
+                tag.className = 'setting-badge od-custom-tag';
+                tag.textContent = i18nText('ui_mode.custom_tag', 'Changed from default');
+                name.appendChild(tag);
+                name.classList.add('od-custom-named');
+            }
+        }
+        var note = document.getElementById('odCustomNote');
+        if (!els.length) {
+            if (note) note.parentNode.removeChild(note);
+            return;
+        }
+        if (!note) {
+            note = document.createElement('div');
+            note.id = 'odCustomNote';
+            note.className = 'od-custom-note';
+            note.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>'
+                + '<p></p><button type="button"></button>';
+            note.lastChild.addEventListener('click', function () {
+                customShown = !customShown;
+                renderCustom();
+                // The revealed element may sit below the fold (the car's first screen) or off a scrolled tab row.
+                var first = customShown && document.querySelector('[data-od-reveal]');
+                // The page opens whatever still hides it (a closed panel) before the scroll.
+                if (first) try { first.dispatchEvent(new CustomEvent('od:reveal', { bubbles: true })); } catch (e) {}
+                if (first) requestAnimationFrame(function () {
+                    var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    try { first.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: still ? 'auto' : 'smooth' }); } catch (e) {}
+                });
+            });
+            slot.appendChild(note);
+        }
+        if (!customI18n && window.BYD && window.BYD.i18n && window.BYD.i18n.onChange) {
+            customI18n = true;
+            window.BYD.i18n.onChange(renderCustom);
+        }
+        var p = note.children[1], b = document.createElement('b'), count = '';
+        try { count = window.BYD.i18n.plural('ui_mode.custom_count', els.length); } catch (e) {}
+        if (!count || count === 'ui_mode.custom_count') {
+            count = els.length + (els.length === 1 ? ' advanced setting differs from default' : ' advanced settings differ from default');
+        }
+        b.textContent = i18nText('ui_mode.custom_title', 'Custom settings active');
+        p.textContent = '';
+        p.appendChild(b);
+        // Tabbed pages (app-tabs.js) name the tabs that hold them, in tab-bar order; a hidden tab bar names none.
+        var tabNames = [], btns = document.querySelectorAll('.bottom-tab[data-tab-target]');
+        for (i = 0; i < btns.length; i++) {
+            if (!btns[i].getClientRects().length) continue;
+            if (tabIds.indexOf(btns[i].getAttribute('data-tab-target')) >= 0) tabNames.push(btns[i].textContent.replace(/\s+/g, ' ').trim());
+        }
+        p.appendChild(document.createTextNode(' · ' + count + (tabNames.length ? ' (' + tabNames.join(', ') + ')' : '')));
+        note.lastChild.textContent = customShown ? i18nText('ui_mode.custom_hide', 'Hide') : i18nText('ui_mode.custom_show', 'Show');
+        note.lastChild.setAttribute('aria-expanded', customShown ? 'true' : 'false');
     }
 
     function wireUiRows(aside) {
@@ -1724,6 +1833,13 @@
     };
     // '' (classic), 'simple' or 'advanced'; search hides advanced pages in 'simple'.
     window.OverdriveAppShell.uiMode = function () { return uiMode; };
+    // setCustomized('remoteKey', [el]) lists that source's [data-advanced] elements whose setting
+    // differs from its default; an empty list clears it.
+    // Show dispatches a bubbling 'od:reveal' event on the first revealed element.
+    window.OverdriveAppShell.setCustomized = function (source, els) {
+        customSets[source] = els ? Array.prototype.slice.call(els) : [];
+        renderCustom();
+    };
 
     // Mount an additional OverdriveEvCard3D on a custom canvas (e.g. the
     // Live View camera selector). Reuses the sidebar's vendor download —

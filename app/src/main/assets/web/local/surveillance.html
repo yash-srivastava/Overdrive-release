@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title data-i18n="app.surveillance_title">Surveillance - OverDrive</title>
+    <title data-i18n="app.surveillance_title">Sentry - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="../shared/app-icon-dark.webp">
@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=38"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -32,7 +32,7 @@
             { id: 'oem',       label: 'Dashcam',   i18n: 'surveillance.tab_oem',     svg: '<rect x="3" y="6" width="14" height="12" rx="2"/><path d="M17 10l4-2v8l-4-2"/><circle cx="10" cy="12" r="2.5"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -260,6 +260,43 @@
         .timeline-post { background-color: var(--warning-soft); color: var(--warning); }
         .timeline-labels { color: var(--on-surface-variant); font-size: var(--fs-caption); }
 
+        /* Simple mode shows every tab on one page (data-ot-flat-simple, app-tabs.js): no tab strip, and
+           Apply floats bottom-right, out of flow, only while something is unsaved. */
+        html[data-od-ui="simple"] body.ot-tabs-on .main-content > .bottom-tabs.is-inflow {
+            height: 0;
+            margin: 0;
+            padding: 0;
+            background: none;
+            box-shadow: none;
+            /* A filter would make this bar the fixed pill's containing block. */
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs-track,
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tab-action #btnApply:not(.has-changes) { display: none; }
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            left: auto;
+            margin: 0;
+            padding: 0;
+            background: none;
+        }
+        [dir="rtl"][data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 24px; }
+        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tab-action #btnApply { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24); }
+        /* Room for the pill under the last tile, kept while it is hidden so nothing moves. */
+        html[data-od-ui="simple"] body.ot-tabs-on .main-content .page-body { padding-bottom: 96px; }
+        @media (max-width: 768px) {
+            html.has-bottom-nav[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action {
+                bottom: 92px;
+                bottom: calc(var(--bottom-nav-h) + 16px + env(safe-area-inset-bottom, 0px));
+            }
+        }
+        /* Car: clear of the overlays along the WebView's side edges. */
+        html[data-od-ui="simple"][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: 64px; }
+        [dir="rtl"][data-od-ui="simple"][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 64px; }
+
     </style>
     <link rel="stylesheet" href="../shared/leaflet.css" />
     <script src="../shared/leaflet.js"></script>
@@ -277,12 +314,12 @@
                         <line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>
                     </svg>
                 </button>
-                <span style="font-weight:600;" data-i18n="surveillance.mobile_title">Surveillance</span>
+                <span style="font-weight:600;" data-i18n="surveillance.mobile_title">Sentry</span>
                 <div style="width:40px;"></div>
             </div>
 
             <header class="page-header">
-                <h1 class="page-title" data-i18n="nav.surveillance">Surveillance</h1>
+                <h1 class="page-title" data-i18n="nav.surveillance">Sentry</h1>
                 <div class="header-actions">
                     <div class="header-badge">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -291,18 +328,20 @@
                 </div>
             </header>
 
+            <!-- Simple mode: "Custom settings active" note (app-shell.js) -->
+            <div data-od-custom-slot></div>
             <!-- Summary tile above the section tabs: title + badge, master switch, today's readouts. -->
             <div class="r-hero surv-hero" data-hero-badge="survStatusBadge">
                 <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
                 <div class="card-header">
                     <div class="card-title r-hero-title">
-                        <span data-i18n="surveillance.mode">Surveillance Mode</span>
+                        <span data-i18n="surveillance.mode">Sentry</span>
                     </div>
                     <span class="status-badge inactive" id="survStatusBadge" data-i18n="status.off">OFF</span>
                 </div>
                 <div class="setting-row">
                     <div class="setting-info">
-                        <div class="setting-name" data-i18n="surveillance.enable">Enable Surveillance</div>
+                        <div class="setting-name" data-i18n="surveillance.enable">Enable Sentry</div>
                         <div class="setting-desc" data-i18n="surveillance.enable_desc">Monitor cameras for motion and object detection</div>
                     </div>
                     <div class="setting-control">
@@ -317,7 +356,7 @@
                      SurvSettings.applyByd100fParkedSentryUI(). -->
                 <div class="info-box-note" id="byd100fParkedSentryNotice" style="display:none;margin-top:8px;">
                     <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    <div class="info-note" data-i18n="surveillance.byd100f_parked_sentry_off_note">On this head unit (DiLink 100, BYD100F) Surveillance does not use the cameras while parked: a parked camera stream can freeze the car's own cameras until a reboot. Driving recording is not affected. See "Experimental: Surveillance while parked on BYD100F" below.</div>
+                    <div class="info-note" data-i18n="surveillance.byd100f_parked_sentry_off_note">On this head unit (DiLink 100, BYD100F) Sentry does not use the cameras while parked: a parked camera stream can freeze the car's own cameras until a reboot. Driving recording is not affected. See "Experimental: Sentry while parked on BYD100F" below.</div>
                 </div>
                 <div class="info-box surv-stats r-hero-stats">
                     <div class="info-row r-hero-stat"><span class="label r-hero-stat-label" data-i18n="surveillance.status_label">Status</span><span class="value r-hero-stat-value" id="survState" data-i18n="common.idle">Idle</span></div>
@@ -328,7 +367,7 @@
                 </div>
             </div>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple>
                 <!-- Surveillance Mode settings -->
                 <div class="card" data-tab="general">
                     <div class="card-body">
@@ -345,7 +384,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="setting-hint" id="operatingModeHint" data-i18n="surveillance.operating_mode_hint_on_off">Overdrive keeps watching while parked — surveillance and background monitoring stay active. Uses a little battery overnight.</div>
+                        <div class="setting-hint" id="operatingModeHint" data-i18n="surveillance.operating_mode_hint_on_off">Overdrive keeps watching while parked — Sentry and background monitoring stay active. Uses a little battery overnight.</div>
 
                         <!-- DiLink 5 camera mode + On & Off + parked keep-alive OFF: on these
                              head units the car suspends ~5 min after switch-off and the
@@ -356,7 +395,7 @@
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                             <div class="info-note setting-stack" style="border:0;padding:0;">
                                 <div class="setting-info has-hint">
-                                    <div class="setting-hint" data-i18n="surveillance.di5_sentry_keepalive_note">On DiLink 5, surveillance while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so OverDrive now lets the head unit sleep instead, as in Vehicle ON only: nothing is recorded while parked, and the next start is quick. Turn on parked keep-alive to record while parked.</div>
+                                    <div class="setting-hint" data-i18n="surveillance.di5_sentry_keepalive_note">On DiLink 5, Sentry while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so OverDrive now lets the head unit sleep instead, as in Vehicle ON only: nothing is recorded while parked, and the next start is quick. Turn on parked keep-alive to record while parked.</div>
                                     <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.</div>
                                 </div>
                                 <button class="btn btn-secondary" style="margin-top:8px;width:auto;align-self:flex-start;justify-self:start;" onclick="SurvSettings.enableDi5ParkedKeepAliveFromNotice()" data-i18n="surveillance.di5_sentry_keepalive_enable">Enable parked keep-alive</button>
@@ -369,14 +408,14 @@
                              SurvSettings.applyOperatingModeUI(). -->
                         <div class="info-box-note" id="postOffDisabledNotice" style="display:none;margin-top:12px;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                            <div class="info-note" data-i18n="surveillance.operating_mode_postoff_disabled_note">These settings control surveillance after the car is off. In On Only mode Overdrive shuts down when parked, so they don't apply. Switch to On &amp; Off to use them.</div>
+                            <div class="info-note" data-i18n="surveillance.operating_mode_postoff_disabled_note">These settings control Sentry after the car is off. In On Only mode Overdrive shuts down when parked, so they don't apply. Switch to On &amp; Off to use them.</div>
                         </div>
 
                         <!-- Arm mode: Lock (arm on door-lock) vs Power (arm on power-off) -->
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.arm_mode">Arm Mode</div>
-                                <div class="setting-desc" data-i18n="surveillance.arm_mode_desc">When surveillance arms after the car powers off. Both modes honor safe locations and schedules.</div>
+                                <div class="setting-desc" data-i18n="surveillance.arm_mode_desc">When Sentry arms after the car powers off. Both modes honor safe locations and schedules.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="armModeBtns">
@@ -408,10 +447,10 @@
                              domain on this platform, so turning USB power off also powers
                              down the SD card while parked — surveillance must then record
                              to Internal storage. The toggle/confirm flow enforces this. -->
-                        <div class="setting-row">
+                        <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" id="survKeepUsbPowerName" data-i18n="surveillance.keep_usb_power">Keep USB powered while parked</div>
-                                <div class="setting-desc" id="survKeepUsbPowerDesc" data-i18n="surveillance.keep_usb_power_desc">Keeps the USB ports powered after the car is switched off (for example to charge a phone or power an accessory). Turn off to let the head unit sleep and save the 12V battery. Note: the SD-card slot shares the USB power rail, so turning this off also powers down the SD card while parked — surveillance will record to Internal storage instead. Takes effect the next time the car is switched off.</div>
+                                <div class="setting-desc" id="survKeepUsbPowerDesc" data-i18n="surveillance.keep_usb_power_desc">Keeps the USB ports powered after the car is switched off (for example to charge a phone or power an accessory). Turn off to let the head unit sleep and save the 12V battery. Note: the SD-card slot shares the USB power rail, so turning this off also powers down the SD card while parked — Sentry will record to Internal storage instead. Takes effect the next time the car is switched off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -444,7 +483,7 @@
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.bluetooth_keepalive">Keep Bluetooth on while parked</div>
-                                <div class="setting-desc" data-i18n="surveillance.bluetooth_keepalive_desc">Shared with Proximity, Automations and key bindings. Saves immediately, independently of surveillance and proximity monitoring. Turning this off disables Bluetooth while vehicle power is off.</div>
+                                <div class="setting-desc" data-i18n="surveillance.bluetooth_keepalive_desc">Shared with Proximity, Automations and key bindings. Saves immediately, independently of Sentry and proximity monitoring. Turning this off disables Bluetooth while vehicle power is off.</div>
                                 <div class="setting-desc" data-i18n="remote_access.parked_bluetooth_audio_warning">When enabled, Bluetooth calls and media may stay connected, and wireless phone projection may remain active while parked. Phone proximity requires a live Bluetooth connection; audio and projection are not suspended separately.</div>
                             </div>
                             <div class="setting-control">
@@ -503,8 +542,8 @@
                              Turning ON asks for confirmation. -->
                         <div class="setting-row" id="survByd100fParkedSentryRow" style="display:none;">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Surveillance while parked on BYD100F</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Surveillance use the cameras while the car is parked. Warning: on BYD100F head units the car powers its cameras down a few minutes after locking, and OverDrive's parked camera stream can then freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
+                                <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Sentry while parked on BYD100F</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked. Warning: on BYD100F head units the car powers its cameras down a few minutes after locking, and OverDrive's parked camera stream can then freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -609,7 +648,7 @@
                              Keep-USB toggle above — keep them adjacent. -->
                         <div class="info-box-warning" id="survUsbPowerStorageNotice" style="display:none;margin-top:12px;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                            <div class="info-note" data-i18n="surveillance.usb_off_storage_notice">USB power is off, so the SD card is unpowered while parked. Surveillance records to Internal storage until USB power is turned back on.</div>
+                            <div class="info-note" data-i18n="surveillance.usb_off_storage_notice">USB power is off, so the SD card is unpowered while parked. Sentry records to Internal storage until USB power is turned back on.</div>
                         </div>
 
                         <!-- Low-power-while-parked toggle. Default OFF (byte-identical
@@ -623,7 +662,7 @@
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.low_power_mode">Low-power mode while parked</div>
-                                <div class="setting-desc" data-i18n="surveillance.low_power_mode_desc">Saves battery while parked by running the camera at a low frame rate (about 5 fps) when nothing is happening, then instantly ramping back to full quality the moment motion is detected. Motion and object detection are unaffected — the same events are caught — but the recorded footage during quiet periods is choppier to save power. Takes effect while the car is parked and surveillance is armed.</div>
+                                <div class="setting-desc" data-i18n="surveillance.low_power_mode_desc">Saves battery while parked by running the camera at a low frame rate (about 5 fps) when nothing is happening, then instantly ramping back to full quality the moment motion is detected. Motion and object detection are unaffected — the same events are caught — but the recorded footage during quiet periods is choppier to save power. Takes effect while the car is parked and Sentry is armed.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -643,7 +682,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.low_soc_cutoff">Low-battery cutoff</div>
-                                <div class="setting-desc" data-i18n="surveillance.low_soc_cutoff_desc">Stop surveillance and let the car sleep when the main battery drops to this level, protecting it from over-discharge. Set to Off to never stop on battery level.</div>
+                                <div class="setting-desc" data-i18n="surveillance.low_soc_cutoff_desc">Stop Sentry and let the car sleep when the main battery drops to this level, protecting it from over-discharge. Set to Off to never stop on battery level.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
@@ -653,7 +692,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="setting-hint" id="lowSocCutoffHint" data-i18n="surveillance.low_soc_cutoff_hint">Higher values protect the battery more but end surveillance sooner. Off keeps watching until the battery is critically low.</div>
+                        <div class="setting-hint" id="lowSocCutoffHint" data-i18n="surveillance.low_soc_cutoff_hint">Higher values protect the battery more but end Sentry sooner. Off keeps watching until the battery is critically low.</div>
                     </div>
                 </div>
 
@@ -1079,11 +1118,11 @@
                 </div>
 
                 <!-- Surveillance Schedule -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                            <span data-i18n="surveillance.schedule_title">Surveillance Schedule</span>
+                            <span data-i18n="surveillance.schedule_title">Sentry Schedule</span>
                             <span class="status-badge inactive" id="scheduleBadge" data-i18n="status.off">OFF</span>
                         </div>
                     </div>
@@ -1231,7 +1270,7 @@
 
                 <!-- Screen Deterrent — placed BEFORE cloud deterrent because
                      it works out-of-the-box without any external service. -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
@@ -1434,7 +1473,7 @@
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
                      the car is off and sentry is armed; confirmed detections create event clips,
                      send notifications and may trigger the independent impact deterrent. -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -1588,9 +1627,9 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name">
-                                    <span data-i18n="surveillance.recording_quality">Surveillance Quality</span>
+                                    <span data-i18n="surveillance.recording_quality">Sentry Quality</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked (ACC-off) surveillance recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
+                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked (ACC-off) Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survQualityBtns">
@@ -1631,9 +1670,9 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name">
-                                    <span data-i18n="surveillance.camera_fps">Surveillance FPS</span>
+                                    <span data-i18n="surveillance.camera_fps">Sentry FPS</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked (ACC-off) surveillance — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked (ACC-off) Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survFpsBtns">
@@ -1653,7 +1692,7 @@
                                     <span data-i18n="recording.clip_duration">Clip Duration</span>
                                     <span class="setting-badge" data-i18n="recording.applies_next_rotation">Next clip</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and parked surveillance (ACC off) recordings, on the next segment rotation.</div>
+                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and Sentry (ACC off) recordings, on the next segment rotation.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survClipDurationBtns">
@@ -1762,7 +1801,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.telemetry_show_label">Show on Sentry Recordings</div>
-                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into ACC-off surveillance event clips. Separate from the ACC-on recording overlay.</div>
+                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into ACC-off Sentry event clips. Separate from the ACC-on recording overlay.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1774,7 +1813,7 @@
                         <div class="setting-row telemetry-fields" id="telemetryFieldsSurveillance" style="display:none;">
                             <div class="setting-info" style="width:100%;">
                                 <div class="setting-name" data-i18n="recording.telemetry_fields_label">Fields to burn in</div>
-                                <div class="setting-desc" data-i18n="surveillance.telemetry_fields_desc">Choose what the overlay draws on surveillance clips.</div>
+                                <div class="setting-desc" data-i18n="surveillance.telemetry_fields_desc">Choose what the overlay draws on Sentry clips.</div>
                                 <div class="telemetry-fields-grid" id="telemetryFieldsSurveillanceGrid"></div>
                             </div>
                         </div>
@@ -1859,7 +1898,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.rectify_label">Correction Strength</div>
-                                <div class="setting-desc" data-i18n="recording.rectify_desc">Straightens the residual fisheye barrel curve in recordings and surveillance clips. 0 = off (raw HAL output). Higher values pull peripheral pixels inward.</div>
+                                <div class="setting-desc" data-i18n="recording.rectify_desc">Straightens the residual fisheye barrel curve in recordings and Sentry clips. 0 = off (raw HAL output). Higher values pull peripheral pixels inward.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
@@ -1882,7 +1921,7 @@
                 <!-- Event storage location + limit live on the Storage page. -->
                 <a class="card r-link-card" href="storage.html" data-tab="recording">
                     <span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span>
-                    <span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="surveillance.storage_location_desc">Choose where to save surveillance events</span></span>
+                    <span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="surveillance.storage_location_desc">Choose where to save Sentry events</span></span>
                     <svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
                 </a>
 
@@ -1913,11 +1952,11 @@
 
                         <div class="setting-row" id="oemSurvModeRow" style="border-bottom:none;padding-bottom:12px;">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="oem_dashcam.surveillance_mode_title">Surveillance behaviour</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.surveillance_mode_desc">Controls when the forward dashcam sensor writes dvr_*.mp4 in response to surveillance (parked-car motion / sentry).</div>
+                                <div class="setting-name" data-i18n="oem_dashcam.surveillance_mode_title">Sentry behaviour</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.surveillance_mode_desc">Controls when the forward dashcam sensor writes dvr_*.mp4 in response to Sentry (parked-car motion).</div>
                             </div>
                         </div>
-                        <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_surveillance" aria-label="OEM Dashcam surveillance mode" aria-controls="oemPipelineStatusHint">
+                        <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_surveillance" aria-label="OEM Dashcam mode on Sentry" aria-controls="oemPipelineStatusHint">
                             <label class="mode-option">
                                 <input type="radio" name="oemSurveillanceMode" value="off" checked onchange="SurvSettings.setOemSurveillanceMode('off')" aria-describedby="oemSurvModeDesc_off">
                                 <div class="mode-card mode-card-active">
@@ -1926,7 +1965,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_off">Off</span>
-                                        <span class="mode-desc" id="oemSurvModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_surveillance">Don't record from the OEM forward sensor on surveillance. Pano sentry keeps writing event_*.mp4 normally.</span>
+                                        <span class="mode-desc" id="oemSurvModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_surveillance">Don't record from the OEM forward sensor on Sentry. Pano Sentry keeps writing event_*.mp4 normally.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -1952,7 +1991,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_smart">Smart</span>
-                                        <span class="mode-desc" id="oemSurvModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_surveillance">Mirror pano motion detection: when surveillance fires (motion + AI confirms a person/vehicle), write dvr_*.mp4 alongside event_*.mp4. Honors the same Safe Locations, Schedule, and per-camera filters as the pano sentry.</span>
+                                        <span class="mode-desc" id="oemSurvModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_surveillance">Mirror pano motion detection: when Sentry fires (motion + AI confirms a person/vehicle), write dvr_*.mp4 alongside event_*.mp4. Honors the same Safe Locations, Schedule, and per-camera filters as the pano Sentry.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -1992,7 +2031,7 @@
                         </div>
                     </div>
                 </div>
-                <a class="card r-link-card" href="storage.html" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                <a class="card r-link-card" href="storage.html" data-advanced="1" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
             </div>
         </main>
 
@@ -2008,16 +2047,16 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
-    <script src="../shared/parking-settings.js?v=7"></script>
+    <script src="../shared/parking-settings.js?v=8"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

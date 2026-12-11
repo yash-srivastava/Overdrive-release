@@ -38,6 +38,18 @@ public final class RemoteCommunicationApiHandler {
             sendMessage(body, out);
             return true;
         }
+        // Browser WebSockets can't send X-OD-StepUp, so /ws/cabin-audio takes this one-time ticket instead.
+        if ("/api/communicate/listen-ticket".equals(clean) && "POST".equals(method)) {
+            if (VehicleControlApiHandler.isRemoteCaller()
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.listen_to_the_cabin"), out)) return true;
+            HttpServer.CallerFacts caller = HttpServer.callerFacts();
+            HttpResponse.sendJson(out, new JSONObject()
+                    .put("success", true)
+                    .put("ticket", CabinAudioWebSocket.issueTicket(
+                            caller == null ? null : caller.sessionToken))
+                    .toString());
+            return true;
+        }
         if ("/api/communicate/test-speaker".equals(clean) && "POST".equals(method)) {
             RemoteCommunicationSettings.Snapshot settings =
                     RemoteCommunicationSettings.load();
@@ -168,6 +180,13 @@ public final class RemoteCommunicationApiHandler {
                 ? request.optBoolean("emergencyDisabled") : null;
         Boolean listener = request.has("listenerEnabled")
                 ? request.optBoolean("listenerEnabled") : null;
+        // Opening the cabin mic to remote callers asks like play-audio/speak; turning things off never does.
+        // Decided from the request alone, not the stored value.
+        boolean liftsKillSwitch = Boolean.FALSE.equals(emergency);
+        boolean enablesListener = Boolean.TRUE.equals(listener);
+        if ((liftsKillSwitch || enablesListener) && VehicleControlApiHandler.isRemoteCaller()
+                && !StepUpGate.requireBundle("cabinAudio", Messages.get(liftsKillSwitch
+                        ? "stepup.turn_off_emergency_disable" : "stepup.turn_on_cabin_listener"), out)) return;
         boolean saved = RemoteCommunicationSettings.update(
                 voice, level, levelOverride, messages, emergency, listener);
         if (Boolean.TRUE.equals(emergency)) {

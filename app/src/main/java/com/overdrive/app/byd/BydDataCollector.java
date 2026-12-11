@@ -5029,6 +5029,22 @@ public class BydDataCollector {
         return BydVehicleData.UNAVAILABLE;
     }
 
+    /**
+     * seatcaps: BYD's raw answer for seat {@code area}'s heating ({@code heat}) or ventilation on DiLink 3/4 (1 off,
+     * 2 low, 3 high, 4 max cooling; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
+     * reads its seats in the app process, so it always gets UNAVAILABLE here.
+     */
+    public int readSeatClimateRaw(boolean heat, int area) {
+        if (area < 1 || area > 2 || settingDevice == null || isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        try {
+            Object v = BydDeviceHelper.callGetter(settingDevice,
+                    heat ? "getSeatHeatingState" : "getSeatVentilatingState", area);
+            return v instanceof Number ? ((Number) v).intValue() : BydVehicleData.UNAVAILABLE;
+        } catch (Throwable t) {
+            return BydVehicleData.UNAVAILABLE;
+        }
+    }
+
     /** Live bodywork power level: 0=off, 1=ACC, 2=on, 3=OK, or UNAVAILABLE for any other answer. */
     public int readPowerLevelNow() {
         if (bodyworkDevice == null) return BydVehicleData.UNAVAILABLE;
@@ -22667,6 +22683,16 @@ public class BydDataCollector {
         }
         logger.info("setAmbientLightRgb(" + hex + ") -> colour " + colour + " of " + count);
         return setAmbientLightZoned(zone, colour) ? colour : -1;
+    }
+
+    /**
+     * lv2-ambientaccent: how many ambient colours this DiLink 3/4 trim has (7, 31, 64 or 127), uncapped, through the
+     * collector's own setting handle; UNAVAILABLE without one, and on DiLink 5 (its count comes over the app bridge).
+     */
+    public int ambientColourCount() {
+        if (isDiLink5Vehicle() || settingDevice == null) return BydVehicleData.UNAVAILABLE;
+        int count = AmbientProbe.colourCountFor(settingDevice);
+        return count > 0 ? count : BydVehicleData.UNAVAILABLE;
     }
 
     // DiLink 5 ambient: the setting adapter's per-zone IAL calls, front=1 and rear=2, the way the

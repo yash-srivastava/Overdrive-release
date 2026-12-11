@@ -7483,6 +7483,7 @@
     "confirm_powerOn": "هل تريد تشغيل السيارة؟",
     "confirm_run": "هل تريد تنفيذ هذا الإجراء؟",
     "confirm_config": "هل تريد حفظ هذا التغيير؟",
+    "confirm_backup": "هل تريد تصدير نسخة احتياطية؟",
     "confirm_settings": "هل تريد تغيير إعدادات الحماية؟",
     "confirm_screenControl": "هل تريد التحكم في شاشة السيارة؟",
     "confirm_keyInject": "هل تريد إرسال زر إلى شاشة السيارة؟",

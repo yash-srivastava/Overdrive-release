@@ -57,6 +57,8 @@ public final class SafeKeepApi {
         boolean get = "GET".equals(method);
         boolean post = "POST".equals(method);
         try {
+            if (post && sendsUploadsElsewhere(op, body) && !com.overdrive.app.server.StepUpGate.requireBundle(
+                    "storage", Messages.get("stepup.change_safekeep_uploads"), out)) return true;
             if (get && op.equals("status")) return json(out, status());
             if (get && op.equals("config")) return json(out, config());
             if (post && op.equals("enable")) return enable(body, out);
@@ -136,6 +138,9 @@ public final class SafeKeepApi {
                 case "backfill/trips":
                     return post && backfillTrips(e, body, out);
                 case "share":
+                    // A link can be public and outlives the session that made it.
+                    if (post && !com.overdrive.app.server.StepUpGate.requireBundle(
+                            "storage", com.overdrive.app.server.Messages.get("stepup.create_a_share_link"), out)) return true;
                     return post && share(e, body, out);
                 case "restore/list":
                     return post && restoreList(e, body, out);
@@ -172,6 +177,25 @@ public final class SafeKeepApi {
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
+
+    /**
+     * Turns uploads on, or changes where they go or who can read them: a new or relinked
+     * destination, its credentials, pins or encryption, or the routes. Package-private for tests.
+     */
+    static boolean sendsUploadsElsewhere(String op, String body) throws Exception {
+        switch (op) {
+            case "dest/add":
+            case "dest/update":
+            case "link/start":
+                return true;
+            case "enable":
+                return new JSONObject(safe(body)).optBoolean("enabled", false);
+            case "config":
+                return new JSONObject(safe(body)).has("routes");
+            default:
+                return false;
+        }
+    }
 
     private static boolean json(OutputStream out, JSONObject o) throws Exception {
         HttpResponse.sendJson(out, o.toString());
@@ -371,6 +395,22 @@ public final class SafeKeepApi {
         return label + (host == null || host.isEmpty() ? "" : " · " + host) + (bucket.isEmpty() ? "" : "/" + bucket);
     }
 
+    /** The destination params dest/update may change: re-pinning the server's TLS certificate or SSH host key. */
+    private static final String[] PIN_PARAMS = {"certSha256", "hostKeySha256", "hostKeyBlob"};
+
+    /**
+     * dest/update keeps the destination's stored credentials, so it must not move the destination:
+     * a new url, host or bucket would send the saved password or keys to that server. The page only
+     * re-pins through it; moving a destination is remove + add, which asks for the credentials again.
+     * Null when no pin is left. Package-private for tests.
+     */
+    static JSONObject pinParamsOnly(JSONObject params) throws Exception {
+        if (params == null) return null;
+        JSONObject pins = new JSONObject();
+        for (String k : PIN_PARAMS) if (params.has(k)) pins.put(k, params.get(k));
+        return pins.length() == 0 ? null : pins;
+    }
+
     private static boolean updateDestination(String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String id = j.optString("id", "");
@@ -380,9 +420,11 @@ public final class SafeKeepApi {
             throw new IllegalStateException("secure_store_failed");
         }
         JSONObject patch = new JSONObject();
-        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption", "params"}) {
+        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption"}) {
             if (j.has(k)) patch.put(k, j.get(k));
         }
+        JSONObject pins = pinParamsOnly(j.optJSONObject("params"));
+        if (pins != null) patch.put("params", pins);
         JSONObject enc = patch.optJSONObject("encryption");
         if (enc != null) {
             JSONArray rs = enc.optJSONArray("recipients");

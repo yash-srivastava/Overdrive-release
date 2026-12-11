@@ -678,6 +678,10 @@ public class HttpServer {
         if (out.indexOf("brief=") >= 0) {
             out = out.replaceAll("([?&]brief=)[^& ]*", "$1<redacted>");
         }
+        // The one-time listen ticket on /ws/cabin-audio.
+        if (out.indexOf("ticket=") >= 0) {
+            out = out.replaceAll("([?&]ticket=)[^& ]*", "$1<redacted>");
+        }
         return out;
     }
 
@@ -784,7 +788,7 @@ public class HttpServer {
         String routineLine = null;
         // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
         boolean routed = false;
-        // Who owns the peer socket, read once, and only when a request without a JWT asks.
+        // Who owns the peer socket, read once, and only when the no-JWT tier or the step-up gate asks.
         PeerUid.Memo peerUid = new PeerUid.Memo(client);
         try {
             client.setSoTimeout(15000);
@@ -1046,7 +1050,7 @@ public class HttpServer {
                 // The session runs on this thread, so StepUpGate sees the WebSocket's caller.
                 CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, wsAuthHeader, socketLoopback,
                         publicHost, stepUpHeader, method, wsPathOnly, rawQuery, hasProxyProtocol,
-                        client.getInetAddress(), body));
+                        client.getInetAddress(), body, peerUid));
                 if (wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH)) {
                     String devViewSession = RemoteDevViewWebSocketStream
                         .sessionFromProtocols(websocketProtocolHeader);
@@ -1062,6 +1066,11 @@ public class HttpServer {
                     // Keep HTTP read-ahead across audio/AI WebSocket upgrades.
                     RemoteCommunicationWebSocket.handle(client, websocketKey, input);
                 } else if (wsPathOnly.equals("/ws/cabin-audio")) {
+                    if (!CabinAudioWebSocket.admits(GenAiApiHandler.queryParam(path, "ticket"))) {
+                        HttpResponse.sendError(out, 403, "Listening needs a new ticket");
+                        client.close();
+                        return;
+                    }
                     CabinAudioWebSocket.handle(client, websocketKey, input);
                 } else if (wsPathOnly.equals(GenAiVoiceWebSocket.PATH)) {
                     // Voice commands run on another thread, so the exemption is captured here.
@@ -1291,12 +1300,18 @@ public class HttpServer {
                 client.close();
                 return;
             }
+            if (isNavigableWrite(method, path, authHeader)) {
+                HttpResponse.sendJson(out, 405, new JSONObject().put("success", false)
+                        .put("error", Messages.get("errors.post_required")).toString());
+                client.close();
+                return;
+            }
 
             // Record who this is for canGrantShellAccess(). Set for every network
             // request so a socket caller can never inherit the in-process default.
             CALLER.set(new CallerContext(hasTunnelHeaders, cookieHeader, authHeader, socketLoopback,
                     publicHost, stepUpHeader, method, pathOnly, rawQuery, hasProxyProtocol,
-                    client.getInetAddress(), body));
+                    client.getInetAddress(), body, peerUid));
             TimelineApiHandler.bindRequest(client, secFetchSiteHeader);
 
             // Negotiate a smaller, uncached response only after normal /status authentication.
@@ -1604,11 +1619,13 @@ public class HttpServer {
         final boolean viaProxyProtocol;
         final InetAddress remoteAddress;
         final String body;
+        final java.util.function.IntSupplier peerUid;
         private CallerFacts facts;
 
         CallerContext(boolean tunnelRelayed, String cookieHeader, String authHeader, boolean loopback,
                       String publicHost, String stepUpHeader, String method, String path, String query,
-                      boolean viaProxyProtocol, InetAddress remoteAddress, String body) {
+                      boolean viaProxyProtocol, InetAddress remoteAddress, String body,
+                      java.util.function.IntSupplier peerUid) {
             this.tunnelRelayed = tunnelRelayed;
             this.cookieHeader = cookieHeader;
             this.authHeader = authHeader;
@@ -1621,13 +1638,14 @@ public class HttpServer {
             this.viaProxyProtocol = viaProxyProtocol;
             this.remoteAddress = remoteAddress;
             this.body = body;
+            this.peerUid = peerUid;
         }
 
         CallerFacts facts() {
             if (facts == null) {
                 facts = new CallerFacts(loopback, tunnelRelayed, publicHost,
                         AuthMiddleware.sessionToken(cookieHeader, authHeader), stepUpHeader, method, path,
-                        viaProxyProtocol, remoteAddress, query, bodyHash(body));
+                        viaProxyProtocol, remoteAddress, query, bodyHash(body), peerUid);
             }
             return facts;
         }
@@ -1664,10 +1682,12 @@ public class HttpServer {
         public final String query;
         /** Base64url SHA-256 of the UTF-8 body; "" when there is none. */
         public final String bodyHash;
+        private final java.util.function.IntSupplier peerUid;
 
         CallerFacts(boolean loopback, boolean tunnelRelayed, String publicHost, String sessionToken,
                     String stepUpHeader, String method, String path, boolean viaProxyProtocol,
-                    InetAddress remoteAddress, String query, String bodyHash) {
+                    InetAddress remoteAddress, String query, String bodyHash,
+                    java.util.function.IntSupplier peerUid) {
             this.loopback = loopback;
             this.tunnelRelayed = tunnelRelayed;
             this.publicHost = publicHost;
@@ -1679,6 +1699,12 @@ public class HttpServer {
             this.remoteAddress = remoteAddress;
             this.query = query;
             this.bodyHash = bodyHash;
+            this.peerUid = peerUid;
+        }
+
+        /** The UID owning the peer socket, looked up on first use; {@link PeerUid#UNKNOWN} when unread. */
+        public int peerUid() {
+            return peerUid != null ? peerUid.getAsInt() : PeerUid.UNKNOWN;
         }
     }
 
@@ -1726,6 +1752,33 @@ public class HttpServer {
         return AuthMiddleware.hasValidJwt(c.cookieHeader, c.authHeader);
     }
 
+    /**
+     * A GET or HEAD without a bearer token on a route that changes state whatever the method.
+     * Such writes need POST or the token; in-process automations never get here.
+     */
+    static boolean isNavigableWrite(String method, String path, String authHeader) {
+        if (!"GET".equals(method) && !"HEAD".equals(method)) return false;
+        if (authHeader != null && authHeader.startsWith("Bearer ")) return false;
+        int q = path.indexOf('?');
+        String pathOnly = q >= 0 ? path.substring(0, q) : path;
+        // Read with the light handler's own parser, so a repeated api= can't pass as the recorder.
+        if (LightDebugApiHandler.isRecordOnly(path)) return false;
+        return pathOnly.equals("/api/surveillance/enable")
+                || pathOnly.equals("/api/surveillance/disable")
+                || (pathOnly.startsWith("/api/positions/") && !pathOnly.equals("/api/positions/current"))
+                || pathOnly.equals("/api/stopall")
+                || pathOnly.startsWith("/api/stop/")
+                || pathOnly.startsWith("/api/start/")
+                || pathOnly.startsWith("/api/view/")
+                || pathOnly.equals("/api/debug/light/fire")
+                || pathOnly.equals("/api/debug/light/fire-all")
+                || pathOnly.equals("/api/debug/light/cabin")
+                || pathOnly.equals("/api/debug/car-property/set")
+                || pathOnly.equals("/api/debug/autoservice/remote-control")
+                || pathOnly.equals("/api/debug/autoservice/sdk-remote-control")
+                || pathOnly.equals("/api/debug/seat/write");
+    }
+
     /** Whether an automation-originated request path is inside the allowlist above. */
     private static boolean isAutomationAllowed(String path) {
         if (path == null) return false;
@@ -1741,8 +1794,7 @@ public class HttpServer {
         if (clean.startsWith("/api/surveillance/")) {
             return clean.equals("/api/surveillance/enable")
                     || clean.equals("/api/surveillance/disable")
-                    || clean.equals("/api/surveillance/config")
-                    || clean.equals("/api/surveillance/${action}");
+                    || clean.equals("/api/surveillance/config");
         }
         for (String prefix : AUTOMATION_ALLOWED_PREFIXES) {
             if (clean.startsWith(prefix)) return true;
@@ -1889,6 +1941,8 @@ public class HttpServer {
             HttpResponse.sendJson(out, "{\"status\":\"ok\",\"action\":\"view\",\"camera\":" + camId + "}");
             return true;
         } else if (path.startsWith("/api/stop/")) {
+            // Stops every camera and keeps Sentry from re-arming until a start.
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             int camId = Integer.parseInt(path.substring(10));
             if (CameraDaemon.stopAllCamerasForExplicitUserStop()) {
                 HttpResponse.sendJson(out,
@@ -1902,6 +1956,7 @@ public class HttpServer {
             }
             return true;
         } else if (path.equals("/api/stopall")) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             if (CameraDaemon.stopAllCamerasForExplicitUserStop()) {
                 HttpResponse.sendJson(out, "{\"status\":\"ok\",\"action\":\"stopall\"}");
             } else {
@@ -2229,10 +2284,11 @@ public class HttpServer {
             return ClusterReclaimApiHandler.handle(method, path, out);
         }
 
-        // Autoservice AIDL debug sweep — read-only reach probes for the BYD
-        // autoservice surface. Lets the operator hand-pick an `area`/`cmd`
+        // Autoservice AIDL debug sweep — reach probes for the BYD autoservice
+        // surface. Lets the operator hand-pick an `area`/`cmd`
         // pair and observe what the bridge reads, since `service call` from
         // a shell can't write the interface token and always returns INVALID.
+        // The remote-control routes write and pass DebugActuationGate.
         if (path.startsWith("/api/debug/autoservice")) {
             return AutoServiceDebugApiHandler.handle(method, path, body, out);
         }
@@ -2257,7 +2313,7 @@ public class HttpServer {
 
         // Hazard / turn-signal / fog actuation probe — tests whether the BYD
         // light HAL accepts a generic set() from our uid-2000 daemon.
-        // Light-only, self-resetting, confirm=YES gated.
+        // Every write needs confirm=YES and DebugActuationGate.
         // See LightDebugApiHandler / HazardLightProbe.
         if (path.startsWith("/api/debug/light/")) {
             return LightDebugApiHandler.handle(method, path, body, out);
@@ -2270,11 +2326,11 @@ public class HttpServer {
             return PositionsApiHandler.handle(method, path, body, out);
         }
 
-        // Bodywork seat/keyfob feature-id READS — read-only probe of the
-        // absolute seat geometry (System B) and the keyfob-identity ids via
+        // Bodywork seat/keyfob feature ids — reads of the absolute seat
+        // geometry (System B) and the keyfob-identity ids via
         // BYDAutoBodyworkDevice.get(int[], Class) through a PermissiveContext,
-        // the reach the CarProperty bridge lacks. No writes; the seat never
-        // moves. See SeatDebugApiHandler / BodyworkSeatProbe.
+        // the reach the CarProperty bridge lacks. seat/write moves the seat and
+        // needs confirm=YES and DebugActuationGate. See SeatDebugApiHandler / BodyworkSeatProbe.
         if (path.startsWith("/api/debug/seat/")) {
             return SeatDebugApiHandler.handle(method, path, body, out);
         }
