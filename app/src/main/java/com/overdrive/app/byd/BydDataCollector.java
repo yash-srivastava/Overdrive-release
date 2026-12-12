@@ -17593,7 +17593,10 @@ public class BydDataCollector {
                     result instanceof Integer && ((Integer) result).intValue() == 0;
             if (!accepted || !dilink5) return accepted;
 
-            for (int attempt = 0; attempt < 3; attempt++) {
+            // The car shows a new setpoint a few hundred ms after it took the write: three reads over 225 ms missed
+            // steps that had landed (the next step read the new value), so each one was reported refused.
+            long confirmUntil = SystemClock.elapsedRealtime() + DI5_SETPOINT_CONFIRM_MS;
+            while (true) {
                 int driver = zone == AC_TEMP_AREA_PASSENGER
                         ? BydVehicleData.UNAVAILABLE
                         : readAcSetpointNow(AC_TEMP_AREA_DRIVER);
@@ -17604,7 +17607,11 @@ public class BydDataCollector {
                         zone, displayTemp, driver, passenger)) {
                     return true;
                 }
-                if (attempt < 2) SystemClock.sleep(75L);
+                if (SystemClock.elapsedRealtime() >= confirmUntil
+                        || VehicleActuatorBridge.isDiLink5RequestExpired()) {
+                    break;
+                }
+                SystemClock.sleep(DI5_SETPOINT_POLL_MS);
             }
             logger.warn("setAcTemperatureRaw: accepted write did not reach setpoint "
                     + displayTemp + " in zone " + zone);
@@ -17614,6 +17621,10 @@ public class BydDataCollector {
             return false;
         }
     }
+
+    /** DiLink 5: how long an accepted setpoint write may take to read back, and how often it is read meanwhile. */
+    static final long DI5_SETPOINT_CONFIRM_MS = 1_500L;
+    static final long DI5_SETPOINT_POLL_MS = 100L;
 
     static boolean isAcSetpointReadbackConfirmed(
             int zone, int target, int driver, int passenger) {
@@ -17894,6 +17905,18 @@ public class BydDataCollector {
         return value instanceof Number ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
     }
 
+    /** Recirculation as the AC device reads it now (getAcCycleMode 1 recirculation, 0 fresh air), null when unknown. */
+    public Boolean readAcRecirculationNow() {
+        int mode = readAcGetterNow("getAcCycleMode", null);
+        return mode == 1 ? Boolean.TRUE : mode == 0 ? Boolean.FALSE : null;
+    }
+
+    /** The air outlets as the AC device reads them now (getAcWindMode 1..7), or UNAVAILABLE. */
+    public int readAcWindModeNow() {
+        int mode = readAcGetterNow("getAcWindMode", null);
+        return mode >= AC_WIND_MODE_MIN && mode <= AC_WIND_MODE_MAX ? mode : BydVehicleData.UNAVAILABLE;
+    }
+
     /** SYNC: true when the zones are linked (AC_TEMPCTRL_SEPARATE_OFF 0), null when unknown. */
     public Boolean readAcTemperatureSyncNow() {
         int mode = readAcGetterNow("getAcTemperatureControlMode", null);
@@ -18067,10 +18090,14 @@ public class BydDataCollector {
         }
     }
 
-    /** OEM temperature-zone control: SYNC links passenger to driver (mode 0); off restores separate control (mode 1). */
+    /**
+     * OEM temperature-zone control: SYNC links passenger to driver (mode 0); off restores separate control (mode 1). The
+     * first argument is the control source: the UI key (0), as BYD's own calls and every other write here send it (1 is
+     * the voice assistant's).
+     */
     public boolean setAcTemperatureSync(boolean synced) {
         Object result = BydDeviceHelper.callMethod(
-                acDevice, "setAcTemperatureControlMode", 1, synced ? 0 : 1);
+                acDevice, "setAcTemperatureControlMode", AC_CTRL_SOURCE_UI_KEY, synced ? 0 : 1);
         return result instanceof Integer
                 && isSdkWriteSuccess(acDevice, result, "setAcTemperatureControlMode");
     }
@@ -18100,6 +18127,8 @@ public class BydDataCollector {
      */
     public boolean setFanOnlyMode(boolean on) {
         int state = on ? 1 : 0;
+        // DiLink 5: BYD's (setSource, state); its setter answers 0 while the HVAC adapter is still connecting.
+        if (isDiLink5Vehicle()) return diLink5HvacWrite("setAcVentilationState", 0, state);
         try {
             Object r = BydDeviceHelper.callMethod(acDevice, "setAcVentilationState", state);
             if (r instanceof Integer && ((Integer) r).intValue() == 0) return true;
@@ -18118,6 +18147,7 @@ public class BydDataCollector {
     /** Max cooling on=1/off=0 via setAcMaxCoolingState; 1-arg form first, then (0, state). */
     public boolean setAcMaxCooling(boolean on) {
         int state = on ? 1 : 0;
+        if (isDiLink5Vehicle()) return diLink5HvacWrite("setAcMaxCoolingState", state);
         try {
             Object r = BydDeviceHelper.callMethod(acDevice, "setAcMaxCoolingState", state);
             if (r instanceof Integer && ((Integer) r).intValue() == 0) return true;
@@ -18133,8 +18163,12 @@ public class BydDataCollector {
         }
     }
 
-    /** Cabin air purification on=1/off=2 via setAutoCleanAirState. */
+    /**
+     * BYD's "Automatic purification" (the climate cleans the cabin air when its PM2.5 reading is high), on=1/off=2 via
+     * setAutoCleanAirState: a setting, not a purification run. Read back with {@link #readAirPurifyNow}.
+     */
     public boolean setAirPurify(boolean on) {
+        if (isDiLink5Vehicle()) return diLink5HvacWrite("setAutoCleanAirState", on ? 1 : 2);
         try {
             Object r = BydDeviceHelper.callMethod(acDevice, "setAutoCleanAirState", on ? 1 : 2);
             logger.info("setAirPurify(" + on + ") rc=" + r);
@@ -18143,6 +18177,12 @@ public class BydDataCollector {
             logger.debug("setAirPurify failed: " + e.getMessage());
             return false;
         }
+    }
+
+    /** Automatic purification as BYD reads it (getAutoCleanAirState 1 on / 2 off), null when unknown (DiLink 5 too). */
+    public Boolean readAirPurifyNow() {
+        int state = readAcGetterNow("getAutoCleanAirState", null);
+        return state == 1 ? Boolean.TRUE : state == 2 ? Boolean.FALSE : null;
     }
 
     /** Close windows automatically when rain is sensed: on=1/off=2 via setRainCloseWindow. */

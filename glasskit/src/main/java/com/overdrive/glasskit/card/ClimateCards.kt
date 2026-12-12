@@ -46,6 +46,9 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
     // lv2-car2: a confirmed value outlasts the car's lagging reading (until the reading moves, or HOLD_MS)
     private val wantUntil = LongArray(6)
     private val wantFrom = IntArray(6) { NONE }
+    // lv2-controls: what the car took for a switch it doesn't report (steering heat, defrost: DiLink 5 says nothing of
+    // its defrost), until it reports it: shown, and the next tap turns from it (from "unknown" it always asked for on)
+    private val took = IntArray(6) { -1 }
 
     override fun hasData(data: GlassDataSource) = data.card(CardKeys.CLIMATE) != null
 
@@ -243,6 +246,11 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
 
     /** lv2-car2: an outcome for [id]: a confirmed ask keeps showing until the car's reading moves off what it was. */
     private fun settled(id: Int, outcome: CardOutcome) {
+        val c = s
+        // lv2-controls: a switch the car doesn't report keeps what it took (a refusal leaves what it took before)
+        if (outcome == CardOutcome.CONFIRMED && want[id] >= 0 && id in SWITCHES && c != null && reading(id, c) == NONE) {
+            took[id] = want[id]
+        }
         if (outcome == CardOutcome.CONFIRMED && want[id] >= 0) wantUntil[id] = android.os.SystemClock.uptimeMillis() + HOLD_MS
         else { want[id] = -1; wantUntil[id] = 0L }
         rebuild()
@@ -252,14 +260,22 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
     private fun expireHolds(c: CardClimate) {
         val now = android.os.SystemClock.uptimeMillis()
         for (id in want.indices) {
+            if (took[id] >= 0 && reading(id, c) != NONE) took[id] = -1 // lv2-controls: the car reports it again
             if (wantUntil[id] == 0L) continue
             if (now >= wantUntil[id] || reading(id, c) != wantFrom[id]) { want[id] = -1; wantUntil[id] = 0L }
         }
     }
 
+    /** lv2-controls: switch [id] on as shown: what was asked while out, else the car's reading, else what it took. */
+    private fun shownOn(id: Int, state: Int): Boolean = when {
+        want[id] >= 0 -> want[id] == 1
+        state == NONE && took[id] >= 0 -> took[id] == 1
+        else -> state == YES
+    }
+
     private fun toggle(id: Int, state: Int, type: Int, side: Int) {
         if (isBusy(id)) return
-        val cur = if (want[id] >= 0) want[id] == 1 else state == YES
+        val cur = shownOn(id, state)
         val next = if (cur) 0 else 1
         asking(id)
         want[id] = next
@@ -322,7 +338,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         if (!btns[4].isEmpty) drawCbtn(c, btns[4], CardIcons.defrostR, on(4, cs.defrostRear), warm = true, id = 4, nowMs = nowMs, enabled = live)
     }
 
-    private fun on(id: Int, state: Int) = if (want[id] >= 0) want[id] == 1 else state == YES
+    private fun on(id: Int, state: Int) = shownOn(id, state)
 
     internal companion object {
         const val ID_POWER = 5
@@ -330,6 +346,8 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         const val HOLD_MS = 8_000L
         const val FAN_MAX = 7
         const val SEAT_MAX = 2
+        /** lv2-controls: the card's switches (steering heat, front and rear defrost). */
+        private val SWITCHES = 2..4
         private val ORDER = intArrayOf(0, 1, 2, 3, 4)
         private val ORDER_NO_SEAT = intArrayOf(0, 2, 3, 4)
 
