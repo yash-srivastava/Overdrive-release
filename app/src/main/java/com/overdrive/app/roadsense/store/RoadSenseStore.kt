@@ -500,7 +500,7 @@ class RoadSenseStore private constructor(
             // The last upload of a LOCAL row ([UploadMark]: what it looked like and when), so a pass with nothing
             // new isn't sent again. NULL up_ms = never sent; rows from before this column read so and go once,
             // unless the upload cursor already passed them ([markInferredUploads]). Idempotent.
-            for (col in arrayOf("up_ms BIGINT", "up_severity INT", "up_conf INT", "up_cell BIGINT", "up_type INT", "up_hv INT")) {
+            for (col in arrayOf("up_ms BIGINT", "up_severity INT", "up_conf INT", "up_cell BIGINT", "up_type INT", "up_hv INT", "up_hdg INT")) {
                 stmt.execute("ALTER TABLE $TABLE ADD COLUMN IF NOT EXISTS $col;")
             }
 
@@ -965,7 +965,8 @@ class RoadSenseStore private constructor(
     /** Caller holds [lock]. */
     private fun writeMarks(marks: List<Pair<String, UploadMark>>) {
         val sql =
-            "UPDATE $TABLE SET up_ms = ?, up_severity = ?, up_conf = ?, up_cell = ?, up_type = ?, up_hv = ? WHERE id = ?;"
+            "UPDATE $TABLE SET up_ms = ?, up_severity = ?, up_conf = ?, up_cell = ?, up_type = ?, up_hv = ?, up_hdg = ? " +
+                "WHERE id = ?;"
         connection!!.prepareStatement(sql).use { ps ->
             for ((id, m) in marks) {
                 ps.setLong(1, m.atMs)
@@ -974,7 +975,8 @@ class RoadSenseStore private constructor(
                 ps.setLong(4, m.cell)
                 ps.setInt(5, m.type)
                 ps.setInt(6, if (m.humanVerified) 1 else 0)
-                ps.setString(7, id)
+                ps.setInt(7, if (m.headingKnown) 1 else 0)
+                ps.setString(8, id)
                 ps.addBatch()
             }
             ps.executeBatch()
@@ -991,6 +993,7 @@ class RoadSenseStore private constructor(
             cell = rs.getLong("up_cell"),
             type = rs.getInt("up_type"),
             humanVerified = rs.getInt("up_hv") != 0,
+            headingKnown = rs.getInt("up_hdg") != 0,
             atMs = atMs,
         )
     }

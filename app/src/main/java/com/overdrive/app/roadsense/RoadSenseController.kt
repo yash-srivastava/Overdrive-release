@@ -1277,8 +1277,8 @@ class RoadSenseController @JvmOverloads constructor(
             // its row, and sending every re-stamped row made the backend rewrite the same
             // hazards all day. A row goes when it never went, when its severity, confidence
             // bucket, position cell, type or human verification moved, or as a reconfirmation
-            // once its last upload is 7 days old. The plan caps the batch at the provider's
-            // 256 (audit network #1: the cursor advance and the sent slice agree) and keeps
+            // once its last upload is 7 days old. The plan caps the batch at MAX_UPLOAD_BATCH
+            // (audit network #1: the cursor advance and the sent slice agree) and keeps
             // the batch-boundary tie guard (audit network #6: the scan is strictly
             // `updated_ms > since`, so rows sharing the last row's ms past the cap are left
             // whole for the next tick rather than skipped forever).
@@ -2109,9 +2109,11 @@ class RoadSenseController @JvmOverloads constructor(
          *  download/upload (~30 s) on the off-tick syncExecutor — bounded, not free, so
          *  we don't poll it tightly. In-memory only (resets on daemon restart). */
         private const val SYNC_RETRY_BACKOFF_MS = 5 * 60 * 1000L  // 5 minutes
-        /** Upload batch cap — MUST match the provider/server cap (256) so the cursor
-         *  advance and the sent slice agree (audit network #1). */
-        private const val MAX_UPLOAD_BATCH = 256
+        /** Upload batch cap. At most the provider/server cap (256), so the cursor advance
+         *  and the sent slice agree (audit network #1), and equal to the backend's new
+         *  hazards per request (roadsense-edge MAX_CREATES_PER_REQUEST, 32), so nothing
+         *  this sends comes back deferred. The rest goes on the next sync. */
+        private const val MAX_UPLOAD_BATCH = 32
         /** Window for the washboard candidate-rate metric (matches RejectionFilter). */
         private const val WASHBOARD_WINDOW_MS = 2_000L
         /** Age-out horizon for the rolling gyro peak (audit detection #1). Beyond

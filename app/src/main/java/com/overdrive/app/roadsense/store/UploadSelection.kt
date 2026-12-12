@@ -20,6 +20,8 @@ data class UploadMark(
     val cell: Long,
     val type: Int,
     val humanVerified: Boolean,
+    /** A travel heading was known (the backend serves the first known one; -1 means unknown). */
+    val headingKnown: Boolean,
     /** Wall-clock time of that upload. */
     val atMs: Long,
 )
@@ -52,13 +54,14 @@ object UploadSelection {
         cell = cell(h.hazard.lat, h.hazard.lng),
         type = h.hazard.type.ordinal,
         humanVerified = h.humanVerified,
+        headingKnown = h.hazard.headingDeg >= 0f,
         atMs = atMs,
     )
 
     /**
      * True when [c] should go up now: never sent; severity up; confidence up a bucket; another position cell or type;
-     * newly human-verified; or the last upload is [RECONFIRM_MS] old. A lower severity or confidence isn't news: the
-     * backend keeps the highest it was told.
+     * newly human-verified; a heading learned on a later pass; or the last upload is [RECONFIRM_MS] old. A lower
+     * severity or confidence isn't news: the backend keeps the highest it was told.
      */
     fun due(c: UploadCandidate, nowMs: Long): Boolean {
         val last = c.mark ?: return true
@@ -68,6 +71,7 @@ object UploadSelection {
             now.cell != last.cell ||
             now.type != last.type ||
             (now.humanVerified && !last.humanVerified) ||
+            (now.headingKnown && !last.headingKnown) ||
             nowMs - last.atMs >= RECONFIRM_MS
     }
 

@@ -24,9 +24,10 @@ class RoadSenseUploadSelectionTest {
         lng: Double = 77.59456,
         type: HazardType = HazardType.POTHOLE,
         humanVerified: Boolean = false,
+        heading: Float = 90f,
     ) = StoredHazard(
         id = id,
-        hazard = RoadSenseHazard(lat, lng, type, severity, 90f, confidence, 40f, 6f, t0),
+        hazard = RoadSenseHazard(lat, lng, type, severity, heading, confidence, 40f, 6f, t0),
         status = 1, observations = 2, humanVerified = humanVerified, createdMs = t0, updatedMs = updatedMs,
     )
 
@@ -76,6 +77,17 @@ class RoadSenseUploadSelectionTest {
         assertFalse("severity down isn't news (the backend keeps the highest)", due(row("a", now, severity = Severity.MINOR)))
         assertFalse("confidence down isn't news", due(row("a", now, confidence = 0.75f)))
         assertFalse("a move inside the cell isn't news", due(row("a", now, lat = 12.971232)))
+        assertFalse("another heading isn't news (the backend keeps the first known one)", due(row("a", now, heading = 200f)))
+    }
+
+    @Test
+    fun aHeadingLearnedOnALaterPassGoes() {
+        // First sent with an unknown heading (-1: too slow for a GPS bearing); a later merge adopts a real one.
+        val first = row("a", t0, heading = -1f)
+        val mark = sent(first, t0)
+        assertFalse(mark.headingKnown)
+        assertTrue(UploadSelection.due(UploadCandidate(row("a", t0 + day, heading = 135f), mark), t0 + day))
+        assertFalse(UploadSelection.due(UploadCandidate(row("a", t0 + day, heading = -1f), mark), t0 + day))
     }
 
     @Test
