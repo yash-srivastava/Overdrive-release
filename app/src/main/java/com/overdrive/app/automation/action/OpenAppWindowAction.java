@@ -2,7 +2,6 @@ package com.overdrive.app.automation.action;
 
 import android.app.ActivityOptions;
 import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
 
 import com.overdrive.app.automation.AutomationAction;
@@ -15,6 +14,7 @@ import com.overdrive.app.launcher.AppLauncher;
 import com.overdrive.app.launcher.ClusterCast;
 import com.overdrive.app.launcher.ClusterLayouts;
 import com.overdrive.app.launcher.layout.ClusterLayoutAppOverlay;
+import com.overdrive.app.rails.bar.BarSystem;
 import com.overdrive.app.server.Messages;
 
 import java.util.List;
@@ -85,15 +85,15 @@ public class OpenAppWindowAction extends BaseAction {
         }
         if (display <= 0) display = 0;
         long t0 = System.nanoTime();
-        Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
         try {
-            if (ctx == null) throw new IllegalStateException("no daemon context");
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                     .setComponent(ComponentName.unflattenFromString(comp))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ActivityOptions o = ActivityOptions.makeBasic();
             o.setLaunchDisplayId(display);
-            ctx.startActivity(i, o.toBundle());
+            // As the shell, like am start but without a process (the daemon's Context can't start activities).
+            int r = BarSystem.startActivity(i, o.toBundle(), 0);
+            if (r < 0) throw new IllegalStateException("activity manager refused the start (" + r + ")");
             return comp + " on display " + display + " " + (System.nanoTime() - t0) / 1_000_000 + "ms";
         } catch (Throwable t) {
             if (!directFailureLogged) {
