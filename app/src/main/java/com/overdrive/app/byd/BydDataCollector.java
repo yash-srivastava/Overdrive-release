@@ -17905,6 +17905,18 @@ public class BydDataCollector {
         return value instanceof Number ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
     }
 
+    /** Recirculation as the AC device reads it now (getAcCycleMode 1 recirculation, 0 fresh air), null when unknown. */
+    public Boolean readAcRecirculationNow() {
+        int mode = readAcGetterNow("getAcCycleMode", null);
+        return mode == 1 ? Boolean.TRUE : mode == 0 ? Boolean.FALSE : null;
+    }
+
+    /** The air outlets as the AC device reads them now (getAcWindMode 1..7), or UNAVAILABLE. */
+    public int readAcWindModeNow() {
+        int mode = readAcGetterNow("getAcWindMode", null);
+        return mode >= AC_WIND_MODE_MIN && mode <= AC_WIND_MODE_MAX ? mode : BydVehicleData.UNAVAILABLE;
+    }
+
     /** SYNC: true when the zones are linked (AC_TEMPCTRL_SEPARATE_OFF 0), null when unknown. */
     public Boolean readAcTemperatureSyncNow() {
         int mode = readAcGetterNow("getAcTemperatureControlMode", null);

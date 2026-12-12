@@ -942,17 +942,19 @@ final class RailsCommandRunner {
                     return matches(col.readAirPurifyNow(), c.intArg == 1);
                 case VehicleCommand.CLIMATE_SET_RECIRC: {
                     BydVehicleData vd = col.getData();
-                    // as the snapshot reads it: DiLink 3/4 while powered, 0 fresh air / 1 recirculation
-                    if (vd == null || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() || !acCurrent(vd)
-                            || (vd.acCycleMode != 0 && vd.acCycleMode != 1)) {
+                    // where the snapshot reads it (DiLink 3/4 while powered), live: its AC poll is 5 s, so a read-back
+                    // from it came late or matched a reading from before the write. 0 fresh air / 1 recirculation.
+                    if (vd == null || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() || !acCurrent(vd)) {
                         return UNKNOWN;
                     }
-                    return (vd.acCycleMode == 1) == (c.intArg == 1) ? YES : NO;
+                    return matches(col.readAcRecirculationNow(), c.intArg == 1);
                 }
                 case VehicleCommand.CLIMATE_SET_AIRFLOW: {
                     BydVehicleData vd = col.getData();
                     if (vd == null || !acCurrent(vd)) return UNKNOWN;
-                    return same(vd.acWindMode, c.intArg);
+                    // live on DiLink 3/4, as recirculation
+                    return same(com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                            ? vd.acWindMode : col.readAcWindModeNow(), c.intArg);
                 }
                 case VehicleCommand.CLIMATE_SET_STEERING_HEAT: {
                     // The car reports 2 heating, 1 off. DiLink 3/4 read it live: the snapshot's poll is 5 s (90 s
