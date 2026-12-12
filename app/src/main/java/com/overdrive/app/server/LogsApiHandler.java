@@ -8,7 +8,11 @@ import com.overdrive.app.updater.AppUpdater;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Diagnostics log API — lets the webapp upload a single daemon's log to the
@@ -22,10 +26,11 @@ import java.io.OutputStream;
  *   GET  /api/logs/available            → {available, downloadAvailable, daemons:[key,…], descriptions:{key:{name,component,sendWhen}}}
  *   POST /api/logs/upload?daemon=camera → {code} | {error}
  *   GET  /api/logs/download?daemon=camera → redacted log attachment
- *   GET|POST /api/logs/level            → {minLevel, savedLevel} (also /api/settings/logging)
+ *   GET  /api/logs/download-all          → ZIP of all non-empty redacted daemon logs
+ *   GET|POST /api/logs/level             → {minLevel, savedLevel} (also /api/settings/logging)
  *
- * Public-mode is hard-blocked for /upload and /download (mirrors /api/update/install): a
- * tunnel visitor must not be able to exfiltrate logs. /available is read-only.
+ * Public-mode is hard-blocked for /upload, /download and /download-all (mirrors /api/update/install):
+ * a tunnel visitor must not be able to exfiltrate logs. /available is read-only.
  * Both remain behind AuthMiddleware.
  */
 public class LogsApiHandler {
@@ -37,6 +42,10 @@ public class LogsApiHandler {
         }
         if (path.startsWith("/api/logs/upload") && method.equals("POST")) {
             handleUpload(path, out);
+            return true;
+        }
+        if (path.split("\\?", 2)[0].equals("/api/logs/download-all") && method.equals("GET")) {
+            handleDownloadAll(out);
             return true;
         }
         if (path.startsWith("/api/logs/download") && method.equals("GET")) {
@@ -145,6 +154,43 @@ public class LogsApiHandler {
         String filename = "overdrive-" + safeDaemon + "-log-" + date + ".txt";
         HttpResponse.sendAttachmentNoStoreHeaders(out, "text/plain; charset=utf-8", filename);
         out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    private static void handleDownloadAll(OutputStream out) throws Exception {
+        if (CameraDaemon.isPublicMode()) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_disabled_in_public_mode"));
+            return;
+        }
+        String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date());
+        // One log in memory at a time: each is read, redacted and compressed before the next.
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int entries = 0;
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            for (String daemon : DaemonLogPaths.keys()) {
+                String content;
+                try {
+                    content = LogUploader.readRedactedForSupport(DaemonLogPaths.pathFor(daemon));
+                } catch (Exception e) {
+                    HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_read_failed"));
+                    return;
+                }
+                if (content == null || content.isEmpty()) continue;
+                String safeDaemon = daemon.replaceAll("[^a-zA-Z0-9._-]", "_");
+                zip.putNextEntry(new ZipEntry("overdrive-" + safeDaemon + "-log-" + date + ".txt"));
+                zip.write(content.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+                entries++;
+            }
+        }
+        if (entries == 0) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_empty"));
+            return;
+        }
+        HttpResponse.sendAttachmentNoStoreHeaders(
+                out, "application/zip", "overdrive-logs-" + date + ".zip");
+        out.write(bytes.toByteArray());
         out.flush();
     }
 

@@ -15,10 +15,15 @@ class DaemonLogGuidanceWebAssetTest {
         val api = readRepositoryFile("app/src/main/java/com/overdrive/app/server/LogsApiHandler.java")
 
         assertTrue(html.contains("send the tunnel you use"))
-        assertTrue(html.contains("send-logs.js?v=7"))
+        assertTrue(html.contains("send-logs.js?v=8"))
         assertTrue(script.contains("logs.download"))
+        assertTrue(script.contains("logs.download_all"))
         assertTrue(script.contains("/api/logs/download"))
+        assertTrue(script.contains("/api/logs/download-all"))
         assertTrue(api.contains("/api/logs/download"))
+        assertTrue(api.contains("/api/logs/download-all"))
+        assertTrue(api.contains("ZipOutputStream"))
+        assertTrue(api.contains("readRedactedForSupport"))
         assertTrue(api.contains("downloadAvailable"))
         assertTrue(script.contains("res.descriptions"))
         assertTrue(script.contains("diag-component"))
@@ -27,6 +32,9 @@ class DaemonLogGuidanceWebAssetTest {
         assertTrue(api.contains("r.put(\"descriptions\", descriptions)"))
         assertTrue(api.contains("description.component"))
         assertTrue(api.contains("description.sendWhen"))
+        val english = readRepositoryFile("app/src/main/assets/web/i18n/en.json")
+        assertTrue(english.contains("\"download\": \"Download\""))
+        assertTrue(english.contains("\"download_all\": \"Download all\""))
     }
 
     private fun readRepositoryFile(relative: String): String {

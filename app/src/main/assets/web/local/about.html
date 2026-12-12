@@ -477,6 +477,7 @@
                         <h3 class="about-subhead" data-i18n="logs.section_title">Diagnostics</h3>
                         <p class="about-section-sub" data-i18n="logs.section_sub">Send a daemon log to the maintainer — you'll get a short code to share.</p>
                         <p class="about-section-sub" data-i18n="logs.section_hint">Choose the log that best matches the issue. If you're unsure, send Camera first; for remote-access problems, also send the tunnel you use.</p>
+                        <div class="diag-toolbar" id="diagToolbar"></div>
                         <div class="credits-card" id="diagDaemonList"></div>
                     </section>
 
@@ -557,7 +558,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/backup-flow.js?v=6"></script>
-    <script src="../shared/send-logs.js?v=7"></script>
+    <script src="../shared/send-logs.js?v=8"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
