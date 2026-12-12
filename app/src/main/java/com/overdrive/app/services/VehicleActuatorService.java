@@ -705,6 +705,16 @@ public class VehicleActuatorService extends Service {
             return result;
         }
 
+        if (VehicleActuatorBridge.DILINK5_CAMP_READ.equals(operation)) {
+            requireDiLink5ModeCurrent(request);
+            result.putBoolean("success", true);
+            result.putString("json", com.overdrive.app.byd.CampMode.readCar(
+                    getApplicationContext(), collector,
+                    request.getBooleanExtra(VehicleActuatorBridge.DILINK5_CAMP_WITH_LIGHTS, false))
+                    .toString());
+            return result;
+        }
+
         if (VehicleActuatorBridge.DILINK5_CALIBRATION_READ.equals(operation)) {
             requireDiLink5ModeCurrent(request);
             String snapshot = collector.readDiLink5CalibrationSnapshot();

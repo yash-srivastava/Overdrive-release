@@ -1001,7 +1001,15 @@
     "climate_preset_driver_seat_heat": "driver seat heating",
     "climate_preset_passenger_seat_heat": "passenger seat heating",
     "climate_preset_steering_heat": "steering wheel heating",
-    "airflow_mode_unsupported": "Airflow mode is not supported by this vehicle"
+    "airflow_mode_unsupported": "Airflow mode is not supported by this vehicle",
+    "camp_switch_off_failed": "Camp mode could not switch off some lights. Check the car.",
+    "camp_restore_failed": "Camp mode could not switch some lights back on. It will try again.",
+    "camp_restart_failed": "V2L did not come back on after a restart.",
+    "camp_restart_limit": "V2L did not come back on after three tries, so camp mode has stopped trying.",
+    "camp_soc_low": "The battery is below {0}%, so V2L will stop when its timer ends.",
+    "camp_soc_unknown": "The battery level cannot be read, so V2L will stop when its timer ends.",
+    "camp_adapter_unknown": "The V2L adapter does not read as plugged in, so V2L was not started again.",
+    "camp_aux_low": "The 12 V battery is low, so camp mode has stopped checking for V2L until the car is next switched on."
   },
   "automation": {
     "lock": "Lock Vehicle",

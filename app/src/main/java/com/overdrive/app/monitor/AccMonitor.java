@@ -377,6 +377,10 @@ public class AccMonitor {
         try {
             ParkedPosition.get().onAccEdge(isAccOn);
         } catch (Throwable ignored) {}
+        // Camp mode puts back what it switched off as soon as the car comes on.
+        try {
+            com.overdrive.app.byd.CampMode.onAccEdge(isAccOn);
+        } catch (Throwable ignored) {}
         if (!isAccOn) {
             // Load-bearing ordering for BOTH legacy and DI5: every map/app stop
             // below may physically retire the OEM projection source. Detach
