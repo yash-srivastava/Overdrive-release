@@ -4362,7 +4362,7 @@ BYD.surveillance = {
                 sampling: 'Receiving accelerometer samples',
                 unavailable: 'No usable accelerometer is available',
                 stale: 'No recent sensor heartbeat — parked sensor may be asleep',
-                inactive: 'Not active (vehicle is not in the parked sentry watch window)',
+                inactive: 'Not active (vehicle is not in the parked Sentry watch window)',
                 waiting: 'Waiting for sensor service'
             };
             const label = fallbacks[status.state]

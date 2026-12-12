@@ -1130,7 +1130,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.schedule_enable">Enable Schedule</div>
-                                <div class="setting-desc" data-i18n="surveillance.schedule_enable_desc">Only activate sentry during specific days and hours</div>
+                                <div class="setting-desc" data-i18n="surveillance.schedule_enable_desc">Only activate Sentry during specific days and hours</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1141,7 +1141,7 @@
                         </div>
 
                         <div id="scheduleContent" style="display:none;">
-                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when surveillance should be active. Outside these windows, sentry mode won't start even if ACC is off.</div>
+                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry won't start even if ACC is off.</div>
 
                             <div id="scheduleRulesList"></div>
 
@@ -1170,7 +1170,7 @@
                         </div>
                     </div>
                     <div class="card-body">
-                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
+                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="parking.settings_enabled">Enable Parking Intelligence</div>
@@ -1198,7 +1198,7 @@
                             <div class="setting-row">
                                 <div class="setting-info">
                                     <div class="setting-name" data-i18n="parking.settings_neighbours">Neighbour timeline</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_neighbours_desc">Track vehicles that arrive or leave next to you from the sentry baseline and finalized events, and keep the sharpest frames of each. Needs sentry armed.</div>
+                                    <div class="setting-desc" data-i18n="parking.settings_neighbours_desc">Track vehicles that arrive or leave next to you from the Sentry baseline and finalized events, and keep the sharpest frames of each. Needs Sentry armed.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
@@ -1210,7 +1210,7 @@
                             <div class="setting-row">
                                 <div class="setting-info">
                                     <div class="setting-name" data-i18n="parking.settings_signage">Read garage signage (v2)</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_signage_desc">Read level / zone / bay text from the stills and the last minute of the approach clip with the bundled on-device OCR (PP-OCRv3, ~5.5 MB). Runs once right after the arrival stills so the Parked message carries the level; a read deferred by a recording sentry clip is retried later. Language-specific models can be side-loaded to Overdrive/models/.</div>
+                                    <div class="setting-desc" data-i18n="parking.settings_signage_desc">Read level / zone / bay text from the stills and the last minute of the approach clip with the bundled on-device OCR (PP-OCRv3, ~5.5 MB). Runs once right after the arrival stills so the Parked message carries the level; a read deferred by a recording Sentry clip is retried later. Language-specific models can be side-loaded to Overdrive/models/.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
@@ -1223,7 +1223,7 @@
                             <div class="setting-row">
                                 <div class="setting-info">
                                     <div class="setting-name" data-i18n="parking.settings_geocoding">Address lookup</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your sentry or dashcam place-tagging choice.</div>
+                                    <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
@@ -1484,7 +1484,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_enable">Detect knocks and bumps while parked</div>
-                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed. Experimental: not every vehicle keeps the sensor powered while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and Sentry is armed. Experimental: not every vehicle keeps the sensor powered while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1493,7 +1493,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_delivery_desc">Each detection starts or extends a sentry event clip using the configured pre-record and post-record footage. In continuous mode, the impact is captured in the rolling recording.</div>
+                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_delivery_desc">Each detection starts or extends a Sentry event clip using the configured pre-record and post-record footage. In continuous mode, the impact is captured in the rolling recording.</div>
                         <div style="margin: 0 0 12px 16px;"><a href="/events.html?filter=surveillance" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_recordings_link">Open Event Recordings →</a> · <a href="/notifications.html#log" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_history_link">Open Notifications Log →</a></div>
                         <div class="setting-row" id="impactSensorStatusRow">
                             <div class="setting-info">
@@ -1556,7 +1556,7 @@
                     <div class="card-body">
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.geocoding_enabled_name">Tag sentry events with place names</div>
+                                <div class="setting-name" data-i18n="surveillance.geocoding_enabled_name">Tag Sentry events with place names</div>
                                 <div class="setting-desc" data-i18n="surveillance.geocoding_enabled_desc">Reverse-geocode the event-start GPS into a district/city label and save it next to each clip's sidecar. Off by default to keep parked-at-home addresses out of shared notifications.</div>
                             </div>
                             <div class="setting-control">
@@ -2053,7 +2053,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

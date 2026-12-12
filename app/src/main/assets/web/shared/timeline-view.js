@@ -56,15 +56,15 @@
         roadPothole: 'Pothole', roadBreaker: 'Speed breaker', roadRough: 'Rough road',
         gapNoFootage: 'No footage', gapFmt: '{duration} · {reason}',
         reason: {
-            user_off: 'sentry off', acc_on: 'car on', owner_returned: 'owner returned', schedule_end: 'outside sentry schedule',
-            safe_zone: 'safe zone', lease_revoked: 'sentry restarted', pipeline_down: 'cameras unavailable', soc_cutoff: 'battery saver',
+            user_off: 'Sentry off', acc_on: 'car on', owner_returned: 'owner returned', schedule_end: 'outside Sentry schedule',
+            safe_zone: 'safe zone', lease_revoked: 'Sentry restarted', pipeline_down: 'cameras unavailable', soc_cutoff: 'battery saver',
             lv_low: '12 V battery low', daemon_stop: 'recorder not running', storage_unavailable: 'storage unavailable',
             storage_full: 'storage full', driving: 'driving, not recorded', deleted: 'deleted',
             overwritten: 'overwritten by loop recording', removed: 'removed', unknown: 'no footage'
         },
         sentry: {
-            surveillance_off: 'sentry off', vehicle_on_only: 'sentry set to car-on only', suppressed_safe_zone: 'safe zone',
-            suppressed_schedule: 'outside sentry schedule', pipeline_down: 'cameras unavailable', lock_wait: 'waiting for the car to lock'
+            surveillance_off: 'Sentry off', vehicle_on_only: 'Sentry set to car-on only', suppressed_safe_zone: 'safe zone',
+            suppressed_schedule: 'outside Sentry schedule', pipeline_down: 'cameras unavailable', lock_wait: 'waiting for the car to lock'
         },
         armedHint: 'Sentry armed · nothing happened',
         unavailableVolume: 'On {volume} (not inserted)', storageSd: 'SD card', storageUsb: 'USB drive', storageInternal: 'internal storage',

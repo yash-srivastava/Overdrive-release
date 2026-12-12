@@ -45,8 +45,8 @@ public final class DaemonLogPaths {
         ));
         DESCRIPTIONS.put("accsentry", new LogDescription(
                 "ACC Sentry",
-                "Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry-mode coordination, screen/backlight and MCU wake.",
-                "ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry-mode activation behaves incorrectly."
+                "Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry coordination, screen/backlight and MCU wake.",
+                "ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry activation behaves incorrectly."
         ));
         DESCRIPTIONS.put("sentry", new LogDescription(
                 "Sentry",
