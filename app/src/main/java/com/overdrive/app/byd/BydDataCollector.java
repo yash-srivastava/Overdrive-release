@@ -1,6 +1,7 @@
 package com.overdrive.app.byd;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.os.SystemClock;
 
@@ -13930,6 +13931,29 @@ public class BydDataCollector {
         return new int[] { lf, rf, lr, rr, hood, trunk, fuelCap };
     }
 
+    /** The powered visit needs both the SDK read timestamp and the usual unlock-edge bookkeeping. */
+    public DiLink5LockEvidence readPoweredParkedLockEvidence() {
+        DiLink5LockEvidence evidence = readDiLink5GateDoorLockEvidence();
+        noteUnlockObserved(evidence.state);
+        return evidence;
+    }
+
+    /** Reject disagreement between the SDK door mapping and the AAOS driver seat. */
+    public int[] poweredParkedDoors(int seatArea) {
+        if (seatArea != configuredDriverDoorSeatArea()) return null;
+        return readAllDoorOpenStates();
+    }
+
+    /** App producer's existing SDK door samples in seat order, each subject to its normal expiry. */
+    public int[] observedDiLink5DoorsByArea() {
+        return diLink5DoorSafety.snapshot(SystemClock.elapsedRealtime()).states;
+    }
+
+    /** Configured SDK door mapping, for comparison with the car-reported driver seat. */
+    public int configuredDriverDoorSeatArea() {
+        return isRightHandDriveForDoorMapping() ? 4 : 1;
+    }
+
     /** Physical-order DI5 states, each expiring from its own SDK read time. */
     private int[] bridgedDoorOpenStates(boolean rhd) {
         int[] byArea = diLink5BridgedDoorSafety.current(SystemClock.elapsedRealtime());
@@ -19699,33 +19723,68 @@ public class BydDataCollector {
                 VehicleActuatorBridge.currentDiLink5ProximityScope();
         DiLink5LockRail gateRail = scope == null ? null : scope.gateRailOrNull();
         DiLink5DoorLockControl.Result result;
-        switch (DiLink5DoorLockControl.selectDiLink5LockMode(gateRail, otaDevice != null)) {
+        Object writeDevice = doorLockDevice;
+        Object readOta = otaDevice;
+        java.util.function.BooleanSupplier beforeWrite = VehicleActuatorBridge::confirmProximityBeforeDiLink5Write;
+        java.util.concurrent.atomic.AtomicBoolean poweredWrite = null;
+        if (scope != null && scope.poweredParked()) {
+            Context app = context.getApplicationContext();
+            if (!com.overdrive.app.remoteaccess.PoweredParkedCabin.doorPermission(app)) return false;
+            try {
+                writeDevice = publicDoorSdkDevice(app, "android.hardware.bydauto.doorlock.BYDAutoDoorLockDevice");
+                if (gateRail == DiLink5LockRail.OTA) {
+                    if (app.checkSelfPermission("android.permission.BYDAUTO_OTA_COMMON") != PackageManager.PERMISSION_GRANTED
+                            || app.checkSelfPermission("android.permission.BYDAUTO_OTA_GET") != PackageManager.PERMISSION_GRANTED)
+                        return false;
+                    readOta = publicDoorSdkDevice(app, "android.hardware.bydauto.ota.BYDAutoOtaDevice");
+                }
+            } catch (Exception | LinkageError unavailable) { return false; }
+            final java.util.concurrent.atomic.AtomicBoolean dispatched = new java.util.concurrent.atomic.AtomicBoolean();
+            poweredWrite = dispatched;
+            beforeWrite = () -> {
+                boolean allowed = com.overdrive.app.remoteaccess.PoweredParkedCabin.doorPermission(app)
+                        && VehicleActuatorBridge.confirmProximityBeforeDiLink5Write();
+                dispatched.set(allowed);
+                return allowed;
+            };
+        }
+        switch (DiLink5DoorLockControl.selectDiLink5LockMode(gateRail, readOta != null)) {
             case OTA:
             case OTA_UNAVAILABLE: // fails closed inside: "typed door-lock rail unavailable (ota device missing)"
-                result = DiLink5DoorLockControl.setLockedViaOta(doorLockDevice, otaDevice, locked,
-                        requestCurrent, VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);
+                result = DiLink5DoorLockControl.setLockedViaOta(writeDevice, readOta, locked,
+                        requestCurrent, beforeWrite);
                 break;
             case DELEGATED_CARSVC:
-                result = DiLink5DoorLockControl.applyWithDelegatedEvidence(doorLockDevice, locked,
+                result = DiLink5DoorLockControl.applyWithDelegatedEvidence(writeDevice, locked,
                         scope.gateState, scope.gateObservedElapsedMs, requestCurrent,
-                        VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);
+                        beforeWrite);
                 break;
             default:
                 result = DiLink5DoorLockControl.setLocked(
-                        doorLockDevice, locked, requestCurrent,
-                        VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);
+                        writeDevice, locked, requestCurrent,
+                        beforeWrite);
                 if (result.outcome == DiLink5DoorLockControl.Result.Outcome.FAILED
-                        && gateRail == null && otaDevice != null
+                        && poweredWrite == null && gateRail == null && readOta != null
                         && DiLink5DoorLockControl.isSealion7DoorLockModel()) {
-                    result = DiLink5DoorLockControl.setLockedViaOta(doorLockDevice, otaDevice, locked,
-                            requestCurrent, VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);
+                    result = DiLink5DoorLockControl.setLockedViaOta(writeDevice, readOta, locked,
+                            requestCurrent, beforeWrite);
                 }
                 break;
+        }
+        if (poweredWrite != null) {
+            if (!poweredWrite.get() || result.outcome == DiLink5DoorLockControl.Result.Outcome.FAILED) return false;
+            lastDiLink5LockOutcome.set("POWERED_WRITE_ACCEPTED");
+            return true;
         }
         logger.info("DI5 " + (locked ? "lock" : "unlock") + ": " + result.reason
                 + " outcome=" + result.outcome + " confirmed=" + result.confirmed);
         lastDiLink5LockOutcome.set(result.outcome.name());
         return result.outcome != DiLink5DoorLockControl.Result.Outcome.FAILED;
+    }
+
+    /** Obtain the public OEM SDK handle with the real application and its actual Android grants. */
+    private static Object publicDoorSdkDevice(Context app, String className) throws ReflectiveOperationException {
+        return Class.forName(className, true, app.getClassLoader()).getMethod("getInstance", Context.class).invoke(null, app);
     }
 
     /** App process: the last DI5 lock/unlock outcome recorded on this thread, once (null when none). */
@@ -19748,8 +19807,14 @@ public class BydDataCollector {
      * ignored by the BCM and require BYD Cloud {@code OPENDOOR}.
      */
     public static boolean isDiLink5LocalLockWriteVerified(String action) {
-        return isDiLink5LocalLockWriteVerifiedForAction(
-                isDiLink5LocalLockWriteVerified(), action, CarSvcTelemetry.cachedAntiTheftStatus());
+        boolean verifiedFirmware = isDiLink5LocalLockWriteVerified();
+        Integer antiTheft = CarSvcTelemetry.cachedAntiTheftStatus();
+        boolean verified = isDiLink5LocalLockWriteVerifiedForAction(verifiedFirmware, action, antiTheft);
+        if ("unlock".equals(action) && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            com.overdrive.app.daemon.CameraDaemon.log("Proximity: DI5 unlock fallback check antiTheft="
+                    + CarSvcTelemetry.antiTheftLogValue(antiTheft) + " verifiedLocalUnlock=" + verified);
+        }
+        return verified;
     }
 
     public static boolean isDiLink5LocalLockWriteVerifiedForAction(

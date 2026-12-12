@@ -536,6 +536,14 @@ object CarSvcTelemetry {
     @JvmStatic
     fun cachedAntiTheftStatus(): Int? = parseAntiTheftStatus(cachedDump()?.text)
 
+    @JvmStatic
+    fun antiTheftLogValue(value: Int?): String = when (value) {
+        0 -> "unarmed(0)"
+        2 -> "armed(2)"
+        null -> "unknown"
+        else -> "unclassified($value)"
+    }
+
     /**
      * `lf={v=2,status=0,ts=…,ageS=…,lines=1} rf={…} lr={…} rr={…}` for the four door-lock
      * properties (`absent` when a property has no row). `ageS` is `nowElapsedNs - ts` in

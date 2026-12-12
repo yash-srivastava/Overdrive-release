@@ -95,17 +95,17 @@ public class VehicleActuatorBridgeLockOutcomeTest {
         assertTrue(body.contains("if (!isDiLink5ProducerActive() || !RemoteKeyControl.isEnabled()) return false;"));
         assertTrue(body.contains("VehicleActuatorBridge.currentDiLink5ProximityScope();"));
         assertTrue(body.contains("DiLink5LockRail gateRail = scope == null ? null : scope.gateRailOrNull();"));
-        assertTrue(body.contains("switch (DiLink5DoorLockControl.selectDiLink5LockMode(gateRail, otaDevice != null)) {"));
+        assertTrue(body.contains("switch (DiLink5DoorLockControl.selectDiLink5LockMode(gateRail, readOta != null)) {"));
         // Case (B) and (C) branches, and the default = today's typed call with the same guards.
         assertTrue(body.contains("case OTA:"));
-        assertTrue(body.contains("DiLink5DoorLockControl.setLockedViaOta(doorLockDevice, otaDevice, locked,"));
+        assertTrue(body.contains("DiLink5DoorLockControl.setLockedViaOta(writeDevice, readOta, locked,"));
         assertTrue(body.contains("case DELEGATED_CARSVC:"));
-        assertTrue(body.contains("DiLink5DoorLockControl.applyWithDelegatedEvidence(doorLockDevice, locked,\n"
+        assertTrue(body.contains("DiLink5DoorLockControl.applyWithDelegatedEvidence(writeDevice, locked,\n"
                 + "                        scope.gateState, scope.gateObservedElapsedMs, requestCurrent,"));
         assertTrue(body.contains("default:\n"
                 + "                result = DiLink5DoorLockControl.setLocked(\n"
-                + "                        doorLockDevice, locked, requestCurrent,\n"
-                + "                        VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);"));
+                + "                        writeDevice, locked, requestCurrent,\n"
+                + "                        beforeWrite);"));
         assertTrue(body.contains("&& !VehicleActuatorBridge.isDiLink5RequestExpired()"));
         assertTrue(body.contains("DrivingSafetyGuard.GUARD_DOOR_LOCKS) == null;"));
         // Outcome log line, thread-local hand-off, and FAILED is the only false.

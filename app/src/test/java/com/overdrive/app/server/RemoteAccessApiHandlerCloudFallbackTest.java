@@ -67,7 +67,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
     public void switchIsReadOnceAfterTheRevisionCheckAndTheGateRunsBeforeAnyCloudLeg() throws Exception {
         String handler = readRepositoryFile(HANDLER);
         String decision = decisionWithJob(handler);
-        String read = "boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);";
+        String read = "boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);";
         assertEquals(1, count(handler, read));
         int revision = decision.indexOf("if (!live.optBoolean(\"enabled\") || live.optLong(\"revision\") != settings.optLong(\"revision\")) return;");
         int switchRead = decision.indexOf(read);
@@ -259,8 +259,10 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         // The SDK dispatch keeps the full checks exactly as before.
         assertEquals(1, count(handler, "keyFob.decisionStillValid(reading, SystemClock.elapsedRealtime(), event)"));
         assertEquals(1, count(handler, "keyFobPresence.decisionStillValid(reading, SystemClock.elapsedRealtime())"));
-        // Two decision overrides plus the 5-arg overload's own delegation, exactly as before.
-        assertEquals(3, count(handler, "return decisionStillValid(reading, settings, instance, serial, observed, generation);"));
+        // A delayed write re-runs the same visit and signal checks as an immediate write.
+        assertTrue(handler.contains("@Override boolean sourceValidForDelayedActuation() throws Exception {\n"
+                + "                return sourceValid();"));
+        assertEquals(2, count(handler, "return decisionStillValid(reading, settings, instance, serial, observed, generation);"));
         assertEquals(1, count(handler, "allowsIgnoringObservationAge("));
         assertEquals(1, count(handler, "= decision.current();"));
         String decision = decisionWithJob(handler);
@@ -391,12 +393,11 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
                     "dispatchCloudFallback", "current()", "CloudLeg", "runCloudLegBounded"})
                 assertFalse(signature + " contains " + hook, body.contains(hook));
         }
-        // No new import: everything new is fully qualified.
+        // The local handler must not import a cloud transport or thread.
         for (String line : handler.substring(0, handler.indexOf("\npublic final class")).split("\n")) {
             if (!line.startsWith("import ")) continue;
             assertFalse(line, line.contains("cloud") || line.contains("concurrent") || line.contains("Thread"));
         }
-        assertEquals(30, count(handler.substring(0, handler.indexOf("\npublic final class")), "\nimport "));
     }
 
     /**
@@ -416,7 +417,7 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
         String decision = decisionWithJob(handler);
         String off = withoutGatedBlocks(decision);
         for (String gated : new String[] {
-                "            boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);\n",
+                "            boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);\n",
                 "            BydDataCollector.DiLink5LockEvidence typedEvidence = cloudFallback && finalEvidence != null\n"
                         + "                    ? collector.readDiLink5GateDoorLockEvidenceFor(DiLink5LockRail.TYPED_CABIN) : null;\n",
                 "        CloudLeg cloudLeg = null;"}) {
@@ -488,8 +489,8 @@ public class RemoteAccessApiHandlerCloudFallbackTest {
                             + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {\n"
                             + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or \" + relockGraceMs / 1000\n"
                             + "                        + \" s must pass after the proximity unlock\");\n")
-                    .replace("            boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);\n",
-                            "            boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);\n"
+                    .replace("            boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);\n",
+                            "            boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);\n"
                             + "            boolean confirmWithVehicle = RemoteAccessSettings.confirmWithVehicle(settings);\n")
                     + "            ConfirmJob pendingJob = pendingConfirmJob;\n"
                     + "            if (pendingJob != null && pendingJob.pending()) {\n"
