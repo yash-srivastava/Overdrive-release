@@ -147,6 +147,15 @@ public final class ScreenDeterrent {
      */
     private volatile boolean hotCacheEnabled = false;
     private volatile int hotCacheDurationSec = DEFAULT_DURATION_SEC;
+    private volatile String hotCacheTrigger = "any";
+    private volatile String hotCacheZone = "follow";
+    private volatile long hotCacheMaxSessionMs = 0;
+    private volatile long hotCacheCooldownMs = 0;
+
+    /** Start of the current motion session, and end of the last one that was shown (elapsedRealtime). */
+    private volatile long sessionStartElapsedMs = 0;
+    private volatile long lastSessionEndElapsedMs = 0;
+    private volatile boolean motionSessionShown = false;
 
     // Throttle for the "no daemon context" warning. Without this, sustained
     // motion produced one log line per millisecond because cleanup()
@@ -208,6 +217,12 @@ public final class ScreenDeterrent {
             hotCacheEnabled = s.optBoolean("screenDeterrentEnabled", false);
             int sec = s.optInt("screenDeterrentDurationSeconds", DEFAULT_DURATION_SEC);
             hotCacheDurationSec = Math.max(3, Math.min(30, sec));
+            hotCacheTrigger = s.optString("screenDeterrentTrigger", "any");
+            hotCacheZone = s.optString("screenDeterrentZone", "follow");
+            hotCacheMaxSessionMs = ScreenDeterrentPolicy.clampLimitSeconds(
+                    s.optInt("screenDeterrentMaxSessionSeconds", 0)) * 1000L;
+            hotCacheCooldownMs = ScreenDeterrentPolicy.clampLimitSeconds(
+                    s.optInt("screenDeterrentCooldownSeconds", 0)) * 1000L;
             appAwakeAbortElapsedMs = s.optLong("screenDeterrentCarAwakeElapsedMs", 0L);
         } catch (Throwable ignored) {
             // Keep last known good values on read failure.
@@ -413,12 +428,29 @@ public final class ScreenDeterrent {
      * volatile reads + atomic CAS only. NO I/O, NO locks, NO allocations.
      * The hot cache is kept fresh by cacheScheduler on a separate thread.
      */
-    /** @return true while the warning is showing (started now or extended), false when it stays off. */
-    public boolean onMotionDetected() {
-        if (!hotCacheEnabled) return false;
+    /**
+     * Motion with this event's confirmed evidence, filtered by the user's screen trigger and zone
+     * (the defaults add no filter).
+     * @return true only when a NEW warning session started; extending a live one returns false so
+     *         the caller does not re-arm its light-echo suppression for it.
+     */
+    public boolean onMotionDetected(boolean sawPerson, boolean sawMovingObject, float nearestRow) {
+        if (!ScreenDeterrentPolicy.evidenceAllows(hotCacheTrigger, hotCacheZone,
+                sawPerson, sawMovingObject, nearestRow)) {
+            return false;
+        }
+        return requestSession() == SESSION_STARTED;
+    }
+
+    private static final int SESSION_OFF = 0;
+    private static final int SESSION_EXTENDED = 1;
+    private static final int SESSION_STARTED = 2;
+
+    private int requestSession() {
+        if (!hotCacheEnabled) return SESSION_OFF;
         // DI5 owner present: surveillance keeps running there, so stay quiet (logged on the edge).
-        if (diLink5CarAwake) return false;
-        if (diLink5OwnerAtCar) return false;
+        if (diLink5CarAwake) return SESSION_OFF;
+        if (diLink5OwnerAtCar) return SESSION_OFF;
 
         // SAFETY (deterrent-while-driving): the deterrent renders a full-screen
         // SurfaceControl layer at z=Integer.MAX_VALUE that occludes the ENTIRE
@@ -432,11 +464,19 @@ public final class ScreenDeterrent {
         // an unknown or stale state fails closed.
         if (isAccUnsafe()) {
             logger.warn("Screen deterrent suppressed — ACC is ON or unknown");
-            return false;
+            return SESSION_OFF;
         }
 
-        long durationMs = hotCacheDurationSec * 1000L;
-        long newDeadline = SystemClock.elapsedRealtime() + durationMs;
+        long now = SystemClock.elapsedRealtime();
+        boolean sessionOpen = inFlight.get();
+        if (!sessionOpen && ScreenDeterrentPolicy.cooldownBlocks(
+                now, lastSessionEndElapsedMs, hotCacheCooldownMs)) {
+            return SESSION_OFF;
+        }
+        // One continuous session never outlasts the user's cap, however long motion goes on.
+        long newDeadline = ScreenDeterrentPolicy.boundedDeadline(
+                now + hotCacheDurationSec * 1000L,
+                sessionOpen ? sessionStartElapsedMs : now, hotCacheMaxSessionMs);
 
         while (true) {
             long current = extendDeadlineElapsedMs.get();
@@ -444,15 +484,16 @@ public final class ScreenDeterrent {
             if (extendDeadlineElapsedMs.compareAndSet(current, newDeadline)) break;
         }
 
-        if (!inFlight.compareAndSet(false, true)) return true;
+        if (!inFlight.compareAndSet(false, true)) return SESSION_EXTENDED;
 
+        sessionStartElapsedMs = now;
         restorePanelAfterSession = false;
         cancelled.set(false);
         if (terminalStopRequested.get()) {
             extendDeadlineElapsedMs.set(0);
             inFlight.set(false);
             terminalStopRequested.compareAndSet(true, false);
-            return false;
+            return SESSION_OFF;
         }
         executor.execute(() -> {
             renderThread = Thread.currentThread();
@@ -464,11 +505,15 @@ public final class ScreenDeterrent {
                 cleanup();
             }
         });
-        return true;
+        return SESSION_STARTED;
     }
 
     private void cleanup() {
         clearSessionGate();
+        if (motionSessionShown) {
+            motionSessionShown = false;
+            lastSessionEndElapsedMs = SystemClock.elapsedRealtime();
+        }
 
         // Restore stealth backlight unless somebody else owns the wake (ACC-on).
         //
@@ -516,7 +561,7 @@ public final class ScreenDeterrent {
             // cleanly. The executor will queue our next fire() task.
             // Note: at this point another GL-thread motion call could ALSO
             // re-enter — that's fine, only one wins the CAS.
-            executor.execute(this::onMotionDetected);
+            executor.execute(this::requestSession);
         } else {
             // Do not clobber a fresh session that started after inFlight=false.
             extendDeadlineElapsedMs.compareAndSet(pendingDeadline, 0);
@@ -760,6 +805,7 @@ public final class ScreenDeterrent {
             logger.info("Screen deterrent showing on " + dispW + "x" + dispH);
         }
         EventTimelineCollector.recordDeterrentFired(EventTimelineCollector.DETERRENT_SCREEN, null);
+        motionSessionShown = true;
         renderAsset(dispW, dispH, this::shouldStop, this::maybeReassertWake);
     }
 

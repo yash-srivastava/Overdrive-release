@@ -4428,7 +4428,10 @@ public class SurveillanceEngineGpu {
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
                                             deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            if (ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results)) | cloudFired) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -4704,7 +4707,10 @@ public class SurveillanceEngineGpu {
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
                                             deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            if (ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results)) | cloudFired) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -4727,7 +4733,10 @@ public class SurveillanceEngineGpu {
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
                                             deterrentNearestRow(results));
                         // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                        if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                        if (ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results)) | cloudFired) {
                             deterrentFiredTime = now;
                         }
                     } catch (Exception e) {
@@ -4901,7 +4910,10 @@ public class SurveillanceEngineGpu {
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
                                             deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            if (ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results)) | cloudFired) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {

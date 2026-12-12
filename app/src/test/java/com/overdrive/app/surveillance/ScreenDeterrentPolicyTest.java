@@ -1,0 +1,120 @@
+package com.overdrive.app.surveillance;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import org.junit.Test;
+
+public class ScreenDeterrentPolicyTest {
+
+    private static final float NO_ROW = Float.NaN;
+
+    @Test
+    public void defaultsAddNoFilter() {
+        assertTrue(ScreenDeterrentPolicy.evidenceAllows("any", "follow", false, false, NO_ROW));
+        assertTrue(ScreenDeterrentPolicy.evidenceAllows("any", "extended", false, false, NO_ROW));
+    }
+
+    @Test
+    public void personOnlyIgnoresVehicleOnlyAndActorlessEvents() {
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("person", "follow", false, true, NO_ROW));
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("person", "follow", false, false, NO_ROW));
+        assertTrue(ScreenDeterrentPolicy.evidenceAllows("person", "follow", true, false, NO_ROW));
+    }
+
+    @Test
+    public void personOrVehicleStillIgnoresActorlessEvents() {
+        assertTrue(ScreenDeterrentPolicy.evidenceAllows("person_or_vehicle", "follow", false, true, NO_ROW));
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("person_or_vehicle", "follow", false, false, NO_ROW));
+    }
+
+    @Test
+    public void closeZoneNeedsMotionInItsRows() {
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("any", "close", true, true, NO_ROW));
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("any", "close", true, true, 0f));
+        assertTrue(ScreenDeterrentPolicy.evidenceAllows("any", "close", true, true, 6f));
+    }
+
+    @Test
+    public void triggerAndZoneMustBothPass() {
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("person", "close", false, true, 6f));
+        assertFalse(ScreenDeterrentPolicy.evidenceAllows("person", "close", true, false, 0f));
+        assertTrue(ScreenDeterrentPolicy.evidenceAllows("person", "close", true, false, 6f));
+    }
+
+    @Test
+    public void cooldownHoldsOnlyWhileItRuns() {
+        assertFalse("off", ScreenDeterrentPolicy.cooldownBlocks(1_000, 900, 0));
+        assertFalse("no session shown yet", ScreenDeterrentPolicy.cooldownBlocks(1_000, 0, 60_000));
+        assertTrue(ScreenDeterrentPolicy.cooldownBlocks(30_000, 1_000, 60_000));
+        assertFalse(ScreenDeterrentPolicy.cooldownBlocks(61_000, 1_000, 60_000));
+    }
+
+    @Test
+    public void sessionCapBoundsRepeatedExtensions() {
+        long start = 10_000;
+        long cap = 60_000;
+        // Motion every second keeps asking for now + 8 s; the deadline stops at start + cap.
+        long deadline = 0;
+        for (long now = start; now < start + 5 * cap; now += 1_000) {
+            deadline = Math.max(deadline,
+                    ScreenDeterrentPolicy.boundedDeadline(now + 8_000, start, cap));
+        }
+        assertEquals(start + cap, deadline);
+    }
+
+    @Test
+    public void noCapKeepsTheUnboundedExtension() {
+        assertEquals(500_000L, ScreenDeterrentPolicy.boundedDeadline(500_000L, 10_000L, 0));
+    }
+
+    @Test
+    public void limitSecondsAreClamped() {
+        assertEquals(0, ScreenDeterrentPolicy.clampLimitSeconds(-5));
+        assertEquals(90, ScreenDeterrentPolicy.clampLimitSeconds(90));
+        assertEquals(ScreenDeterrentPolicy.MAX_LIMIT_SEC, ScreenDeterrentPolicy.clampLimitSeconds(99_999));
+    }
+
+    /** Call sites hand the screen the same evidence as the cloud deterrent and re-arm only on a new session. */
+    @Test
+    public void engineFeedsEvidenceAndOnlyNewSessionsArmSuppression() throws Exception {
+        String engine = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/SurveillanceEngineGpu.java");
+        String stripped = engine.replaceAll("\\s+", "");
+        String call = ("ScreenDeterrent.getInstance().onMotionDetected("
+                + "freshDeterrentEvidence(deterrentPersonSeenWallMs),"
+                + "freshDeterrentEvidence(deterrentMoverSeenWallMs),"
+                + "deterrentNearestRow(results))|cloudFired").replaceAll("\\s+", "");
+        int count = 0;
+        for (int i = stripped.indexOf(call); i >= 0; i = stripped.indexOf(call, i + 1)) count++;
+        assertEquals(4, count);
+        assertFalse(stripped.contains("ScreenDeterrent.getInstance().onMotionDetected()"));
+
+        String screen = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
+        assertTrue(screen.contains("if (!inFlight.compareAndSet(false, true)) return SESSION_EXTENDED;"));
+        assertTrue(screen.contains("return requestSession() == SESSION_STARTED;"));
+    }
+
+    private static String readRepositoryFile(String relativePath) throws Exception {
+        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            Path candidate = current.resolve(relativePath);
+            if (Files.isRegularFile(candidate)) {
+                return new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
+            }
+            Path fromModule = current.resolve(relativePath.replaceFirst("^app/", ""));
+            if (Files.isRegularFile(fromModule)) {
+                return new String(Files.readAllBytes(fromModule), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new AssertionError("Could not locate " + relativePath);
+    }
+}
