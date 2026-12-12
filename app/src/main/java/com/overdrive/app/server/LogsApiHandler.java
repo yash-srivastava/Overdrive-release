@@ -11,8 +11,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -166,30 +164,29 @@ public class LogsApiHandler {
         }
         String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                 .format(new java.util.Date());
-        Map<String, String> logs = new LinkedHashMap<>();
-        for (String daemon : DaemonLogPaths.keys()) {
-            String content;
-            try {
-                content = LogUploader.readRedactedForSupport(DaemonLogPaths.pathFor(daemon));
-            } catch (Exception e) {
-                HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_read_failed"));
-                return;
+        // One log in memory at a time: each is read, redacted and compressed before the next.
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int entries = 0;
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            for (String daemon : DaemonLogPaths.keys()) {
+                String content;
+                try {
+                    content = LogUploader.readRedactedForSupport(DaemonLogPaths.pathFor(daemon));
+                } catch (Exception e) {
+                    HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_read_failed"));
+                    return;
+                }
+                if (content == null || content.isEmpty()) continue;
+                String safeDaemon = daemon.replaceAll("[^a-zA-Z0-9._-]", "_");
+                zip.putNextEntry(new ZipEntry("overdrive-" + safeDaemon + "-log-" + date + ".txt"));
+                zip.write(content.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+                entries++;
             }
-            if (content != null && !content.isEmpty()) logs.put(daemon, content);
         }
-        if (logs.isEmpty()) {
+        if (entries == 0) {
             HttpResponse.sendJsonError(out, Messages.get("errors.logs_upload_empty"));
             return;
-        }
-
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            for (Map.Entry<String, String> entry : logs.entrySet()) {
-                String safeDaemon = entry.getKey().replaceAll("[^a-zA-Z0-9._-]", "_");
-                zip.putNextEntry(new ZipEntry("overdrive-" + safeDaemon + "-log-" + date + ".txt"));
-                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
-                zip.closeEntry();
-            }
         }
         HttpResponse.sendAttachmentNoStoreHeaders(
                 out, "application/zip", "overdrive-logs-" + date + ".zip");
