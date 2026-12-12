@@ -94,4 +94,9 @@ lang = 'en-US';
 // A caller constructing a single card outside _render still works.
 const direct = log._buildCard({ id: 1, title: 'Direct', ts: today, url: '/events.html' });
 assert.strictEqual(direct.attrs['aria-label'], 'Direct — ' + reference(today));
+// The group pill shows the catalog's group name; a group without one keeps the registry name.
+sandbox.BYD.i18n.t = key => ({ 'notif.category_groups.surveillance': 'Sentry' })[key] || key;
+assert.strictEqual(log._groupLabel('Surveillance'), 'Sentry');
+assert.strictEqual(log._groupLabel('Parking'), 'Parking');
+delete sandbox.BYD.i18n.t;
 console.log('notif_log_time_format_harness: all checks passed (' + (baseline ? 'baseline labels' : 'optimized') + ')');

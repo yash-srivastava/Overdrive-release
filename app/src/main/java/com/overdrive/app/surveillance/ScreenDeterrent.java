@@ -1174,7 +1174,7 @@ public final class ScreenDeterrent {
      *   │                                          │
      *   │       YOU ARE ON CAMERA                  │   ← 144pt BOLD headline
      *   │                                          │
-     *   │   Surveillance recording in progress     │   ← 64pt subtitle
+     *   │   Sentry recording in progress           │   ← 64pt subtitle
      *   │                                          │
      *   └──────────────────────────────────────────┘
      * All text + icon use #E5E7EB (light grey) on the red background — pure
@@ -1274,11 +1274,11 @@ public final class ScreenDeterrent {
         String headline = custom.isEmpty()
             ? translatedLine(p, "screen_deterrent.default_headline", "YOU ARE ON CAMERA") : custom;
         String subtitle = translatedLine(sp, "screen_deterrent.subtitle",
-            "Surveillance recording in progress");
+            "Sentry recording in progress");
         // One language for the default pair: English unless both lines are translated and drawable.
         if (headline == null || subtitle == null) {
             if (custom.isEmpty()) headline = "YOU ARE ON CAMERA";
-            subtitle = "Surveillance recording in progress";
+            subtitle = "Sentry recording in progress";
         }
         fitTextWidth(p, headline, maxTextW);
         c.drawText(headline, dispW / 2f, dispH * 0.70f, p);

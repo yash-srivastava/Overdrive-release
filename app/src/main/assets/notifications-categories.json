@@ -12,7 +12,7 @@
     },
     {
       "id": "surveillance.motion.notice",
-      "label": "Surveillance — Notice",
+      "label": "Sentry — Notice",
       "group": "Surveillance",
       "defaultEnabled": false,
       "severity": "info",
@@ -21,7 +21,7 @@
     },
     {
       "id": "surveillance.motion.alert",
-      "label": "Surveillance — Alert",
+      "label": "Sentry — Alert",
       "group": "Surveillance",
       "defaultEnabled": true,
       "severity": "warn",
@@ -30,7 +30,7 @@
     },
     {
       "id": "surveillance.motion.critical",
-      "label": "Surveillance — Critical",
+      "label": "Sentry — Critical",
       "group": "Surveillance",
       "defaultEnabled": true,
       "severity": "critical",
@@ -53,7 +53,7 @@
       "defaultEnabled": true,
       "severity": "auto",
       "defaultClickUrl": "/events.html?filter=surveillance",
-      "note": "Only when impact detection is switched on in Surveillance settings"
+      "note": "Only when Impact Detection is on (Sentry settings, advanced options)"
     },
     {
       "id": "vehicle.health.tyre.pressure",
@@ -201,7 +201,7 @@
       "defaultEnabled": true,
       "severity": "info",
       "defaultClickUrl": "/parking.html",
-      "note": "About 90 s after switch-off: place, GPS freshness, whether sentry armed, and the four-camera still. Requires Parking Intelligence to be enabled in Surveillance settings."
+      "note": "About 90 s after switch-off: place, GPS freshness, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
     },
     {
       "id": "parking.session.ended",

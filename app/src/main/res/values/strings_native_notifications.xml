@@ -18,7 +18,7 @@
     <string name="notif_roadsense_chime_title">RoadSense warning</string>
     <string name="notif_roadsense_chime_text">Playing a safety chime</string>
     <string name="notif_channel_location">Location Service</string>
-    <string name="notif_channel_location_desc">GPS tracking for surveillance</string>
+    <string name="notif_channel_location_desc">GPS tracking for Sentry</string>
     <string name="notif_location_title">Location Active</string>
     <string name="notif_location_text">GPS tracking running</string>
     <string name="notif_vehicle_control">Vehicle control</string>

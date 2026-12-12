@@ -1833,7 +1833,7 @@
 
     <!-- Section row subtitles (portrait) -->
     <string name="settings_section_recording_subtitle">Pre/post buffers, codec, storage limits.</string>
-    <string name="settings_section_surveillance_subtitle">Detection zones, schedule, motion sensitivity.</string>
+    <string name="settings_section_surveillance_subtitle">Arm mode, safe locations, deterrent.</string>
     <string name="settings_section_storage_subtitle">Where recordings go, space limits, BYD dashcam cleanup.</string>
     <string name="settings_section_daemons_subtitle">Cloudflared, Zrok, Telegram, MQTT runners.</string>
     <string name="settings_section_service_mode_subtitle">Temporarily hide apps and restore them after a dealer visit.</string>

@@ -1471,11 +1471,11 @@
                                  messages. INFO-tier on purpose (a summary, not
                                  an alert), so they get their own toggle rather
                                  than riding Critical alerts. Only fires when the
-                                 feature itself is enabled under Surveillance. -->
+                                 feature itself is turned on in Parking → Settings. -->
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.parking_messages">Parking messages</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, Sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence under Sentry settings.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, Sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence to be turned on in Parking → Settings.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefParkingMessages" onchange="TelegramPrefs.save()">
@@ -1563,7 +1563,7 @@
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
     <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/notif-log.js?v=6"></script>
+    <script src="../shared/notif-log.js?v=7"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -2435,15 +2435,15 @@
                   defaultEnabled: false, severity: 'auto',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Legacy single-stream category, kept for backwards compatibility. Prefer the three Notice / Alert / Critical tiers below.' },
-                { id: 'surveillance.motion.notice', label: 'Surveillance — Notice', group: 'Surveillance',
+                { id: 'surveillance.motion.notice', label: 'Sentry — Notice', group: 'Surveillance',
                   defaultEnabled: false, severity: 'info',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Routine motion or passing-by. Off by default — turn on if you want a record of every event.' },
-                { id: 'surveillance.motion.alert', label: 'Surveillance — Alert', group: 'Surveillance',
+                { id: 'surveillance.motion.alert', label: 'Sentry — Alert', group: 'Surveillance',
                   defaultEnabled: true, severity: 'warn',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Person near the vehicle, vehicle approaching, or close-range activity.' },
-                { id: 'surveillance.motion.critical', label: 'Surveillance — Critical', group: 'Surveillance',
+                { id: 'surveillance.motion.critical', label: 'Sentry — Critical', group: 'Surveillance',
                   defaultEnabled: true, severity: 'critical',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Person at very close range or sustained dwell at the vehicle. Drop-everything alert.' },
@@ -2552,7 +2552,7 @@
         // (the head unit's detection logic), not what it does (push it).
         function categoryDescription(id) {
             var fallbacks = {
-                'surveillance.motion': 'Fires when the surveillance engine detects motion near the parked car. Severity scales with detection confidence.',
+                'surveillance.motion': 'Fires when Sentry detects motion near the parked car. Severity scales with detection confidence.',
                 'surveillance.proximity': 'Fires when proximity radar detects an object close to the vehicle. RED (<0.5 m) is critical, YELLOW (<0.8 m) is warn.',
                 'surveillance.recording.finalized': 'Fires after a recording is written to disk and is ready to view. Off by default.',
                 'vehicle.health.tyre.pressure': 'Fires when the TPMS reports underpressure or overpressure on any wheel.',
