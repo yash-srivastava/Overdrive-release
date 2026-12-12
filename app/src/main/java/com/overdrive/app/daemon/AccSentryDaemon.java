@@ -5058,8 +5058,13 @@ public class AccSentryDaemon {
         // Legacy fallback: Settings brightness
         // The value is the driver's slider: save it before the first 0 and put that back on
         // wake instead of a fixed level (BYD100F applies the stored value when the panel wakes).
-        Integer brightness = on ? brightnessForWake(ownership) : 0;
-        if (!on) saveDriverBrightness(ownership);
+        Integer brightness;
+        if (on) {
+            brightness = brightnessForWake(ownership);
+        } else {
+            saveDriverBrightness(ownership);
+            brightness = 0;
+        }
         if (brightness != null) {
             ShellResult brightnessResult = execShellResult(
                     "settings " + com.overdrive.app.util.ShellUser.flag() + " put system screen_brightness " + brightness,
