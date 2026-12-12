@@ -993,6 +993,10 @@ BYD.surveillance = {
         ["screenDeterrentEnabled", false, "screenDeterrentEnabled", null],
         ["screenDeterrentDurationSeconds", 8, "screenDeterrentDurationSlider", "screen"],
         ["screenDeterrentMessage", "", "screenDeterrentMessage", "message"],
+        ["screenDeterrentTrigger", "any", "screenDeterrentTriggerRow", "screen"],
+        ["screenDeterrentZone", "follow", "screenDeterrentZoneRow", "screen"],
+        ["screenDeterrentMaxSessionSeconds", 0, "screenDeterrentMaxSessionRow", "screen"],
+        ["screenDeterrentCooldownSeconds", 0, "screenDeterrentCooldownRow", "screen"],
         ["deterrentTrigger", "any", "deterrentTriggerRow", "deter"],
         ["deterrentZone", "follow", "deterrentZoneRow", "deter"],
         ["deterrentScheduleEnabled", false, "deterrentScheduleRow", "deter"],
@@ -4481,6 +4485,23 @@ BYD.surveillance = {
             body.screenDeterrentDurationSeconds = v;
             var label = document.getElementById('screenDeterrentDurationValue');
             if (label) label.textContent = v + BYD.units.secondSuffix(true);
+        } else if (field === 'trigger' || field === 'zone') {
+            var choices = field === 'trigger'
+                ? ['any', 'person', 'person_or_vehicle']
+                : ['follow', 'close', 'normal', 'extended'];
+            if (choices.indexOf(value) < 0) return;
+            configKey = field === 'trigger' ? 'screenDeterrentTrigger' : 'screenDeterrentZone';
+            previousValue = this.config[configKey];
+            this.config[configKey] = value;
+            body[configKey] = value;
+        } else if (field === 'maxSession' || field === 'cooldown') {
+            var secs = parseInt(value, 10);
+            if (!isFinite(secs) || secs < 0) secs = 0;
+            configKey = field === 'maxSession'
+                ? 'screenDeterrentMaxSessionSeconds' : 'screenDeterrentCooldownSeconds';
+            previousValue = this.config[configKey];
+            this.config[configKey] = secs;
+            body[configKey] = secs;
         } else if (field === 'message') {
             configKey = 'screenDeterrentMessage';
             previousValue = this.config[configKey];
@@ -4533,6 +4554,20 @@ BYD.surveillance = {
         if (!isFinite(v)) return;
         var label = document.getElementById('screenDeterrentDurationValue');
         if (label) label.textContent = v + BYD.units.secondSuffix(true);
+    },
+
+    // Label for a seconds limit slider; 0 reads as Off.
+    screenDeterrentLimitLabel: function(seconds) {
+        return seconds > 0 ? seconds + BYD.units.secondSuffix(true)
+            : this._survT('surveillance.screen_deterrent_limit_off', 'Off');
+    },
+
+    previewScreenDeterrentLimit: function(field, value) {
+        var v = parseInt(value, 10);
+        if (!isFinite(v)) return;
+        var label = document.getElementById(field === 'maxSession'
+            ? 'screenDeterrentMaxSessionValue' : 'screenDeterrentCooldownValue');
+        if (label) label.textContent = this.screenDeterrentLimitLabel(v);
     },
 
     /**
@@ -4798,6 +4833,21 @@ BYD.surveillance = {
         if (slider) slider.value = dur;
         var label = document.getElementById('screenDeterrentDurationValue');
         if (label) label.textContent = dur + BYD.units.secondSuffix(true);
+
+        var triggerSel = document.getElementById('screenDeterrentTrigger');
+        if (triggerSel) triggerSel.value = this.config.screenDeterrentTrigger || 'any';
+        var zoneSel = document.getElementById('screenDeterrentZone');
+        if (zoneSel) zoneSel.value = this.config.screenDeterrentZone || 'follow';
+        var self = this;
+        [['MaxSession', 'screenDeterrentMaxSessionSeconds'],
+         ['Cooldown', 'screenDeterrentCooldownSeconds']].forEach(function(pair) {
+            var secs = parseInt(self.config[pair[1]], 10);
+            if (!isFinite(secs) || secs < 0) secs = 0;
+            var limitSlider = document.getElementById('screenDeterrent' + pair[0] + 'Slider');
+            if (limitSlider) limitSlider.value = secs;
+            var limitLabel = document.getElementById('screenDeterrent' + pair[0] + 'Value');
+            if (limitLabel) limitLabel.textContent = self.screenDeterrentLimitLabel(secs);
+        });
 
         var msgInput = document.getElementById('screenDeterrentMessage');
         if (msgInput && msgInput.value !== msg) msgInput.value = msg;

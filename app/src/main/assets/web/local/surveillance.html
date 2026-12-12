@@ -1303,6 +1303,57 @@
                                 </div>
                             </div>
                         </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentTriggerRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_trigger">Show on</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_trigger_desc">Hold the warning back until detection confirms what moved. "Any motion" keeps the previous behaviour.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="screenDeterrentTrigger" onchange="SurvSettings.updateScreenDeterrent('trigger', this.value)">
+                                    <option value="any" data-i18n="surveillance.deterrent_trigger_any">Any motion</option>
+                                    <option value="person" data-i18n="surveillance.deterrent_trigger_person">Person only</option>
+                                    <option value="person_or_vehicle" data-i18n="surveillance.deterrent_trigger_person_vehicle">Person or vehicle</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentZoneRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_zone">Warning zone</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_zone_desc">Only show the warning when motion is this close. Recording still uses the detection zone.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="screenDeterrentZone" onchange="SurvSettings.updateScreenDeterrent('zone', this.value)">
+                                    <option value="follow" data-i18n="surveillance.deterrent_zone_follow">Same as detection zone</option>
+                                    <option value="close" data-i18n="surveillance.det_close">Close (~3m)</option>
+                                    <option value="normal" data-i18n="surveillance.det_normal">Normal (~6m)</option>
+                                    <option value="extended" data-i18n="surveillance.det_extended">Extended (full frame)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentMaxSessionRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_max_session">Longest warning</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues. Off keeps it up for as long as motion lasts.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="screenDeterrentMaxSessionValue">Off</span>
+                                    <input type="range" class="slider" id="screenDeterrentMaxSessionSlider" min="0" max="300" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('maxSession', this.value)" onchange="SurvSettings.updateScreenDeterrent('maxSession', this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentCooldownRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_cooldown">Pause between warnings</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_cooldown_desc">After a warning ends, wait this long before showing another. Off allows one right away.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="screenDeterrentCooldownValue">Off</span>
+                                    <input type="range" class="slider" id="screenDeterrentCooldownSlider" min="0" max="300" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('cooldown', this.value)" onchange="SurvSettings.updateScreenDeterrent('cooldown', this.value)">
+                                </div>
+                            </div>
+                        </div>
                         <!-- Custom content: message OR image (mutually exclusive).
                              Stacked with explicit OR divider + override banner so
                              the mutex is unmissable. -->
@@ -2053,7 +2104,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-screenfilter1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

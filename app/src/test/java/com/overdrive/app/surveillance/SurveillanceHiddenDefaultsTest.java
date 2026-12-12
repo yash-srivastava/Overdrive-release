@@ -62,6 +62,8 @@ public class SurveillanceHiddenDefaultsTest {
     private static final String[] SURVEILLANCE_SECTION_KEYS = {
             "accOffMode", "mobileDataKeepAlive", "di5CloudKeepAlive", "di5ParkedKeepAlive",
             "screenDeterrentDurationSeconds", "screenDeterrentMessage",
+            "screenDeterrentTrigger", "screenDeterrentZone",
+            "screenDeterrentMaxSessionSeconds", "screenDeterrentCooldownSeconds",
             "deterrentTrigger", "deterrentZone", "deterrentScheduleEnabled",
             "deterrentScheduleStartMin", "deterrentScheduleEndMin", "impactSensitivity",
             "keepUsbPowerOnAccOff", "screenDeterrentEnabled", "impactDetection", "impactDeterrentAction",
