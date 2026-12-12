@@ -10,6 +10,7 @@ import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.SIMPLE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
@@ -104,8 +105,8 @@ class DiLink5InstrumentFullSessionTest {
     }
 
     @Test
-    fun unavailableMalformedSimpleOrSmallShellModeNeverStartsTemporaryFull() {
-        for (output in listOf(null, "", "null", "-1", "0", "2", "3", "4\nsettings: error", "4294967300")) {
+    fun unavailableMalformedOrSmallShellModeNeverStartsTemporaryFull() {
+        for (output in listOf(null, "", "null", "-1", "0", "3", "4\nsettings: error", "4294967300")) {
             val io = FakeIo { readDaemonSavedMode { _, _ -> output } }
             val lifecycle = Lifecycle(io)
             assertFalse("Unexpected start for $output", lifecycle.start(owner.generation, owner.bootId) { true })
@@ -628,6 +629,161 @@ class DiLink5InstrumentFullSessionTest {
     }
 
     @Test
+    fun savedSimpleOpensFullAndPutsSimpleBackThroughFull() {
+        val io = FakeIo().apply { mode = 2 }
+        val lifecycle = Lifecycle(io)
+        val simple = owner.copy(savedSimple = true)
+        val simpleClose = simple.copy(closing = true)
+        assertEquals(4, simple.expectedCommandCount)
+        assertEquals(0, simpleClose.expectedCommandCount)
+
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertEquals(simple, io.marker)
+        assertTrue(lifecycle.isSelectionCurrent(owner.generation))
+        assertEquals(2, io.mode)
+
+        assertTrue(lifecycle.release(owner.generation, owner.bootId))
+        assertEquals(listOf(simple, simpleClose), io.commands)
+        assertEquals(listOf(simple, simpleClose, simpleClose.copy(savedOffPending = true), null), io.writes)
+        assertNull(io.marker)
+        assertEquals(2, io.mode)
+        assertEquals(1, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+        assertEquals(0, io.lowerAttempts)
+        assertEquals(0, io.savedFullAttempts)
+    }
+
+    @Test
+    fun savedSimpleWithoutAccConfirmationDoesNotStartTemporaryFull() {
+        val io = FakeIo().apply { mode = 2; acc = false }
+        assertFalse(Lifecycle(io).start(owner.generation, owner.bootId) { true })
+        assertTrue(io.commands.isEmpty())
+        assertTrue(io.writes.isEmpty())
+    }
+
+    @Test
+    fun driverSelectionDuringSavedSimpleSessionIsLeftAlone() {
+        for (selected in listOf(1, 3, 4)) {
+            val io = FakeIo().apply { mode = 2 }
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            io.mode = -1
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertEquals(owner.copy(savedSimple = true), io.marker)
+            io.mode = selected
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertNull(io.marker)
+            assertTrue(lifecycle.release(owner.generation, owner.bootId))
+            assertEquals(1, io.commands.size)
+            assertEquals(selected, io.mode)
+            assertEquals(0, io.raiseAttempts)
+            assertEquals(0, io.savedOffAttempts)
+        }
+    }
+
+    @Test
+    fun savedSimpleAcceptsOnlySimpleAtDispatch() {
+        val simple = owner.copy(savedSimple = true)
+        val simpleClose = simple.copy(closing = true)
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(2, simple))
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(2, simpleClose))
+        assertEquals(RESULT_INSTRUMENT_ALREADY_FULL, DiLink5InstrumentFullSession.savedModeDisposition(4, simple))
+        assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(4, simpleClose))
+        for (mode in listOf(1, 3)) {
+            assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(mode, simple))
+            assertEquals(RESULT_INSTRUMENT_MODE_CHANGED,
+                DiLink5InstrumentFullSession.savedModeDisposition(mode, simpleClose))
+        }
+        assertEquals(RESULT_INSTRUMENT_GUARD_FAILED, DiLink5InstrumentFullSession.savedModeDisposition(-1, simple))
+        assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(2, owner))
+        val reboot = simpleClose.copy(rebootRestore = true)
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(4, reboot))
+        assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(2, reboot))
+    }
+
+    @Test
+    fun savedSimpleRaiseThatLandsElsewhereKeepsTheDriverSelectionAndAFailedRaiseRetries() {
+        for (after in listOf(1, 3)) {
+            val io = FakeIo().apply { mode = 2; modeAfterRaise = after }
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            assertTrue(lifecycle.release(owner.generation, owner.bootId))
+            assertNull(io.marker)
+            assertEquals(after, io.mode)
+            assertEquals(0, io.savedOffAttempts)
+        }
+        val io = FakeIo().apply { mode = 2; modeAfterRaise = 2 }
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertFalse(lifecycle.release(owner.generation, owner.bootId))
+        assertEquals(owner.copy(savedSimple = true, closing = true, savedOffPending = true), io.marker)
+        io.modeAfterRaise = 4
+        assertTrue(lifecycle.release(owner.generation, owner.bootId))
+        assertNull(io.marker)
+        assertEquals(2, io.mode)
+        assertEquals(2, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+    }
+
+    @Test
+    fun previousBootSavedSimpleInFullRestoresSimpleAndOtherwiseClears() {
+        val simple = owner.copy(savedSimple = true)
+        val closing = simple.copy(bootId = "next-boot", closing = true, rebootRestore = true)
+        val io = FakeIo().apply { marker = simple; mode = 4 }
+        assertTrue(Lifecycle(io).release(null, "next-boot"))
+        assertEquals(listOf(closing), io.commands)
+        assertEquals(listOf(closing, closing.copy(savedOffPending = true), null), io.writes)
+        assertNull(io.marker)
+        assertEquals(2, io.mode)
+        assertEquals(0, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+
+        for (mode in listOf(1, 2, 3)) {
+            val other = FakeIo().apply { marker = simple; this.mode = mode }
+            assertTrue(Lifecycle(other).release(null, "next-boot"))
+            assertNull(other.marker)
+            assertTrue(other.commands.isEmpty())
+            assertEquals(mode, other.mode)
+        }
+    }
+
+    @Test
+    fun savedSimpleRoundTripsUnderItsOwnJournalKey() {
+        val simple = owner.copy(savedSimple = true)
+        val simplePending = simple.copy(closing = true, savedOffPending = true)
+        for (candidate in listOf(simple, simplePending, simplePending.copy(rebootRestore = true))) {
+            assertEquals(candidate, Owner.decode(candidate.encode()))
+            val values = ownerJournalValues(candidate)
+            assertEquals("", values[MARKER])
+            assertEquals("", values[WAKE_MARKER])
+            assertEquals(candidate.encode(), values[SIMPLE_MARKER])
+            assertEquals(candidate, loadOwner(JSONObject(values)))
+        }
+        assertNull(Owner.decode(simple.copy(savedFullWake = true).encode()))
+        assertNull(Owner.decode(simple.copy(legacyMapFocus = true).encode()))
+        assertEquals("", ownerJournalValues(owner)[SIMPLE_MARKER])
+        assertEquals("", ownerJournalValues(owner.copy(savedFullWake = true))[SIMPLE_MARKER])
+        assertEquals("", ownerJournalValues(null)[SIMPLE_MARKER])
+
+        assertThrows(IllegalStateException::class.java) { loadOwner(JSONObject().put(MARKER, simple.encode())) }
+        assertThrows(IllegalStateException::class.java) { loadOwner(JSONObject().put(SIMPLE_MARKER, owner.encode())) }
+        assertThrows(IllegalStateException::class.java) { loadOwner(JSONObject().put(SIMPLE_MARKER, "{not-json")) }
+    }
+
+    @Test
+    fun ownerAnOlderBuildWroteBesideAStaleSavedSimpleWins() {
+        // An older build never blanks SIMPLE_MARKER, so its own owner is the newer one.
+        val simple = owner.copy(savedSimple = true)
+        val wake = owner.copy(savedFullWake = true)
+        assertEquals(owner, loadOwner(JSONObject().put(MARKER, owner.encode()).put(SIMPLE_MARKER, simple.encode())))
+        assertEquals(wake, loadOwner(JSONObject().put(WAKE_MARKER, wake.encode()).put(SIMPLE_MARKER, simple.encode())))
+        assertThrows(IllegalStateException::class.java) {
+            loadOwner(JSONObject().put(MARKER, owner.encode()).put(WAKE_MARKER, wake.encode())
+                .put(SIMPLE_MARKER, simple.encode()))
+        }
+    }
+
+    @Test
     fun sameBootRecoveryRetainsLegacyMapFocusCleanupUntilItsCommandIsSent() {
         for (closing in listOf(false, true)) {
             val legacy = Owner.decode("""{"generation":42,"bootId":"boot-id","closing":$closing}""")
@@ -655,7 +811,8 @@ class DiLink5InstrumentFullSessionTest {
         var raiseAttempts = 0
         var lowerAttempts = 0
         var savedFullAttempts = 0
-        var modeAfterPut = 1
+        // Null puts back the owner's saved mode.
+        var modeAfterPut: Int? = null
         var modeAfterRaise = 4
         var modeAfterLower = 1
         var modeAfterFullRestore = 4
@@ -682,20 +839,22 @@ class DiLink5InstrumentFullSessionTest {
             return shellMode?.invoke() ?: mode
         }
 
-        override fun raiseSavedOffToFull(): Boolean {
+        override fun raiseSavedToFull(saved: Int): Boolean {
             assertEquals(true, marker?.savedOffPending)
             assertEquals(false, marker?.rebootRestore)
-            assertEquals(1, mode)
+            assertEquals(marker?.savedMode, saved)
+            assertEquals(saved, mode)
             raiseAttempts++
             mode = modeAfterRaise
             return true
         }
 
-        override fun restoreSavedOffIfFull(): Boolean {
+        override fun restoreSavedIfFull(saved: Int): Boolean {
             assertEquals(true, marker?.savedOffPending)
+            assertEquals(marker?.savedMode, saved)
             assertEquals(4, mode)
             savedOffAttempts++
-            mode = modeAfterPut
+            mode = modeAfterPut ?: saved
             return true
         }
 
