@@ -847,12 +847,17 @@ final class Pane implements PaneLayers.ProbeListener {
         if (s != null) host.sendSurface(this, s);
     }
 
-    /** projpane-diag: this pane's display and its tile now, for the placement log; null once the pane has ended. */
+    /**
+     * projpane-diag: this pane's display, tile and fit now, for the placement log of the receiver's screen (task
+     * {@code task}); null once that screen no longer runs here: the pane ended, or it went full screen or elsewhere.
+     */
     @Nullable
-    private String placementDims() {
-        if (vd == null) return null;
-        return width + "x" + height + "@" + density + ", tile " + askedWidth + "x" + askedHeight
-                + (fixedSize ? ", fixed size" : "");
+    private ProjectionPlacementLog.Geometry placementNow(int task) {
+        if (vd == null || away || !projection || taskId != task || state.phase != PanesContract.PHASE_RUNNING) {
+            return null;
+        }
+        return new ProjectionPlacementLog.Geometry(displayId, width, height, density, askedWidth, askedHeight,
+                fixedSize, state.fitMode, state.fitKind, state.flags);
     }
 
     // ── panezoom: the head unit's size ───────────────────────────────────────────────────────────────────────────
@@ -1210,7 +1215,8 @@ final class Pane implements PaneLayers.ProbeListener {
             int t = top.topTask();
             if (t != placementTask) {
                 placementTask = t;
-                ProjectionPlacementLog.schedule(handler, key, app == null ? null : app.packageName, this::placementDims);
+                ProjectionPlacementLog.schedule(handler, key, app == null ? null : app.packageName,
+                        () -> placementNow(t), shell);
             }
         }
         if (top != null) {
