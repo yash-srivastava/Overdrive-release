@@ -219,11 +219,10 @@ public final class ClusterProjectionController {
         /** The call is still blocked in this process. */
         INDETERMINATE,
         /**
-         * No AutoContainer endpoint answered the legacy transport: the direct
-         * Binder path had no service/stub AND {@code service call} reported
-         * the service as absent. Definitive (nothing was dispatched), but
-         * distinct from {@link #REJECTED} so recovery can tell "no compositor
-         * service on this firmware" from "the service refused the opcode".
+         * No legacy AutoContainer endpoint or native backend is available.
+         * Definitive (nothing was dispatched), but distinct from
+         * {@link #REJECTED} so recovery can tell an unavailable compositor
+         * from one that actively refused the opcode.
          */
         UNAVAILABLE
     }
@@ -308,6 +307,7 @@ public final class ClusterProjectionController {
         REJECTED,
         FAILED,
         UNAVAILABLE,
+        NATIVE_UNAVAILABLE,
         INDETERMINATE
     }
 
@@ -2395,6 +2395,12 @@ public final class ClusterProjectionController {
                         LegacyTransportResult.INDETERMINATE);
             }
 
+            if (attempt.result == LegacyTransportResult.NATIVE_UNAVAILABLE) {
+                // The Binder stub exists, but its native backend does not. A
+                // service-call fallback reaches the same uninitialised backend,
+                // so treat this as terminally unavailable instead of retrying it.
+                return legacyCommandResult(attempt.result);
+            }
             if (attempt.result == LegacyTransportResult.UNAVAILABLE) {
                 return sendLegacyInfoShell(service, op);
             }
@@ -2443,6 +2449,11 @@ public final class ClusterProjectionController {
             send.invoke(iface, CLUSTER_TYPE, op, "");
             return LegacyTransportResult.ACCEPTED;
         } catch (Throwable dispatchFailure) {
+            if (isAutoContainerNativeUnavailable(dispatchFailure)) {
+                logger.info("direct legacy Binder backend unavailable: "
+                        + describeReflectedCause(dispatchFailure));
+                return LegacyTransportResult.NATIVE_UNAVAILABLE;
+            }
             // The synchronous call has returned, so nothing can land later and a retry is safe.
             logger.warn("direct legacy Binder command " + op + " failed: "
                     + dispatchFailure.getClass().getSimpleName()
@@ -2450,6 +2461,13 @@ public final class ClusterProjectionController {
                     + describeReflectedCause(dispatchFailure));
             return LegacyTransportResult.FAILED;
         }
+    }
+
+    static boolean isAutoContainerNativeUnavailable(Throwable failure) {
+        Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
+                ? failure.getCause() : failure;
+        return cause instanceof IllegalStateException
+                && "no AutoContainerNative".equals(cause.getMessage());
     }
 
     private static void watchLateLegacyBinderAttempt(
@@ -2485,9 +2503,9 @@ public final class ClusterProjectionController {
             case FAILED:
                 return LegacyCommandResult.FAILED;
             case UNAVAILABLE:
+            case NATIVE_UNAVAILABLE:
                 // Preserved (not collapsed into REJECTED): boot recovery must
-                // be able to tell "no compositor service on this firmware"
-                // from "the service refused the opcode".
+                // distinguish an unavailable compositor from a refused opcode.
                 return LegacyCommandResult.UNAVAILABLE;
             case INDETERMINATE:
             default:

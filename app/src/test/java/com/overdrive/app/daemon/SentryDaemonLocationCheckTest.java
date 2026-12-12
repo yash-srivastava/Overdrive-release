@@ -42,4 +42,24 @@ public class SentryDaemonLocationCheckTest {
         assertTrue("dumpsys only on a negative", guard > binder && dumpsys > guard);
         assertTrue("dumpsys decides", verdict > dumpsys && restart > verdict);
     }
+
+    @Test public void controlSocketIsClaimedBeforePidAndDeviceSideEffects() throws Exception {
+        String rel = "app/src/main/java/com/overdrive/app/daemon/SentryDaemon.java";
+        File f = new File(rel).exists() ? new File(rel) : new File("..", rel);
+        String src = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+
+        int start = src.indexOf("private static boolean startControlSocket() {");
+        int bind = src.indexOf("controlSocket = new java.net.ServerSocket", start);
+        int thread = src.indexOf("new Thread(", start);
+        assertTrue("control port is bound synchronously", bind > start && thread > bind);
+
+        int startupGuard = src.indexOf("if (!startControlSocket())");
+        int pidWrite = src.indexOf("writePidFile();", startupGuard);
+        int wifiEnable = src.indexOf("enableWifi();", startupGuard);
+        assertTrue("socket failure aborts startup", startupGuard > 0
+                && src.substring(startupGuard, pidWrite).contains("System.exit(1);"));
+        assertTrue("PID is written only after socket ownership", pidWrite > startupGuard);
+        assertTrue("device side effects follow the PID write", wifiEnable > pidWrite);
+    }
+
 }

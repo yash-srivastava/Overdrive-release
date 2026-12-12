@@ -30,6 +30,8 @@ public class Di3ProjectionTransportContractTest {
                 "runLegacyBinderAttempt(",
                 "attempt.completion.await(",
                 "watchLateLegacyBinderAttempt(attempt, op)",
+                "if (attempt.result == LegacyTransportResult.NATIVE_UNAVAILABLE)",
+                "legacyCommandResult(attempt.result)",
                 "if (attempt.result == LegacyTransportResult.UNAVAILABLE)",
                 "sendLegacyInfoShell(service, op)");
         assertTrue(dispatch.contains(
@@ -54,6 +56,19 @@ public class Di3ProjectionTransportContractTest {
                 "LegacyTransportResult.INDETERMINATE");
         assertFalse(shellFallback.contains("destroyForcibly"));
         assertFalse(shellFallback.contains("updateValues"));
+    }
+
+    @Test
+    public void missingAutoContainerNativeIsTerminallyUnavailable() {
+        Throwable missingNative = new java.lang.reflect.InvocationTargetException(
+                new IllegalStateException("no AutoContainerNative"));
+        Throwable otherFailure = new java.lang.reflect.InvocationTargetException(
+                new IllegalStateException("binder transaction failed"));
+
+        assertTrue(ClusterProjectionController.isAutoContainerNativeUnavailable(
+                missingNative));
+        assertFalse(ClusterProjectionController.isAutoContainerNativeUnavailable(
+                otherFailure));
     }
 
     @Test
