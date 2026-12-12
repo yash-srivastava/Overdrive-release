@@ -3070,6 +3070,16 @@
     "dv_err_range": "You can save up to 5 minutes at a time.",
     "watched_clip": "Watched",
     "unwatched_clip": "Unwatched",
+    "mark_all_watched": "Mark all watched",
+    "marking_all_watched": "Marking…",
+    "mark_all_watched_progress": "Marking {done}/{total}…",
+    "mark_all_watched_none": "No unwatched recordings found.",
+    "mark_all_watched_done": {
+      "one": "Marked {count} recording as watched",
+      "other": "Marked {count} recordings as watched"
+    },
+    "mark_all_watched_partial": "Marked {done} of {total} recordings as watched. Some could not be updated.",
+    "mark_all_watched_failed": "Could not load all recordings. Please try again.",
     "playlist_resume": "Resume unwatched",
     "playlist_settings": "Playlist settings",
     "playlist_after_clip": "After each clip",

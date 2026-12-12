@@ -2011,6 +2011,11 @@
                     </div>
                     <div class="events-playlist-bar" id="eventsPlaylistBar">
                         <button type="button" class="pagination-btn" id="eventsPlaylistResume" data-i18n="events.playlist_resume">Resume unwatched</button>
+                        <button type="button" class="pagination-btn" id="eventsMarkAllWatched"
+                                onclick="BYD.events.markAllWatched()"
+                                data-i18n="events.mark_all_watched"
+                                data-i18n-attr="aria-label:events.mark_all_watched"
+                                aria-label="Mark all watched">Mark all watched</button>
                         <details class="events-playlist-settings" id="eventsPlaylistSettings">
                             <summary data-i18n="events.playlist_settings">Playlist settings</summary>
                             <div class="events-playlist-options">
@@ -2108,7 +2113,7 @@
     <script src="../shared/safekeep-badges.js?v=9"></script>
     <script src="../shared/dashcam-export.js?v=5"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp47"></script>
+    <script src="../shared/events.js?v=revamp48"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
