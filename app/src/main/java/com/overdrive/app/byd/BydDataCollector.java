@@ -12690,9 +12690,13 @@ public class BydDataCollector {
     // level, e.g. slow->fast leak, or low->deflated pressure); a same-or-lower
     // reading never re-fires. So a persisting alarm produces at most one push
     // per severity step, and re-arms (latch back to 0) after the corner reads
-    // normal for TYRE_ALARM_REARM_STREAK consecutive valid polls.
-    // The per-corner pressure state machine lives in TyreAlarmLatch.
+    // normal for TYRE_ALARM_REARM_STREAK consecutive valid polls (the pressure
+    // latch also requires the reading to be past the limit by a margin).
+    // The per-corner pressure state machine lives in TyreAlarmLatch; its latched
+    // level is persisted so a daemon restart does not re-notify a wheel that is
+    // still low.
     private final TyreAlarmLatch tyrePressureLatch = new TyreAlarmLatch();
+    private boolean tyrePressureLatchRestored;
     private final int[] tyreLeakLatchedSeverity = new int[4];
     private final int[] tyreLeakNormalStreak = new int[4];
     private final Object tyreAlarmLock = new Object();
@@ -12718,6 +12722,7 @@ public class BydDataCollector {
             com.overdrive.app.config.UnifiedConfigManager.TYRE_CRITICAL_LOW_DEFAULT_KPA;
     // Leak re-arm debounce; the pressure latch uses the same count (TyreAlarmLatch.REARM_STREAK).
     private static final int TYRE_ALARM_REARM_STREAK = TyreAlarmLatch.REARM_STREAK;
+    private static final String TYRE_LATCH_FILE = "tyre_alarm_latch.json";
 
     private final int[] tyreTemperatureCache = new int[]{
             BydVehicleData.UNAVAILABLE, BydVehicleData.UNAVAILABLE,
@@ -12895,6 +12900,11 @@ public class BydDataCollector {
         }
 
         synchronized (tyreAlarmLock) {
+            java.io.File latchFile = com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE);
+            if (!tyrePressureLatchRestored) {
+                tyrePressureLatchRestored = true;
+                tyrePressureLatch.restoreFrom(latchFile, System.currentTimeMillis());
+            }
             for (int i = 0; i < 4; i++) {
                 int kPa = i < pressuresKpa.length ? pressuresKpa[i] : -1;
                 int pState = i < pressureStates.length ? pressureStates[i] : -1;
@@ -12908,6 +12918,7 @@ public class BydDataCollector {
                         criticalLow);
                 evaluateLeakCorner(i, kPa, leak);
             }
+            if (tyrePressureLatch.isDirty()) tyrePressureLatch.saveTo(latchFile);
         }
     }
 
@@ -12921,7 +12932,7 @@ public class BydDataCollector {
     private void evaluatePressureCorner(int i, int kPa, int pState,
                                         int lowWarnKpa, int highWarnKpa, int lowAlertKpa) {
         TyreAlarmLatch.Result r = tyrePressureLatch.evaluate(
-                i, kPa, pState, lowWarnKpa, highWarnKpa, lowAlertKpa);
+                i, kPa, pState, lowWarnKpa, highWarnKpa, lowAlertKpa, System.currentTimeMillis());
         if (r == null) return;
         if (r.rearmed) {
             logger.info("Tyre pressure re-armed (normal): " + tyreWheelLabel(i)

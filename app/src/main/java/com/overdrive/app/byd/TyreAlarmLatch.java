@@ -1,10 +1,21 @@
 package com.overdrive.app.byd;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
 /**
  * Per-corner state machine behind the tyre pressure push notification (corners are
  * FL, FR, RL, RR). A persisting alarm notifies once per severity step and re-arms
- * after the corner reads normal for {@link #REARM_STREAK} consecutive valid polls.
- * Not thread-safe; the caller serialises access.
+ * after the reading has been past the limit by {@link #REARM_HYSTERESIS_KPA} for
+ * {@link #REARM_STREAK} consecutive valid polls, so a tyre hovering at the limit
+ * stays latched. The latched level survives a restart through {@link #saveTo} and
+ * {@link #restoreFrom}. Not thread-safe; the caller serialises access.
  */
 final class TyreAlarmLatch {
 
@@ -13,11 +24,19 @@ final class TyreAlarmLatch {
     /** Consecutive normal reads before a latch re-arms. */
     static final int REARM_STREAK = 2;
     /**
+     * Margin past the limit that counts as recovered. Larger than the TPMS read
+     * jitter (about 2 kPa) yet far below the 20+ kPa of a real top-up, so inflating
+     * a tyre always clears it.
+     */
+    static final int REARM_HYSTERESIS_KPA = 5;
+    /**
      * Consecutive invalid-kPa reads after which kPa is a dead channel rather than a
      * dropout, so a proven-live enum's 0 may re-arm the latch again. Kept comfortably
      * above the dropout lengths seen in practice.
      */
     static final int KPA_DEAD_STREAK = 4;
+    /** A persisted latch older than this is not trusted after a restart. */
+    static final long RESTORE_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
 
     /** What one evaluation decided; null when nothing happened. */
     static final class Result {
@@ -37,6 +56,9 @@ final class TyreAlarmLatch {
 
     // The latch stores the NOTIFIED severity level (0=none, 1=WARN, 2=CRITICAL).
     private final int[] latchedLevel = new int[4];
+    private final boolean[] latchedOver = new boolean[4];
+    private final long[] latchedAtMs = new long[4];
+    private boolean dirty;
     // Monotone-threshold debounce: consecutive confirmed reads at or above each
     // severity. warnStreak counts level>=1 reads, critStreak counts level>=2.
     // A severity fires only once ITS OWN streak meets the required count, so a
@@ -66,7 +88,8 @@ final class TyreAlarmLatch {
      * @param highWarnKpa over-pressure WARN ceiling for this corner's axle
      * @param lowAlertKpa deflated / CRITICAL threshold
      */
-    Result evaluate(int i, int kPa, int pState, int lowWarnKpa, int highWarnKpa, int lowAlertKpa) {
+    Result evaluate(int i, int kPa, int pState, int lowWarnKpa, int highWarnKpa,
+                    int lowAlertKpa, long nowMs) {
         // kPa is valid only when the getter answered with a real reading.
         // BydVehicleData.UNAVAILABLE (Integer.MIN_VALUE) and the -1 dropout
         // sentinel both mean "no pressure data". <=0 is never a real tyre.
@@ -124,9 +147,17 @@ final class TyreAlarmLatch {
             warnStreak[i] = 0;
             critStreak[i] = 0;
             if (latchedLevel[i] != 0) {
-                if (++normalStreak[i] >= REARM_STREAK) {
+                // Hysteresis: inside the margin the tyre is "not yet recovered" and the
+                // re-arm count restarts. Without kPa there is no margin to apply.
+                boolean cleared = !kPaValid || (latchedOver[i]
+                        ? kPa <= highWarnKpa - REARM_HYSTERESIS_KPA
+                        : kPa >= lowWarnKpa + REARM_HYSTERESIS_KPA);
+                if (!cleared) {
+                    normalStreak[i] = 0;
+                } else if (++normalStreak[i] >= REARM_STREAK) {
                     latchedLevel[i] = 0;
                     normalStreak[i] = 0;
+                    dirty = true;
                     return new Result(0, false, true);
                 }
             }
@@ -159,6 +190,9 @@ final class TyreAlarmLatch {
         // same-or-lower fireLevel while already latched is the persisting alarm.
         if (fireLevel > latchedLevel[i]) {
             latchedLevel[i] = fireLevel;
+            latchedOver[i] = over;
+            latchedAtMs[i] = nowMs;
+            dirty = true;
             return new Result(fireLevel, over, false);
         }
         return null;
@@ -167,9 +201,63 @@ final class TyreAlarmLatch {
     /** Undo a fire whose notification could not be published, so the next abnormal read retries. */
     void rollback(int i) {
         latchedLevel[i] = 0;
+        dirty = true;
     }
 
     int latchedLevel(int i) {
         return latchedLevel[i];
+    }
+
+    /** True when the latch changed since the last {@link #saveTo}. */
+    boolean isDirty() {
+        return dirty;
+    }
+
+    /** Best effort; a failed read leaves every wheel un-latched. Entries older than {@link #RESTORE_MAX_AGE_MS} are dropped. */
+    void restoreFrom(File file, long nowMs) {
+        try {
+            if (file == null || !file.isFile()) return;
+            JSONArray wheels = new JSONObject(
+                    new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)).getJSONArray("wheels");
+            for (int i = 0; i < 4 && i < wheels.length(); i++) {
+                JSONObject w = wheels.getJSONObject(i);
+                int level = w.optInt("level", 0);
+                long atMs = w.optLong("atMs", 0L);
+                long age = nowMs - atMs;
+                if (level < 1 || level > 2 || age < 0L || age > RESTORE_MAX_AGE_MS) continue;
+                latchedLevel[i] = level;
+                latchedOver[i] = w.optBoolean("over", false);
+                latchedAtMs[i] = atMs;
+            }
+        } catch (Throwable ignored) {
+            // A corrupt file must never block the alarms.
+        }
+    }
+
+    /** Best effort atomic write; keeps the dirty flag when the write fails so it is retried. */
+    void saveTo(File file) {
+        try {
+            JSONArray wheels = new JSONArray();
+            for (int i = 0; i < 4; i++) {
+                wheels.put(new JSONObject().put("level", latchedLevel[i]).put("over", latchedOver[i])
+                        .put("atMs", latchedAtMs[i]));
+            }
+            String json = new JSONObject().put("wheels", wheels).toString();
+            File tmp = new File(file.getPath() + ".tmp");
+            try (OutputStreamWriter writer = new OutputStreamWriter(
+                    new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
+                writer.write(json);
+            }
+            if (!tmp.renameTo(file)) {
+                try (OutputStreamWriter writer = new OutputStreamWriter(
+                        new FileOutputStream(file), StandardCharsets.UTF_8)) {
+                    writer.write(json);
+                }
+                tmp.delete();
+            }
+            dirty = false;
+        } catch (Throwable ignored) {
+            // Persistence only avoids duplicate pushes; it must never gate the alarms.
+        }
     }
 }

@@ -6,7 +6,15 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /** Pins the per-corner pressure alarm rules that used to live inline in BydDataCollector. */
 public class TyreAlarmLatchTest {
@@ -16,9 +24,13 @@ public class TyreAlarmLatchTest {
     private static final int NORMAL = BydVehicleData.TYRE_PRESSURE_STATE_NORMAL;
     private static final int OVER = BydVehicleData.TYRE_PRESSURE_STATE_OVERPRESSURE;
     private static final int UNDER = BydVehicleData.TYRE_PRESSURE_STATE_UNDERPRESSURE;
+    private static final long T0 = 1_700_000_000_000L;
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
 
     private static TyreAlarmLatch.Result read(TyreAlarmLatch latch, int wheel, int kPa, int state) {
-        return latch.evaluate(wheel, kPa, state, LOW, HIGH, CRITICAL);
+        return latch.evaluate(wheel, kPa, state, LOW, HIGH, CRITICAL, T0);
     }
 
     /** Feeds kPa readings with a normal enum to one wheel and returns how many notifications fired. */
@@ -60,10 +72,21 @@ public class TyreAlarmLatchTest {
     }
 
     @Test
-    public void aReadingAtTheLimitCountsAsNormalForRearm() {
+    public void hoveringAroundTheLimitFiresOnce() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        // +-2 kPa around 234: every dip used to re-arm after two normal reads.
+        assertEquals(1, fires(latch, 0, 232, 232, 236, 236, 232, 232, 236, 236, 232, 232));
+        assertEquals(1, latch.latchedLevel(0));
+    }
+
+    @Test
+    public void readingsInsideTheMarginDoNotRearm() {
         TyreAlarmLatch latch = new TyreAlarmLatch();
         assertEquals(1, fires(latch, 0, 230, 230));
-        assertEquals(0, fires(latch, 0, LOW, LOW));
+        // 238 is above the limit but short of limit + margin (239).
+        assertEquals(0, fires(latch, 0, 238, 238, 238, LOW, LOW, 230, 230));
+        assertEquals(1, latch.latchedLevel(0));
+        assertEquals(0, fires(latch, 0, 239, 239));
         assertEquals(0, latch.latchedLevel(0));
         assertEquals(1, fires(latch, 0, 230, 230));
     }
@@ -101,7 +124,9 @@ public class TyreAlarmLatchTest {
         TyreAlarmLatch latch = new TyreAlarmLatch();
         assertNull(read(latch, 1, 315, NORMAL));
         assertTrue(read(latch, 1, 315, NORMAL).over);
-        assertEquals(0, fires(latch, 1, 316, 315, HIGH, HIGH));
+        assertEquals(0, fires(latch, 1, 316, 315, HIGH, HIGH, 308, 308, 315));
+        assertEquals(1, latch.latchedLevel(1));
+        assertEquals(0, fires(latch, 1, 305, 305));
         assertEquals(0, latch.latchedLevel(1));
     }
 
@@ -149,5 +174,78 @@ public class TyreAlarmLatchTest {
         assertEquals(1, fires(latch, 0, 230, 230));
         assertEquals(0, latch.latchedLevel(1));
         assertEquals(1, fires(latch, 3, 230, 230));
+    }
+
+    @Test
+    public void restartWithPersistedLatchDoesNotRefire() throws Exception {
+        File file = tmp.newFile("tyre_alarm_latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        for (int wheel = 0; wheel < 4; wheel++) assertEquals(1, fires(before, wheel, 226, 226));
+        assertTrue(before.isDirty());
+        before.saveTo(file);
+        assertFalse(before.isDirty());
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 60_000L);
+        for (int wheel = 0; wheel < 4; wheel++) {
+            assertEquals(1, after.latchedLevel(wheel));
+            assertEquals(0, fires(after, wheel, 226, 226, 227));
+        }
+    }
+
+    @Test
+    public void restoredLatchStillEscalatesAndRearms() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        fires(before, 2, 226, 226);
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        assertEquals(1, fires(after, 2, 150, 150));
+        assertEquals(0, fires(after, 2, 245, 245));
+        assertEquals(0, after.latchedLevel(2));
+        assertEquals(1, fires(after, 2, 226, 226));
+    }
+
+    @Test
+    public void staleOrCorruptStateIsNotTrusted() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        fires(before, 0, 226, 226);
+        before.saveTo(file);
+
+        TyreAlarmLatch stale = new TyreAlarmLatch();
+        stale.restoreFrom(file, T0 + TyreAlarmLatch.RESTORE_MAX_AGE_MS + 1L);
+        assertEquals(0, stale.latchedLevel(0));
+
+        TyreAlarmLatch clockBehind = new TyreAlarmLatch();
+        clockBehind.restoreFrom(file, T0 - 1L);
+        assertEquals(0, clockBehind.latchedLevel(0));
+
+        Files.write(file.toPath(), "{not json".getBytes(StandardCharsets.UTF_8));
+        TyreAlarmLatch corrupt = new TyreAlarmLatch();
+        corrupt.restoreFrom(file, T0 + 1_000L);
+        corrupt.restoreFrom(new File(tmp.getRoot(), "missing.json"), T0);
+        assertEquals(0, corrupt.latchedLevel(0));
+    }
+
+    @Test
+    public void collectorRestoresAndPersistsTheLatch() throws Exception {
+        String collector = source("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
+        assertTrue(collector.contains("tyrePressureLatch.restoreFrom(latchFile,"));
+        assertTrue(collector.contains("if (tyrePressureLatch.isDirty()) tyrePressureLatch.saveTo(latchFile);"));
+        assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
+    }
+
+    private static String source(String relativePath) throws Exception {
+        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath();
+        for (int depth = 0; depth < 6 && current != null; depth++, current = current.getParent()) {
+            Path candidate = current.resolve(relativePath);
+            if (Files.isRegularFile(candidate)) {
+                return new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
+            }
+        }
+        throw new AssertionError("Missing " + relativePath);
     }
 }
