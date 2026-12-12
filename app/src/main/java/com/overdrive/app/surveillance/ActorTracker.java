@@ -71,6 +71,8 @@ public final class ActorTracker {
      * most ~(N-1)*100ms (~300ms here) before it can escalate — imperceptible.
      */
     private static final int MIN_ESCALATION_FRAMES = 3;
+    // Longest gap between two observations that still counts as continuous dwell.
+    private static final long DWELL_MAX_GAP_MS = 4000;
 
     /**
      * Vehicles get a much shorter static window. The classic failure to prevent:
@@ -568,6 +570,8 @@ public final class ActorTracker {
         long peakProxStartWallMs = 0;
         // Longest continuous dwell seen at the current peakProximity.
         long maxPeakDwellMs = 0;
+        // Whether the previous observation was at peakProximity (dwell continuity).
+        boolean lastObsAtPeak = false;
 
         Track(long id, ClassGroup g, int quadrant) {
             this.actorId = id;
@@ -601,6 +605,7 @@ public final class ActorTracker {
                     firstSeenRelMs = wallNowMs - recordingStartWallMs;
                 }
             }
+            final long prevSeenWallMs = lastSeenWallMs;
             lastSeenWallMs = wallNowMs;
             lastSeenRelMs = recordingStartWallMs > 0 ? wallNowMs - recordingStartWallMs : -1;
 
@@ -905,8 +910,16 @@ public final class ActorTracker {
                 peakProxStartWallMs = wallNowMs;
             }
 
+            // Dwell must be continuous: restart it when the actor comes back to the
+            // peak band or after an observation gap, so time spent farther away or
+            // unseen is never credited as time at the peak band.
+            boolean atPeak = prox == peakProximity;
+            if (atPeak && (!lastObsAtPeak || wallNowMs - prevSeenWallMs > DWELL_MAX_GAP_MS)) {
+                peakProxStartWallMs = wallNowMs;
+            }
+            lastObsAtPeak = atPeak;
             long dwellMs = wallNowMs - peakProxStartWallMs;
-            if (prox == peakProximity) maxPeakDwellMs = Math.max(maxPeakDwellMs, dwellMs);
+            if (atPeak) maxPeakDwellMs = Math.max(maxPeakDwellMs, dwellMs);
             int staticThreshold = (classGroup == ClassGroup.VEHICLE)
                     ? STATIC_FRAMES_NEEDED_VEHICLE : STATIC_FRAMES_NEEDED;
             Severity sev = SeverityClassifier.classify(classGroup, prox, peakProximity,
