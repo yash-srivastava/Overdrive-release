@@ -43,7 +43,8 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * <p>Extension point: {@link #route} maps a command type to its request and read-back. The full climate controls
  * (VehicleCommand 100..113) go to the same climate and seat actions as the app's vehicle controls, and read back
  * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
- * Fan-only, max cooling and purify have no verified read-back on these cars: the path's acceptance confirms them.
+ * Fan-only and max cooling have no verified read-back on these cars, nor DiLink 5's recirculation, defrost, Auto, Sync
+ * and purification ({@link Vehicle#unreadable}): the path's acceptance confirms them.
  * The screen's rotation runs the vehicle-control catalog's {@code infotainment_rotation} in this process with a
  * "toggle" ({@link #CATALOG}), as key mapping and automations do: the toggle turns from where the screen stands
  * ({@code ScreenOrientation}), else from the catalog's command cache, and the turn is confirmed when the screen reads
@@ -74,6 +75,14 @@ final class RailsCommandRunner {
 
         /** True while {@code gate} (a StepUpGate action) would need a Face ID or fingerprint confirmation. */
         boolean stepUpBlocks(String gate);
+
+        /**
+         * True when this car never reads {@code command}'s state back: its acceptance is the answer at once, rather than
+         * after a read-back window that can only run out.
+         */
+        default boolean unreadable(VehicleCommand command) {
+            return false;
+        }
     }
 
     /** Where a command goes and how it is confirmed. */
@@ -330,7 +339,7 @@ final class RailsCommandRunner {
                         CommandResult.EVIDENCE_CAR, job.started);
                 return;
             }
-            if (route.readbackMs <= 0) {
+            if (route.readbackMs <= 0 || vehicle.unreadable(job.command)) {
                 end(job, CommandResult.PHASE_CONFIRMED, CommandResult.REASON_OK, "accepted by the car",
                         CommandResult.EVIDENCE_ACCEPTED, job.started);
                 return;
@@ -645,7 +654,8 @@ final class RailsCommandRunner {
             case VehicleCommand.CLIMATE_SET_MAX_COOL:
                 return climate(toggle("max_cool", c.intArg), 0L);
             case VehicleCommand.CLIMATE_SET_PURIFY:
-                return climate(toggle("purify", c.intArg), 0L);
+                // BYD's Automatic purification setting, read back where the car reports it (DiLink 3/4)
+                return climate(toggle("purify", c.intArg), READBACK_MS);
             case VehicleCommand.CLIMATE_SET_STEERING_HEAT:
                 return climate(toggle("steering_heat", c.intArg), READBACK_MS);
             case VehicleCommand.SEAT_SET_HEAT:
@@ -844,6 +854,33 @@ final class RailsCommandRunner {
             return r;
         }
 
+        /**
+         * DiLink 5 reads none of recirculation, defrost, Auto, Sync or purification back (the AC device's getters
+         * answer only on DiLink 3/4, and the snapshot leaves them unknown there): the car's acceptance confirms them at
+         * once.
+         */
+        @Override
+        public boolean unreadable(VehicleCommand c) {
+            com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
+            if (debug != null && debug.active()) return false;
+            return di5Unreadable(c.type, com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected());
+        }
+
+        /** {@link #unreadable}'s rule for a command {@code type} on DiLink 5 ({@code di5}) or not. Pure. */
+        static boolean di5Unreadable(int type, boolean di5) {
+            if (!di5) return false;
+            switch (type) {
+                case VehicleCommand.CLIMATE_SET_RECIRC:
+                case VehicleCommand.CLIMATE_SET_DEFROST:
+                case VehicleCommand.CLIMATE_SET_AUTO:
+                case VehicleCommand.CLIMATE_SET_SYNC:
+                case VehicleCommand.CLIMATE_SET_PURIFY:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         @Override
         public boolean stepUpBlocks(String gate) {
             if (com.overdrive.app.rails.widgets.DebugCarHooks.on()) return false;
@@ -901,6 +938,8 @@ final class RailsCommandRunner {
                     return matches(col.readAcTemperatureSyncNow(), c.intArg == 1);
                 case VehicleCommand.CLIMATE_SET_DEFROST:
                     return matches(col.readAcDefrostNow(c.intArg == 0 ? 1 : 2), c.intArg2 == 1);
+                case VehicleCommand.CLIMATE_SET_PURIFY:
+                    return matches(col.readAirPurifyNow(), c.intArg == 1);
                 case VehicleCommand.CLIMATE_SET_RECIRC: {
                     BydVehicleData vd = col.getData();
                     // as the snapshot reads it: DiLink 3/4 while powered, 0 fresh air / 1 recirculation
@@ -916,10 +955,17 @@ final class RailsCommandRunner {
                     return same(vd.acWindMode, c.intArg);
                 }
                 case VehicleCommand.CLIMATE_SET_STEERING_HEAT: {
-                    BydVehicleData vd = col.getData();
-                    // the car reports 2 heating, 1 off
-                    if (vd == null || (vd.steeringWheelHeat != 1 && vd.steeringWheelHeat != 2)) return UNKNOWN;
-                    return (vd.steeringWheelHeat == 2) == (c.intArg == 1) ? YES : NO;
+                    // The car reports 2 heating, 1 off. DiLink 3/4 read it live: the snapshot's poll is 5 s (90 s
+                    // parked), so a read-back from it came seconds late, or matched a reading from before the write.
+                    // DiLink 5's comes from the app process over the bridge.
+                    int wheel;
+                    if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        BydVehicleData vd = col.getData();
+                        wheel = vd != null ? vd.steeringWheelHeat : BydVehicleData.UNAVAILABLE;
+                    } else {
+                        wheel = col.getSteeringWheelHeatingState();
+                    }
+                    return steeringReadback(wheel, c.intArg == 1);
                 }
                 case VehicleCommand.SEAT_SET_HEAT:
                 case VehicleCommand.SEAT_SET_VENT:
@@ -927,6 +973,12 @@ final class RailsCommandRunner {
                 default:
                     return UNKNOWN;
             }
+        }
+
+        /** Steering heat as BYD reports it (2 heating, 1 off) against {@code wantOn}; UNKNOWN for any other answer. */
+        static int steeringReadback(int wheel, boolean wantOn) {
+            if (wheel != 1 && wheel != 2) return UNKNOWN;
+            return (wheel == 2) == wantOn ? YES : NO;
         }
 
         /** YES when [read] is [want], NO when it is another reading, UNKNOWN when the car gave none. */
