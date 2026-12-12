@@ -33,8 +33,8 @@ class RoadSenseStoreUploadMarksTest {
 
     private fun open(): RoadSenseStore = RoadSenseStore.openForTest(path()).also { store = it }
 
-    private fun pothole(severity: Severity = Severity.MODERATE, confidence: Float = 0.82f) =
-        RoadSenseHazard(12.97123, 77.59456, HazardType.POTHOLE, severity, 90f, confidence, 40f, 6f, t0)
+    private fun pothole(severity: Severity = Severity.MODERATE, confidence: Float = 0.82f, heading: Float = 90f) =
+        RoadSenseHazard(12.97123, 77.59456, HazardType.POTHOLE, severity, heading, confidence, 40f, 6f, t0)
 
     /** One sync's upload, as RoadSenseController.runSync does it; returns the ids sent and the next cursor. */
     private fun sync(s: RoadSenseStore, cursor: Long, now: Long): Pair<List<String>, Long> {
@@ -67,6 +67,20 @@ class RoadSenseStoreUploadMarksTest {
         assertEquals(listOf(id), fourth)
         s.upsertDetection(pothole(severity = Severity.SEVERE), t0 + 10 * day)
         assertTrue(sync(s, c4, t0 + 10 * day + 1_000).first.isEmpty())
+    }
+
+    @Test
+    fun aHeadingAdoptedOnALaterPassIsSentOnce() {
+        val s = open()
+        val id = s.upsertDetection(pothole(heading = -1f), t0)
+        val (first, c1) = sync(s, 0L, t0 + 1_000)
+        assertEquals(listOf(id), first)
+        // The merge adopts the real heading (the stored one was unknown): news for the backend.
+        s.upsertDetection(pothole(heading = 135f), t0 + day)
+        val (second, c2) = sync(s, c1, t0 + day + 1_000)
+        assertEquals(listOf(id), second)
+        s.upsertDetection(pothole(heading = 140f), t0 + 2 * day)
+        assertTrue(sync(s, c2, t0 + 2 * day + 1_000).first.isEmpty())
     }
 
     @Test
