@@ -30,7 +30,8 @@ import kotlin.math.roundToInt
  * Cost: the sky moves at its own low rate ([frameIntervalMs]: 6 to 15 frames a second, 3 to 8 when the host is short
  * of GPU) while parked, in sight, live and in use (a few minutes after a touch). Driving, it keeps moving at its
  * slowest (3 to 6 frames a second, [WeatherPace]) unless the host turned that off; reduce motion and a hidden home hold
- * a still sky. The text layer is baked into one bitmap when it changes (a new forecast, the hour, the ink), so a frame
+ * a still sky, and the host's rest ([GlassEnv.ambientHeld]) holds it on its frame, to go on from there. The text layer
+ * is baked into one bitmap when it changes (a new forecast, the hour, the ink), so a frame
  * draws the sky and one bitmap. Times follow the wall clock: the hours strip moves on as the hours pass, without new
  * data.
  */
@@ -551,10 +552,12 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
 
     private var frozenAt = 0L
 
+    // the ambient scenes' clock (the uptime, less the host's rests: GlassEnv.ambientHeld), so a sky let go after a rest
+    // moves on from the frame it held
     private fun sceneTime(live: Boolean): Long {
         debugSceneMs?.let { return it }
-        if (live) frozenAt = SystemClock.uptimeMillis()
-        else if (frozenAt == 0L) frozenAt = SystemClock.uptimeMillis()
+        if (live) frozenAt = env.ambientMs(SystemClock.uptimeMillis())
+        else if (frozenAt == 0L) frozenAt = env.ambientMs(SystemClock.uptimeMillis())
         return frozenAt
     }
 
@@ -821,7 +824,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
  * scene's own rate ([parkedMs], or [slowMs] while the host is short of GPU) while the home is in use, and holds still
  * once the home is left alone ([GlassEnv.ambientUntilMs]). Driving, nobody touches the screen, so that rule doesn't
  * apply: the sky keeps moving at its slowest rate, never faster than [DRIVE_MIN_MS], unless the host turned it off
- * ([GlassEnv.ambientWhileDriving]). Reduce motion and a hidden home always hold it still.
+ * ([GlassEnv.ambientWhileDriving]). Reduce motion, a hidden home and the host's rest ([GlassEnv.ambientHeld]) always
+ * hold it still.
  */
 object WeatherPace {
     /** The fastest the sky moves while driving: about six frames a second. */
@@ -829,7 +833,7 @@ object WeatherPace {
 
     /** [parkedMs] and [slowMs]: the scene's own intervals at full and at low fidelity (0 for a sky with nothing to move). */
     fun intervalMs(env: GlassEnv, nowMs: Long, parkedMs: Long, slowMs: Long): Long = when {
-        env.hidden || env.reduceMotion -> 0L
+        env.hidden || env.reduceMotion || env.ambientHeld -> 0L
         env.driving -> if (env.ambientWhileDriving && slowMs > 0L) max(slowMs, DRIVE_MIN_MS) else 0L
         env.ambientUntilMs != 0L && nowMs >= env.ambientUntilMs -> 0L
         env.lowFidelity -> slowMs
