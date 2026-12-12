@@ -90,24 +90,26 @@ public class SentryDaemon {
             if (context != null) {
                 log("Got context: " + context);
                 appContext = context;
-                
-                // Write PID file for external kill
-                writePidFile();
-                
-                // Start control socket for clean shutdown
-                startControlSocket();
-                
-                // Do not acquire ACC protection here: raising camera priority can
-                // deprive the vehicle's factory dashcam of its AVM feed.
-                // Keep WiFi enabled
-                enableWifi();
             } else {
                 log("WARNING: Running without context - using shell fallbacks");
-                writePidFile();
-                startControlSocket();
-                enableWifi();
             }
-            
+
+            // Claim the port before writing the PID or changing device state. A
+            // second launcher can pass the PING check before the first socket is
+            // ready; the bind is the atomic singleton decision.
+            if (!startControlSocket()) {
+                log("Control socket unavailable; refusing to start another SentryDaemon instance.");
+                System.exit(1);
+                return;
+            }
+
+            // Write the PID only after this process owns the control socket.
+            writePidFile();
+
+            // Do not acquire ACC protection here: raising camera priority can
+            // deprive the vehicle's factory dashcam of its AVM feed.
+            enableWifi();
+
             log("=== Setup complete, daemon running ===");
             
             // Start Location Sidecar monitor to keep GPS service alive when app is killed
@@ -379,30 +381,36 @@ public class SentryDaemon {
     
     /**
      * Start control socket for clean shutdown.
-     * Listens on localhost:19876 for "STOP" command.
+     * Listens on localhost:19879 for daemon control commands.
      */
-    private static void startControlSocket() {
+    private static boolean startControlSocket() {
+        try {
+            controlSocket = new java.net.ServerSocket(CONTROL_PORT, 1,
+                    java.net.InetAddress.getByName("127.0.0.1"));
+        } catch (Exception e) {
+            log("Failed to start control socket: " + e.getMessage());
+            return false;
+        }
+
         new Thread(() -> {
             try {
-                controlSocket = new java.net.ServerSocket(CONTROL_PORT, 1, 
-                    java.net.InetAddress.getByName("127.0.0.1"));
                 log("Control socket listening on port " + CONTROL_PORT);
-                
+
                 while (running) {
                     try {
                         java.net.Socket client = controlSocket.accept();
                         client.setSoTimeout(5000);
-                        
+
                         BufferedReader reader = new BufferedReader(
                             new InputStreamReader(client.getInputStream()));
                         java.io.PrintWriter writer = new java.io.PrintWriter(
                             client.getOutputStream(), true);
-                        
+
                         String command = reader.readLine();
                         if (command != null) {
                             command = command.trim().toUpperCase();
                             log("Control command: " + command);
-                            
+
                             switch (command) {
                                 case "STOP":
                                 case "KILL":
@@ -412,7 +420,7 @@ public class SentryDaemon {
                                     shutdown();
                                     break;
                                 case "STATUS":
-                                    writer.println("OK:RUNNING:PID=" + android.os.Process.myPid() + 
+                                    writer.println("OK:RUNNING:PID=" + android.os.Process.myPid() +
                                         ":LOCATION_MONITOR=" + (locationMonitorEnabled ? "ON" : "OFF"));
                                     break;
                                 case "PING":
@@ -434,7 +442,7 @@ public class SentryDaemon {
                                     writer.println("ERROR:UNKNOWN_COMMAND");
                             }
                         }
-                        
+
                         client.close();
                     } catch (java.net.SocketTimeoutException e) {
                         // Ignore timeout
@@ -445,11 +453,14 @@ public class SentryDaemon {
                     }
                 }
             } catch (Exception e) {
-                log("Failed to start control socket: " + e.getMessage());
+                if (running) {
+                    log("Control socket error: " + e.getMessage());
+                }
             }
         }, "ControlSocket").start();
+        return true;
     }
-    
+
     /**
      * Write PID file for external kill scripts.
      */
