@@ -32,6 +32,7 @@ import com.overdrive.app.roadsense.source.VehicleDataSource
 import com.overdrive.app.roadsense.source.VehicleStateGate
 import com.overdrive.app.roadsense.store.RoadSenseStore
 import com.overdrive.app.roadsense.store.SpatialIndex
+import com.overdrive.app.roadsense.store.UploadSelection
 import com.overdrive.app.roadsense.sync.CloudflareEdgeSyncProvider
 import com.overdrive.app.roadsense.sync.DeviceId
 import com.overdrive.app.roadsense.sync.RoadSenseSyncProvider
@@ -312,7 +313,8 @@ class RoadSenseController @JvmOverloads constructor(
     // gate; it is WRITTEN solely on syncExecutor (single-threaded). Volatile gives the
     // tick thread visibility of the latest write without a lock.
     @Volatile private var lastSyncMs = -1L
-    // Last uploaded row's updated_ms, PERSISTED in UCM (roadSense.lastUploadCursor)
+    // updated_ms of the last row the upload scan looked at (sent, or passed over with
+    // nothing new: UploadSelection), PERSISTED in UCM (roadSense.lastUploadCursor)
     // so a daemon restart / ACC cycle doesn't re-scan and re-upload every eligible
     // local row from 0 (wasted bandwidth) and — worse — re-contribute this device's
     // own backlog under a NEW rotating deviceId after the 30-day id rotation,
@@ -1258,6 +1260,7 @@ class RoadSenseController @JvmOverloads constructor(
         }
         if (cfg.crowdUpload) {
             val deviceId = DeviceId.current(now)
+            val minConfidence = cfg.uploadConfidenceThreshold.toDouble()
             // Lazy-load the persisted upload cursor on first use (same pattern as
             // lastSyncMs) so a reboot / id-rotation doesn't re-upload the backlog
             // (audit network #5).
@@ -1266,55 +1269,34 @@ class RoadSenseController @JvmOverloads constructor(
                     com.overdrive.app.config.UnifiedConfigManager.loadConfig()
                         .optJSONObject("roadSense")?.optLong("lastUploadCursor", 0L) ?: 0L
                 } catch (_: Throwable) { 0L }
+                // Rows the cursor already passed went up before uploads were remembered
+                // per hazard: mark them sent, so they don't all go again at once.
+                store.markInferredUploads(lastUploadCursor, minConfidence)
             }
-            // Cap the batch HERE to the same size the provider sends (256), so the
-            // cursor advance and the actually-uploaded slice agree. Advancing over a
-            // larger query result than was sent would silently drop rows past 256
-            // forever (audit network #1). Remaining rows go on the next tick.
-            var batch = store.queryForUpload(cfg.uploadConfidenceThreshold.toDouble(), lastUploadCursor)
-                .take(MAX_UPLOAD_BATCH)
-            // Batch-boundary tie guard (audit network #6): queryForUpload filters
-            // `updated_ms > since` STRICTLY, so once we advance the cursor to the
-            // batch's max updated_ms, any eligible row sharing that exact ms but cut
-            // off by the 256 cap is skipped FOREVER. Ties are realistic (inserts +
-            // merges stamp updated_ms = nowMs; a backlog or washboard burst can write
-            // several rows in the same ms). When the batch is full AND its trailing
-            // rows all share the max updated_ms, drop that equal-ms tail and don't
-            // advance past it, so the whole tied group is re-queried next tick instead
-            // of partially uploaded-and-skipped.
-            if (batch.size == MAX_UPLOAD_BATCH) {
-                val maxMs = batch.last().updatedMs
-                val trimmed = batch.filter { it.updatedMs < maxMs }
-                // Only trim if doing so still leaves something to send; if the ENTIRE
-                // capped batch shares one updated_ms we can't make progress by trimming
-                // (we'd send nothing forever), so send it as-is and accept that any
-                // same-ms rows beyond the cap are an extreme edge we can't page past.
-                if (trimmed.isNotEmpty()) batch = trimmed
-            }
-            if (batch.isNotEmpty()) {
-                val r = syncProvider.upload(batch, deviceId)
+            // Only what changed goes (UploadSelection): a pass over a known hazard re-stamps
+            // its row, and sending every re-stamped row made the backend rewrite the same
+            // hazards all day. A row goes when it never went, when its severity, confidence
+            // bucket, position cell, type or human verification moved, or as a reconfirmation
+            // once its last upload is 7 days old. The plan caps the batch at the provider's
+            // 256 (audit network #1: the cursor advance and the sent slice agree) and keeps
+            // the batch-boundary tie guard (audit network #6: the scan is strictly
+            // `updated_ms > since`, so rows sharing the last row's ms past the cap are left
+            // whole for the next tick rather than skipped forever).
+            val plan = UploadSelection.plan(
+                store.queryForUpload(minConfidence, lastUploadCursor), lastUploadCursor, now, MAX_UPLOAD_BATCH)
+            if (plan.batch.isNotEmpty()) {
+                val r = syncProvider.upload(plan.batch, deviceId)
                 if (r.ok) {
                     anyOk = true
-                    lastUploadCursor = batch.maxOf { it.updatedMs }
-                    try {
-                        // forceReload BEFORE the merge-write (audit concurrency D, same
-                        // as persistCalibration): updateSection rewrites the WHOLE
-                        // roadSense section by merging our key onto our CACHED config. If
-                        // the app just toggled warnMode and ext4's 1 s mtime granularity
-                        // hides it from our mtime-gated cache, our rewrite would clobber
-                        // it back. Rebuild the merge from fresh disk so app-owned keys
-                        // survive (narrow window — only when crowd-upload is enabled).
-                        com.overdrive.app.config.UnifiedConfigManager.forceReload()
-                        com.overdrive.app.config.UnifiedConfigManager.updateSection(
-                            "roadSense",
-                            org.json.JSONObject().put("lastUploadCursor", lastUploadCursor),
-                        )
-                    } catch (_: Throwable) {}
+                    store.markUploaded(plan.batch, now)
+                    saveUploadCursor(plan.cursor)
                 }
             } else {
-                // Upload enabled but nothing eligible to send — that's a successful
-                // no-op for cadence purposes (don't keep retrying every tick).
+                // Upload enabled but nothing new to send — that's a successful no-op for
+                // cadence purposes (don't keep retrying every tick). The cursor still moves
+                // past the rows looked at, so they aren't read again next time.
                 anyOk = true
+                if (plan.cursor != lastUploadCursor) saveUploadCursor(plan.cursor)
             }
         }
 
@@ -1349,6 +1331,25 @@ class RoadSenseController @JvmOverloads constructor(
             // fresh attempt is reasonable anyway).
             nextSyncAttemptMs = now + SYNC_RETRY_BACKOFF_MS
         }
+    }
+
+    /** Sets and persists the upload cursor (roadSense.lastUploadCursor). Sync thread only. */
+    private fun saveUploadCursor(cursor: Long) {
+        lastUploadCursor = cursor
+        try {
+            // forceReload BEFORE the merge-write (audit concurrency D, same
+            // as persistCalibration): updateSection rewrites the WHOLE
+            // roadSense section by merging our key onto our CACHED config. If
+            // the app just toggled warnMode and ext4's 1 s mtime granularity
+            // hides it from our mtime-gated cache, our rewrite would clobber
+            // it back. Rebuild the merge from fresh disk so app-owned keys
+            // survive (narrow window — only when crowd-upload is enabled).
+            com.overdrive.app.config.UnifiedConfigManager.forceReload()
+            com.overdrive.app.config.UnifiedConfigManager.updateSection(
+                "roadSense",
+                org.json.JSONObject().put("lastUploadCursor", cursor),
+            )
+        } catch (_: Throwable) {}
     }
 
     /**

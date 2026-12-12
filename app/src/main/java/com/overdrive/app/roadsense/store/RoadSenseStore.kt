@@ -58,7 +58,14 @@ import java.util.concurrent.TimeUnit
  * but the store uses the caller-supplied `nowMs` for created/updated so the
  * write clock is consistent with the retention prune; see `upsertDetection`.
  */
-class RoadSenseStore private constructor() {
+class RoadSenseStore private constructor(
+    /** JVM tests: an H2 file path of their own instead of the scratch root's ([openForTest]). */
+    private val pathOverride: String? = null,
+) {
+
+    /** This store's H2 file path (without the .mv.db suffix). */
+    private val dbPath: String get() = pathOverride ?: DB_PATH
+    private val jdbcUrl: String get() = jdbcUrlFor(dbPath)
 
     // ──────────────────────────── Tunables ──────────────────────────────────
 
@@ -92,8 +99,8 @@ class RoadSenseStore private constructor() {
         // untouched. Whole dead chunks are still freed at every commit.
         // WRITE_DELAY=5000: H2 housekeeps every WRITE_DELAY/10 ms. Detections may lose the
         // last 5 s on a kill; user verdicts and clears checkpoint at once.
-        private val JDBC_URL: String get() =
-            "jdbc:h2:file:$DB_PATH;FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+        private fun jdbcUrlFor(path: String): String =
+            "jdbc:h2:file:$path;FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
                 ";AUTO_COMPACT_FILL_RATE=0;WRITE_DELAY=5000"
 
         private const val TABLE = "roadsense_hazards"
@@ -178,6 +185,9 @@ class RoadSenseStore private constructor() {
                 return RoadSenseStore().also { instance = it }
             }
         }
+
+        /** JVM tests: a store of its own at [path] (an H2 file path without the suffix), not the singleton. */
+        internal fun openForTest(path: String): RoadSenseStore = RoadSenseStore(path).also { it.init() }
     }
 
     // ──────────────────────────── State ─────────────────────────────────────
@@ -230,14 +240,14 @@ class RoadSenseStore private constructor() {
         synchronized(lock) {
             if (initialized) return
 
-            logger.info("Initializing RoadSense H2 store at: $DB_PATH")
+            logger.info("Initializing RoadSense H2 store at: $dbPath")
 
             val maxRetries = 3
             val retryDelayMs = 1000L
             var attempt = 1
             while (attempt <= maxRetries) {
                 try {
-                    connection = DriverManager.getConnection(JDBC_URL, "sa", "")
+                    connection = DriverManager.getConnection(jdbcUrl, "sa", "")
                     logger.info("H2 connection established")
 
                     connection!!.createStatement().use { stmt ->
@@ -247,7 +257,7 @@ class RoadSenseStore private constructor() {
                     createSchema()
 
                     initialized = true
-                    logger.info("RoadSense store initialized via H2 (Pure Java): $DB_PATH")
+                    logger.info("RoadSense store initialized via H2 (Pure Java): $dbPath")
                     return
                 } catch (e: Exception) {
                     val msg = e.message
@@ -352,14 +362,14 @@ class RoadSenseStore private constructor() {
      */
     private fun cleanupStaleLocks() {
         try {
-            val lockFile = File("$DB_PATH.lock.db")
+            val lockFile = File("$dbPath.lock.db")
             if (lockFile.exists()) {
                 val ageMs = System.currentTimeMillis() - lockFile.lastModified()
                 if (ageMs > 5 * 60 * 1000) {
                     if (lockFile.delete()) logger.info("Deleted stale lock file (age ${ageMs / 1000}s)")
                 }
             }
-            val traceFile = File("$DB_PATH.trace.db")
+            val traceFile = File("$dbPath.trace.db")
             if (traceFile.exists()) traceFile.delete()
         } catch (e: Exception) {
             logger.debug("Lock cleanup failed: " + e.message)
@@ -381,7 +391,7 @@ class RoadSenseStore private constructor() {
         if (!running) return
         try {
             if (connection == null || connection!!.isClosed) {
-                connection = DriverManager.getConnection(JDBC_URL, "sa", "")
+                connection = DriverManager.getConnection(jdbcUrl, "sa", "")
                 logger.debug("H2 connection re-established")
             }
         } catch (e: Exception) {
@@ -427,7 +437,7 @@ class RoadSenseStore private constructor() {
             // a dead store throws here
         }
         return try {
-            connection = DriverManager.getConnection(JDBC_URL, "sa", "")
+            connection = DriverManager.getConnection(jdbcUrl, "sa", "")
             connection!!.createStatement().use { it.execute("SET CACHE_SIZE 2048") }
             createSchema()
             true
@@ -486,6 +496,13 @@ class RoadSenseStore private constructor() {
             // column NULL-defaulted so every pre-existing hazard reads as "level
             // unknown" and stays fail-open (never suppressed). Idempotent.
             stmt.execute("ALTER TABLE $TABLE ADD COLUMN IF NOT EXISTS altitude DOUBLE;")
+
+            // The last upload of a LOCAL row ([UploadMark]: what it looked like and when), so a pass with nothing
+            // new isn't sent again. NULL up_ms = never sent; rows from before this column read so and go once,
+            // unless the upload cursor already passed them ([markInferredUploads]). Idempotent.
+            for (col in arrayOf("up_ms BIGINT", "up_severity INT", "up_conf INT", "up_cell BIGINT", "up_type INT", "up_hv INT")) {
+                stmt.execute("ALTER TABLE $TABLE ADD COLUMN IF NOT EXISTS $col;")
+            }
 
             // Single-column tile index for the approach query (WHERE tile IN ...).
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_rs_tile ON $TABLE(tile);")
@@ -861,9 +878,11 @@ class RoadSenseStore private constructor() {
      * `minConfidence`; this is independent of the personal warn threshold.
      *
      * Returns rows with source = LOCAL AND confidence ≥ minConfidence AND
-     * updated_ms > since, ordered by updated_ms so the caller can advance its cursor.
+     * updated_ms > since, ordered by updated_ms so the caller can advance its cursor,
+     * each with its last upload ([UploadMark], null when it never went) so the caller
+     * sends only what changed ([UploadSelection.plan]).
      */
-    fun queryForUpload(minConfidence: Double, sinceMs: Long): List<StoredHazard> {
+    fun queryForUpload(minConfidence: Double, sinceMs: Long): List<UploadCandidate> {
         synchronized(lock) {
             if (!ensureOpen()) return emptyList()
             try {
@@ -874,7 +893,11 @@ class RoadSenseStore private constructor() {
                     ps.setDouble(1, minConfidence)
                     ps.setLong(2, sinceMs)
                     ps.setInt(3, SOURCE_LOCAL) // only ever upload our own locally-mapped rows
-                    ps.executeQuery().use { rs -> return readHazards(rs) }
+                    ps.executeQuery().use { rs ->
+                        val out = ArrayList<UploadCandidate>()
+                        while (rs.next()) out.add(UploadCandidate(readHazard(rs), readUploadMark(rs)))
+                        return out
+                    }
                 }
             } catch (e: Exception) {
                 if (healDeadStore(e)) return retryAfterHeal { queryForUpload(minConfidence, sinceMs) }
@@ -883,6 +906,93 @@ class RoadSenseStore private constructor() {
                 return emptyList()
             }
         }
+    }
+
+    /**
+     * Records that [sent] went up at [atMs], as each row was when read for the upload (a row merged again meanwhile
+     * compares against what was really sent). Leaves `updated_ms` alone, so it doesn't make the rows look new.
+     */
+    fun markUploaded(sent: List<StoredHazard>, atMs: Long) {
+        if (sent.isEmpty()) return
+        synchronized(lock) {
+            if (!ensureOpen()) return
+            try {
+                writeMarks(sent.map { it.id to UploadSelection.markOf(it, atMs) })
+            } catch (e: Exception) {
+                if (healDeadStore(e)) {
+                    retryAfterHeal { markUploaded(sent, atMs) }
+                    return
+                }
+                // The rows go once more on the next pass; the backend changes nothing for a repeat.
+                logger.error("markUploaded failed: " + e.message, e)
+                reconnect()
+            }
+        }
+    }
+
+    /**
+     * Rows from before upload marks existed: a LOCAL row at or below the persisted upload cursor with confidence
+     * ≥ [minConfidence] went up when the cursor passed it (its state only changes with a newer `updated_ms`), so it
+     * gets the mark of that upload, timed at its `updated_ms`. Only unmarked rows are touched, so running it again
+     * changes nothing. Returns the rows marked, or -1 on failure.
+     */
+    fun markInferredUploads(cursor: Long, minConfidence: Double): Int {
+        if (cursor <= 0L) return 0
+        synchronized(lock) {
+            if (!ensureOpen()) return -1
+            try {
+                val sql =
+                    "SELECT * FROM $TABLE WHERE source = ? AND up_ms IS NULL AND updated_ms <= ? AND confidence >= ?;"
+                val rows = connection!!.prepareStatement(sql).use { ps ->
+                    ps.setInt(1, SOURCE_LOCAL)
+                    ps.setLong(2, cursor)
+                    ps.setDouble(3, minConfidence)
+                    ps.executeQuery().use { rs -> readHazards(rs) }
+                }
+                if (rows.isEmpty()) return 0
+                writeMarks(rows.map { it.id to UploadSelection.markOf(it, it.updatedMs) })
+                logger.info("Upload marks inferred for ${rows.size} hazards already sent (cursor $cursor)")
+                return rows.size
+            } catch (e: Exception) {
+                if (healDeadStore(e)) return retryAfterHeal { markInferredUploads(cursor, minConfidence) }
+                logger.error("markInferredUploads failed: " + e.message, e)
+                reconnect()
+                return -1
+            }
+        }
+    }
+
+    /** Caller holds [lock]. */
+    private fun writeMarks(marks: List<Pair<String, UploadMark>>) {
+        val sql =
+            "UPDATE $TABLE SET up_ms = ?, up_severity = ?, up_conf = ?, up_cell = ?, up_type = ?, up_hv = ? WHERE id = ?;"
+        connection!!.prepareStatement(sql).use { ps ->
+            for ((id, m) in marks) {
+                ps.setLong(1, m.atMs)
+                ps.setInt(2, m.severity)
+                ps.setInt(3, m.confidenceBucket)
+                ps.setLong(4, m.cell)
+                ps.setInt(5, m.type)
+                ps.setInt(6, if (m.humanVerified) 1 else 0)
+                ps.setString(7, id)
+                ps.addBatch()
+            }
+            ps.executeBatch()
+        }
+    }
+
+    /** The current row's [UploadMark], or null when it never went up (NULL up_ms). */
+    private fun readUploadMark(rs: ResultSet): UploadMark? {
+        val atMs = rs.getLong("up_ms")
+        if (rs.wasNull()) return null
+        return UploadMark(
+            severity = rs.getInt("up_severity"),
+            confidenceBucket = rs.getInt("up_conf"),
+            cell = rs.getLong("up_cell"),
+            type = rs.getInt("up_type"),
+            humanVerified = rs.getInt("up_hv") != 0,
+            atMs = atMs,
+        )
     }
 
     /**
@@ -933,34 +1043,35 @@ class RoadSenseStore private constructor() {
      */
     private fun readHazards(rs: ResultSet): List<StoredHazard> {
         val out = ArrayList<StoredHazard>()
-        while (rs.next()) {
-            val createdMs = rs.getLong("created_ms")
-            out.add(
-                StoredHazard(
-                    id = rs.getString("id"),
-                    hazard = RoadSenseHazard(
-                        lat = rs.getDouble("lat"),
-                        lng = rs.getDouble("lng"),
-                        type = hazardTypeFromOrdinal(rs.getInt("type")),
-                        severity = severityFromLevel(rs.getInt("severity")),
-                        headingDeg = rs.getDouble("heading").toFloat(),
-                        confidence = rs.getDouble("confidence").toFloat(),
-                        speedKmh = rs.getDouble("speed_kmh").toFloat(),
-                        aVertPeak = rs.getDouble("a_vert_peak").toFloat(),
-                        tMs = createdMs,
-                        // NULL altitude (old rows / no-fix) → unknown sentinel (fail-open).
-                        // getDouble then wasNull immediately, before any other column read.
-                        altitudeM = rs.getDouble("altitude").let { if (rs.wasNull()) ALTITUDE_UNKNOWN else it },
-                    ),
-                    status = rs.getInt("status"),
-                    observations = rs.getInt("observations"),
-                    humanVerified = rs.getInt("human_verified") != 0,
-                    createdMs = createdMs,
-                    updatedMs = rs.getLong("updated_ms"),
-                )
-            )
-        }
+        while (rs.next()) out.add(readHazard(rs))
         return out
+    }
+
+    /** The current row of [rs] as a [StoredHazard]. */
+    private fun readHazard(rs: ResultSet): StoredHazard {
+        val createdMs = rs.getLong("created_ms")
+        return StoredHazard(
+            id = rs.getString("id"),
+            hazard = RoadSenseHazard(
+                lat = rs.getDouble("lat"),
+                lng = rs.getDouble("lng"),
+                type = hazardTypeFromOrdinal(rs.getInt("type")),
+                severity = severityFromLevel(rs.getInt("severity")),
+                headingDeg = rs.getDouble("heading").toFloat(),
+                confidence = rs.getDouble("confidence").toFloat(),
+                speedKmh = rs.getDouble("speed_kmh").toFloat(),
+                aVertPeak = rs.getDouble("a_vert_peak").toFloat(),
+                tMs = createdMs,
+                // NULL altitude (old rows / no-fix) → unknown sentinel (fail-open).
+                // getDouble then wasNull immediately, before any other column read.
+                altitudeM = rs.getDouble("altitude").let { if (rs.wasNull()) ALTITUDE_UNKNOWN else it },
+            ),
+            status = rs.getInt("status"),
+            observations = rs.getInt("observations"),
+            humanVerified = rs.getInt("human_verified") != 0,
+            createdMs = createdMs,
+            updatedMs = rs.getLong("updated_ms"),
+        )
     }
 
     // ──────────────────────────── Maintenance ───────────────────────────────
