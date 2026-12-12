@@ -8513,6 +8513,7 @@ public class SurveillanceEngineGpu {
         if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
             peakSev = Actor.Severity.ALERT;
         }
+        peakSev = applyImpactSeverity(peakSev, snap, "sendFinalTelegramNotification");
         int persons = 0, vehicles = 0, bikes = 0, animals = 0;
         Actor.Proximity closest = null;
         Actor threat = null;
@@ -8819,6 +8820,16 @@ public class SurveillanceEngineGpu {
      *  the discard-keep (eventEverSawPerson). */
     private static boolean isLowConfFarNotice(Actor a) {
         return Actor.suppressFromSummary(a);
+    }
+
+    /** Impact-triggered clip floor; independent of the strong-threat floor. */
+    private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
+                                               String site) {
+        Actor.Severity out = com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(peakSev, eventTriggerWasImpact, actors);
+        if (out != peakSev) {
+            logger.info(site + ": impact-triggered clip severity " + peakSev + "→" + out);
+        }
+        return out;
     }
 
     /** Localized plain-motion push title; English fallback when the catalog is unavailable. */
@@ -9427,6 +9438,7 @@ public class SurveillanceEngineGpu {
                         + "(strong-threat trigger, 0 YOLO actors classified)");
                 peakSev = Actor.Severity.ALERT;
             }
+            peakSev = applyImpactSeverity(peakSev, snap, "publishMotionFinal");
             // Web-push delivery is governed by TWO gates, in order:
             //   1. The event-evidence gate below (pushWorthy) — a daemon-side,
             //      per-EVENT decision: push only when YOLO saw an actor or the
@@ -9532,7 +9544,9 @@ public class SurveillanceEngineGpu {
             // or plain "Motion at front" when AI didn't classify.
             String title;
             if (threat == null) {
-                title = motionTitle(camHint);
+                title = eventTriggerWasImpact
+                        ? motionText("notifications.motion.title_impact", "Impact while parked")
+                        : motionTitle(camHint);
             } else {
                 // Display text only: data.camera / data.severity keep the raw values.
                 String label = actorTitleLabel(threat.classGroup);
@@ -9565,7 +9579,10 @@ public class SurveillanceEngineGpu {
                 // that YOLO couldn't label), say so — a bare "Recording in progress"
                 // reads as an unactionable non-event and undersells an Alert-tier
                 // push. Otherwise keep the neutral phrasing for plain motion.
-                body = eventTriggerWasStrongThreat
+                body = eventTriggerWasImpact
+                        ? motionText("notifications.motion.body_impact",
+                                "Knock or bump recorded — tap to review")
+                        : eventTriggerWasStrongThreat
                         ? motionText("notifications.motion.body_strong_threat",
                                 "Movement near vehicle — tap to review")
                         : motionText("notifications.motion.body_recorded", "Motion recorded");
@@ -9718,7 +9735,8 @@ public class SurveillanceEngineGpu {
             // threatClassified, NOT (threat != null): the all-scenery headline
             // demotion above nulls `threat` for cosmetic reasons and must not be
             // able to swallow a push.
-            boolean pushWorthy = threatClassified || eventTriggerWasStrongThreat;
+            boolean pushWorthy = threatClassified || eventTriggerWasStrongThreat
+                    || eventTriggerWasImpact;
             if (!pushWorthy) {
                 logger.info("publishMotionFinal: web-push suppressed (no YOLO actor + "
                         + "weak/untrusted trigger) — still persisting to Log");

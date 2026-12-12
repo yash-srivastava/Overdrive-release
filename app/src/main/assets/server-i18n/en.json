@@ -563,6 +563,8 @@
       "count_animal_many": "{0} animals",
       "body_strong_threat": "Movement near vehicle — tap to review",
       "body_recorded": "Motion recorded",
+      "title_impact": "Impact while parked",
+      "body_impact": "Knock or bump recorded — tap to review",
       "close_up_view": "close-up view",
       "deterrent_triggered": "Deterrent triggered: {0}",
       "deterrent_screen": "Screen",
