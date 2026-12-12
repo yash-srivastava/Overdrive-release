@@ -29,7 +29,7 @@ import java.lang.reflect.Method;
  * external provider references through the activity manager. Every method is bounded and throws only checked failures
  * the caller logs; nothing here spawns a process.
  */
-final class BarSystem {
+public final class BarSystem {
     static final String POLICY_CONTROL = "policy_control";
     private static final String SETTINGS_AUTHORITY = "settings";
     private static final String SHELL_PACKAGE = "com.android.shell";
@@ -481,7 +481,7 @@ final class BarSystem {
      * .startActivityAsUser} with no caller (the daemon's own Context has no Instrumentation to start through). Returns
      * the activity manager's result code (>= 0 started or brought forward; negative refused).
      */
-    static int startActivity(android.content.Intent intent, @Nullable Bundle options, int userId) throws Exception {
+    public static int startActivity(android.content.Intent intent, @Nullable Bundle options, int userId) throws Exception {
         bypassHiddenApi();
         Method m = startAsUser;
         Object atm = taskManager;
