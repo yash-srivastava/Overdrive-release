@@ -597,7 +597,7 @@
                             <div class="setting-row">
                                 <div class="setting-info">
                                     <div class="setting-name" data-i18n="parking.settings_enabled">Enable Parking Intelligence</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
+                                    <div class="setting-desc" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
@@ -635,7 +635,7 @@
                                 <div class="setting-row">
                                     <div class="setting-info">
                                         <div class="setting-name" data-i18n="parking.settings_neighbours">Neighbour timeline</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_neighbours_desc">Track vehicles that arrive or leave next to you from the sentry baseline and finalized events, and keep the sharpest frames of each. Needs sentry armed.</div>
+                                        <div class="setting-desc" data-i18n="parking.settings_neighbours_desc">Track vehicles that arrive or leave next to you from the Sentry baseline and finalized events, and keep the sharpest frames of each. Needs Sentry armed.</div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
@@ -647,7 +647,7 @@
                                 <div class="setting-row">
                                     <div class="setting-info">
                                         <div class="setting-name" data-i18n="parking.settings_signage">Read garage signage (v2)</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_signage_desc">Read level / zone / bay text from the stills and the last minute of the approach clip with the bundled on-device OCR (PP-OCRv3, ~5.5 MB). Runs once right after the arrival stills so the Parked message carries the level; a read deferred by a recording sentry clip is retried later. Language-specific models can be side-loaded to Overdrive/models/.</div>
+                                        <div class="setting-desc" data-i18n="parking.settings_signage_desc">Read level / zone / bay text from the stills and the last minute of the approach clip with the bundled on-device OCR (PP-OCRv3, ~5.5 MB). Runs once right after the arrival stills so the Parked message carries the level; a read deferred by a recording Sentry clip is retried later. Language-specific models can be side-loaded to Overdrive/models/.</div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
@@ -660,7 +660,7 @@
                                 <div class="setting-row">
                                     <div class="setting-info">
                                         <div class="setting-name" data-i18n="parking.settings_geocoding">Address lookup</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your sentry or dashcam place-tagging choice.</div>
+                                        <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
@@ -725,7 +725,7 @@
     <script src="../shared/parking-settings.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
     <script src="../shared/events.js?v=revamp48"></script>
-    <script src="../shared/parking.js?v=26"></script>
+    <script src="../shared/parking.js?v=27"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
