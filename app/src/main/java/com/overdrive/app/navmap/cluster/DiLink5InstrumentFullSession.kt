@@ -28,6 +28,8 @@ internal object DiLink5InstrumentFullSession {
     internal const val MARKER = "di5InstrumentFullOwner"
     // Separate key keeps saved-Full wakes invisible to older builds that only understand saved-Off owners.
     internal const val WAKE_MARKER = "di5InstrumentFullWakeOwner"
+    // Same for saved Simple: an older build would take it for saved Off and drop it without restoring.
+    internal const val SIMPLE_MARKER = "di5InstrumentFullSimpleOwner"
     private const val REQUEST_MS = 4_000L
     private const val UNKNOWN = -1
     private const val OFF = 1
@@ -48,8 +50,17 @@ internal object DiLink5InstrumentFullSession {
         // Woke QNX presentation while Instrument Navigation was already saved as Full; restores Full.
         val savedFullWake: Boolean = false,
         val savedFullPending: Boolean = false,
+        // Opened while Instrument Navigation was saved as Simple; restored like a saved Off.
+        val savedSimple: Boolean = false,
     ) {
         val expectedCommandCount: Int get() = commandBuilders(this).size
+
+        /** The Instrument Navigation selection this owner puts back. */
+        val savedMode: Int get() = when {
+            savedFullWake -> FULL
+            savedSimple -> SIMPLE
+            else -> OFF
+        }
 
         fun encode(): String = JSONObject()
             .put("generation", generation)
@@ -61,6 +72,7 @@ internal object DiLink5InstrumentFullSession {
             .put("savedOffPending", savedOffPending)
             .put("savedFullWake", savedFullWake)
             .put("savedFullPending", savedFullPending)
+            .put("savedSimple", savedSimple)
             .toString()
 
         companion object {
@@ -76,14 +88,16 @@ internal object DiLink5InstrumentFullSession {
                 val savedOffPending = json.has("savedOffPending") && json.getBoolean("savedOffPending")
                 val savedFullWake = json.has("savedFullWake") && json.getBoolean("savedFullWake")
                 val savedFullPending = json.has("savedFullPending") && json.getBoolean("savedFullPending")
+                val savedSimple = json.has("savedSimple") && json.getBoolean("savedSimple")
                 if (generation > 0 && bootId.isNotBlank() && (closing || !rebootRestore && !closeNotSent) &&
                     (!savedOffPending || closing && !closeNotSent && !savedFullWake) &&
                     (!savedFullPending || closing && !closeNotSent && savedFullWake) &&
-                    (!savedFullWake || !legacyMapFocus && !rebootRestore && !closeNotSent)
+                    (!savedFullWake || !legacyMapFocus && !rebootRestore && !closeNotSent) &&
+                    (!savedSimple || !savedFullWake && !legacyMapFocus)
                 ) {
                     Owner(
                         generation, bootId, closing, legacyMapFocus, rebootRestore,
-                        closeNotSent, savedOffPending, savedFullWake, savedFullPending,
+                        closeNotSent, savedOffPending, savedFullWake, savedFullPending, savedSimple,
                     )
                 } else null
             } catch (_: Exception) {
@@ -97,8 +111,10 @@ internal object DiLink5InstrumentFullSession {
         fun readOwner(): Owner?
         fun writeOwner(owner: Owner?): Boolean
         fun readMode(): Int
-        fun raiseSavedOffToFull(): Boolean
-        fun restoreSavedOffIfFull(): Boolean
+        /** Steps the saved Off or Simple [saved] to Full, only while the setting still reads [saved]. */
+        fun raiseSavedToFull(saved: Int): Boolean
+        /** Puts [saved] back, only while the setting still reads Full. */
+        fun restoreSavedIfFull(saved: Int): Boolean
         fun lowerSavedFullToOff(): Boolean
         fun restoreSavedFullIfOff(): Boolean
         fun accOn(): Boolean
@@ -109,9 +125,9 @@ internal object DiLink5InstrumentFullSession {
         fun start(generation: Long, bootId: String, current: () -> Boolean): Boolean {
             if (!current() || io.readOwner() != null) return false
             val mode = io.readMode()
-            if (mode != OFF && mode != FULL) return false
+            if (mode != OFF && mode != SIMPLE && mode != FULL) return false
             if (!io.accOn() || generation <= 0 || bootId.isBlank()) return mode == FULL && current()
-            val owner = Owner(generation, bootId, savedFullWake = mode == FULL)
+            val owner = Owner(generation, bootId, savedFullWake = mode == FULL, savedSimple = mode == SIMPLE)
             if (!io.writeOwner(owner)) return false
             if (!current() || !io.accOn() || Thread.currentThread().isInterrupted) {
                 io.writeOwner(null)
@@ -184,7 +200,7 @@ internal object DiLink5InstrumentFullSession {
             val expected = closing.expectedCommandCount
             val complete = reply.ok() && reply.sent == expected
             val superseded = reply.answered && reply.code == RESULT_INSTRUMENT_MODE_CHANGED
-            // Only an Off-start owns a temporary Full. A failed shutdown read doesn't
+            // Only an Off or Simple start owns a temporary Full. A failed shutdown read doesn't
             // supersede that ownership when the close is known to have sent nothing.
             val selectionAllowsRetry = mode == UNKNOWN || savedModeDisposition(mode, closing) == null
             val knownUnsent = !reply.dispatched || reply.answered && reply.sent == 0 &&
@@ -214,25 +230,28 @@ internal object DiLink5InstrumentFullSession {
 
         // The mode goes back through the Android setting, whose observer updates QNX and
         // the car's navigation. Verified separately, so a retry need not resend the batch.
+        // A saved Simple takes the same steps as a saved Off.
         private fun finishSavedOff(owner: Owner, previousBoot: Boolean): Boolean {
             if (io.readOwner() != owner || !io.accOn()) return false
+            val saved = owner.savedMode
+            val label = if (saved == SIMPLE) "Simple" else "Off"
             var before = io.readMode()
-            // After a reboot the cluster service reloads the setting from QNX, so Off is final.
-            if (!owner.rebootRestore && !previousBoot && before == OFF) {
-                // This boot's open left the setting at Off. The observer only acts on a
-                // change, so step it to Full first and then back to Off.
-                val raised = io.raiseSavedOffToFull()
+            // After a reboot the cluster service reloads the setting from QNX, so the saved mode is final.
+            if (!owner.rebootRestore && !previousBoot && before == saved) {
+                // This boot's open left the setting as it was. The observer only acts on a
+                // change, so step it to Full first and then back.
+                val raised = io.raiseSavedToFull(saved)
                 val after = io.readMode()
-                log("Instrument Full saved Off raise generation=${owner.generation} " +
+                log("Instrument Full saved $label raise generation=${owner.generation} " +
                     "write=$raised readback=$after")
-                if (after != FULL) return after in SIMPLE until FULL && io.writeOwner(null)
+                if (after != FULL) return after in OFF until FULL && after != saved && io.writeOwner(null)
                 before = after
             }
             if (before in OFF until FULL) return io.writeOwner(null)
             if (before != FULL) return false
-            val written = io.restoreSavedOffIfFull()
+            val written = io.restoreSavedIfFull(saved)
             val after = io.readMode()
-            log("Instrument Full saved Off recovery generation=${owner.generation} " +
+            log("Instrument Full saved $label recovery generation=${owner.generation} " +
                 "before=$before write=$written readback=$after")
             return after in OFF until FULL && io.writeOwner(null)
         }
@@ -277,13 +296,13 @@ internal object DiLink5InstrumentFullSession {
                 }
                 return mode == FULL
             }
-            if (mode in SIMPLE..FULL) {
+            if (mode in OFF..FULL && mode != owner.savedMode) {
                 // Remember an observed driver override before a subsequent shutdown
                 // makes the setting unreadable.
                 io.writeOwner(null)
                 return false
             }
-            return mode == OFF
+            return mode == owner.savedMode
         }
 
         private fun definitelyNotSent(reply: Reply): Boolean {
@@ -301,7 +320,7 @@ internal object DiLink5InstrumentFullSession {
     fun isSupportedSelection(startGeneration: Long? = null): Boolean {
         if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         val mode = readDaemonSavedMode(startGeneration)
-        return mode == OFF || mode == FULL
+        return mode == OFF || mode == SIMPLE || mode == FULL
     }
 
     fun isSelectionCurrent(context: Context, generation: Long, observeMode: (Int?) -> Unit): Boolean {
@@ -374,22 +393,22 @@ internal object DiLink5InstrumentFullSession {
 
         override fun readMode(): Int = readDaemonSavedMode()
 
-        override fun raiseSavedOffToFull(): Boolean {
+        override fun raiseSavedToFull(saved: Int): Boolean {
             val key = ClusterCommContract.INSTRUMENT_MODE_SETTING
             val settings = "/system/bin/settings"
-            // The pause lets the cluster service pass Full on before the Off write.
+            // The pause lets the cluster service pass Full on before the saved-mode write.
             return BoundedShell.run(
-                """[ "$($settings get global $key)" = "$OFF" ] && $settings put global $key $FULL && sleep 1""",
+                """[ "$($settings get global $key)" = "$saved" ] && $settings put global $key $FULL && sleep 1""",
                 BoundedShell.DEFAULT_DEADLINE_MS + 1_000L,
             ).ok()
         }
 
-        override fun restoreSavedOffIfFull(): Boolean {
+        override fun restoreSavedIfFull(saved: Int): Boolean {
             val key = ClusterCommContract.INSTRUMENT_MODE_SETTING
             // Recheck in the writing shell to narrow the race with the vehicle settings UI.
             val settings = "/system/bin/settings"
             return BoundedShell.run(
-                """[ "$($settings get global $key)" = "$FULL" ] && exec $settings put global $key $OFF""",
+                """[ "$($settings get global $key)" = "$FULL" ] && exec $settings put global $key $saved""",
                 BoundedShell.DEFAULT_DEADLINE_MS,
             ).ok()
         }
@@ -426,29 +445,35 @@ internal object DiLink5InstrumentFullSession {
             }
     }
 
-    internal fun ownerJournalValues(owner: Owner?): Map<String, String> = when {
-        owner == null -> mapOf(MARKER to "", WAKE_MARKER to "")
-        owner.savedFullWake -> mapOf(MARKER to "", WAKE_MARKER to owner.encode())
-        else -> mapOf(MARKER to owner.encode(), WAKE_MARKER to "")
+    private val JOURNAL_KEYS = listOf(MARKER, WAKE_MARKER, SIMPLE_MARKER)
+
+    private fun journalKey(owner: Owner): String = when {
+        owner.savedFullWake -> WAKE_MARKER
+        owner.savedSimple -> SIMPLE_MARKER
+        else -> MARKER
+    }
+
+    internal fun ownerJournalValues(owner: Owner?): Map<String, String> {
+        val key = owner?.let(::journalKey)
+        val encoded = owner?.encode().orEmpty()
+        return JOURNAL_KEYS.associateWith { if (it == key) encoded else "" }
     }
 
     internal fun loadOwner(projection: JSONObject?): Owner? {
-        val off = decodeJournalEntry(projection, MARKER, expectSavedFullWake = false)
-        val wake = decodeJournalEntry(projection, WAKE_MARKER, expectSavedFullWake = true)
-        check(off == null || wake == null) { "Multiple Instrument Full owners" }
-        return off ?: wake
+        val owners = JOURNAL_KEYS.mapNotNull { key -> decodeJournalEntry(projection, key)?.let { key to it } }.toMap()
+        // This build blanks all three keys in one write; only an older build sets another key beside a saved Simple.
+        // That owner is the newer one: the driver left Simple meanwhile, so the stale restore no longer applies.
+        val live = if (owners.size > 1) owners - SIMPLE_MARKER else owners
+        check(live.size <= 1) { "Multiple Instrument Full owners" }
+        return live.values.firstOrNull()
     }
 
-    private fun decodeJournalEntry(
-        projection: JSONObject?,
-        key: String,
-        expectSavedFullWake: Boolean,
-    ): Owner? {
+    private fun decodeJournalEntry(projection: JSONObject?, key: String): Owner? {
         val value = projection?.opt(key) ?: return null
         check(value is String) { "Invalid Instrument Full owner" }
         if (value.isEmpty()) return null
         val owner = checkNotNull(Owner.decode(value)) { "Invalid Instrument Full owner" }
-        check(owner.savedFullWake == expectSavedFullWake) { "Mismatched Instrument Full owner key" }
+        check(journalKey(owner) == key) { "Mismatched Instrument Full owner key" }
         return owner
     }
 
@@ -497,7 +522,7 @@ internal object DiLink5InstrumentFullSession {
         mode <= 0 -> RESULT_INSTRUMENT_GUARD_FAILED
         owner.savedFullWake -> if (mode == FULL) null else RESULT_INSTRUMENT_MODE_CHANGED
         owner.rebootRestore -> if (mode == FULL) null else RESULT_INSTRUMENT_MODE_CHANGED
-        mode == OFF -> null
+        mode == owner.savedMode -> null
         !owner.closing && mode == FULL -> RESULT_INSTRUMENT_ALREADY_FULL
         else -> RESULT_INSTRUMENT_MODE_CHANGED
     }

@@ -2805,7 +2805,7 @@
     "cluster_cast_unsupported_d50f": "Cluster cast isn't supported on this head unit (D50F): its cluster only exposes a background display that OverDrive can't show apps on.",
     "cluster_background_only": "OverDrive found the cluster background. A visible app or map display is needed to cast. For turn arrows, send a RoadSense destination to car navigation.",
     "container_unavailable": "DI5 OEM container service unavailable and no production projection display exists",
-    "select_instrument_mode": "Select Off or Full in the vehicle instrument navigation settings",
+    "select_instrument_mode": "Select Off, Simple or Full in the vehicle instrument navigation settings",
     "custom_layouts_no_hdmi": "Custom Layouts cannot use the HDMI map area",
     "open_factory_map": "Open the factory navigation map on the instrument cluster",
     "sealion7_activation_failed": "Could not activate the Sealion 7 instrument display",
