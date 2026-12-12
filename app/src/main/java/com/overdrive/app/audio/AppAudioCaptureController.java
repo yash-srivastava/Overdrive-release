@@ -131,9 +131,9 @@ public class AppAudioCaptureController {
     private static final int MSG_LISTENER_ONLY = 4;
     static final int MSG_PROBE = 5;
 
-    // Hold (AacIngestServer's class doc): while the daemon has no recorder (camera pipeline stopped) it answers
-    // HOLD, and the encoder gets no input, so no AAC is made only to be dropped. A lease: a HOLD lasts
-    // HOLD_LEASE_NANOS and is renewed by the answer to a PROBE sent every HOLD_PROBE_NANOS; RESUME, a missed
+    // Hold (AacIngestServer's class doc): while the daemon has no recorder (camera pipeline stopped), or with its
+    // opt-in while parked in P with nothing to record, it answers HOLD, and the encoder gets no input, so no AAC
+    // is made only to be dropped. A lease: a HOLD lasts HOLD_LEASE_NANOS and is renewed by the answer to a PROBE sent every HOLD_PROBE_NANOS; RESUME, a missed
     // answer or any error means encode. AudioRecord, the socket, the wake word and the listener stay up.
     static final int CONFIG_FLAG_CAN_HOLD = 1;
     static final int DAEMON_HOLD = 1;
@@ -1154,7 +1154,7 @@ public class AppAudioCaptureController {
         if (held != holding) {
             holding = held;
             if (!held) staleOutputs.set(STALE_OUTPUTS_AFTER_HOLD);
-            Log.i(TAG, held ? "Cabin audio encoder held: the daemon has no recorder"
+            Log.i(TAG, held ? "Cabin audio encoder held by the daemon"
                     : "Cabin audio encoder resumed");
         }
         return held;
