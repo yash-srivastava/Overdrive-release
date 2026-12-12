@@ -1001,7 +1001,22 @@
     "climate_preset_driver_seat_heat": "driver seat heating",
     "climate_preset_passenger_seat_heat": "passenger seat heating",
     "climate_preset_steering_heat": "steering wheel heating",
-    "airflow_mode_unsupported": "Airflow mode is not supported by this vehicle"
+    "airflow_mode_unsupported": "Airflow mode is not supported by this vehicle",
+    "camp_switch_off_failed": "Camp mode could not switch off some lights. Check the car.",
+    "camp_restore_failed": "Camp mode could not switch some lights back on. It will try again.",
+    "camp_restart_failed": "V2L did not come back on after a restart.",
+    "camp_restart_limit": "V2L did not come back on after three tries, so camp mode has stopped trying.",
+    "camp_soc_low": "The battery is below {0}%, so V2L will stop when its timer ends.",
+    "camp_soc_unknown": "The battery level cannot be read, so V2L will stop when its timer ends.",
+    "camp_adapter_unknown": "The V2L adapter does not read as plugged in, so V2L was not started again.",
+    "camp_aux_low": "The 12 V battery is low, so camp mode has stopped checking for V2L until the car is next switched on.",
+    "camp_park_unknown": "The car has not confirmed it is on and in Park, so nothing is switched off.",
+    "camp_socket_soc_low": "The battery is below {0}%. The engine may start to keep the socket going.",
+    "camp_both_v2l_off": "V2L is off. Camp mode starts it once each time the car goes into Park, so switch V2L on to have it back now.",
+    "camp_car_off_disarmed": "The car is off, so camp mode switched itself off. Turn it on again with the car on when you need it.",
+    "camp_disarm_failed": "The car is off, but camp mode could not switch itself off. Switch it off here.",
+    "camp_battery_floor_title": "Camp battery low",
+    "camp_battery_floor_body": "The battery is at {0}%, below your camp level of {1}%. The engine may start to keep the tray socket going."
   },
   "automation": {
     "lock": "Lock Vehicle",

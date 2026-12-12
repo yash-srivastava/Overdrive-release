@@ -63,6 +63,8 @@ import java.util.Map;
  *   POST /api/vehicle/ac-charge-current-limit  — { state: 1..5 } SDK_ONLY, readback verified
  *   GET  /api/vehicle/v2l                      — { state, adapterConnected, remainingMinutes }
  *   POST /api/vehicle/v2l                      — { action: start|stop } SDK_ONLY, parked only
+ *   GET  /api/vehicle/camp                     camp mode: V2L status plus camp settings and state
+ *   POST /api/vehicle/camp                     camp mode settings, any subset; saves, runs one pass
  */
 public class VehicleControlApiHandler {
 
@@ -593,6 +595,17 @@ public class VehicleControlApiHandler {
         }
         if (cleanPath.equals(V2lApiHandler.PATH) && method.equals("POST")) {
             V2lApiHandler.handleAction(body, out);
+            return true;
+        }
+
+        // Camp mode, see CampApiHandler: the GET reads only; the POST saves settings behind
+        // the step up lock and never starts or stops V2L itself.
+        if (cleanPath.equals(CampApiHandler.PATH) && method.equals("GET")) {
+            CampApiHandler.handleGet(out);
+            return true;
+        }
+        if (cleanPath.equals(CampApiHandler.PATH) && method.equals("POST")) {
+            CampApiHandler.handlePost(body, out);
             return true;
         }
 

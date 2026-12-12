@@ -3219,6 +3219,7 @@ public class BydDataCollector {
             activateCallbackPublication();
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            CampMode.start(this);
             reconcilePersistedDaemonEnergyState();
             logger.info("=== BYD Data Collector Ready (DI5 bridge consumer) ===");
             return;
@@ -3314,6 +3315,7 @@ public class BydDataCollector {
         if (!isDiLink5ProducerActive()) {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            CampMode.start(this);
         }
 
         // Callbacks are active before the final charging read. A FINISHED edge delivered while
