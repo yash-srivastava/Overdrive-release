@@ -243,6 +243,7 @@ public final class DiLink5AssistOffApplier {
         DiLink5AssistOffStatus status = new DiLink5AssistOffStatus(
                 cycle, accGeneration, trigger, e.modelId, System.currentTimeMillis(), e.profile);
         File statusFile = resolveStatusFile(context);
+        status.retainPreviousCycle(statusFile);
         logger.info("DI5 assist-off: cycle " + cycle + " (" + trigger + ") model=" + e.modelId
                 + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : ""));
         publish(statusFile, status);
@@ -321,6 +322,8 @@ public final class DiLink5AssistOffApplier {
             Motion motion = DiLink5AssistOffPlan.motion(speed, gear);
             String evidence = DiLink5AssistOffPlan.describeMotion(speed, gear);
             boolean whileDriving = e.whileDriving();
+            status.recordReadinessPoll(SystemClock.elapsedRealtime(), adapterReady, lastCpd,
+                    speed, gear, whileDriving);
             if (DiLink5AssistOffPlan.motionEndsRun(motion, whileDriving)) {
                 endRun(status, statusFile, evidence
                         + " during the readiness wait; no further writes this cycle");

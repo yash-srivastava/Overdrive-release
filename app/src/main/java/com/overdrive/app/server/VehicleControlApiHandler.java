@@ -141,9 +141,6 @@ public class VehicleControlApiHandler {
     private static final String BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id";
     private static final Object IVI_REBOOT_LOCK = new Object();
 
-    /** Upper bound for the assist-off status file; anything larger is treated as corrupt. */
-    private static final long DI5_ASSIST_OFF_STATUS_MAX_BYTES = 64L * 1024L;
-
     /**
      * GET /api/vehicle/di5-assist-off — diagnostics for the opt-in DiLink 5 assist-off profile.
      * The applier runs in the app process and publishes its per-cycle status into the app's
@@ -170,7 +167,7 @@ public class VehicleControlApiHandler {
         response.put("cameraMode",
                 com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode());
         JSONObject status = com.overdrive.app.byd.assist.DiLink5AssistOffStatus
-                .readLatest(DI5_ASSIST_OFF_STATUS_MAX_BYTES);
+                .readLatest();
         response.put("status", status == null ? JSONObject.NULL : status);
         response.put("statusFile",
                 com.overdrive.app.byd.assist.DiLink5AssistOffStatus.daemonReadCandidates()[0]
