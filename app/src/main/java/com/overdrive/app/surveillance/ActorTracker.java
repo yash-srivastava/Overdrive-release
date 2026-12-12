@@ -566,6 +566,8 @@ public final class ActorTracker {
 
         // Dwell at current peak proximity
         long peakProxStartWallMs = 0;
+        // Longest continuous dwell seen at the current peakProximity.
+        long maxPeakDwellMs = 0;
 
         Track(long id, ClassGroup g, int quadrant) {
             this.actorId = id;
@@ -812,6 +814,7 @@ public final class ActorTracker {
                     || prox.ordinal() < peakProximity.ordinal()) {
                 peakProximity = prox;
                 peakProxStartWallMs = wallNowMs;
+                maxPeakDwellMs = 0;
                 // Refresh peakBbox + its crop space whenever proximity
                 // upgrades (got closer). The thumbnail capture rule is
                 // "the moment threat was highest", and a closer actor
@@ -903,6 +906,7 @@ public final class ActorTracker {
             }
 
             long dwellMs = wallNowMs - peakProxStartWallMs;
+            if (prox == peakProximity) maxPeakDwellMs = Math.max(maxPeakDwellMs, dwellMs);
             int staticThreshold = (classGroup == ClassGroup.VEHICLE)
                     ? STATIC_FRAMES_NEEDED_VEHICLE : STATIC_FRAMES_NEEDED;
             Severity sev = SeverityClassifier.classify(classGroup, prox, peakProximity,
@@ -1050,7 +1054,7 @@ public final class ActorTracker {
                     && peakProximity != Proximity.UNKNOWN) {
                 Severity proxSev = SeverityClassifier.classify(
                         classGroup, peakProximity, peakProximity,
-                        trend, isStatic, 0L);
+                        trend, isStatic, maxPeakDwellMs);
                 if (proxSev.ordinal() > effSeverity.ordinal()) {
                     effSeverity = proxSev;
                 }

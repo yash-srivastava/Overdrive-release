@@ -879,6 +879,7 @@ public class SurveillanceApiHandler {
             config.put("detectionZone", sentryConfig.getDetectionZone());
             config.put("loiteringTime", sentryConfig.getLoiteringTimeSeconds());
             config.put("approachTrigger", sentryConfig.getApproachTriggerSeconds());
+            config.put("criticalDwell", sentryConfig.getCriticalDwellSeconds());
             boolean[] cameras = sentryConfig.getCameraEnabled();
             config.put("cameraFront", cameras[0]);
             config.put("cameraRight", cameras[1]);
@@ -1051,6 +1052,7 @@ public class SurveillanceApiHandler {
             config.put("detectionZone", "normal");
             config.put("loiteringTime", 3);
             config.put("approachTrigger", 2);
+            config.put("criticalDwell", 0);
             config.put("cameraFront", true);
             config.put("cameraRight", true);
             config.put("cameraLeft", true);
@@ -2119,6 +2121,12 @@ public class SurveillanceApiHandler {
                 int seconds = configJson.optInt("approachTrigger", 2);
                 sentryConfig.setApproachTriggerSeconds(seconds);
                 if (sentry != null) sentry.setV2ApproachTrigger(seconds);
+                configChanged = true;
+            }
+            if (configJson.has("criticalDwell")) {
+                int seconds = configJson.optInt("criticalDwell", 0);
+                sentryConfig.setCriticalDwellSeconds(seconds);
+                if (sentry != null) sentry.setCriticalDwell(seconds);
                 configChanged = true;
             }
             if (configJson.has("shadowFilter")) {

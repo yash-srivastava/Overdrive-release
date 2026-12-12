@@ -852,6 +852,21 @@
                         </div>
                         <div class="setting-hint" id="approachTriggerHint" data-i18n="surveillance.approach_trigger_hint">Set to Off to require the full loitering time for every event. Lower values record walk-ups faster (only fires when the AI sees a real person/vehicle).</div>
 
+                        <!-- Critical Dwell -->
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.critical_dwell">Critical Dwell</div>
+                                <div class="setting-desc" data-i18n="surveillance.critical_dwell_desc">How long a person must stay very close to the car before the event is Critical</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="criticalDwellValue">Instant</span>
+                                    <input type="range" class="slider" id="criticalDwellSlider" min="0" max="10" value="0" oninput="SurvSettings.updateCriticalDwell(this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-hint" id="criticalDwellHint" data-i18n="surveillance.critical_dwell_hint">Raise it when the car is parked along a busy sidewalk: people walking past stay at Alert, someone who stops at the car still becomes Critical.</div>
+
                         <!-- Shadow Filter -->
                         <div class="setting-row">
                             <div class="setting-info">
