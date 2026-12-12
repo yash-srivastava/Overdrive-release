@@ -78,6 +78,30 @@ public final class NotificationGate {
         return shouldTelegram(maxSeverity(actors), cfg);
     }
 
+    /**
+     * Severity floor for an event the engine recorded on motion evidence alone.
+     * Raises NOTICE to ALERT only when the motion is genuinely unresolved
+     * (no classified, non-static actor) or the trigger was a trusted HIGH
+     * loiter at MID/NEAR range. When YOLO classified an actor, its own severity
+     * stands: the trigger's distance estimate (bbox height, fisheye-warped)
+     * must not promote a passing car or similar to ALERT. Never lowers a severity.
+     *
+     * @param actorSeverity        severity derived from the actors ({@link #maxSeverity})
+     * @param classifiedActors     classified, non-static actors that count toward the notification
+     * @param strongThreatTrigger  trigger was trusted-HIGH close, NEAR or MID+approaching
+     * @param trustedHighClose     trigger was a trusted-HIGH loiter at MID/NEAR (subset of the above)
+     */
+    public static Actor.Severity applyMotionEvidenceFloor(Actor.Severity actorSeverity,
+                                                          int classifiedActors,
+                                                          boolean strongThreatTrigger,
+                                                          boolean trustedHighClose) {
+        if (actorSeverity != Actor.Severity.NOTICE) return actorSeverity;
+        if (trustedHighClose || (strongThreatTrigger && classifiedActors == 0)) {
+            return Actor.Severity.ALERT;
+        }
+        return actorSeverity;
+    }
+
     public static Actor.Severity maxSeverity(java.util.List<Actor> actors) {
         if (actors == null || actors.isEmpty()) return Actor.Severity.NOTICE;
         Actor.Severity max = Actor.Severity.NOTICE;

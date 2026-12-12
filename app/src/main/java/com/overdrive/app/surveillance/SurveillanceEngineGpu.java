@@ -1427,7 +1427,14 @@ public class SurveillanceEngineGpu {
     // reset in startRecording. Deliberately NARROW: only trusted-HIGH or
     // NEAR/approaching triggers set it — plain LOW/MEDIUM passing motion stays
     // NOTICE so we don't flood the user with Alerts for distant passers-by.
+    // The floor only applies when no actor was classified (see
+    // NotificationGate.applyMotionEvidenceFloor); a classified actor keeps its own severity.
     private volatile boolean eventTriggerWasStrongThreat = false;
+    // Subset of the latch above: the trigger was a trusted-HIGH loiter at MID/NEAR.
+    // Unlike NEAR/approaching (distance from bbox height, unreliable on fisheye),
+    // this is backed by coherent motion or an in-zone person tracker, so it keeps
+    // flooring to ALERT even when YOLO classified an actor at NOTICE.
+    private volatile boolean eventTriggerWasTrustedHighClose = false;
     private volatile float   eventMaxLuma = 0f;                  // brightest quadrant meanLuma seen while recording
     private volatile float   eventMinLuma = Float.MAX_VALUE;     // darkest non-black quadrant meanLuma seen while recording
     // NIGHT-path discriminators (luma-free, YOLO-free) for the dark-scene discard.
@@ -4726,6 +4733,9 @@ public class SurveillanceEngineGpu {
                                             && prox.trend == DistanceEstimator.Trend.APPROACHING));
                             if (trustedHighClose || closeProximity) {
                                 eventTriggerWasStrongThreat = true;
+                            }
+                            if (trustedHighClose) {
+                                eventTriggerWasTrustedHighClose = true;
                             }
                             }
                         }
@@ -8557,6 +8567,26 @@ public class SurveillanceEngineGpu {
                 liveSnap, lastActors, snapshotSceneryIds(liveSnap), currentEventFile, null);
     }
 
+    /**
+     * Final-notification severity floor shared by the push and Telegram paths so the
+     * two cannot drift. The decision itself is {@code NotificationGate.applyMotionEvidenceFloor};
+     * this only feeds it the event latches and logs the reason when it raises NOTICE.
+     */
+    private Actor.Severity applyMotionEvidenceFloor(String caller, Actor.Severity actorSev,
+                                                    int classifiedActors) {
+        Actor.Severity out = com.overdrive.app.notifications.NotificationGate
+                .applyMotionEvidenceFloor(actorSev, classifiedActors,
+                        eventTriggerWasStrongThreat, eventTriggerWasTrustedHighClose);
+        if (out != actorSev) {
+            logger.info(caller + ": flooring severity " + actorSev + "->" + out + " ("
+                    + (eventTriggerWasTrustedHighClose
+                            ? "trusted-high close trigger"
+                            : "strong-threat trigger, no classified actor")
+                    + ", classifiedActors=" + classifiedActors + ")");
+        }
+        return out;
+    }
+
     /** Snapshot variant (audit R8-2 / ExtC-3): consumes the caller's actor
      *  union, live-actor list, scenery verdicts and event file so no live
      *  shared field is read after stopRecording's early clears. */
@@ -8585,19 +8615,9 @@ public class SurveillanceEngineGpu {
         java.util.List<Actor> snap = snapIn != null
                 ? snapIn : java.util.Collections.<Actor>emptyList();
         Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
-        // MOTION-EVIDENCE SEVERITY FLOOR (notification fix) — mirror of
-        // publishMotionFinal. A YOLO-less event (0 actors) collapses to the
-        // NOTICE floor, so a trusted-HIGH / NEAR / approaching trigger the engine
-        // recorded without YOLO would otherwise be gated by the Telegram Notice
-        // tier (off by default) and never reach the chat. Floor to ALERT so the
-        // real approach routes through the Alert tier + header. Only ever raises
-        // NOTICE→ALERT; a real ALERT/CRITICAL actor is untouched. Gated on the
-        // same narrow eventTriggerWasStrongThreat latch.
-        if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
-            peakSev = Actor.Severity.ALERT;
-        }
         peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "sendFinalTelegramNotification");
         int persons = 0, vehicles = 0, bikes = 0, animals = 0;
+        int classifiedActors = 0;
         Actor.Proximity closest = null;
         Actor threat = null;
         // One stable scenery verdict for the whole loop — snapshotted by the
@@ -8617,6 +8637,7 @@ public class SurveillanceEngineGpu {
             // Drop the low-conf FAR NOTICE FP so the caption count agrees with the
             // card + hero (both suppress it). See isLowConfFarNotice.
             if (isLowConfFarNotice(a)) continue;
+            classifiedActors++;
             switch (a.classGroup) {
                 case PERSON:  persons++;  break;
                 case VEHICLE: vehicles++; break;
@@ -8633,6 +8654,7 @@ public class SurveillanceEngineGpu {
                 threat = a;
             }
         }
+        peakSev = applyMotionEvidenceFloor("sendFinalTelegramNotification", peakSev, classifiedActors);
         // ALL-SCENERY POOL ⇒ don't name the parked car; pickHero returns null for
         // this pool and the photo degrades to a bare MP4 keyframe. See the same
         // guard in sendRichMotionNotifications. Counts stay (inventory).
@@ -9549,26 +9571,6 @@ public class SurveillanceEngineGpu {
             java.util.List<Actor> snap = snapIn != null
                     ? snapIn : java.util.Collections.<Actor>emptyList();
             Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
-            // MOTION-EVIDENCE SEVERITY FLOOR (notification fix). maxSeverity()
-            // returns the NOTICE floor when the event classified 0 actors (YOLO
-            // unloaded, or the subject was too dark/distant/close/fisheye-warped
-            // for the CPU model — the exact 0-actor timelines seen in field logs).
-            // In that case eventPeakSeverity is still null and this final push
-            // would go out as bare NOTICE, even though the RECORDING was committed
-            // on a trusted-HIGH loiter or a NEAR/approaching proximity signal the
-            // engine trusts enough to record without YOLO. Floor to ALERT so that
-            // real, YOLO-invisible approach routes to surveillance.motion.alert
-            // (a tier on by default) instead of being silently swallowed at the
-            // NOTICE tier a cautious user may have muted. Gated on the narrow
-            // eventTriggerWasStrongThreat latch (trusted-HIGH / NEAR / approaching
-            // only), so plain LOW/MEDIUM passing motion still pushes as NOTICE.
-            // Only ever RAISES NOTICE→ALERT; a genuine ALERT/CRITICAL from a real
-            // actor is left untouched.
-            if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
-                logger.info("publishMotionFinal: flooring severity NOTICE→ALERT "
-                        + "(strong-threat trigger, 0 YOLO actors classified)");
-                peakSev = Actor.Severity.ALERT;
-            }
             final Actor.Severity sevBeforeImpact = peakSev;
             peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "publishMotionFinal");
             // Web-push delivery is governed by TWO gates, in order:
@@ -9597,6 +9599,7 @@ public class SurveillanceEngineGpu {
             // them from counts so the notification reads "1 person near front
             // camera" — not "1 person, 2 vehicles".
             int persons = 0, vehicles = 0, bikes = 0, animals = 0;
+            int classifiedActors = 0;
             Actor.Proximity closest = null;
             // Threat actor = highest-severity, then best class rank
             // (person > bike > vehicle > animal).
@@ -9626,6 +9629,7 @@ public class SurveillanceEngineGpu {
                 // Drop the low-conf FAR NOTICE FP so the push count agrees with the
                 // card + hero (both suppress it). See isLowConfFarNotice.
                 if (isLowConfFarNotice(a)) continue;
+                classifiedActors++;
                 switch (a.classGroup) {
                     case PERSON:  persons++;  break;
                     case VEHICLE: vehicles++; break;
@@ -9656,6 +9660,7 @@ public class SurveillanceEngineGpu {
             // (a missed notification is far worse than a mismatched title). Counts are
             // likewise untouched — they remain an inventory of what was classified.
             final boolean threatClassified = (threat != null);
+            peakSev = applyMotionEvidenceFloor("publishMotionFinal", peakSev, classifiedActors);
             final Actor camAnchor = threat;
             if (threat != null && isScenery(threat, sceneryIds)) {
                 threat = null;
@@ -9855,7 +9860,7 @@ public class SurveillanceEngineGpu {
             //       bike/animal actually seen), OR
             //   (b) the trigger itself was a strong threat the engine trusts
             //       without YOLO (eventTriggerWasStrongThreat: trusted-HIGH loiter
-            //       / NEAR / approaching — already floored to ALERT above).
+            //       / NEAR / approaching — floored to ALERT when no actor was classified).
             // A 0-actor event from plain or untrusted motion (distant/stable
             // passing-by, shadow, foliage — the ~80%-of-events bulk that floods
             // a parked car) is NOT pushed: it stays in the Log for review but
@@ -11252,6 +11257,7 @@ public class SurveillanceEngineGpu {
         eventYoloSawRawDetections = false;
         eventTriggerWasAiTimeout = false;
         eventTriggerWasStrongThreat = false;
+        eventTriggerWasTrustedHighClose = false;
         eventMaxLuma = 0f;
         eventMinLuma = Float.MAX_VALUE;
         eventEverSawCoherentMotion = false;
