@@ -367,7 +367,7 @@
             +     '<div class="ev-power-status"><span class="ev-power-val" id="evPower">-- kW</span></div>'
             +   '</div>'
             +   '<div class="ev-soh-row" id="evSohRow" style="display:none;">'
-            +     '<span class="ev-soh-label">SOH</span>'
+            +     '<span class="ev-soh-label" data-i18n="vehicle.soh_label">Battery health</span>'
             +     '<span class="ev-soh-val" id="evSohValue">--%</span>'
             +   '</div>'
             +   '<div class="ev-personalized-range" id="evPersonalizedRow" style="display:none;">'

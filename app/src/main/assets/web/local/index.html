@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/app-shell.js?v=39"></script>
     <link rel="stylesheet" href="../shared/leaflet.css">
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
@@ -2930,7 +2930,7 @@
                         </div>
                         <div class="dash-mini-bar" aria-hidden="true"><i id="dashChargeSocBar"></i></div>
                         <div class="dash-metric-grid dash-metric-grid--4">
-                            <div class="dash-metric"><span data-i18n="charge.metric_soc">SoC</span><strong id="dashChargeSoc">--</strong></div>
+                            <div class="dash-metric"><span data-i18n="charge.metric_soc">Battery level</span><strong id="dashChargeSoc">--</strong></div>
                             <div class="dash-metric"><span data-i18n="charge.metric_power">Power</span><strong id="dashChargePower">--</strong></div>
                             <div class="dash-metric"><span data-i18n="charge.metric_session">Session</span><strong id="dashChargeKwh">--</strong></div>
                         </div>
@@ -2981,7 +2981,7 @@
                             <div class="dash-metric"><span id="dashRangeLabel" data-i18n="dashboard.metric_range"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M9 19h4a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h2"/></svg>Range</span><strong id="dashRange">--</strong><small id="dashRangeBreakdown" style="display:none"></small></div>
                             <!-- PHEV-only; unhidden when /api/status carries range.fuelPercent -->
                             <div class="dash-metric" id="dashFuelMetric" style="display:none"><span data-i18n="vehicle.fuel"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M2 22h12"/><path d="M13 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V9l-3-3"/><path d="M5 8h6"/></svg>Fuel</span><strong id="dashFuel">--</strong></div>
-                            <div class="dash-metric"><span><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg>12V</span><strong id="dash12v">--</strong></div>
+                            <div class="dash-metric"><span data-i18n="dashboard.metric_12v_battery"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg>12V battery</span><strong id="dash12v">--</strong></div>
                             <div class="dash-metric" id="dashPowerMetric"><span data-i18n="dashboard.metric_power"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Power</span><strong id="dashAcc">--</strong></div>
                             <div class="dash-connectivity-metrics">
                                 <!-- Value = SSID / Mobile Data / Ethernet; small = IPv4, then Wi-Fi dBm, when known.

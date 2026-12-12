@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#007A62">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/app-shell.js?v=39"></script>
     <!--
       Bottom-tab manifest for Charging. Tabs apply to the LIST VIEW only;
       the DETAIL VIEW (#chargingDetail) is a sequential drill-in and ignores
@@ -1297,7 +1297,7 @@
                                 <canvas id="socCircleCanvas" width="112" height="112" data-css-size="112" aria-hidden="true"></canvas>
                                 <div class="dashboard-soc-gauge-copy">
                                     <strong class="dashboard-soc-gauge-value" id="socCircleValue">--</strong>
-                                    <span class="dashboard-soc-gauge-label" data-i18n="charge.hero_soc">State of charge</span>
+                                    <span class="dashboard-soc-gauge-label" data-i18n="charge.hero_soc">Battery level</span>
                                 </div>
                             </div>
                             <div class="dashboard-soc-meta">
@@ -1308,7 +1308,7 @@
                                 <span class="dashboard-soc-meta-divider"></span>
                                 <span class="dashboard-soc-meta-item">
                                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.2-4.35-9.55-8.22C.3 9.24 2.25 5 6.35 5A5.14 5.14 0 0 1 12 8.09 5.14 5.14 0 0 1 17.65 5c4.1 0 6.05 4.24 3.9 7.78C19.2 16.65 12 21 12 21Z"/></svg>
-                                    <span id="socSohValue">SOH --</span>
+                                    <span id="socSohValue">Health --</span>
                                 </span>
                             </div>
                         </div>
@@ -1345,7 +1345,7 @@
                     </div>
                     <details class="ch-estimate-disclosure" data-tab="stats" id="statsEstimateDisclosure" style="display:none;">
                         <summary data-i18n="charge.estimated_values">Estimated values</summary>
-                        <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery/SOC changes and the configured tariff. Peak power is shown only from real power samples.</p>
+                        <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery level changes and the configured tariff. Peak power is shown only from real power samples.</p>
                     </details>
 
                     <!-- SoC over time (Stats tab) -->
@@ -1353,7 +1353,7 @@
                         <div class="ch-card-head">
                             <h3 class="stats-card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 1h6v3"/><path d="M9 14h6"/></svg>
-                                <span data-i18n="charge.chart_soc_title">State of charge over time</span>
+                                <span data-i18n="charge.chart_soc_title">Battery level over time</span>
                             </h3>
                             <div class="filter-tabs ch-period-tabs" id="socPeriodTabs">
                                 <button class="filter-tab" data-hours="24" onclick="CHARGING.socPeriod(24, this)" data-i18n="charge.period_24h">24h</button>
@@ -1482,7 +1482,7 @@
                         </div>
                         <details class="ch-estimate-disclosure" id="summaryEstimateDisclosure" style="display:none;">
                             <summary data-i18n="charge.estimated_values">Estimated values</summary>
-                            <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery/SOC changes and the configured tariff. Peak power is shown only from real power samples.</p>
+                            <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery level changes and the configured tariff. Peak power is shown only from real power samples.</p>
                         </details>
                     </div>
 
@@ -1749,7 +1749,7 @@
                         </div>
                         <div class="ch-detail-overview-item ch-detail-overview-item--soc">
                             <svg class="ch-detail-overview-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="17" rx="2"/><path d="M9 2h6v3M9 10h6M9 14h6"/></svg>
-                            <div class="ch-detail-overview-copy"><div class="ch-detail-soc-top"><div class="ch-detail-kicker" data-i18n="charge.hero_soc">State of charge</div><div class="ch-detail-caption" id="detailSocCaption">Start → End</div></div><div class="ch-detail-value" id="detailSocValue">--</div><div class="ch-detail-soc-track"><span class="ch-detail-soc-fill" id="detailSocFill"></span></div></div>
+                            <div class="ch-detail-overview-copy"><div class="ch-detail-soc-top"><div class="ch-detail-kicker" data-i18n="charge.hero_soc">Battery level</div><div class="ch-detail-caption" id="detailSocCaption">Start → End</div></div><div class="ch-detail-value" id="detailSocValue">--</div><div class="ch-detail-soc-track"><span class="ch-detail-soc-fill" id="detailSocFill"></span></div></div>
                         </div>
                         <div class="ch-detail-overview-item ch-detail-overview-item--location" id="detailLocRow" style="display:none;">
                             <svg class="ch-detail-overview-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>
@@ -1824,7 +1824,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=59"></script>
+    <script src="../shared/charging.js?v=60"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');
