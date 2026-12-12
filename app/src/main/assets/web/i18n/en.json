@@ -3071,6 +3071,8 @@
     "watched_clip": "Watched",
     "unwatched_clip": "Unwatched",
     "mark_all_watched": "Mark all watched",
+    "mark_all_watched_confirm_title": "Mark every recording as watched?",
+    "mark_all_watched_confirm_body": "This clears the unwatched mark on every recording, on every page. It can't be undone.",
     "marking_all_watched": "Marking…",
     "mark_all_watched_progress": "Marking {done}/{total}…",
     "mark_all_watched_none": "No unwatched recordings found.",

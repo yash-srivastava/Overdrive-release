@@ -2791,6 +2791,17 @@ BYD.events = {
         const button = document.getElementById('eventsMarkAllWatched');
         if (!button || this._markAllWatchedBusy) return;
         this._markAllWatchedBusy = true;
+        // It covers every recording and can't be undone, so ask first.
+        const ok = await BYD.utils.confirmDialog({
+            title: BYD.i18n.t('events.mark_all_watched_confirm_title'),
+            body: BYD.i18n.t('events.mark_all_watched_confirm_body'),
+            confirmLabel: BYD.i18n.t('events.mark_all_watched'),
+            cancelLabel: BYD.i18n.t('common.cancel')
+        });
+        if (!ok) {
+            this._markAllWatchedBusy = false;
+            return;
+        }
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
         button.textContent = BYD.i18n.t('events.marking_all_watched');
