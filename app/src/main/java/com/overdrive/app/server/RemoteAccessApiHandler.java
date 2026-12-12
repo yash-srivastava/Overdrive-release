@@ -2,8 +2,10 @@ package com.overdrive.app.server;
 
 import android.os.SystemClock;
 import com.overdrive.app.byd.BydDataCollector;
+import com.overdrive.app.byd.CarSvcTelemetry;
 import com.overdrive.app.byd.DiLink5LockRail;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
+import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.remote.RemoteDevViewBridgeAuth;
 import com.overdrive.app.remoteaccess.ProximityEvaluator;
 import com.overdrive.app.remoteaccess.BluetoothConnectionEvidence;
@@ -18,6 +20,13 @@ import com.overdrive.app.remoteaccess.KeyFobEventEvaluator;
 import com.overdrive.app.remoteaccess.KeyFobPresenceEvaluator;
 import com.overdrive.app.remoteaccess.ProximitySafeZonePolicy;
 import com.overdrive.app.remoteaccess.VehiclePowerReader;
+import com.overdrive.app.remoteaccess.PoweredParkedVisit;
+import com.overdrive.app.remoteaccess.PoweredParkedRelock;
+import com.overdrive.app.monitor.DiLink5IgnitionEvidence;
+import com.overdrive.app.remoteaccess.AcParkedProximity;
+import com.overdrive.app.remoteaccess.Sealion7Preheat;
+import com.overdrive.app.remoteaccess.PreheatArrival;
+import com.overdrive.app.remoteaccess.PreheatSessionClaim;
 import com.overdrive.app.remoteaccess.BluetoothPlatformSupport;
 import com.overdrive.app.remoteaccess.KeyFobAccessMonitor;
 import com.overdrive.app.byd.BydVehicleData;
@@ -143,6 +152,12 @@ public final class RemoteAccessApiHandler {
     // Receipt time of the latest authenticated phone observation, accepted or not. It proves only
     // that the app-process collector is alive; ProximityCollectorWatchdog restarts it when silent.
     private static volatile long lastObservationRelayElapsedMs = -1;
+    private static final PoweredParkedRelock POWERED_RELOCK = new PoweredParkedRelock(
+            com.overdrive.app.util.ScratchRoot.file("od_powered_parked_relock"),
+            com.overdrive.app.power.AdbRecoveryLease.currentBootId(),
+            detail -> com.overdrive.app.daemon.CameraDaemon.log("Proximity: powered relock " + detail));
+    private static String poweredCabinAccess = "unavailable";
+    private static volatile boolean lastObservedPreheat;
     private static volatile int lastObservedPower = BydVehicleData.UNAVAILABLE;
     // The camera daemon alone owns this latch: it is set only after a phone walk-away
     // lock is confirmed and is cleared by power-on, a door edge, or a settings reset.
@@ -183,6 +198,7 @@ public final class RemoteAccessApiHandler {
     // B5: door and lid edges (open or close) for the key search's entry hold, kept apart from the
     // switch-off carry's quiet window so registering it early changes nothing there.
     private static volatile long lastEntryDoorEdgeElapsed = -1;
+    private static String lastPoweredSeatDiagnostic;
     private static volatile boolean entryDoorObserverRegistered;
     // Last state per area (-1: none yet): a repeated report of the same state is not an edge.
     private static final java.util.concurrent.atomic.AtomicIntegerArray ENTRY_DOOR_STATES = entryDoorStates();
@@ -289,6 +305,7 @@ public final class RemoteAccessApiHandler {
                     // The log line below still reports the job.
                 }
             } finally {
+                decision.discardUnconfirmedPoweredWrite();
                 done = true;
                 com.overdrive.app.daemon.CameraDaemon.log(DiLink5GateActuationPolicy.confirmJobLogLine(action,
                         lastResult, path, SystemClock.elapsedRealtime() - startedAt, supersededBy));
@@ -297,6 +314,14 @@ public final class RemoteAccessApiHandler {
     }
     private static final class PhoneState {
         final JSONObject profile;
+        final PoweredParkedVisit poweredVisit;
+        final ProximityEvaluator poweredEvaluator;
+        long poweredVisitId;
+        long poweredProofMs = -1;
+        long ownedUnlockEdge;
+        long poweredDisconnectedSince = -1;
+        long lastPoweredConnection = -1;
+        boolean poweredPeerAway;
         final ProximityEvaluator evaluator;
         final ArrayDeque<long[]> calibration = new ArrayDeque<>();
         JSONObject signal;
@@ -305,7 +330,12 @@ public final class RemoteAccessApiHandler {
         long sourceSequence;
         long stateSequence;
         long satisfiedEpisodeId;
+        long preheatSession;
+        long satisfiedPreheatSession;
+        boolean usingPreheatArrival;
+        final PreheatArrival preheatArrival;
         String lastDiagnostic = "";
+        String lastConnectionTransition = "";
         long nextDiagnosticAt;
         // 18 Oct multi-phone bookkeeping (daemon side; survives evaluator resets and signal revocation).
         long generationStartedElapsedMs = -1;   // first accepted observation of the current source instance
@@ -317,7 +347,11 @@ public final class RemoteAccessApiHandler {
         long adoptInstanceUntilElapsedMs = -1;  // M2: a retained phone adopts a restarted source instance until then
         PhoneState(JSONObject profile, JSONObject settings) throws Exception {
             this.profile = new JSONObject(profile.toString());
-            evaluator = new ProximityEvaluator(RemoteAccessSettings.evaluatorConfig(settings, profile),
+            poweredVisit = new PoweredParkedVisit(profile.getString("address"), POWERED_RELOCK);
+            ProximityEvaluator.Config signalConfig = RemoteAccessSettings.evaluatorConfig(settings, profile);
+            preheatArrival = new PreheatArrival(signalConfig);
+            poweredEvaluator = new ProximityEvaluator(signalConfig, true);
+            evaluator = new ProximityEvaluator(signalConfig,
                     requireAwayBeforeDisconnect);
             signal = emptySignal(settings.optBoolean("enabled") && profile.optBoolean("enabled")
                     ? "waiting_for_phone" : "disabled")
@@ -455,6 +489,11 @@ public final class RemoteAccessApiHandler {
                 // Unrelated rule saves cannot overwrite a shared radio choice
                 // made on another page while this request was being validated.
                 if (!patch.has("keepBluetoothOn")) persisted.remove("keepBluetoothOn");
+                // Omitted cloud choices may have been changed by another settings request.
+                if (!patch.has(RemoteAccessSettings.CLOUD_FALLBACK_KEY)) persisted.remove(RemoteAccessSettings.CLOUD_FALLBACK_KEY);
+                if (!patch.has(Sealion7Preheat.CLOUD_SETTING)) persisted.remove(Sealion7Preheat.CLOUD_SETTING);
+                if (!RemoteAccessSettings.shouldWritePoweredReturnConsent(current, patch, next))
+                    persisted.remove(RemoteAccessSettings.POWERED_RETURN_UNLOCK);
                 if (!UnifiedConfigManager.updateSection(RemoteAccessSettings.SECTION, persisted))
                     throw new IllegalStateException("Settings could not be saved");
                 next = RemoteAccessSettings.read();
@@ -466,6 +505,9 @@ public final class RemoteAccessApiHandler {
                 // Persist a revoked generation if the app failed to accept it.
                 next.put("enabled", false).put("revision", next.optLong("revision") + 1);
                 next.remove("keepBluetoothOn");
+                next.remove(RemoteAccessSettings.CLOUD_FALLBACK_KEY);
+                next.remove(Sealion7Preheat.CLOUD_SETTING);
+                next.remove(RemoteAccessSettings.POWERED_RETURN_UNLOCK);
                 UnifiedConfigManager.updateSection(RemoteAccessSettings.SECTION, next);
                 next = RemoteAccessSettings.read();
                 synchronized (STATE) { reset(next); event("error", "Monitoring could not start; master switch is off"); }
@@ -554,7 +596,11 @@ public final class RemoteAccessApiHandler {
                     .put("reason", "service_mode").toString());
             return;
         }
+        long powerReadAt = -1;
         Integer observedPower = null;
+        boolean poweredOption = false;
+        boolean trackArrival = false;
+        long preheatSession = 0L;
         boolean nonceRemembered = false;
         boolean readSwitchOffClosures = !DiLink5Platform.isSelected()
                 && BluetoothConnectionEvidence.hasAny(sample)
@@ -562,6 +608,7 @@ public final class RemoteAccessApiHandler {
         boolean switchOffDoorsClosed = false;
         if (DiLink5Platform.isSelected() || readSwitchOffClosures) {
             long closureStaleMs;
+            JSONObject settingsAtRead;
             synchronized (STATE) {
                 rememberNonce(authenticated.nonce, authenticated.timestampMs);
                 nonceRemembered = true;
@@ -575,22 +622,65 @@ public final class RemoteAccessApiHandler {
                             new JSONObject().put("success", false).put("revoked", true).toString());
                     return;
                 }
+                settingsAtRead = effectiveConfig;
                 closureStaleMs = effectiveConfig.optLong("staleMs");
+                poweredOption = effectiveConfig.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                        && sealion7WalkAwaySupported();
             }
             // Native car-service reads must not hold up the app's independent
             // power query, UI snapshots or settings revocation on STATE.
+            powerReadAt = SystemClock.elapsedRealtime();
             observedPower = readVehiclePowerNow();
+            trackArrival = settingsAtRead.optBoolean(Sealion7Preheat.SETTING) && Sealion7Preheat.selected();
+            preheatSession = Sealion7Preheat.readSession(settingsAtRead, observedPower);
             if (readSwitchOffClosures && observedPower == 0)
                 switchOffDoorsClosed = readSwitchOffClosures(sample, closureStaleMs);
         }
         // The movement gate is read outside STATE; the automation reuses the actuator's power reading.
         long motionObserved = SystemClock.elapsedRealtime();
         String movementBlockReason = readMovementBlockReason();
+        String preheatMovementBlock = preheatSession > 0
+                ? Sealion7Preheat.movementBlockReason(movementBlockReason) : null;
+        JSONObject cabin = poweredOption ? sample.optJSONObject("poweredCabin") : null;
+        String cabinAccess = cabin == null ? "unavailable" : cabin.optString("unavailable", "available");
+        if (!"available".equals(cabinAccess)) cabin = null;
+        DiLink5IgnitionEvidence.Sample ignition = null;
+        int[] poweredDoors = null;
+        long poweredEdge = lastEntryDoorEdgeElapsed;
+        BydDataCollector.DiLink5LockEvidence lockEvidence = BydDataCollector.DiLink5LockEvidence.unknown();
+        boolean driverPresenceVeto = false;
+        if (cabin != null && Sealion7Preheat.permitsPoweredOrigin(preheatSession)
+                && Integer.valueOf(1).equals(observedPower) && movementBlockReason == null
+                && DrivingSafetyGuard.isDiLink5AccOnAndParked()) {
+            ensureEntryDoorObserver();
+            ignition = DiLink5IgnitionEvidence.read();
+            if (entryDoorObserverRegistered && Boolean.TRUE.equals(ignition.accOn)) {
+                lockEvidence = BydDataCollector.getInstance().readPoweredParkedLockEvidence();
+                poweredEdge = lastEntryDoorEdgeElapsed;
+                BydDataCollector collector = BydDataCollector.getInstance();
+                poweredDoors = collector.poweredParkedDoors(cabin.optInt("area"));
+                int[] belts = collector.readSeatbeltsNow();
+                String diagnostic = "area=" + cabin.optInt("area") + " occupied=" + cabin.opt("occupied")
+                        + " driverBelt=" + (belts == null || belts.length == 0 ? -1 : belts[0]);
+                synchronized (STATE) {
+                    if (!diagnostic.equals(lastPoweredSeatDiagnostic)) {
+                        lastPoweredSeatDiagnostic = diagnostic;
+                        com.overdrive.app.daemon.CameraDaemon.log("Proximity: powered seat " + diagnostic);
+                    }
+                }
+                driverPresenceVeto = collector.readDriverOccupancyNow() == 1;
+                if (poweredEdge != lastEntryDoorEdgeElapsed) poweredDoors = null;
+            }
+        }
+        long visitId;
+        boolean timedRelock, relockOwed;
         ProximityEvaluator.Snapshot evaluated;
         JSONObject settings;
         long actionObserved;
         String actionModeGeneration;
         boolean actionSatisfied;
+        boolean startAction = true;
+        boolean useApproach;
         int relayPower;
         synchronized (STATE) {
             if (!nonceRemembered) rememberNonce(authenticated.nonce, authenticated.timestampMs);
@@ -613,6 +703,41 @@ public final class RemoteAccessApiHandler {
             if (!BluetoothProximityDecisionGuard.fresh(observed, now, settings.optLong("staleMs"))) {
                 revokePhoneSignal(phone, "stale", BluetoothConnectionEvidence.hasAny(sample));
                 throw new IllegalArgumentException("Observation is stale");
+            }
+            if (poweredOption && sample.optLong("observationSequence") > 0
+                    && (!phone.sourceInstance.equals(sample.optString("instanceId"))
+                            || sample.optLong("observationSequence") > phone.sourceSequence)) {
+                boolean freshCabin = cabin != null && BluetoothProximityDecisionGuard.fresh(
+                        cabin.optLong("readMs", -1), now, settings.optLong("staleMs"));
+                boolean occupied = freshCabin && Boolean.TRUE.equals(cabin.opt("occupied"));
+                boolean leftPark = freshCabin && Boolean.TRUE.equals(cabin.opt("leftPark"));
+                String ignitionEnd = POWERED_RELOCK.ignitionEndReason(observedPower == null ? -1 : observedPower,
+                        ignition == null ? null : ignition.accOn, ignition == null ? 0 : ignition.oldestEventNanos,
+                        powerReadAt);
+                if (ignitionEnd != null) {
+                    for (PhoneState peer : PHONES.values()) peer.poweredVisit.endRelock(ignitionEnd);
+                    POWERED_RELOCK.clear(ignitionEnd);
+                    event("proximity", "power_off".equals(ignitionEnd)
+                            ? "Powered relock supervision ended: vehicle powered off"
+                            : "Powered relock supervision ended: ignition cycle changed");
+                } else if (occupied || leftPark || "not_park".equals(movementBlockReason)) {
+                    long readAt = occupied || leftPark ? cabin.optLong("readMs") : motionObserved;
+                    if (!POWERED_RELOCK.observationPredatesReturn(readAt)) {
+                        String reason = occupied ? "driver_occupied" : "left_park";
+                        for (PhoneState peer : PHONES.values()) peer.poweredVisit.endRelock(reason);
+                        POWERED_RELOCK.clear(reason); // also covers a removed phone
+                    }
+                } else {
+                    if (phone.poweredVisit.observeLock(lockEvidence.state == BydDataCollector.DOOR_STATE_LOCK,
+                            lockEvidence.state == BydDataCollector.DOOR_STATE_UNLOCK,
+                            phone.ownedUnlockEdge != BydDataCollector.getInstance().lastUnlockEdgeElapsedMs(),
+                            lockEvidence.observedAtElapsedMs, now, cabin, ignition == null ? 0 : ignition.newestEventNanos,
+                            settings.optLong("staleMs"))) {
+                        phone.poweredEvaluator.reset();
+                        phone.satisfiedEpisodeId = 0;
+                    }
+                    POWERED_RELOCK.observeDoors(lastEntryDoorEdgeElapsed, poweredDoors);
+                }
             }
             boolean nativeProof = BluetoothConnectionEvidence.hasAny(sample);
             BluetoothConnectionEvidence proof = null;
@@ -662,6 +787,10 @@ public final class RemoteAccessApiHandler {
                     phone.calibration.clear();
                     phone.satisfiedEpisodeId = 0;
                 }
+                phone.preheatArrival.resetEvidence();
+                phone.poweredVisit.reset("collector_changed");
+                phone.poweredEvaluator.reset();
+                phone.poweredProofMs = -1;
                 phone.sourceInstance = instance;
                 phone.sourceSequence = 0;
             }
@@ -674,10 +803,12 @@ public final class RemoteAccessApiHandler {
                 double value = ((Number) number).doubleValue();
                 if (Double.isFinite(value) && value == Math.rint(value) && value >= -127 && value <= 20) raw = (int) value;
             }
-            // Only a fresh, confirmed OFF observation can arm either platform.
+            // A powered visit owns its return-unlock and relock evidence.
             int power = observedPower == null ? readVehiclePowerNow() : observedPower;
             AutomationMotion motion = new AutomationMotion(motionObserved, power, movementBlockReason);
-            boolean eligible = power == 0
+            phone.preheatSession = preheatSession;
+            boolean eligible = Sealion7Preheat.phoneEligible(power, preheatSession, healthyNativeProof,
+                    preheatSession > 0 ? preheatMovementBlock : movementBlockReason, settings.optBoolean("unlockEnabled"))
                     && !UnifiedConfigManager.isVehicleOnOnlyMode()
                     && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
             // A router-confirmed remote preconditioning session turns the car
@@ -685,7 +816,7 @@ public final class RemoteAccessApiHandler {
             // only, and only while that session runs on a parked, empty car
             // with no door opened since it started (see AcParkedProximity).
             // Switch-off carries below keep the strict value.
-            boolean unlockEligible = eligible || com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
+            boolean unlockEligible = eligible || AcParkedProximity.allowsUnlock(power);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
                             ignored -> new com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry()) : null;
@@ -710,10 +841,84 @@ public final class RemoteAccessApiHandler {
             if (switchOffNear != null && switchOffNear.observe(observed, power, eligible, connected, raw,
                     phone.evaluator.nearThreshold(), settings.optLong("revision")))
                 phone.evaluator.adoptNearVisit(phone.profile.getString("address"));
-            evaluated = nativeProof
-                    ? phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
-                            connected, unlockEligible, healthyNativeProof ? proof : null)
-                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed, connected, unlockEligible);
+            if (poweredOption && (power != 1 || movementBlockReason != null
+                    || !Sealion7Preheat.permitsPoweredOrigin(preheatSession))) {
+                for (PhoneState peer : PHONES.values()) {
+                    if (peer == phone) continue;
+                    if (peer.poweredVisitId != 0) revokePhoneSignal(peer, "vehicle_ineligible", true);
+                    else peer.poweredVisit.reset("vehicle_ineligible");
+                }
+            }
+            poweredCabinAccess = cabinAccess;
+            if (phone.poweredProofMs >= 0 && !BluetoothProximityDecisionGuard.fresh(
+                    phone.poweredProofMs, now, settings.optLong("staleMs"))) {
+                phone.poweredVisit.reset("stale_connection_proof");
+                phone.poweredEvaluator.reset();
+                phone.poweredDisconnectedSince = -1;
+            }
+            boolean poweredInputs = poweredOption && Sealion7Preheat.permitsPoweredOrigin(preheatSession)
+                    && power == 1 && healthyNativeProof
+                    && proof.observedAtElapsedMs > phone.poweredProofMs && (!connected || raw != null)
+                    && !UnifiedConfigManager.isVehicleOnOnlyMode() && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
+            if (poweredInputs && ignition != null && (!driverPresenceVeto || cabin.optBoolean("occupied")) && poweredDoors != null
+                    && lockEvidence.known()) {
+                visitId = phone.poweredVisit.observe(cabin, poweredDoors, poweredEdge, ignition.newestEventNanos,
+                        ignition.hasCurrentDriverInput(), now, settings.optLong("staleMs"));
+            } else {
+                String reason = !poweredOption ? "option_unavailable" : power != 1 ? "power_unavailable"
+                        : !healthyNativeProof ? "connection_proof_unavailable"
+                        : connected && raw == null ? "missing_rssi" : !poweredInputs ? "proximity_inputs_unavailable"
+                        : movementBlockReason != null ? movementBlockReason : ignition == null ? "ignition_or_cabin_unavailable"
+                        : poweredDoors == null ? "doors_unknown_or_edge" : driverPresenceVeto ? "driver_presence_veto"
+                        : "lock_unknown";
+                phone.poweredVisit.reset(reason);
+                visitId = 0;
+            }
+            phone.poweredProofMs = healthyNativeProof ? proof.observedAtElapsedMs : -1;
+            if (visitId != phone.poweredVisitId) {
+                phone.poweredEvaluator.reset();
+                phone.satisfiedEpisodeId = 0;
+            }
+            phone.poweredVisitId = visitId;
+            relockOwed = phone.poweredVisit.owesRelock();
+            ProximityEvaluator.Snapshot poweredReading = null;
+            if (poweredInputs) {
+                poweredReading = phone.poweredEvaluator.observe(phone.profile.getString("address"), raw,
+                        observed, connected, true, proof);
+            } else {
+                phone.poweredEvaluator.reset();
+            }
+            phone.poweredPeerAway = poweredReading != null && poweredReading.departureEligible;
+            if (connected) phone.lastPoweredConnection = observed;
+            if (!poweredInputs || connected) phone.poweredDisconnectedSince = -1;
+            else if (phone.poweredDisconnectedSince < 0) phone.poweredDisconnectedSince = proof.observedAtElapsedMs;
+            String address = phone.profile.getString("address");
+            ProximityEvaluator.Snapshot approach = trackArrival ? phone.preheatArrival.observe(address,
+                    raw, observed, connected, healthyNativeProof ? proof : null) : null;
+            boolean ordinaryEligible = preheatSession <= 0 && unlockEligible;
+            useApproach = visitId == 0 && approach != null && (!ordinaryEligible || approach.arrivalCandidate);
+            if (useApproach != phone.usingPreheatArrival) {
+                // Departure and strict arrival use independent episode counters.
+                phone.satisfiedEpisodeId = 0;
+                phone.usingPreheatArrival = useApproach;
+            }
+            if (visitId != 0) {
+                phone.evaluator.reset();
+                evaluated = poweredReading;
+                phone.poweredVisit.signal(evaluated);
+            } else {
+                // Keep the ordinary departure evaluator running on its original OFF inputs.
+                evaluated = nativeProof
+                        ? phone.evaluator.observe(address, raw, observed, connected, ordinaryEligible,
+                                healthyNativeProof ? proof : null)
+                        : phone.evaluator.observe(address, raw, observed, connected, ordinaryEligible);
+                if (useApproach) {
+                    evaluated = approach;
+                    startAction = PreheatArrival.canStart(approach, eligible, preheatSession, observed, proof);
+                } else if (trackArrival) {
+                    evaluated = evaluated.withoutArrival();
+                }
+            }
             AutomationPhoneEvidence automation = automationPhoneLocked(phone);
             if (automation.lastAcceptedElapsedMs >= 0 && !BluetoothProximityDecisionGuard.fresh(
                     automation.lastAcceptedElapsedMs, now, settings.optLong("staleMs"))) {
@@ -740,9 +945,12 @@ public final class RemoteAccessApiHandler {
                     ? evaluated.freshnessMs < 0 ? -1 : observed - evaluated.freshnessMs
                     : evaluated.rawRssi == null ? -1 : observed;
             phone.activeModeGeneration = modeGeneration;
-            if (phone.satisfiedEpisodeId != evaluated.episodeId) phone.satisfiedEpisodeId = 0;
-            actionSatisfied = evaluated.episodeId > 0 && phone.satisfiedEpisodeId == evaluated.episodeId;
-            actionObserved = signalObserved;
+            actionSatisfied = evaluated.episodeId > 0 && phone.satisfiedEpisodeId == evaluated.episodeId
+                    && phone.satisfiedPreheatSession == Math.max(0, preheatSession);
+            timedRelock = visitId != 0 && !evaluated.lockCandidate && phone.poweredVisit.noEntryRelockDue(
+                    visitId, lastEntryDoorEdgeElapsed, now, settings.optLong("staleMs"),
+                    RemoteAccessSettings.relockGraceMs(settings));
+            actionObserved = timedRelock ? proof.observedAtElapsedMs : signalObserved;
             actionModeGeneration = modeGeneration;
             phone.signal = snapshotJson(evaluated)
                     .put("connected", connected).put("timestampMs", System.currentTimeMillis())
@@ -796,6 +1004,7 @@ public final class RemoteAccessApiHandler {
             }
             runtime = reportedRuntime == null ? new JSONObject() : new JSONObject(reportedRuntime.toString());
             lastObservationElapsed = observed;
+            lastObservedPreheat = preheatSession > 0 && eligible;
             lastObservedPower = power;
             relayPower = power;
             notePhoneObservation(phone, sample, observed, proof, healthyNativeProof, evaluated);
@@ -807,6 +1016,7 @@ public final class RemoteAccessApiHandler {
             logPhoneDiagnostic(phone, sample, evaluated, eligible, power, now);
             changed();
         }
+        POWERED_RELOCK.flush(STATE);
         publishProximityAutomation();
         // The safe-zone decision is computed in this camera-daemon process, which
         // owns the loaded geometry and the confirmed-lock latch. AccSentryDaemon's
@@ -824,17 +1034,24 @@ public final class RemoteAccessApiHandler {
         }
         // Release the collector before readback. Confirmation must not delay
         // sampling beyond its freshness window. Reuse this existing HTTP worker.
-        if (!safeZoneReply) HttpResponse.sendJson(out, new JSONObject().put("success", true).toString());
-        else HttpResponse.sendJson(out, new JSONObject().put("success", true)
-                .put("safeZoneBluetoothDisable", safeZoneBluetoothDisable)
-                .put("safeZoneBluetoothDirectiveAtElapsedMs", safeZoneBluetoothDirectiveAtElapsedMs).toString());
-        if (!actionSatisfied && (evaluated.arrivalCandidate || evaluated.lockCandidate
-                || evaluated.event != ProximityEvaluator.Event.NONE)) {
+        JSONObject reply = new JSONObject().put("success", true);
+        if (visitId != 0 || relockOwed) reply.put("poweredVisitActive", true);
+        JSONObject attempt = sample.optJSONObject("reconnect");
+        if (trackArrival && PreheatArrival.watchConnection(preheatSession, settings.optBoolean("unlockEnabled"),
+                sample.optBoolean("connected"), attempt == null ? "" : attempt.optString("reason"))) {
+            reply.put("watchPreheatConnection", true);
+        }
+        if (safeZoneReply) reply.put("safeZoneBluetoothDisable", safeZoneBluetoothDisable)
+                .put("safeZoneBluetoothDirectiveAtElapsedMs", safeZoneBluetoothDirectiveAtElapsedMs);
+        HttpResponse.sendJson(out, reply.toString());
+        if (startAction && Sealion7Preheat.permitsCandidate(visitId, preheatSession, evaluated.arrivalCandidate)
+                && (timedRelock || !actionSatisfied && (evaluated.arrivalCandidate || evaluated.lockCandidate
+                || evaluated.event != ProximityEvaluator.Event.NONE))) {
             try {
                 perform(evaluated, settings, actionObserved, sample.getString("instanceId"),
-                        sample.getLong("observationSequence"), actionModeGeneration);
+                        sample.getLong("observationSequence"), actionModeGeneration, visitId, preheatSession, timedRelock, useApproach);
             } catch (Exception failed) {
-                recordAction(evaluated.arrivalCandidate || evaluated.event == ProximityEvaluator.Event.ARRIVAL ? "unlock" : "lock",
+                recordAction(!timedRelock && (evaluated.arrivalCandidate || evaluated.event == ProximityEvaluator.Event.ARRIVAL) ? "unlock" : "lock",
                         "failed", "Local action interrupted or unavailable");
                 if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
             }
@@ -882,6 +1099,8 @@ public final class RemoteAccessApiHandler {
                         : "remoteAccessPowerResponse").put("requestId", requestId)
                 .put("modeGeneration", generation).put("revision", revision)
                 .put("power", power).put("observedAtElapsedMs", observed);
+        if (valid && !bodywork && power != 0 && Sealion7Preheat.collectorWanted(RemoteAccessSettings.read()))
+            response.put("preheatReconnect", true);
         if (driverLock != -1) response.put("driverLock", driverLock);
         HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
     }
@@ -985,7 +1204,7 @@ public final class RemoteAccessApiHandler {
                 : DiLink5Platform.isSelected();
     }
 
-    /** No SDK reads or ACTION lock here: the app calls while ACTION awaits its bridge result. */
+    /** The app calls while ACTION awaits its result. Powered visits recheck vehicle inputs outside STATE. */
     private static void relayActuationCheck(
             RemoteDevViewBridgeAuth.AuthenticatedRequest authenticated, OutputStream out) throws Exception {
         JSONObject request = authenticated.request;
@@ -999,6 +1218,25 @@ public final class RemoteAccessApiHandler {
         boolean carsvcScope = scope.gateRailOrNull() == DiLink5LockRail.CARSVC;
         BydDataCollector.DiLink5LockEvidence carsvcEvidence =
                 carsvcScope ? BydDataCollector.getInstance().readDiLink5GateDoorLockEvidence() : null;
+        PendingActuation captured = pendingActuation;
+        JSONObject live = RemoteAccessSettings.read();
+        boolean sameScope = captured != null && captured.scope.token.equals(scope.token)
+                && captured.scope.preheat == scope.preheat && captured.scope.poweredParked() == scope.poweredParked();
+        boolean vehicleCurrent = sameScope && (!scope.preheat || Sealion7Preheat.localAuthorized())
+                && ((!scope.preheat && !scope.poweredParked() && !live.optBoolean(Sealion7Preheat.SETTING))
+                        || captured.decision.vehicleEligible(live));
+        boolean poweredSafe = false;
+        if (vehicleCurrent && scope.poweredParked()) {
+            JSONObject cabin = request.optJSONObject("poweredCabin");
+            long edge = lastEntryDoorEdgeElapsed;
+            int[] doors = cabin == null ? null : BydDataCollector.getInstance().poweredParkedDoors(cabin.optInt("area"));
+            synchronized (STATE) {
+                if (edge != lastEntryDoorEdgeElapsed) doors = null;
+                POWERED_RELOCK.observeDoors(lastEntryDoorEdgeElapsed, doors);
+            }
+            poweredSafe = doors != null && doors.length >= 6 && DiLink5GateActuationPolicy.doorBlockReason(doors) == null
+                    && BydDataCollector.getInstance().readDriverOccupancyNow() != 1;
+        }
         boolean allowed = false;
         long observed = SystemClock.elapsedRealtime();
         synchronized (STATE) {
@@ -1006,6 +1244,9 @@ public final class RemoteAccessApiHandler {
             refreshSettings();
             PendingActuation pending = pendingActuation;
             allowed = pending != null && pending.scope.token.equals(scope.token)
+                    && pending == captured && vehicleCurrent
+                    && (!scope.poweredParked() || (poweredSafe
+                            && pending.decision.cabinStillCurrent(request.optJSONObject("poweredCabin"))))
                     && pending.scope.action.equals(scope.action)
                     && pending.scope.revision == scope.revision
                     && pending.scope.expiresAt == scope.expiresAt
@@ -1014,6 +1255,46 @@ public final class RemoteAccessApiHandler {
                     && (!carsvcScope || DiLink5GateActuationPolicy.carsvcEvidenceAllowsWrite(
                             carsvcEvidence, scope, SystemClock.elapsedRealtime()));
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) allowed = false;
+            if (allowed && scope.poweredParked()) {
+                allowed = pending.decision.beginPoweredWrite(scope.expiresAt);
+                observed = SystemClock.elapsedRealtime();
+            }
+        }
+        if (allowed && scope.poweredParked() && "unlock".equals(scope.action)) {
+            allowed = false;
+            try {
+                POWERED_RELOCK.flush(STATE);
+                JSONObject cabin = request.optJSONObject("poweredCabin");
+                BydDataCollector collector = BydDataCollector.getInstance();
+                long edge = lastEntryDoorEdgeElapsed;
+                int[] doors = collector.poweredParkedDoors(cabin.optInt("area"));
+                BydDataCollector.DiLink5LockEvidence latestLock = carsvcScope
+                        ? collector.readDiLink5GateDoorLockEvidence() : null;
+                boolean stillSafe = doors != null && doors.length >= 6
+                        && DiLink5GateActuationPolicy.doorBlockReason(doors) == null
+                        && collector.readDriverOccupancyNow() != 1
+                        && captured.decision.vehicleEligible(RemoteAccessSettings.read());
+                synchronized (STATE) {
+                    refreshSettings();
+                    allowed = stillSafe && pendingActuation == captured && edge == lastEntryDoorEdgeElapsed
+                            && (!carsvcScope || DiLink5GateActuationPolicy.carsvcEvidenceAllowsWrite(
+                                    latestLock, scope, SystemClock.elapsedRealtime()))
+                            && POWERED_RELOCK.reserved(captured.decision)
+                            && captured.decision.cabinStillCurrent(cabin)
+                            && captured.decision.validForDelayedActuation()
+                            && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                            && scope.locallyCurrent();
+                    observed = SystemClock.elapsedRealtime();
+                }
+            } finally {
+                if (!allowed) {
+                    synchronized (STATE) {
+                        POWERED_RELOCK.cancelReservation(captured.decision);
+                        captured.decision.discardUnconfirmedPoweredWrite();
+                    }
+                    POWERED_RELOCK.flush(STATE);
+                }
+            }
         }
         JSONObject response = scope.toJson().put("command", "remoteAccessActuationResponse")
                 .put("requestId", requestId).put("allowed", allowed)
@@ -1199,6 +1480,8 @@ public final class RemoteAccessApiHandler {
         final String action, source, deviceName, eventMessage;
         final long observed, freshnessMs;
         final boolean requiresBluetooth;
+        volatile boolean localUnlockAccepted;
+        final PreheatSessionClaim preheatClaim = new PreheatSessionClaim();
         private boolean safeZonesBound, safeZoneRestricted, safeZoneLockBlockedInside;
         private ProximitySafeZonePolicy.Lease safeZoneLease;
         private String safeZoneFailure;
@@ -1211,6 +1494,34 @@ public final class RemoteAccessApiHandler {
             this.observed = observed;
             this.freshnessMs = freshnessMs;
             this.requiresBluetooth = requiresBluetooth;
+        }
+        boolean confirmJobStarted;
+        long poweredVisitId() { return 0; }
+        boolean cabinStillCurrent(JSONObject cabin) { return false; }
+        void revokePoweredVisit(String reason) {}
+        boolean beginPoweredWrite(long expires) { return false; }
+        void discardUnconfirmedPoweredWrite() {}
+        boolean powerAllows(int power) {
+            return power == 0;
+        }
+        void confirmedWrite() throws Exception { satisfied(); }
+        long preheatSession() { return 0L; }
+        final boolean vehicleEligible(JSONObject settings) {
+            int power = readVehiclePowerNow();
+            long current = Sealion7Preheat.readSession(settings, power);
+            if (poweredVisitId() != 0) {
+                if (!Sealion7Preheat.permitsPoweredOrigin(current)) {
+                    revokePoweredVisit("powered_origin_changed");
+                    return false;
+                }
+                return powerAllows(power);
+            }
+            long expected = preheatSession();
+            if (expected > 0) return (power == 0 || power == 1) && current == expected && requiresBluetooth && "unlock".equals(action)
+                    && Sealion7Preheat.movementBlockReason(readMovementBlockReason()) == null;
+            return Sealion7Preheat.ordinaryOffSession(expected) && Sealion7Preheat.ordinaryOffSession(current)
+                    && (powerAllows(power)
+                        || "unlock".equals(action) && AcParkedProximity.allowsUnlock(power));
         }
         abstract boolean sourceValid() throws Exception;
         void satisfied() throws Exception {}
@@ -1276,30 +1587,109 @@ public final class RemoteAccessApiHandler {
 
     private static void perform(ProximityEvaluator.Snapshot reading, JSONObject settings, long observed,
                                 String instance, long serial, String generation) throws Exception {
+        perform(reading, settings, observed, instance, serial, generation, 0L, 0L, false, false);
+    }
+
+    private static void perform(ProximityEvaluator.Snapshot reading, JSONObject settings, long observed,
+                                String instance, long serial, String generation, long visit, long session, boolean timedRelock,
+                                boolean useApproach) throws Exception {
         JSONObject phone = RemoteAccessSettings.phone(settings, reading.address);
-        boolean arriving = reading.arrivalCandidate || reading.event == ProximityEvaluator.Event.ARRIVAL;
+        boolean arriving = !timedRelock && (reading.arrivalCandidate || reading.event == ProximityEvaluator.Event.ARRIVAL);
+        if (visit != 0 && arriving && !settings.optBoolean(RemoteAccessSettings.POWERED_RETURN_UNLOCK)) return;
+        long unlockEdgeAtDecision = visit == 0 ? -1 : BydDataCollector.getInstance().lastUnlockEdgeElapsedMs();
+        if (!Sealion7Preheat.permitsCandidate(visit, session, reading.arrivalCandidate)) return;
+        if (visit != 0) synchronized (STATE) {
+            PhoneState current = PHONES.get(reading.address);
+            if (current == null || !current.poweredVisit.permits(visit, arriving, lastEntryDoorEdgeElapsed,
+                    SystemClock.elapsedRealtime(), settings.optLong("staleMs"))) return;
+        }
         if (!arriving && settings.optBoolean("parkedBluetoothSafeZoneEnabled")) {
             synchronized (STATE) { parkedBluetoothExplicitOnOverride = false; }
             try { registerDoorOpenObserver(BydDataCollector.getInstance()); }
             catch (Throwable ignored) { /* Door-edge observation is fail-safe; lock confirmation still proceeds. */ }
         }
-        performDecision(new ActionDecision(
+        ActionDecision decision = new ActionDecision(
                 arriving ? "unlock" : "lock",
                 "bluetooth_proximity", phone == null ? "Trusted phone" : phone.optString("name", "Trusted phone"),
-                arriving ? "Stable arrival" : "Stable departure",
+                timedRelock ? "No entry after powered return unlock" : arriving ? "Stable arrival" : "Stable departure",
                 observed, Math.min(settings.optLong("staleMs"),
                         BluetoothProximityDecisionGuard.MAX_ACTION_LEASE_MS), true) {
-            @Override boolean publishesTransition() { return reading.event != ProximityEvaluator.Event.NONE; }
+            @Override long poweredVisitId() { return visit; }
+            @Override void revokePoweredVisit(String reason) {
+                synchronized (STATE) {
+                    PhoneState current = PHONES.get(reading.address);
+                    if (current != null && current.poweredVisitId == visit && instance.equals(current.sourceInstance))
+                        current.poweredVisit.reset(reason);
+                }
+            }
+            private PoweredParkedVisit writingVisit;
+            @Override boolean beginPoweredWrite(long expires) {
+                writingVisit = PHONES.get(reading.address).poweredVisit;
+                return writingVisit.beginWrite(this, arriving,
+                        SystemClock.elapsedRealtime(), expires); // relayActuationCheck holds STATE
+            }
+            @Override void discardUnconfirmedPoweredWrite() {
+                if (visit == 0) return;
+                synchronized (STATE) {
+                    if (writingVisit != null) writingVisit.discardUnconfirmedWrite(this);
+                }
+            }
+            @Override boolean powerAllows(int power) {
+                if (visit == 0) return super.powerAllows(power);
+                if (power != 1 || !sealion7WalkAwaySupported() || !DrivingSafetyGuard.isDiLink5AccOnAndParked()) {
+                    revokePoweredVisit("power_or_park_changed");
+                    return false;
+                }
+                DiLink5IgnitionEvidence.Sample live = DiLink5IgnitionEvidence.read();
+                synchronized (STATE) {
+                    PhoneState current = PHONES.get(reading.address);
+                    return current != null && Boolean.TRUE.equals(live.accOn)
+                            && current.poweredVisit.sameIgnition(live.newestEventNanos);
+                }
+            }
+            @Override boolean cabinStillCurrent(JSONObject cabin) {
+                PhoneState current = PHONES.get(reading.address);
+                return current != null && current.poweredVisit.sameCabin(cabin) && (!arriving
+                        || current.ownedUnlockEdge == BydDataCollector.getInstance().lastUnlockEdgeElapsedMs());
+            }
+            @Override void confirmedWrite() throws Exception {
+                if (visit == 0) { satisfied(); return; }
+                synchronized (STATE) {
+                    refreshSettings();
+                    PhoneState current = PHONES.get(reading.address);
+                    if ((arriving || unlockEdgeAtDecision == BydDataCollector.getInstance().lastUnlockEdgeElapsedMs())
+                            && current != null && instance.equals(current.sourceInstance)
+                            && current.preheatSession == session && current.poweredVisitId == visit
+                            && config.optLong("revision") == settings.optLong("revision")) {
+                        current.ownedUnlockEdge = unlockEdgeAtDecision;
+                        current.poweredVisit.confirmed(this, visit, arriving, timedRelock, SystemClock.elapsedRealtime());
+                    } else if (arriving) {
+                        POWERED_RELOCK.confirmedUnlock(this, SystemClock.elapsedRealtime());
+                    }
+                    satisfied();
+                }
+                POWERED_RELOCK.flush(STATE);
+            }
+            @Override long preheatSession() { return session; }
+            @Override boolean publishesTransition() { return !timedRelock && reading.event != ProximityEvaluator.Event.NONE; }
             @Override boolean sourceValid() throws Exception {
-                return decisionStillValid(reading, settings, instance, serial, observed, generation);
+                synchronized (STATE) {
+                    refreshSettings();
+                    if (!visitCurrentLocked()) return false;
+                    if (visit != 0 && !arriving) return poweredLockValidLocked();
+                    return decisionStillValid(reading, settings, instance, serial, observed, generation);
+                }
             }
             @Override boolean sourceValidForDelayedActuation() throws Exception {
-                return decisionStillValid(reading, settings, instance, serial, observed, generation);
+                return sourceValid();
             }
             @Override boolean sourceCurrent() throws Exception {
-                return decisionStillCurrent(reading, settings, instance, serial, generation);
+                synchronized (STATE) {
+                    return visitCurrentLocked() && decisionStillCurrent(reading, settings, instance, serial, generation);
+                }
             }
             @Override boolean quietSatisfied() throws Exception {
+                if (timedRelock) return false;
                 synchronized (STATE) {
                     refreshSettings();
                     PhoneState current = PHONES.get(reading.address);
@@ -1329,7 +1719,8 @@ public final class RemoteAccessApiHandler {
                             parkedBluetoothSafeZoneDisableDirective = false;
                             parkedBluetoothSafeZoneDirectiveAtElapsedMs = -1;
                         }
-                        if (current.satisfiedEpisodeId != reading.episodeId) {
+                        if (current.satisfiedEpisodeId != reading.episodeId || current.satisfiedPreheatSession != Math.max(0, session)) {
+                            current.satisfiedPreheatSession = Math.max(0, session);
                             current.satisfiedEpisodeId = reading.episodeId;
                             current.signal.put("actionSatisfied", true);
                             changed();
@@ -1351,7 +1742,8 @@ public final class RemoteAccessApiHandler {
                     refreshSettings();
                     PhoneState current = PHONES.get(reading.address);
                     String episode = instance + "|" + reading.address + "|" + reading.episodeId;
-                    if (!capturedEpisodeCurrent(current) || current.satisfiedEpisodeId == reading.episodeId
+                    if (!capturedEpisodeCurrent(current) || (current.satisfiedEpisodeId == reading.episodeId
+                            && current.satisfiedPreheatSession == Math.max(0, session))
                             || !config.optBoolean("lockEnabled")
                             || !config.optBoolean("restrictLockToOutsideSafeZones")
                             || !config.optBoolean("parkedBluetoothSafeZoneEnabled")
@@ -1373,16 +1765,76 @@ public final class RemoteAccessApiHandler {
                 com.overdrive.app.daemon.CameraDaemon.log(
                         "Proximity: parked Bluetooth latch set reason=walk_away_lock_restricted_in_safe_zone");
             }
+            private boolean visitCurrentLocked() {
+                PhoneState current = PHONES.get(reading.address);
+                if (current == null || current.usingPreheatArrival != useApproach
+                        || current.preheatSession != session || current.poweredVisitId != visit) return false;
+                if (visit == 0) return true;
+                long now = SystemClock.elapsedRealtime();
+                long stale = settings.optLong("staleMs");
+                if (arriving && writingVisit != null) {
+                    return current.poweredVisit == writingVisit
+                            && writingVisit.reservedReturn(this, visit, lastEntryDoorEdgeElapsed, now, stale);
+                }
+                return current.poweredVisit.permits(visit, arriving, lastEntryDoorEdgeElapsed, now, stale);
+            }
+            private boolean poweredLockValidLocked() throws Exception {
+                PhoneState owner = PHONES.get(reading.address);
+                long now = SystemClock.elapsedRealtime();
+                long stale = settings.optLong("staleMs");
+                if (!config.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                        || !config.optBoolean("enabled") || !config.optBoolean("keepBluetoothOn")
+                        || !owner.profile.optBoolean("enabled") || !instance.equals(owner.sourceInstance)
+                        || owner.sourceSequence < serial || config.optLong("revision") != settings.optLong("revision")
+                        || !java.util.Objects.equals(generation, activeModeGeneration())
+                        || com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                        || unlockEdgeAtDecision != BydDataCollector.getInstance().lastUnlockEdgeElapsedMs()
+                        || !BluetoothProximityDecisionGuard.fresh(observed, now, freshnessMs)
+                        || !poweredPhonesAllowLock(owner, generation, now, stale)) return false;
+                if (timedRelock) return owner.poweredVisit.noEntryRelockDue(visit, lastEntryDoorEdgeElapsed,
+                        now, stale, RemoteAccessSettings.relockGraceMs(settings));
+                return BluetoothProximityDecisionGuard.allows("lock", observed, reading.episodeId, instance,
+                        serial, generation, owner.signal, owner.sourceInstance, owner.sourceSequence,
+                        generation, now, stale, owner.profile.optInt("nearThreshold", -12),
+                        owner.profile.optInt("awayThreshold", -24));
+            }
             private boolean capturedEpisodeCurrent(PhoneState current) {
-                return current != null && config.optBoolean("enabled")
+                return current != null && current.preheatSession == session && current.poweredVisitId == visit
+                        && config.optBoolean("enabled")
                         && config.optBoolean("keepBluetoothOn") && current.profile.optBoolean("enabled")
                         && config.optLong("revision") == settings.optLong("revision")
                         && instance.equals(current.sourceInstance) && current.sourceSequence >= serial
+                        && current.usingPreheatArrival == useApproach
                         && reading.episodeId > 0 && reading.episodeId == current.signal.optLong("episodeId")
                         && java.util.Objects.equals(generation, current.activeModeGeneration)
                         && java.util.Objects.equals(generation, activeModeGeneration());
             }
-        }, settings);
+        };
+        try {
+            performDecision(decision, settings);
+        } finally {
+            // An accepted command transfers cleanup to ConfirmJob. Every other dispatch exit releases it here.
+            if (visit != 0 && !decision.confirmJobStarted) decision.discardUnconfirmedPoweredWrite();
+        }
+    }
+
+    /** A peer already away need not witness the driver's exit. Every enabled phone needs fresh native proof. */
+    private static boolean poweredPhonesAllowLock(PhoneState owner, String generation, long now, long stale) {
+        for (PhoneState phone : PHONES.values()) {
+            if (!phone.profile.optBoolean("enabled")) continue;
+            BluetoothConnectionEvidence proof = phone.lastProof;
+            if (!phone.lastProofHealthy || proof == null || !proof.healthyAt(now, stale)
+                    || !proof.modeGeneration.equals(generation) || phone.poweredProofMs != proof.observedAtElapsedMs)
+                return false;
+            if (phone != owner && !owner.poweredVisit.peerAllowsLock(phone.poweredPeerAway,
+                    phone.poweredDisconnectedSince, phone.lastPoweredConnection, now))
+                return false;
+        }
+        if (!config.optBoolean("keyFobEnabled") || !KeyFobAccessMonitor.platformSupported()) return true;
+        boolean keyInside = RemoteAccessSettings.lockWithKeyInside(effectiveConfig);
+        return keyInside || !hasFreshKeyFobApproach(now) && !hasFreshKeyFobPresence(now)
+                && (!config.optBoolean("keyFobLockEnabled") || !RemoteAccessSettings.lockWaitsForKeyAbsence(effectiveConfig)
+                    || keyFobPresence.allowsLock(now));
     }
 
     private static void performKeyFob(KeyFobEventEvaluator.Observation reading, JSONObject settings,
@@ -1486,10 +1938,10 @@ public final class RemoteAccessApiHandler {
             if (!live.optBoolean("enabled") || live.optLong("revision") != settings.optLong("revision")) return;
             // Cloud fallback actuator (17 Oct): read once from the live settings that just passed the
             // revision check. The gate below runs exactly as today whatever its value.
-            boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);
+            boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);
             // S3 (18 Oct): vehicle confirmation of the dispatched command (Advanced switch; normal mode
             // forces it on). Read from the effective settings, like the timing; gate unaffected.
-            boolean confirmWithVehicle = RemoteAccessSettings.confirmWithVehicle(settings);
+            boolean confirmWithVehicle = decision.poweredVisitId() != 0 || RemoteAccessSettings.confirmWithVehicle(settings);
             if (decision.quietSatisfied()) return;
             if (decision.publishesTransition()) {
                 synchronized (STATE) {
@@ -1530,13 +1982,7 @@ public final class RemoteAccessApiHandler {
                 return;
             }
             BydDataCollector collector = BydDataCollector.getInstance();
-            int power = readVehiclePowerNow();
-            // Unlock only: a router-confirmed remote preconditioning session
-            // on a parked, empty car still allows the unlock. A lock keeps
-            // the strict off-only gate.
-            boolean powerAllowsAction = power == 0
-                    || ("unlock".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power));
-            if (!powerAllowsAction || UnifiedConfigManager.isVehicleOnOnlyMode()
+            if (!decision.vehicleEligible(live) || UnifiedConfigManager.isVehicleOnOnlyMode()
                     || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())) {
                 recordAction(action, "blocked", "Vehicle must be confirmed off");
                 return;
@@ -1579,6 +2025,9 @@ public final class RemoteAccessApiHandler {
                 return;
             }
             int[] doors = collector.readAllDoorOpenStates();
+            if (decision.poweredVisitId() != 0) synchronized (STATE) {
+                POWERED_RELOCK.observeDoors(lastEntryDoorEdgeElapsed, doors);
+            }
             if (doors == null || doors.length < 6) {
                 recordAction(action, "blocked", "Door and lid state unavailable");
                 return;
@@ -1589,10 +2038,8 @@ public final class RemoteAccessApiHandler {
                 recordAction(action, "blocked", doorBlock);
                 return;
             }
-            int recheckedPower = readVehiclePowerNow();
             if (!decision.valid()
-                    || (recheckedPower != 0
-                            && !("unlock".equals(action) && com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(recheckedPower)))
+                    || !decision.vehicleEligible(live)
                     || UnifiedConfigManager.isVehicleOnOnlyMode()
                     || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())) {
                 recordAction(action, "blocked", decision.blockedReason("Signal or vehicle state changed before command"));
@@ -1654,34 +2101,68 @@ public final class RemoteAccessApiHandler {
                 }
                 pendingJob.supersede(action);
             }
-            VehicleCommandRouter.VehicleCommand command = "unlock".equals(action)
-                    ? new VehicleCommandRouter.UnlockCommand(false) : new VehicleCommandRouter.LockCommand();
+            boolean preheat = decision.preheatSession() > 0L;
+            VehicleCommandRouter.VehicleCommand command = preheat
+                    ? new VehicleCommandRouter.UnlockCommand(false, vin -> preheatCloudCurrent(decision, vin))
+                    : "unlock".equals(action) ? new VehicleCommandRouter.UnlockCommand(false) : new VehicleCommandRouter.LockCommand();
             VehicleCommandRouter.CommandResult result;
             String lockOutcome = null;
             boolean legacyDispatch = false;
             long dispatchedAtElapsed = SystemClock.elapsedRealtime(); // origin of the 30 s decision budget
             if (DiLink5Platform.isSelected()) {
+                boolean localUnavailable = preheat && !Sealion7Preheat.localAuthorized();
+                if (localUnavailable) {
+                    String blocked = preheatFallbackBlockReason(settings, command);
+                    if (blocked != null) {
+                        recordAction(action, "blocked", "OEM permission or verified unarmed local control unavailable. " + blocked);
+                        return;
+                    }
+                }
                 com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope scope =
                         DiLink5GateActuationPolicy.gateScope(
                                 java.util.UUID.randomUUID().toString(), action,
                                 DiLink5Platform.currentActiveModeGeneration(), settings.optLong("revision"),
                                 decision.observed + decision.freshnessMs, actuationEvidence);
+                if (decision.poweredVisitId() != 0) scope = scope.forPoweredParked();
+                else if (preheat) scope = scope.forPreheatUnlock();
+                if (preheat && !localUnavailable && !decision.preheatClaim.reserve(decision.preheatSession())) {
+                    recordAction(action, "blocked", "Preconditioning unlock already used or session could not be saved");
+                    return;
+                }
                 PendingActuation pending = new PendingActuation(scope, decision);
                 pendingActuation = pending;
+                boolean localUnlock = !localUnavailable && "unlock".equals(action);
+                // Capture before the SDK call. Parse after it so logging cannot consume the write lease.
+                CarSvcTelemetry.CachedDump unlockDump = localUnlock ? CarSvcTelemetry.cachedDump() : null;
                 try {
                     lastActionElapsed = SystemClock.elapsedRealtime();
                     lastActionKind = action;
                     lastCommandConfirmed = false;
                     // #1860: an owner unlock frame after this instant is the owner's, not ours.
                     if ("unlock".equals(action)) proximityUnlockDispatchedAtMs = lastActionElapsed;
-                    result = com.overdrive.app.byd.VehicleActuatorBridge.withProximityCommand(scope,
+                    result = localUnavailable ? VehicleCommandRouter.CommandResult.failed(VehicleCommandRouter.Path.NONE,
+                            "OEM door permission or verified unarmed local control unavailable", 0L, null)
+                            : com.overdrive.app.byd.VehicleActuatorBridge.withProximityCommand(scope,
                             () -> VehicleCommandRouter.getInstance().executeSdkOnly(command));
                 } finally {
                     if (pendingActuation == pending) pendingActuation = null;
                     // The app's CONFIRMED / WRITTEN_UNCONFIRMED / FAILED, same thread as the dispatch.
                     lockOutcome = com.overdrive.app.byd.VehicleActuatorBridge.takeLastDiLink5LockOutcome();
+                    if (localUnlock) {
+                        Integer antiTheft = CarSvcTelemetry.parseAntiTheftStatus(
+                                unlockDump == null ? null : unlockDump.getText());
+                        com.overdrive.app.daemon.CameraDaemon.log("Proximity: DI5 local unlock dispatch antiTheft="
+                                + CarSvcTelemetry.antiTheftLogValue(antiTheft)
+                                + " snapshotAgeAtDispatchMs=" + (unlockDump == null ? "unknown"
+                                        : Long.toString(lastActionElapsed - unlockDump.getObservedAtElapsedMs()))
+                                + " appOutcome=" + (lockOutcome == null ? "unknown" : lockOutcome));
+                    }
                 }
             } else {
+                if (preheat || decision.poweredVisitId() != 0) {
+                    recordAction(action, "blocked", "Vehicle mode changed before command");
+                    return;
+                }
                 legacyDispatch = true;
                 lastActionElapsed = SystemClock.elapsedRealtime();
                 lastActionKind = action;
@@ -1690,6 +2171,12 @@ public final class RemoteAccessApiHandler {
                 if ("unlock".equals(action)) proximityUnlockDispatchedAtMs = lastActionElapsed;
                 result = VehicleCommandRouter.getInstance().executeSdkOnly(command);
             }
+            if (decision.poweredVisitId() != 0 && !"POWERED_WRITE_ACCEPTED".equals(lockOutcome)) {
+                decision.revokePoweredVisit("write_refused");
+                recordAction(action, "blocked", "Authorized local door write was not accepted");
+                return;
+            }
+            decision.localUnlockAccepted = preheat && result.outcome == VehicleCommandRouter.Outcome.SUCCESS;
             // A refused local leg is terminal here unless the cloud leg (which needs vehicle
             // confirmation on) is due; that leg and its local window belong to the confirm job.
             if (result.outcome != VehicleCommandRouter.Outcome.SUCCESS && !(cloudFallback && confirmWithVehicle)) {
@@ -1723,7 +2210,12 @@ public final class RemoteAccessApiHandler {
             ConfirmJob job = new ConfirmJob(decision, settings, collector, command, result, finalEvidence,
                     actuationRail, typedEvidence, target, cloudFallback, legacyDispatch, dispatchedAtElapsed);
             pendingConfirmJob = job;
-            job.start();
+            try {
+                job.start();
+                decision.confirmJobStarted = true;
+            } finally {
+                if (!decision.confirmJobStarted) pendingConfirmJob = null;
+            }
         }
     }
 
@@ -1810,7 +2302,7 @@ public final class RemoteAccessApiHandler {
                     && recordOwnerUnlockIfAny(decision, settings)) return;
             if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {
                 lastCommandConfirmed = true;
-                decision.satisfied();
+                decision.confirmedWrite();
                 String confirmed = driverDoorStateConfirmed(action);
                 recordAction(action, "confirmed", confirmed);
                 if ("lock".equals(action)) seedKeyFobArmingAfterProximityLock(decision);
@@ -1908,7 +2400,7 @@ public final class RemoteAccessApiHandler {
         int power = readVehiclePowerNow();
         if (!BluetoothProximityDecisionGuard.fresh(decision.observed, SystemClock.elapsedRealtime(),
                 decision.freshnessMs) || !decision.valid()
-                || (power != 0 && !com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power)) || UnifiedConfigManager.isVehicleOnOnlyMode()
+                || (power != 0 && !AcParkedProximity.allowsUnlock(power)) || UnifiedConfigManager.isVehicleOnOnlyMode()
                 || (decision.requiresBluetooth && !UnifiedConfigManager.isBluetoothKeepAliveEnabled())
                 || collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK) return false;
         int[] doors = collector.readAllDoorOpenStates();
@@ -1942,6 +2434,27 @@ public final class RemoteAccessApiHandler {
         RemoteDevViewBridgeClient.Response response = new RemoteDevViewBridgeClient().send(
                 new JSONObject().put("command", "remoteAccess").put("operation", operation));
         return response == null ? null : response.metadata;
+    }
+
+    private static String preheatFallbackBlockReason(JSONObject settings, VehicleCommandRouter.VehicleCommand command) {
+        if (!RemoteAccessSettings.cloudFallback(settings)) return "Cloud fallback is off";
+        if (!RemoteAccessSettings.confirmWithVehicle(settings)) return "Cloud fallback requires vehicle confirmation";
+        String identity = Sealion7Preheat.cloudBlockReason(null);
+        return identity != null ? identity : VehicleCommandRouter.getInstance().proximityCloudFallbackTransportSkipReason(command);
+    }
+
+    private static boolean preheatCloudCurrent(ActionDecision decision, String targetVin) {
+        try {
+            JSONObject live = RemoteAccessSettings.read();
+            return RemoteAccessSettings.cloudFallback(live) && !live.optBoolean("dryRun", true)
+                    && live.optBoolean("unlockEnabled") && !UnifiedConfigManager.isVehicleOnOnlyMode()
+                    && UnifiedConfigManager.isBluetoothKeepAliveEnabled()
+                    && targetVin != null && Sealion7Preheat.cloudBlockReason(targetVin) == null && decision.vehicleEligible(live)
+                    && (decision.localUnlockAccepted ? decision.current() : decision.valid())
+                    && decision.preheatClaim.reserve(decision.preheatSession());
+        } catch (Exception unavailable) {
+            return false;
+        }
     }
 
     private static int readVehiclePowerNow() {
@@ -2003,6 +2516,16 @@ public final class RemoteAccessApiHandler {
             // LOCAL reads only, the same the gate made: power, the closures for a lock, and the gate
             // ledger on Di5 / the legacy getter otherwise. Never cloud state.
             int power = readVehiclePowerNow();
+            boolean vehicleEligible = power == 0;
+            if (decision.preheatSession() > 0) {
+                vehicleEligible = decision.vehicleEligible(liveNow);
+                if (!vehicleEligible)
+                    return new CloudLeg(null, "Preconditioning ended or vehicle state changed", DiLink5GateActuationPolicy.PATH_SDK);
+                String blocked = Sealion7Preheat.cloudBlockReason(null);
+                if (blocked != null) return new CloudLeg(null, blocked, DiLink5GateActuationPolicy.PATH_SDK);
+            } else if (vehicleEligible && liveNow.optBoolean(Sealion7Preheat.SETTING)) {
+                vehicleEligible = Sealion7Preheat.ordinaryOffSession(Sealion7Preheat.readSession(liveNow, power));
+            }
             int[] doors = lock ? collector.readAllDoorOpenStates() : null;
             int local = diLink5 ? collector.readDiLink5GateDoorLockEvidence().state
                     : collector.readDoorLockState();
@@ -2010,7 +2533,7 @@ public final class RemoteAccessApiHandler {
                     SystemClock.elapsedRealtime(), reserveMs, command.cloudTimeoutMs());
             skipped = DiLink5GateActuationPolicy.cloudLegSkipReason(settingsCurrent,
                     RemoteAccessSettings.cloudFallback(liveNow), liveNow.optBoolean("dryRun", true),
-                    decisionCurrent, decision.blockedReason("decision revoked"), power, lock, doors,
+                    decisionCurrent, decision.blockedReason("decision revoked"), vehicleEligible, lock, doors,
                     local, target, cloudTimeoutMs);
         } catch (Throwable t) {
             skipped = "re-validation failed: " + t.getClass().getSimpleName(); // conservative: no cloud on error
@@ -2200,6 +2723,16 @@ public final class RemoteAccessApiHandler {
                                            boolean eligible, int power, long now) {
         JSONObject reconnect = sample.optJSONObject("reconnect");
         logReconnectDetail(phone, reconnect, now);
+        String connection = "native=" + diagnosticCode(sample.optString("connectionState"))
+                + " radioKnown=" + diagnosticBoolean(sample, "radioReadKnown")
+                + " radioOn=" + diagnosticBoolean(sample, "radioOn")
+                + " rssiAvailable=" + (sample.opt("rawRssi") instanceof Number)
+                + " evaluator=" + (phone.poweredVisitId != 0 ? "powered" : phone.usingPreheatArrival ? "approach" : "ordinary");
+        // Keep ordinary RSSI fluctuations on the existing log budget.
+        String transition = phone.preheatSession > 0
+                ? connection + " reason=" + diagnosticCode(evaluated.reason) : "";
+        boolean changedConnection = !transition.equals(phone.lastConnectionTransition);
+        phone.lastConnectionTransition = transition;
         String diagnostic = "connected=" + sample.optBoolean("connected")
                 + " reason=" + diagnosticCode(evaluated.reason)
                 + " state=" + evaluated.state.name() + " eligible=" + eligible
@@ -2214,10 +2747,10 @@ public final class RemoteAccessApiHandler {
                 + " disconnectedForMs=" + evaluated.disconnectedForMs
                 + " arrivalCandidate=" + evaluated.arrivalCandidate + " lockCandidate=" + evaluated.lockCandidate
                 + " evidence=" + diagnosticCode(evaluated.evidenceKind)
-                + " connectionKnown=" + evaluated.connectionKnown
-                + " radioKnown=" + diagnosticBoolean(phone.signal, "radioReadKnown")
-                + " radioOn=" + evaluated.radioOn;
-        if (diagnostic.equals(phone.lastDiagnostic) || now < phone.nextDiagnosticAt) return;
+                + " connectionKnown=" + diagnosticBoolean(sample, "connectionReadKnown")
+                + " evaluatorConnectionKnown=" + evaluated.connectionKnown + " " + connection
+                + " preheatSessionActive=" + (phone.preheatSession > 0);
+        if (diagnostic.equals(phone.lastDiagnostic) || (!changedConnection && now < phone.nextDiagnosticAt)) return;
         phone.lastDiagnostic = diagnostic;
         phone.nextDiagnosticAt = now + 30_000;
         int index = 1;
@@ -2484,6 +3017,19 @@ public final class RemoteAccessApiHandler {
 
     private static void reset(JSONObject next) throws Exception {
         pendingActuation = null;
+        poweredCabinAccess = "unavailable";
+        for (PhoneState phone : PHONES.values()) {
+            phone.poweredDisconnectedSince = -1;
+            phone.poweredPeerAway = false;
+            if (!next.optBoolean(RemoteAccessSettings.POWERED_PARKED)) phone.poweredVisit.endRelock("option_disabled");
+            if (next.optBoolean(Sealion7Preheat.SETTING) != config.optBoolean(Sealion7Preheat.SETTING))
+                phone.preheatArrival.resetEvidence();
+            phone.poweredVisit.reset("settings_changed");
+            phone.poweredEvaluator.reset();
+            if (phone.poweredVisitId != 0) revokePhoneSignal(phone, "settings_changed", true);
+            phone.poweredVisitId = 0;
+        }
+        if (!next.optBoolean(RemoteAccessSettings.POWERED_PARKED)) POWERED_RELOCK.clear("option_disabled");
         JSONObject nextEffective = RemoteAccessSettings.effective(next);
         String nextModeGeneration = DiLink5Platform.currentActiveModeGeneration();
         // A radio-only change (the shared parked Bluetooth switch) keeps BOTH fob evaluators under
@@ -2560,6 +3106,7 @@ public final class RemoteAccessApiHandler {
                 && !phone.sourceInstance.isEmpty();
         phone.adoptInstanceUntilElapsedMs = -1;
         phone.generationStartedElapsedMs = now;
+        phone.poweredDisconnectedSince = -1;
         phone.lastProof = null;
         phone.lastProofElapsedMs = -1;
         phone.lastProofHealthy = false;
@@ -2745,10 +3292,14 @@ public final class RemoteAccessApiHandler {
                 .put("events", events).put("lastAction", lastAction)
                 .put("allPhonesAway", allPhonesAway(now))
                 .put("vehicleOn", collectorFresh && lastObservedPower > 0)
+                .put("preheatUnlockActive", collectorFresh && lastObservedPreheat)
                 .put("capabilities", new JSONObject()
                         .put("bluetooth", BluetoothPlatformSupport.connectedRssiSupported())
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
                         .put("sealion7WalkAwaySupported", sealion7WalkAwaySupported())
+                        .put("poweredCabinAccess", collectorFresh && config.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                                ? poweredCabinAccess : "unavailable")
+                        .put(Sealion7Preheat.SETTING, Sealion7Preheat.selected())
                         .put("keyFob", keyFobPlatform)
                         .put("keyFobLock", keyFobPlatform)
                         .put("keyFobUnlockOnly", false).put("maxPhones", 8)
@@ -2917,7 +3468,15 @@ public final class RemoteAccessApiHandler {
     private static void revokePhoneSignal(PhoneState phone, String reason, boolean nativeProof,
             boolean invalidateRecovery) throws Exception {
         com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff = SWITCH_OFF_CARRY.get(phone);
+        if (invalidateRecovery) {
+            phone.poweredDisconnectedSince = -1;
+            phone.poweredPeerAway = false;
+            phone.poweredVisit.reset(reason);
+            phone.poweredEvaluator.reset();
+            phone.poweredVisitId = 0;
+        }
         if (invalidateRecovery && switchOff != null) switchOff.invalidateProof();
+        if (invalidateRecovery && !"vehicle_ineligible".equals(reason)) phone.preheatArrival.resetEvidence();
         phone.evaluator.reset();
         phone.calibration.clear();
         phone.activeModeGeneration = null;

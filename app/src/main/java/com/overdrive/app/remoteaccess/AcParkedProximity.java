@@ -49,8 +49,8 @@ import java.net.HttpURLConnection;
  * the daemon, set only when the climate start goes through Overdrive's
  * router (web UI, voice, automation, MQTT). Preconditioning started from
  * the BYD phone app bypasses the router, so the flag is never set and the
- * exception does not apply to it; no signal in the codebase distinguishes a
- * BYD-app remote start. A daemon restart also clears the flag, so the
+ * exception does not apply to it. An explicitly selected Sealion 7 has its own
+ * opt-in OEM session check for remote starts. A daemon restart also clears the flag, so the
  * exception needs a fresh OPENAIR afterwards. The app-process collector
  * cannot see the daemon's flag directly, so it asks the daemon for it over
  * the existing authenticated loopback channel (GET /api/vehicle/state,
@@ -75,6 +75,7 @@ public final class AcParkedProximity {
      */
     public static boolean allowsUnlock(int power) {
         try {
+            if (Sealion7Preheat.selected()) return false;
             return evaluate(power, isRemoteClimateActive());
         } catch (Throwable unavailable) {
             return false;
@@ -88,10 +89,16 @@ public final class AcParkedProximity {
      */
     public static boolean allowsUnlockFromAppProcess(int power) {
         try {
+            if (Sealion7Preheat.selected()) return false;
             return evaluate(power, isRemoteClimateActiveFromDaemon());
         } catch (Throwable unavailable) {
             return false;
         }
+    }
+
+    /** Recheck a latched session during confirmed-off phone reconnects. */
+    static void observePoweredOffFromAppProcess() {
+        if (doorOpenedDuringSession) allowsUnlockFromAppProcess(0);
     }
 
     /** Live version for the daemon-side collector watchdog. */
@@ -105,8 +112,9 @@ public final class AcParkedProximity {
     }
 
     /** Shared live evaluation: latch first, then the pure predicate. */
-    private static boolean evaluate(int power, boolean remoteClimateActive) {
-        // No remote session: skip the vehicle reads (this runs on every car-on gate check).
+    private static boolean evaluate(int power, Boolean remoteClimateActive) {
+        if (remoteClimateActive == null) return false;
+        // A confirmed inactive session clears the latch even after the car powers off.
         if (!remoteClimateActive) {
             updateDoorLatch(false, true);
             return false;
@@ -136,23 +144,19 @@ public final class AcParkedProximity {
     }
 
     private static boolean isRemoteClimateActive() {
-        try {
-            return VehicleCommandRouter.getInstance().isRemoteClimateActive();
-        } catch (Throwable unavailable) {
-            return false;
-        }
+        return VehicleCommandRouter.getInstance().isRemoteClimateActive();
     }
 
     private static final long DAEMON_QUERY_CACHE_MS = 10_000L;
     private static volatile long lastDaemonQueryElapsedMs = -1L;
-    private static volatile boolean cachedRemoteClimateActive;
+    private static volatile Boolean cachedRemoteClimateActive;
 
-    private static boolean isRemoteClimateActiveFromDaemon() {
+    private static Boolean isRemoteClimateActiveFromDaemon() {
         long now = SystemClock.elapsedRealtime();
         if (lastDaemonQueryElapsedMs >= 0L && now - lastDaemonQueryElapsedMs < DAEMON_QUERY_CACHE_MS) {
             return cachedRemoteClimateActive;
         }
-        boolean active = false;
+        Boolean active = null;
         try {
             HttpURLConnection connection =
                     DaemonHttpClient.open("/api/vehicle/state", "GET", 1500, 3000);
@@ -164,17 +168,18 @@ public final class AcParkedProximity {
                     int count;
                     while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
                     JSONObject state = new JSONObject(bytes.toString("UTF-8"));
-                    active = state.optJSONObject("climate") != null
-                            && state.optJSONObject("climate").optBoolean("remoteClimateActive", false);
+                    JSONObject climate = state.optJSONObject("climate");
+                    Object flag = climate == null ? null : climate.opt("remoteClimateActive");
+                    if (flag instanceof Boolean) active = (Boolean) flag;
                 }
             } finally {
                 connection.disconnect();
             }
         } catch (Throwable unavailable) {
-            active = false;
+            active = null;
         }
-        lastDaemonQueryElapsedMs = now;
         cachedRemoteClimateActive = active;
+        lastDaemonQueryElapsedMs = now;
         return active;
     }
 

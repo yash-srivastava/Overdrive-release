@@ -206,7 +206,7 @@ public class RemoteAccessApiHandlerConfirmationLoopTest {
         // Outcomes keep today's texts.
         assertTrue(body.contains("if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {\n"
                 + "                lastCommandConfirmed = true;\n"
-                + "                decision.satisfied();\n"
+                + "                decision.confirmedWrite();\n"
                 + "                String confirmed = driverDoorStateConfirmed(action);\n"
                 + "                recordAction(action, \"confirmed\", confirmed);"));
         assertTrue(body.contains(

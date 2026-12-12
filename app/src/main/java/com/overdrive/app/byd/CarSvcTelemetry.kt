@@ -338,7 +338,8 @@ object CarSvcTelemetry {
             elapsedMs(nowNanos, cachedAtNanos) < DUMP_TTL_MS &&
             dumpSourceFresh(nowElapsedMs, observedAtElapsedMs)
 
-    internal fun readFreshDump(): CachedDump? =
+    @JvmStatic
+    fun readFreshDump(): CachedDump? =
         dumpSnapshot()?.successfulObservation(android.os.SystemClock.elapsedRealtime())
 
     fun dumpsysText(): String? = dumpSnapshot()?.text
@@ -535,6 +536,14 @@ object CarSvcTelemetry {
     /** Reads `ANTI_THEFT_STATUS_R` from the fresh cached dump without spawning `dumpsys`. */
     @JvmStatic
     fun cachedAntiTheftStatus(): Int? = parseAntiTheftStatus(cachedDump()?.text)
+
+    @JvmStatic
+    fun antiTheftLogValue(value: Int?): String = when (value) {
+        0 -> "unarmed(0)"
+        2 -> "armed(2)"
+        null -> "unknown"
+        else -> "unclassified($value)"
+    }
 
     /**
      * `lf={v=2,status=0,ts=…,ageS=…,lines=1} rf={…} lr={…} rr={…}` for the four door-lock

@@ -9,7 +9,7 @@
     <script src="../shared/app-shell.js?v=38"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/remote-access.css?v=21">
+    <link rel="stylesheet" href="../shared/remote-access.css?v=22">
 </head>
 <body>
     <div class="app-layout">
@@ -196,10 +196,30 @@
                                 <span class="ra-switch"><input type="checkbox" id="raLockOnDeparture"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                             </label>
                         </div>
-                        <label class="ra-rule ra-sealion7-walk-away-rule" id="raSealion7WalkAwayRule" hidden>
+                        <label class="ra-rule ra-sealion7-rule" id="raSealion7WalkAwayRule" hidden>
                             <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 19h2m2-4h2m2-4h2m2-4h2M4 5l15 15"/></svg></span>
                             <span class="ra-rule-copy"><strong id="raSealion7WalkAwayTitle" data-i18n="remote_access.sealion7_walk_away">Require Away signal before locking on disconnect</strong><span id="raSealion7WalkAwayDetail" data-i18n="remote_access.sealion7_walk_away_desc">Experimental on Sealion 7. Calibrate Near and Away in Advanced mode. Time at Away and time confirming the disconnect both count toward Lock confirmation. A strong-signal disconnect cannot trigger locking.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raSealion7RequireAwayBeforeDisconnect" aria-labelledby="raSealion7WalkAwayTitle" aria-describedby="raSealion7WalkAwayDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-sealion7-rule" id="raPoweredParkedRule" hidden>
+                            <span class="ra-rule-icon" aria-hidden="true">P</span>
+                            <span class="ra-rule-copy"><strong id="raPoweredParkedTitle" data-i18n="remote_access.powered_parked">Allow phone locking while powered on in Park</strong><span id="raPoweredParkedDetail" data-i18n="remote_access.powered_parked_desc">Requires local driver input, a driver-seat exit, and closed doors. Only the driver seat is monitored. Passengers or pets may still be inside when the car locks. Take your phone and key with you.</span><span id="raPoweredParkedUnavailable" hidden>Waiting for readable driver-seat and Park data.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPoweredParked" aria-labelledby="raPoweredParkedTitle" aria-describedby="raPoweredParkedDetail raPoweredParkedUnavailable" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-sealion7-rule" id="raPoweredReturnUnlockRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v1"/></svg></span>
+                            <span class="ra-rule-copy"><strong id="raPoweredReturnUnlockTitle" data-i18n="remote_access.powered_return_unlock">Allow phone unlock on return while powered on in Park</strong><span id="raPoweredReturnUnlockDetail" data-i18n="remote_access.powered_return_unlock_desc">Requires Automatic lock, Automatic unlock and phone locking while powered on in Park. The returning phone can unlock the car only after a confirmed departure lock during the same visit. Signal strength cannot tell whether a phone is inside or outside the car. Relaying the Bluetooth signal could trigger unlock while the phone is away.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPoweredReturnUnlock" aria-labelledby="raPoweredReturnUnlockTitle" aria-describedby="raPoweredReturnUnlockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-sealion7-rule" id="raPreheatRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 19c0-2 2-2 2-4s-2-2-2-4 2-2 2-4m4 12c0-2 2-2 2-4s-2-2-2-4 2-2 2-4m4 12c0-2 2-2 2-4s-2-2-2-4 2-2 2-4"/></svg></span>
+                            <span class="ra-rule-copy"><strong id="raPreheatTitle" data-i18n="remote_access.preheat_unlock">Unlock during remote preconditioning</strong><span id="raPreheatDetail" data-i18n="remote_access.preheat_unlock_detail">Allow an approved phone to unlock during remote heating, including heating started by a cloud preset. While enabled, both normal parking and remote heating require the phone to move from Away to Near.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPreheatUnlock" aria-labelledby="raPreheatTitle" aria-describedby="raPreheatDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-sealion7-rule" id="raPreheatCloudUnlockRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.7-1A4.5 4.5 0 0 0 7 18Z"/></svg></span>
+                            <span class="ra-rule-copy"><strong id="raPreheatCloudUnlockTitle" data-i18n="remote_access.preheat_cloud_unlock">Allow BYD cloud unlock during remote preconditioning</strong><span id="raPreheatCloudUnlockDetail" data-i18n="remote_access.preheat_cloud_unlock_detail">If local unlock is unavailable or unconfirmed, send an unlock command through BYD cloud for this vehicle. Requires Automatic unlock, remote preconditioning unlock, Cloud fallback and vehicle confirmation.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPreheatCloudUnlock" aria-labelledby="raPreheatCloudUnlockTitle" aria-describedby="raPreheatCloudUnlockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
                         <div class="ra-unlock-trigger ra-advanced">
                             <label class="ra-field"><span data-i18n="remote_access.unlock_trigger">Unlock trigger</span>
@@ -373,7 +393,7 @@
     <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/remote-access.js?v=46"></script>
+    <script src="../shared/remote-access.js?v=51"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');
