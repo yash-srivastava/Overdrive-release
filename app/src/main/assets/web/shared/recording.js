@@ -72,6 +72,7 @@ BYD.recording = {
     _geocodingWritesPending: 0,
     _geocodingWriteVersion: 0,
     _listAdvancedWrites: 0,
+    _audioHoldWrites: 0,
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -283,6 +284,11 @@ BYD.recording = {
         if (listToggle && !this._listAdvancedWrites) {
             listToggle.checked = !!(config.recordings && config.recordings.listAdvanced === true);
             listToggle.disabled = false;
+        }
+        const holdToggle = document.getElementById('audioHoldInPark');
+        if (holdToggle && !this._audioHoldWrites) {
+            holdToggle.checked = !!(recording && recording.audioHoldInPark === true);
+            holdToggle.disabled = false;
         }
         // Unified values are shared with surveillance and may change without a new quality timestamp.
         if (!reload || !this.hasUnsavedChanges) {
@@ -1497,6 +1503,21 @@ BYD.recording = {
         if (!data) {
             toggle.checked = !on;
             BYD.core.toast(BYD.i18n.t('events.view_save_failed'), 'error');
+        }
+    },
+
+    async toggleAudioHoldInPark() {
+        const toggle = document.getElementById('audioHoldInPark');
+        if (!toggle || !this._hydrated || toggle.disabled) return;
+        const on = toggle.checked;
+        this._audioHoldWrites++;
+        toggle.disabled = true;
+        const data = await this._postJson('/api/settings/unified', { section: 'recording', data: { audioHoldInPark: on } });
+        this._audioHoldWrites--;
+        toggle.disabled = false;
+        if (!data) {
+            toggle.checked = !on;
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.audio_update_failed'), 'error');
         }
     },
 

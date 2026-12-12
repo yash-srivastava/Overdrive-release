@@ -1013,6 +1013,20 @@
                                 </label>
                             </div>
                         </div>
+                        <!-- Advanced (#2112 b): the daemon holds the cabin audio encoder while parked in P with nothing to record.
+                             Its divider sits on top, so the card has none when Simple hides the row. -->
+                        <div class="setting-row" data-advanced="1" style="border-top:1px solid var(--hairline);">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="recording.audio_hold_label">Pause cabin audio while parked in P</div>
+                                <div class="setting-desc" data-i18n="recording.audio_hold_desc">Saves power while the car is parked in P and nothing is recording. The first clip after a stop in P may start without its cabin audio pre-roll.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="audioHoldInPark" disabled onchange="RecSettings.toggleAudioHoldInPark()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -1039,7 +1053,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

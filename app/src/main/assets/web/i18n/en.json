@@ -2846,6 +2846,8 @@
     "audio_title": "Cabin Audio",
     "audio_label": "Record Cabin Audio",
     "audio_desc": "Captures the cabin microphone alongside video. Active only during ACC-on recording (Continuous, Drive, Proximity Guard); never during Sentry.",
+    "audio_hold_label": "Pause cabin audio while parked in P",
+    "audio_hold_desc": "Saves power while the car is parked in P and nothing is recording. The first clip after a stop in P may start without its cabin audio pre-roll.",
     "audio_enabled_toast": "Cabin audio recording enabled",
     "audio_disabled_toast": "Cabin audio recording disabled",
     "audio_update_failed": "Failed to update audio recording setting",
