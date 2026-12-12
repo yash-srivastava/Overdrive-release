@@ -7,7 +7,12 @@ final class TripPricing {
     private TripPricing() {}
 
     static void apply(TripRecord trip, double energyKwh, TripConfig config, JSONObject charge) {
-        double fuelPrice = trip.isPhev ? config.getFuelPricePerL() : 0;
+        apply(trip, energyKwh, config, charge, null);
+    }
+
+    /** As above, with petrol at what {@code fill} (the fill the trip started on, or null) paid. */
+    static void apply(TripRecord trip, double energyKwh, TripConfig config, JSONObject charge, FuelFill fill) {
+        double fuelPrice = trip.isPhev ? fuelPricePerL(config, fill) : 0;
         if (trip.isPhev) {
             trip.litresUsed = litresUsed(trip, config.getTankCapacityL());
             trip.fuelPricePerL = fuelPrice;
@@ -25,6 +30,17 @@ final class TripPricing {
         trip.currency = useCharge && !currency.isEmpty() ? currency : config.getCurrency();
         trip.electricCost = energyKwh > 0 && trip.electricityRate > 0 ? energyKwh * trip.electricityRate : 0;
         trip.tripCost = trip.electricCost + trip.fuelCost;
+    }
+
+    /**
+     * The fill's price per litre when it was paid in the configured currency (a mixed-currency
+     * total would be invalid), else the configured fuel price.
+     */
+    static double fuelPricePerL(TripConfig config, FuelFill fill) {
+        double paid = fill != null ? fill.pricePerL() : 0;
+        String currency = fill != null && fill.currency != null ? fill.currency : "";
+        if (paid > 0 && (currency.isEmpty() || currency.equals(config.getCurrency()))) return paid;
+        return config.getFuelPricePerL();
     }
 
     static double litresUsed(TripRecord trip, double tankLitres) {

@@ -50,6 +50,22 @@
         }
         .settings-card .setting-row:first-child { padding-top: 0; }
         .settings-card .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+        /* Fuel fills: the form wraps under its label, the list runs the full width below.
+           Spacing is margins throughout: the car WebViews (Chrome 58 to 70) have no flex gap.
+           .trip-inline-ctl already sets the 8px between the form's fields. */
+        .trip-fill-row { flex-wrap: wrap; }
+        .trip-fill-ctl { flex-wrap: wrap; }
+        .trip-fill-ctl > * { margin-top: 4px; margin-bottom: 4px; }
+        .trip-fill-full { display: inline-flex; align-items: center; color: var(--text-secondary); }
+        .trip-fill-full input { margin: 0 6px 0 0; }
+        [dir="rtl"] .trip-fill-full input { margin: 0 0 0 6px; }
+        .trip-fill-list { list-style: none; margin: 8px 0 0; padding: 0; width: 100%; }
+        .trip-fill-list li { display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 0; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); }
+        .trip-fill-list li > * + * { margin-left: 12px; }
+        [dir="rtl"] .trip-fill-list li > * + * { margin-left: 0; margin-right: 12px; }
+        .trip-fill-list li:first-child { border-top: none; }
+        .trip-fill-list .trip-fill-main { color: var(--text-primary); }
 
         .storage-usage-bar {
             height: 6px;
@@ -2319,6 +2335,27 @@
                                     </span>
                                 </div>
                             </div>
+                            <!-- Fuel fills (PHEV only): what was paid prices the trips after a fill. TRIPS.loadFuelFills fills #fuelFillList. -->
+                            <div class="setting-row phev-only trip-fill-row" id="phevFuelFillsRow" style="display:none;">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.fuel_fills_label">Fuel Fills</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.fuel_fills_help">Log the fuel you buy. Trips after a fill are costed at what you paid until the next fill. The fuel price above is used before your first fill.</div>
+                                </div>
+                                <div class="setting-control trip-inline-ctl trip-fill-ctl">
+                                    <span class="trip-rate-field">
+                                        <input type="number" id="fuelFillVolume" placeholder="0.0" step="0.01" min="0" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_fill_volume" aria-label="Fuel bought">
+                                        <span id="fuelFillUnitLabel" class="trip-unit-label">L</span>
+                                    </span>
+                                    <span class="trip-rate-field">
+                                        <span class="trip-unit-label" id="fuelFillCurrency"></span>
+                                        <input type="number" id="fuelFillTotal" placeholder="0.00" step="0.01" min="0" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_fill_total" aria-label="Total paid">
+                                    </span>
+                                    <input type="number" id="fuelFillOdometer" step="1" min="0" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_fill_odometer;placeholder:trip.settings.fuel_fill_odometer" aria-label="Odometer (optional)" placeholder="Odometer (optional)">
+                                    <label class="trip-fill-full"><input type="checkbox" id="fuelFillFull"> <span data-i18n="trip.settings.fuel_fill_full">Full tank</span></label>
+                                    <button class="btn btn-primary" id="fuelFillAddBtn" onclick="TRIPS.addFuelFill()" data-i18n="trip.settings.fuel_fill_add">Add Fill</button>
+                                </div>
+                                <ul class="trip-fill-list" id="fuelFillList" aria-live="polite"></ul>
+                            </div>
                             <!-- Distance Unit -->
                             <div class="setting-row">
                                 <div class="setting-info">
@@ -2623,7 +2660,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-fuelfills1"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

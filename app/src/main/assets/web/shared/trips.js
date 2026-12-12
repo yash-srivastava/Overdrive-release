@@ -549,6 +549,7 @@ const TRIPS = {
         this.fuelUnit = data.config.fuelUnit === 'gal' ? 'gal' : 'L';
         this.applyPhevVisibility();
         this.applyFuelInputs();
+        if (this.isPhev) this.loadFuelFills();
         // Last-charge pricing note (names the actual rate the next trip will use).
         this.lastChargeRate = data.config.lastChargeRate || 0;
         this.lastChargeCurrency = data.config.lastChargeCurrency || '';
@@ -665,9 +666,111 @@ const TRIPS = {
         }
     },
 
+    // ==================== FUEL FILLS ====================
+
+    /** Read the logged fuel fills (hybrids only) and show the newest ten. */
+    async loadFuelFills() {
+        if (!this.isPhev) return;
+        try {
+            const resp = await fetch('/api/trips/fuel-fills?limit=10', { cache: 'no-store' });
+            const data = await resp.json();
+            if (resp.ok && data && data.success) this.renderFuelFills(data);
+        } catch (e) { console.warn('[Trips] Fuel fills load failed:', e); }
+    },
+
+    /** Draw the form's unit labels and the fills, in the chosen fuel unit. */
+    renderFuelFills(data) {
+        const gal = this.fuelUnit === 'gal';
+        const unit = gal ? 'gal' : 'L';
+        const unitLbl = document.getElementById('fuelFillUnitLabel');
+        if (unitLbl) unitLbl.textContent = unit;
+        const curLbl = document.getElementById('fuelFillCurrency');
+        if (curLbl) curLbl.textContent = (data && data.currency) || this.currency || '';
+        const list = document.getElementById('fuelFillList');
+        if (!list) return;
+        const del = this.esc(BYD.i18n.t('trip.settings.fuel_fill_delete'));
+        list.innerHTML = ((data && data.fills) || []).map((f) => {
+            const volume = gal ? f.litres / this.LITRES_PER_GAL : f.litres;
+            const price = gal ? f.pricePerL * this.LITRES_PER_GAL : f.pricePerL;
+            const cur = f.currency || '';
+            const when = new Date(f.filledAt).toLocaleDateString(BYD.i18n.getLang(),
+                BYD.clock.options({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+            const main = BYD.i18n.t('trip.settings.fuel_fill_row', {
+                volume: BYD.units.num(volume, 1) + ' ' + unit,
+                total: BYD.units.money(Number(f.totalCost), cur, 2),
+                price: BYD.units.money(price, cur, 2) + '/' + unit
+            });
+            const extra = [when];
+            if (f.odometerKm) extra.push(BYD.units.dist(f.odometerKm));
+            if (f.fullTank) extra.push(BYD.i18n.t('trip.settings.fuel_fill_full'));
+            return '<li><span><span class="trip-fill-main">' + this.esc(main) + '</span><br>' + this.esc(extra.join(' · ')) + '</span>'
+                + '<button type="button" class="btn btn-secondary" onclick="TRIPS.deleteFuelFill(' + Number(f.id) + ')">' + del + '</button></li>';
+        }).join('');
+    },
+
+    /** Log the fuel in the form, then reload the fills and the trips it repriced. */
+    async addFuelFill() {
+        const value = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+        const volume = parseFloat(value('fuelFillVolume'));
+        const total = parseFloat(value('fuelFillTotal'));
+        if (!(volume > 0) || !(total > 0)) {
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('trip.settings.fuel_fill_invalid'), 'error');
+            return;
+        }
+        const body = {
+            litres: this.fuelUnit === 'gal' ? volume * this.LITRES_PER_GAL : volume,
+            totalCost: total,
+            fullTank: !!(document.getElementById('fuelFillFull') || {}).checked
+        };
+        const odometer = parseFloat(value('fuelFillOdometer'));
+        // entered in the shown distance unit; stored in km
+        if (odometer > 0) body.odometerKm = BYD.units.mode === 'mi' ? odometer / BYD.units.KM_TO_MI : odometer;
+        const btn = document.getElementById('fuelFillAddBtn');
+        if (btn) btn.disabled = true;
+        const data = await this._postJson('/api/trips/fuel-fills', body);
+        if (btn) btn.disabled = false;
+        if (!data) { this._toastSaveFailed(); return; }
+        ['fuelFillVolume', 'fuelFillTotal', 'fuelFillOdometer'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        const full = document.getElementById('fuelFillFull');
+        if (full) full.checked = false;
+        await this.loadFuelFills();
+        this._reloadTripsAfterRepricing();
+    },
+
+    /** Delete a fill: its trips go back to the fill before it, or to the fuel price setting. */
+    async deleteFuelFill(id) {
+        if (!confirm(BYD.i18n.t('trip.settings.fuel_fill_delete_confirm'))) return;
+        try {
+            const resp = await fetch('/api/trips/fuel-fills/' + Number(id), { method: 'DELETE' });
+            const data = await resp.json();
+            if (!resp.ok || !data || !data.success) { this._toastSaveFailed(); return; }
+        } catch (e) {
+            console.warn('[Trips] Fuel fill delete failed:', e);
+            this._toastSaveFailed();
+            return;
+        }
+        await this.loadFuelFills();
+        this._reloadTripsAfterRepricing();
+    },
+
+    /** A fill reprices saved trips: read the list and totals again. */
+    _reloadTripsAfterRepricing() {
+        try {
+            if (this.rangeFromMs == null) {
+                this.loadTrips(this.currentDays, 0);
+                this.loadSummary(this.currentDays);
+            } else {
+                this.loadTripsBetween(this.rangeFromMs, this.rangeToMs, 0);
+            }
+        } catch (e) { /* the list refresh is best effort */ }
+    },
+
     /** Toggle visibility of PHEV-only setting rows. Idempotent. */
     applyPhevVisibility() {
-        const ids = ['phevTankRow', 'phevFuelPriceRow'];
+        const ids = ['phevTankRow', 'phevFuelPriceRow', 'phevFuelFillsRow'];
         ids.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.style.display = this.isPhev ? '' : 'none';
