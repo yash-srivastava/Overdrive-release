@@ -1461,7 +1461,12 @@ public final class VehicleCommandRouter {
         public final int mode;
         public AcAirflowCommand(int mode) { this.mode = mode; }
         public String name() { return "ac-airflow"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has no confirmed wind-mode setter (setAcWindMode refuses there): not supported, so a control
+        // shows itself off instead of failing every tap.
+        public Capability sdkCapability() {
+            return com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setAcWindMode(mode); }
     }
