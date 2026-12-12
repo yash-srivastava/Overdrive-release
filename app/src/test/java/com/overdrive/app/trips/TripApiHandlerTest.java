@@ -121,6 +121,75 @@ public class TripApiHandlerTest {
         assertEquals(8.5, points.getJSONArray(0).getDouble(1), 0);
     }
 
+    @Test
+    public void fuelFillRoutesCheckTheVerbTheDatabaseAndTheBody() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        TripApiHandler handler = new TripApiHandler(manager);
+        assertStatus(handler, "/api/trips/fuel-fills", "GET", 500);
+        assertStatus(handler, "/api/trips/fuel-fills/7", "DELETE", 500);
+        assertStatus(handler, "/api/trips/fuel-fills", "PUT", 405);
+        assertStatus(handler, "/api/trips/fuel-fills/7", "GET", 405);
+        assertStatus(handler, "/api/trips/fuel-fills/abc", "DELETE", 404);
+
+        // a database with no store open: reads are empty, a missing fill is a 404, bad input a 400
+        manager.database = new TrackingDatabase();
+        JSONObject list = handler.handleRequest("/api/trips/fuel-fills", "GET", null, null);
+        assertTrue(list.getBoolean("success"));
+        assertEquals(0, list.getJSONArray("fills").length());
+        assertEquals(1.75, list.getDouble("currentPricePerL"), 0);
+        assertEquals("USD", list.getString("currency"));
+        assertStatus(handler, "/api/trips/fuel-fills/7", "DELETE", 404);
+        for (String body : new String[]{"not json", "{}", "{\"litres\":40}", "{\"litres\":-1,\"totalCost\":9}"}) {
+            JSONObject response = handler.handleRequest("/api/trips/fuel-fills", "POST", null, body);
+            assertEquals(body, 400, response.getInt("_status"));
+        }
+        JSONObject unsaved = handler.handleRequest("/api/trips/fuel-fills", "POST", null,
+                "{\"litres\":40,\"totalCost\":120}");
+        assertEquals(500, unsaved.getInt("_status"));
+    }
+
+    @Test
+    public void currentTripIsInactiveWhenParkedAndCarriesTheCostSoFarWhenDriving() throws Exception {
+        TripApiHandler handler = new TripApiHandler(new TrackingManager());
+        JSONObject parked = handler.handleRequest("/api/trips/current", "GET", null, null);
+        assertTrue(parked.getBoolean("success"));
+        assertFalse(parked.getBoolean("active"));
+        assertFalse(parked.has("trip"));
+        assertStatus(handler, "/api/trips/current", "POST", 404);
+
+        TripRecord trip = new TripRecord();
+        trip.startTime = 1_773_000_000_000L;
+        trip.durationSeconds = 1500;
+        trip.distanceKm = 20;
+        trip.energyPerKm = 0.15;
+        trip.isPhev = true;
+        trip.litresUsed = 1.25;
+        trip.electricityRate = 0.3;
+        trip.electricCost = 0.9;
+        trip.fuelPricePerL = 3;
+        trip.fuelCost = 3.75;
+        trip.tripCost = 4.65;
+        trip.currency = "NZ$";
+        trip.socStart = 80;
+        trip.socEnd = 71.5;
+        JSONObject live = TripApiHandler.currentTripJson(trip);
+        assertTrue(live.getBoolean("active"));
+        JSONObject figures = live.getJSONObject("trip");
+        assertEquals(3.0, figures.getDouble("energyKwh"), 0.001);
+        assertEquals(150, figures.getLong("whPerKm"));
+        assertEquals(4.65, figures.getDouble("cost"), 0.001);
+        assertEquals(0.233, figures.getDouble("costPerKm"), 0.0001);
+        assertEquals("NZ$", figures.getString("currency"));
+        assertEquals(71.5, figures.getDouble("socNow"), 0.001);
+        assertFalse(figures.getBoolean("parked"));
+        // stopped in P while the trip waits to end
+        assertTrue(TripApiHandler.currentTripJson(trip, true).getJSONObject("trip").getBoolean("parked"));
+
+        // the first 100 m: no rate per km yet
+        trip.distanceKm = 0.05;
+        assertEquals(0, TripApiHandler.currentTripJson(trip).getJSONObject("trip").getDouble("costPerKm"), 0);
+    }
+
     private static void assertStatus(TripApiHandler handler, String uri, String method, int status)
             throws Exception {
         JSONObject response = handler.handleRequest(uri, method, null, null);

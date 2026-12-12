@@ -41,6 +41,9 @@ public class TripAnalyticsManager {
     private static final int LAST_CHARGE_RATE_MAX_AGE_DAYS = 60;
     private long tariffTripStart = -1;
     private org.json.JSONObject liveChargeTariff;
+    private long fillTripStart = -1;
+    private long fillGen = -1;
+    private FuelFill liveFuelFill;
 
     private TripConfig config;
     private TripDatabase database;
@@ -333,6 +336,27 @@ public class TripAnalyticsManager {
         return liveChargeTariff;
     }
 
+    /**
+     * The fuel fill a trip starting at {@code startTime} ran on, or null. Cached for the live
+     * polls until the trip changes or a fill is added or deleted.
+     */
+    private synchronized FuelFill fuelFillForTrip(long startTime) {
+        TripDatabase db = database;
+        if (db == null) return null;
+        long gen = db.getFuelFillsGen();
+        if (fillTripStart != startTime || fillGen != gen) {
+            try {
+                liveFuelFill = db.getFuelFillAt(startTime);
+            } catch (Throwable t) {
+                logger.debug("Fuel fill lookup skipped: " + t.getMessage());
+                liveFuelFill = null;
+            }
+            fillTripStart = startTime;
+            fillGen = gen;
+        }
+        return liveFuelFill;
+    }
+
     /** Snapshot with estimated cost for the cluster. Range estimation does not need to load prices. */
     public TripRecord getPricedLiveTripSnapshot() {
         TripRecord trip = getLiveTripSnapshot();
@@ -345,8 +369,15 @@ public class TripAnalyticsManager {
                 logger.debug("Live trip fuel unavailable: " + e.getMessage());
             }
         }
-        TripPricing.apply(trip, trip.getResolvedEnergyKwh(), config, chargeTariffForDrive(trip.startTime));
+        TripPricing.apply(trip, trip.getResolvedEnergyKwh(), config, chargeTariffForDrive(trip.startTime),
+                fuelFillForTrip(trip.startTime));
         return trip;
+    }
+
+    /** True while the trip under way is stopped in P and waiting out the park debounce. */
+    public boolean isLiveTripParked() {
+        TripDetector d = detector;
+        return d != null && isTripActive() && d.getParkStartTime() > 0;
     }
 
     /**
@@ -1014,7 +1045,7 @@ public class TripAnalyticsManager {
         }
 
         if (config != null) {
-            TripPricing.apply(trip, energyUsed, config, readChargeTariff());
+            TripPricing.apply(trip, energyUsed, config, readChargeTariff(), fuelFillForTrip(trip.startTime));
             if (trip.tripCost > 0) {
                 if (trip.isPhev && trip.fuelCost > 0) {
                     logger.info(String.format(

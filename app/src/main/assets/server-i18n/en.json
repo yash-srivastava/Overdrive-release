@@ -205,6 +205,7 @@
     "trips_storage_card_missing": "Trip storage isn't available. Your trips are saved on a removable card that isn't detected right now — insert it and try again.",
     "trips_storage_unavailable_now": "Trip storage isn't available right now.",
     "trips_not_found": "Trip not found",
+    "trips_fuel_fill_not_found": "Fuel fill not found",
     "trips_still_in_progress": "Trip is still in progress",
     "trips_telemetry_unavailable": "Telemetry data unavailable",
     "trips_not_enough_telemetry": "Not enough telemetry to score this trip",
