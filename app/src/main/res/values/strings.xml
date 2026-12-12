@@ -665,7 +665,7 @@
     <!-- An event = its 360° video and its dashcam front video, locked together or not at all (#1656). -->
     <string name="action_safekeep_lock_event">Lock event</string>
     <string name="action_safekeep_unlock_event">Unlock event</string>
-    <string name="action_safekeep_lock_front_too">Lock dashcam front video too</string>
+    <string name="action_safekeep_lock_front_too">Lock windshield video too</string>
     <string name="action_safekeep_lock_360_too">Lock 360° video too</string>
     <string name="toast_safekeep_event_locked">Event locked — both videos kept on the car and uploaded first</string>
     <string name="safekeep_event_no_room_title">Can\'t lock this event</string>
@@ -1149,7 +1149,7 @@
     <string name="evidence_pack_error_storage">The file could not be saved on the head unit</string>
     <string name="error_unknown">Unknown error</string>
     <string name="toast_recording_deleted">Recording deleted</string>
-    <string name="toast_front_video_deleted">Dashcam front video deleted</string>
+    <string name="toast_front_video_deleted">Windshield video deleted</string>
     <string name="toast_recording_delete_failed">Failed to delete recording</string>
     <string name="toast_batch_delete_partial">%1$d deleted, %2$d failed</string>
     <string name="play_with_chooser">Play with</string>
@@ -1468,49 +1468,49 @@
     <!-- Events mode (#1656): one row per moment, the 360° video with its dashcam front video. -->
     <string name="rec_view_videos">Videos</string>
     <string name="rec_view_events">Events</string>
-    <string name="rec_view_events_desc">Shows each moment once, with its dashcam front video</string>
-    <string name="rec_view_events_first">Dashcam front videos are now inside their events</string>
+    <string name="rec_view_events_desc">Shows each moment once, with its windshield video</string>
+    <string name="rec_view_events_first">Windshield videos are now inside their events</string>
     <string name="rec_view_save_failed">Couldn\'t save this choice. Try again.</string>
     <plurals name="recordings_summary_events">
         <item quantity="one">%1$d today · %2$d event · %3$s</item>
         <item quantity="other">%1$d today · %2$d events · %3$s</item>
     </plurals>
-    <string name="rec_event_badge">+ Dashcam front</string>
-    <string name="rec_event_item_description">%1$s, %2$s, includes the dashcam front video, %3$s. Open recording.</string>
-    <string name="rec_event_pending">Dashcam front · joins its event shortly</string>
+    <string name="rec_event_badge">+ Windshield</string>
+    <string name="rec_event_item_description">%1$s, %2$s, includes the windshield video, %3$s. Open recording.</string>
+    <string name="rec_event_pending">Windshield video · joins its event shortly</string>
     <!-- Recording details row: "Starts 5 s later · 1:13 · 13 MB". -->
     <string name="rec_details_front_value">Starts %1$d s later · %2$s</string>
     <string name="dialog_delete_event_title">Delete this event?</string>
-    <string name="dialog_delete_event_body">Deletes the 360° video and its dashcam front video. This can\'t be undone.</string>
-    <string name="dialog_delete_event_body_overlap">Deletes the 360° video and its dashcam front video. The next event also loses its first few seconds of dashcam front. This can\'t be undone.</string>
+    <string name="dialog_delete_event_body">Deletes the 360° video and its windshield video. This can\'t be undone.</string>
+    <string name="dialog_delete_event_body_overlap">Deletes the 360° video and its windshield video. The next event also loses its first few seconds of windshield video. This can\'t be undone.</string>
     <string name="dialog_delete_event_confirm">Delete event</string>
     <!-- "Show advanced options" (web Settings > Recording): each video of an event on its own. -->
     <string name="action_event_one_video">Share or delete one video</string>
     <string name="action_event_share_360">Share 360° video</string>
-    <string name="action_event_share_front">Share dashcam front video</string>
+    <string name="action_event_share_front">Share windshield video</string>
     <string name="action_event_delete_360">Delete 360° video only</string>
-    <string name="action_event_delete_front">Delete dashcam front video only</string>
+    <string name="action_event_delete_front">Delete windshield video only</string>
     <string name="dialog_delete_360_only_title">Delete only the 360° video?</string>
-    <string name="dialog_delete_360_only_body">The dashcam front video stays and shows on its own. This can\'t be undone.</string>
-    <string name="dialog_delete_front_only_title">Delete only the dashcam front video?</string>
+    <string name="dialog_delete_360_only_body">The windshield video stays and shows on its own. This can\'t be undone.</string>
+    <string name="dialog_delete_front_only_title">Delete only the windshield video?</string>
     <string name="dialog_delete_front_only_body">The 360° video stays. This can\'t be undone.</string>
-    <string name="dialog_delete_front_only_body_overlap">The 360° video stays. The next event loses its first few seconds of dashcam front. This can\'t be undone.</string>
+    <string name="dialog_delete_front_only_body_overlap">The 360° video stays. The next event loses its first few seconds of windshield video. This can\'t be undone.</string>
     <string name="dialog_delete_video_confirm">Delete video</string>
     <string name="safekeep_lock_360_only">Lock 360° only</string>
-    <string name="player_front_starts_later">Dashcam front starts %1$d s later</string>
+    <string name="player_front_starts_later">Windshield video starts %1$d s later</string>
     <plurals name="delete_events_title">
         <item quantity="one">Delete %d event?</item>
         <item quantity="other">Delete %d events?</item>
     </plurals>
-    <string name="delete_events_body">Their dashcam front videos are deleted too. Where one runs into the next event, that event loses its first few seconds of dashcam front. This can\'t be undone.</string>
-    <string name="delete_events_body_plain">Their dashcam front videos are deleted too. This can\'t be undone.</string>
+    <string name="delete_events_body">Their windshield videos are deleted too. Where one runs into the next event, that event loses its first few seconds of windshield video. This can\'t be undone.</string>
+    <string name="delete_events_body_plain">Their windshield videos are deleted too. This can\'t be undone.</string>
     <string name="toast_event_deleted">Event deleted</string>
     <plurals name="toast_events_deleted">
         <item quantity="one">%d event deleted</item>
         <item quantity="other">%d events deleted</item>
     </plurals>
     <string name="toast_event_delete_failed">Couldn\'t delete this event. Try again.</string>
-    <string name="toast_event_front_left">Couldn\'t delete the dashcam front video. It now shows on its own.</string>
+    <string name="toast_event_front_left">Couldn\'t delete the windshield video. It now shows on its own.</string>
     <string name="rec_select_limit">You can select up to %1$d events at a time.</string>
     <!-- Landscape recordings preview placeholder (right pane). -->
     <string name="recordings_preview_placeholder_title">Select a recording</string>
