@@ -2231,7 +2231,7 @@
     "incident_report_source_proximity": "proximity",
     "incident_report_source_replay": "replay",
     "incident_report_source_oem_dashcam": "oemDashcam",
-    "incident_report_source_normal": "normal",
+    "incident_report_source_normal": "driving",
     "incident_report_severity_notice": "NOTICE",
     "incident_report_severity_alert": "ALERT",
     "incident_report_severity_critical": "CRITICAL",

@@ -219,7 +219,7 @@
     <string name="camera_oem_dashcam_auto_unavailable">Auto — pano id is %1$d, can\'t infer dashcam</string>
     <string name="camera_oem_dashcam_save">Save</string>
     <string name="camera_concurrent_probe_label">Test dual-camera support on next boot</string>
-    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + dashcam concurrently. Runs once on the next restart while parked. Required to verify All + DVR in Live View, but not for separate camera views or normal recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
+    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + dashcam concurrently. Runs once on the next restart while parked. Required to verify All + DVR in Live View, but not for separate camera views or driving recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
     <string name="camera_decoupled_lane_label">Decoupled encoder pipeline (reverse-camera fix)</string>
     <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or daemon restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
@@ -437,7 +437,7 @@
     <string name="onboarding_expert_vehicle_body">Tap the Vehicle tile to set your battery size and model — it powers accurate range and health estimates.</string>
 
     <string name="onboarding_expert_recordings_title">Your recordings</string>
-    <string name="onboarding_expert_recordings_body">Switch between Dashcam (continuous + proximity clips) and Sentry (parked events) with this toggle — each keeps its own library. Tap a clip to play it.</string>
+    <string name="onboarding_expert_recordings_body">Switch between Dashcam (driving + proximity clips) and Sentry (parked events) with this toggle — each keeps its own library. Tap a clip to play it.</string>
 
     <string name="onboarding_expert_live_title">Live cameras</string>
     <string name="onboarding_expert_live_body">Open Live from here to watch all cameras in real time. Handy for checking the view before a drive or while parked nearby.</string>
@@ -593,7 +593,7 @@
     <string name="recording_lib_storage_filter_sd">SD card</string>
     <string name="recording_lib_storage_filter_usb">USB</string>
     <string name="recording_lib_place_search_hint">Search places…</string>
-    <string name="recording_lib_chip_type_normal">Normal</string>
+    <string name="recording_lib_chip_type_normal">Driving</string>
     <string name="recording_lib_chip_type_proximity">Proximity</string>
     <string name="recording_lib_date_today">Today</string>
     <string name="recording_lib_date_yesterday">Yesterday</string>
@@ -1536,7 +1536,7 @@
     <string name="recording_preview_storage_unknown">Unknown</string>
     <string name="recording_headline_activity">Activity detected</string>
     <string name="recording_headline_motion">Motion detected</string>
-    <string name="recording_headline_dashcam">Dashcam recording</string>
+    <string name="recording_headline_dashcam">Driving recording</string>
     <string name="recording_headline_forward_camera">Forward-camera recording</string>
     <string name="recording_headline_replay">Instant replay</string>
     <plurals name="recording_headline_person">
