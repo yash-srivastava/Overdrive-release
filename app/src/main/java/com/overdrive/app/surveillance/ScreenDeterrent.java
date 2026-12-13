@@ -442,6 +442,15 @@ public final class ScreenDeterrent {
         return requestSession() == ScreenDeterrentSession.STARTED;
     }
 
+    /**
+     * True while a warning session (motion or manual preview) is lighting the screen.
+     * The engine renews its light-echo suppression on every motion tick while this
+     * holds, as it did when {@link #onMotionDetected} reported extensions too.
+     */
+    public boolean isSessionLive() {
+        return session.isSessionLive(SystemClock.elapsedRealtime());
+    }
+
     private int requestSession() {
         if (!hotCacheEnabled) return ScreenDeterrentSession.OFF;
         // DI5 owner present: surveillance keeps running there, so stay quiet (logged on the edge).

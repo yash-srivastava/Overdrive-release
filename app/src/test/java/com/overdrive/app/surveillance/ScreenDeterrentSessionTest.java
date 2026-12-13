@@ -5,6 +5,7 @@ import static com.overdrive.app.surveillance.ScreenDeterrentSession.OFF;
 import static com.overdrive.app.surveillance.ScreenDeterrentSession.STARTED;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -90,6 +91,35 @@ public class ScreenDeterrentSessionTest {
         motionEverySecond(1_000, 9_000, EXTENDED);
         teardown(9_800, false); // tap, force stop or ACC on
         assertEquals(STARTED, motion(10_000));
+    }
+
+    @Test
+    public void sessionIsLiveFromStartUntilTeardown() {
+        session.configure(60_000, 0);
+        assertFalse("nothing claimed yet", session.isSessionLive(1_000));
+        assertEquals(STARTED, motion(0));
+        // Extension ticks keep the session live for as long as its deadline runs.
+        for (long t = 1_000; t <= 7_000; t += 1_000) {
+            assertEquals(EXTENDED, motion(t));
+            assertTrue("live at " + t, session.isSessionLive(t));
+        }
+        // Motion stopped at 7 s: the tail keeps the warning (and the session) up
+        // until the deadline, then it is no longer live.
+        assertTrue(session.isSessionLive(9_000));
+        assertFalse(session.isSessionLive(15_001));
+        teardown(15_001, true);
+        assertFalse(session.isSessionLive(15_001));
+    }
+
+    @Test
+    public void manualPreviewSessionIsLiveToo() {
+        session.configure(60_000, 0);
+        session.beginPreview();
+        inFlight.set(true);
+        deadline.set(20_000);
+        assertTrue("a preview lights the screen the same way", session.isSessionLive(1_000));
+        teardown(20_000, false);
+        assertFalse(session.isSessionLive(20_000));
     }
 
     @Test

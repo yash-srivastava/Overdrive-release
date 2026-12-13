@@ -120,4 +120,9 @@ final class ScreenDeterrentSession {
             if (target <= current || deadlineMs.compareAndSet(current, target)) return;
         }
     }
+
+    /** True while a session (motion or manual preview) holds the claim and its deadline is still in the future. */
+    boolean isSessionLive(long now) {
+        return inFlight.get() && deadlineMs.get() > now;
+    }
 }

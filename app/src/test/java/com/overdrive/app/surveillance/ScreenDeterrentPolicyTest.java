@@ -142,26 +142,39 @@ public class ScreenDeterrentPolicyTest {
         assertTrue(screen.contains("ScreenDeterrentPolicy.clampSessionCapSeconds("));
     }
 
-    /** Call sites hand the screen the same evidence as the cloud deterrent and re-arm only on a new session. */
+    /** Call sites hand the screen the same evidence as the cloud deterrent, arm only on a new session, and renew the suppression while a session is live. */
     @Test
-    public void engineFeedsEvidenceAndOnlyNewSessionsArmSuppression() throws Exception {
+    public void engineFeedsEvidenceArmsOnNewSessionsAndRenewsWhileLive() throws Exception {
         String engine = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/surveillance/SurveillanceEngineGpu.java");
         String stripped = engine.replaceAll("\\s+", "");
-        String call = ("ScreenDeterrent.getInstance().onMotionDetected("
+        String call = ("booleanscreenFired=ScreenDeterrent.getInstance().onMotionDetected("
                 + "freshDeterrentEvidence(deterrentPersonSeenWallMs),"
                 + "freshDeterrentEvidence(deterrentMoverSeenWallMs),"
-                + "deterrentNearestRow(results))|cloudFired").replaceAll("\\s+", "");
+                + "deterrentNearestRow(results));").replaceAll("\\s+", "");
         int count = 0;
         for (int i = stripped.indexOf(call); i >= 0; i = stripped.indexOf(call, i + 1)) count++;
         assertEquals(4, count);
         assertFalse(stripped.contains("ScreenDeterrent.getInstance().onMotionDetected()"));
+        // onMotionDetected reports only new sessions; the light-echo suppression is
+        // renewed on every tick while a session (motion or preview) is live, so a
+        // long session's own glow stays suppressed as before the branch.
+        assertEquals(4, countOccurrences(stripped, "ScreenDeterrent.getInstance().isSessionLive()"));
 
         String screen = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
         assertTrue(screen.contains("return requestSession() == ScreenDeterrentSession.STARTED;"));
+        assertTrue(screen.contains("public boolean isSessionLive()"));
         assertTrue(readRepositoryFile("app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrentSession.java")
                 .contains("if (!inFlight.compareAndSet(false, true)) return EXTENDED;"));
+        assertTrue(readRepositoryFile("app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrentSession.java")
+                .contains("boolean isSessionLive(long now)"));
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int count = 0;
+        for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + 1)) count++;
+        return count;
     }
 
     private static String readRepositoryFile(String relativePath) throws Exception {
