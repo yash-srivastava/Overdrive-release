@@ -129,6 +129,9 @@ public final class RemoteAccessSettings {
      * key inside, phone priority). Not in {@link #defaults()} (implicitly false).
      */
     public static final String KEY_FOB_D50F_LOCK_KEY = "keyFobD50fLock";
+    public static final String POWERED_PARKED = "sealion7PoweredParked";
+    /** Separately allow a trusted phone to unlock after a confirmed powered-Park departure lock. */
+    public static final String POWERED_RETURN_UNLOCK = "poweredParkedReturnUnlock";
     public static final String SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT = "sealion7RequireAwayBeforeDisconnect";
     private static final String[] BOOLEAN_KEYS = {
             "enabled", "unlockEnabled", "lockEnabled", "dryRun", "keepBluetoothOn", "notifyPush", "notifyTelegram",
@@ -137,7 +140,8 @@ public final class RemoteAccessSettings {
             DI5_LOCK_SETTINGS_EXPLICIT_KEY, CONFIRM_WITH_VEHICLE_KEY, TIMING_EXPLICIT_KEY,
             UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY,
             PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY,
-            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT
+            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, POWERED_PARKED, POWERED_RETURN_UNLOCK,
+            SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT
     };
     private static final String[] NUMBER_KEYS = {
             "nearThreshold", "awayThreshold", "windowMs", "dwellMs", "nearWindowMs", "nearDwellMs",
@@ -148,7 +152,7 @@ public final class RemoteAccessSettings {
     private static final String[] LOCKED_OFF_KEYS = {
             "unlockEnabled", "lockEnabled", "keyFobLockEnabled", PHONE_PRIORITY_KEY,
             LOCK_WITH_KEY_INSIDE_KEY, "restrictLockToOutsideSafeZones", "restrictUnlockToOutsideSafeZones",
-            "parkedBluetoothSafeZoneEnabled", "notifyPush", "notifyTelegram"
+            "parkedBluetoothSafeZoneEnabled", "notifyPush", "notifyTelegram", POWERED_RETURN_UNLOCK
     };
     private RemoteAccessSettings() {}
 
@@ -199,6 +203,7 @@ public final class RemoteAccessSettings {
                     .put(PHONE_PRIORITY_KEY, false).put(LOCK_WITH_KEY_INSIDE_KEY, false)
                     .put(PARKED_PHONE_AUDIO_OFF_KEY, false)
                     .put(SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT, false)
+                    .put(POWERED_PARKED, false).put(POWERED_RETURN_UNLOCK, false)
                     .put("nearThreshold", -12).put("awayThreshold", -24)
                     // 18 Oct snappy defaults: a 1 Hz collector delivers the two confirming readings
                     // (ProximityEvaluator.MIN_CONFIRMING_SAMPLES) inside these windows.
@@ -442,6 +447,17 @@ public final class RemoteAccessSettings {
         return merge(current, patch, false);
     }
 
+    /** Omitted consent stays untouched only when prerequisites were and remain enabled. */
+    public static boolean shouldWritePoweredReturnConsent(JSONObject current, JSONObject patch, JSONObject next) {
+        return patch.has(POWERED_RETURN_UNLOCK)
+                || !poweredReturnPrerequisitesEnabled(current) || !poweredReturnPrerequisitesEnabled(next);
+    }
+
+    private static boolean poweredReturnPrerequisitesEnabled(JSONObject settings) {
+        return settings.optBoolean(POWERED_PARKED) && settings.optBoolean("unlockEnabled")
+                && settings.optBoolean("lockEnabled");
+    }
+
     private static JSONObject merge(JSONObject current, JSONObject patch, boolean persisted)
             throws Exception {
         JSONObject result = new JSONObject(current.toString());
@@ -486,6 +502,8 @@ public final class RemoteAccessSettings {
             }
             result.put(key, value);
         }
+        if (!poweredReturnPrerequisitesEnabled(result))
+            result.put(POWERED_RETURN_UNLOCK, false);
         // A PUT naming either DI5 lock key is a deliberate choice: mark it so read() keeps the keys.
         if (!persisted && (patch.has(DI5_LOCK_RAILS_KEY) || patch.has(DI5_CARSVC_LOCK_MAX_EVENT_AGE_SEC_KEY)))
             result.put(DI5_LOCK_SETTINGS_EXPLICIT_KEY, true);

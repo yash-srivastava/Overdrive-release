@@ -96,6 +96,14 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
     }
 
     @Test
+    public void antiTheftLogKeepsMissingAndUnclassifiedReadingsDistinctFromUnarmed() {
+        assertEquals("unarmed(0)", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(0));
+        assertEquals("armed(2)", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(2));
+        assertEquals("unknown", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(null));
+        assertEquals("unclassified(1)", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(1));
+    }
+
+    @Test
     public void parseAntiTheftStatusReadsLatestHealthyCarServiceEvent() {
         String armedDump = "event count:84, lastEvent:Property:0x21405052,status: 0,"
                 + "timestamp:198933350477340,zone:0x0,floatValues: [],int32Values: [2]\n";

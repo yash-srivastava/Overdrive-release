@@ -24,6 +24,12 @@ public final class DiLink5ProximityCommandGuard {
     public static final class Scope {
         public final String token, action, modeGeneration;
         public final long revision, expiresAt;
+        private final boolean poweredParked;
+        public boolean poweredParked() { return poweredParked; }
+        public Scope forPoweredParked() {
+            return new Scope(token, action, modeGeneration, revision, expiresAt, gateRail, gateState,
+                    gateObservedElapsedMs, gateRaw, true);
+        }
         /**
          * Optional DI5 gate evidence the daemon selected for this command (the actuation rail's
          * tag, app-domain state, SDK read time, raw value): all four present or all absent. The app
@@ -41,6 +47,12 @@ public final class DiLink5ProximityCommandGuard {
 
         public Scope(String token, String action, String modeGeneration, long revision, long expiresAt,
                      String gateRail, int gateState, long gateObservedElapsedMs, int gateRaw) {
+            this(token, action, modeGeneration, revision, expiresAt, gateRail, gateState, gateObservedElapsedMs, gateRaw, false);
+        }
+
+        private Scope(String token, String action, String modeGeneration, long revision, long expiresAt,
+                      String gateRail, int gateState, long gateObservedElapsedMs, int gateRaw, boolean poweredParked) {
+            this.poweredParked = poweredParked;
             if (token == null || !token.matches("[a-f0-9-]{36}")
                     || (!"lock".equals(action) && !"unlock".equals(action))
                     || modeGeneration == null || modeGeneration.isEmpty()
@@ -67,6 +79,7 @@ public final class DiLink5ProximityCommandGuard {
             JSONObject value = new JSONObject().put("token", token).put("action", action)
                     .put("modeGeneration", modeGeneration).put("revision", revision)
                     .put("expiresAtElapsedMs", expiresAt);
+            if (poweredParked) value.put("poweredParked", true);
             if (gateRail != null) {
                 value.put("gateRail", gateRail).put("gateState", gateState)
                         .put("gateObservedElapsedMs", gateObservedElapsedMs).put("gateRaw", gateRaw);
@@ -76,6 +89,15 @@ public final class DiLink5ProximityCommandGuard {
 
         public static Scope parse(String encoded) throws Exception {
             JSONObject value = new JSONObject(encoded);
+            Scope scope = parseGate(value);
+            if (value.has("poweredParked")) {
+                if (!Boolean.TRUE.equals(value.opt("poweredParked"))) throw new IllegalArgumentException("Invalid powered scope");
+                return scope.forPoweredParked();
+            }
+            return scope;
+        }
+
+        private static Scope parseGate(JSONObject value) throws Exception {
             int gateKeys = (value.has("gateRail") ? 1 : 0) + (value.has("gateState") ? 1 : 0)
                     + (value.has("gateObservedElapsedMs") ? 1 : 0) + (value.has("gateRaw") ? 1 : 0);
             if (gateKeys == 0) {
@@ -110,7 +132,9 @@ public final class DiLink5ProximityCommandGuard {
 
     static boolean locallyAllowed(Scope scope, JSONObject settings, long now,
                                   boolean modeCurrent, boolean bluetoothEnabled, boolean onOnly) {
-        return scope != null && now >= 0L && now < scope.expiresAt && modeCurrent && !onOnly
+        return scope != null && (!scope.poweredParked || settings.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                && (!"unlock".equals(scope.action) || settings.optBoolean(RemoteAccessSettings.POWERED_RETURN_UNLOCK)))
+                && now >= 0L && now < scope.expiresAt && modeCurrent && !onOnly
                 && bluetoothEnabled && settings.optBoolean("enabled")
                 && !settings.optBoolean("dryRun", true)
                 && settings.optLong("revision", -1L) == scope.revision
@@ -140,6 +164,11 @@ public final class DiLink5ProximityCommandGuard {
             String requestId = UUID.randomUUID().toString();
             JSONObject request = scope.toJson().put("command", "remoteAccessActuationCheck")
                     .put("requestId", requestId);
+            if (scope.poweredParked) {
+                JSONObject cabin = BluetoothAccessMonitor.poweredCabinSample();
+                if (cabin == null || !Boolean.FALSE.equals(cabin.opt("occupied"))) return false;
+                request.put("poweredCabin", cabin);
+            }
             byte[] bytes = RemoteDevViewBridgeAuth.sign(request).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 400, 750);
             connection.setInstanceFollowRedirects(false);
@@ -159,6 +188,14 @@ public final class DiLink5ProximityCommandGuard {
                 }
                 JSONObject response = RemoteDevViewBridgeAuth.verify(
                         new String(output.toByteArray(), StandardCharsets.UTF_8)).request;
+                if (scope.poweredParked()) {
+                    JSONObject before = request.getJSONObject("poweredCabin");
+                    JSONObject current = BluetoothAccessMonitor.poweredCabinSample();
+                    if (current == null || !Boolean.FALSE.equals(current.opt("occupied"))
+                            || current.optInt("area") != before.getInt("area")
+                            || current.optLong("seatNs") != before.getLong("seatNs")
+                            || current.optLong("parkNs") != before.getLong("parkNs")) return false;
+                }
                 return validReply(scope, response, requestId, requestedAt, SystemClock.elapsedRealtime())
                         && scope.locallyCurrent();
             }
