@@ -48,6 +48,16 @@ public class ActorTrackerCriticalDwellTest {
     }
 
     @Test
+    public void heartbeatSpacedObservationsKeepDwellContinuous() {
+        SeverityClassifier.setCriticalDwellMs(8000);
+        long t = 1_000_000L;
+        // One observation per 5 s heartbeat while the person stands at the door.
+        observe(VERY_CLOSE, t);
+        observe(VERY_CLOSE, t + 5000);
+        assertEquals(Severity.CRITICAL, observe(VERY_CLOSE, t + 10_000));
+    }
+
+    @Test
     public void defaultStillEscalatesImmediately() {
         long t = 1_000_000L;
         observe(VERY_CLOSE, t);

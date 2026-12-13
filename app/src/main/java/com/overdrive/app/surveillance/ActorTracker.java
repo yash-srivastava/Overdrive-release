@@ -72,7 +72,9 @@ public final class ActorTracker {
      */
     private static final int MIN_ESCALATION_FRAMES = 3;
     // Longest gap between two observations that still counts as continuous dwell.
-    private static final long DWELL_MAX_GAP_MS = 4000;
+    // Must exceed the engine's HEARTBEAT_COOLDOWN_MS (5000), the sparsest cadence
+    // at which a still person is re-checked, and stay under TRACK_TTL_MS (8000).
+    private static final long DWELL_MAX_GAP_MS = 6500;
 
     /**
      * Vehicles get a much shorter static window. The classic failure to prevent:
