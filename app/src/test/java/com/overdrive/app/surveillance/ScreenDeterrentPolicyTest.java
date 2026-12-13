@@ -165,6 +165,9 @@ public class ScreenDeterrentPolicyTest {
                 "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
         assertTrue(screen.contains("return requestSession() == ScreenDeterrentSession.STARTED;"));
         assertTrue(screen.contains("public boolean isSessionLive()"));
+        // A manual preview holds the claim without a motion deadline: its own preview
+        // deadline keeps the session live for the suppression renewal.
+        assertTrue(screen.contains("session.isSessionLive(now) || previewDeadlineElapsedMs > now"));
         assertTrue(readRepositoryFile("app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrentSession.java")
                 .contains("if (!inFlight.compareAndSet(false, true)) return EXTENDED;"));
         assertTrue(readRepositoryFile("app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrentSession.java")

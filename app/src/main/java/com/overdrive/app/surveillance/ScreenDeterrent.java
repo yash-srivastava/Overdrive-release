@@ -446,9 +446,12 @@ public final class ScreenDeterrent {
      * True while a warning session (motion or manual preview) is lighting the screen.
      * The engine renews its light-echo suppression on every motion tick while this
      * holds, as it did when {@link #onMotionDetected} reported extensions too.
+     * A manual preview holds the session claim without a motion deadline: its own
+     * preview deadline keeps it live.
      */
     public boolean isSessionLive() {
-        return session.isSessionLive(SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        return session.isSessionLive(now) || previewDeadlineElapsedMs > now;
     }
 
     private int requestSession() {
