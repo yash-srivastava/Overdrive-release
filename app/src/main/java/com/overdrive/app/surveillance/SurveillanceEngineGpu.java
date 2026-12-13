@@ -1441,7 +1441,24 @@ public class SurveillanceEngineGpu {
     // reset in startRecording. Deliberately NARROW: only trusted-HIGH or
     // NEAR/approaching triggers set it — plain LOW/MEDIUM passing motion stays
     // NOTICE so we don't flood the user with Alerts for distant passers-by.
+    // The floor only applies when no actor was classified (see
+    // NotificationGate.applyMotionEvidenceFloor); a classified actor keeps its own severity.
     private volatile boolean eventTriggerWasStrongThreat = false;
+    // Subset of the latch above: the trigger was a trusted-HIGH loiter at MID/NEAR.
+    // Unlike NEAR/approaching (distance from bbox height, unreliable on fisheye),
+    // this is backed by coherent motion or an in-zone person tracker, so it keeps
+    // flooring to ALERT even when YOLO classified an actor at NOTICE.
+    private volatile boolean eventTriggerWasTrustedHighClose = false;
+    // Quadrants (bit 0=front,1=right,2=rear,3=left) that raised the two latches above.
+    // The floor counts only actors seen on these cameras, so a confirmed pedestrian
+    // on another camera cannot cancel it for unseen motion right at the car.
+    // Mask 0 (no trigger camera known) matches no actor, so the floor behaves as for
+    // unresolved motion and raises NOTICE to ALERT: fail towards notifying.
+    private volatile int eventTriggerQuadMask = 0;
+    // Classified actors seen per camera this event, latched as they are observed so an
+    // actor pruned before finalization (or never retained in eventPeakActors) still counts.
+    // Fed by updateEventPeakSeverity under its generation check, reset in startRecording.
+    private final TriggerCameraEvidence triggerCameraEvidence = new TriggerCameraEvidence();
     private volatile float   eventMaxLuma = 0f;                  // brightest quadrant meanLuma seen while recording
     private volatile float   eventMinLuma = Float.MAX_VALUE;     // darkest non-black quadrant meanLuma seen while recording
     // NIGHT-path discriminators (luma-free, YOLO-free) for the dark-scene discard.
@@ -1497,17 +1514,16 @@ public class SurveillanceEngineGpu {
     private final Object impactEvidenceLock = new Object();
 
     /**
-     * Feeds the hero buffer's scenery verdicts to the impact latch. Runs right after
-     * {@link ThumbnailBuffer#observe} so the verdict this observation just refreshed is
-     * the one kept. A scenery verdict latches; a live verdict alone does NOT clear the
-     * mark: the buffer reports a parked car live whenever motion overlaps its box, so a
-     * pedestrian passing between our car and the neighbour's would clear it and every
-     * subsequent snapshot would count toward the mover rule (false CRITICAL). The mark
-     * clears only when the actor escalates past NOTICE — the same signal the engine's
-     * retain gate and the buffer's own demotion rule use — which is a real mover,
-     * occluded or not. The latch bridges the window where the buffer has lost the id
-     * entirely (rotation or TTL), so finalization-time re-consults cannot resurrect an
-     * expired id as a close mover.
+     * Feeds the hero buffer's scenery verdicts to the impact latch and the floor's
+     * trigger-camera evidence. Runs right after {@link ThumbnailBuffer#observe} so
+     * the verdict this observation just refreshed is the one kept. A scenery verdict
+     * latches; a live verdict alone does NOT clear the mark: the buffer reports a
+     * parked car live whenever motion overlaps its box, so a person passing between
+     * our car and the neighbour's would clear it and the floor would cancel for a
+     * real threat. The mark clears only when the actor escalates past NOTICE — the
+     * same signal the engine's retain gate and the buffer's own demotion rule use.
+     * The latches bridge the window where the buffer has lost the id entirely, so
+     * finalization-time re-consults cannot resurrect an expired id as evidence.
      */
     private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
         ThumbnailBuffer tb = thumbnailBuffer;
@@ -1517,9 +1533,11 @@ public class SurveillanceEngineGpu {
                 if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
                 if (tb.isActorStaticNonThreat(a.actorId)) {
                     eventCloseEvidence.latchScenery(a.actorId);
+                    triggerCameraEvidence.latchScenery(a.actorId);
                 } else if (a.peakSeverity != null
                         && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
                     eventCloseEvidence.revokeScenery(a.actorId);
+                    triggerCameraEvidence.revokeScenery(a.actorId);
                 }
             }
         }
@@ -1571,6 +1589,9 @@ public class SurveillanceEngineGpu {
                 // this a real moving dog/deer in a bright lot would be discarded.
                 eventEverSawMovingObject = true;
             }
+            // Floor evidence is latched here, BEFORE the static skip below, so a
+            // vehicle that later turns static is dropped from it again.
+            triggerCameraEvidence.observe(a);
             // Skip non-person statics (parked cars — SeverityClassifier forces
             // them to NOTICE anyway) but KEEP a static PERSON: a loiterer who
             // stood still is the threat, and the gate already treats it CRITICAL.
@@ -4761,6 +4782,10 @@ public class SurveillanceEngineGpu {
                                             && prox.trend == DistanceEstimator.Trend.APPROACHING));
                             if (trustedHighClose || closeProximity) {
                                 eventTriggerWasStrongThreat = true;
+                                if (bestQ >= 0) eventTriggerQuadMask |= 1 << bestQ;
+                            }
+                            if (trustedHighClose) {
+                                eventTriggerWasTrustedHighClose = true;
                             }
                             }
                         }
@@ -8592,6 +8617,31 @@ public class SurveillanceEngineGpu {
                 liveSnap, lastActors, snapshotSceneryIds(liveSnap), currentEventFile, null);
     }
 
+    /**
+     * Final-notification severity floor shared by the push and Telegram paths so the
+     * two cannot drift. The decision itself is {@code NotificationGate.applyMotionEvidenceFloor};
+     * this only feeds it the event latches and logs the reason when it raises NOTICE.
+     */
+    private Actor.Severity applyMotionEvidenceFloor(String caller, Actor.Severity actorSev,
+                                                    java.util.Set<Long> sceneryIds) {
+        // Scenery is excluded here only: it stays in the presentation counts.
+        final int triggerCamActors = triggerCameraEvidence.actors(eventTriggerQuadMask, sceneryIds);
+        final boolean triggerCamPerson = triggerCameraEvidence.person(eventTriggerQuadMask, sceneryIds);
+        Actor.Severity out = com.overdrive.app.notifications.NotificationGate
+                .applyMotionEvidenceFloor(actorSev, triggerCamActors, triggerCamPerson,
+                        eventTriggerWasStrongThreat, eventTriggerWasTrustedHighClose);
+        if (out != actorSev) {
+            logger.info(caller + ": flooring severity " + actorSev + "->" + out + " ("
+                    + (eventTriggerWasTrustedHighClose
+                            ? "trusted-high close trigger"
+                            : triggerCamPerson
+                                    ? "strong-threat trigger, person on trigger camera"
+                                    : "strong-threat trigger, no classified actor on trigger camera")
+                    + ", triggerCamActors=" + triggerCamActors + ")");
+        }
+        return out;
+    }
+
     /** Snapshot variant (audit R8-2 / ExtC-3): consumes the caller's actor
      *  union, live-actor list, scenery verdicts and event file so no live
      *  shared field is read after stopRecording's early clears. */
@@ -8620,17 +8670,6 @@ public class SurveillanceEngineGpu {
         java.util.List<Actor> snap = snapIn != null
                 ? snapIn : java.util.Collections.<Actor>emptyList();
         Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
-        // MOTION-EVIDENCE SEVERITY FLOOR (notification fix) — mirror of
-        // publishMotionFinal. A YOLO-less event (0 actors) collapses to the
-        // NOTICE floor, so a trusted-HIGH / NEAR / approaching trigger the engine
-        // recorded without YOLO would otherwise be gated by the Telegram Notice
-        // tier (off by default) and never reach the chat. Floor to ALERT so the
-        // real approach routes through the Alert tier + header. Only ever raises
-        // NOTICE→ALERT; a real ALERT/CRITICAL actor is untouched. Gated on the
-        // same narrow eventTriggerWasStrongThreat latch.
-        if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
-            peakSev = Actor.Severity.ALERT;
-        }
         peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "sendFinalTelegramNotification");
         int persons = 0, vehicles = 0, bikes = 0, animals = 0;
         Actor.Proximity closest = null;
@@ -8668,6 +8707,7 @@ public class SurveillanceEngineGpu {
                 threat = a;
             }
         }
+        peakSev = applyMotionEvidenceFloor("sendFinalTelegramNotification", peakSev, sceneryIds);
         // ALL-SCENERY POOL ⇒ don't name the parked car; pickHero returns null for
         // this pool and the photo degrades to a bare MP4 keyframe. See the same
         // guard in sendRichMotionNotifications. Counts stay (inventory).
@@ -8870,10 +8910,12 @@ public class SurveillanceEngineGpu {
                 if (tb.isActorStaticNonThreat(a.actorId)) ids.add(a.actorId);
             }
         }
-        // Verdicts latched while the buffer still held them. The buffer's window is
-        // replaced on every rotation, so re-consulting it here for an id that has
-        // since expired would flip the verdict; the latched set is the truth.
+        // Verdicts latched (and not since revoked) while the buffer still held them.
+        // The buffer's window is replaced on every rotation, so re-consulting it here
+        // for an id that has since expired would flip the verdict; the latched set,
+        // kept current by latchSceneryVerdicts, is the truth.
         ids.addAll(eventCloseEvidence.sceneryEverIds());
+        ids.addAll(triggerCameraEvidence.sceneryEverIds());
         return ids;
     }
 
@@ -9584,26 +9626,6 @@ public class SurveillanceEngineGpu {
             java.util.List<Actor> snap = snapIn != null
                     ? snapIn : java.util.Collections.<Actor>emptyList();
             Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
-            // MOTION-EVIDENCE SEVERITY FLOOR (notification fix). maxSeverity()
-            // returns the NOTICE floor when the event classified 0 actors (YOLO
-            // unloaded, or the subject was too dark/distant/close/fisheye-warped
-            // for the CPU model — the exact 0-actor timelines seen in field logs).
-            // In that case eventPeakSeverity is still null and this final push
-            // would go out as bare NOTICE, even though the RECORDING was committed
-            // on a trusted-HIGH loiter or a NEAR/approaching proximity signal the
-            // engine trusts enough to record without YOLO. Floor to ALERT so that
-            // real, YOLO-invisible approach routes to surveillance.motion.alert
-            // (a tier on by default) instead of being silently swallowed at the
-            // NOTICE tier a cautious user may have muted. Gated on the narrow
-            // eventTriggerWasStrongThreat latch (trusted-HIGH / NEAR / approaching
-            // only), so plain LOW/MEDIUM passing motion still pushes as NOTICE.
-            // Only ever RAISES NOTICE→ALERT; a genuine ALERT/CRITICAL from a real
-            // actor is left untouched.
-            if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
-                logger.info("publishMotionFinal: flooring severity NOTICE→ALERT "
-                        + "(strong-threat trigger, 0 YOLO actors classified)");
-                peakSev = Actor.Severity.ALERT;
-            }
             final Actor.Severity sevBeforeImpact = peakSev;
             peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "publishMotionFinal");
             // Web-push delivery is governed by TWO gates, in order:
@@ -9691,6 +9713,7 @@ public class SurveillanceEngineGpu {
             // (a missed notification is far worse than a mismatched title). Counts are
             // likewise untouched — they remain an inventory of what was classified.
             final boolean threatClassified = (threat != null);
+            peakSev = applyMotionEvidenceFloor("publishMotionFinal", peakSev, sceneryIds);
             final Actor camAnchor = threat;
             if (threat != null && isScenery(threat, sceneryIds)) {
                 threat = null;
@@ -9890,7 +9913,7 @@ public class SurveillanceEngineGpu {
             //       bike/animal actually seen), OR
             //   (b) the trigger itself was a strong threat the engine trusts
             //       without YOLO (eventTriggerWasStrongThreat: trusted-HIGH loiter
-            //       / NEAR / approaching — already floored to ALERT above).
+            //       / NEAR / approaching — floored to ALERT when no actor was classified).
             // A 0-actor event from plain or untrusted motion (distant/stable
             // passing-by, shadow, foliage — the ~80%-of-events bulk that floods
             // a parked car) is NOT pushed: it stays in the Log for review but
@@ -11287,6 +11310,9 @@ public class SurveillanceEngineGpu {
         eventYoloSawRawDetections = false;
         eventTriggerWasAiTimeout = false;
         eventTriggerWasStrongThreat = false;
+        eventTriggerWasTrustedHighClose = false;
+        eventTriggerQuadMask = 0;
+        triggerCameraEvidence.clear();
         eventMaxLuma = 0f;
         eventMinLuma = Float.MAX_VALUE;
         eventEverSawCoherentMotion = false;
