@@ -460,15 +460,24 @@ final class TyreAlarmLatch {
             dirty = false;
             return true;
         }
+        if (!clockTrusted) {
+            for (int i = 0; i < 4; i++) {
+                // A fire from THIS process was stamped at the untrusted (1970) clock:
+                // saving would write it with a stamp no restart can trust (or un-latch
+                // it, replaying the push once the clock syncs). An adopted wheel keeps
+                // its valid on-disk stamp and is written back untouched; the only fire
+                // whose state cannot be represented yet is the one stamped below the
+                // clock floor. The dirty flag stays set so a later (trusted) pass
+                // still writes.
+                if (latchedLevel[i] != 0 && latchedAtMs[i] < CLOCK_FLOOR_MS) return true;
+            }
+        }
         try {
             JSONArray wheels = new JSONArray();
             for (int i = 0; i < 4; i++) {
-                // An undelivered fire is stored un-latched, so a restart replays the
-                // push. EXCEPT an adopted (not-yet-verified) wheel: its on-disk latch
-                // is still the truth for that wheel, so it is written back as-is and
-                // the next restart re-adopts it and re-runs the age check at the first
-                // trusted reading. Writing it un-latched here would silence a wheel
-                // that is still low, just because ANOTHER wheel is being re-armed.
+                // An adopted (not-yet-verified) wheel keeps its valid on-disk latch; a
+                // trusted-clock fire keeps it once delivered; anything else is stored
+                // un-latched so a restart replays the push.
                 boolean keep = (delivered[i] || unverified[i])
                         && latchedAtMs[i] >= CLOCK_FLOOR_MS;
                 wheels.put(new JSONObject().put("level", keep ? latchedLevel[i] : 0)

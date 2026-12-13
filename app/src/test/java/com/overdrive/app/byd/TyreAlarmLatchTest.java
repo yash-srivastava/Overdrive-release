@@ -502,9 +502,11 @@ public class TyreAlarmLatchTest {
         assertTrue(collector.contains("tyrePressureLatch.isDirty() && !tyrePressureLatch.saveTo(latchFile)"));
         assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
         // Persist only once the bus is sealed, and never from the DiLink 5 app process.
-        assertTrue(collector.contains("if (busLive) tyrePressureLatch.markDelivered(i);"));
-        assertTrue(collector.contains("else if (accepted) tyreDeliveryPending[i] = true;"));
-        assertTrue(collector.contains("boolean accepted = com.overdrive.app.notifications.NotificationBus.get().publish("));
+        assertTrue(collector.contains("if (busLive) {"));
+        assertTrue(collector.contains("tyrePressureLatch.markDelivered(i);"));
+        assertTrue(collector.contains("tyreDeliveryPending[i] = true;"));
+        assertTrue(collector.contains("tyreDeliveryEvent[i] = event;"));
+        assertTrue(collector.contains(".dropBuffered(tyreDeliveryEvent[i]);"));
         assertTrue(collector.contains("NotificationBus.get().isSealed()"));
         assertTrue(collector.contains("if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();"));
     }
