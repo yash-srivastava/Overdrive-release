@@ -3,12 +3,22 @@ package com.overdrive.app.rails.bar;
 import androidx.annotation.Nullable;
 
 import com.overdrive.app.monitor.GearMonitor;
+import com.overdrive.rails.bar.BarContract;
 
 /**
- * BYD's own screens the bar steps aside for, whatever the auto-hide setting: while one is up our bar slides away and
- * the edge strip that is left takes no touches, so nothing of ours lies over it. BYD's bar and the band stay as they
- * were ({@link BarBydDefer}); where BYD's bar shows inside the band, a plain cover stands in for ours ({@link Cover}).
- * The bar comes back {@link #SETTLE_MS} after the last reason ends.
+ * BYD's own screens the bar holds for, whatever the auto-hide setting. BYD's bar and the band stay as they were while
+ * one is up ({@link BarBydDefer}), and what our bar does follows from that ({@link #mode}):
+ * <ul>
+ *   <li>shown: where BYD's bar shows inside our band (parked, or covered in cover mode), over the camera view's bottom
+ *   row, our bar stays drawn over it exactly as ever, covering no more of the view than BYD's bar does
+ *   (lv2-reverseshown; before, it slid away over a plain black cover). In R it takes no taps.</li>
+ *   <li>away: where nothing of BYD's shows in the band (the view hides the navigation bar itself, full screen with its
+ *   picture reaching the bottom; or our policy hides BYD's bar) our bar slides away and its band window, left empty,
+ *   takes no touches, so nothing of ours lies over the view.</li>
+ *   <li>cover: the fallback, BYD's bar in the band while the launcher can't draw ours (dead, hung, gone, or before its
+ *   first frame): a plain cover ({@link Cover}).</li>
+ * </ul>
+ * The hold ends {@link #SETTLE_MS} after the last reason ends.
  *
  * <p>The camera view is the case this is for. On DiLink 3 (the owner's Seal, logcat 2026-12-04 and 2026-12-05) it is
  * {@code com.byd.avc/.AutoVideoActivity}: BYD's own process starts it in a new task on display 0 from its gearbox rule
@@ -135,30 +145,109 @@ final class BarNativeScreens {
         return writesHeld ? Math.max(0, appliedBand) : 0;
     }
 
+    // ── lv2-reverseshown: what our bar does over BYD's screen ───────────────────────────────────────────────────
+
+    /** No hold (or no band window to hold): our bar as ever. */
+    static final int MODE_NONE = BarContract.NATIVE_NONE;
     /**
-     * lv2-reverse: whether the band window stops the taps on the cover: only while the car is in R by a fresh reading
-     * (a stray tap must not press BYD's Home under it while reversing). Out of R (the view still up after R to D, a
-     * turn-signal, radar or hand-opened 360 view, an R heard but gone stale) they go through to BYD's bar under it, so
-     * its keys still work.
+     * Our bar stays drawn over BYD's screen, exactly as ever, with no slide away: BYD's bar shows inside our band (its
+     * writes wait), over the camera view's bottom row, so ours covers no more of the view and keeps BYD's out of sight.
      */
-    static boolean coverSwallows(boolean cover, boolean held, boolean freshReverse) {
-        return cover && held && freshReverse;
+    static final int MODE_SHOWN = BarContract.NATIVE_SHOWN;
+    /**
+     * The fallback: BYD's bar shows inside our band but the launcher can't draw ours (it died, hangs or left, or its
+     * first frame is still to come): the band window paints a plain cover over BYD's bar instead.
+     */
+    static final int MODE_COVER = BarContract.NATIVE_COVER;
+    /**
+     * Our bar slides away, its band window left empty and passing every tap to the view: nothing of BYD's shows in our
+     * band (the view hides the navigation bar itself, full screen with its picture reaching the bottom; or our policy
+     * hides it).
+     */
+    static final int MODE_AWAY = BarContract.NATIVE_AWAY;
+
+    /**
+     * What our bar does over BYD's screen: {@code held}, a hold; {@code bydInBand}, BYD's bar shows inside our band
+     * ({@link Cover#bydShows}); {@code barDraws}, the launcher draws our bar there.
+     */
+    static int mode(boolean held, boolean bydInBand, boolean barDraws) {
+        if (!held) return MODE_NONE;
+        if (!bydInBand) return MODE_AWAY;
+        return barDraws ? MODE_SHOWN : MODE_COVER;
     }
 
-    /** lv2-reverse: whether the band window takes touches: always with our bar there, else only to stop them. */
-    static boolean barTouchable(boolean held, boolean swallows) {
-        return !held || swallows;
+    /** The mode in a word, for the log. */
+    static String modeName(int mode) {
+        switch (mode) {
+            case MODE_SHOWN: return "shown";
+            case MODE_COVER: return "cover";
+            case MODE_AWAY: return "away";
+            default: return "none";
+        }
     }
 
     /**
-     * lv2-reverse: a plain cover over BYD's own bar while BYD's screen holds ours away. BYD's writes wait then, so a
-     * navigation bar parked under our band (or covered by it in cover mode) stays shown where ours was: over the camera
-     * view's bottom row, which lays out under the navigation bar (the view's theme has translucent bars). Our band
-     * window stays put instead, painted plain under the launcher's slid-away bar, while BYD's bar shows there or slides
-     * out ({@link #NAV_OUT_MS}): not once the view hides the navigation bar itself (full screen: its picture reaches the
-     * bottom then). After the hold it stays up to {@link #AFTER_MS} longer, under our bar sliding back in, or while
-     * BYD's bar slides out after the write the hold kept waiting, so BYD's bar never shows through. Pure: the host
-     * feeds it BYD's bar, the visibility and the hold's end.
+     * For the line at a hold's end: the modes it went through ({@code seen}, bits {@code 1 << mode}) and the taps it
+     * held off in R, as "shown", "shown, away; 2 taps held off in R".
+     */
+    static String modesSeen(int seen, int heldTaps) {
+        StringBuilder b = new StringBuilder();
+        for (int m = MODE_SHOWN; m <= MODE_AWAY; m++) {
+            if ((seen & (1 << m)) == 0) continue;
+            if (b.length() > 0) b.append(", ");
+            b.append(modeName(m));
+        }
+        if (b.length() == 0) b.append("no bar");
+        if (heldTaps > 0) {
+            b.append("; ").append(heldTaps).append(heldTaps == 1 ? " tap" : " taps").append(" held off in R");
+        }
+        return b.toString();
+    }
+
+    /**
+     * lv2-reverse: whether the band window stops every tap: only while the car is in R by a fresh reading, with our bar
+     * shown over BYD's screen or the plain cover up (a stray tap must not take the driver off the reverse view, nor
+     * press BYD's Home under the cover). Out of R (the view still up after R to D, a turn-signal, radar or hand-opened
+     * 360 view, an R heard but gone stale) our bar works as ever, and the cover lets them through to BYD's bar under
+     * it, so its keys still work with ours gone. Away, the empty band window passes them to the view.
+     */
+    static boolean swallows(int mode, boolean freshReverse) {
+        return freshReverse && (mode == MODE_SHOWN || mode == MODE_COVER);
+    }
+
+    /** lv2-reverse: whether the band window takes touches: our bar's (no hold, or shown), else only to stop them. */
+    static boolean touchable(int mode, boolean swallows) {
+        return mode == MODE_NONE || mode == MODE_SHOWN || swallows;
+    }
+
+    /**
+     * lv2-reverseshown: whether the bar's full-screen sheet (the climate panel, the seat memory picker, a panel) may
+     * open while BYD's screen holds the bar: never in R, nor with our bar away or only its cover there, as it would
+     * cover the camera view; out of R from our bar shown over the view, as Home leaving it is, the driver's own choice.
+     */
+    static boolean sheetAllowed(boolean held, int mode, boolean reverse) {
+        return !held || (mode == MODE_SHOWN && !reverse);
+    }
+
+    /**
+     * lv2-reverseshown: the band our bar keeps while shown over BYD's screen: the one its window has (from the edge
+     * strip, the app in front's), and never less than the band BYD's bar is laid out for, so it covers that bar whole.
+     */
+    static int shownBand(int windowBand, int bydBand, int appBand) {
+        return Math.max(windowBand > 0 ? windowBand : appBand, Math.max(0, bydBand));
+    }
+
+    /**
+     * lv2-reverse: where BYD's own bar shows in our band while BYD's screen holds the bar. BYD's writes wait then, so a
+     * navigation bar parked under our band (or covered by it in cover mode) stays shown there: over the camera view's
+     * bottom row, which lays out under the navigation bar (the view's theme has translucent bars). The band window
+     * stays put over it and paints plain under the launcher's surface, while BYD's bar shows there or slides out
+     * ({@link #NAV_OUT_MS}), and not once the view hides the navigation bar itself (full screen: its picture reaches
+     * the bottom then). lv2-reverseshown: under our bar shown over it the paint is never seen (the bar's band is
+     * opaque), only where the launcher draws nothing (its first frame to come, a new surface), and it is the whole
+     * picture as the fallback cover. After the hold it stays up to {@link #AFTER_MS} longer, under our bar sliding back
+     * in, or while BYD's bar slides out after the write the hold kept waiting, so BYD's bar never shows through. Pure:
+     * the host feeds it BYD's bar, the visibility and the hold's end.
      */
     static final class Cover {
         /**
@@ -214,21 +303,24 @@ final class BarNativeScreens {
             return until;
         }
 
-        /** BYD's bar shows in our band now: there (or sliding out of it), and not hidden by the window in front. */
-        private boolean bydShows(long now) {
+        /**
+         * BYD's bar shows in our band now: there (or sliding out of it), and not hidden by the window in front.
+         * lv2-reverseshown: during a hold this is what keeps our bar shown over BYD's screen ({@link #mode}).
+         */
+        boolean bydShows(long now) {
             boolean there = bydInBand || (bydLeftAt >= 0 && now - bydLeftAt < NAV_OUT_MS);
             boolean shown = navHiddenSince < 0 || now - navHiddenSince < NAV_OUT_MS;
             return there && shown;
         }
 
         /**
-         * Whether the band window paints the cover now: while BYD's bar shows in our band, with our bar stepped aside
-         * in the hold, or within {@link #AFTER_MS} after it (ours sliding back in, or still away over a full-screen app
-         * while BYD's bar slides out).
+         * Whether the band window paints plain now: while BYD's bar shows in our band in the hold (lv2-reverseshown:
+         * under our bar shown over it, or as the cover where the launcher can't draw ours), or within {@link #AFTER_MS}
+         * after it (ours sliding back in, or still away over a full-screen app while BYD's bar slides out).
          */
-        boolean wanted(boolean held, boolean barAway, long now) {
+        boolean wanted(boolean held, long now) {
             if (!bydShows(now)) return false;
-            if (held) return barAway;
+            if (held) return true;
             return until >= 0 && now < until;
         }
 

@@ -65,6 +65,17 @@ public final class BarState implements Parcelable {
     public int topLeft, topTop, topRight, topBottom;
     /** Why {@link #topSupport} isn't {@link BarContract#TOP_OK}, in English, for logs. */
     @Nullable public String topReason;
+    /**
+     * From {@link BarContract#VERSION_HELD_TAPS}: how many taps core held off since it started, on our bar shown over
+     * BYD's camera view while the car is in R (none of them reaches the launcher). It only counts on: a launcher that
+     * sees it rise says why nothing happened. Older cores read 0.
+     */
+    public int heldTaps;
+    /**
+     * From {@link BarContract#VERSION_HELD_TAPS}: what our bar does over BYD's camera view now,
+     * {@link BarContract#NATIVE_SHOWN} and so on; {@link BarContract#NATIVE_NONE} without one (and from older cores).
+     */
+    public int nativeMode = BarContract.NATIVE_NONE;
 
     public BarState() {}
 
@@ -104,6 +115,8 @@ public final class BarState implements Parcelable {
         topRight = o.topRight;
         topBottom = o.topBottom;
         topReason = o.topReason;
+        heldTaps = o.heldTaps;
+        nativeMode = o.nativeMode;
     }
 
     /** Our bar is the system bar now (BYD's bar hidden or covered). */
@@ -142,6 +155,8 @@ public final class BarState implements Parcelable {
         p.writeInt(topRight);
         p.writeInt(topBottom);
         p.writeString(topReason);
+        p.writeInt(heldTaps);
+        p.writeInt(nativeMode);
         BarParcels.end(p, start);
     }
 
@@ -175,6 +190,8 @@ public final class BarState implements Parcelable {
         topRight = BarParcels.readInt(p, end, 0);
         topBottom = BarParcels.readInt(p, end, 0);
         topReason = BarParcels.readString(p, end);
+        heldTaps = BarParcels.readInt(p, end, 0);
+        nativeMode = BarParcels.readInt(p, end, BarContract.NATIVE_NONE);
         BarParcels.close(p, end);
     }
 
@@ -209,6 +226,8 @@ public final class BarState implements Parcelable {
                 + (seatMemory == BarContract.SEAT_MEMORY_DRIVER ? " seatMemory" : "")
                 + " top=" + topSupport + "/" + BarContract.phaseName(topPhase) + "/aside" + topAside
                 + (topBottom > topTop ? " [" + topLeft + "," + topTop + "][" + topRight + "," + topBottom + "]" : "")
+                + (nativeMode != BarContract.NATIVE_NONE ? " native=" + nativeMode : "")
+                + (heldTaps > 0 ? " heldTaps=" + heldTaps : "")
                 + (reason != null ? " reason=" + reason : "") + "}";
     }
 }
