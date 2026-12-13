@@ -37,7 +37,7 @@ public class ImpactClipWiringContractTest {
         assertTrue("observed before the static/NOTICE retain gates", observe > update && observe < staticSkip);
         assertTrue(s.contains("eventCloseEvidence.reset();"));
         assertTrue(s.contains("peakSev, eventTriggerWasImpact, actors, eventCloseEvidence, sceneryIds)"));
-        assertTrue("scenery verdict covers latched ids too", s.contains("eventCloseEvidence.sceneryEverIds()"));
+        assertTrue("scenery verdict covers latched ids too", s.contains("eventCloseEvidence.moverIds()"));
     }
 
     @Test

@@ -134,6 +134,20 @@ public class TriggerCameraEvidenceTest {
     }
 
     @Test
+    public void revokingTheSceneryVerdictCountsTheActorAgain() {
+        // A parked neighbour that starts moving and approaches must count again:
+        // the latched exclusion is revoked on the observation that no longer reads static.
+        TriggerCameraEvidence ev = new TriggerCameraEvidence();
+        ev.observe(vehicle(7, FRONT, false));
+        ev.latchScenery(7L);
+        assertEquals(0, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
+        ev.revokeScenery(7L);
+        assertEquals(1, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(NOTICE, floor(ev, FRONT, NO_SCENERY));
+    }
+
+    @Test
     public void clearResetsTheEvent() {
         TriggerCameraEvidence ev = new TriggerCameraEvidence();
         ev.observe(vehicle(7, FRONT, false));

@@ -60,6 +60,16 @@ final class TriggerCameraEvidence {
         sceneryEver.add(id);
     }
 
+    /**
+     * A later observation of the same id that no longer reads static-and-non-threat
+     * revokes the latched verdict: a parked neighbour that starts moving (and
+     * approaches) must count again, from both the latch and the final scenery
+     * snapshot, and the impact rule must be able to see it too.
+     */
+    void revokeScenery(long id) {
+        sceneryEver.remove(id);
+    }
+
     /** Ids latched as scenery, for the final scenery snapshot. */
     java.util.Set<Long> sceneryEverIds() {
         return sceneryEver;
@@ -68,6 +78,15 @@ final class TriggerCameraEvidence {
     void clear() {
         seen.clear();
         sceneryEver.clear();
+    }
+
+    /** Non-person ids latched so far, so the caller can ask the hero buffer whether they are scenery. */
+    java.util.List<Long> nonPersonIds() {
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        for (Map.Entry<Long, Integer> e : seen.entrySet()) {
+            if ((e.getValue() & PERSON_BIT) == 0) ids.add(e.getKey());
+        }
+        return ids;
     }
 
     /** Non-person ids latched so far, so the caller can ask the hero buffer whether they are scenery. */
