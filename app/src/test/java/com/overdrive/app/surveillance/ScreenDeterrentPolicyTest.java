@@ -100,9 +100,33 @@ public class ScreenDeterrentPolicyTest {
         assertEquals(60, ScreenDeterrentPolicy.clampSessionCapSeconds(300));
     }
 
-    /** The API rejects caps of 1-9 s and the slider stops at 60 s. */
     @Test
-    public void capLimitsContracts() throws Exception {
+    public void sessionEndedByCapStaysBlockedWhileMotionContinues() {
+        long tail = 8_000;
+        long start = 10_000;
+        boolean cutByCap = true;
+        long prev = start;
+        // Motion every second for five minutes after the cap ended the session: never restarts.
+        for (long now = start + 1_000; now < start + 300_000; now += 1_000) {
+            cutByCap = ScreenDeterrentPolicy.capRestartBlocks(cutByCap, now, prev, tail);
+            assertTrue("restarted at " + now, cutByCap);
+            prev = now;
+        }
+        // Shorter quiet than the tail duration still counts as the same motion.
+        assertTrue(ScreenDeterrentPolicy.capRestartBlocks(true, prev + 7_999, prev, tail));
+        // Motion clears for the tail duration: the next motion may start a session again.
+        assertFalse(ScreenDeterrentPolicy.capRestartBlocks(true, prev + 8_000, prev, tail));
+    }
+
+    @Test
+    public void sessionNotEndedByCapIsNeverBlockedByTheCapRule() {
+        assertFalse(ScreenDeterrentPolicy.capRestartBlocks(false, 11_000, 10_000, 8_000));
+        assertFalse("no earlier motion", ScreenDeterrentPolicy.capRestartBlocks(true, 11_000, 0, 8_000));
+    }
+
+    /** The API rejects caps of 1-9 s, the slider stops at 60 s, and the layer marks a session shown only once drawn. */
+    @Test
+    public void capLimitsAndShownMarkerContracts() throws Exception {
         String api = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
         assertTrue(api.replaceAll("\\s+", "").contains(
@@ -113,6 +137,9 @@ public class ScreenDeterrentPolicyTest {
 
         String screen = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
+        assertEquals("one assignment", 1, screen.split("motionSessionShown = true;", -1).length - 1);
+        assertTrue(screen.contains("else motionSessionShown = true;"));
+        assertTrue(screen.contains("sessionCutByCap || ScreenDeterrentPolicy.cooldownBlocks("));
         assertTrue(screen.contains("ScreenDeterrentPolicy.clampSessionCapSeconds("));
     }
 

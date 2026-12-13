@@ -54,6 +54,16 @@ public final class ScreenDeterrentPolicy {
         return Math.max(MIN_SESSION_CAP_SEC, Math.min(MAX_SESSION_CAP_SEC, seconds));
     }
 
+    /**
+     * Whether a session that the cap cut short still blocks a restart. It blocks until motion has
+     * cleared: no motion call for at least {@code tailMs} before this one, so continuing motion
+     * does not bring the screen back every cap seconds. The configured pause is checked
+     * separately by {@link #cooldownBlocks} and applies on top when it is longer.
+     */
+    static boolean capRestartBlocks(boolean endedByCap, long nowMs, long prevMotionMs, long tailMs) {
+        return endedByCap && prevMotionMs > 0 && nowMs - prevMotionMs < tailMs;
+    }
+
     /** Clamps a persisted seconds value into 0..{@link #MAX_LIMIT_SEC}. */
     static int clampLimitSeconds(int seconds) {
         return Math.max(0, Math.min(MAX_LIMIT_SEC, seconds));

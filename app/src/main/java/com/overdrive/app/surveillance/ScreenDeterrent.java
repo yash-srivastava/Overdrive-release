@@ -156,6 +156,9 @@ public final class ScreenDeterrent {
     private volatile long sessionStartElapsedMs = 0;
     private volatile long lastSessionEndElapsedMs = 0;
     private volatile boolean motionSessionShown = false;
+    /** Last motion call, and whether the cap cut the last session short while motion went on. */
+    private volatile long lastMotionElapsedMs = 0;
+    private volatile boolean sessionCutByCap = false;
 
     // Throttle for the "no daemon context" warning. Without this, sustained
     // motion produced one log line per millisecond because cleanup()
@@ -435,6 +438,12 @@ public final class ScreenDeterrent {
      *         the caller does not re-arm its light-echo suppression for it.
      */
     public boolean onMotionDetected(boolean sawPerson, boolean sawMovingObject, float nearestRow) {
+        // A session cut by the cap stays blocked until motion has cleared for the tail duration.
+        long nowMs = SystemClock.elapsedRealtime();
+        long prevMotionMs = lastMotionElapsedMs;
+        lastMotionElapsedMs = nowMs;
+        sessionCutByCap = ScreenDeterrentPolicy.capRestartBlocks(
+                sessionCutByCap, nowMs, prevMotionMs, hotCacheDurationSec * 1000L);
         if (!ScreenDeterrentPolicy.evidenceAllows(hotCacheTrigger, hotCacheZone,
                 sawPerson, sawMovingObject, nearestRow)) {
             return false;
@@ -469,14 +478,15 @@ public final class ScreenDeterrent {
 
         long now = SystemClock.elapsedRealtime();
         boolean sessionOpen = inFlight.get();
-        if (!sessionOpen && ScreenDeterrentPolicy.cooldownBlocks(
-                now, lastSessionEndElapsedMs, hotCacheCooldownMs)) {
+        if (!sessionOpen && (sessionCutByCap || ScreenDeterrentPolicy.cooldownBlocks(
+                now, lastSessionEndElapsedMs, hotCacheCooldownMs))) {
             return SESSION_OFF;
         }
         // One continuous session never outlasts the user's cap, however long motion goes on.
+        long wantedDeadline = now + hotCacheDurationSec * 1000L;
         long newDeadline = ScreenDeterrentPolicy.boundedDeadline(
-                now + hotCacheDurationSec * 1000L,
-                sessionOpen ? sessionStartElapsedMs : now, hotCacheMaxSessionMs);
+                wantedDeadline, sessionOpen ? sessionStartElapsedMs : now, hotCacheMaxSessionMs);
+        if (newDeadline < wantedDeadline) sessionCutByCap = true;
 
         while (true) {
             long current = extendDeadlineElapsedMs.get();
@@ -487,6 +497,7 @@ public final class ScreenDeterrent {
         if (!inFlight.compareAndSet(false, true)) return SESSION_EXTENDED;
 
         sessionStartElapsedMs = now;
+        sessionCutByCap = false;
         restorePanelAfterSession = false;
         cancelled.set(false);
         if (terminalStopRequested.get()) {
@@ -687,9 +698,11 @@ public final class ScreenDeterrent {
         renderAsset(size.x, size.y, this::shouldStopPreview, this::maybeReassertWake);
     }
 
-    private void notePreviewShown() {
+    /** Runs once the first frame is on the layer: completes a preview, or marks a motion session as shown. */
+    private void noteLayerDrawn() {
         java.util.concurrent.CompletableFuture<String> outcome = previewOutcome;
         if (outcome != null) outcome.complete(null);
+        else motionSessionShown = true;
     }
 
     private void settlePreviewOnExit() {
@@ -805,7 +818,6 @@ public final class ScreenDeterrent {
             logger.info("Screen deterrent showing on " + dispW + "x" + dispH);
         }
         EventTimelineCollector.recordDeterrentFired(EventTimelineCollector.DETERRENT_SCREEN, null);
-        motionSessionShown = true;
         renderAsset(dispW, dispH, this::shouldStop, this::maybeReassertWake);
     }
 
@@ -815,7 +827,7 @@ public final class ScreenDeterrent {
         String imagePath = getImagePath();
         if (!imagePath.isEmpty() && ScreenDeterrentVideo.isMp4File(imagePath)) {
             boolean played = ScreenDeterrentVideo.play(
-                    imagePath, dispW, dispH, stop, onFrame, this::notePreviewShown);
+                    imagePath, dispW, dispH, stop, onFrame, this::noteLayerDrawn);
             if (played || stop.shouldStop()) return;
             logger.warn("Deterrent video failed — falling back to the default screen");
             imagePath = "";
@@ -869,7 +881,7 @@ public final class ScreenDeterrent {
             terminateCurrentSession();
             return;
         }
-        notePreviewShown();
+        noteLayerDrawn();
         while (!stop.shouldStop()) {
             maybeReassertWake();
             try {
@@ -913,7 +925,7 @@ public final class ScreenDeterrent {
                     terminateCurrentSession();
                     return;
                 }
-                notePreviewShown();
+                noteLayerDrawn();
                 maybeReassertWake();
 
                 try {
