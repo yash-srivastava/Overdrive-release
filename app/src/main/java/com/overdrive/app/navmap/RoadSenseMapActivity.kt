@@ -732,6 +732,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             stopMotionFollow()
             stopIdleFollow()
             stopHeadUnitProjectionPoll()
+            // (only the puck's turn glide uses it; GPS goes on, so the map knows where the car is when it shows)
+            stopGyroFusion()
             mainHandler.removeCallbacks(recenterAfterFree)
             try { map?.cancelTransitions() } catch (_: Throwable) {}
             Log.i("RoadSenseMap", "pane hidden ($why): drawing stops; GL context, style and tiles kept")
@@ -742,6 +744,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // Stopped as well (parked): onStart/onResume start it all.
         if (mapStopped) return
         paneShownAt = now
+        startGyroFusion()
         startHeadUnitProjectionPoll()
         if (navigating) {
             // The camera eases from the frame left on screen to the car, unless it went far meanwhile (a jump then).
@@ -7187,7 +7190,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // (C) Start the app-side gyro tap for crisp-turn heading fusion. Idempotent +
         // self-disabling when no real gyro — safe to call unconditionally. Paired with
         // stopGyroFusion() in onStop so a backgrounded map isn't holding the sensor.
-        if (::mapView.isInitialized) startGyroFusion()
+        if (::mapView.isInitialized && !paneShown.hidden) startGyroFusion()
         if (startMs < 0L) startMs = android.os.SystemClock.uptimeMillis() - t0
     }
 
