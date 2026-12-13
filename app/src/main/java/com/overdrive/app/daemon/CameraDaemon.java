@@ -9601,6 +9601,12 @@ public class CameraDaemon {
                 com.overdrive.app.launcher.DriveModeWindow.onGear(gear);
             } catch (Throwable ignored) {}
         }
+        // #2193: OverDrive Launcher as the home comes back in P after the car's block screen made it give way.
+        if (!redundant) {
+            try {
+                com.overdrive.app.rails.bundle.HomeDrivingYield.onGear(gear);
+            } catch (Throwable ignored) {}
+        }
 
         // DiLink 5 deliberately does NOT arbitrate the cameras on gear changes.
         // The Qualcomm AIS server multiplexes the QCarCam inputs to every
