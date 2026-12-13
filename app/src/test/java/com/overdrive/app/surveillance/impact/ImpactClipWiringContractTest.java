@@ -97,6 +97,27 @@ public class ImpactClipWiringContractTest {
         assertTrue(daemon.contains("tr(\"motion.body.impact\")"));
     }
 
+
+    @Test
+    public void theImpactEvidenceIsCapturedCoherently() throws IOException {
+        // The rotation flush races the AI thread's next-segment observations. The
+        // freeze must take the same lock as observe/latchSceneryVerdicts/reset, so a
+        // frozen copy can never mix a stale actor list with a newer mover count.
+        String s = read(ENGINE);
+        int lock = s.indexOf("private final Object impactEvidenceLock");
+        assertTrue("the evidence lock exists", lock > 0);
+        assertTrue("observe runs under the lock",
+                s.contains("synchronized (impactEvidenceLock) {\n            eventCloseEvidence.observe(snapshot);"));
+        assertTrue("the freeze runs under the lock",
+                s.contains("synchronized (impactEvidenceLock) {\n            return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;"));
+        assertTrue("the reset runs under the lock",
+                s.contains("synchronized (impactEvidenceLock) {\n            eventCloseEvidence.reset();"));
+        int fn = s.indexOf("private void latchSceneryVerdicts(");
+        int end = s.indexOf("\n    }", fn);
+        assertTrue("the scenery latch loop runs under the lock",
+                s.substring(fn, end).contains("synchronized (impactEvidenceLock)"));
+    }
+
     @Test
     public void bothFinalNotificationPathsApplyTheImpactSeverity() throws IOException {
         // #2167's rebase lands exactly on these two lines: resolving a conflict on its

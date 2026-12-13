@@ -1476,6 +1476,12 @@ public class SurveillanceEngineGpu {
     private final java.util.concurrent.atomic.AtomicReference<String> lastFinalNotifiedEvent =
             new java.util.concurrent.atomic.AtomicReference<>(null);
 
+    /** Serializes the impact-latch mutations (AI thread: observe + scenery verdicts)
+     *  against the rotation/finalizer freeze, so a captured actor list and the frozen
+     *  evidence always come from the same instant: no mixing a stale actor list with a
+     *  newer mover count in the closed segment's sidecar. Never held across I/O. */
+    private final Object impactEvidenceLock = new Object();
+
     /**
      * Feeds the hero buffer's scenery verdicts to the impact latch. Runs right after
      * {@link ThumbnailBuffer#observe} so the verdict this observation just refreshed is
@@ -1492,13 +1498,15 @@ public class SurveillanceEngineGpu {
     private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
         ThumbnailBuffer tb = thumbnailBuffer;
         if (tb == null || snapshot == null) return;
-        for (Actor a : snapshot) {
-            if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
-            if (tb.isActorStaticNonThreat(a.actorId)) {
-                eventCloseEvidence.latchScenery(a.actorId);
-            } else if (a.peakSeverity != null
-                    && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
-                eventCloseEvidence.revokeScenery(a.actorId);
+        synchronized (impactEvidenceLock) {
+            for (Actor a : snapshot) {
+                if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
+                if (tb.isActorStaticNonThreat(a.actorId)) {
+                    eventCloseEvidence.latchScenery(a.actorId);
+                } else if (a.peakSeverity != null
+                        && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
+                    eventCloseEvidence.revokeScenery(a.actorId);
+                }
             }
         }
     }
@@ -1513,7 +1521,9 @@ public class SurveillanceEngineGpu {
         // preempted gap-epoch lambda can't inject a stale actor (or resurrect the
         // scalar peak) into the next event's freshly-cleared summary.
         if (recordingGeneration.get() != gen) return;
-        eventCloseEvidence.observe(snapshot);
+        synchronized (impactEvidenceLock) {
+            eventCloseEvidence.observe(snapshot);
+        }
         Actor.Severity max = eventPeakSeverity;
         for (Actor a : snapshot) {
             // Latch that a PERSON was YOLO-classified at all this event — a hard
@@ -8919,7 +8929,12 @@ public class SurveillanceEngineGpu {
      */
     private com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence
     freezeImpactEvidence() {
-        return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
+        // Under the same lock as the AI thread's observe/latch writes, so the frozen
+        // copy is a coherent instant of the latch the caller's captured actors came
+        // from (never half of a concurrent update).
+        synchronized (impactEvidenceLock) {
+            return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
+        }
     }
 
     /** Severity floor computed from a snapshot of the evidence taken when the flush was scheduled. */
@@ -11209,7 +11224,9 @@ public class SurveillanceEngineGpu {
         eventPeakActors.clear();
         // Fresh event → reset the empty-bright-motion discard latches.
         eventTriggerWasMotionOnly = false;
-        eventCloseEvidence.reset();
+        synchronized (impactEvidenceLock) {
+            eventCloseEvidence.reset();
+        }
         // Judged at the claim: an impact stamped after it is always consumed, however slow the commit.
         eventTriggerWasImpact = com.overdrive.app.surveillance.impact.ImpactClipSeverity
                 .isPendingFresh(impactTriggerPendingAtMs, claimElapsedMs);
