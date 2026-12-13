@@ -28,6 +28,12 @@ public class SeverityClassifierCriticalDwellTest {
     }
 
     @Test
+    public void zeroThresholdIgnoresNegativeDwellFromClockStepBack() {
+        SeverityClassifier.setCriticalDwellMs(0);
+        assertEquals(Severity.CRITICAL, veryClosePerson(-500));
+    }
+
+    @Test
     public void dwellGateHoldsPassingPersonAtAlert() {
         SeverityClassifier.setCriticalDwellMs(3000);
         assertEquals(Severity.ALERT, veryClosePerson(1500));

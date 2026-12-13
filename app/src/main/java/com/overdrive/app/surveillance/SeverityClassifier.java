@@ -73,7 +73,8 @@ public final class SeverityClassifier {
             // VERY_CLOSE is the threat signal; criticalDwellMs (0 by default)
             // optionally requires the person to stay there before CRITICAL.
             if (proximity == Proximity.VERY_CLOSE) {
-                return dwellMs >= criticalDwellMs ? Severity.CRITICAL : Severity.ALERT;
+                return (criticalDwellMs <= 0 || dwellMs >= criticalDwellMs)
+                        ? Severity.CRITICAL : Severity.ALERT;
             }
             if (proximity == Proximity.CLOSE) {
                 return Severity.ALERT;
