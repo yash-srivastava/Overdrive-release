@@ -2441,16 +2441,14 @@ public class SurveillanceEngineGpu {
         // early-returns) and to the hold expiring with no write at all. The camera
         // rate follows holdsFullRate() alone: push one RMM reconcile when it changes
         // (an event started: up; the hold ran out after the event: down). A motion
-        // candidate's own edges no longer move the rate; a candidate pushes only when
-        // it ends a quiet run long enough for the quiet tier (#174), so the full AI
-        // cadence comes back as promptly as before. No-op when the throttle is off.
-        // Cheap: two volatile reads + int compares per tick.
+        // candidate's own edges no longer move the rate; a candidate pushes only while
+        // RMM has the quiet-tier AI cadence (#174) applied, so the full cadence comes
+        // back as promptly as before. No-op when the throttle is off. Cheap: two
+        // volatile reads + int compares per tick.
         if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()) {
             boolean active = hasActiveMotion();
             boolean fullRate = RecordingContinuationPolicy.holdsFullRate(
                     recording, nowElapsed, lastConfirmedMotionElapsedMs);
-            // The quiet run a rising edge ends, read before the baseline moves below.
-            long quietRunMs = lastMotionActiveWallMs != 0 ? now - lastMotionActiveWallMs : 0L;
             // Quiet-tier baseline (issue #174): seed on the first observed tick,
             // and hold it at `now` for as long as motion is active. While quiet it
             // stays fixed at the last-active (or first-seen) instant, so
@@ -2465,10 +2463,11 @@ public class SurveillanceEngineGpu {
             int fullRateNow = fullRate ? 1 : 0;
             boolean push = fullRateNow != lastReconciledFullRate
                     || (activeNow == 1 && lastReconciledActiveState == 0
-                        && quietTierMayHaveEngaged(quietRunMs));
+                        && rmmQuietTierApplied());
             lastReconciledActiveState = activeNow;
             lastReconciledFullRate = fullRateNow;
             if (push) notifySurveillanceActivityChanged();
+            if (rateCandidatesSinceNote > 0) flushRateCandidateNote(nowElapsed);
         } else {
             lastReconciledActiveState = -1;  // re-arm so a re-enable pushes a fresh edge
             lastReconciledFullRate = -1;
@@ -13233,21 +13232,38 @@ public class SurveillanceEngineGpu {
         if (last <= 0) return "no confirmed motion";
         long sinceS = Math.max(0L, android.os.SystemClock.elapsedRealtime() - last) / 1000L;
         return holdsFullRate()
-                ? "confirmed motion " + sinceS + " s ago (event ended)"
+                ? "confirmed motion " + sinceS + " s ago"
                 : "held " + sinceS + " s after the last motion";
     }
 
-    /** A quiet run this long may have put RMM in the quiet tier (#174); its end must reconcile. */
-    private static boolean quietTierMayHaveEngaged(long quietRunMs) {
-        int minutes = com.overdrive.app.config.UnifiedConfigManager.getSurveillanceQuietTierMinutes();
-        return minutes > 0 && quietRunMs >= minutes * 60_000L;
+    /** True while RMM has the quiet-tier AI cadence (#174) applied; true if RMM can't be asked. */
+    private static boolean rmmQuietTierApplied() {
+        try {
+            com.overdrive.app.recording.RecordingModeManager rmm =
+                com.overdrive.app.daemon.CameraDaemon.getRecordingModeManager();
+            return rmm == null || rmm.isQuietTierApplied();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
-    /** Counts a motion candidate that left the rate alone; logs at most once per 30 s with the count. */
+    /** Counts a motion candidate that left the rate alone, for the line below. */
     private void noteRateCandidate(long nowElapsed) {
         rateCandidatesSinceNote++;
+        flushRateCandidateNote(nowElapsed);
+    }
+
+    /**
+     * Logs the candidates counted since the last line, at most once per
+     * RecordingContinuationPolicy.RATE_CANDIDATE_NOTE_MS. Also called every motion tick,
+     * so a count is logged within that time rather than waiting for the next candidate.
+     */
+    private void flushRateCandidateNote(long nowElapsed) {
         long lastNote = rateCandidateNoteElapsedMs;
-        if (!RecordingContinuationPolicy.rateCandidateNoteDue(nowElapsed, lastNote)) return;
+        if (rateCandidatesSinceNote == 0
+                || !RecordingContinuationPolicy.rateCandidateNoteDue(nowElapsed, lastNote)) {
+            return;
+        }
         int n = rateCandidatesSinceNote;
         logger.info(lastNote <= 0 || nowElapsed < lastNote
                 ? "Sentry rate: motion candidate ignored until confirmed"

@@ -147,6 +147,7 @@ public class RecordingContinuationPolicyTest {
         final List<Long> noteTimes = new ArrayList<>();
         int ignored;
         int pending;  // counted since the last line, not logged yet
+        long maxWaitMs;  // longest a counted candidate waited for its line
         long lastConfirmedMs;
     }
 
@@ -154,11 +155,12 @@ public class RecordingContinuationPolicyTest {
      * Ticks the engine's rate inputs at the motion cadence: SurveillanceEngineGpu stamps the event
      * start and each qualifying-motion tick while it records, RMM's parked rung takes the idle fps
      * unless holdsFullRate(), and each candidate that starts while the rate is idle is counted for
-     * the rate-limited line. The old rule ramped on any candidate or recording.
+     * the rate-limited line (logged at once when due, else by the tick once due). The old rule
+     * ramped on any candidate or recording.
      */
     private static RateRun runRate(List<Seq> seqs, long endMs) {
         RateRun run = new RateRun();
-        long lastConfirmed = 0L, lastNote = 0L;
+        long lastConfirmed = 0L, lastNote = 0L, oldestPending = -1L;
         int sinceNote = 0;
         boolean wasCandidate = false;
         int rate = -1, oldRate = -1;
@@ -174,13 +176,14 @@ public class RecordingContinuationPolicyTest {
             if (candidate && !wasCandidate && !recording
                     && !RecordingContinuationPolicy.holdsFullRate(false, t, lastConfirmed)) {
                 run.ignored++;
-                sinceNote++;
-                if (RecordingContinuationPolicy.rateCandidateNoteDue(t, lastNote)) {
-                    run.noteCounts.add(sinceNote);
-                    run.noteTimes.add(t);
-                    lastNote = t;
-                    sinceNote = 0;
-                }
+                if (sinceNote++ == 0) oldestPending = t;
+            }
+            if (sinceNote > 0 && RecordingContinuationPolicy.rateCandidateNoteDue(t, lastNote)) {
+                run.noteCounts.add(sinceNote);
+                run.noteTimes.add(t);
+                run.maxWaitMs = Math.max(run.maxWaitMs, t - oldestPending);
+                lastNote = t;
+                sinceNote = 0;
             }
             wasCandidate = candidate;
             int now = RecordingContinuationPolicy.holdsFullRate(recording, t, lastConfirmed) ? 15 : 5;
@@ -220,10 +223,11 @@ public class RecordingContinuationPolicyTest {
         assertTrue("down at " + down, down >= 56_496L && down <= 56_496L + TICK_MS);
         assertTrue(down - run.lastConfirmedMs >= RecordingContinuationPolicy.FULL_RATE_HOLD_MS);
         // all seven candidates were ignored for the rate (the event's own one too, until it
-        // confirmed), in three lines 30 s or more apart: 1, then 4, then 1, with 1 still counted
+        // confirmed), in five lines 30 s or more apart, none waiting longer than 30 s
         assertEquals(7, run.ignored);
-        assertEquals(java.util.Arrays.asList(1, 4, 1), run.noteCounts);
-        assertEquals(1, run.pending);
+        assertEquals(java.util.Arrays.asList(1, 3, 1, 1, 1), run.noteCounts);
+        assertEquals(0, run.pending);
+        assertTrue(run.maxWaitMs <= RecordingContinuationPolicy.RATE_CANDIDATE_NOTE_MS);
     }
 
     @Test
@@ -265,6 +269,7 @@ public class RecordingContinuationPolicyTest {
             for (int n : run.noteCounts) noted += n;
             assertEquals(tag, run.ignored, noted + run.pending);
             assertTrue(tag, run.ignored >= seqs.size() - 3);
+            assertTrue(tag, run.maxWaitMs <= RecordingContinuationPolicy.RATE_CANDIDATE_NOTE_MS);
             for (int i = 1; i < run.noteTimes.size(); i++) {
                 assertTrue(tag, run.noteTimes.get(i) - run.noteTimes.get(i - 1)
                         >= RecordingContinuationPolicy.RATE_CANDIDATE_NOTE_MS);
@@ -294,8 +299,11 @@ public class RecordingContinuationPolicyTest {
         assertTrue(qualifying > 0);
         assertTrue(engine.indexOf("if (recording) lastConfirmedMotionElapsedMs = nowElapsed;", qualifying)
                 - qualifying < 400);
-        // the reconcile push follows the hold
+        // the reconcile push follows the hold; a candidate pushes only while RMM applies the quiet
+        // tier, so the full AI cadence still comes back on the candidate's first tick (#174)
         assertTrue(engine.contains("boolean push = fullRateNow != lastReconciledFullRate"));
+        assertTrue(engine.contains("&& rmmQuietTierApplied());"));
+        assertTrue(rmm.contains("quietTierApplied = quietTier;"));
     }
 
     private static String read(String path) throws Exception {

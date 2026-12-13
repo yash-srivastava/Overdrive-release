@@ -3078,6 +3078,14 @@ public class RecordingModeManager {
     private static final int SENTRY_RATE_FULL = 2;
     // Verdict behind the last applied intent, for one "Sentry rate" line per real switch.
     private int lastSentryRate = 0;  // guarded by reconcileLock
+    // The last reconcile applied the quiet-tier AI cadence (#174). Written under reconcileLock,
+    // read by the surveillance engine: a motion candidate must reconcile at once only then.
+    private volatile boolean quietTierApplied = false;
+
+    /** True while the quiet-tier AI cadence (#174) is applied, so a motion candidate must reconcile at once. */
+    public boolean isQuietTierApplied() {
+        return quietTierApplied;
+    }
 
     /**
      * THE single source of truth for what the camera profile should be right now.
@@ -3351,6 +3359,7 @@ public class RecordingModeManager {
         try {
             if (!pipeline.isRunning()) {
                 lastSentryRate = 0;
+                quietTierApplied = false;
                 return;
             }
             CameraIntent want = desiredCameraState();
@@ -3407,14 +3416,17 @@ public class RecordingModeManager {
                 // same reconcile, restoring the full-rate targetMs above alongside the
                 // HAL ramp-up. Accepted tradeoff: worst-case first-motion detection
                 // latency rises to ~1/quietTierAiFps() for that first frame only.
-                if (isQuietTierActive()) {
+                boolean quietTier = isQuietTierActive();
+                if (quietTier) {
                     int quietFps = quietTierAiFps();
                     if (quietFps > 0) {
                         targetMs = Math.round(1000.0 / quietFps * 0.8);
                     }
                 }
+                quietTierApplied = quietTier;
                 pipeline.setAiReadbackMinIntervalMs(targetMs);
             } else {
+                quietTierApplied = false;
                 pipeline.setAiReadbackMinIntervalMs(0L);
             }
             if (want.ownStrideBitrate) {
