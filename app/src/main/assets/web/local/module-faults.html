@@ -65,7 +65,7 @@
                 <p class="mf-intro" data-i18n="moduleFaults.page_subtitle">Read-only overview of vehicle warnings currently exposed by BYD telemetry.</p>
                 <section class="mf-scope" aria-live="polite">
                     <strong data-i18n="moduleFaults.scope_title">Partial diagnostic coverage</strong>
-                    <p data-i18n="moduleFaults.scope_body">Reads the warning lamps the instrument cluster shows, plus the TPMS, 12V battery and charging indicators. It does not read stored ECU diagnostic trouble codes (DTCs), and it does not send CAN/UDS commands, clear faults, reset modules or change vehicle settings.</p>
+                    <p data-i18n="moduleFaults.scope_body">Reads the warning lamps the instrument cluster shows, plus the tyre sensors, 12V battery and charging indicators. It does not read stored fault codes, and it does not send diagnostic commands, clear faults, reset modules or change vehicle settings.</p>
                 </section>
                 <div id="mfError" class="mf-error" role="alert"></div>
                 <div class="mf-toolbar">
@@ -79,7 +79,7 @@
                 <div class="mf-grid" id="mfModules" aria-live="polite">
                     <div class="mf-empty" data-i18n="moduleFaults.loading">Reading available vehicle telemetry…</div>
                 </div>
-                <p class="mf-footnote" data-i18n="moduleFaults.dtc_note">A BYD-capable workshop diagnostic tool is still required for full ECU DTC coverage, including brakes, airbags, steering, ADAS and traction-battery modules.</p>
+                <p class="mf-footnote" data-i18n="moduleFaults.dtc_note">To read stored fault codes for the brakes, airbags, steering, driver assistance and drive battery, you still need a workshop diagnostic tool that supports BYD.</p>
             </div>
         </main>
     </div>
