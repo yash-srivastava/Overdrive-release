@@ -52,17 +52,17 @@ public class ImpactClipSeverityTest {
                 actor(Actor.ClassGroup.PERSON, Actor.Proximity.MID, false, true),
                 actor(Actor.ClassGroup.PERSON, Actor.Proximity.VERY_CLOSE, false, false),
                 actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, true, true),
-                actor(Actor.ClassGroup.ANIMAL, Actor.Proximity.CLOSE, false, true)), NO_SCENERY));
+                actor(Actor.ClassGroup.ANIMAL, Actor.Proximity.CLOSE, false, true)), null, NO_SCENERY));
         assertTrue(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(
                 actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, true, true),
-                actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true)), NO_SCENERY));
+                actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true)), null, NO_SCENERY));
     }
 
     @Test
     public void unconfirmedVehicleOrBikeFlickerDoesNotCount() {
         assertFalse(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(
                 actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, false),
-                actor(Actor.ClassGroup.BIKE, Actor.Proximity.VERY_CLOSE, false, false)), NO_SCENERY));
+                actor(Actor.ClassGroup.BIKE, Actor.Proximity.VERY_CLOSE, false, false)), null, NO_SCENERY));
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true,
                 Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, false)), null, NO_SCENERY));
@@ -72,8 +72,8 @@ public class ImpactClipSeverityTest {
     public void sceneryVehicleDoesNotCountButMovingOneDoes() {
         Actor parked = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true);
         Set<Long> scenery = new HashSet<>(Collections.singleton(parked.actorId));
-        assertFalse(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), scenery));
-        assertTrue(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), NO_SCENERY));
+        assertFalse(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), null, scenery));
+        assertTrue(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), null, NO_SCENERY));
     }
 
     @Test
