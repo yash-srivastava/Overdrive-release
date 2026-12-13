@@ -1949,10 +1949,10 @@ BYD.surveillance = {
                               ? t('surveillance.keep_usb_wake_saved_on',
                                   'Android wake requested while parked; hardware power remains best-effort')
                               : t('surveillance.keep_usb_wake_saved_off',
-                                  'The head unit may sleep while parked (next ACC-OFF)'))
+                                  'The head unit may sleep while parked (applies from the next switch-off)'))
                           : (on
                               ? t('surveillance.keep_usb_saved_on', 'USB will stay powered while parked')
-                              : t('surveillance.keep_usb_saved_off', 'USB will sleep while parked (next ACC-OFF)'));
+                              : t('surveillance.keep_usb_saved_off', 'USB will sleep while parked (applies from the next switch-off)'));
                       BYD.utils.toast(msg, 'success');
                   }
               }
@@ -2074,7 +2074,7 @@ BYD.surveillance = {
               if (el) el.checked = on;
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
-                      ? t('surveillance.mobile_data_keepalive_saved_on', 'Mobile data will stay awake while parked (next ACC-OFF)')
+                      ? t('surveillance.mobile_data_keepalive_saved_on', 'Mobile data will stay awake while parked (applies from the next switch-off)')
                       : t('surveillance.mobile_data_keepalive_saved_off', 'Mobile data will be left alone while parked');
                   BYD.utils.toast(msg, 'success');
               }
@@ -5730,7 +5730,7 @@ BYD.surveillance = {
             brakePedal: 'Brake', seatbeltDriver: 'Driver seatbelt',
             seatbeltPassenger: 'Passenger seatbelt', turnSignals: 'Turn signals',
             timestamp: 'Date & time', batteryPercent: 'Battery %',
-            voltage12v: '12V voltage', lowBeam: 'Low beam',
+            voltage12v: '12V battery voltage', lowBeam: 'Low beam',
             highBeam: 'High beam', location: 'GPS location',
             vin: 'VIN'
         };

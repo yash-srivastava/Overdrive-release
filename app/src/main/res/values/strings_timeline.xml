@@ -72,7 +72,7 @@
     <string name="timeline_continue">Continue to next event</string>
     <string name="timeline_continue_desc">Skips the empty time between clips</string>
     <string name="timeline_source_mosaic">360°</string>
-    <string name="timeline_source_oem">Dashcam front</string>
+    <string name="timeline_source_oem">Windshield</string>
     <string name="timeline_source_switch">Switch camera source</string>
     <!-- Timeline source chip: windshield clip on top, side and rear cameras below (as the dashcam layout records). -->
     <string name="timeline_source_dashcam_view">Dashcam view</string>

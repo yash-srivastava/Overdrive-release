@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=39"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -429,7 +429,7 @@
                         <!-- ACC-OFF mode: Smart (motion + AI events) vs Continuous (plain rolling) -->
                         <div class="setting-row r-choice-row" data-advanced="1">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.accoff_mode">ACC-OFF Mode</div>
+                                <div class="setting-name" data-i18n="surveillance.accoff_mode">Parked Recording Mode</div>
                                 <div class="setting-desc" data-i18n="surveillance.accoff_mode_desc">Smart records motion-triggered events. Continuous records the whole time the car is parked, with no filters and no AI.</div>
                             </div>
                             <div class="setting-control">
@@ -501,7 +501,7 @@
                         <div class="setting-row" data-advanced="1" id="survDi5CloudKeepAliveRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.di5_cloud_keepalive">Experimental: Keep DI5 awake using BYD Cloud</div>
-                                <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While ACC is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops on ACC-on or when the daemon stops.</div>
+                                <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While the car is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops when the car is turned on or when the daemon stops.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -543,7 +543,7 @@
                         <div class="setting-row" id="survByd100fParkedSentryRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Sentry while parked on BYD100F</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked. Warning: on BYD100F head units the car powers its cameras down a few minutes after locking, and OverDrive's parked camera stream can then freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked, but only during the first ~4 minutes after you switch the car off: this car powers its cameras down after that, so Sentry stops recording until you switch the car on again. Warning: on BYD100F head units OverDrive's parked camera stream can freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1156,7 +1156,7 @@
                         </div>
 
                         <div id="scheduleContent" style="display:none;">
-                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry won't start even if ACC is off.</div>
+                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry stays off while the car is parked.</div>
 
                             <div id="scheduleRulesList"></div>
 
@@ -1450,7 +1450,7 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="setting-hint" data-i18n="surveillance.screen_deterrent_hint">The screen wakes only while ACC is off. When the car turns on, the deterrent is suppressed.</div>
+                        <div class="setting-hint" data-i18n="surveillance.screen_deterrent_hint">The screen wakes only while the car is off. When the car is turned on, the deterrent stops.</div>
                     </div>
                 </div>
 
@@ -1695,7 +1695,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="surveillance.recording_quality">Sentry Quality</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked (ACC-off) Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
+                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survQualityBtns">
@@ -1738,7 +1738,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="surveillance.camera_fps">Sentry FPS</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked (ACC-off) Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survFpsBtns">
@@ -1758,7 +1758,7 @@
                                     <span data-i18n="recording.clip_duration">Clip Duration</span>
                                     <span class="setting-badge" data-i18n="recording.applies_next_rotation">Next clip</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and Sentry (ACC off) recordings, on the next segment rotation.</div>
+                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving and Sentry recordings, starting with the next segment.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survClipDurationBtns">
@@ -1867,7 +1867,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.telemetry_show_label">Show on Sentry Recordings</div>
-                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into ACC-off Sentry event clips. Separate from the ACC-on recording overlay.</div>
+                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into Sentry event clips. Separate from the driving recording overlay.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -2088,7 +2088,7 @@
                     <div class="card-body">
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
-                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens AVMCamera on every ACC ON. Disabling lets OverDrive own the camera without contention.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens the 360 camera every time the car turns on. Disabling lets OverDrive own the camera without contention.</div>
                                 <div class="setting-name" id="oemNativeDvrStatusLabel" style="margin-top:8px;" data-i18n="oem_dashcam.native_dvr_status_enabled">Status: Enabled</div>
                             </div>
                             <div class="setting-control">
@@ -2119,7 +2119,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-screenfilter2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

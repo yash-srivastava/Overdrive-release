@@ -331,6 +331,18 @@
             android:defaultValue="/module-faults" />
     </fragment>
 
+    <!-- 12V history: embedded Performance page scrolled to the batt12v chart. -->
+    <fragment
+        android:id="@+id/diagnosticsAux12vHistoryFragment"
+        android:name="com.overdrive.app.ui.fragment.WebViewFragment"
+        android:label="@string/diagnostics_health_aux12v"
+        tools:layout="@layout/fragment_webview">
+        <argument
+            android:name="page_path"
+            app:argType="string"
+            android:defaultValue="/performance#batt12v" />
+    </fragment>
+
     <!-- Settings: native, with sub-rail of sections -->
     <fragment
         android:id="@+id/settingsFragment"

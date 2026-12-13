@@ -123,6 +123,124 @@ public final class Byd100fCameraRecovery {
         return true;
     }
 
+    /** {@link #noVideoAction} results. */
+    static final int NO_VIDEO_IGNORE = 0;
+    static final int NO_VIDEO_VERIFY = 1;
+    static final int NO_VIDEO_CLOSE_NOW = 2;
+
+    /**
+     * What a no-video event does (#1911). Not a parked power-down event, or already powered
+     * down: nothing (the existing recovery). Parked with the Sentry opt-in on: close at once,
+     * no frame check (12 Dec log: frames kept arriving after the first event 3/5, the camera
+     * streamed 66 s through the car's power-down and the next ACC ON open got HAL event 8).
+     * Parked without the opt-in: the #2133 check (close unless frames arrive within
+     * {@link #POWER_DOWN_VERIFY_MS}).
+     */
+    static int noVideoAction(boolean parkedPowerDownEvent, boolean alreadyPoweredDown,
+            boolean optIn) {
+        if (!parkedPowerDownEvent || alreadyPoweredDown) return NO_VIDEO_IGNORE;
+        return optIn ? NO_VIDEO_CLOSE_NOW : NO_VIDEO_VERIFY;
+    }
+
+    /**
+     * The parked Sentry window decision from the live signals ({@link Byd100fParkedWindow}).
+     * Cheap when ACC is ON or the opt-in is off; persists this cycle's ACC-off edge the first
+     * time it is seen. Any thread.
+     */
+    static int parkedWindowNow(long nowMs) {
+        if (!appliesHere()) return Byd100fParkedWindow.NOT_GATED;
+        Boolean accOff = admittedAccOffHint();
+        if (!Boolean.TRUE.equals(accOff)) return Byd100fParkedWindow.NOT_GATED;
+        if (!Byd100fParkedSentryGate.isOptedIn()) return Byd100fParkedWindow.NOT_GATED;
+        long offEdge = parkedOffEdgeMs(nowMs);
+        if (accCameOnSince(offEdge)) return Byd100fParkedWindow.NOT_GATED;  // ACC ON pending
+        return Byd100fParkedWindow.decision(true, accOff, true, offEdge, nowMs);
+    }
+
+    /**
+     * True when AccMonitor already saw an ACC ON after this parked cycle's switch-off (see
+     * {@link Byd100fParkedWindow#accOnSinceSwitchOff}): no parked hold may start now.
+     */
+    static boolean accCameOnSinceSwitchOff(long nowMs) {
+        return accCameOnSince(parkedOffEdgeMs(nowMs));
+    }
+
+    private static boolean accCameOnSince(long offEdgeMs) {
+        long monitorOff;
+        try {
+            monitorOff = com.overdrive.app.monitor.AccMonitor.lastAccOffEdgeElapsedMs();
+        } catch (Throwable t) {
+            monitorOff = 0L;
+        }
+        return Byd100fParkedWindow.accOnSinceSwitchOff(accOnEdgeMs(), offEdgeMs, monitorOff);
+    }
+
+    /** Ms left in the parked window (0 when over or not known). */
+    static long parkedWindowRemainingMs(long nowMs) {
+        return Byd100fParkedWindow.remainingMs(parkedOffEdgeMs(nowMs), nowMs);
+    }
+
+    private static final Object WINDOW_LOCK = new Object();
+    private static long windowPersistedEdgeMs;
+    private static boolean windowRecordLoaded;
+    private static String windowRecordBootId;
+    private static long windowRecordEdgeMs = -1L;
+    private static String windowBootId;
+
+    /** This parked cycle's ACC-off edge (elapsedRealtime), 0 when not known. */
+    private static long parkedOffEdgeMs(long nowMs) {
+        long inProcess = inProcessOffEdgeMs();
+        synchronized (WINDOW_LOCK) {
+            if (inProcess > 0L) {
+                if (inProcess != windowPersistedEdgeMs) {
+                    windowPersistedEdgeMs = inProcess;
+                    Byd100fPowerDownMarker record = windowRecord();
+                    if (record != null) {
+                        record.write(Byd100fPowerDownMarker.currentBootId(), inProcess);
+                    }
+                }
+                return Byd100fParkedWindow.resolveOffEdge(inProcess, null, -1L, null, nowMs);
+            }
+            if (!windowRecordLoaded) {
+                windowRecordLoaded = true;
+                windowBootId = Byd100fPowerDownMarker.currentBootId();
+                Byd100fPowerDownMarker record = windowRecord();
+                if (record != null) {
+                    windowRecordBootId = record.readBootId();
+                    windowRecordEdgeMs = record.readValue();
+                }
+            }
+            return Byd100fParkedWindow.resolveOffEdge(0L, windowRecordBootId,
+                    windowRecordEdgeMs, windowBootId, nowMs);
+        }
+    }
+
+    private static Byd100fPowerDownMarker windowRecord() {
+        try {
+            return new Byd100fPowerDownMarker(new java.io.File(
+                    com.overdrive.app.util.ScratchRoot.path(Byd100fParkedWindow.FILE_NAME)),
+                    Byd100fParkedWindow.HEADER);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static long inProcessOffEdgeMs() {
+        try {
+            return com.overdrive.app.daemon.CameraDaemon.admittedAccOffEdgeElapsedMs();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    private static Boolean admittedAccOffHint() {
+        try {
+            return com.overdrive.app.daemon.CameraDaemon.admittedAccOffHint();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static final java.util.concurrent.atomic.AtomicBoolean RESTORE_CHECKED =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 

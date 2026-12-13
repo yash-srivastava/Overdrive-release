@@ -72,7 +72,7 @@
         speedTitle: 'Playback speed', speedNote: '4× and 8× play without sound',
         skipQuiet: 'Skip quiet driving', skipQuietDesc: 'Drives play at 8×, slow to 1× for events',
         continueNext: 'Continue to next event', continueNextDesc: 'Skips the empty time between clips',
-        sourceMosaic: '360°', sourceOem: 'Dashcam front', sourceDash: 'Dashcam view', sourceSwitch: 'Switch camera source',
+        sourceMosaic: '360°', sourceOem: 'Windshield', sourceDash: 'Dashcam view', sourceSwitch: 'Switch camera source',
         dashView: 'Dashcam view',
         dashViewDesc: 'Shows the windshield camera on top and the side and rear cameras below, built from your recordings as they play, so the car does no extra work while driving. Turn off to watch one camera feed at a time.',
         nextEventIn: 'Next event in {duration}',

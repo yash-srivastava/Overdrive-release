@@ -1136,7 +1136,7 @@ BYD.events = {
         const evBtn = sw ? sw.querySelector('[data-list-group="event"]') : null;
         if (evBtn) evBtn.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            BYD.core.toast(this._evLabel('events.view_events_desc', 'Shows each moment once, with its dashcam front video'), 'info');
+            BYD.core.toast(this._evLabel('events.view_events_desc', 'Shows each moment once, with its windshield video'), 'info');
         });
         this._paintGroup();
         this._readGroupSetting(0);
@@ -1228,7 +1228,7 @@ BYD.events = {
             BYD.core.toast(this._evLabel('events.view_save_failed', "Couldn't save this choice. Try again."), 'error');
         } else if (group === 'event' && !this._lsGet(this._EVENTS_TOLD_LS)) {
             this._lsSet(this._EVENTS_TOLD_LS, '1');
-            BYD.core.toast(this._evLabel('events.view_events_first', 'Dashcam front videos are now inside their events'), 'info', 5000);
+            BYD.core.toast(this._evLabel('events.view_events_first', 'Windshield videos are now inside their events'), 'info', 5000);
         }
         this._paintGroup();
     },
