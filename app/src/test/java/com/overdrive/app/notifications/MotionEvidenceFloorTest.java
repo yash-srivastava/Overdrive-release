@@ -88,12 +88,17 @@ public class MotionEvidenceFloorTest {
         String src = readEngine();
         assertFalse("inline floor must not return",
                 src.contains("peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat"));
-        assertTrue(src.contains("applyMotionEvidenceFloor(\"publishMotionFinal\""));
-        assertTrue(src.contains("applyMotionEvidenceFloor(\"sendFinalTelegramNotification\""));
-        // trigger camera is latched with the flags, reset per event, and filters both loops
+        assertTrue(src.contains("applyMotionEvidenceFloor(\"publishMotionFinal\", peakSev, sceneryIds)"));
+        assertTrue(src.contains("applyMotionEvidenceFloor(\"sendFinalTelegramNotification\", peakSev, sceneryIds)"));
+        // trigger camera is latched with the flags and reset per event
         assertTrue(src.contains("if (bestQ >= 0) eventTriggerQuadMask |= 1 << bestQ;"));
         assertTrue(src.contains("eventTriggerQuadMask = 0;"));
-        assertEquals(2, src.split("seenOnTriggerCamera\\(a\\.cameraMask, eventTriggerQuadMask\\)", -1).length - 1);
+        // floor evidence is latched while actors are observed, reset per event, and read once per path
+        assertTrue(src.contains("triggerCameraEvidence.observe(a);"));
+        assertTrue(src.contains("triggerCameraEvidence.clear();"));
+        assertEquals(1, src.split("triggerCameraEvidence\\.actors\\(eventTriggerQuadMask, sceneryIds\\)", -1).length - 1);
+        assertFalse("the counters must not read the live snapshot any more",
+                src.contains("seenOnTriggerCamera(a.cameraMask, eventTriggerQuadMask)"));
     }
 
     private static String readEngine() throws IOException {
