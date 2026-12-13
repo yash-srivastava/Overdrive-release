@@ -1309,7 +1309,7 @@
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.screen_deterrent_duration">Tail duration</div>
-                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues, the warning stays up.</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues it stays up until the longest warning limit, or the built-in 60 s limit, ends it.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
@@ -1348,7 +1348,7 @@
                         <div class="setting-row" data-advanced="1" id="screenDeterrentMaxSessionRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.screen_deterrent_max_session">Longest warning</div>
-                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues, and it does not return until motion has stopped. Off uses the built-in 60 s limit.</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues. It then does not return until motion has stopped for the tail duration. Off leaves only the built-in 60 s limit, after which the warning can return right away unless a pause is set.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
