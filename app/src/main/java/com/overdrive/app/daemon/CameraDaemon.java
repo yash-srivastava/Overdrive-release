@@ -10599,6 +10599,8 @@ public class CameraDaemon {
             boolean odLoaded = com.overdrive.app.od.Od.tryLoadLibrary(nativeLibDir);
             log("od native lib loaded (daemon): " + odLoaded);
         }
+        // Core placement for time-critical threads (DaemonThreads); without it every thread keeps all cores.
+        if (!CpuAffinity.load(nativeLibDir)) log("WARN: thread placement library not loaded: " + CpuAffinity.loadError());
     }
 
     private static void loadSurveillanceFromPath(String nativeLibDir) {
