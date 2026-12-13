@@ -779,13 +779,13 @@ object KeyMapDispatcher {
                                 // Arm the guard BEFORE injecting so the round-tripped event
                                 // (which may arrive before the injecting call even returns)
                                 // is recognised and passed through, not re-processed.
-                                // Not under exclusive capture: the daemon replays through
-                                // its uinput clone, which the a11y service ignores, so no
-                                // event comes back to clear the guard.
-                                if (!com.overdrive.app.keygrab.KeyGrabBridge.isActive()) {
-                                    injectGuard.add(keyCode)
-                                    injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
-                                }
+                                // Always, also under exclusive capture: the daemon replays through
+                                // its clone when it can (that event never comes back, and
+                                // injectNativeKey clears the guard), but a keycode the clone can't
+                                // send goes through `input keyevent` and does come back here.
+                                // Unguarded, it would re-arm the double and loop.
+                                injectGuard.add(keyCode)
+                                injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
                                 true
                             } else false
                         } else false
@@ -985,8 +985,13 @@ object KeyMapDispatcher {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.outputStream.use { it.write(payload.toString().toByteArray()) }
                 val code = conn.responseCode
-                Log.i(TAG, "keymap inject native keycode=$keyCode -> HTTP $code")
+                val via = try {
+                    JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("via", "")
+                } catch (_: Throwable) { "" }
+                Log.i(TAG, "keymap inject native keycode=$keyCode via=$via -> HTTP $code")
                 conn.disconnect()
+                // Replayed through the clone: nothing comes back to consume the guard.
+                if (via == "clone") synchronized(this) { injectGuard.remove(keyCode); injectGuardUntilMs.remove(keyCode) }
             } catch (t: Throwable) {
                 // Injection failed — clear the guard we optimistically armed so a later
                 // real press of this key isn't swallowed waiting for an event that will
