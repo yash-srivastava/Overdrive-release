@@ -1193,6 +1193,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean changed = false;
         Boolean wanted = homeWanted();
         homeOursSeen = ours; // lv2-boothome
+        HomeDrivingYield.watch(ctx); // #2193: the car's block screen over the launcher while driving
         if (ours) {
             // A role request, Android's picker or core made it the home: from now on it is wanted as the home.
             if (!Boolean.TRUE.equals(wanted)) {
