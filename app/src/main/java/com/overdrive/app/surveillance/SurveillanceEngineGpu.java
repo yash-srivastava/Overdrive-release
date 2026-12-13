@@ -1488,25 +1488,19 @@ public class SurveillanceEngineGpu {
      * floor evidence (a cancelled ALERT).
      */
     /**
-     * Latches the hero buffer's scenery verdicts for the impact rule. Runs right after
-     * {@link ThumbnailBuffer#observe} so the verdict this observation just refreshed is the
-     * one kept; a verdict the actor's last-ever observation earned is captured before the
-     * TTL drops the id from later snapshots. A non-person whose current observation no
-     * longer reads static-and-non-threat has its latched verdict revoked, so a parked
-     * neighbour that starts moving and approaches counts again. The latched set survives
-     * the buffer's rotation, so finalization-time re-consults cannot resurrect an expired
-     * id as a close mover (false CRITICAL).
+     * Feeds the hero buffer's scenery verdicts to the impact latch ("last verdict wins"):
+     * runs right after {@link ThumbnailBuffer#observe} so the verdict this observation just
+     * refreshed is the one kept. The latch only has to bridge the window where the buffer
+     * has lost the id entirely (rotation or TTL); a fresh live snapshot is authoritative
+     * over any older latched verdict, so a parked neighbour that reverses toward the car
+     * counts again from the first mover-qualifying observation.
      */
     private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
         ThumbnailBuffer tb = thumbnailBuffer;
         if (tb == null || snapshot == null) return;
         for (Actor a : snapshot) {
             if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
-            if (tb.isActorStaticNonThreat(a.actorId)) {
-                eventCloseEvidence.latchScenery(a.actorId);
-            } else {
-                eventCloseEvidence.revokeScenery(a.actorId);
-            }
+            eventCloseEvidence.observeSceneryVerdict(a.actorId, tb.isActorStaticNonThreat(a.actorId));
         }
     }
 

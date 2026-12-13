@@ -59,7 +59,7 @@ public final class ImpactClipSeverity {
      * A confirmed person, or a moving vehicle or bike, that came CLOSE or VERY_CLOSE. A mover
      * is confirmed, not timeline-static and not hero-buffer scenery ({@code sceneryIds}, the
      * snapshot the final paths use) nor latched as scenery this event ({@code evidence}, the
-     * permanent latch). An actor still present in the list must go through the same
+     * "last verdict wins" latch). An actor still present in the list must go through the same
      * exclusions: after a rotation the recreated buffer slot has not re-confirmed scenery
      * yet, so the live verdict alone would judge a parked neighbour by an un-earned pass.
      */
@@ -97,7 +97,13 @@ public final class ImpactClipSeverity {
          * buffer's verdict window is replaced on every rotation, so re-consulting it at
          * finalization would resurrect an expired id as a close mover (false CRITICAL). */
         private final Set<Long> sceneryIds = ConcurrentHashMap.newKeySet();
+        /** Snapshot count per mover id: a single confirmed non-static snapshot can be an
+         * occlusion artifact over a parked car, so a mover needs two observations. */
+        private final Map<Long, Integer> moverSeen = new ConcurrentHashMap<>();
         private volatile boolean person;
+
+        /** A non-person needs this many mover-qualifying snapshots to count as close-occupant evidence. */
+        static final int MOVER_MIN_SNAPSHOTS = 2;
 
         public void observe(List<Actor> actors) {
             if (actors == null) return;
@@ -106,9 +112,25 @@ public final class ImpactClipSeverity {
                 if (a.classGroup == Actor.ClassGroup.PERSON) {
                     person = true;
                 } else if (isMover(a, null, null)) {
-                    moverIds.add(a.actorId);
+                    // One confirmed non-static snapshot can be an occlusion artifact
+                    // over a parked car (its static frames never seen); a mover needs
+                    // two observations.
+                    if (moverSeen.merge(a.actorId, 1, Integer::sum) >= MOVER_MIN_SNAPSHOTS) {
+                        moverIds.add(a.actorId);
+                    }
                 }
             }
+        }
+
+        /**
+         * "Last verdict wins" against the live buffer: a snapshot the live verdict counts as
+         * scenery latches the id as scenery; one it counts as a mover revokes the latch. The
+         * latch only ever has to bridge the window where the buffer has lost the id entirely,
+         * so a fresh live snapshot is authoritative over any older latched verdict.
+         */
+        public void observeSceneryVerdict(long id, boolean sceneryNow) {
+            if (sceneryNow) latchScenery(id);
+            else revokeScenery(id);
         }
 
         /** Latches a hero-buffer scenery verdict for {@code id} for the rest of the event. */
@@ -127,6 +149,7 @@ public final class ImpactClipSeverity {
         public void reset() {
             moverIds.clear();
             sceneryIds.clear();
+            moverSeen.clear();
             person = false;
         }
 

@@ -172,6 +172,45 @@ public class ImpactClipSeverityTest {
     }
 
     @Test
+    public void lastVerdictWinsOverTheLatchedScenery() {
+        // A neighbour's car judged scenery while parked that then reverses toward the car
+        // must count again from the FIRST mover-qualifying observation, not stay latched.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor neighbour = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(neighbour));
+        evidence.latchScenery(neighbour.actorId);
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        // The live snapshot now reads non-static: the latch follows the fresh verdict.
+        evidence.observeSceneryVerdict(neighbour.actorId, false);
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        // And a later scenery re-judgement re-latches it.
+        evidence.observeSceneryVerdict(neighbour.actorId, true);
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+    }
+
+    @Test
+    public void aMoverNeedsTwoSnapshots() {
+        // One confirmed non-static snapshot can be an occlusion artifact over a parked
+        // car whose static frames were never seen; two mover-qualifying snapshots count.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor mover = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(mover));
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        evidence.observe(Arrays.asList(mover));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        // A person still counts on the first close snapshot.
+        ImpactClipSeverity.CloseEvidence withPerson = new ImpactClipSeverity.CloseEvidence();
+        withPerson.observe(Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true)));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), withPerson, NO_SCENERY));
+    }
+
+    @Test
     public void evidenceIgnoresFlickersStaticsFarActorsAndAnimals() {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         evidence.observe(Arrays.asList(
