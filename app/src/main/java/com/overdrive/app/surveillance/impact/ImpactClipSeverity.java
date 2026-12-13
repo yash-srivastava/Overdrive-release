@@ -105,7 +105,7 @@ public final class ImpactClipSeverity {
                 if (!isCloseConfirmed(a)) continue;
                 if (a.classGroup == Actor.ClassGroup.PERSON) {
                     person = true;
-                } else if (isMover(a, null)) {
+                } else if (isMover(a, null, null)) {
                     moverIds.add(a.actorId);
                 }
             }
