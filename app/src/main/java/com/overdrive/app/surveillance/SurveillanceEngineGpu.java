@@ -1500,16 +1500,16 @@ public class SurveillanceEngineGpu {
     private final Object impactEvidenceLock = new Object();
 
     /**
-     * Feeds the hero buffer's scenery verdicts to the impact latch. Runs right after
-     * {@link ThumbnailBuffer#observe} so the verdict this observation just refreshed is
-     * the one kept. A scenery verdict latches; a live verdict alone does NOT clear the
-     * mark: the buffer reports a parked car live whenever motion overlaps its box, so a
-     * person passing between our car and the neighbour's would clear it and the floor
-     * would cancel for a real threat. The mark clears only when the actor escalates
-     * past NOTICE — the same signal the engine's retain gate and the buffer's own
-     * demotion rule use. The latches bridge the window where the buffer has lost the
-     * id entirely, so finalization-time re-consults cannot resurrect an expired id
-     * as evidence.
+     * Feeds the hero buffer's scenery verdicts to the impact latch and the floor's
+     * trigger-camera evidence. Runs right after {@link ThumbnailBuffer#observe} so
+     * the verdict this observation just refreshed is the one kept. A scenery verdict
+     * latches; a live verdict alone does NOT clear the mark: the buffer reports a
+     * parked car live whenever motion overlaps its box, so a person passing between
+     * our car and the neighbour's would clear it and the floor would cancel for a
+     * real threat. The mark clears only when the actor escalates past NOTICE — the
+     * same signal the engine's retain gate and the buffer's own demotion rule use.
+     * The latches bridge the window where the buffer has lost the id entirely, so
+     * finalization-time re-consults cannot resurrect an expired id as evidence.
      */
     private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
         ThumbnailBuffer tb = thumbnailBuffer;

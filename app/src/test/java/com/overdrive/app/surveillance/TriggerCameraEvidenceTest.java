@@ -149,20 +149,56 @@ public class TriggerCameraEvidenceTest {
 
     @Test
     public void lastVerdictWinsOverTheLatchedScenery() {
-        // A neighbour's car judged scenery while parked that then reverses toward the car
-        // must count again from the first mover-qualifying observation, both from the
-        // floor evidence and from the final scenery snapshot (the headline names it).
+        // A neighbour's car judged scenery while parked that then reverses toward the
+        // car counts again — but only once it ESCALATES past NOTICE: the buffer reports
+        // a parked car live whenever motion overlaps its box, so a plain live verdict
+        // must not clear the mark (the engine's latchSceneryVerdicts applies the gate).
         TriggerCameraEvidence ev = new TriggerCameraEvidence();
         ev.observe(vehicle(7, FRONT, false));
         ev.latchScenery(7L);
         assertEquals(0, ev.actors(FRONT, NO_SCENERY));
         assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
-        ev.observeSceneryVerdict(7L, false);
+        // The engine's policy: a real mover (escalated) revokes the mark.
+        ev.revokeScenery(7L);
         assertEquals(1, ev.actors(FRONT, NO_SCENERY));
         assertEquals(NOTICE, floor(ev, FRONT, NO_SCENERY));
-        ev.observeSceneryVerdict(7L, true);
+        // And a later scenery re-judgement re-latches it.
+        ev.latchScenery(7L);
         assertEquals(0, ev.actors(FRONT, NO_SCENERY));
         assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
+    }
+
+    @Test
+    public void theEngineClearsTheMarkOnlyOnAnEscalationPastNotice() throws Exception {
+        // Source contract: a pedestrian passing between the cars (motion over the
+        // parked car's box) must not clear the scenery mark — only an actor that
+        // escalated past NOTICE does, the same signal the buffer's demotion uses.
+        String engine = readSource("app/src/main/java/com/overdrive/app/surveillance/SurveillanceEngineGpu.java");
+        int fn = engine.indexOf("private void latchSceneryVerdicts(");
+        int end = engine.indexOf("\n    }", fn);
+        String body = engine.substring(fn, end);
+        assertTrue("latch on the buffer's scenery verdict", body.contains("isActorStaticNonThreat(a.actorId)"));
+        assertTrue("revoke gated on an escalation past NOTICE",
+                body.contains("a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()"));
+        assertTrue("both latches follow the same gate", body.contains("triggerCameraEvidence.revokeScenery(a.actorId)"));
+        assertTrue("no unconditional live-verdict revoke", !body.contains("observeSceneryVerdict"));
+    }
+
+    /** Reads a repo file from the test working directory (app/), walking up to the repo root. */
+    private static String readSource(String relativePath) throws Exception {
+        java.nio.file.Path current = java.nio.file.Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            java.nio.file.Path candidate = current.resolve(relativePath);
+            if (java.nio.file.Files.isRegularFile(candidate)) {
+                return new String(java.nio.file.Files.readAllBytes(candidate), "UTF-8");
+            }
+            java.nio.file.Path fromModule = current.resolve(relativePath.replaceFirst("^app/", ""));
+            if (java.nio.file.Files.isRegularFile(fromModule)) {
+                return new String(java.nio.file.Files.readAllBytes(fromModule), "UTF-8");
+            }
+            current = current.getParent();
+        }
+        throw new AssertionError("Could not locate " + relativePath);
     }
 
     @Test

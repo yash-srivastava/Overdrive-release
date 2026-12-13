@@ -61,25 +61,14 @@ final class TriggerCameraEvidence {
     }
 
     /**
-     * A later observation of the same id that no longer reads static-and-non-threat
-     * revokes the latched verdict: a parked neighbour that starts moving (and
-     * approaches) must count again, from both the latch and the final scenery
-     * snapshot, and the impact rule must be able to see it too.
+     * Revokes the latched scenery verdict. Callers apply the escalation gate: the
+     * buffer reports a parked car live whenever motion overlaps its box, so a plain
+     * live verdict must not clear the mark (a pedestrian passing between our car and
+     * the neighbour's would); the engine clears it only when the actor escalates
+     * past NOTICE — a real mover, occluded or not.
      */
     void revokeScenery(long id) {
         sceneryEver.remove(id);
-    }
-
-    /**
-     * "Last verdict wins" against the live buffer: a snapshot the live verdict counts
-     * as scenery latches the id; one it counts as a mover revokes it. The latch only
-     * bridges the window where the buffer has lost the id entirely, so the final
-     * scenery snapshot tracks the freshest verdict and the headline of a later alert
-     * can name a formerly parked car that now threatens the car.
-     */
-    void observeSceneryVerdict(long id, boolean sceneryNow) {
-        if (sceneryNow) latchScenery(id);
-        else revokeScenery(id);
     }
 
     /** Ids latched as scenery, for the final scenery snapshot. */
