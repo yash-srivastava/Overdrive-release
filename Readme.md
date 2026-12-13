@@ -35,6 +35,7 @@ Download the latest APK from [GitHub Releases](https://github.com/yash-srivastav
 
 ### 1. Prerequisites
 - Ensure **Wireless ADB** is enabled on your device before launching the app.
+- **Installed but no icon (Atto 3 EVO and other head units with driver profiles):** OverDrive was installed for another user. Run `adb shell am get-current-user` to get your user number (for example 13), then `adb shell pm install-existing --user 13 com.overdrive.app`.
 
 ### 2. Initial Configuration
 1. **Authorize ADB:** On first launch, accept the ADB authentication prompt on your device screen.

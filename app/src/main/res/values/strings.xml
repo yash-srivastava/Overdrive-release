@@ -346,6 +346,12 @@
     <string name="setup_autostart_reapply">Redo this automatically after updates</string>
     <string name="setup_autostart_reapply_hint">After each update, OverDrive checks and unchecks the BYD restriction if needed, with at most three attempts. Only while parked with the screen on.</string>
     <string name="setup_autostart_reapplied_notice">Auto-start re-applied after the update ✓</string>
+    <string name="setup_autostart_title_di5">Allow Auto-Start</string>
+    <string name="setup_autostart_body_di5">Tap below and OverDrive adds itself to this car\'s auto-start list and sets up its background access.</string>
+    <string name="setup_autostart_button_di5">Turn On Auto-Start</string>
+    <string name="setup_autostart_retry_di5">Try Again</string>
+    <string name="setup_autostart_failed_di5">Couldn\'t turn on auto-start on this car.</string>
+    <string name="setup_autostart_failed_body_di5">The car didn\'t accept the change: %1$s. Tap to try again. If it keeps failing, send a log from Diagnostics.</string>
     <string name="setup_overlay_title">Allow Display Over Other Apps</string>
     <string name="setup_overlay_body">Enable this to show a floating status indicator for recording and trip tracking on top of other apps.</string>
     <string name="setup_overlay_button">Open Overlay Settings</string>
