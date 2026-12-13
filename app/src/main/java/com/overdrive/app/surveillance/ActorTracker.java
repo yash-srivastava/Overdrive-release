@@ -237,9 +237,9 @@ public final class ActorTracker {
      * {@code detections}, boxes affine-mapped into the constant 320×240 quadrant
      * frame — the engine already builds this list for CrossQuadrantTracker).
      *
-     * Rationale: {@code detections} arrive in the crop's NATIVE space (640×640
+     * Rationale: {@code detections} arrive in the crop's NATIVE space (640×480
      * foveated window or 320×240 mosaic). The foveated window is a moving
-     * ~160×160 SUB-REGION of the quadrant, so even per-own-dims normalization
+     * ~160×120 SUB-REGION of the quadrant, so even per-own-dims normalization
      * (audit R3b Ext-8) leaves a ~3× normalized-area step across every
      * mosaic↔foveated flip: stableFrames reset on every flip, computeTrend could
      * manufacture APPROACHING, and Path-B IoU failed off-center. All
@@ -261,6 +261,30 @@ public final class ActorTracker {
                                            int quadrantH,
                                            long recordingStartWallMs,
                                            long wallNowMs) {
+        return update(detections, quadDetections, xqTrackIdHints, quadrant,
+                      quadrantW, quadrantH, recordingStartWallMs, wallNowMs, 1f);
+    }
+
+    /**
+     * Full variant with the foveated person-height reference scale. On the
+     * 480-row foveated window the quadrant-mapped person height tops out at
+     * 0.50 of the quadrant, under the 0.60 VERY_CLOSE threshold, so the
+     * engine passes 640/CROP_HEIGHT when (and only when) the boxes were
+     * mapped with the real foveated affine. Mosaic frames, the no-affine
+     * fallback and legacy callers use 1.0 and keep the old behaviour.
+     * Applied to PERSON only — bike/animal proximity is intentionally not
+     * widened — and mirrored in toActor() so peakProximity and lastProximity
+     * stay consistent for the same frame.
+     */
+    public synchronized List<Actor> update(List<Detection> detections,
+                                           List<Detection> quadDetections,
+                                           int[] xqTrackIdHints,
+                                           int quadrant,
+                                           int quadrantW,
+                                           int quadrantH,
+                                           long recordingStartWallMs,
+                                           long wallNowMs,
+                                           float personHeightScale) {
         pruneStale(wallNowMs);
 
         // (audit R5-6) Reference dims of the quadrant-space boxes: constant
@@ -383,7 +407,8 @@ public final class ActorTracker {
                     best.xqTrackId = hint;
                 }
                 best.observe(d, qd, quadrant, quadrantW, quadrantH,
-                             qSpaceW, qSpaceH, recordingStartWallMs, wallNowMs);
+                             qSpaceW, qSpaceH, recordingStartWallMs, wallNowMs,
+                             personHeightScale);
             }
         }
 
@@ -503,6 +528,10 @@ public final class ActorTracker {
         // lastQuadW/H for ThumbnailBuffer/toActor coherence.
         int qLastX, qLastY, qLastW, qLastH;
         int qLastQuadW = 0, qLastQuadH = 0;
+        // Foveated person-height reference scale for the CURRENT frame (1.0
+        // otherwise); stored so toActor() recomputes lastProximity with the
+        // same policy observe() used for peakProximity.
+        float personHeightScale = 1f;
         int cameraMask = 0;
 
         // History for trend / static — stored NORMALIZED in QUADRANT space
@@ -524,7 +553,7 @@ public final class ActorTracker {
         // First-observation anchor for the everMoved net-displacement test, stored
         // NORMALIZED to [0,1] of the quadrant so the test is scale-invariant: the
         // engine feeds update() bboxes in TWO pixel spaces (mosaic 320×240 and
-        // foveated 640×640) for the SAME persistent track, and a raw-pixel net test
+        // foveated 640×480) for the SAME persistent track, and a raw-pixel net test
         // would cross scales and mis-fire. haveAnchor gates the sentinel.
         boolean haveAnchor = false;
         int anchorQuadrant = -1;   // quadrant the everMoved anchor was captured in
@@ -576,7 +605,9 @@ public final class ActorTracker {
 
         void observe(Detection d, Detection qd, int newQuadrant,
                      int quadW, int quadH, int qQuadW, int qQuadH,
-                     long recordingStartWallMs, long wallNowMs) {
+                     long recordingStartWallMs, long wallNowMs,
+                     float personHeightScale) {
+            this.personHeightScale = personHeightScale;
             // (audit R5-6) CROSS-CAMERA HANDOFF RESET. A Path-A cross-quadrant
             // hint match re-points this Track to a DIFFERENT physical camera;
             // the trend/stability histories then span two incomparable lens
@@ -640,7 +671,7 @@ public final class ActorTracker {
             // foveated boxes into the constant 320×240 quadrant frame before
             // update(), so a mosaic↔foveated crop flip is a genuine no-op here.
             // (The R3b Ext-8 per-own-dims normalization was NOT flip-immune: the
-            // foveated window is a moving ~160×160 sub-region of the quadrant,
+            // foveated window is a moving ~160×120 sub-region of the quadrant,
             // so normalized area still stepped ~3× on every flip and reset
             // stableFrames on a genuinely still object.) The normalized-space
             // formulation is kept as the minimal diff — with constant 320×240
@@ -787,7 +818,7 @@ public final class ActorTracker {
             // constants' own doc ("foveated path is rescaled to quadrant
             // first"): the native-dims ratio was self-consistent within a
             // frame but MAGNIFICATION-biased — the foveated window covers a
-            // ~160×160 sub-region of the 320×240 quadrant, inflating the
+            // ~160×120 sub-region of the 320×240 quadrant, inflating the
             // person ratio 1.5× and the vehicle ratio 2×, crossing proximity
             // tiers (MID→CLOSE, CLOSE→VERY_CLOSE) and lifetime-latching
             // escalated severity via peakProximity. Mosaic frames are
@@ -798,6 +829,17 @@ public final class ActorTracker {
                 ratio = qQuadW > 0 ? (float) qw / qQuadW : 0f;
             } else {
                 ratio = qQuadH > 0 ? (float) qh / qQuadH : 0f;
+                // PERSON ONLY, and only when the window actually CLIPS the
+                // box: a fully-visible box already measures the same in
+                // mosaic and foveated quadrant units, so scaling it would
+                // inflate proximity by route. A truncated person (head or
+                // feet cut by the 480-row window) is measured back in the
+                // 640-row reference, so VERY_CLOSE stays reachable on
+                // 960-row tiles. Bikes/animals are not scaled.
+                if (classGroup == ClassGroup.PERSON
+                        && (y <= 0 || y + h >= quadH)) {
+                    ratio *= personHeightScale;
+                }
             }
             Proximity prox = ratioToProximity(ratio);
             if (classGroup == ClassGroup.PERSON) {
@@ -932,7 +974,7 @@ public final class ActorTracker {
                 // Snapshot the crop dims THIS frame's bbox is in. Without
                 // these, downstream consumers (ThumbnailBuffer, baseline
                 // promotion) can't tell whether to interpret the bbox in
-                // 320×240 mosaic or 640×640 foveated coords.
+                // 320×240 mosaic or 640×480 foveated coords.
                 peakBboxQuadW = quadW;
                 peakBboxQuadH = quadH;
                 peakCamera = newQuadrant;
@@ -982,6 +1024,12 @@ public final class ActorTracker {
                 ratio = qLastQuadW > 0 ? (float) qLastW / qLastQuadW : 0f;
             } else {
                 ratio = qLastQuadH > 0 ? (float) qLastH / qLastQuadH : 0f;
+                // Same clipping condition as observe(): lastX/Y/W/H are the
+                // native crop box, lastQuadH its native crop height.
+                if (classGroup == ClassGroup.PERSON
+                        && (lastY <= 0 || lastY + lastH >= lastQuadH)) {
+                    ratio *= personHeightScale;
+                }
             }
             Proximity lastProx = classGroup == ClassGroup.PERSON && feetLowStreak >= FEET_LOW_FRAMES_NEEDED
                     ? Proximity.VERY_CLOSE

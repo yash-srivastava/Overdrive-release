@@ -18,7 +18,7 @@ import java.nio.FloatBuffer;
  *
  * Implements the "foveated vision" pattern: the low-res 640×480 mosaic acts as
  * peripheral vision to detect WHERE motion is happening, then this cropper
- * extracts a 640×640 window directly from the raw 5120×960 camera strip at
+ * extracts a 640×480 window directly from the raw 5120×960 camera strip at
  * full resolution, centered on the motion centroid.
  *
  * SOTA Tier 2 async readback (GLES 3.0 PBO + fence-sync ring):
@@ -47,7 +47,11 @@ import java.nio.FloatBuffer;
 public class FoveatedCropper {
     private static final DaemonLogger logger = DaemonLogger.getInstance("FoveatedCrop");
 
-    public static final int CROP_SIZE = 640;
+    // Foveated crop window dims (W×H), fed straight into YOLO as a native
+    // 640×480 input (no letterbox). 640×480 covers the same 0.5-tile width
+    // as the old 640×640 window; the vertical FOV is 480/960 of the tile.
+    public static final int CROP_WIDTH = 640;
+    public static final int CROP_HEIGHT = 480;
 
     // Source strip dimensions (runtime-resolved per camera profile).
     // Seal = 5120x960, Tang = 5120x720. Per-camera tile is stripWidth/4.
@@ -124,7 +128,7 @@ public class FoveatedCropper {
     // 500ms staleness check. Stamped/cleared with the same head/tail
     // lifecycle as ringCropAffine.
     private final long[] ringCaptureNanos = new long[RING_SIZE];
-    private static final int PBO_BYTES = CROP_SIZE * CROP_SIZE * 4;
+    private static final int PBO_BYTES = CROP_WIDTH * CROP_HEIGHT * 4;
     // Head = next slot to render+queue into; tail = next slot to attempt
     // readback from. The ring is empty when head == tail and slots in
     // [tail..head) are in flight.
@@ -311,7 +315,7 @@ public class FoveatedCropper {
      *  invocation (no previous frame to read back) — caller falls back to mosaic.
      *
      *  <p>Affine mapping foveated-pixel → 320×240 quadrant-block-grid:
-     *  a detection bbox coordinate {@code fx} (in this crop's 640-pixel native
+     *  a detection bbox coordinate {@code fx} (in this crop's 640×480 native
      *  space) maps to the motion block grid via
      *  {@code blockGridX = mapAx * fx + mapBx}, and likewise
      *  {@code blockGridY = mapAy * fy + mapBy}. These coefficients FOLD IN the
@@ -408,7 +412,7 @@ public class FoveatedCropper {
             fboTexture = tex[0];
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexture);
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
-                    CROP_SIZE, CROP_SIZE, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+                    CROP_WIDTH, CROP_HEIGHT, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
 
@@ -450,7 +454,7 @@ public class FoveatedCropper {
             // Allocate its scratch before any PBO is mapped.
             DirectRgbReadback.Mode mode = DirectReadbackDiagnostics.readMode();
             if (mode == null) mode = DirectReadbackDiagnostics.configuredMode();
-            readback = new DirectRgbReadback(CROP_SIZE, CROP_SIZE, mode);
+            readback = new DirectRgbReadback(CROP_WIDTH, CROP_HEIGHT, mode);
             logger.info("Foveated AI frame copy: " + mode);
 
             vertexBuffer = GlUtil.createFloatBuffer(VERTEX_COORDS);
@@ -462,7 +466,7 @@ public class FoveatedCropper {
             initialized = true;
             if (gles3Available) {
                 logger.info("FoveatedCropper initialized (GLES3 PBO ring x" + RING_SIZE
-                        + ", " + CROP_SIZE + "×" + CROP_SIZE + " RGBA, async readback)");
+                        + ", " + CROP_WIDTH + "×" + CROP_HEIGHT + " RGBA, async readback)");
             } else {
                 logger.warn("FoveatedCropper initialized (GLES2 fallback — synchronous readback, no PBO pipelining)");
             }
@@ -503,7 +507,8 @@ public class FoveatedCropper {
         float camNormX = quadPixelX / 320.0f;
         float camNormY = quadPixelY / 240.0f;
 
-        // Cropper's CROP_SIZE is in producer-frame pixels. The producer
+        // Cropper's CROP_WIDTH/CROP_HEIGHT are in producer-frame pixels. The
+        // producer
         // frame has different geometry on legacy (4-strip 5120×960) and
         // SurfaceTexture layouts — derive crop dims from current layout
         // rather than always assuming `stripWidth × stripHeight`.
@@ -525,8 +530,8 @@ public class FoveatedCropper {
             bottomOriginTexture = dilink5;
             int producerW = Math.max(1, dilink5 ? stripWidth : stripWidth / 2);
             int producerH = Math.max(1, dilink5 ? stripHeight : stripHeight * 2);
-            cropWidthNorm = (float) CROP_SIZE / producerW;
-            cropHeightNorm = (float) CROP_SIZE / producerH;
+            cropWidthNorm = (float) CROP_WIDTH / producerW;
+            cropHeightNorm = (float) CROP_HEIGHT / producerH;
             // Look up role corner + flip. quadrant order matches
             // stripOffsetX: 0=Front, 1=Right, 2=Rear, 3=Left → 2 floats each.
             int base = quadrant * 2;
@@ -565,8 +570,8 @@ public class FoveatedCropper {
         } else {
             // Legacy 4-strip: each role is a 0.25-wide vertical strip; full
             // height. Producer is stripWidth × stripHeight as configured.
-            cropWidthNorm = (float) CROP_SIZE / stripWidth;
-            cropHeightNorm = (float) CROP_SIZE / stripHeight;
+            cropWidthNorm = (float) CROP_WIDTH / stripWidth;
+            cropHeightNorm = (float) CROP_HEIGHT / stripHeight;
             float stripOffsetX = quadrantStripOffsetX[quadrant];
             quadLeft = stripOffsetX;
             quadTop = 0.0f;
@@ -577,7 +582,11 @@ public class FoveatedCropper {
         }
 
         float cropLeft = centerX - cropWidthNorm / 2.0f;
-        float cropTop = centerY - cropHeightNorm / 2.0f;
+        // Bias the window UP by a quarter of its height: the motion centroid
+        // usually sits at the hips/legs, so a centroid-centred 480-row window
+        // cuts off an upright person's head. Placing the centroid at 75 % of
+        // the window height keeps heads in frame. Still clamped to the tile.
+        float cropTop = centerY - cropHeightNorm * 0.75f;
 
         // Clamp the crop window to the role's quadrant bounds so we never
         // sample neighbouring cameras' pixels along the edges.
@@ -588,9 +597,9 @@ public class FoveatedCropper {
         //
         // This INVERTS crop()'s forward transform. The fragment shader samples
         // producer UV as:
-        //     producerNormX = cropLeft + (fx/CROP_SIZE) * cropWidthNorm
-        //     producerNormY = cropTop  + (fy/CROP_SIZE) * cropHeightNorm
-        // (vTexCoord = fx/CROP_SIZE after the readback's Y-flip lands the crop
+        //     producerNormX = cropLeft + (fx/CROP_WIDTH) * cropWidthNorm
+        //     producerNormY = cropTop  + (fy/CROP_HEIGHT) * cropHeightNorm
+        // (vTexCoord = fx/CROP_WIDTH after the readback's Y-flip lands the crop
         //  in top-left-origin pixels — the same convention YOLO/det coords use).
         //
         // Quadrant-local normalised coords come from the role bounds:
@@ -605,9 +614,9 @@ public class FoveatedCropper {
         final float qWidthNorm  = Math.max(1e-6f, quadRight  - quadLeft);
         final float qHeightNorm = Math.max(1e-6f, quadBottom - quadTop);
         // quadLocalX = mX*fx + cX ; quadLocalY = mY*fy + cY
-        float mX = cropWidthNorm  / (CROP_SIZE * qWidthNorm);
+        float mX = cropWidthNorm  / (CROP_WIDTH * qWidthNorm);
         float cX = (cropLeft - quadLeft) / qWidthNorm;
-        float mY = cropHeightNorm / (CROP_SIZE * qHeightNorm);
+        float mY = cropHeightNorm / (CROP_HEIGHT * qHeightNorm);
         float cY = (cropTop  - quadTop)  / qHeightNorm;
         float mapAx, mapBx, mapAy, mapBy;
         if (xFlipOut > 0.5f) {
@@ -648,7 +657,7 @@ public class FoveatedCropper {
 
         // ---- 1. Render the CURRENT request to the FBO ----
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId);
-        GLES20.glViewport(0, 0, CROP_SIZE, CROP_SIZE);
+        GLES20.glViewport(0, 0, CROP_WIDTH, CROP_HEIGHT);
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
 
@@ -689,7 +698,7 @@ public class FoveatedCropper {
         // contains the cost away from the encoder thread.
         if (!gles3Available) {
             fallbackReadBuffer.clear();
-            GLES20.glReadPixels(0, 0, CROP_SIZE, CROP_SIZE,
+            GLES20.glReadPixels(0, 0, CROP_WIDTH, CROP_HEIGHT,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, fallbackReadBuffer);
             fallbackReadBuffer.rewind();
             byte[] dst = packSynchronous();
@@ -697,7 +706,7 @@ public class FoveatedCropper {
             GLES20.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
             // Synchronous path: the bytes ARE this call's window, so the affine
             // computed above is the exact match (and the capture time is now).
-            return dst == null ? null : new Result(dst, quadrant, CROP_SIZE, CROP_SIZE,
+            return dst == null ? null : new Result(dst, quadrant, CROP_WIDTH, CROP_HEIGHT,
                     mapAx, mapBx, mapAy, mapBy, System.nanoTime());
         }
 
@@ -714,7 +723,7 @@ public class FoveatedCropper {
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pboIds[ringHead]);
             // glReadPixels with PBO bound: queues an async DMA of the FBO
             // into the PBO; returns immediately.
-            GLES30.glReadPixels(0, 0, CROP_SIZE, CROP_SIZE,
+            GLES30.glReadPixels(0, 0, CROP_WIDTH, CROP_HEIGHT,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, 0);
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
 
@@ -755,7 +764,7 @@ public class FoveatedCropper {
                         byte[] rgb = packMappedSlot();
                         if (rgb != null) {
                             float[] affine = ringCropAffine[ringTail];
-                            result = new Result(rgb, pboQuadrant[ringTail], CROP_SIZE, CROP_SIZE,
+                            result = new Result(rgb, pboQuadrant[ringTail], CROP_WIDTH, CROP_HEIGHT,
                                     affine[0], affine[1], affine[2], affine[3],
                                     ringCaptureNanos[ringTail]);
                         }
