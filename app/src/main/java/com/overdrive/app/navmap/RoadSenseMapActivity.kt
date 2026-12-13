@@ -1800,12 +1800,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             else -> null
         },
         shownByHome = shownByHome,
-        homeNight = com.overdrive.app.overlay.HomeFront.look(),
+        homeNight = homeLook.look(com.overdrive.app.overlay.HomeFront.look()),
         appNight = appNight(),
     )
 
     /** OverDrive's home shows this map outside its own window: one of its panes, or a layout slot (not the cluster mirror). */
     private val shownByHome: Boolean get() = this is RoadSensePaneMapActivity || this is RoadSenseLayoutMapActivity
+
+    /** The home's look as it last said it, kept while a restarting home says nothing (see [MapDayNight.HomeLook]). */
+    private val homeLook = MapDayNight.HomeLook()
 
     /** The app's own day/night: AppCompatDelegate's runtime mode, then the Configuration uiMode fallback. */
     private fun appNight(): Boolean {
