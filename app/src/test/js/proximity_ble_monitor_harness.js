@@ -14,7 +14,7 @@ function fixture(repeat = true) {
     const nodes = {};
     const document = { hidden: false, getElementById(id) {
         return nodes[id] || (nodes[id] = { checked: false, disabled: false, value: '', textContent: '',
-            removeAttribute() {}, classList: { toggle() {} } });
+            setAttribute() {}, removeAttribute() {}, classList: { toggle() {} } });
     } };
     const get = id => document.getElementById(id);
     get('raBleProbeUuid').value = uuid;
@@ -27,7 +27,9 @@ function fixture(repeat = true) {
         clearTimeout(id) { timers.delete(id); },
         fetch(url, options) { return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })); }
     };
-    vm.runInNewContext(source.replace(marker, 'return { runBleProbe, stopBleProbe, updateAdvancedView, state };'), context);
+    vm.runInNewContext(source.replace(marker, 'renderBluetoothStatus = updateRulesSummary = renderPhoneMarkers = renderRoster = function () {};' +
+        'renderKeyFobStatus = keyFobView;' +
+        'return { runBleProbe, stopBleProbe, updateAdvancedView, renderSignal, state };'), context);
     const page = context.RemoteAccess;
     return { page, get, document, requests, timers,
         result: () => get('raBleProbeResult').textContent,
@@ -184,3 +186,40 @@ function fixture(repeat = true) {
     assert.equal(invalid.requests.length, 0);
     console.log('Connectionless BLE monitoring lifecycle passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// A live status stream alone does not establish a registered keyfob receiver.
+{
+    const { page, get } = fixture();
+    const fob = { reason: 'vehicle_on_only' };
+    page.state.enabled = true;
+    page.state.config = { keyFobEnabled: true, phones: [] };
+    page.state.status = { keyFob: fob, runtime: {} };
+    get('raKeyFobEnabled').checked = true;
+    function checkTitle(expected) {
+        page.renderSignal();
+        assert.equal(get('raSignalTitle').textContent, expected);
+    }
+    checkTitle('Keyfob monitoring paused');
+    assert.match(get('raMasterDetail').textContent, /operating mode and battery cutoff/);
+    fob.reason = 'vehicle_not_off';
+    checkTitle('Waiting for power off');
+    fob.reason = 'vehicle_not_locked';
+    checkTitle('Waiting for vehicle lock');
+    Object.assign(fob, { active: true, registered: true, tableRegistered: false, reason: 'collector_stale' });
+    checkTitle('Updates stopped');
+    fob.tableRegistered = true;
+    fob.reason = 'listening';
+    checkTitle('Monitoring your keyfob');
+    assert.match(get('raMasterDetail').textContent, /^Monitoring keyfob events/);
+    page.state.enabled = false;
+    checkTitle('Monitoring is disabled');
+    page.state.enabled = true;
+    page.state.status.runtime.active = true;
+    page.state.config.keepBluetoothOn = true;
+    page.state.config.phones = [{ enabled: true, address: '00:11:22:33:44:55' }];
+    page.renderSignal();
+    assert.match(get('raMasterDetail').textContent, /^Monitoring approved phones and keyfob events/);
+    fob.registered = false;
+    page.renderSignal();
+    assert.match(get('raMasterDetail').textContent, /^Monitoring approved phones\./);
+}
