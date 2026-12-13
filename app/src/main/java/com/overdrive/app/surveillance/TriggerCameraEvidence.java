@@ -89,15 +89,6 @@ final class TriggerCameraEvidence {
         return ids;
     }
 
-    /** Non-person ids latched so far, so the caller can ask the hero buffer whether they are scenery. */
-    java.util.List<Long> nonPersonIds() {
-        java.util.List<Long> ids = new java.util.ArrayList<>();
-        for (Map.Entry<Long, Integer> e : seen.entrySet()) {
-            if ((e.getValue() & PERSON_BIT) == 0) ids.add(e.getKey());
-        }
-        return ids;
-    }
-
     /** Classified actors seen on a camera in {@code triggerQuadMask}, minus scenery. */
     int actors(int triggerQuadMask, Set<Long> sceneryIds) {
         int n = 0;
