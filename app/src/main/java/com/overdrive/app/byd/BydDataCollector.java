@@ -12903,6 +12903,8 @@ public class BydDataCollector {
             java.io.File latchFile = com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE);
             if (!tyrePressureLatchRestored) {
                 tyrePressureLatchRestored = true;
+                // On DiLink 5 this runs in the app process, which cannot write ScratchRoot.
+                if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();
                 tyrePressureLatch.restoreFrom(latchFile, System.currentTimeMillis());
             }
             for (int i = 0; i < 4; i++) {
@@ -12918,7 +12920,9 @@ public class BydDataCollector {
                         criticalLow);
                 evaluateLeakCorner(i, kPa, leak);
             }
-            if (tyrePressureLatch.isDirty()) tyrePressureLatch.saveTo(latchFile);
+            if (tyrePressureLatch.isDirty() && !tyrePressureLatch.saveTo(latchFile)) {
+                logger.warn("Tyre latch persistence disabled, write failed: " + latchFile);
+            }
         }
     }
 
@@ -12964,6 +12968,9 @@ public class BydDataCollector {
                 if (kPaValid) data.put("kPa", kPa);
                 if (stateValid) data.put("state", pState);
                 data.put("level", fireLevel);
+                // Before the bus is sealed a publish is only buffered, so it is not yet
+                // delivered and must not suppress the push after a restart.
+                boolean busLive = com.overdrive.app.notifications.NotificationBus.get().isSealed();
                 com.overdrive.app.notifications.NotificationBus.get().publish(
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "vehicle.health.tyre.pressure",
@@ -12974,6 +12981,7 @@ public class BydDataCollector {
                                 "tyre-pressure-" + i,
                                 null,
                                 data));
+                if (busLive) tyrePressureLatch.markDelivered(i);
             } catch (Throwable t) {
                 // Roll the latch back so a publish failure doesn't permanently
                 // suppress this corner — next abnormal read retries.

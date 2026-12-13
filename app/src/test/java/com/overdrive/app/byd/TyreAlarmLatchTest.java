@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.json.JSONObject;
+
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -180,7 +182,10 @@ public class TyreAlarmLatchTest {
     public void restartWithPersistedLatchDoesNotRefire() throws Exception {
         File file = tmp.newFile("tyre_alarm_latch.json");
         TyreAlarmLatch before = new TyreAlarmLatch();
-        for (int wheel = 0; wheel < 4; wheel++) assertEquals(1, fires(before, wheel, 226, 226));
+        for (int wheel = 0; wheel < 4; wheel++) {
+            assertEquals(1, fires(before, wheel, 226, 226));
+            before.markDelivered(wheel);
+        }
         assertTrue(before.isDirty());
         before.saveTo(file);
         assertFalse(before.isDirty());
@@ -198,6 +203,7 @@ public class TyreAlarmLatchTest {
         File file = tmp.newFile("latch.json");
         TyreAlarmLatch before = new TyreAlarmLatch();
         fires(before, 2, 226, 226);
+        before.markDelivered(2);
         before.saveTo(file);
 
         TyreAlarmLatch after = new TyreAlarmLatch();
@@ -213,6 +219,7 @@ public class TyreAlarmLatchTest {
         File file = tmp.newFile("latch.json");
         TyreAlarmLatch before = new TyreAlarmLatch();
         fires(before, 0, 226, 226);
+        before.markDelivered(0);
         before.saveTo(file);
 
         TyreAlarmLatch stale = new TyreAlarmLatch();
@@ -234,8 +241,186 @@ public class TyreAlarmLatchTest {
     public void collectorRestoresAndPersistsTheLatch() throws Exception {
         String collector = source("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         assertTrue(collector.contains("tyrePressureLatch.restoreFrom(latchFile,"));
-        assertTrue(collector.contains("if (tyrePressureLatch.isDirty()) tyrePressureLatch.saveTo(latchFile);"));
+        assertTrue(collector.contains("tyrePressureLatch.isDirty() && !tyrePressureLatch.saveTo(latchFile)"));
         assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
+        // Persist only once the bus is sealed, and never from the DiLink 5 app process.
+        assertTrue(collector.contains("if (busLive) tyrePressureLatch.markDelivered(i);"));
+        assertTrue(collector.contains("NotificationBus.get().isSealed()"));
+        assertTrue(collector.contains("if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();"));
+    }
+
+    private static TyreAlarmLatch.Result readLimits(TyreAlarmLatch latch, int kPa, int low, int high) {
+        return latch.evaluate(0, kPa, NORMAL, low, high, CRITICAL, T0);
+    }
+
+    private static int firesLimits(TyreAlarmLatch latch, int low, int high, int... readings) {
+        int fired = 0;
+        for (int kPa : readings) {
+            TyreAlarmLatch.Result r = readLimits(latch, kPa, low, high);
+            if (r != null && r.fireLevel > 0) fired++;
+        }
+        return fired;
+    }
+
+    private static int levelInFile(File file, int wheel) throws Exception {
+        return new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+                .getJSONArray("wheels").getJSONObject(wheel).getInt("level");
+    }
+
+    @Test
+    public void anOppositeDirectionReadingIsANewAlarm() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, fires(latch, 0, 230, 230));
+        assertNull(read(latch, 0, 315, NORMAL));
+        TyreAlarmLatch.Result over = read(latch, 0, 315, NORMAL);
+        assertEquals(1, over.fireLevel);
+        assertTrue(over.over);
+        // Re-latched in the new direction: it stays silent and re-arms from above.
+        assertEquals(0, fires(latch, 0, 316, 316));
+        assertEquals(0, fires(latch, 0, 300, 300));
+        assertEquals(0, latch.latchedLevel(0));
+    }
+
+    @Test
+    public void anOppositeDirectionAlarmFiresAfterARestartToo() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        fires(before, 0, 230, 230);
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        assertEquals(0, fires(after, 0, 230, 230));
+        assertEquals(1, fires(after, 0, 315, 315));
+    }
+
+    @Test
+    public void aChangedLimitRearmsTheLatchedWheel() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, firesLimits(latch, LOW, HIGH, 230, 230));
+        // Low limit lowered to 200: 230 is now normal and the old alarm is gone at once.
+        assertNull(readLimits(latch, 230, 200, HIGH));
+        assertEquals(0, latch.latchedLevel(0));
+        // A real drop under the new limit is a new alarm.
+        assertEquals(1, firesLimits(latch, 200, HIGH, 190, 190));
+        assertEquals(0, firesLimits(latch, 200, HIGH, 190, 190));
+    }
+
+    @Test
+    public void aLimitChangeAfterARestartRearmsToo() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        firesLimits(before, LOW, HIGH, 230, 230);
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        assertEquals(1, after.latchedLevel(0));
+        assertEquals(1, firesLimits(after, 250, HIGH, 245, 245));
+    }
+
+    @Test
+    public void aNarrowBandCapsTheMarginAtHalfTheBand() {
+        // Band 234..240 is 6 kPa wide, so the margin is 3 kPa, not 5.
+        TyreAlarmLatch under = new TyreAlarmLatch();
+        assertEquals(1, firesLimits(under, 234, 240, 230, 230));
+        assertEquals(0, firesLimits(under, 234, 240, 237, 237));
+        assertEquals(0, under.latchedLevel(0));
+
+        TyreAlarmLatch over = new TyreAlarmLatch();
+        assertEquals(1, firesLimits(over, 234, 240, 245, 245));
+        assertEquals(0, firesLimits(over, 234, 240, 237, 237));
+        assertEquals(0, over.latchedLevel(0));
+    }
+
+    @Test
+    public void anUndeliveredFireIsNotPersisted() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, fires(latch, 0, 230, 230));
+        latch.saveTo(file);
+        TyreAlarmLatch restored = new TyreAlarmLatch();
+        restored.restoreFrom(file, T0 + 1_000L);
+        assertEquals(0, restored.latchedLevel(0));
+        assertEquals(1, fires(restored, 0, 230, 230));
+
+        latch.markDelivered(0);
+        assertTrue(latch.isDirty());
+        latch.saveTo(file);
+        restored = new TyreAlarmLatch();
+        restored.restoreFrom(file, T0 + 1_000L);
+        assertEquals(1, restored.latchedLevel(0));
+    }
+
+    @Test
+    public void rollbackDropsTheDeliveredMark() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        fires(latch, 0, 230, 230);
+        latch.markDelivered(0);
+        latch.rollback(0);
+        assertEquals(1, fires(latch, 0, 230));
+        latch.saveTo(file);
+        assertEquals(0, levelInFile(file, 0));
+    }
+
+    @Test
+    public void nothingIsPersistedOrRestoredWhileTheClockIsUnset() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch cold = new TyreAlarmLatch();
+        cold.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 5_000L);
+        assertEquals(1, cold.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 6_000L).fireLevel);
+        cold.markDelivered(0);
+        cold.saveTo(file);
+        assertEquals(0, levelInFile(file, 0));
+
+        // A record stamped before the floor is ignored even when it is less than 24 h old.
+        long floor = com.overdrive.app.parking.ParkingSession.CLOCK_FLOOR_MS;
+        String stamped = "{\"wheels\":[{\"level\":1,\"over\":false,\"atMs\":" + (floor - 3_600_000L)
+                + ",\"limit\":" + LOW + "}]}";
+        Files.write(file.toPath(), stamped.getBytes(StandardCharsets.UTF_8));
+        TyreAlarmLatch restored = new TyreAlarmLatch();
+        restored.restoreFrom(file, floor + 3_600_000L);
+        assertEquals(0, restored.latchedLevel(0));
+    }
+
+    @Test
+    public void disabledPersistenceNeitherWritesNorRestores() throws Exception {
+        File saved = tmp.newFile("saved.json");
+        TyreAlarmLatch source = new TyreAlarmLatch();
+        fires(source, 0, 230, 230);
+        source.markDelivered(0);
+        source.saveTo(saved);
+
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        latch.disablePersistence();
+        latch.restoreFrom(saved, T0 + 1_000L);
+        assertEquals(0, latch.latchedLevel(0));
+
+        File untouched = new File(tmp.getRoot(), "untouched.json");
+        fires(latch, 0, 230, 230);
+        latch.markDelivered(0);
+        assertTrue(latch.saveTo(untouched));
+        assertFalse(latch.isDirty());
+        assertFalse(untouched.exists());
+    }
+
+    @Test
+    public void aFailedWriteDisablesPersistenceForTheProcess() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        fires(latch, 0, 230, 230);
+        latch.markDelivered(0);
+        assertFalse(latch.saveTo(new File(tmp.getRoot(), "missing/dir/latch.json")));
+        assertFalse(latch.isDirty());
+
+        // Later changes are neither retried nor written, even where the path is fine.
+        File later = new File(tmp.getRoot(), "later.json");
+        fires(latch, 1, 230, 230);
+        latch.markDelivered(1);
+        assertTrue(latch.saveTo(later));
+        assertFalse(later.exists());
     }
 
     private static String source(String relativePath) throws Exception {

@@ -93,6 +93,9 @@ public final class NotificationBus {
         }
     }
 
+    /** True once the boot window is closed, i.e. a publish is dispatched to the sinks instead of buffered. */
+    public boolean isSealed() { return sealed; }
+
     public void publish(NotificationEvent event) {
         if (event == null) return;
         // Before seal, BUFFER (bounded) instead of dispatching, so a boot-window
