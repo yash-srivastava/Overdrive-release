@@ -17784,28 +17784,45 @@ public class BydDataCollector {
     // Writes use the exact tested call: BYDAutoDeviceManager.setInt(devType,
     // id, value), which enforces no calling-uid check on the tested firmware.
     // (The named setRearAc* setters need signature BYDAUTO_AC_SET and the
-    // IAirConditioningService process* calls enforce an unregistered permission,
-    // denied even for shell uid 2000.) Reads prefer the BYDAutoAcDevice getters
-    // (no signature for getters); raw service transaction numbers differ per
-    // firmware and are not used here.
-    // Power semantics: 0 = ON, 1 = OFF for the write; getRearAcStartState
-    // reads back 1 = on, 0 = off. Wind is 4-level on the tested rear unit.
+    // IAirConditioningService process* calls enforce an unregistered permission.)
+    // Reads go through IAirConditioningService's NAMED getters
+    // (getRearAcPowerButtonState / getRearAcWindLevelButtonValue): no permission,
+    // no firmware-dependent transaction numbers. The BYDAutoAcDevice named
+    // getters are NOT used — verified live on the car that they enforce
+    // signature BYDAUTO_AC_GET (SecurityException on a third-party UID even
+    // with BYDAUTO_AC_COMMON granted), so they can never answer in production.
+    // Power semantics: write 0 = ON, 1 = OFF; service reads back 1 = on,
+    // 0 = off (-1 while the rear system is down). Wind is 4-level on the unit.
     /** Rear fan levels a write accepts. */
     public static final int REAR_AC_FAN_LEVEL_MIN = 1, REAR_AC_FAN_LEVEL_MAX = 4;
 
-    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. Getter-first, no signature. */
+    /** IAirConditioningService via Stub.asInterface, or null. No permission needed. */
+    private static Object rearAcService() {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            java.lang.reflect.Method get = sm.getDeclaredMethod("getService", String.class);
+            android.os.IBinder b = (android.os.IBinder) get.invoke(null, "airconditioning");
+            if (b == null) return null;
+            Class<?> stub = Class.forName("android.os.IAirConditioningService$Stub");
+            return stub.getDeclaredMethod("asInterface", android.os.IBinder.class).invoke(null, b);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. Service getter, no permission. */
     public int readRearAcPowerNow() {
         if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        if (acDevice != null) {
-            try {
-                Object val = BydDeviceHelper.callGetter(acDevice, "getRearAcStartState");
-                if (val instanceof Number) {
-                    int raw = ((Number) val).intValue();
-                    if (raw == 0 || raw == 1) return raw;
-                }
-            } catch (Throwable t) {
-                logger.debug("readRearAcPowerNow error: " + t.getMessage());
+        try {
+            Object svc = rearAcService();
+            if (svc == null) return BydVehicleData.UNAVAILABLE;
+            Object val = svc.getClass().getMethod("getRearAcPowerButtonState").invoke(svc);
+            if (val instanceof Number) {
+                int raw = ((Number) val).intValue();
+                if (raw == 0 || raw == 1) return raw;
             }
+        } catch (Throwable t) {
+            logger.debug("readRearAcPowerNow error: " + t.getMessage());
         }
         return BydVehicleData.UNAVAILABLE;
     }
@@ -17813,63 +17830,68 @@ public class BydDataCollector {
     /** Live rear wind level 0..4 (0 observed while rear is off), or UNAVAILABLE. */
     public int readRearAcWindLevelNow() {
         if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        if (acDevice != null) {
-            try {
-                Object val = BydDeviceHelper.callGetter(acDevice, "getRearAcWindLevel");
-                if (val instanceof Number) {
-                    int raw = ((Number) val).intValue();
-                    if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
-                }
-            } catch (Throwable t) {
-                logger.debug("readRearAcWindLevelNow error: " + t.getMessage());
+        try {
+            Object svc = rearAcService();
+            if (svc == null) return BydVehicleData.UNAVAILABLE;
+            Object val = svc.getClass().getMethod("getRearAcWindLevelButtonValue").invoke(svc);
+            if (val instanceof Number) {
+                int raw = ((Number) val).intValue();
+                if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
             }
+        } catch (Throwable t) {
+            logger.debug("readRearAcWindLevelNow error: " + t.getMessage());
         }
         return BydVehicleData.UNAVAILABLE;
     }
 
     /**
-     * Real rear-AC capability: the car reports a rear max wind level (4 or 7).
-     * getRearAcStartState answers 0/1 even on cars without rear AC, so power
-     * alone cannot gate. UNAVAILABLE when unanswered or anything else.
-     */
-    public int readRearAcMaxWindLevelNow() {
-        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        if (acDevice != null) {
-            try {
-                Object val = BydDeviceHelper.callGetter(acDevice, "getRearAcMaxWindLevel");
-                if (val instanceof Number) {
-                    int raw = ((Number) val).intValue();
-                    if (raw == 4 || raw == 7) return raw;
-                }
-            } catch (Throwable t) {
-                logger.debug("readRearAcMaxWindLevelNow error: " + t.getMessage());
-            }
-        }
-        return BydVehicleData.UNAVAILABLE;
-    }
-
-    /**
-     * Offer rear controls only where the rear capability answers: max wind
-     * level 4 plus a live power readback. Verified on M6 (eMax 7), DiLink 3.0
-     * (max level 4); a 7 answer stays unsupported until a 7-level car is
-     * verified. Decided once and cached (same shape as the seat-support
-     * probes); an unanswered probe stays undecided and is re-tried.
+     * Offer rear controls only where the rear HAL proves itself. A running rear
+     * (power 1 / wind 1-4) proves presence outright. When the rear reads OFF,
+     * a single OFF-value write-back proves the write path: it changes nothing
+     * visible, but a head unit without rear AC rejects the write (decided
+     * unsupported) while a real one accepts with matching readback (decided
+     * supported). Decided once and cached (same shape as the seat-support
+     * probes); an unanswered readback stays undecided and is re-tried.
+     *
+     * <p>Why not the alternatives: the BYDAutoAcDevice getters (incl. max wind
+     * level) enforce signature BYDAUTO_AC_GET — verified live SecurityException
+     * even with BYDAUTO_AC_COMMON granted — so they can never gate production.
+     * A Build.MODEL allowlist cannot work either: this firmware reports model
+     * "BYD AUTO" / device "DiLink3.0" (generic, not per-trim).
      */
     private volatile Boolean rearAcSupported;
 
     public boolean isRearAcSupported() {
         Boolean known = rearAcSupported;
         if (known != null) return known.booleanValue();
-        int max = readRearAcMaxWindLevelNow();
-        if (max == BydVehicleData.UNAVAILABLE) return false;
-        if (max != 4) {
+        int power = readRearAcPowerNow();
+        if (power == 1) {
+            rearAcSupported = Boolean.TRUE;
+            logger.info("Rear AC supported: rear is running");
+            return true;
+        }
+        int wind = readRearAcWindLevelNow();
+        if (wind >= REAR_AC_FAN_LEVEL_MIN && wind <= REAR_AC_FAN_LEVEL_MAX) {
+            rearAcSupported = Boolean.TRUE;
+            logger.info("Rear AC supported: wind readback " + wind);
+            return true;
+        }
+        if (power != 0) return false;
+        int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
+        if (!BydFeatureIds.isResolved(id) || id == 0) return false;
+        int rc = writeRearAcRaw(id, 1);
+        if (rc != 0) {
             rearAcSupported = Boolean.FALSE;
+            logger.info("Rear AC not supported: OFF write-back rejected rc=" + rc);
             return false;
         }
-        if (readRearAcPowerNow() == BydVehicleData.UNAVAILABLE) return false;
-        rearAcSupported = Boolean.TRUE;
-        logger.info("Rear AC supported: max wind level 4");
-        return true;
+        if (!sleepQuiet(1200)) return false;
+        if (readRearAcPowerNow() == 0) {
+            rearAcSupported = Boolean.TRUE;
+            logger.info("Rear AC supported: OFF write-back accepted with readback");
+            return true;
+        }
+        return false;
     }
 
     /**
