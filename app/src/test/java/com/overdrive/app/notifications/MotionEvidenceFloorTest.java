@@ -16,44 +16,71 @@ import java.nio.file.Paths;
 import org.junit.Test;
 
 /**
- * The final-notification severity floor raises NOTICE to ALERT only for genuinely
- * unresolved motion or a trusted-HIGH close trigger, never over a classified actor
- * whose own severity is NOTICE.
+ * The final-notification severity floor raises NOTICE to ALERT only for unresolved
+ * motion or a confirmed person on the trigger camera, or a trusted-HIGH close trigger,
+ * never over a classified vehicle whose own severity is NOTICE.
  */
 public class MotionEvidenceFloorTest {
 
     private static final String ENGINE =
             "app/src/main/java/com/overdrive/app/surveillance/SurveillanceEngineGpu.java";
 
+    // args: (severity, triggerCamActors, triggerCamPerson, strongThreat, trustedHighClose)
+
     @Test
     public void unresolvedMotionWithStrongTriggerIsFlooredToAlert() {
-        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 0, true, false));
-        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 0, true, true));
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 0, false, true, false));
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 0, false, true, true));
     }
 
     @Test
-    public void classifiedNoticeActorIsNotPromotedByProximityTrigger() {
-        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 1, true, false));
-        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 3, true, false));
+    public void classifiedVehicleOnTriggerCameraIsNotPromotedByProximityTrigger() {
+        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 1, false, true, false));
+        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 3, false, true, false));
+    }
+
+    @Test
+    public void confirmedPersonOnTriggerCameraKeepsTheFloor() {
+        // Person walking straight at the car and stopping at MID: the actor reads
+        // STABLE (NOTICE) while the trigger read approaching.
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 1, true, true, false));
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 2, true, true, false));
+    }
+
+    @Test
+    public void personWithoutStrongTriggerIsNotFloored() {
+        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 1, true, false, false));
     }
 
     @Test
     public void trustedHighCloseTriggerStillFloorsOverClassifiedNoticeActor() {
-        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 2, true, true));
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(NOTICE, 2, false, true, true));
     }
 
     @Test
     public void noStrongTriggerNeverFloors() {
-        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 0, false, false));
-        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 1, false, false));
+        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 0, false, false, false));
+        assertEquals(NOTICE, NotificationGate.applyMotionEvidenceFloor(NOTICE, 1, false, false, false));
     }
 
     @Test
     public void floorNeverLowersASeverity() {
-        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(ALERT, 0, false, false));
-        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(ALERT, 1, true, true));
-        assertEquals(CRITICAL, NotificationGate.applyMotionEvidenceFloor(CRITICAL, 0, true, true));
-        assertEquals(CRITICAL, NotificationGate.applyMotionEvidenceFloor(CRITICAL, 2, false, false));
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(ALERT, 0, false, false, false));
+        assertEquals(ALERT, NotificationGate.applyMotionEvidenceFloor(ALERT, 1, true, true, true));
+        assertEquals(CRITICAL, NotificationGate.applyMotionEvidenceFloor(CRITICAL, 0, false, true, true));
+        assertEquals(CRITICAL, NotificationGate.applyMotionEvidenceFloor(CRITICAL, 2, true, false, false));
+    }
+
+    @Test
+    public void onlyActorsSeenOnTheTriggerCameraCount() {
+        final int front = 1, right = 2, rear = 4;
+        // Trigger on the front camera: a pedestrian on the rear camera does not count.
+        assertFalse(NotificationGate.seenOnTriggerCamera(rear, front));
+        assertTrue(NotificationGate.seenOnTriggerCamera(front | rear, front));
+        // Triggers latched on two cameras: an actor on either one counts.
+        assertTrue(NotificationGate.seenOnTriggerCamera(right, front | right));
+        // Nothing latched: nothing counts, so unresolved motion floors.
+        assertFalse(NotificationGate.seenOnTriggerCamera(front, 0));
     }
 
     @Test
@@ -63,6 +90,10 @@ public class MotionEvidenceFloorTest {
                 src.contains("peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat"));
         assertTrue(src.contains("applyMotionEvidenceFloor(\"publishMotionFinal\""));
         assertTrue(src.contains("applyMotionEvidenceFloor(\"sendFinalTelegramNotification\""));
+        // trigger camera is latched with the flags, reset per event, and filters both loops
+        assertTrue(src.contains("eventTriggerQuadMask |= 1 << bestQ;"));
+        assertTrue(src.contains("eventTriggerQuadMask = 0;"));
+        assertEquals(2, src.split("seenOnTriggerCamera\\(a\\.cameraMask, eventTriggerQuadMask\\)", -1).length - 1);
     }
 
     private static String readEngine() throws IOException {

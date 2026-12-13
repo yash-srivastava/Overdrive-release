@@ -1435,6 +1435,10 @@ public class SurveillanceEngineGpu {
     // this is backed by coherent motion or an in-zone person tracker, so it keeps
     // flooring to ALERT even when YOLO classified an actor at NOTICE.
     private volatile boolean eventTriggerWasTrustedHighClose = false;
+    // Quadrants (bit 0=front,1=right,2=rear,3=left) that raised the two latches above.
+    // The floor counts only actors seen on these cameras, so a confirmed pedestrian
+    // on another camera cannot cancel it for unseen motion right at the car.
+    private volatile int eventTriggerQuadMask = 0;
     private volatile float   eventMaxLuma = 0f;                  // brightest quadrant meanLuma seen while recording
     private volatile float   eventMinLuma = Float.MAX_VALUE;     // darkest non-black quadrant meanLuma seen while recording
     // NIGHT-path discriminators (luma-free, YOLO-free) for the dark-scene discard.
@@ -4733,6 +4737,7 @@ public class SurveillanceEngineGpu {
                                             && prox.trend == DistanceEstimator.Trend.APPROACHING));
                             if (trustedHighClose || closeProximity) {
                                 eventTriggerWasStrongThreat = true;
+                                eventTriggerQuadMask |= 1 << bestQ;
                             }
                             if (trustedHighClose) {
                                 eventTriggerWasTrustedHighClose = true;
@@ -8573,16 +8578,18 @@ public class SurveillanceEngineGpu {
      * this only feeds it the event latches and logs the reason when it raises NOTICE.
      */
     private Actor.Severity applyMotionEvidenceFloor(String caller, Actor.Severity actorSev,
-                                                    int classifiedActors) {
+                                                    int triggerCamActors, boolean triggerCamPerson) {
         Actor.Severity out = com.overdrive.app.notifications.NotificationGate
-                .applyMotionEvidenceFloor(actorSev, classifiedActors,
+                .applyMotionEvidenceFloor(actorSev, triggerCamActors, triggerCamPerson,
                         eventTriggerWasStrongThreat, eventTriggerWasTrustedHighClose);
         if (out != actorSev) {
             logger.info(caller + ": flooring severity " + actorSev + "->" + out + " ("
                     + (eventTriggerWasTrustedHighClose
                             ? "trusted-high close trigger"
-                            : "strong-threat trigger, no classified actor")
-                    + ", classifiedActors=" + classifiedActors + ")");
+                            : triggerCamPerson
+                                    ? "strong-threat trigger, person on trigger camera"
+                                    : "strong-threat trigger, no classified actor on trigger camera")
+                    + ", triggerCamActors=" + triggerCamActors + ")");
         }
         return out;
     }
@@ -8617,7 +8624,8 @@ public class SurveillanceEngineGpu {
         Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
         peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "sendFinalTelegramNotification");
         int persons = 0, vehicles = 0, bikes = 0, animals = 0;
-        int classifiedActors = 0;
+        int triggerCamActors = 0;
+        boolean triggerCamPerson = false;
         Actor.Proximity closest = null;
         Actor threat = null;
         // One stable scenery verdict for the whole loop — snapshotted by the
@@ -8637,7 +8645,11 @@ public class SurveillanceEngineGpu {
             // Drop the low-conf FAR NOTICE FP so the caption count agrees with the
             // card + hero (both suppress it). See isLowConfFarNotice.
             if (isLowConfFarNotice(a)) continue;
-            classifiedActors++;
+            if (com.overdrive.app.notifications.NotificationGate
+                    .seenOnTriggerCamera(a.cameraMask, eventTriggerQuadMask)) {
+                triggerCamActors++;
+                if (a.classGroup == Actor.ClassGroup.PERSON) triggerCamPerson = true;
+            }
             switch (a.classGroup) {
                 case PERSON:  persons++;  break;
                 case VEHICLE: vehicles++; break;
@@ -8654,7 +8666,8 @@ public class SurveillanceEngineGpu {
                 threat = a;
             }
         }
-        peakSev = applyMotionEvidenceFloor("sendFinalTelegramNotification", peakSev, classifiedActors);
+        peakSev = applyMotionEvidenceFloor("sendFinalTelegramNotification", peakSev,
+                triggerCamActors, triggerCamPerson);
         // ALL-SCENERY POOL ⇒ don't name the parked car; pickHero returns null for
         // this pool and the photo degrades to a bare MP4 keyframe. See the same
         // guard in sendRichMotionNotifications. Counts stay (inventory).
@@ -9599,7 +9612,8 @@ public class SurveillanceEngineGpu {
             // them from counts so the notification reads "1 person near front
             // camera" — not "1 person, 2 vehicles".
             int persons = 0, vehicles = 0, bikes = 0, animals = 0;
-            int classifiedActors = 0;
+            int triggerCamActors = 0;
+            boolean triggerCamPerson = false;
             Actor.Proximity closest = null;
             // Threat actor = highest-severity, then best class rank
             // (person > bike > vehicle > animal).
@@ -9629,7 +9643,11 @@ public class SurveillanceEngineGpu {
                 // Drop the low-conf FAR NOTICE FP so the push count agrees with the
                 // card + hero (both suppress it). See isLowConfFarNotice.
                 if (isLowConfFarNotice(a)) continue;
-                classifiedActors++;
+                if (com.overdrive.app.notifications.NotificationGate
+                        .seenOnTriggerCamera(a.cameraMask, eventTriggerQuadMask)) {
+                    triggerCamActors++;
+                    if (a.classGroup == Actor.ClassGroup.PERSON) triggerCamPerson = true;
+                }
                 switch (a.classGroup) {
                     case PERSON:  persons++;  break;
                     case VEHICLE: vehicles++; break;
@@ -9660,7 +9678,8 @@ public class SurveillanceEngineGpu {
             // (a missed notification is far worse than a mismatched title). Counts are
             // likewise untouched — they remain an inventory of what was classified.
             final boolean threatClassified = (threat != null);
-            peakSev = applyMotionEvidenceFloor("publishMotionFinal", peakSev, classifiedActors);
+            peakSev = applyMotionEvidenceFloor("publishMotionFinal", peakSev,
+                triggerCamActors, triggerCamPerson);
             final Actor camAnchor = threat;
             if (threat != null && isScenery(threat, sceneryIds)) {
                 threat = null;
@@ -11258,6 +11277,7 @@ public class SurveillanceEngineGpu {
         eventTriggerWasAiTimeout = false;
         eventTriggerWasStrongThreat = false;
         eventTriggerWasTrustedHighClose = false;
+        eventTriggerQuadMask = 0;
         eventMaxLuma = 0f;
         eventMinLuma = Float.MAX_VALUE;
         eventEverSawCoherentMotion = false;
