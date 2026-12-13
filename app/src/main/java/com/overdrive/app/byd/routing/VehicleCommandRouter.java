@@ -93,6 +93,10 @@ public final class VehicleCommandRouter {
     // Serializes CabinClimateCommand: an AC-off sent during an AC-on wake must not run against
     // the still-off car and then be overridden by the wake's write.
     private final Object climateCommandLock = new Object();
+    // Serializes rear-cabin writes with each other only (not with front-zone
+    // climate): rear verification polls read-only for up to ~25 s, which must
+    // never queue front commands or HTTP callers behind the shared lock.
+    private final Object rearClimateCommandLock = new Object();
     private long remoteClimateActiveUntilMs;
     // Guarded by cloudLock. Updated only after a terminally-confirmed cloud or SDK seat result.
     private int[] seatCompositeState;
@@ -1127,15 +1131,14 @@ public final class VehicleCommandRouter {
 
     /**
      * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
-     * SDK_ONLY: no cloud command expresses rear power. Serialized with the
-     * front-zone climate writes via {@link CabinClimateCommand}: the write runs
-     * on the caller's thread while holding the climate lock (off the main
-     * thread), so a rear write never lands inside a front power-on wake.
-     * The collector setter settles and re-reads (up to ~5 s); refused on cars
+     * SDK_ONLY: no cloud command expresses rear power. Serialized with other
+     * rear writes via {@link RearClimateCommand} on the caller's thread (off
+     * the main thread) — deliberately NOT the front-zone climate lock, whose
+     * whole wait would queue front commands and HTTP callers. Refused on cars
      * without the rear capability via the missing-equipment path.
      */
     public static final class RearAcPowerCommand extends VehicleCommand
-            implements CabinClimateCommand {
+            implements RearClimateCommand {
         public final boolean on;
         public RearAcPowerCommand(boolean on) { this.on = on; }
         public String name() { return "rear-ac-power"; }
@@ -1152,7 +1155,7 @@ public final class VehicleCommandRouter {
      * Same SDK_ONLY / serialization notes as {@link RearAcPowerCommand}.
      */
     public static final class RearAcFanCommand extends VehicleCommand
-            implements CabinClimateCommand {
+            implements RearClimateCommand {
         public final int level;
         public RearAcFanCommand(int l) { this.level = l; }
         public String name() { return "rear-ac-fan"; }
@@ -1163,6 +1166,9 @@ public final class VehicleCommandRouter {
             return c.setRearAcWindLevel(level);
         }
     }
+
+    /** Rear-cabin writes. Serialized with each other, never with front climate. */
+    private interface RearClimateCommand {}
 
     /**
      * RELATIVE fan step (±N levels) — reads the level, adds the delta, clamps to 1..7, writes.
@@ -2559,6 +2565,11 @@ public final class VehicleCommandRouter {
         }
         if (cmd instanceof CabinClimateCommand) {
             synchronized (climateCommandLock) {
+                return executeUnserialized(cmd, tailgateOpenStopGeneration);
+            }
+        }
+        if (cmd instanceof RearClimateCommand) {
+            synchronized (rearClimateCommandLock) {
                 return executeUnserialized(cmd, tailgateOpenStopGeneration);
             }
         }

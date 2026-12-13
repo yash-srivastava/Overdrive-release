@@ -17926,16 +17926,17 @@ public class BydDataCollector {
     }
 
     /**
-     * Rear power write with readback verification. Observed live on the M6:
-     * writes are accepted instantly (rc 0) but the power readback needs
-     * 10-25 s to settle, bouncing through transient values meanwhile — so a
-     * match only counts when seen on TWO consecutive 2 s polls (stability
-     * rule), inside a ~26 s budget with the write repeated every 8 s.
-     * Success is still reported only for accepted-write plus stable readback.
+     * Rear power write with read-only verification: a SINGLE write, then polls
+     * only (no re-write — repeated writes look like repeated button presses and
+     * the final state ends up depending on the count). Observed live: the write
+     * is accepted instantly (rc 0) but the readback needs up to ~25 s to
+     * settle, so a match only counts on two consecutive 2 s polls (stability
+     * rule). Success = accepted write plus stable readback; anything else is
+     * an honest failure. Runs off the front-zone climate lock (see
+     * RearClimateCommand), so a long settle never queues front commands.
      */
-    private static final long REAR_POWER_VERIFY_MS = 24_000L;
-    private static final long REAR_POWER_POLL_MS = 2_000L;
-    private static final long REAR_POWER_REWRITE_MS = 8_000L;
+    private static final long REAR_POWER_VERIFY_MS = 25_000L;
+    private static final long REAR_VERIFY_POLL_MS = 2_000L;
 
     public boolean setRearAcPower(boolean on) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
@@ -17946,20 +17947,14 @@ public class BydDataCollector {
         }
         int value = on ? 0 : 1;
         int want = on ? 1 : 0;
+        int rc = writeRearAcRaw(id, value);
+        logger.info("setRearAcPower on=" + on + " rc=" + rc);
+        if (rc != 0) return false;
         long start = android.os.SystemClock.elapsedRealtime();
-        long nextWrite = 0;
-        boolean accepted = false;
         int stable = 0;
         while (android.os.SystemClock.elapsedRealtime() - start < REAR_POWER_VERIFY_MS) {
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (now >= nextWrite) {
-                int rc = writeRearAcRaw(id, value);
-                if (rc == 0) accepted = true;
-                logger.info("setRearAcPower on=" + on + " rc=" + rc + " accepted=" + accepted);
-                nextWrite = now + REAR_POWER_REWRITE_MS;
-            }
-            int readback = readRearAcPowerNow();
-            if (accepted && readback == want) {
+            if (!sleepQuiet(REAR_VERIFY_POLL_MS)) return false;
+            if (readRearAcPowerNow() == want) {
                 if (++stable >= 2) {
                     logger.info("setRearAcPower on=" + on + " stable readback confirmed");
                     return true;
@@ -17967,16 +17962,18 @@ public class BydDataCollector {
             } else {
                 stable = 0;
             }
-            if (!sleepQuiet(REAR_POWER_POLL_MS)) return false;
         }
-        logger.info("setRearAcPower on=" + on + " timeout accepted=" + accepted);
+        logger.info("setRearAcPower on=" + on + " unsettled after poll window");
         return false;
     }
 
     /**
-     * Rear wind 1..4 write with readback verification (up to 3 attempts).
-     * Same accepted-write-plus-readback success rule as {@link #setRearAcPower}.
+     * Rear wind 1..4 write with read-only verification: single write, then
+     * polls only (same no-rewrite rule as power). Settles fast in practice;
+     * 8 s budget with the same two-consecutive-match stability rule.
      */
+    private static final long REAR_WIND_VERIFY_MS = 8_000L;
+
     public boolean setRearAcWindLevel(int level) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
         if (level < REAR_AC_FAN_LEVEL_MIN || level > REAR_AC_FAN_LEVEL_MAX) return false;
@@ -17985,23 +17982,24 @@ public class BydDataCollector {
             logger.debug("setRearAcWindLevel: rear wind id unresolved");
             return false;
         }
-        boolean accepted = false;
-        for (int i = 0; i < 3; i++) {
-            int rc = writeRearAcRaw(id, level);
-            int readback = readRearAcWindLevelNow();
-            logger.info("setRearAcWindLevel level=" + level + " attempt=" + i
-                    + " rc=" + rc + " readback=" + readback);
-            if (rc == 0) accepted = true;
-            if (rc != 0) {
-                if (!sleepQuiet(800)) return false;
-                continue;
+        int rc = writeRearAcRaw(id, level);
+        logger.info("setRearAcWindLevel level=" + level + " rc=" + rc);
+        if (rc != 0) return false;
+        long start = android.os.SystemClock.elapsedRealtime();
+        int stable = 0;
+        while (android.os.SystemClock.elapsedRealtime() - start < REAR_WIND_VERIFY_MS) {
+            if (!sleepQuiet(REAR_VERIFY_POLL_MS)) return false;
+            if (readRearAcWindLevelNow() == level) {
+                if (++stable >= 2) {
+                    logger.info("setRearAcWindLevel level=" + level + " stable readback confirmed");
+                    return true;
+                }
+            } else {
+                stable = 0;
             }
-            if (!sleepQuiet(1200)) return false;
-            if (readRearAcWindLevelNow() == level) return true;
         }
-        boolean ok = accepted && readRearAcWindLevelNow() == level;
-        logger.info("setRearAcWindLevel level=" + level + " final accepted=" + accepted + " ok=" + ok);
-        return ok;
+        logger.info("setRearAcWindLevel level=" + level + " unsettled after poll window");
+        return false;
     }
 
     /** Settle sleep that restores the interrupt and reports it (false = interrupted). */
