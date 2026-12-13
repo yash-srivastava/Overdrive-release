@@ -215,7 +215,9 @@ public class GenAiAutomationTest {
                     if (!id.contains("shell")
                             && !"actiongroup".equals(id)
                             && !"appcommand".equals(id)
-                            && !"openappwindow".equals(id)) {
+                            && !"openappwindow".equals(id)
+                            && !"mediakeytoapp".equals(id)
+                            && !"carkey".equals(id)) {
                         expectedActions++;
                     }
                 }
