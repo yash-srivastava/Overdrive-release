@@ -8,14 +8,16 @@ import java.util.Locale
 /**
  * The daemon's thread-time line, every [SECONDS] s: each core tier's busy share (/proc/stat), the time-critical and
  * feed threads' run and run-queue wait (`schedstat`) with the core each last ran on (`stat` field 39), and the same
- * totals for BYD's camera services. What the next drive shows about core placement. Buffers are reused; one tick
- * makes a few dozen small objects.
+ * totals for BYD's camera services and the app's cluster HUD threads. What the next drive shows about core placement.
+ * Buffers are reused; one tick makes a few hundred small objects.
  */
 internal class ThreadTimeLog {
     private val cpu = CpuStat()
     private val buf = ByteArray(1024)
     private val three = LongArray(3)
-    private val byd = BYD_CAMERA.map { BydProcess(it) }
+    private val watched = BYD_CAMERA.map { WatchedProcess(it, it, null, LOOKUP_MS) } +
+        // The app's cluster HUD threads (CustomLayouts-hud), which follow this daemon's placement.
+        WatchedProcess("cluster HUD", "com.overdrive.app", "CustomLayouts-h", SECONDS * 1000)
     private var atNs = 0L
     private var odTicks = -1L
 
@@ -42,7 +44,7 @@ internal class ThreadTimeLog {
             if (t.tier == Tier.TIME_CRITICAL) tc += s else if (t.tier == Tier.ABOVE_NORMAL) feed += s
         }
         val od = odShare(secs)
-        val procs = byd.mapNotNull { it.sample(buf, three) }
+        val procs = watched.mapNotNull { it.sample(buf, three) }
         if (first) return null
         val tiers = layout.tiers.map { it.mask to if (cpuRead) cpu.busyPct(it.mask) else -1 }
             .ifEmpty { listOf(layout.allMask to if (cpuRead) cpu.busyPct(layout.allMask) else -1) }
@@ -70,23 +72,26 @@ internal class ThreadTimeLog {
     internal class ProcSample(val name: String, val threads: Int, val run: Long, val wait: Long, val busiest: Sample?)
 
     /**
-     * A BYD process found by name (its comm), with its threads' times summed. Pids are looked up again when it ends,
-     * at most every [LOOKUP_MS]; unreadable /proc entries are simply missing from the line.
+     * Another process's threads, found by name: [process] is its cmdline's first word, without the directory (its
+     * comm holds the first 15 characters for a native program, the last 15 for an app). Only the threads whose comm
+     * starts with [threadPrefix] count when one is given; their times are summed. The pid is looked up again when it
+     * ends, at most every [lookupMs]; unreadable /proc entries are simply missing.
      */
-    internal class BydProcess(val name: String) {
-        private val comm = name.take(15)
+    internal class WatchedProcess(val label: String, private val process: String, private val threadPrefix: String?,
+                                  private val lookupMs: Long) {
+        private val comms = setOf(process.take(15), process.takeLast(15))
         private var pid = 0
-        private var lookedUpMs = -LOOKUP_MS
+        private var lookedUpMs = -lookupMs
         private var tids = IntArray(0)
         private var runs = LongArray(0)
         private var waits = LongArray(0)
         private var count = -1
 
         fun sample(buf: ByteArray, three: LongArray): ProcSample? {
-            if (pid != 0 && commOf(pid, buf) != comm) pid = 0
+            if (pid != 0 && comm(pid, 0, buf) !in comms) pid = 0
             if (pid == 0) {
                 val now = System.currentTimeMillis()
-                if (now - lookedUpMs < LOOKUP_MS) return null
+                if (now - lookedUpMs < lookupMs) return null
                 lookedUpMs = now
                 pid = find(buf)
                 count = -1
@@ -104,6 +109,7 @@ internal class ThreadTimeLog {
             var topWait = 0L
             for (s in names) {
                 val tid = s.toIntOrNull() ?: continue
+                if (threadPrefix != null && comm(pid, tid, buf)?.startsWith(threadPrefix) != true) continue
                 val len = ProcText.read("/proc/$pid/task/$tid/schedstat", buf)
                 if (len <= 0 || ProcText.longs(buf, 0, len, three) < 2) continue
                 newTids[n] = tid; newRuns[n] = three[0]; newWaits[n] = three[1]; n++
@@ -122,24 +128,34 @@ internal class ThreadTimeLog {
             if (wasBaseline || n == 0) return null
             var busiest: Sample? = null
             if (topTid != 0) {
-                val name = threadComm(pid, topTid, buf) ?: "?"
+                val name = comm(pid, topTid, buf) ?: "?"
                 val len = ProcText.read("/proc/$pid/task/$topTid/stat", buf)
                 busiest = Sample(name, topRun, topWait, 0, if (len > 0) ProcText.statField(buf, len, 39).toInt() else -1)
             }
-            return ProcSample(name, n, run, wait, busiest)
+            return ProcSample(label, n, run, wait, busiest)
         }
 
         private fun find(buf: ByteArray): Int {
             for (s in File("/proc").list() ?: return 0) {
                 val p = s.toIntOrNull() ?: continue
-                if (commOf(p, buf) == comm) return p
+                if (comm(p, 0, buf) !in comms) continue
+                if (process.length <= 15 || firstWord(p, buf) == process) return p
             }
             return 0
         }
 
-        private fun commOf(pid: Int, buf: ByteArray): String? = threadComm(pid, 0, buf)
+        /** The cmdline's first word without its directory: "mm-qcamera-daemon", "com.overdrive.app". */
+        private fun firstWord(pid: Int, buf: ByteArray): String? {
+            val n = ProcText.read("/proc/$pid/cmdline", buf)
+            if (n <= 0) return null
+            var end = 0
+            while (end < n && buf[end].toInt() != 0) end++
+            var start = end
+            while (start > 0 && buf[start - 1].toInt() != '/'.code) start--
+            return String(buf, start, end - start, Charsets.UTF_8)
+        }
 
-        private fun threadComm(pid: Int, tid: Int, buf: ByteArray): String? {
+        private fun comm(pid: Int, tid: Int, buf: ByteArray): String? {
             val n = ProcText.read(if (tid == 0) "/proc/$pid/comm" else "/proc/$pid/task/$tid/comm", buf)
             return if (n <= 0) null else String(buf, 0, n, Charsets.UTF_8).trim()
         }
