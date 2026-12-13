@@ -949,6 +949,23 @@ public final class ClusterCast {
         return castDisplayId;
     }
 
+    /**
+     * The cluster area the running single-app cast shows in (its live task bounds, else the last
+     * requested box), in cluster px; null when nothing is cast or the area is not known. A window
+     * opened over the cast is limited to it.
+     */
+    public static android.graphics.Rect projectionArea() {
+        String pkg = castPkg;
+        int display = castDisplayId;
+        if (pkg == null || display <= 0) return null;
+        try {
+            android.graphics.Rect live = ClusterFreeformWindow.liveTaskBounds(pkg, display);
+            if (live != null && !live.isEmpty()) return live;
+        } catch (Throwable ignored) {
+        }
+        return freeformBoundsCopy();
+    }
+
     public static synchronized boolean isActive() {
         if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.isActive();
