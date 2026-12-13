@@ -85,6 +85,14 @@ public class ImpactClipSeverityTest {
                 NO_SCENERY));
     }
 
+    @Test
+    public void pendingImpactIsConsumedOnlyWithinTheWindow() {
+        assertTrue(ImpactClipSeverity.isPendingFresh(10_000L, 10_000L));
+        assertTrue(ImpactClipSeverity.isPendingFresh(10_000L, 10_000L + ImpactClipSeverity.PENDING_WINDOW_MS));
+        assertFalse(ImpactClipSeverity.isPendingFresh(10_000L, 10_001L + ImpactClipSeverity.PENDING_WINDOW_MS));
+        assertFalse(ImpactClipSeverity.isPendingFresh(0L, 10_000L));
+    }
+
     private static final Set<Long> NO_SCENERY = Collections.<Long>emptySet();
 
     private static Actor actor(Actor.ClassGroup group, Actor.Proximity peak,

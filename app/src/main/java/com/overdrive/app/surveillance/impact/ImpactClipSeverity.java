@@ -15,7 +15,15 @@ import java.util.Set;
  */
 public final class ImpactClipSeverity {
 
+    /** How long an impact waits for the start it requested; slow storage resolves fit inside. */
+    static final long PENDING_WINDOW_MS = 5_000L;
+
     private ImpactClipSeverity() {}
+
+    /** True when an impact stamped at {@code pendingAtMs} (0 = none) may still mark a clip starting now. */
+    public static boolean isPendingFresh(long pendingAtMs, long nowMs) {
+        return pendingAtMs > 0 && nowMs - pendingAtMs <= PENDING_WINDOW_MS;
+    }
 
     /** Final severity of the clip given the actor-derived {@code peak}. */
     public static Actor.Severity apply(Actor.Severity peak, boolean impactTrigger,

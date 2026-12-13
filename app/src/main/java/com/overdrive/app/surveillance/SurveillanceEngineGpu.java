@@ -1079,7 +1079,9 @@ public class SurveillanceEngineGpu {
     // the lock).
     private final Object recordingLifecycleLock = new Object();
     private boolean recordingStartInFlight = false;  // guarded by recordingLifecycleLock
-    private boolean impactTriggerPending = false;     // guarded by recordingLifecycleLock
+    // elapsedRealtime of the impact waiting for a start to claim it, 0 = none. Time-stamped (not a
+    // flag) so a start that never commits cannot leak it into a later clip; guarded by recordingLifecycleLock.
+    private long impactTriggerPendingAtMs = 0L;
     // STATE-TRANSITION MONITOR (audit R13-2 / ExtE-3). Serializes the three
     // arm/disarm entry points — enable(), disable(), and
     // resumeAfterCameraReacquire() — end-to-end, making each a single
@@ -10776,7 +10778,7 @@ public class SurveillanceEngineGpu {
                         System.currentTimeMillis() + postRecordMs);
                 return true;
             }
-            impactTriggerPending = true;
+            impactTriggerPendingAtMs = android.os.SystemClock.elapsedRealtime();
             if (recordingStartInFlight) return true;
         }
 
@@ -10784,12 +10786,12 @@ public class SurveillanceEngineGpu {
         synchronized (recordingLifecycleLock) {
             if (recording) {
                 eventTriggerWasImpact = true;
-                impactTriggerPending = false;
+                impactTriggerPendingAtMs = 0L;
                 recordingStopTime = Math.max(recordingStopTime,
                         System.currentTimeMillis() + postRecordMs);
                 return true;
             }
-            if (!recordingStartInFlight) impactTriggerPending = false;
+            if (!recordingStartInFlight) impactTriggerPendingAtMs = 0L;
             return recordingStartInFlight;
         }
     }
@@ -11099,8 +11101,9 @@ public class SurveillanceEngineGpu {
         eventPeakActors.clear();
         // Fresh event → reset the empty-bright-motion discard latches.
         eventTriggerWasMotionOnly = false;
-        eventTriggerWasImpact = impactTriggerPending;
-        impactTriggerPending = false;
+        eventTriggerWasImpact = com.overdrive.app.surveillance.impact.ImpactClipSeverity
+                .isPendingFresh(impactTriggerPendingAtMs, android.os.SystemClock.elapsedRealtime());
+        impactTriggerPendingAtMs = 0L;
         eventEverApproaching = false;
         eventEverSawPerson = false;
         eventEverSawMovingObject = false;
@@ -11339,7 +11342,7 @@ public class SurveillanceEngineGpu {
         return startedGeneration;
             } finally {
                 recordingStartInFlight = false;
-                if (!recording) impactTriggerPending = false;
+                if (!recording) impactTriggerPendingAtMs = 0L;
             }
         }
     }
@@ -12874,7 +12877,7 @@ public class SurveillanceEngineGpu {
             active = false;
             resetFrozenFeedDetector();
             synchronized (recordingLifecycleLock) {
-                if (armEpoch == disableEpoch) impactTriggerPending = false;
+                if (armEpoch == disableEpoch) impactTriggerPendingAtMs = 0L;
                 // Epoch re-check under the lock (audit R11-3 / ExtD-4): a new
                 // continuous enable() committing between our active=false and
                 // this block owns the rolling recording — stopping it here
@@ -12949,7 +12952,7 @@ public class SurveillanceEngineGpu {
         // active==false at its locked commit and unwinds itself — no
         // interleaving leaves the recorder live with the engine dead.
         synchronized (recordingLifecycleLock) {
-            if (armEpoch == disableEpoch) impactTriggerPending = false;
+            if (armEpoch == disableEpoch) impactTriggerPendingAtMs = 0L;
             // Epoch re-check under the lock (audit R11-3 / ExtD-4): if a new
             // enable() completed during the drain above, any live recording
             // belongs to the NEW session.
