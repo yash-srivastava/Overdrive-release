@@ -1893,6 +1893,8 @@
     "detail_time_to_full": "Time to full",
     "detail_odometer": "Odometer",
     "odometer_short": "ODO",
+    "detail_since_last_charge": "Since last charge",
+    "since_last_charge": "{distance} since last charge",
     "detail_location": "Location",
     "view_on_map": "View on map",
     "no_location": "No location for this session",

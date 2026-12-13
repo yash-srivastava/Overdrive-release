@@ -1383,6 +1383,7 @@ var CHARGING = {
                 // Odometer at charge start (unit-aware), only when captured (>0).
                 var odoStr = (s.startOdometerKm != null && s.startOdometerKm > 0) ? self._dist(s.startOdometerKm) : '';
                 var locStr = self._locationLabel(s);   // place name, else coords, else ''
+                var sinceStr = self._sinceLastChargeText(s);
 
                 // The day heading carries the date, so the row shows the clock.
                 var startTime = dayKey
@@ -1484,6 +1485,8 @@ var CHARGING = {
                         contextIcon + '<div class="session-metric-copy">' +
                         '<div class="session-metric-value">' + self._esc(contextStr) + '</div>' +
                         '<div class="session-metric-label">' + self._esc(contextLabel) + '</div>' +
+                        (sinceStr ? '<div class="session-metric-note">' +
+                            self._esc(sinceStr) + '</div>' : '') +
                     '</div></div>' +
                     '<div class="session-actions">' +
                         '<svg class="session-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
@@ -2375,6 +2378,8 @@ var CHARGING = {
             ? (energyApproximate ? '~' : '') + this._dist(s.rangeGained)
             : '--');
         this._setText('detailOdometer', (s.startOdometerKm != null && s.startOdometerKm > 0) ? this._dist(s.startOdometerKm) : '--');
+        var sinceKm = this._kmSinceLastCharge(s);
+        this._setText('detailSinceLastCharge', sinceKm != null ? this._dist(sinceKm) : '--');
         this._setText('detailCost', (s.cost != null && s.cost >= 0)
             ? (energyApproximate ? '~' : '')
                 + this._money(s.cost)
@@ -4325,6 +4330,24 @@ var CHARGING = {
     _num: function (v, digits) {
         if (window.BYD && BYD.units && typeof BYD.units.num === 'function') return BYD.units.num(v, digits);
         return v.toFixed(digits);
+    },
+
+    /** Server-computed km since the previous recorded charge, or null when unknown. */
+    _kmSinceLastCharge: function (session) {
+        var km = session ? session.kmSinceLastCharge : null;
+        if (km == null || km === '') return null;
+        km = Number(km);
+        return isFinite(km) && km >= 0 ? km : null;
+    },
+
+    /** "120 km since last charge" in the user's distance unit, or '' when unknown. */
+    _sinceLastChargeText: function (session) {
+        var km = this._kmSinceLastCharge(session);
+        if (km == null) return '';
+        var dist = this._dist(km);
+        var text = this._t('charge.since_last_charge',
+            '{distance} since last charge', { distance: dist });
+        return String(text).replace('{distance}', dist);
     },
 
     _dist: function (km) {

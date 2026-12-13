@@ -895,6 +895,7 @@
         .session-metric--context { grid-area: context; }
         .session-metric-value { overflow: hidden; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .session-metric-label { margin-top: 2px; color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        .session-metric-note { margin-top: 2px; overflow: hidden; color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .session-actions { grid-area: actions; align-self: stretch; flex-direction: column; justify-content: center; }
         .session-chevron { flex: 0 0 auto; width: 20px; height: 20px; color: var(--on-surface-variant); }
         [dir="rtl"] .session-chevron { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
@@ -1214,6 +1215,7 @@
         :root[data-android-embed="1"] .calendar-day { height: 56px; min-height: 56px; }
         :root[data-android-embed="1"] .session-card { grid-template-columns: minmax(200px, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 56px; min-height: 112px; }
         :root[data-android-embed="1"] .session-metric-label,
+        :root[data-android-embed="1"] .session-metric-note,
         :root[data-android-embed="1"] .session-soc-row,
         :root[data-android-embed="1"] .session-type,
         :root[data-android-embed="1"] .session-power-chip,
@@ -1765,6 +1767,7 @@
                             <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span data-i18n="charge.detail_peak_power">Peak power</span></div><strong class="ch-detail-metric-value" id="detailPeakPower">--</strong></div>
                             <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/></svg><span data-i18n="charge.detail_range_gained">Range gained</span></div><strong class="ch-detail-metric-value" id="detailRangeGained">--</strong></div>
                             <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 13 4-4M7 17h10"/></svg><span data-i18n="charge.detail_odometer">Odometer</span></div><strong class="ch-detail-metric-value" id="detailOdometer">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19c2-6 12-8 14-14"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg><span data-i18n="charge.detail_since_last_charge">Since last charge</span></div><strong class="ch-detail-metric-value" id="detailSinceLastCharge">--</strong></div>
                         </div>
                         <div class="ch-detail-metric-column">
                             <div class="ch-detail-metric-head"><span data-i18n="charge.detail_metric">Metric</span><span data-i18n="charge.detail_value">Value</span></div>
@@ -1824,7 +1827,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=60"></script>
+    <script src="../shared/charging.js?v=61"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');
