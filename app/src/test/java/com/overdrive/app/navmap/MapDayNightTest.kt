@@ -1,6 +1,7 @@
 package com.overdrive.app.navmap
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +39,20 @@ class MapDayNightTest {
         // an older home, or none running yet: as before
         assertTrue(shown(pin = null, home = null, app = true))
         assertFalse(shown(pin = null, home = null, app = false))
+    }
+
+    @Test
+    fun aHomeThatRestartsKeepsItsLastLookSoTheMapDoesNotReload() {
+        val look = MapDayNight.HomeLook()
+        // nothing said yet: unknown, so the app's own look as before
+        assertNull(look.look(null))
+        assertTrue(look.look(true) == true)
+        // the home's process ends and says nothing for a while: the map keeps to its last word, night
+        assertTrue(look.look(null) == true)
+        assertTrue(shown(pin = null, home = look.look(null), app = false))
+        // back, and day now: the map follows the new word
+        assertFalse(look.look(false) == true)
+        assertFalse(shown(pin = null, home = look.look(null), app = true))
     }
 
     @Test

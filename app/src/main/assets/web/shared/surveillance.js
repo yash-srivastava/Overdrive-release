@@ -42,6 +42,7 @@ BYD.surveillance = {
         detectionZone: 'normal',
         loiteringTime: 3,
         approachTrigger: 2,
+        criticalDwell: 0,
         shadowFilter: 2,
         cameraFront: true,
         cameraRight: true,
@@ -975,6 +976,7 @@ BYD.surveillance = {
         ["detectionZone", "normal", "detectionZoneBtns", "smart"],
         ["loiteringTime", 3, "loiteringTimeSlider", "smart"],
         ["approachTrigger", 2, "approachTriggerSlider", "smart"],
+        ["criticalDwell", 0, "criticalDwellSlider", "smart"],
         ["shadowFilter", 2, "shadowFilterSelect", "smart"],
         ["motionSalienceEnabled", false, "v2MotionSalience", "smart"],
         ["discardEmptyBrightMotionEvents", false, "v2DiscardEmptyMotion", "smart"],
@@ -1943,10 +1945,10 @@ BYD.surveillance = {
                               ? t('surveillance.keep_usb_wake_saved_on',
                                   'Android wake requested while parked; hardware power remains best-effort')
                               : t('surveillance.keep_usb_wake_saved_off',
-                                  'The head unit may sleep while parked (next ACC-OFF)'))
+                                  'The head unit may sleep while parked (applies from the next switch-off)'))
                           : (on
                               ? t('surveillance.keep_usb_saved_on', 'USB will stay powered while parked')
-                              : t('surveillance.keep_usb_saved_off', 'USB will sleep while parked (next ACC-OFF)'));
+                              : t('surveillance.keep_usb_saved_off', 'USB will sleep while parked (applies from the next switch-off)'));
                       BYD.utils.toast(msg, 'success');
                   }
               }
@@ -2068,7 +2070,7 @@ BYD.surveillance = {
               if (el) el.checked = on;
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
-                      ? t('surveillance.mobile_data_keepalive_saved_on', 'Mobile data will stay awake while parked (next ACC-OFF)')
+                      ? t('surveillance.mobile_data_keepalive_saved_on', 'Mobile data will stay awake while parked (applies from the next switch-off)')
                       : t('surveillance.mobile_data_keepalive_saved_off', 'Mobile data will be left alone while parked');
                   BYD.utils.toast(msg, 'success');
               }
@@ -2801,6 +2803,14 @@ BYD.surveillance = {
         const label = document.getElementById('loiteringTimeValue');
         if (label) label.textContent = value + BYD.units.secondSuffix(true);
         this._deselectPresetIfCustom();
+        this.markChanged();
+    },
+
+    updateCriticalDwell(value) {
+        const n = parseInt(value);
+        this.config.criticalDwell = n;
+        const label = document.getElementById('criticalDwellValue');
+        if (label) label.textContent = (n === 0) ? (BYD.i18n.t('surveillance.critical_dwell_instant') || 'Instant') : n + BYD.units.secondSuffix(true);
         this.markChanged();
     },
 
@@ -3621,6 +3631,16 @@ BYD.surveillance = {
                 : this.config.approachTrigger + BYD.units.secondSuffix(true);
         }
 
+        // Critical dwell (0 = Instant)
+        if (this.config.criticalDwell !== undefined) {
+            const cdSlider = document.getElementById('criticalDwellSlider');
+            if (cdSlider) cdSlider.value = this.config.criticalDwell;
+            const cdValue = document.getElementById('criticalDwellValue');
+            if (cdValue) cdValue.textContent = (this.config.criticalDwell === 0)
+                ? (BYD.i18n.t('surveillance.critical_dwell_instant') || 'Instant')
+                : this.config.criticalDwell + BYD.units.secondSuffix(true);
+        }
+
         // Shadow filter
         const shadowSelect = document.getElementById('shadowFilterSelect');
         if (shadowSelect && this.config.shadowFilter !== undefined) {
@@ -3761,7 +3781,7 @@ BYD.surveillance = {
         detection: [
             'environmentPreset',
             'sensitivityLevel', 'detectionZone',
-            'loiteringTime', 'approachTrigger', 'shadowFilter',
+            'loiteringTime', 'approachTrigger', 'criticalDwell', 'shadowFilter',
             'cameraFront', 'cameraRight', 'cameraLeft', 'cameraRear',
             'quadrantOverrides',
             'detectPerson', 'detectCar', 'detectBike', 'detectAnimal',
@@ -5655,7 +5675,7 @@ BYD.surveillance = {
             brakePedal: 'Brake', seatbeltDriver: 'Driver seatbelt',
             seatbeltPassenger: 'Passenger seatbelt', turnSignals: 'Turn signals',
             timestamp: 'Date & time', batteryPercent: 'Battery %',
-            voltage12v: '12V voltage', lowBeam: 'Low beam',
+            voltage12v: '12V battery voltage', lowBeam: 'Low beam',
             highBeam: 'High beam', location: 'GPS location',
             vin: 'VIN'
         };

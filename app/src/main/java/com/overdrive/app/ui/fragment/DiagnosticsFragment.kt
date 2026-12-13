@@ -37,7 +37,8 @@ import java.util.concurrent.Executors
  *   - Storage top line: clip count + bytes used (active recordings + sentry dirs).
  *   - Storage bottom line: free bytes on the recordings filesystem.
  *
- * The Camera and Battery tiles still show placeholders (out of scope).
+ * The Camera tile still shows a placeholder when the daemon is not running.
+ * Battery shows traction SOH; the adjacent 12V tile shows auxiliary voltage.
  */
 class DiagnosticsFragment : Fragment() {
 
@@ -60,6 +61,11 @@ class DiagnosticsFragment : Fragment() {
     private var tvBatteryValue: TextView? = null
     private var viewBatteryDot: View? = null
     private var tvBatteryReviewBadge: TextView? = null
+
+    // 12V auxiliary battery tile
+    private var tvAux12vValue: TextView? = null
+    private var viewAux12vDot: View? = null
+    private var tvAux12vWarning: TextView? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var vehicleSetupCard: com.overdrive.app.setup.VehicleSetupCard? = null
@@ -136,6 +142,9 @@ class DiagnosticsFragment : Fragment() {
         view.findViewById<View>(R.id.cardBatteryHealth)?.setOnClickListener {
             (activity as? MainActivity)?.invokeBatteryHealthAction()
         }
+        view.findViewById<View>(R.id.cardAux12vHealth)?.setOnClickListener {
+            findNavController().navigateDrillDown(R.id.diagnosticsAux12vHistoryFragment)
+        }
 
         // ===== Network tile bindings =====
         tvNetworkValue = view.findViewById(R.id.tvNetworkValue)
@@ -152,6 +161,9 @@ class DiagnosticsFragment : Fragment() {
         tvBatteryValue = view.findViewById(R.id.tvBatteryValue)
         viewBatteryDot = view.findViewById(R.id.viewBatteryDot)
         tvBatteryReviewBadge = view.findViewById(R.id.tvBatteryReviewBadge)
+        tvAux12vValue = view.findViewById(R.id.tvAux12vValue)
+        viewAux12vDot = view.findViewById(R.id.viewAux12vDot)
+        tvAux12vWarning = view.findViewById(R.id.tvAux12vWarning)
 
         // Tunnel-state-driven refresh (changes immediately when daemons toggle).
         val tunnelObserver = Observer<String?> { _ -> updateNetworkTile() }
@@ -186,6 +198,7 @@ class DiagnosticsFragment : Fragment() {
         // Camera configuration and battery health can change while this screen is hidden.
         updateCameraTile()
         refreshBatteryTile()
+        refreshAux12vTile()
         startSohFileObserver()
         vehicleSetupCard?.refresh()
     }
@@ -245,6 +258,9 @@ class DiagnosticsFragment : Fragment() {
         tvBatteryValue = null
         tvBatteryReviewBadge = null
         viewBatteryDot = null
+        tvAux12vValue = null
+        viewAux12vDot = null
+        tvAux12vWarning = null
     }
 
     // ============== Network tile ==============
@@ -254,7 +270,10 @@ class DiagnosticsFragment : Fragment() {
             override fun run() {
                 if (!isAdded) return
                 updateNetworkTile()
-                if (isResumed) refreshBatteryTile()
+                if (isResumed) {
+                    refreshBatteryTile()
+                    refreshAux12vTile()
+                }
                 mainHandler.postDelayed(this, SSID_REFRESH_INTERVAL_MS)
             }
         }
@@ -544,6 +563,57 @@ class DiagnosticsFragment : Fragment() {
                     dot.setBackgroundResource(dotRes)
                 }
                 badge?.visibility = if (finalMismatch) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    // ============== 12V auxiliary battery tile ==============
+
+    private fun refreshAux12vTile() {
+        val executor = batteryExecutor ?: Executors.newSingleThreadExecutor()
+            .also { batteryExecutor = it }
+
+        executor.execute {
+            var state = com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth
+                .computeFromStatusBattery(null)
+            try {
+                val conn = com.overdrive.app.util.DaemonHttpClient.open(
+                    "/status", "GET", 1500, 2000)
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = org.json.JSONObject(body)
+                    state = com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth
+                        .computeFromStatusBattery(json.optJSONObject("battery"))
+                }
+                conn.disconnect()
+            } catch (_: Throwable) { /* daemon down or no reading yet */ }
+
+            mainHandler.post {
+                if (!isAdded) return@post
+                val tv = tvAux12vValue ?: return@post
+                val dot = viewAux12vDot ?: return@post
+                val warnLine = tvAux12vWarning
+
+                val volts = state.voltageVolts
+                tv.text = if (volts == null) {
+                    getString(R.string.diagnostics_metric_pending)
+                } else {
+                    getString(R.string.diagnostics_aux12v_value_volts, volts)
+                }
+
+                val dotRes = when (state.dotKind) {
+                    com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth.DotKind.CRITICAL ->
+                        R.drawable.status_dot_offline
+                    com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth.DotKind.WARNING ->
+                        R.drawable.status_dot_starting
+                    com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth.DotKind.ONLINE ->
+                        R.drawable.status_dot_online
+                    com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth.DotKind.NEUTRAL ->
+                        R.drawable.status_dot_neutral
+                }
+                dot.setBackgroundResource(dotRes)
+                warnLine?.visibility =
+                    if (state.showLowWarning) View.VISIBLE else View.GONE
             }
         }
     }

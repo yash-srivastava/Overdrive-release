@@ -189,6 +189,9 @@ public class SurveillanceConfig {
     // motion-only events with no AI confirmation). 0 = disabled (fall back to
     // loiteringTimeSeconds, i.e. the legacy behavior).
     private int approachTriggerSeconds = 2;         // 0 (off) or 1-10 seconds
+    // Seconds a person must stay VERY_CLOSE before the event is CRITICAL.
+    // 0 = immediate (legacy behavior). See SeverityClassifier.
+    private int criticalDwellSeconds = 0;           // 0-10 seconds
     private int sensitivityLevel = 3;               // 1-5
     private boolean[] cameraEnabled = {true, true, true, true};  // front, right, rear, left (matches quadrant order: Q0=front, Q1=right, Q2=rear, Q3=left)
     private boolean motionHeatmapEnabled = false;
@@ -289,6 +292,7 @@ public class SurveillanceConfig {
     public String getDetectionZone() { return detectionZone; }
     public int getLoiteringTimeSeconds() { return loiteringTimeSeconds; }
     public int getApproachTriggerSeconds() { return approachTriggerSeconds; }
+    public int getCriticalDwellSeconds() { return criticalDwellSeconds; }
     public int getSensitivityLevel() { return sensitivityLevel; }
     public boolean[] getCameraEnabled() { return cameraEnabled; }
     public boolean isMotionHeatmapEnabled() { return motionHeatmapEnabled; }
@@ -304,6 +308,10 @@ public class SurveillanceConfig {
     public void setDetectionZone(String zone) { this.detectionZone = zone; }
     public void setLoiteringTimeSeconds(int seconds) {
         this.loiteringTimeSeconds = Math.max(1, Math.min(10, seconds));
+    }
+    /** 0 = CRITICAL as soon as a person is very close; otherwise clamped to 1-10s. */
+    public void setCriticalDwellSeconds(int seconds) {
+        this.criticalDwellSeconds = Math.max(0, Math.min(10, seconds));
     }
     /** 0 disables the fast approach path; otherwise clamped to 1-10s. */
     public void setApproachTriggerSeconds(int seconds) {

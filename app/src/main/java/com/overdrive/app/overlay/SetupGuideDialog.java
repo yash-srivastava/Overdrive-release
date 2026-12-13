@@ -172,6 +172,11 @@ public class SetupGuideDialog {
         if (!isAutoStartStepNeeded(context)) {
             autoStartStep.markComplete(context, R.string.setup_autostart_not_needed);
         } else {
+            if (DiLink5Platform.isSelected()) {
+                // On DiLink 5 the button sets the car's switches itself; there is no list to untick.
+                autoStartStep.relabel(context, R.string.setup_autostart_title_di5,
+                        R.string.setup_autostart_body_di5, R.string.setup_autostart_button_di5);
+            }
             autoStartStep.button.setOnClickListener(v -> {
                 com.overdrive.app.auth.PinSession.INSTANCE.expectReturn(SETUP_RETURN_GRACE_MS);
                 autoStartStep.button.setEnabled(false);
@@ -297,14 +302,25 @@ public class SetupGuideDialog {
         }
 
         void markPending(Context context, int bodyRes, int buttonRes) {
+            markPending(context, context.getString(bodyRes), buttonRes);
+        }
+
+        void markPending(Context context, CharSequence bodyText, int buttonRes) {
             if (check != null) check.setVisibility(View.INVISIBLE);
             if (button != null) {
                 button.setVisibility(View.VISIBLE);
                 button.setEnabled(true);
                 button.setText(context.getString(buttonRes));
             }
-            if (body != null) body.setText(context.getString(bodyRes));
+            if (body != null) body.setText(bodyText);
             tintTitle(com.google.android.material.R.attr.colorOnSurface);
+        }
+
+        /** The step's own wording, before any outcome. */
+        void relabel(Context context, int titleRes, int bodyRes, int buttonRes) {
+            if (title != null) title.setText(context.getString(titleRes));
+            if (body != null) body.setText(context.getString(bodyRes));
+            if (button != null) button.setText(context.getString(buttonRes));
         }
 
         private void tintTitle(int colorAttr) {
@@ -323,14 +339,15 @@ public class SetupGuideDialog {
             new Thread(() -> {
                 final boolean applied =
                         BydDataCacheWhitelist.applyViaDaemonWhenReady();
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(
-                        () -> finishAutoStartAttempt(
-                                context,
-                                step,
-                                applied,
-                                applied
-                                        ? com.overdrive.app.services.AutoStartEnabler.Result.SUCCESS
-                                        : null));
+                final String failure = applied ? null : BydDataCacheWhitelist.getLastApplyFailure();
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (applied) {
+                        finishAutoStartAttempt(context, step, true,
+                                com.overdrive.app.services.AutoStartEnabler.Result.SUCCESS);
+                    } else {
+                        finishDiLink5Failure(context, step, failure);
+                    }
+                });
             }, "BackgroundAccessSetup").start();
             return;
         }
@@ -370,6 +387,21 @@ public class SetupGuideDialog {
                 context.getString(R.string.setup_autostart_failed),
                 Toast.LENGTH_LONG).show();
         openAutoStartSettings(context);
+    }
+
+    /**
+     * The manual fallback's BYD Auto-Start pages don't open on DiLink 5, so keep the step on this
+     * car's wording and say what failed instead.
+     */
+    private static void finishDiLink5Failure(Context context, StepRow step, String failure) {
+        Log.w(TAG, "DI5 auto-start not applied: " + failure);
+        step.markPending(context,
+                context.getString(R.string.setup_autostart_failed_body_di5,
+                        failure != null && !failure.isEmpty() ? failure : "unknown"),
+                R.string.setup_autostart_retry_di5);
+        Toast.makeText(context,
+                context.getString(R.string.setup_autostart_failed_di5),
+                Toast.LENGTH_LONG).show();
     }
 
     /** The opt-in switch; turning it on also runs the step now if this install still needs it. */

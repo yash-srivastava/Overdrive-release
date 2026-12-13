@@ -7265,6 +7265,7 @@ public class SurveillanceEngineGpu {
         this.loiteringTimeMs = config.getLoiteringTimeSeconds() * 1000L;
         // Sync the approach fast-path bar (0 = disabled).
         this.approachTriggerMs = config.getApproachTriggerSeconds() * 1000L;
+        SeverityClassifier.setCriticalDwellMs(config.getCriticalDwellSeconds() * 1000L);
         
         // Update frame dimensions in config for distance estimation
         config.setResolution(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
@@ -13645,6 +13646,12 @@ public class SurveillanceEngineGpu {
         this.approachTriggerMs = (seconds <= 0) ? 0L : seconds * 1000L;
         logger.info("V2 approach trigger set to " + seconds + "s (java=" + approachTriggerMs + "ms"
                 + (approachTriggerMs == 0 ? ", DISABLED)" : ")"));
+    }
+
+    /** Live-update how long a very-close person must stay close before CRITICAL (0 = immediate). */
+    public void setCriticalDwell(int seconds) {
+        SeverityClassifier.setCriticalDwellMs(Math.max(0, seconds) * 1000L);
+        logger.info("Critical dwell set to " + seconds + "s");
     }
     
     /**
