@@ -116,6 +116,20 @@ public class ImpactClipWiringContractTest {
         int end = s.indexOf("\n    }", fn);
         assertTrue("the scenery latch loop runs under the lock",
                 s.substring(fn, end).contains("synchronized (impactEvidenceLock)"));
+        // The capture is coherent: the ACTOR LIST and the frozen evidence come from
+        // one lock acquisition (captureActorsWithImpactEvidence), not two separate
+        // reads that a concurrent AI-thread publish can interleave.
+        assertTrue("the finalizer captures actors and evidence atomically",
+                s.contains("captureActorsWithImpactEvidence"));
+        int cap = s.indexOf("private java.util.List<Actor> captureActorsWithImpactEvidence(");
+        int capEnd = s.indexOf("\n    }", cap);
+        String capBody = s.substring(cap, capEnd);
+        assertTrue("the capture takes the same lock as the AI-thread publish",
+                capBody.contains("synchronized (impactEvidenceLock)"));
+        assertTrue("the capture reads lastActors inside the lock",
+                capBody.contains("lastActors"));
+        assertTrue("the capture freezes inside the same acquisition",
+                capBody.contains("freeze()"));
     }
 
     @Test

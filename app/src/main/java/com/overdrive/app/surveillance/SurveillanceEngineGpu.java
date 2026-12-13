@@ -6586,13 +6586,14 @@ public class SurveillanceEngineGpu {
                                     qH,
                                     recordingStartWall,
                                     obsWallMs);
-                            lastActors = actorSnapshot;
-                            // Latch the event-level peak severity so the two
-                            // Telegram stages gate on the worst the event ever
-                            // reached, not whatever happens to be in lastActors
-                            // at stop time (which TTL-prunes departed actors).
-                            updateEventPeakSeverity(actorSnapshot, generationAtSchedule);
-                            // Forward to thumbnail buffer so it can capture the peak-severity frame.
+                            // lastActors and the latch publish together under
+                            // impactEvidenceLock, so the finalizer's coherent capture
+                            // (captureActorsWithImpactEvidence) can never mix an older
+                            // actor list with a newer mover count, or the reverse.
+                            synchronized (impactEvidenceLock) {
+                                lastActors = actorSnapshot;
+                                updateEventPeakSeverity(actorSnapshot, generationAtSchedule);
+                            }                            // Forward to thumbnail buffer so it can capture the peak-severity frame.
                             // Block C wires this; safe no-op if buffer not yet attached.
                             if (thumbnailBuffer != null && cropData != null) {
                                 // MOTION-GROUNDED STATICNESS (hero selection).
@@ -8927,6 +8928,19 @@ public class SurveillanceEngineGpu {
      * sidecar that matched neither moment). The caller captures this together with its
      * actor copy.
      */
+    /** The finalizer's coherent capture: the actor list and the frozen evidence from
+     *  the same instant, taken under the lock the AI thread publishes both under, so a
+     *  closed segment's sidecar never mixes a stale actor list with a newer mover
+     *  count (or the reverse). */
+    private java.util.List<Actor> captureActorsWithImpactEvidence(
+            com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[] out) {
+        synchronized (impactEvidenceLock) {
+            java.util.List<Actor> actors = lastActors;
+            out[0] = eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
+            return actors;
+        }
+    }
+
     private com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence
     freezeImpactEvidence() {
         // Under the same lock as the AI thread's observe/latch writes, so the frozen
@@ -11374,7 +11388,10 @@ public class SurveillanceEngineGpu {
                     // collector restarts for N+1.
                     final long closedSegmentStartMs =
                             timelineCollector.getRecordingStartTimeMs();
-                    final java.util.List<Actor> closedSegmentActors = lastActors;
+                    final com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[] frozenOut =
+                            new com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[1];
+                    final java.util.List<Actor> closedSegmentActors =
+                            captureActorsWithImpactEvidence(frozenOut);
 
                     // Re-point the event file INLINE so subsequent observe()
                     // calls attribute to N+1. Cheap (no I/O).
@@ -11413,7 +11430,7 @@ public class SurveillanceEngineGpu {
                                 /* syncHero = */ false,
                                 /* timelineGen = */ timelineGen,
                                 snapshotSceneryIds(closedSegmentActors),
-                                eventTriggerWasImpact ? freezeImpactEvidence() : null);
+                                frozenOut[0]);
                     }
 
                     // Restart timeline collection for segment N+1 (after the
@@ -11945,7 +11962,10 @@ public class SurveillanceEngineGpu {
         // the clears below: finalNotificationActors() reads lastActors, and
         // snapshotSceneryIds() reads the thumbnail buffer's staticness
         // verdicts, which thumbnailBuffer.clear() wipes.
-        final java.util.List<Actor> stoppingActors = lastActors;
+        final com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[] stoppingFrozenOut =
+                new com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[1];
+        final java.util.List<Actor> stoppingActors =
+                captureActorsWithImpactEvidence(stoppingFrozenOut);
         final java.util.List<Actor> stoppingNotifActors = finalNotificationActors();
         final java.util.Set<Long> stoppingSceneryIds = snapshotSceneryIds(stoppingNotifActors);
         // Final-segment anchor for the metadata flush, frozen before a later
@@ -12032,7 +12052,7 @@ public class SurveillanceEngineGpu {
                     stoppingSegmentStartMs, stoppingSlots, /* syncHero = */ true,
                     /* timelineGen (audit R11-4) = */ stoppingTimelineGen,
                     stoppingSceneryIds,
-                    stoppingFile != null && eventTriggerWasImpact ? freezeImpactEvidence() : null);
+                    stoppingFrozenOut[0]);
 
             // Two-stage notification: replace the "Recording in progress…"
             // banner that fired at recording start with the rich threat
