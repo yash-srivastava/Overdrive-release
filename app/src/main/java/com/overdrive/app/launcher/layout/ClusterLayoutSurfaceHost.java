@@ -364,6 +364,8 @@ public final class ClusterLayoutSurfaceHost {
                 if (window == null) throw new IllegalStateException("display_window_manager_unavailable");
                 view = new SurfaceView(displayContext);
                 view.getHolder().setFixedSize(rect.width(), rect.height());
+                // The app overlay is see-through wherever the app draws nothing, on this backend too.
+                if (appOverlay) view.getHolder().setFormat(PixelFormat.TRANSLUCENT);
                 holderCallback = new SurfaceHolder.Callback() {
                     @Override public void surfaceCreated(SurfaceHolder holder) { surfaceReady(holder); }
                     @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
@@ -378,7 +380,8 @@ public final class ClusterLayoutSurfaceHost {
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.OPAQUE);
+                                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                        appOverlay ? PixelFormat.TRANSLUCENT : PixelFormat.OPAQUE);
                 params.setTitle(name);
                 params.packageName = SHELL_PACKAGE;
                 params.gravity = Gravity.TOP | Gravity.LEFT;
