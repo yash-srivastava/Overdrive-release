@@ -95,6 +95,8 @@ public class ImpactClipSeverityTest {
     @Test
     public void departedNoticeMoverStillMakesImpactCritical() {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        // Two mover-qualifying snapshots: one alone can be an occlusion artifact over a parked car.
+        evidence.observe(Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true)));
         evidence.observe(Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true)));
         // The mover left and its track was pruned: the final actor list no longer has it.
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
@@ -139,6 +141,7 @@ public class ImpactClipSeverityTest {
                 0.8f,
                 10, 10, 20, 20, 320, 240, 0, 10, 10, 20, 20, 0);
         evidence.observe(Arrays.asList(mover));
+        evidence.observe(Arrays.asList(mover));
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
     }
@@ -163,6 +166,7 @@ public class ImpactClipSeverityTest {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         Actor neighbour = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
         evidence.observe(Arrays.asList(neighbour));
+        evidence.observe(Arrays.asList(neighbour));
         evidence.latchScenery(neighbour.actorId);
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
@@ -177,6 +181,7 @@ public class ImpactClipSeverityTest {
         // must count again from the FIRST mover-qualifying observation, not stay latched.
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         Actor neighbour = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(neighbour));
         evidence.observe(Arrays.asList(neighbour));
         evidence.latchScenery(neighbour.actorId);
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
