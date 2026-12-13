@@ -8332,8 +8332,8 @@ public class PanoramicCameraGpu {
                     long[] cad = cadenceGate.drainCounts();
                     if (cad[1] > 0) {
                         logger.info("Even cadence: used " + cad[0] + ", returned " + cad[1]
-                            + " camera frames (target=" + targetFps + ", HAL="
-                            + halFpsFor(targetFps) + ")");
+                            + " camera frames" + (cad[2] > 0 ? ", kept the grid through " + cad[2] + " late ones" : "")
+                            + " (target=" + targetFps + ", HAL=" + halFpsFor(targetFps) + ")");
                     }
                 }
 
