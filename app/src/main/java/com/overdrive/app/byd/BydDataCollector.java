@@ -17926,11 +17926,17 @@ public class BydDataCollector {
     }
 
     /**
-     * Rear power write with readback verification (up to 3 attempts). Success
-     * is reported only when a write was accepted (rc 0) AND the getter
-     * readback matches — a state that already reads as wanted with every write
-     * refused still reports failure.
+     * Rear power write with readback verification. Observed live on the M6:
+     * writes are accepted instantly (rc 0) but the power readback needs
+     * 10-25 s to settle, bouncing through transient values meanwhile — so a
+     * match only counts when seen on TWO consecutive 2 s polls (stability
+     * rule), inside a ~26 s budget with the write repeated every 8 s.
+     * Success is still reported only for accepted-write plus stable readback.
      */
+    private static final long REAR_POWER_VERIFY_MS = 24_000L;
+    private static final long REAR_POWER_POLL_MS = 2_000L;
+    private static final long REAR_POWER_REWRITE_MS = 8_000L;
+
     public boolean setRearAcPower(boolean on) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
         int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
@@ -17940,23 +17946,31 @@ public class BydDataCollector {
         }
         int value = on ? 0 : 1;
         int want = on ? 1 : 0;
+        long start = android.os.SystemClock.elapsedRealtime();
+        long nextWrite = 0;
         boolean accepted = false;
-        for (int i = 0; i < 3; i++) {
-            int rc = writeRearAcRaw(id, value);
-            int readback = readRearAcPowerNow();
-            logger.info("setRearAcPower on=" + on + " attempt=" + i
-                    + " rc=" + rc + " readback=" + readback);
-            if (rc == 0) accepted = true;
-            if (rc != 0) {
-                if (!sleepQuiet(800)) return false;
-                continue;
+        int stable = 0;
+        while (android.os.SystemClock.elapsedRealtime() - start < REAR_POWER_VERIFY_MS) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= nextWrite) {
+                int rc = writeRearAcRaw(id, value);
+                if (rc == 0) accepted = true;
+                logger.info("setRearAcPower on=" + on + " rc=" + rc + " accepted=" + accepted);
+                nextWrite = now + REAR_POWER_REWRITE_MS;
             }
-            if (!sleepQuiet(1200)) return false;
-            if (readRearAcPowerNow() == want) return true;
+            int readback = readRearAcPowerNow();
+            if (accepted && readback == want) {
+                if (++stable >= 2) {
+                    logger.info("setRearAcPower on=" + on + " stable readback confirmed");
+                    return true;
+                }
+            } else {
+                stable = 0;
+            }
+            if (!sleepQuiet(REAR_POWER_POLL_MS)) return false;
         }
-        boolean ok = accepted && readRearAcPowerNow() == want;
-        logger.info("setRearAcPower on=" + on + " final accepted=" + accepted + " ok=" + ok);
-        return ok;
+        logger.info("setRearAcPower on=" + on + " timeout accepted=" + accepted);
+        return false;
     }
 
     /**
