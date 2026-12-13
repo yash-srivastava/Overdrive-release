@@ -233,6 +233,9 @@
 -keep class com.overdrive.app.audio.VoiceFrontend {
     native <methods>;
 }
+-keep class com.overdrive.app.daemon.CpuAffinity {
+    native <methods>;
+}
 # JNI method names must match native function signatures exactly
 -keepclasseswithmembernames class * {
     native <methods>;
