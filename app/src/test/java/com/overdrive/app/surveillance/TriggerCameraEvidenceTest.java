@@ -103,6 +103,37 @@ public class TriggerCameraEvidenceTest {
     }
 
     @Test
+    public void farVehicleOnTheTriggerCameraDoesNotCancelTheFloor() {
+        // Passing traffic at the back of the trigger camera's frame is the noise the
+        // floor exists to stop: it must not cancel the ALERT for unseen motion at the car.
+        TriggerCameraEvidence ev = new TriggerCameraEvidence();
+        ev.observe(vehicle(7, FRONT, Actor.Proximity.FAR, false, true));
+        assertEquals(0, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
+        // The same vehicle closer in is real evidence again.
+        ev.observe(vehicle(7, FRONT, Actor.Proximity.MID, false, true));
+        assertEquals(1, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(NOTICE, floor(ev, FRONT, NO_SCENERY));
+    }
+
+    @Test
+    public void sceneryVerdictSeenMidEventOutlivesTheBufferWindow() {
+        // The hero buffer's verdict window is replaced on every rotation. A mover the
+        // buffer once judged scenery must stay excluded even when, at finalization,
+        // the buffer no longer holds the id: re-consulting would resurrect it as
+        // classified evidence and cancel the floor without any new motion evidence.
+        TriggerCameraEvidence ev = new TriggerCameraEvidence();
+        ev.observe(vehicle(7, FRONT, false));
+        ev.latchScenery(7L);
+        Set<Long> scenery = new HashSet<>(Collections.singleton(7L));
+        assertEquals(0, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
+        // The passed set from the expired buffer no longer names the id either.
+        assertEquals(0, ev.actors(FRONT, scenery));
+        assertEquals(ALERT, floor(ev, FRONT, scenery));
+    }
+
+    @Test
     public void clearResetsTheEvent() {
         TriggerCameraEvidence ev = new TriggerCameraEvidence();
         ev.observe(vehicle(7, FRONT, false));
@@ -127,7 +158,12 @@ public class TriggerCameraEvidenceTest {
     }
 
     private static Actor vehicle(long id, int cameraMask, boolean staticForTimeline, boolean confirmed) {
-        return actor(id, Actor.ClassGroup.VEHICLE, cameraMask, staticForTimeline, confirmed);
+        return vehicle(id, cameraMask, Actor.Proximity.CLOSE, staticForTimeline, confirmed);
+    }
+
+    private static Actor vehicle(long id, int cameraMask, Actor.Proximity proximity,
+                                 boolean staticForTimeline, boolean confirmed) {
+        return actor(id, Actor.ClassGroup.VEHICLE, cameraMask, proximity, staticForTimeline, confirmed);
     }
 
     private static Actor person(long id, int cameraMask, boolean confirmed) {
@@ -136,8 +172,13 @@ public class TriggerCameraEvidenceTest {
 
     private static Actor actor(long id, Actor.ClassGroup group, int cameraMask,
                                boolean staticForTimeline, boolean confirmed) {
+        return actor(id, group, cameraMask, Actor.Proximity.CLOSE, staticForTimeline, confirmed);
+    }
+
+    private static Actor actor(long id, Actor.ClassGroup group, int cameraMask,
+                               Actor.Proximity proximity, boolean staticForTimeline, boolean confirmed) {
         return new Actor(id, group, 1, 1000, 0, 1000, cameraMask,
-                Actor.Proximity.CLOSE, Actor.Proximity.CLOSE, Actor.Trend.STABLE,
+                proximity, proximity, Actor.Trend.STABLE,
                 staticForTimeline, staticForTimeline, !staticForTimeline, true, confirmed,
                 NOTICE, 1000, 1000, 0.8f,
                 10, 10, 20, 20, 320, 240, 0, 10, 10, 20, 20, 0);

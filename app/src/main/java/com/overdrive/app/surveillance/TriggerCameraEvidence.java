@@ -23,22 +23,30 @@ final class TriggerCameraEvidence {
 
     /** actorId -> cameras it was seen on (bits 0-3), plus {@link #PERSON_BIT} for a confirmed person. */
     private final Map<Long, Integer> seen = new ConcurrentHashMap<>();
+    /** Ids the hero buffer ever judged scenery this event, latched permanently: the buffer's
+     * verdict window is replaced on every rotation, so re-consulting it at finalization would
+     * resurrect an expired id as classified evidence and cancel the floor without any new
+     * motion evidence. */
+    private final Set<Long> sceneryEver = ConcurrentHashMap.newKeySet();
 
     /**
      * Applies the same filters as the final-notification count loops: static non-persons,
-     * unconfirmed persons and low-confidence far NOTICE objects are not classified evidence,
-     * and a non-person counts only when confirmed — the mover rule the impact severity
-     * uses, so a one-frame vehicle flicker on the trigger camera cannot cancel the floor.
-     * A non-person that later turns static or low-confidence is dropped again, so the
-     * verdict is the last one the tracker reached, as it was when the loops read the
-     * live snapshot.
+     * unconfirmed actors, low-confidence far NOTICE objects and FAR non-persons are not
+     * classified evidence, and a non-person counts only when confirmed — the mover rule the
+     * impact severity uses, so a one-frame vehicle flicker on the trigger camera cannot
+     * cancel the floor. FAR non-persons are excluded because passing traffic at the back
+     * of the trigger camera's frame is exactly the noise the floor exists to stop; a
+     * person is kept at any proximity (a confirmed person on the trigger camera is the
+     * threat the floor protects). A non-person that later turns static or low-confidence
+     * is dropped again, so the verdict is the last one the tracker reached.
      */
     void observe(Actor a) {
         if (a == null) return;
         boolean person = a.classGroup == Actor.ClassGroup.PERSON;
         boolean counts = person
                 ? a.confirmed
-                : a.confirmed && !a.isStaticForTimeline && !Actor.suppressFromSummary(a);
+                : a.confirmed && !a.isStaticForTimeline && !Actor.suppressFromSummary(a)
+                        && a.peakProximity != Actor.Proximity.FAR;
         if (!counts) {
             if (!person) seen.remove(a.actorId);
             return;
@@ -47,8 +55,19 @@ final class TriggerCameraEvidence {
         if (bits != 0) seen.merge(a.actorId, bits, (old, add) -> old | add);
     }
 
+    /** Latches a hero-buffer scenery verdict for {@code id} for the rest of the event. */
+    void latchScenery(long id) {
+        sceneryEver.add(id);
+    }
+
+    /** Ids latched as scenery, for the final scenery snapshot. */
+    java.util.Set<Long> sceneryEverIds() {
+        return sceneryEver;
+    }
+
     void clear() {
         seen.clear();
+        sceneryEver.clear();
     }
 
     /** Non-person ids latched so far, so the caller can ask the hero buffer whether they are scenery. */
@@ -77,8 +96,9 @@ final class TriggerCameraEvidence {
         return false;
     }
 
-    private static boolean counts(Map.Entry<Long, Integer> e, int triggerQuadMask, Set<Long> sceneryIds) {
+    private boolean counts(Map.Entry<Long, Integer> e, int triggerQuadMask, Set<Long> sceneryIds) {
         return NotificationGate.seenOnTriggerCamera(e.getValue() & CAMERA_BITS, triggerQuadMask)
+                && !sceneryEver.contains(e.getKey())
                 && (sceneryIds == null || !sceneryIds.contains(e.getKey()));
     }
 }
