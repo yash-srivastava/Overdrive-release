@@ -17912,7 +17912,13 @@ public class BydDataCollector {
             int dev = ((Number) devType).intValue();
             Object r = mgr.getClass().getMethod("setInt", int.class, int.class, int.class)
                     .invoke(mgr, dev, featureId, value);
-            return (r instanceof Integer) ? (Integer) r : 0;
+            // Only an Integer result is meaningful (0 = accepted). Anything else —
+            // null, Boolean, unexpected type — is a local failure, never success.
+            if (!(r instanceof Integer)) {
+                logger.debug("writeRearAcRaw non-Integer result: " + r);
+                return Integer.MIN_VALUE;
+            }
+            return (Integer) r;
         } catch (Throwable t) {
             logger.debug("writeRearAcRaw failed: " + t.getMessage());
             return Integer.MIN_VALUE;
