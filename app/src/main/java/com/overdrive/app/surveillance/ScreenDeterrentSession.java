@@ -99,7 +99,9 @@ final class ScreenDeterrentSession {
         shown = false;
         if (!motionOwned) return;
         if (wasShown) lastEndMs = now;
-        cutByCap = natural && wasShown && capMs > 0 && now >= startMs + capMs
+        // The session's final deadline, not the teardown time: a tail that ended just before the
+        // cap must not count as cut by it.
+        cutByCap = natural && wasShown && capMs > 0 && deadlineMs.get() >= startMs + capMs
                 && claimEpoch == resetEpoch;
     }
 
