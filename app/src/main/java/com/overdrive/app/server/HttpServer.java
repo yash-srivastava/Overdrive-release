@@ -1153,6 +1153,14 @@ public class HttpServer {
                 client.close();
                 return;
             }
+            boolean manualWifiRequest = WifiClientApiHandler.isManualPath(pathOnly);
+            if (manualWifiRequest && (method.equals("OPTIONS")
+                    || !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader))) {
+                HttpResponse.sendJsonNoCors(out, 403,
+                        "{\"success\":false,\"error\":\"Forbidden origin\"}");
+                client.close();
+                return;
+            }
             boolean genAiRequest = GenAiRequestSecurity.isGenAiPath(pathOnly);
             if (genAiRequest && !GenAiRequestSecurity.isAllowedOrigin(
                     originHeader, hostHeader, forwardedHostHeader)) {
@@ -2361,7 +2369,8 @@ public class HttpServer {
         }
 
         // The car's Wi-Fi client radio for the web dashboard (separate from the hotspot).
-        if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")) {
+        if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")
+                || WifiClientApiHandler.isManualPath(path)) {
             return WifiClientApiHandler.handle(method, path, body, out);
         }
 
