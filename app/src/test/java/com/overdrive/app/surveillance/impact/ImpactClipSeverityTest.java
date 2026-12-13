@@ -112,6 +112,38 @@ public class ImpactClipSeverityTest {
     }
 
     @Test
+    public void sceneryVerdictSeenMidEventOutlivesTheBufferWindow() {
+        // The hero buffer's verdict window is replaced on every rotation. A mover the
+        // buffer once judged scenery must stay excluded even when, at finalization,
+        // the buffer no longer holds the id (an expired verdict must not resurrect it
+        // as a close mover and flip the clip to CRITICAL).
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor parked = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true);
+        evidence.observe(Arrays.asList(parked));
+        evidence.latchScenery(parked.actorId);
+        // Finalization: the passed set no longer contains the id (buffer window moved on).
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        // A different id never latched as scenery still counts.
+        Actor mover = new Actor(
+                2L, Actor.ClassGroup.VEHICLE,
+                1_000L, 2_000L,
+                0L, 1_000L,
+                1,
+                Actor.Proximity.CLOSE, Actor.Proximity.CLOSE,
+                Actor.Trend.STABLE,
+                false, false,
+                true, true, true,
+                Actor.Severity.NOTICE,
+                1_500L, 500L,
+                0.8f,
+                10, 10, 20, 20, 320, 240, 0, 10, 10, 20, 20, 0);
+        evidence.observe(Arrays.asList(mover));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+    }
+
+    @Test
     public void evidenceIgnoresFlickersStaticsFarActorsAndAnimals() {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         evidence.observe(Arrays.asList(

@@ -1487,6 +1487,18 @@ public class SurveillanceEngineGpu {
         // scalar peak) into the next event's freshly-cleared summary.
         if (recordingGeneration.get() != gen) return;
         eventCloseEvidence.observe(snapshot);
+        // Latch hero-buffer scenery verdicts now, while the buffer still holds them:
+        // its window is replaced on every rotation, so a final-time re-consult would
+        // resurrect an expired id as a close mover (false CRITICAL).
+        ThumbnailBuffer tbSnap = thumbnailBuffer;
+        if (tbSnap != null) {
+            for (Actor a : snapshot) {
+                if (a != null && a.classGroup != Actor.ClassGroup.PERSON
+                        && tbSnap.isActorStaticNonThreat(a.actorId)) {
+                    eventCloseEvidence.latchScenery(a.actorId);
+                }
+            }
+        }
         Actor.Severity max = eventPeakSeverity;
         for (Actor a : snapshot) {
             // Latch that a PERSON was YOLO-classified at all this event — a hard

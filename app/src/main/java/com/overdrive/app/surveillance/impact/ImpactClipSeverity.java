@@ -89,6 +89,10 @@ public final class ImpactClipSeverity {
      */
     public static final class CloseEvidence {
         private final Set<Long> moverIds = ConcurrentHashMap.newKeySet();
+        /** Ids the hero buffer ever judged scenery this event, latched permanently: the
+         * buffer's verdict window is replaced on every rotation, so re-consulting it at
+         * finalization would resurrect an expired id as a close mover (false CRITICAL). */
+        private final Set<Long> sceneryIds = ConcurrentHashMap.newKeySet();
         private volatile boolean person;
 
         public void observe(List<Actor> actors) {
@@ -103,8 +107,14 @@ public final class ImpactClipSeverity {
             }
         }
 
+        /** Latches a hero-buffer scenery verdict for {@code id} for the rest of the event. */
+        public void latchScenery(long id) {
+            sceneryIds.add(id);
+        }
+
         public void reset() {
             moverIds.clear();
+            sceneryIds.clear();
             person = false;
         }
 
@@ -113,9 +123,15 @@ public final class ImpactClipSeverity {
             return moverIds;
         }
 
+        /** Scenery verdicts latched while the buffer still held them. */
+        public Set<Long> sceneryEverIds() {
+            return sceneryIds;
+        }
+
         boolean hasCloseOccupant(Set<Long> sceneryIds) {
             if (person) return true;
             for (Long id : moverIds) {
+                if (this.sceneryIds.contains(id)) continue;
                 if (sceneryIds == null || !sceneryIds.contains(id)) return true;
             }
             return false;

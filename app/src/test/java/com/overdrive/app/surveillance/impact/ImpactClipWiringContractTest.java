@@ -58,6 +58,21 @@ public class ImpactClipWiringContractTest {
     }
 
     @Test
+    public void telegramFinalMessageCarriesTheImpactCaption() throws IOException {
+        // The Telegram caption must switch to the impact text under the same rule as
+        // the push (impact trigger, no classified threat after the scenery demotion),
+        // and the daemon must read the flag from the IPC command.
+        String engine = read(ENGINE);
+        String notifier = read("app/src/main/java/com/overdrive/app/telegram/TelegramNotifier.java");
+        String daemon = read("app/src/main/java/com/overdrive/app/daemon/TelegramBotDaemon.java");
+        assertTrue(engine.contains("eventTriggerWasImpact && threat == null);"));
+        assertTrue(notifier.contains("if (impactCaption) cmd.put(\"impactCaption\", true);"));
+        assertTrue(daemon.contains("cmd.optBoolean(\"impactCaption\", false)"));
+        assertTrue(daemon.contains("tr(\"motion.title.impact\", tierIcon)"));
+        assertTrue(daemon.contains("tr(\"motion.body.impact\")"));
+    }
+
+    @Test
     public void bothFinalNotificationPathsApplyTheImpactSeverity() throws IOException {
         // #2167's rebase lands exactly on these two lines: resolving a conflict on its
         // side must not silently drop the impact rule from either final path.
