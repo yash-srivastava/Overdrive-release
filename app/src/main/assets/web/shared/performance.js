@@ -160,8 +160,10 @@ BYD.performance = {
         }
         window.addEventListener('hashchange', function () {
             self._openSohFix();
+            self._openBatt12vDeepLink();
         });
         this._openSohFix();
+        this._openBatt12vDeepLink();
         this.syncViewLifecycle();
 
         window.addEventListener('resize', () => this.resizeCharts());
@@ -2916,6 +2918,34 @@ BYD.performance = {
                 BYD.core.showToast(
                     BYD.i18n.t('soh.observed_value_failed', { error: self._errorText(e) }),
                     'warning');
+            }
+        });
+    },
+
+    /**
+     * Deep link from the native Diagnostics 12V tile (/performance#batt12v):
+     * Battery tab + scroll to the 12V history card (same chart/API as phone).
+     */
+    _openBatt12vDeepLink() {
+        if (window.location.hash !== '#batt12v') return;
+        const batteryTab = document.querySelector('.bottom-tab[data-tab-target="battery"]');
+        if (batteryTab && this._detectActiveTab() !== 'battery') {
+            batteryTab.click();
+        } else if (this._shouldRunBatteryReports()) {
+            this.fetchBatteryHealth();
+        }
+        var self = this;
+        setTimeout(function () { self._scrollToBatt12vCard(); }, 0);
+    },
+
+    _scrollToBatt12vCard: function () {
+        if (window.location.hash !== '#batt12v') return;
+        requestAnimationFrame(function () {
+            var card = document.getElementById('voltageChartCard');
+            if (card && card.scrollIntoView) {
+                try { card.scrollIntoView(true); } catch (_) {
+                    card.scrollIntoView();
+                }
             }
         });
     },

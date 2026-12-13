@@ -1083,6 +1083,9 @@
     <string name="diagnostics_health_storage">אחסון</string>
     <string name="diagnostics_health_camera">מצלמה</string>
     <string name="diagnostics_health_battery">סוללה</string>
+    <string name="diagnostics_health_aux12v">מצבר 12V</string>
+    <string name="diagnostics_aux12v_warning">מצבר 12V חלש</string>
+    <string name="diagnostics_aux12v_value_volts">%1$.1f V</string>
     <string name="diagnostics_metric_pending">—</string>
     <string name="diagnostics_metric_online">מקוון</string>
     <string name="diagnostics_network_tunnel_label">מנהרה (Tunnel) · %1$s</string>

@@ -1707,6 +1707,9 @@
     <string name="diagnostics_health_storage">Storage</string>
     <string name="diagnostics_health_camera">Camera</string>
     <string name="diagnostics_health_battery">Battery</string>
+    <string name="diagnostics_health_aux12v">12V battery</string>
+    <string name="diagnostics_aux12v_warning">Low voltage</string>
+    <string name="diagnostics_aux12v_value_volts">%1$.1f V</string>
     <string name="diagnostics_metric_pending">—</string>
     <string name="diagnostics_metric_online">Online</string>
     <!-- Network tile: bottom line tunnel state (e.g. "Tunnel · Online"). %1$s is one of
