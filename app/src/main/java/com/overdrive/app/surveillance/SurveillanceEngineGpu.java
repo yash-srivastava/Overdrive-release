@@ -13231,8 +13231,10 @@ public class SurveillanceEngineGpu {
         if (recording) return "confirmed motion (event recording)";
         long last = lastConfirmedMotionElapsedMs;
         if (last <= 0) return "no confirmed motion";
-        long heldS = Math.max(0L, android.os.SystemClock.elapsedRealtime() - last) / 1000L;
-        return "held " + heldS + " s after the last motion";
+        long sinceS = Math.max(0L, android.os.SystemClock.elapsedRealtime() - last) / 1000L;
+        return holdsFullRate()
+                ? "confirmed motion " + sinceS + " s ago (event ended)"
+                : "held " + sinceS + " s after the last motion";
     }
 
     /** A quiet run this long may have put RMM in the quiet tier (#174); its end must reconcile. */
