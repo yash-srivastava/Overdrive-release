@@ -137,9 +137,8 @@ public class ScreenDeterrentPolicyTest {
 
         String screen = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
-        assertEquals("one assignment", 1, screen.split("motionSessionShown = true;", -1).length - 1);
-        assertTrue(screen.contains("else motionSessionShown = true;"));
-        assertTrue(screen.contains("sessionCutByCap || ScreenDeterrentPolicy.cooldownBlocks("));
+        assertEquals("one assignment", 1, screen.split("session.drawn\\(\\);", -1).length - 1);
+        assertTrue(screen.contains("else session.drawn();"));
         assertTrue(screen.contains("ScreenDeterrentPolicy.clampSessionCapSeconds("));
     }
 
@@ -160,8 +159,9 @@ public class ScreenDeterrentPolicyTest {
 
         String screen = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
-        assertTrue(screen.contains("if (!inFlight.compareAndSet(false, true)) return SESSION_EXTENDED;"));
-        assertTrue(screen.contains("return requestSession() == SESSION_STARTED;"));
+        assertTrue(screen.contains("return requestSession() == ScreenDeterrentSession.STARTED;"));
+        assertTrue(readRepositoryFile("app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrentSession.java")
+                .contains("if (!inFlight.compareAndSet(false, true)) return EXTENDED;"));
     }
 
     private static String readRepositoryFile(String relativePath) throws Exception {

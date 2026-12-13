@@ -149,16 +149,10 @@ public final class ScreenDeterrent {
     private volatile int hotCacheDurationSec = DEFAULT_DURATION_SEC;
     private volatile String hotCacheTrigger = "any";
     private volatile String hotCacheZone = "follow";
-    private volatile long hotCacheMaxSessionMs = 0;
-    private volatile long hotCacheCooldownMs = 0;
 
-    /** Start of the current motion session, and end of the last one that was shown (elapsedRealtime). */
-    private volatile long sessionStartElapsedMs = 0;
-    private volatile long lastSessionEndElapsedMs = 0;
-    private volatile boolean motionSessionShown = false;
-    /** Last motion call, and whether the cap cut the last session short while motion went on. */
-    private volatile long lastMotionElapsedMs = 0;
-    private volatile boolean sessionCutByCap = false;
+    /** Session cap, pause and restart bookkeeping for motion sessions. */
+    private final ScreenDeterrentSession session =
+            new ScreenDeterrentSession(inFlight, extendDeadlineElapsedMs);
 
     // Throttle for the "no daemon context" warning. Without this, sustained
     // motion produced one log line per millisecond because cleanup()
@@ -222,10 +216,11 @@ public final class ScreenDeterrent {
             hotCacheDurationSec = Math.max(3, Math.min(30, sec));
             hotCacheTrigger = s.optString("screenDeterrentTrigger", "any");
             hotCacheZone = s.optString("screenDeterrentZone", "follow");
-            hotCacheMaxSessionMs = ScreenDeterrentPolicy.clampSessionCapSeconds(
-                    s.optInt("screenDeterrentMaxSessionSeconds", 0)) * 1000L;
-            hotCacheCooldownMs = ScreenDeterrentPolicy.clampLimitSeconds(
-                    s.optInt("screenDeterrentCooldownSeconds", 0)) * 1000L;
+            session.configure(
+                    ScreenDeterrentPolicy.clampSessionCapSeconds(
+                            s.optInt("screenDeterrentMaxSessionSeconds", 0)) * 1000L,
+                    ScreenDeterrentPolicy.clampLimitSeconds(
+                            s.optInt("screenDeterrentCooldownSeconds", 0)) * 1000L);
             appAwakeAbortElapsedMs = s.optLong("screenDeterrentCarAwakeElapsedMs", 0L);
         } catch (Throwable ignored) {
             // Keep last known good values on read failure.
@@ -439,27 +434,19 @@ public final class ScreenDeterrent {
      */
     public boolean onMotionDetected(boolean sawPerson, boolean sawMovingObject, float nearestRow) {
         // A session cut by the cap stays blocked until motion has cleared for the tail duration.
-        long nowMs = SystemClock.elapsedRealtime();
-        long prevMotionMs = lastMotionElapsedMs;
-        lastMotionElapsedMs = nowMs;
-        sessionCutByCap = ScreenDeterrentPolicy.capRestartBlocks(
-                sessionCutByCap, nowMs, prevMotionMs, hotCacheDurationSec * 1000L);
+        session.noteMotion(SystemClock.elapsedRealtime(), hotCacheDurationSec * 1000L);
         if (!ScreenDeterrentPolicy.evidenceAllows(hotCacheTrigger, hotCacheZone,
                 sawPerson, sawMovingObject, nearestRow)) {
             return false;
         }
-        return requestSession() == SESSION_STARTED;
+        return requestSession() == ScreenDeterrentSession.STARTED;
     }
 
-    private static final int SESSION_OFF = 0;
-    private static final int SESSION_EXTENDED = 1;
-    private static final int SESSION_STARTED = 2;
-
     private int requestSession() {
-        if (!hotCacheEnabled) return SESSION_OFF;
+        if (!hotCacheEnabled) return ScreenDeterrentSession.OFF;
         // DI5 owner present: surveillance keeps running there, so stay quiet (logged on the edge).
-        if (diLink5CarAwake) return SESSION_OFF;
-        if (diLink5OwnerAtCar) return SESSION_OFF;
+        if (diLink5CarAwake) return ScreenDeterrentSession.OFF;
+        if (diLink5OwnerAtCar) return ScreenDeterrentSession.OFF;
 
         // SAFETY (deterrent-while-driving): the deterrent renders a full-screen
         // SurfaceControl layer at z=Integer.MAX_VALUE that occludes the ENTIRE
@@ -473,38 +460,19 @@ public final class ScreenDeterrent {
         // an unknown or stale state fails closed.
         if (isAccUnsafe()) {
             logger.warn("Screen deterrent suppressed — ACC is ON or unknown");
-            return SESSION_OFF;
+            return ScreenDeterrentSession.OFF;
         }
 
-        long now = SystemClock.elapsedRealtime();
-        boolean sessionOpen = inFlight.get();
-        if (!sessionOpen && (sessionCutByCap || ScreenDeterrentPolicy.cooldownBlocks(
-                now, lastSessionEndElapsedMs, hotCacheCooldownMs))) {
-            return SESSION_OFF;
-        }
-        // One continuous session never outlasts the user's cap, however long motion goes on.
-        long wantedDeadline = now + hotCacheDurationSec * 1000L;
-        long newDeadline = ScreenDeterrentPolicy.boundedDeadline(
-                wantedDeadline, sessionOpen ? sessionStartElapsedMs : now, hotCacheMaxSessionMs);
-        if (newDeadline < wantedDeadline) sessionCutByCap = true;
+        int claim = session.request(SystemClock.elapsedRealtime(), hotCacheDurationSec * 1000L);
+        if (claim != ScreenDeterrentSession.STARTED) return claim;
 
-        while (true) {
-            long current = extendDeadlineElapsedMs.get();
-            if (newDeadline <= current) break;
-            if (extendDeadlineElapsedMs.compareAndSet(current, newDeadline)) break;
-        }
-
-        if (!inFlight.compareAndSet(false, true)) return SESSION_EXTENDED;
-
-        sessionStartElapsedMs = now;
-        sessionCutByCap = false;
         restorePanelAfterSession = false;
         cancelled.set(false);
         if (terminalStopRequested.get()) {
             extendDeadlineElapsedMs.set(0);
             inFlight.set(false);
             terminalStopRequested.compareAndSet(true, false);
-            return SESSION_OFF;
+            return ScreenDeterrentSession.OFF;
         }
         executor.execute(() -> {
             renderThread = Thread.currentThread();
@@ -516,15 +484,11 @@ public final class ScreenDeterrent {
                 cleanup();
             }
         });
-        return SESSION_STARTED;
+        return ScreenDeterrentSession.STARTED;
     }
 
     private void cleanup() {
         clearSessionGate();
-        if (motionSessionShown) {
-            motionSessionShown = false;
-            lastSessionEndElapsedMs = SystemClock.elapsedRealtime();
-        }
 
         // Restore stealth backlight unless somebody else owns the wake (ACC-on).
         //
@@ -554,8 +518,9 @@ public final class ScreenDeterrent {
         // unbounded stack frames inside cleanup→onMotionDetected→cleanup.
         renderThread = null;
         boolean suppressRearm = terminalStopRequested.getAndSet(false);
-        if (suppressRearm || cancelled.get()
-                || isAccUnsafe()) {
+        boolean stopped = suppressRearm || cancelled.get() || isAccUnsafe();
+        session.ended(SystemClock.elapsedRealtime(), !stopped);
+        if (stopped) {
             // Clear before publishing inFlight=false. A new session that wins
             // the CAS after that point must own its own deadline; cleanup must
             // never zero it from the previous session.
@@ -637,6 +602,7 @@ public final class ScreenDeterrent {
             return com.overdrive.app.server.Messages.get("errors.surveillance_deterrent_already_active");
         }
 
+        session.beginPreview();
         restorePanelAfterSession = false;
         cancelled.set(false);
         if (terminalStopRequested.get()) {
@@ -702,7 +668,7 @@ public final class ScreenDeterrent {
     private void noteLayerDrawn() {
         java.util.concurrent.CompletableFuture<String> outcome = previewOutcome;
         if (outcome != null) outcome.complete(null);
-        else motionSessionShown = true;
+        else session.drawn();
     }
 
     private void settlePreviewOnExit() {
@@ -739,6 +705,7 @@ public final class ScreenDeterrent {
             previewDeadlineElapsedMs = 0;
             clearInputCapture();
         }
+        session.clearCapBlock();
         cancelled.set(false);
         // Force the cache scheduler to refresh on its next tick by writing
         // through the same code path (idempotent).
