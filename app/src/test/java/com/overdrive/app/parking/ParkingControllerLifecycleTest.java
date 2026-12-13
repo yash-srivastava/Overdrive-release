@@ -153,6 +153,14 @@ public class ParkingControllerLifecycleTest {
 
     @Before
     public void setUp() throws Exception {
+        // The assertions below expect the English notification copy. The daemon
+        // resolves its locale from the OS when nothing is persisted, so on a host
+        // whose language is not English (and without catalogs in the JVM) the
+        // *_one/_counts key guards read false and the fallback plural template
+        // leaks into the body ("1 vehicles came or went"). Pin the default locale
+        // so the test asserts the same strings on every machine.
+        defaultLocale = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         tmp = Files.createTempDirectory("parking-test").toFile();
         source = new FakeSource();
         env = new FakeEnv(tmp);
@@ -164,12 +172,15 @@ public class ParkingControllerLifecycleTest {
         controller.accOnSettleMs = 20L;
     }
 
+    private java.util.Locale defaultLocale;
+
     @After
     public void tearDown() {
         controller.detach();
         ParkingHooks.setListener(null);
         DetectionBaseline.setGlobalListener(null);
         ParkingController.deleteAssets(tmp);
+        if (defaultLocale != null) java.util.Locale.setDefault(defaultLocale);
     }
 
     private static boolean hasThread(String name) {

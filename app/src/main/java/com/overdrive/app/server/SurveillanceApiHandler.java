@@ -750,6 +750,10 @@ public class SurveillanceApiHandler {
         config.put("impactDeterrentAction", survConfig.optString("impactDeterrentAction", "silent"));
         config.put("screenDeterrentEnabled", survConfig.optBoolean("screenDeterrentEnabled", false));
         config.put("screenDeterrentDurationSeconds", survConfig.optInt("screenDeterrentDurationSeconds", 8));
+        config.put("screenDeterrentTrigger", survConfig.optString("screenDeterrentTrigger", "any"));
+        config.put("screenDeterrentZone", survConfig.optString("screenDeterrentZone", "follow"));
+        config.put("screenDeterrentMaxSessionSeconds", survConfig.optInt("screenDeterrentMaxSessionSeconds", 0));
+        config.put("screenDeterrentCooldownSeconds", survConfig.optInt("screenDeterrentCooldownSeconds", 0));
         config.put("screenDeterrentMessage", survConfig.optString("screenDeterrentMessage", ""));
         // ACC-OFF mode: "smart" (motion + YOLO) | "continuous" (plain rolling).
         // Branched at SurveillanceEngineGpu.enable(). Default smart.
@@ -1639,6 +1643,33 @@ public class SurveillanceApiHandler {
                     return;
                 }
                 screenDeterrentUpdates.put("screenDeterrentDurationSeconds", dur);
+            }
+
+            // Which motion may light the screen; "any" / "follow" add no filter. Invalid values are ignored.
+            String screenTrigger = configJson.optString("screenDeterrentTrigger", "");
+            if ("any".equals(screenTrigger) || "person".equals(screenTrigger)
+                    || "person_or_vehicle".equals(screenTrigger)) {
+                screenDeterrentUpdates.put("screenDeterrentTrigger", screenTrigger);
+            }
+            String screenZone = configJson.optString("screenDeterrentZone", "");
+            if ("follow".equals(screenZone) || "close".equals(screenZone)
+                    || "normal".equals(screenZone) || "extended".equals(screenZone)) {
+                screenDeterrentUpdates.put("screenDeterrentZone", screenZone);
+            }
+            // Seconds, 0 = off: longest continuous warning, and the pause before the next one.
+            // The cap takes 0 or 10-60 (the warning activity ends every session at 60 s, and a
+            // shorter cap relaunches it every few seconds); the pause takes 0-3600.
+            for (String limitKey : new String[]{"screenDeterrentMaxSessionSeconds",
+                    "screenDeterrentCooldownSeconds"}) {
+                Object limit = configJson.opt(limitKey);
+                if (limit instanceof Number && ((Number) limit).intValue() >= 0
+                        && ((Number) limit).intValue() <= 3600
+                        && ((Number) limit).intValue() == ((Number) limit).doubleValue()
+                        && (!"screenDeterrentMaxSessionSeconds".equals(limitKey)
+                            || com.overdrive.app.surveillance.ScreenDeterrentPolicy
+                                    .isValidSessionCapSeconds(((Number) limit).intValue()))) {
+                    screenDeterrentUpdates.put(limitKey, ((Number) limit).intValue());
+                }
             }
 
             if (configJson.has("screenDeterrentMessage")) {

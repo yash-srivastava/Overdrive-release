@@ -4466,9 +4466,17 @@ public class SurveillanceEngineGpu {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                     .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results));
+                            // A live session is still lighting the screen: renew the
+                            // suppression on every tick, as when onMotionDetected
+                            // reported extensions too.
+                            if (screenFired | cloudFired
+                                || ScreenDeterrent.getInstance().isSessionLive()) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -4742,9 +4750,17 @@ public class SurveillanceEngineGpu {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                     .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results));
+                            // A live session is still lighting the screen: renew the
+                            // suppression on every tick, as when onMotionDetected
+                            // reported extensions too.
+                            if (screenFired | cloudFired
+                                || ScreenDeterrent.getInstance().isSessionLive()) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -4765,9 +4781,17 @@ public class SurveillanceEngineGpu {
                         boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                 .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                         // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                        if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                        boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                deterrentNearestRow(results));
+                        // A live session is still lighting the screen: renew the
+                        // suppression on every tick, as when onMotionDetected
+                        // reported extensions too.
+                        if (screenFired | cloudFired
+                            || ScreenDeterrent.getInstance().isSessionLive()) {
                             deterrentFiredTime = now;
                         }
                     } catch (Exception e) {
@@ -4939,9 +4963,17 @@ public class SurveillanceEngineGpu {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                     .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results));
+                            // A live session is still lighting the screen: renew the
+                            // suppression on every tick, as when onMotionDetected
+                            // reported extensions too.
+                            if (screenFired | cloudFired
+                                || ScreenDeterrent.getInstance().isSessionLive()) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
