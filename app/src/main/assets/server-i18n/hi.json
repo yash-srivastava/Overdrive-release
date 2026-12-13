@@ -431,7 +431,8 @@
         "actor_camera": "{0} *{1} — {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *मोशन — {1}*",
-        "detected": "{0} *मोशन का पता चला*"
+        "detected": "{0} *मोशन का पता चला*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "बहुत करीब",
@@ -451,7 +452,10 @@
       },
       "recording_in_progress": "_रिकॉर्डिंग चल रही है_",
       "detected_at": "🕒 _{0} पर पता चला_",
-      "cleared_no_event": "✅ मोशन समाप्त — कोई घटना दर्ज नहीं हुई (गैर-वस्तु झूठे अलर्ट के रूप में फ़िल्टर किया गया)।"
+      "cleared_no_event": "✅ मोशन समाप्त — कोई घटना दर्ज नहीं हुई (गैर-वस्तु झूठे अलर्ट के रूप में फ़िल्टर किया गया)।",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *क्लिप भेजने के लिए बहुत बड़ी है*\n`{0}` ({1} MB)\nइसे डिवाइस पर देखें — यह Telegram की 50 MB सीमा से अधिक है।",

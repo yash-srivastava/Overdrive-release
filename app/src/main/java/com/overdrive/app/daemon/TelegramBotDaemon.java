@@ -3007,7 +3007,11 @@ public class TelegramBotDaemon {
         // Markdown rendering with a stray *, _, `, or [.
         String safeCamera = camera.isEmpty() ? "" : mdEscape(cameraLabel(camera));
         String title;
-        if (tierWord != null && haveActorInfo) {
+        if (cmd.optBoolean("impactCaption", false)) {
+            // The clip has no classified threat but was triggered by a parked
+            // impact: name it, like the push does, instead of the generic text.
+            title = tr("motion.title.impact", tierIcon);
+        } else if (tierWord != null && haveActorInfo) {
             title = safeCamera.isEmpty()
                     ? tr("motion.title.tier_actor", tierIcon, tierWord, primary)
                     : tr("motion.title.tier_actor_camera", tierIcon, tierWord,
@@ -3029,15 +3033,19 @@ public class TelegramBotDaemon {
 
         // ---- Body line ----
         if (finalized) {
-            String prox = proximityPhraseTelegram(closestProximity);
-            StringBuilder body = new StringBuilder();
-            if (!prox.isEmpty()) body.append(prox);
-            if (totalActors > 1) {
-                if (body.length() > 0) body.append(" · ");
-                body.append(formatTelegramCounts(personCount, vehicleCount, bikeCount, animalCount));
-            }
-            if (body.length() > 0) {
-                msg.append(body).append("\n");
+            if (cmd.optBoolean("impactCaption", false)) {
+                msg.append(tr("motion.body.impact")).append("\n");
+            } else {
+                String prox = proximityPhraseTelegram(closestProximity);
+                StringBuilder body = new StringBuilder();
+                if (!prox.isEmpty()) body.append(prox);
+                if (totalActors > 1) {
+                    if (body.length() > 0) body.append(" · ");
+                    body.append(formatTelegramCounts(personCount, vehicleCount, bikeCount, animalCount));
+                }
+                if (body.length() > 0) {
+                    msg.append(body).append("\n");
+                }
             }
         } else {
             // Start-stage: minimal "in progress" line, mirrors the PWA

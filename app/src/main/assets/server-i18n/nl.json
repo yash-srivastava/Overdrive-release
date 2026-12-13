@@ -557,7 +557,8 @@
         "actor_camera": "{0} *{1} in {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Beweging in {1}*",
-        "detected": "{0} *Beweging gedetecteerd*"
+        "detected": "{0} *Beweging gedetecteerd*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "Zeer dichtbij",
@@ -577,7 +578,10 @@
       },
       "recording_in_progress": "_Opname in uitvoering_",
       "detected_at": "🕒 _Gedetecteerd {0}_",
-      "cleared_no_event": "✅ Beweging gestopt — geen gebeurtenis opgeslagen (gefilterd als valse melding zonder echt onderwerp)."
+      "cleared_no_event": "✅ Beweging gestopt — geen gebeurtenis opgeslagen (gefilterd als valse melding zonder echt onderwerp).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *Clip te groot om te verzenden*\n`{0}` ({1} MB)\nBekijk het op het apparaat — het overschrijdt de limiet van 50 MB Telegram.",

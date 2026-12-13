@@ -554,7 +554,8 @@
         "actor_camera": "{0} *{1} في {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *الحركة في {1}*",
-        "detected": "{0} * تم اكتشاف الحركة *"
+        "detected": "{0} * تم اكتشاف الحركة *",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "قريبة جداً",
@@ -574,7 +575,10 @@
       },
       "recording_in_progress": "_التسجيل جاري_",
       "detected_at": "🕒 _تم اكتشاف {0}_",
-      "cleared_no_event": "✅ تم مسح الحركة - لا يوجد حدث مسجل (تم تصفيته كتنبيه خاطئ غير ممثل)."
+      "cleared_no_event": "✅ تم مسح الحركة - لا يوجد حدث مسجل (تم تصفيته كتنبيه خاطئ غير ممثل).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "legacy": {
       "connectivity": {

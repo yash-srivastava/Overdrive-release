@@ -418,7 +418,8 @@
         "actor_camera": "{0} *{1} ved {2}",
         "actor": "{0} *{1}*",
         "camera": "{0} *Bevegelse ved {1}*",
-        "detected": "{0} *Bevegelse oppdaget*"
+        "detected": "{0} *Bevegelse oppdaget*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "Veldig lukk",
@@ -438,7 +439,10 @@
       },
       "recording_in_progress": "_Opptak pågår_",
       "detected_at": "🕒 _Oppdaget {0}_",
-      "cleared_no_event": "✅ Bevegelse fjernet - ingen hendelse tatt opp (filtrert som en ikke-skuespiller falsk varsel)."
+      "cleared_no_event": "✅ Bevegelse fjernet - ingen hendelse tatt opp (filtrert som en ikke-skuespiller falsk varsel).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *Klipp for stort til å sende*\n`{0}` ({1} MB)\nSe den på enheten — den overskrider 50 MB Telegram-grensen.",

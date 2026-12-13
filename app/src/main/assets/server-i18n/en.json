@@ -913,7 +913,11 @@
         "actor_camera": "{0} *{1} at {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Motion at {1}*",
-        "detected": "{0} *Motion detected*"
+        "detected": "{0} *Motion detected*",
+        "impact": "{0} *Impact while parked*"
+      },
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
       },
       "proximity": {
         "very_close": "Very close",

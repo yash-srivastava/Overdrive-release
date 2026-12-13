@@ -856,7 +856,8 @@
         "actor_camera": "{0} *{1} bei {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Bewegung bei {1}*",
-        "detected": "{0} *Bewegung erkannt*"
+        "detected": "{0} *Bewegung erkannt*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "Sehr nah",
@@ -876,7 +877,10 @@
       },
       "recording_in_progress": "_Aufnahme läuft_",
       "detected_at": ":three_o'clock: _Erkannt {0}_",
-      "cleared_no_event": "✅ Motion cleared — kein Ereignis aufgezeichnet (gefiltert als Nicht-Akteur-falsche Warnung)."
+      "cleared_no_event": "✅ Motion cleared — kein Ereignis aufgezeichnet (gefiltert als Nicht-Akteur-falsche Warnung).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *Clip zu groß zum Senden*\n`{0}` ({1} MB)\nSchau es auf dem Gerät an — es überschreitet das 50 MB Telegram-Limit.",

@@ -843,7 +843,8 @@
         "actor_camera": "{0} *{1} — {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *움직임 감지 — {1}*",
-        "detected": "{0} *움직임 감지*"
+        "detected": "{0} *움직임 감지*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "매우 가까움",
@@ -863,7 +864,10 @@
       },
       "recording_in_progress": "_녹화 진행 중_",
       "detected_at": "🕒 _{0} 감지_",
-      "cleared_no_event": "✅ 움직임 해제 — 이벤트가 기록되지 않았습니다(대상 없는 오탐으로 필터링)."
+      "cleared_no_event": "✅ 움직임 해제 — 이벤트가 기록되지 않았습니다(대상 없는 오탐으로 필터링).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *클립이 너무 커서 보낼 수 없습니다*\n`{0}` ({1} MB)\n기기에서 확인하세요 — Telegram의 50 MB 제한을 초과합니다.",

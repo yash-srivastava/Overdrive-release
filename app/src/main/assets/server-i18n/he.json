@@ -916,7 +916,8 @@
         "actor_camera": "{0} *{1} ב-{2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *תנועה ב-{1}*",
-        "detected": "{0} *זוהתה תנועה*"
+        "detected": "{0} *זוהתה תנועה*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "קרוב מאוד",
@@ -936,7 +937,10 @@
       },
       "recording_in_progress": "_הקלטה בעיצומה_",
       "detected_at": "🕒 _זוהה ב-{0}_",
-      "cleared_no_event": "✅ התנועה חלפה — לא הוקלט אירוע (סונן כהתרעת שווא ללא גורם פעיל)."
+      "cleared_no_event": "✅ התנועה חלפה — לא הוקלט אירוע (סונן כהתרעת שווא ללא גורם פעיל).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *הסרטון גדול מדי לשליחה*\n`{0}` ({1} MB)\nצפה בו ישירות במכשיר — הוא חורג ממגבלת ה-50 MB של Telegram.",
