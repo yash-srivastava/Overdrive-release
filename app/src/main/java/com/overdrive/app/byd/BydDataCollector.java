@@ -12917,39 +12917,40 @@ public class BydDataCollector {
                 if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();
                 tyrePressureLatch.restoreFrom(latchFile, System.currentTimeMillis());
             }
-            // A fire published while the bus was still buffering was not dropped: once
-            // the bus is sealed it will flush, so the fire can be marked delivered and
-            // the latch persisted instead of replaying the push after a restart. The
-            // pending EVENT is re-checked here, not assumed: the bounded buffer can
-            // have evicted it (16+ publishes of other categories) without telling us,
-            // and marking such a fire delivered would silence a push never sent. A
-            // vanished event rolls the latch back so the next abnormal read fires again.
+            // A fire published while the bus was still buffering settles here, per event:
+            // while UNSEALED, a pending fire that is no longer queued was evicted by the
+            // bounded boot buffer (16+ other publishes) and rolls the latch back, so the
+            // next abnormal read fires again. The seal can land between the two reads;
+            // the re-check routes that case to the sealed handling instead. Once SEALED
+            // there is never a rollback — the send already happened — and the fire is
+            // delivered only when the seal can prove it flushed our event; an evicted
+            // one is left unsaved (the file stores it un-latched, a restart replays).
             com.overdrive.app.notifications.NotificationBus bus =
                     com.overdrive.app.notifications.NotificationBus.get();
-            if (bus.isSealed()) {
-                for (int i = 0; i < tyreDeliveryPending.length; i++) {
-                    if (tyreDeliveryPending[i]) {
-                        tyreDeliveryPending[i] = false;
-                        if (bus.isBuffered(tyreDeliveryEvent[i])) {
-                            tyrePressureLatch.markDelivered(i);
-                        } else {
-                            tyrePressureLatch.rollback(i);
-                            logger.warn("Tyre fire lost from the notification boot buffer, will re-fire: "
-                                    + tyreWheelLabel(i));
-                        }
-                        tyreDeliveryEvent[i] = null;
-                    }
-                }
-            } else {
-                // Unsealed: a pending fire that is no longer buffered was evicted.
-                for (int i = 0; i < tyreDeliveryPending.length; i++) {
-                    if (tyreDeliveryPending[i] && !bus.isBuffered(tyreDeliveryEvent[i])) {
+            boolean sealed = bus.isSealed();
+            for (int i = 0; i < tyreDeliveryPending.length; i++) {
+                if (!tyreDeliveryPending[i]) continue;
+                com.overdrive.app.notifications.NotificationEvent ev = tyreDeliveryEvent[i];
+                if (!sealed) {
+                    if (bus.isBuffered(ev)) continue;   // still queued, keep waiting
+                    if (!bus.isSealed()) {
+                        // Genuinely evicted while unsealed: never reached the sinks.
                         tyreDeliveryPending[i] = false;
                         tyreDeliveryEvent[i] = null;
                         tyrePressureLatch.rollback(i);
                         logger.warn("Tyre fire evicted from the notification boot buffer, will re-fire: "
                                 + tyreWheelLabel(i));
+                        continue;
                     }
+                    // The seal landed between the two reads: fall through sealed.
+                }
+                tyreDeliveryPending[i] = false;
+                tyreDeliveryEvent[i] = null;
+                if (bus.isFlushedAtSeal(ev)) {
+                    tyrePressureLatch.markDelivered(i);
+                } else {
+                    logger.warn("Tyre fire lost before the notification seal, left unsaved: "
+                            + tyreWheelLabel(i));
                 }
             }
             for (int i = 0; i < 4; i++) {

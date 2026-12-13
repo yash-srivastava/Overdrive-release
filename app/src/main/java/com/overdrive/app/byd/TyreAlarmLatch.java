@@ -393,9 +393,14 @@ final class TyreAlarmLatch {
         return dirty;
     }
 
+    /** True once restoreFrom ran with the collector's latch file: the in-memory state is
+     *  the latest view of the disk, so a save may write it back even at the 1970 clock. */
+    private boolean fileLoaded;
+
     /** Best effort; a failed read leaves every wheel un-latched. Entries older than {@link #RESTORE_MAX_AGE_MS} are dropped. */
     void restoreFrom(File file, long nowMs) {
         if (persistenceDisabled) return;
+        fileLoaded = true;
         try {
             if (file == null || !file.isFile()) return;
             if (nowMs >= CLOCK_FLOOR_MS) clockTrusted = true;
@@ -408,11 +413,6 @@ final class TyreAlarmLatch {
                 // The enum-ever-worked proof is stored even for an un-latched wheel, so
                 // the enum-only re-arm path survives a restart.
                 if (w.optBoolean("enumLive", false)) enumEverWorked[i] = true;
-                if (level == -1) {
-                    // The last cold-process save held this wheel (a latch the untrusted
-                    // clock could not judge): nothing on disk to adopt, leave un-latched.
-                    continue;
-                }
                 if (level < 1 || level > 2 || atMs < CLOCK_FLOOR_MS) continue;
                 if (nowMs >= CLOCK_FLOOR_MS) {
                     long age = nowMs - atMs;
@@ -460,16 +460,11 @@ final class TyreAlarmLatch {
             dirty = false;
             return true;
         }
-        if (!clockTrusted) {
+        if (!clockTrusted && !fileLoaded) {
             for (int i = 0; i < 4; i++) {
-                // A fire from THIS process was stamped at the untrusted (1970) clock:
-                // saving would write it with a stamp no restart can trust (or un-latch
-                // it, replaying the push once the clock syncs). An adopted wheel keeps
-                // its valid on-disk stamp and is written back untouched; the only fire
-                // whose state cannot be represented yet is the one stamped below the
-                // clock floor. The dirty flag stays set so a later (trusted) pass
-                // still writes.
-                if (latchedLevel[i] != 0 && latchedAtMs[i] < CLOCK_FLOOR_MS) return true;
+                // This process never loaded the latch file: a save at the untrusted
+                // clock would write zeros over disk state it never saw. Hold the file.
+                if (latchedLevel[i] != 0) return true;
             }
         }
         try {

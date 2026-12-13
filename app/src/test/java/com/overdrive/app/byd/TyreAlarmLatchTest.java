@@ -146,6 +146,35 @@ public class TyreAlarmLatchTest {
     }
 
     @Test
+    public void aBoot1970FireDoesNotBlockAnotherWheelsRearmFromTheFile() throws Exception {
+        // The review's case: the loaded state contains a re-armed wheel (level 0 in
+        // memory) while ANOTHER wheel fires at the 1970 clock. The save must proceed:
+        // the re-arm reaches the file and the undelivered boot fire is stored
+        // un-latched, so a restart replays the boot fire instead of resurrecting the
+        // re-armed wheel's old alarm.
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 226, 226));
+        assertEquals(1, fires(before, 1, 226, 226));
+        before.markDelivered(0);
+        before.markDelivered(1);
+        before.saveTo(file);
+
+        TyreAlarmLatch cold = new TyreAlarmLatch();
+        cold.restoreFrom(file, 5_000L);          // adopts both, clock untrusted
+        // Wheel 0 re-arms while the clock is still at its boot value.
+        assertNull(cold.evaluate(0, 250, NORMAL, LOW, HIGH, CRITICAL, 5_100L));
+        assertTrue(cold.evaluate(0, 250, NORMAL, LOW, HIGH, CRITICAL, 5_200L).rearmed);
+        // Wheel 2 fires a fresh alarm at the untrusted clock (undelivered).
+        assertNull(cold.evaluate(2, 230, NORMAL, LOW, HIGH, CRITICAL, 5_300L));
+        assertEquals(1, cold.evaluate(2, 230, NORMAL, LOW, HIGH, CRITICAL, 5_400L).fireLevel);
+        assertTrue(cold.saveTo(file));
+        assertEquals("the re-arm reached the file", 0, levelInFile(file, 0));
+        assertEquals("the still-low adopted wheel keeps its latch", 1, levelInFile(file, 1));
+        assertEquals("the undelivered boot fire is stored un-latched", 0, levelInFile(file, 2));
+    }
+
+    @Test
     public void aRearmIsPersistedEvenWhileTheClockIsStillUntrusted() throws Exception {
         // A latch restored at the 1970 clock, re-armed in memory: the restart that
         // follows (before the clock syncs) must see the re-arm on disk, or the old
@@ -422,9 +451,13 @@ public class TyreAlarmLatchTest {
         // mark pending; nothing marks the latch delivered here).
         assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, 5_100L));
         assertEquals(2, cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, 5_200L).fireLevel);
-        assertTrue(cold.saveTo(file));           // skipped: unverified/1970 latch
-        assertEquals("the CRITICAL fire was not persisted undelivered",
-                1, levelInFile(file, 0));        // the old delivered WARN is intact
+        // The state was loaded, so the save proceeds and writes the undelivered
+        // CRITICAL as un-latched: a restart replays instead of trusting a fire the
+        // untrusted clock stamped. The superseded on-disk WARN does not survive it —
+        // the in-memory state is the newer truth.
+        assertTrue(cold.saveTo(file));
+        assertEquals("the undelivered CRITICAL is not persisted as latched",
+                0, levelInFile(file, 0));
         // The clock syncs: the re-stamp applies, but the undelivered fire stays
         // undelivered, so the file keeps the wheel un-latched.
         assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, T0));
@@ -501,14 +534,25 @@ public class TyreAlarmLatchTest {
         assertTrue(collector.contains("tyrePressureLatch.restoreFrom(latchFile,"));
         assertTrue(collector.contains("tyrePressureLatch.isDirty() && !tyrePressureLatch.saveTo(latchFile)"));
         assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
-        // Persist only once the bus is sealed, and never from the DiLink 5 app process.
+        // Delivery accounting: pending while unsealed, delivered only with the seal's
+        // per-event proof, rollback only for an unsealed eviction.
         assertTrue(collector.contains("if (busLive) {"));
         assertTrue(collector.contains("tyrePressureLatch.markDelivered(i);"));
         assertTrue(collector.contains("tyreDeliveryPending[i] = true;"));
         assertTrue(collector.contains("tyreDeliveryEvent[i] = event;"));
         assertTrue(collector.contains(".dropBuffered(tyreDeliveryEvent[i]);"));
-        assertTrue(collector.contains(".isBuffered(tyreDeliveryEvent[i])"));
-        assertTrue(collector.contains("NotificationBus.get().isSealed()"));
+        assertTrue(collector.contains(".isBuffered(ev)"));
+        assertTrue(collector.contains(".isFlushedAtSeal(ev)"));
+        assertTrue(collector.contains("if (bus.isFlushedAtSeal(ev)) {"));
+        // The eviction rollback sits in the unsealed branch only, after a fresh
+        // isSealed() re-check that routes the seal race away from it.
+        int rollback = collector.indexOf("tyrePressureLatch.rollback(i);");
+        assertTrue("rollback present", rollback > 0);
+        String around = collector.substring(Math.max(0, rollback - 700), rollback);
+        assertTrue("eviction rollback is gated on unsealed",
+                around.contains("if (!bus.isSealed()) {"));
+        assertTrue("exactly two rollbacks: the publish-failure catch and the unsealed eviction",
+                collector.split("tyrePressureLatch\\.rollback\\(i\\);", -1).length == 3);
         assertTrue(collector.contains("if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();"));
     }
 

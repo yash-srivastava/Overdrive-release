@@ -45,6 +45,8 @@ public final class NotificationBus {
     // exactly one path, never both (no dup) and never neither (no loss). Set
     // once on the init thread, read on every publish() (any emitter thread).
     private volatile boolean sealed = false;
+    /** What the seal flushed, kept once per process as the per-event delivery proof. */
+    private final java.util.Set<NotificationEvent> flushedAtSeal = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final ExecutorService executor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("NotificationBus", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     private NotificationBus() {}
@@ -86,6 +88,10 @@ public final class NotificationBus {
             if (!preSubscribeBuffer.isEmpty()) {
                 toFlush = new java.util.ArrayList<>(preSubscribeBuffer);
                 preSubscribeBuffer.clear();
+                // Record what the seal flushed: the per-event delivery proof for
+                // callers whose fires were pending at the seal (an evicted event is
+                // absent, so it stays undelivered instead of being marked sent).
+                flushedAtSeal.addAll(toFlush);
             }
         }
         if (toFlush != null) {
@@ -97,13 +103,12 @@ public final class NotificationBus {
     public boolean isSealed() { return sealed; }
 
     /**
-     * Buffers before seal, dispatches after. Returns whether the event will reach
-     * the sinks: true when dispatched live or buffered, false when the bounded
-     * pre-subscribe buffer dropped it. A caller that records "delivered" from a
-     * publish must treat false as not delivered.
+     * Buffers before seal, dispatches after. While unsealed the bounded buffer may evict
+     * the oldest event; a caller that records a delivery promise per event must re-check
+     * it (isBuffered) while unsealed and consult the seal's flush record afterwards.
      */
-    public boolean publish(NotificationEvent event) {
-        if (event == null) return true;
+    public void publish(NotificationEvent event) {
+        if (event == null) return;
         // Before seal, BUFFER (bounded) instead of dispatching, so a boot-window
         // hardware edge that fires before all sinks are wired isn't lost — it's
         // flushed to every sink at seal. The re-check under the lock closes the
@@ -118,20 +123,17 @@ public final class NotificationBus {
                         System.err.println("NotificationBus: pre-subscribe buffer full, dropped oldest");
                     }
                     preSubscribeBuffer.addLast(event);
-                    return true;
+                    return;
                 }
             }
         }
         dispatchLive(event);
-        return true;
     }
 
     /**
-     * Removes every still-buffered event, reporting whether {@code event} was among
-     * them. Used by an emitter whose delivery promise is per event: the bounded
-     * buffer can drop an OLDER event while accepting a later publish, so a plain
-     * "was buffered" answer is not enough. The seal boundary leaves each event with
-     * exactly one delivery path (flushed, dispatched, or acknowledged dropped here).
+     * Removes a still-buffered event, reporting whether it was among them. Used by an
+     * emitter whose publish failed after the event was queued: the event must not reach
+     * the sinks when the caller already arranged a retry.
      */
     public boolean dropBuffered(NotificationEvent event) {
         if (event == null || sealed) return false;
@@ -141,18 +143,26 @@ public final class NotificationBus {
     }
 
     /**
-     * True when {@code event} is still queued in the pre-subscribe buffer (and the
-     * bus is unsealed, so the buffer is guaranteed to flush at seal). The bounded
-     * buffer can evict an OLDER event while accepting a later publish, so a caller
-     * that recorded a pending delivery must re-check on each pass that its event
-     * is still there; an event that vanished was dropped and never reaches the
-     * sinks, and its caller must treat the fire as undelivered.
+     * True while {@code event} is still queued in the pre-subscribe buffer (implying the
+     * bus is unsealed). The bounded buffer can evict an OLDER event while accepting a
+     * later publish, so a caller that recorded a pending delivery must re-check on each
+     * pass that its event is still queued; an event that vanished was dropped and never
+     * reaches the sinks, and its caller must treat the fire as undelivered.
      */
     public boolean isBuffered(NotificationEvent event) {
         if (event == null || sealed) return false;
         synchronized (preSubscribeBuffer) {
             return preSubscribeBuffer.contains(event);
         }
+    }
+
+    /**
+     * True when the seal flushed {@code event} to the sinks. The definitive delivery
+     * proof for a fire that was pending at the seal: evicted events are absent here, so
+     * a caller marks delivered only for events the seal actually flushed.
+     */
+    public boolean isFlushedAtSeal(NotificationEvent event) {
+        return event != null && flushedAtSeal.contains(event);
     }
 
     /** Fan an event out to all currently-subscribed sinks on the bus executor. */
