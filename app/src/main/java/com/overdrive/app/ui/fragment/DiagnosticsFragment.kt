@@ -143,7 +143,7 @@ class DiagnosticsFragment : Fragment() {
             (activity as? MainActivity)?.invokeBatteryHealthAction()
         }
         view.findViewById<View>(R.id.cardAux12vHealth)?.setOnClickListener {
-            findNavController().navigateDrillDown(R.id.moduleFaultsFragment)
+            findNavController().navigateDrillDown(R.id.diagnosticsAux12vHistoryFragment)
         }
 
         // ===== Network tile bindings =====
