@@ -1417,7 +1417,7 @@ public class ParkingControllerLifecycleTest {
         assertTrue("no SoC step → no capacity estimate", Double.isNaN(closed.energyEstKwh));
         String body = env.published.get(env.published.size() - 1).body;
         assertTrue(body, body.contains("1.24 kWh used"));
-        assertFalse("a flat SoC is not reported", body.contains("SoC"));
+        assertFalse("a flat battery level is not reported", body.contains("% battery"));
     }
 
     @Test
