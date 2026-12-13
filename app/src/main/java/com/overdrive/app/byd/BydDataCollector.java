@@ -12985,9 +12985,13 @@ public class BydDataCollector {
                 if (stateValid) data.put("state", pState);
                 data.put("level", fireLevel);
                 // Before the bus is sealed a publish is only buffered, so it is not yet
-                // delivered and must not suppress the push after a restart.
+                // delivered and must not suppress the push after a restart. A bounded
+                // buffer can DROP the event outright (17+ publishes before seal): the
+                // return value says whether it will reach the sinks. Dropped: leave the
+                // fire undelivered so a restart replays the push instead of staying
+                // silent; buffered: mark it delivered on a later pass once sealed.
                 boolean busLive = com.overdrive.app.notifications.NotificationBus.get().isSealed();
-                com.overdrive.app.notifications.NotificationBus.get().publish(
+                boolean accepted = com.overdrive.app.notifications.NotificationBus.get().publish(
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "vehicle.health.tyre.pressure",
                                 sev,
@@ -12998,7 +13002,8 @@ public class BydDataCollector {
                                 null,
                                 data));
                 if (busLive) tyrePressureLatch.markDelivered(i);
-                else tyreDeliveryPending[i] = true;
+                else if (accepted) tyreDeliveryPending[i] = true;
+                else tyreDeliveryPending[i] = false;
             } catch (Throwable t) {
                 // Roll the latch back so a publish failure doesn't permanently
                 // suppress this corner — next abnormal read retries.

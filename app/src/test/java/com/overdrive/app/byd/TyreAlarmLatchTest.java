@@ -97,13 +97,13 @@ public class TyreAlarmLatchTest {
     public void aPartialTopUpInsideTheMarginRearmsAfterASustainedRun() {
         TyreAlarmLatch latch = new TyreAlarmLatch();
         assertEquals(1, fires(latch, 0, 230, 230));
-        // 236 sits above the limit plus the jitter (234 + 2) but short of the
-        // margin (239): the fast path never re-arms, the sustained run does.
+        // 237 sits strictly past the limit plus the jitter (234 + 2 = 236) but short
+        // of the margin (239): the fast path never re-arms, the sustained run does.
         for (int n = 0; n < TyreAlarmLatch.MARGIN_HOLD_STREAK - 1; n++) {
-            assertNull(read(latch, 0, 236, NORMAL));
+            assertNull(read(latch, 0, 237, NORMAL));
         }
         assertEquals(1, latch.latchedLevel(0));
-        assertTrue(read(latch, 0, 236, NORMAL).rearmed);
+        assertTrue(read(latch, 0, 237, NORMAL).rearmed);
         assertEquals(0, latch.latchedLevel(0));
         // A later deflation notifies again instead of staying silent forever.
         assertEquals(1, fires(latch, 0, 230, 230));
@@ -113,15 +113,15 @@ public class TyreAlarmLatchTest {
     public void hoveringAtTheLimitDoesNotSustainReArm() {
         TyreAlarmLatch latch = new TyreAlarmLatch();
         assertEquals(1, fires(latch, 0, 230, 230));
-        // 235 is inside the jitter of a wheel sitting at the limit (234 + 2 = 236
-        // is the sustained bar): reads like this are jitter, not a top-up, and
-        // must never accumulate into a re-arm.
+        // 235 and 236 sit inside the jitter of a wheel sitting at the limit
+        // (234 + 2 = 236 is the first value strictly past it): reads like these
+        // are jitter, not a top-up, and must never accumulate into a re-arm.
         for (int n = 0; n < TyreAlarmLatch.MARGIN_HOLD_STREAK + 4; n++) {
-            assertNull(read(latch, 0, 235, NORMAL));
+            assertNull(read(latch, 0, n % 2 == 0 ? 235 : 236, NORMAL));
         }
         assertEquals(1, latch.latchedLevel(0));
         // A dip below the limit also restarts the sustained run.
-        assertEquals(0, fires(latch, 0, 236, 236, 236, 236, 230, 236, 236, 236, 236, 236, 236));
+        assertEquals(0, fires(latch, 0, 237, 237, 237, 237, 230, 237, 237, 237, 237, 237, 237));
         assertEquals(1, latch.latchedLevel(0));
     }
 
@@ -143,6 +143,28 @@ public class TyreAlarmLatchTest {
         assertEquals(0, after.latchedLevel(0));
         // The puncture that follows notifies again.
         assertEquals(1, fires(after, 0, 226, 226));
+    }
+
+    @Test
+    public void aRearmIsPersistedEvenWhileTheClockIsStillUntrusted() throws Exception {
+        // A latch restored at the 1970 clock, re-armed in memory: the restart that
+        // follows (before the clock syncs) must see the re-arm on disk, or the old
+        // alarm resurrects and a new deflation stays silent.
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 226, 226));
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch cold = new TyreAlarmLatch();
+        cold.restoreFrom(file, 5_000L);
+        assertEquals(1, cold.latchedLevel(0));
+        // Two normal reads re-arm while the clock is still at its boot value.
+        assertNull(cold.evaluate(0, 250, NORMAL, LOW, HIGH, CRITICAL, 5_100L));
+        assertTrue(cold.evaluate(0, 250, NORMAL, LOW, HIGH, CRITICAL, 5_200L).rearmed);
+        assertTrue("nothing left to mis-write: the save goes ahead",
+                cold.saveTo(file));
+        assertEquals(0, levelInFile(file, 0));
     }
 
     @Test
@@ -384,6 +406,33 @@ public class TyreAlarmLatchTest {
     }
 
     @Test
+    public void anEscalatedFireIsNotMarkedDeliveredByTheClockSync() throws Exception {
+        // A latch adopted at the 1970 clock (not yet age-checked), escalated with the
+        // bus still unsealed: the clock sync must not mark the NEW fire delivered, or
+        // a restart before the bus seals would suppress a push that never went out.
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 226, 226));
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch cold = new TyreAlarmLatch();
+        cold.restoreFrom(file, 5_000L);          // adopted, unverified, clock untrusted
+        // Escalate to CRITICAL while the bus is unsealed (the collector keeps the
+        // mark pending; nothing marks the latch delivered here).
+        assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, 5_100L));
+        assertEquals(2, cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, 5_200L).fireLevel);
+        assertTrue(cold.saveTo(file));           // skipped: unverified/1970 latch
+        assertEquals("the CRITICAL fire was not persisted undelivered",
+                1, levelInFile(file, 0));        // the old delivered WARN is intact
+        // The clock syncs: the re-stamp applies, but the undelivered fire stays
+        // undelivered, so the file keeps the wheel un-latched.
+        assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, T0));
+        assertTrue(cold.saveTo(file));
+        assertEquals(0, levelInFile(file, 0));
+    }
+
+    @Test
     public void anEnumStuckAtZeroStillCannotRearmAfterARestart() throws Exception {
         File file = tmp.newFile("latch.json");
         TyreAlarmLatch before = new TyreAlarmLatch();
@@ -395,6 +444,32 @@ public class TyreAlarmLatchTest {
         after.restoreFrom(file, T0 + 1_000L);
         assertFalse(enumOnlyRearms(after));
         assertEquals(1, after.latchedLevel(0));
+    }
+
+    @Test
+    public void theEnumProofSurvivesARestartOfAnUnlatchedWheel() throws Exception {
+        // The wheel was proven enum-live, then re-armed (stored un-latched). After a
+        // restart it latches again via kPa; when kPa then disappears and the proven
+        // enum reads normal, the enum-only re-arm path must still work.
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, before.evaluate(0, BydVehicleData.UNAVAILABLE, UNDER, LOW, HIGH, CRITICAL, T0).fireLevel);
+        before.markDelivered(0);
+        // Enum-only normal reads re-arm (kPa dead but the enum proven and normal).
+        for (int n = 0; n < TyreAlarmLatch.KPA_DEAD_STREAK - 1; n++) {
+            before.evaluate(0, BydVehicleData.UNAVAILABLE, NORMAL, LOW, HIGH, CRITICAL, T0 + 1_000L);
+        }
+        assertTrue(before.evaluate(0, BydVehicleData.UNAVAILABLE, NORMAL, LOW, HIGH, CRITICAL, T0 + 2_000L).rearmed);
+        assertTrue(before.isDirty());
+        before.saveTo(file);
+        assertEquals(0, levelInFile(file, 0));
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 3_000L);
+        // Latch again via kPa, then lose kPa: only the stored enum proof allows the
+        // enum's normal reading to clear the latch.
+        assertEquals(1, fires(after, 0, 230, 230));
+        assertTrue(enumOnlyRearms(after));
     }
 
     @Test
@@ -428,8 +503,8 @@ public class TyreAlarmLatchTest {
         assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
         // Persist only once the bus is sealed, and never from the DiLink 5 app process.
         assertTrue(collector.contains("if (busLive) tyrePressureLatch.markDelivered(i);"));
-        assertTrue(collector.contains("else tyreDeliveryPending[i] = true;"));
-        assertTrue(collector.contains("tyreDeliveryPending[i] = false;"));
+        assertTrue(collector.contains("else if (accepted) tyreDeliveryPending[i] = true;"));
+        assertTrue(collector.contains("boolean accepted = com.overdrive.app.notifications.NotificationBus.get().publish("));
         assertTrue(collector.contains("NotificationBus.get().isSealed()"));
         assertTrue(collector.contains("if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();"));
     }
@@ -626,12 +701,20 @@ public class TyreAlarmLatchTest {
     }
 
     @Test
-    public void aFailedWriteDisablesPersistenceForTheProcess() {
+    public void aFailedWriteRetriesThenDisablesPersistence() {
+        File badDir = new File(tmp.getRoot(), "missing");
         TyreAlarmLatch latch = new TyreAlarmLatch();
         fires(latch, 0, 230, 230);
         latch.markDelivered(0);
-        assertFalse(latch.saveTo(new File(tmp.getRoot(), "missing/dir/latch.json")));
-        assertFalse(latch.isDirty());
+        // A single transient failure keeps the dirty flag: the next pass retries,
+        // so a recovered disk still gets the state (a restart before that would
+        // otherwise resurrect the previous on-disk latch).
+        for (int n = 0; n < TyreAlarmLatch.MAX_WRITE_FAILURES - 1; n++) {
+            assertFalse(latch.saveTo(new File(badDir, "latch.json")));
+            assertTrue("still retrying after failure " + n, latch.isDirty());
+        }
+        assertFalse(latch.saveTo(new File(badDir, "latch.json")));
+        assertFalse("disabled after the consecutive-failure cap", latch.isDirty());
 
         // Later changes are neither retried nor written, even where the path is fine.
         File later = new File(tmp.getRoot(), "later.json");
@@ -639,6 +722,18 @@ public class TyreAlarmLatchTest {
         latch.markDelivered(1);
         assertTrue(latch.saveTo(later));
         assertFalse(later.exists());
+    }
+
+    @Test
+    public void aRecoveredDiskStillGetsTheStateAfterATransientFailure() throws Exception {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        fires(latch, 0, 230, 230);
+        latch.markDelivered(0);
+        File badDir = new File(tmp.getRoot(), "missing");
+        assertFalse(latch.saveTo(new File(badDir, "latch.json")));
+        // The disk recovers before the failure cap: the next pass writes.
+        assertTrue(latch.isDirty());
+        assertTrue(latch.saveTo(tmp.newFile("latch.json")));
     }
 
     private static String source(String relativePath) throws Exception {

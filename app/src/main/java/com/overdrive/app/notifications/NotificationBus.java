@@ -96,8 +96,14 @@ public final class NotificationBus {
     /** True once the boot window is closed, i.e. a publish is dispatched to the sinks instead of buffered. */
     public boolean isSealed() { return sealed; }
 
-    public void publish(NotificationEvent event) {
-        if (event == null) return;
+    /**
+     * Buffers before seal, dispatches after. Returns whether the event will reach
+     * the sinks: true when dispatched live or buffered (a sealed buffer is always
+     * flushed), false when the bounded pre-subscribe buffer dropped it. A caller
+     * that records "delivered" from a publish must treat false as not delivered.
+     */
+    public boolean publish(NotificationEvent event) {
+        if (event == null) return true;
         // Before seal, BUFFER (bounded) instead of dispatching, so a boot-window
         // hardware edge that fires before all sinks are wired isn't lost — it's
         // flushed to every sink at seal. The re-check under the lock closes the
@@ -111,13 +117,15 @@ public final class NotificationBus {
                         NotificationEvent dropped = preSubscribeBuffer.pollFirst();
                         System.err.println("NotificationBus: pre-subscribe buffer full, dropped oldest: "
                                 + (dropped != null ? dropped.category : "?"));
+                        if (dropped == event) return false;
                     }
                     preSubscribeBuffer.addLast(event);
-                    return;
+                    return true;
                 }
             }
         }
         dispatchLive(event);
+        return true;
     }
 
     /** Fan an event out to all currently-subscribed sinks on the bus executor. */

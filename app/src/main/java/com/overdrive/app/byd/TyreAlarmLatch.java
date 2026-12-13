@@ -62,6 +62,8 @@ final class TyreAlarmLatch {
     static final int KPA_DEAD_STREAK = 4;
     /** A persisted latch older than this is not trusted after a restart. */
     static final long RESTORE_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
+    /** Consecutive failed writes before persistence is disabled for the process. */
+    static final int MAX_WRITE_FAILURES = 5;
     /** Earlier than this the head unit's clock is still at its 1970 cold-boot value. */
     private static final long CLOCK_FLOOR_MS = com.overdrive.app.parking.ParkingSession.CLOCK_FLOOR_MS;
 
@@ -91,6 +93,7 @@ final class TyreAlarmLatch {
     private final boolean[] delivered = new boolean[4];
     private boolean dirty;
     private boolean persistenceDisabled;
+    private int writeFailures;
     // Monotone-threshold debounce: consecutive confirmed reads at or above each
     // severity. warnStreak counts level>=1 reads, critStreak counts level>=2.
     // A severity fires only once ITS OWN streak meets the required count, so a
@@ -235,14 +238,15 @@ final class TyreAlarmLatch {
                         ? kPa <= highWarnKpa - margin
                         : kPa >= lowWarnKpa + margin);
                 if (kPaValid) {
-                    // Sustained run past the limit plus the read jitter: the reading has
-                    // settled above the limit, not jittering across it. MARGIN_HOLD_STREAK
-                    // such reads re-arm even inside the margin, so a partial top-up or a
-                    // latch restored while the wheel sat between the limit and the margin
-                    // cannot wedge the alarm off forever.
+                    // Sustained run STRICTLY past the limit plus the read jitter: the
+                    // reading has settled beyond jitter distance of the limit, not
+                    // hovering at it. MARGIN_HOLD_STREAK such reads re-arm even inside
+                    // the margin, so a partial top-up or a latch restored while the
+                    // wheel sat between the limit and the margin cannot wedge the
+                    // alarm off forever.
                     boolean sustained = latchedOver[i]
-                            ? kPa <= highWarnKpa - KPA_JITTER_KPA
-                            : kPa >= lowWarnKpa + KPA_JITTER_KPA;
+                            ? kPa < highWarnKpa - KPA_JITTER_KPA
+                            : kPa > lowWarnKpa + KPA_JITTER_KPA;
                     if (sustained) {
                         if (++marginHoldStreak[i] >= MARGIN_HOLD_STREAK) {
                             unlatch(i);
@@ -293,6 +297,9 @@ final class TyreAlarmLatch {
             latchedAtMs[i] = nowMs;
             latchedLimitKpa[i] = over ? highWarnKpa : lowWarnKpa;
             delivered[i] = false;
+            // This latch is now backed by OUR fire, not by an adopted 1970 entry:
+            // clockSynced must not mark it delivered (the fire may not be).
+            unverified[i] = false;
             dirty = true;
             return new Result(fireLevel, over, false);
         }
@@ -398,6 +405,9 @@ final class TyreAlarmLatch {
                 JSONObject w = wheels.getJSONObject(i);
                 int level = w.optInt("level", 0);
                 long atMs = w.optLong("atMs", 0L);
+                // The enum-ever-worked proof is stored even for an un-latched wheel, so
+                // the enum-only re-arm path survives a restart.
+                if (w.optBoolean("enumLive", false)) enumEverWorked[i] = true;
                 if (level < 1 || level > 2 || atMs < CLOCK_FLOOR_MS) continue;
                 if (nowMs >= CLOCK_FLOOR_MS) {
                     long age = nowMs - atMs;
@@ -430,17 +440,27 @@ final class TyreAlarmLatch {
     }
 
     /**
-     * Best effort atomic write. Returns false when the write failed; persistence is then
-     * disabled for the rest of the process, so the caller logs once and nothing retries.
-     * While the clock is untrusted the write is skipped (returns true, dirty flag kept):
-     * a save now would stamp every entry untrusted and overwrite valid on-disk state.
+     * Best effort atomic write. Returns false when the write failed; the dirty flag is
+     * kept so the next evaluation retries, and persistence is disabled only after
+     * {@link #MAX_WRITE_FAILURES} consecutive failures (a transient EINTR/ENOSPC must
+     * not switch every future restart-silencer off). While the clock is untrusted the
+     * write is skipped (returns true) when it would mis-write a wheel: an entry not
+     * yet age-checked (adopted at the 1970 clock) or a fire not yet re-stamped would
+     * be stored as un-latched and overwrite valid on-disk state. With nothing like
+     * that latched, the write goes ahead: a re-arm must reach the file even before
+     * the clock syncs, or a restart resurrects the old alarm.
      */
     boolean saveTo(File file) {
         if (persistenceDisabled) {
             dirty = false;
             return true;
         }
-        if (!clockTrusted) return true;
+        if (!clockTrusted) {
+            for (int i = 0; i < 4; i++) {
+                if (latchedLevel[i] != 0
+                        && (unverified[i] || latchedAtMs[i] < CLOCK_FLOOR_MS)) return true;
+            }
+        }
         try {
             JSONArray wheels = new JSONArray();
             for (int i = 0; i < 4; i++) {
@@ -465,11 +485,15 @@ final class TyreAlarmLatch {
                 tmp.delete();
             }
             dirty = false;
+            writeFailures = 0;
             return true;
         } catch (Throwable t) {
             // Persistence only avoids duplicate pushes; it must never gate the alarms.
-            persistenceDisabled = true;
-            dirty = false;
+            // Keep dirty so a later pass retries; give up only after repeated failures.
+            if (++writeFailures >= MAX_WRITE_FAILURES) {
+                persistenceDisabled = true;
+                dirty = false;
+            }
             return false;
         }
     }
