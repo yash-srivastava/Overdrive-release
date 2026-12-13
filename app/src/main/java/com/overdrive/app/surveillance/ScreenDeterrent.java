@@ -219,7 +219,7 @@ public final class ScreenDeterrent {
             hotCacheDurationSec = Math.max(3, Math.min(30, sec));
             hotCacheTrigger = s.optString("screenDeterrentTrigger", "any");
             hotCacheZone = s.optString("screenDeterrentZone", "follow");
-            hotCacheMaxSessionMs = ScreenDeterrentPolicy.clampLimitSeconds(
+            hotCacheMaxSessionMs = ScreenDeterrentPolicy.clampSessionCapSeconds(
                     s.optInt("screenDeterrentMaxSessionSeconds", 0)) * 1000L;
             hotCacheCooldownMs = ScreenDeterrentPolicy.clampLimitSeconds(
                     s.optInt("screenDeterrentCooldownSeconds", 0)) * 1000L;

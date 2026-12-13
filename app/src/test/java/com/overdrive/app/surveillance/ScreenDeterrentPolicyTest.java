@@ -81,6 +81,41 @@ public class ScreenDeterrentPolicyTest {
         assertEquals(ScreenDeterrentPolicy.MAX_LIMIT_SEC, ScreenDeterrentPolicy.clampLimitSeconds(99_999));
     }
 
+    @Test
+    public void sessionCapIsOffOrTenToSixtySeconds() {
+        assertTrue(ScreenDeterrentPolicy.isValidSessionCapSeconds(0));
+        assertTrue(ScreenDeterrentPolicy.isValidSessionCapSeconds(10));
+        assertTrue(ScreenDeterrentPolicy.isValidSessionCapSeconds(60));
+        for (int rejected : new int[]{-1, 1, 5, 9, 61, 120, 3600}) {
+            assertFalse("cap " + rejected, ScreenDeterrentPolicy.isValidSessionCapSeconds(rejected));
+        }
+    }
+
+    @Test
+    public void persistedSessionCapIsClampedTheSameWay() {
+        assertEquals(0, ScreenDeterrentPolicy.clampSessionCapSeconds(-5));
+        assertEquals(0, ScreenDeterrentPolicy.clampSessionCapSeconds(0));
+        assertEquals(10, ScreenDeterrentPolicy.clampSessionCapSeconds(3));
+        assertEquals(30, ScreenDeterrentPolicy.clampSessionCapSeconds(30));
+        assertEquals(60, ScreenDeterrentPolicy.clampSessionCapSeconds(300));
+    }
+
+    /** The API rejects caps of 1-9 s and the slider stops at 60 s. */
+    @Test
+    public void capLimitsContracts() throws Exception {
+        String api = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
+        assertTrue(api.replaceAll("\\s+", "").contains(
+                "ScreenDeterrentPolicy.isValidSessionCapSeconds(((Number)limit).intValue())"));
+
+        String html = readRepositoryFile("app/src/main/assets/web/local/surveillance.html");
+        assertTrue(html.contains("id=\"screenDeterrentMaxSessionSlider\" min=\"0\" max=\"60\" step=\"10\""));
+
+        String screen = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/ScreenDeterrent.java");
+        assertTrue(screen.contains("ScreenDeterrentPolicy.clampSessionCapSeconds("));
+    }
+
     /** Call sites hand the screen the same evidence as the cloud deterrent and re-arm only on a new session. */
     @Test
     public void engineFeedsEvidenceAndOnlyNewSessionsArmSuppression() throws Exception {

@@ -1333,12 +1333,12 @@
                         <div class="setting-row" data-advanced="1" id="screenDeterrentMaxSessionRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.screen_deterrent_max_session">Longest warning</div>
-                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues. Off keeps it up for as long as motion lasts.</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues, and it does not return until motion has stopped. Off uses the built-in 60 s limit.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
                                     <span class="slider-value" id="screenDeterrentMaxSessionValue">Off</span>
-                                    <input type="range" class="slider" id="screenDeterrentMaxSessionSlider" min="0" max="300" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('maxSession', this.value)" onchange="SurvSettings.updateScreenDeterrent('maxSession', this.value)">
+                                    <input type="range" class="slider" id="screenDeterrentMaxSessionSlider" min="0" max="60" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('maxSession', this.value)" onchange="SurvSettings.updateScreenDeterrent('maxSession', this.value)">
                                 </div>
                             </div>
                         </div>
@@ -2104,7 +2104,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-screenfilter1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-screenfilter2"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

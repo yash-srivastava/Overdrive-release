@@ -3647,7 +3647,7 @@
     "screen_deterrent_zone": "Warning zone",
     "screen_deterrent_zone_desc": "Only show the warning when motion is this close. Recording still uses the detection zone.",
     "screen_deterrent_max_session": "Longest warning",
-    "screen_deterrent_max_session_desc": "Ends the warning after this long even if motion continues. Off keeps it up for as long as motion lasts.",
+    "screen_deterrent_max_session_desc": "Ends the warning after this long even if motion continues, and it does not return until motion has stopped. Off uses the built-in 60 s limit.",
     "screen_deterrent_cooldown": "Pause between warnings",
     "screen_deterrent_cooldown_desc": "After a warning ends, wait this long before showing another. Off allows one right away.",
     "screen_deterrent_limit_off": "Off",

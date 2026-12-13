@@ -4495,8 +4495,7 @@ BYD.surveillance = {
             this.config[configKey] = value;
             body[configKey] = value;
         } else if (field === 'maxSession' || field === 'cooldown') {
-            var secs = parseInt(value, 10);
-            if (!isFinite(secs) || secs < 0) secs = 0;
+            var secs = this._clampScreenDeterrentLimit(field, value);
             configKey = field === 'maxSession'
                 ? 'screenDeterrentMaxSessionSeconds' : 'screenDeterrentCooldownSeconds';
             previousValue = this.config[configKey];
@@ -4557,6 +4556,13 @@ BYD.surveillance = {
     },
 
     // Label for a seconds limit slider; 0 reads as Off.
+    // Longest warning: 0 (off) or 10-60 s; pause between warnings: 0-3600 s.
+    _clampScreenDeterrentLimit: function(field, value) {
+        var secs = parseInt(value, 10);
+        if (!isFinite(secs) || secs <= 0) return 0;
+        return field === 'maxSession' ? Math.max(10, Math.min(60, secs)) : Math.min(3600, secs);
+    },
+
     screenDeterrentLimitLabel: function(seconds) {
         return seconds > 0 ? seconds + BYD.units.secondSuffix(true)
             : this._survT('surveillance.screen_deterrent_limit_off', 'Off');
@@ -4841,8 +4847,7 @@ BYD.surveillance = {
         var self = this;
         [['MaxSession', 'screenDeterrentMaxSessionSeconds'],
          ['Cooldown', 'screenDeterrentCooldownSeconds']].forEach(function(pair) {
-            var secs = parseInt(self.config[pair[1]], 10);
-            if (!isFinite(secs) || secs < 0) secs = 0;
+            var secs = self._clampScreenDeterrentLimit(pair[0] === 'MaxSession' ? 'maxSession' : 'cooldown', self.config[pair[1]]);
             var limitSlider = document.getElementById('screenDeterrent' + pair[0] + 'Slider');
             if (limitSlider) limitSlider.value = secs;
             var limitLabel = document.getElementById('screenDeterrent' + pair[0] + 'Value');

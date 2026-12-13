@@ -1655,12 +1655,17 @@ public class SurveillanceApiHandler {
                 screenDeterrentUpdates.put("screenDeterrentZone", screenZone);
             }
             // Seconds, 0 = off: longest continuous warning, and the pause before the next one.
+            // The cap takes 0 or 10-60 (the warning activity ends every session at 60 s, and a
+            // shorter cap relaunches it every few seconds); the pause takes 0-3600.
             for (String limitKey : new String[]{"screenDeterrentMaxSessionSeconds",
                     "screenDeterrentCooldownSeconds"}) {
                 Object limit = configJson.opt(limitKey);
                 if (limit instanceof Number && ((Number) limit).intValue() >= 0
                         && ((Number) limit).intValue() <= 3600
-                        && ((Number) limit).intValue() == ((Number) limit).doubleValue()) {
+                        && ((Number) limit).intValue() == ((Number) limit).doubleValue()
+                        && (!"screenDeterrentMaxSessionSeconds".equals(limitKey)
+                            || com.overdrive.app.surveillance.ScreenDeterrentPolicy
+                                    .isValidSessionCapSeconds(((Number) limit).intValue()))) {
                     screenDeterrentUpdates.put(limitKey, ((Number) limit).intValue());
                 }
             }

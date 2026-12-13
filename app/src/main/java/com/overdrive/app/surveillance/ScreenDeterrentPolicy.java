@@ -6,10 +6,18 @@ import com.overdrive.app.byd.cloud.BydCloudDeterrent;
  * Pure decisions behind the motion-triggered screen warning, kept free of I/O and
  * Android calls so they can be unit tested.
  */
-final class ScreenDeterrentPolicy {
+public final class ScreenDeterrentPolicy {
 
-    /** Upper bound for the session cap and the cooldown, in seconds. */
+    /** Upper bound for the cooldown, in seconds. */
     static final int MAX_LIMIT_SEC = 3600;
+
+    /**
+     * Session cap bounds, in seconds (0 = off). The warning activity ends every session at 60 s
+     * anyway, and a shorter cap than the input-capture start-up time would relaunch it every few
+     * seconds.
+     */
+    public static final int MIN_SESSION_CAP_SEC = 10;
+    public static final int MAX_SESSION_CAP_SEC = 60;
 
     private ScreenDeterrentPolicy() {}
 
@@ -32,6 +40,18 @@ final class ScreenDeterrentPolicy {
     static long boundedDeadline(long wantedDeadlineMs, long sessionStartMs, long maxSessionMs) {
         if (maxSessionMs <= 0) return wantedDeadlineMs;
         return Math.min(wantedDeadlineMs, sessionStartMs + maxSessionMs);
+    }
+
+    /** True for a session cap the API accepts: 0 (off) or {@link #MIN_SESSION_CAP_SEC}..{@link #MAX_SESSION_CAP_SEC}. */
+    public static boolean isValidSessionCapSeconds(int seconds) {
+        return seconds == 0
+                || (seconds >= MIN_SESSION_CAP_SEC && seconds <= MAX_SESSION_CAP_SEC);
+    }
+
+    /** Clamps a persisted cap the same way: anything above 0 lands in 10..60. */
+    static int clampSessionCapSeconds(int seconds) {
+        if (seconds <= 0) return 0;
+        return Math.max(MIN_SESSION_CAP_SEC, Math.min(MAX_SESSION_CAP_SEC, seconds));
     }
 
     /** Clamps a persisted seconds value into 0..{@link #MAX_LIMIT_SEC}. */
