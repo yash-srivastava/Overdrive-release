@@ -1438,6 +1438,8 @@ public class SurveillanceEngineGpu {
     // Quadrants (bit 0=front,1=right,2=rear,3=left) that raised the two latches above.
     // The floor counts only actors seen on these cameras, so a confirmed pedestrian
     // on another camera cannot cancel it for unseen motion right at the car.
+    // Mask 0 (no trigger camera known) matches no actor, so the floor behaves as for
+    // unresolved motion and raises NOTICE to ALERT: fail towards notifying.
     private volatile int eventTriggerQuadMask = 0;
     private volatile float   eventMaxLuma = 0f;                  // brightest quadrant meanLuma seen while recording
     private volatile float   eventMinLuma = Float.MAX_VALUE;     // darkest non-black quadrant meanLuma seen while recording
@@ -4737,7 +4739,7 @@ public class SurveillanceEngineGpu {
                                             && prox.trend == DistanceEstimator.Trend.APPROACHING));
                             if (trustedHighClose || closeProximity) {
                                 eventTriggerWasStrongThreat = true;
-                                eventTriggerQuadMask |= 1 << bestQ;
+                                if (bestQ >= 0) eventTriggerQuadMask |= 1 << bestQ;
                             }
                             if (trustedHighClose) {
                                 eventTriggerWasTrustedHighClose = true;

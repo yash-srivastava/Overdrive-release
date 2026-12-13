@@ -118,7 +118,10 @@ public final class NotificationGate {
         return actorSeverity;
     }
 
-    /** True when an actor (its {@code cameraMask}) was seen on a camera in the trigger-quadrant mask. */
+    /**
+     * True when an actor (its {@code cameraMask}) was seen on a camera in the trigger-quadrant mask.
+     * An empty mask (no trigger camera known) matches nothing, so the floor treats the motion as unresolved.
+     */
     public static boolean seenOnTriggerCamera(int actorCameraMask, int triggerQuadMask) {
         return (actorCameraMask & triggerQuadMask) != 0;
     }

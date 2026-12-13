@@ -91,7 +91,7 @@ public class MotionEvidenceFloorTest {
         assertTrue(src.contains("applyMotionEvidenceFloor(\"publishMotionFinal\""));
         assertTrue(src.contains("applyMotionEvidenceFloor(\"sendFinalTelegramNotification\""));
         // trigger camera is latched with the flags, reset per event, and filters both loops
-        assertTrue(src.contains("eventTriggerQuadMask |= 1 << bestQ;"));
+        assertTrue(src.contains("if (bestQ >= 0) eventTriggerQuadMask |= 1 << bestQ;"));
         assertTrue(src.contains("eventTriggerQuadMask = 0;"));
         assertEquals(2, src.split("seenOnTriggerCamera\\(a\\.cameraMask, eventTriggerQuadMask\\)", -1).length - 1);
     }
