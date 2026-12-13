@@ -32,19 +32,19 @@ public class ClusterLayoutAppOverlayTest {
         assertTrue(ClusterLayoutAppOverlay.hasTask(null, 7));
     }
 
-    @Test public void overlayCoversTheMapSlotOnly() {
+    @Test public void overlayCoversTheBoundingBoxOfTheSlots() {
+        // Three slots side by side, leaving the top and bottom bands to the cluster.
         List<int[]> boxes = Arrays.asList(
-                new int[] {0, 0, 1200, 720}, new int[] {1200, 0, 600, 720});
-        assertArrayEquals(new int[] {1200, 0, 600, 720}, ClusterLayoutAppOverlay.chooseArea(boxes, 1));
+                new int[] {0, 75, 639, 569}, new int[] {639, 75, 641, 569}, new int[] {1280, 75, 640, 569});
+        assertArrayEquals(new int[] {0, 75, 1920, 569}, ClusterLayoutAppOverlay.unionArea(boxes));
     }
 
-    @Test public void withoutMapSlotTheLargestSlotIsUsed() {
-        List<int[]> boxes = Arrays.asList(
-                new int[] {0, 0, 400, 720}, new int[] {400, 0, 900, 720}, new int[] {1300, 0, 0, 720});
-        assertArrayEquals(new int[] {400, 0, 900, 720}, ClusterLayoutAppOverlay.chooseArea(boxes, -1));
+    @Test public void emptySlotsAreIgnored() {
+        List<int[]> boxes = Arrays.asList(new int[] {100, 50, 400, 300}, new int[] {1500, 0, 0, 720});
+        assertArrayEquals(new int[] {100, 50, 400, 300}, ClusterLayoutAppOverlay.unionArea(boxes));
     }
 
     @Test public void noSlotsNoArea() {
-        assertNull(ClusterLayoutAppOverlay.chooseArea(Collections.emptyList(), -1));
+        assertNull(ClusterLayoutAppOverlay.unionArea(Collections.emptyList()));
     }
 }

@@ -6,7 +6,6 @@ import android.content.Intent;
 
 import com.overdrive.app.automation.AutomationAction;
 import com.overdrive.app.automation.type.AppType;
-import com.overdrive.app.automation.type.EnumType;
 import com.overdrive.app.automation.type.Type;
 import com.overdrive.app.automation.value.Label;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
@@ -23,8 +22,7 @@ import java.util.List;
  * Open an app's window where the driver is looking: on the driver cluster while a projection
  * is shown there (on top of it; the projection keeps running), otherwise on the head unit. For
  * small floating apps (a dialer, a quick control) that should appear over whatever is on screen.
- * Over a running layout it is limited to the layout's projection area, or covers the whole cluster
- * when the action asks for it (for apps made for the cluster that place themselves). While the car moves, a
+ * Over a running layout it is limited to the layout's projection area. While the car moves, a
  * cluster window is refused unless the owner turned off the "App window on the cluster" guard.
  * Started in-process from the daemon with a launch display; `am start --display` as fallback.
  */
@@ -33,14 +31,8 @@ public class OpenAppWindowAction extends BaseAction {
 
     private final Label label;
     private final String description;
-    /** Variable "area": the layout's projection area (default, also when missing) or the whole cluster. */
-    static final String AREA_CLUSTER = "cluster";
     private static volatile boolean directFailureLogged;
-    private final List<Type> variables = List.of(
-            new AppType(new Label("package", "automation.open_app_window_package")),
-            new EnumType(new Label("area", "automation.open_app_window_area"),
-                    new Label("projection", "automation.open_app_window_area_projection"),
-                    new Label(AREA_CLUSTER, "automation.open_app_window_area_cluster")));
+    private final List<Type> variables = List.of(new AppType(new Label("package", "automation.open_app_window_package")));
 
     public OpenAppWindowAction(Label label, String description) {
         this.label = label;
@@ -79,8 +71,7 @@ public class OpenAppWindowAction extends BaseAction {
         // projection area instead. Without that display, use the head unit: behind the slots the
         // app would be hidden, and it would stay on the cluster after the layout ends.
         if (display > 0 && !ClusterCast.isActive() && ClusterLayouts.isActive()) {
-            Object area = a.getVariables().get("area");
-            int overlay = ClusterLayoutAppOverlay.displayForApp(AREA_CLUSTER.equals(area));
+            int overlay = ClusterLayoutAppOverlay.displayForApp();
             display = overlay > 0 ? overlay : 0;
         }
         if (display <= 0) display = 0;
