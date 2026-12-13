@@ -10565,6 +10565,12 @@ public class BydDataCollector {
                 int level = ((Number) fanLevel).intValue();
                 if (level >= 0 && level <= 7) b.acFanLevel(level);
             }
+            // Rear cabin: publish only when answered, so trims without rear
+            // AC leave UNAVAILABLE (and the rear entities stay hidden).
+            int rearPower = readRearAcPowerNow();
+            if (rearPower == 0 || rearPower == 1) b.rearAcPower(rearPower);
+            int rearWind = readRearAcWindLevelNow();
+            if (rearWind >= 0 && rearWind <= REAR_AC_FAN_LEVEL_MAX) b.rearAcFanLevel(rearWind);
             Object unit = BydDeviceHelper.callGetter(acDevice, "getTemperatureUnit");
             int observedUnit = unit instanceof Number
                     ? normalizeAcTemperatureUnit(
@@ -17769,14 +17775,13 @@ public class BydDataCollector {
     }
 
     // ── Rear HVAC (M6/eMax 7, DiLink 3.0; verified live with readback) ──────
-    // Writes go through the generic set(1000, id, value) path: the named
-    // setRearAc* setters need signature BYDAUTO_AC_SET and the
-    // IAirConditioningService process* calls enforce an unregistered permission
-    // (denied even for shell uid 2000). BYDAutoDeviceManager.setInt enforces no
-    // calling-uid check on the tested firmware.
-    // Reads prefer the BYDAutoAcDevice getters (no signature for getters);
-    // raw IAirConditioningService transaction numbers differ per firmware and
-    // are only a fallback inside RearAcDirectControl.
+    // Writes use the exact tested call: BYDAutoDeviceManager.setInt(devType,
+    // id, value), which enforces no calling-uid check on the tested firmware.
+    // (The named setRearAc* setters need signature BYDAUTO_AC_SET and the
+    // IAirConditioningService process* calls enforce an unregistered permission,
+    // denied even for shell uid 2000.) Reads prefer the BYDAutoAcDevice getters
+    // (no signature for getters); raw service transaction numbers differ per
+    // firmware and are not used here.
     // Power semantics: 0 = ON, 1 = OFF for the write; getRearAcStartState
     // reads back 1 = on, 0 = off. Wind is 4-level on the tested rear unit.
     /** Rear fan levels a write accepts. */
@@ -17816,12 +17821,69 @@ public class BydDataCollector {
         return BydVehicleData.UNAVAILABLE;
     }
 
-    /** Offer rear controls only where the rear readback answers (getter path). */
+    /**
+     * Real rear-AC capability: the car reports a rear max wind level (4 or 7).
+     * getRearAcStartState answers 0/1 even on cars without rear AC, so power
+     * alone cannot gate. UNAVAILABLE when unanswered or anything else.
+     */
+    public int readRearAcMaxWindLevelNow() {
+        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        if (acDevice != null) {
+            try {
+                Object val = BydDeviceHelper.callGetter(acDevice, "getRearAcMaxWindLevel");
+                if (val instanceof Number) {
+                    int raw = ((Number) val).intValue();
+                    if (raw == 4 || raw == 7) return raw;
+                }
+            } catch (Throwable t) {
+                logger.debug("readRearAcMaxWindLevelNow error: " + t.getMessage());
+            }
+        }
+        return BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * Offer rear controls only where the rear capability answers: max wind
+     * level 4/7 plus a live power readback. Verified on M6 (eMax 7), DiLink
+     * 3.0 (Build.MODEL like M6 / eMax 7 trims, max level 4); other trims stay
+     * hidden until their capability confirms.
+     */
     public boolean isRearAcSupported() {
+        int max = readRearAcMaxWindLevelNow();
+        if (max != 4 && max != 7) return false;
         return readRearAcPowerNow() != BydVehicleData.UNAVAILABLE;
     }
 
-    /** Rear power write with readback verification (up to 3 attempts). */
+    /**
+     * The tested write: BYDAutoDeviceManager.setInt(devType, id, value) with
+     * the devType read live off the AC device. Returns the raw result
+     * (0 = accepted, -2147482648 = rejected) or MIN_VALUE on local failure.
+     */
+    private int writeRearAcRaw(int featureId, int value) {
+        try {
+            Context ctx = getRuntimeContext();
+            if (ctx == null || acDevice == null) return Integer.MIN_VALUE;
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            Class<?> mgrCls = Class.forName("android.hardware.bydauto.BYDAutoDeviceManager");
+            Object mgr = mgrCls.getMethod("getInstance", Context.class).invoke(null, appCtx);
+            if (mgr == null) return Integer.MIN_VALUE;
+            Object devType = acDevice.getClass().getMethod("getDevicetype").invoke(acDevice);
+            int dev = ((Number) devType).intValue();
+            Object r = mgr.getClass().getMethod("setInt", int.class, int.class, int.class)
+                    .invoke(mgr, dev, featureId, value);
+            return (r instanceof Integer) ? (Integer) r : 0;
+        } catch (Throwable t) {
+            logger.debug("writeRearAcRaw failed: " + t.getMessage());
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    /**
+     * Rear power write with readback verification (up to 3 attempts). Success
+     * is reported only when a write was accepted (rc 0) AND the getter
+     * readback matches — a state that already reads as wanted with every write
+     * refused still reports failure.
+     */
     public boolean setRearAcPower(boolean on) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
         int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
@@ -17831,19 +17893,29 @@ public class BydDataCollector {
         }
         int value = on ? 0 : 1;
         int want = on ? 1 : 0;
+        boolean accepted = false;
         for (int i = 0; i < 3; i++) {
-            int rc = BydDeviceHelper.sendSetCommandRaw(acDevice, id, value);
+            int rc = writeRearAcRaw(id, value);
+            int readback = readRearAcPowerNow();
+            logger.info("setRearAcPower on=" + on + " attempt=" + i
+                    + " rc=" + rc + " readback=" + readback);
+            if (rc == 0) accepted = true;
             if (rc != 0) {
-                sleepQuiet(800);
+                if (!sleepQuiet(800)) return false;
                 continue;
             }
-            sleepQuiet(1200);
+            if (!sleepQuiet(1200)) return false;
             if (readRearAcPowerNow() == want) return true;
         }
-        return readRearAcPowerNow() == want;
+        boolean ok = accepted && readRearAcPowerNow() == want;
+        logger.info("setRearAcPower on=" + on + " final accepted=" + accepted + " ok=" + ok);
+        return ok;
     }
 
-    /** Rear wind 1..4 write with readback verification (up to 3 attempts). */
+    /**
+     * Rear wind 1..4 write with readback verification (up to 3 attempts).
+     * Same accepted-write-plus-readback success rule as {@link #setRearAcPower}.
+     */
     public boolean setRearAcWindLevel(int level) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
         if (level < REAR_AC_FAN_LEVEL_MIN || level > REAR_AC_FAN_LEVEL_MAX) return false;
@@ -17852,20 +17924,33 @@ public class BydDataCollector {
             logger.debug("setRearAcWindLevel: rear wind id unresolved");
             return false;
         }
+        boolean accepted = false;
         for (int i = 0; i < 3; i++) {
-            int rc = BydDeviceHelper.sendSetCommandRaw(acDevice, id, level);
+            int rc = writeRearAcRaw(id, level);
+            int readback = readRearAcWindLevelNow();
+            logger.info("setRearAcWindLevel level=" + level + " attempt=" + i
+                    + " rc=" + rc + " readback=" + readback);
+            if (rc == 0) accepted = true;
             if (rc != 0) {
-                sleepQuiet(800);
+                if (!sleepQuiet(800)) return false;
                 continue;
             }
-            sleepQuiet(1200);
+            if (!sleepQuiet(1200)) return false;
             if (readRearAcWindLevelNow() == level) return true;
         }
-        return readRearAcWindLevelNow() == level;
+        boolean ok = accepted && readRearAcWindLevelNow() == level;
+        logger.info("setRearAcWindLevel level=" + level + " final accepted=" + accepted + " ok=" + ok);
+        return ok;
     }
 
-    private static void sleepQuiet(long ms) {
-        try { Thread.sleep(ms); } catch (InterruptedException ignored) {
+    /** Settle sleep that restores the interrupt and reports it (false = interrupted). */
+    private static boolean sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

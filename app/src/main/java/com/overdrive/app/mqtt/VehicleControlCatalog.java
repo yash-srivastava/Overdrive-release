@@ -966,23 +966,23 @@ public final class VehicleControlCatalog {
             return null;
         }));
         // ── Rear cabin — own keys, separate from the front-zone climate above ──
-        // Offered only where the rear readback answers (M6/eMax 7 DiLink 3.0
-        // verified; other trims stay hidden until confirmed). Live getters back
-        // the toggle; the command echoes optimistically like the other switches.
-        register(withAvailable(sw("rear_ac_power", "Rear AC", "mdi:air-conditioner", "climate",
+        // Offered only where the rear capability answers (M6/eMax 7 DiLink 3.0
+        // verified; other trims stay hidden until confirmed). State comes from
+        // telemetry (collectAc publishes rear_ac_power/rear_ac_fan); the command
+        // echoes optimistically like the other switches.
+        register(withAvailable(sw("rear_ac_power", "Rear AC", "mdi:air-conditioner", null,
                 "rear_ac_power", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.RearAcPowerCommand(truthy(payload)),
                         "rear_ac_power", truthy(payload) ? "1" : "0"),
                 snap -> {
-                    int p = com.overdrive.app.byd.BydDataCollector.getInstance()
-                            .readRearAcPowerNow();
-                    if (p == 1) return Boolean.TRUE;
-                    if (p == 0) return Boolean.FALSE;
+                    if (snap == null) return null;
+                    if (snap.rearAcPower == 1) return Boolean.TRUE;
+                    if (snap.rearAcPower == 0) return Boolean.FALSE;
                     return null;
                 }), snap -> com.overdrive.app.byd.BydDataCollector.getInstance()
                 .isRearAcSupported()));
-        register(withAvailable(number("rear_ac_fan", "Rear Fan", "mdi:fan", "climate",
+        register(withAvailable(number("rear_ac_fan", "Rear Fan", "mdi:fan", null,
                 "rear_ac_fan", 1, 4, 1, null,
                 (sub, payload, snap) -> {
                     int f = pInt(payload, 0);

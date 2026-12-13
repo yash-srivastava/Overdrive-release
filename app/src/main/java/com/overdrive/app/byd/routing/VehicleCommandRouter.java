@@ -1128,9 +1128,11 @@ public final class VehicleCommandRouter {
     /**
      * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
      * SDK_ONLY: no cloud command expresses rear power. Serialized with the
-     * front-zone climate writes via {@link CabinClimateCommand} so a rear write
-     * never lands inside a front power-on wake. Runs off the main thread on the
-     * router executor; the collector setter settles and re-reads (up to ~5 s).
+     * front-zone climate writes via {@link CabinClimateCommand}: the write runs
+     * on the caller's (router executor, off-main) thread while holding the
+     * climate lock, so a rear write never lands inside a front power-on wake.
+     * The collector setter settles and re-reads (up to ~5 s); refused on cars
+     * without the rear capability via the missing-equipment path.
      */
     public static final class RearAcPowerCommand extends VehicleCommand
             implements CabinClimateCommand {
@@ -2499,6 +2501,8 @@ public final class VehicleCommandRouter {
                 android.content.Context ctx = collector.getRuntimeContext();
                 missing = ctx != null
                         && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
+            } else if (cmd instanceof RearAcPowerCommand || cmd instanceof RearAcFanCommand) {
+                missing = !collector.isRearAcSupported();
             } else {
                 return null;
             }
