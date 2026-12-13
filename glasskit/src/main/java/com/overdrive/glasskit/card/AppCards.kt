@@ -168,7 +168,7 @@ class PhoneFace(ctx: Context) : CardFace(ctx) {
     override fun draw(c: Canvas) {
         val nowMs = SystemClock.uptimeMillis()
         if (shape == GlassShape.PILL) {
-            drawFeedback(c, callBtn, t.radius * u, ID_OPEN, nowMs)
+            drawFeedback(c, callBtn, cardRadius, ID_OPEN, nowMs)
             val r = min(w, h) * .26f
             fill.color = t.good
             c.drawCircle(w / 2f, h * .44f, r, fill)
@@ -236,6 +236,8 @@ class PhoneFace(ctx: Context) : CardFace(ctx) {
 class PlacesFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.PLACES
     override val labelRes = R.string.glass_card_where_to
+    // destinations, not readings: nothing to caption while core is away
+    override val carReadings: Boolean get() = false
 
     private var s: CardPlaces? = null
     private var nav: CardNav? = null
@@ -359,7 +361,7 @@ class PlacesFace(ctx: Context) : CardFace(ctx) {
     override fun draw(c: Canvas) {
         val nowMs = SystemClock.uptimeMillis()
         if (shape == GlassShape.PILL) {
-            drawFeedback(c, search, t.radius * u, ID_SEARCH, nowMs)
+            drawFeedback(c, search, cardRadius, ID_SEARCH, nowMs)
             icon.color = t.accent
             CardIcons.pin.drawCentered(c, w / 2f, h * .42f, min(w, h) * .32f, icon)
             faint.color = t.ink2
@@ -480,7 +482,7 @@ class AppTileFace(ctx: Context, private val pkg: String) : CardFace(ctx) {
     }
 
     override fun draw(c: Canvas) {
-        drawFeedback(c, whole, t.radius * u, 0, SystemClock.uptimeMillis())
+        drawFeedback(c, whole, cardRadius, 0, SystemClock.uptimeMillis())
         val ic: Bitmap? = app?.icon?.takeIf { !it.isRecycled }
         if (ic != null) {
             c.drawBitmap(ic, src, iconRect, bmp)
@@ -510,6 +512,8 @@ class AppTileFace(ctx: Context, private val pkg: String) : CardFace(ctx) {
 class ShortcutsFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.SHORTCUTS
     override val labelRes = R.string.glass_card_shortcuts
+    // keys, not readings: nothing to caption while core is away (a key's run is refused in place then)
+    override val carReadings: Boolean get() = false
 
     private var slots: List<GlassShortcutsView.Slot>? = null
     private val rects = Array(3) { RectF() }
@@ -614,6 +618,8 @@ class ShortcutsFace(ctx: Context) : CardFace(ctx) {
 class SeatsFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.SEATS
     override val labelRes = R.string.glass_card_seats
+    // saved positions, not readings: nothing to caption while core is away (moving to one is refused in place then)
+    override val carReadings: Boolean get() = false
     // lv2-fixmisc: the card (outside its keys) opens the saved seat positions
     override fun onTapCard(): Boolean = open(CardAction(CardAction.OPEN_CORE, text = "seats"))
 
@@ -721,6 +727,7 @@ class SeatsFace(ctx: Context) : CardFace(ctx) {
 class MissingFace(ctx: Context) : CardFace(ctx) {
     override val parts = 0
     override val labelRes = R.string.glass_card_my_widget
+    override val carReadings: Boolean get() = false
 
     private var line = ""
     private val lineFit = Fit()

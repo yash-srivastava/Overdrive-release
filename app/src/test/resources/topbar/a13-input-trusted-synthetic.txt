@@ -1,0 +1,16 @@
+  Display: 0
+    logicalSize=1920x1080
+        transform (ROT_0) (IDENTITY)
+    Windows:
+      0: name='SurfaceView[OverDriveTopProbe-top](BLAST)#181', id=181, displayId=0, inputConfig=NO_INPUT_CHANNEL | TRUSTED_OVERLAY, alpha=1.00, frame=[0,0][1920,36], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, ownerPid=6794, ownerUid=2000, dispatchingTimeout=5000ms, hasToken=false, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      1: name='a1be2dd OverDriveTopProbe-top', id=178, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY, alpha=1.00, frame=[0,0][1920,36], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1920,36], ownerPid=6794, ownerUid=2000, dispatchingTimeout=5000ms, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      2: name='aac2c04 Taskbar', id=93, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY | SLIPPERY, alpha=1.00, frame=[0,990][1920,1080], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[1321,1002][1387,1068]|[1423,1002][1489,1068]|[1525,1002][1591,1068], ownerPid=973, ownerUid=10103, dispatchingTimeout=5000ms, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  0.0000  -0.0000
+            0.0000  1.0000  -990.0000
+            0.0000  0.0000  1.0000
+      3: name='5ea8aac NotificationShade', id=183, displayId=0, inputConfig=TRUSTED_OVERLAY | WATCH_OUTSIDE_TOUCH, alpha=1.00, frame=[0,0][1920,1080], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[-1920,-1080][3840,2160], ownerPid=707, ownerUid=10109, dispatchingTimeout=5000ms, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      4: name='a5bcc2d StatusBar', id=67, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY, alpha=1.00, frame=[0,0][1920,36], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1920,36], ownerPid=707, ownerUid=10109, dispatchingTimeout=5000ms, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED

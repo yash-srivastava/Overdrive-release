@@ -341,6 +341,7 @@
             if (!s) return;
             this.setValue('genAiProvider', s.provider || 'openai');
             this.setValue('genAiBaseUrl', s.baseUrl || DEFAULT_URLS[s.provider] || '');
+            this.setValue('genAiHeaders', this.headersToText(s.customHeaders));
             this.setValue('genAiModel', s.model || '');
             this.setValue('genAiRealtimeModel', s.realtimeModel || '');
             this.setValue('genAiMaxTokens', s.maxOutputTokens || 1200);
@@ -594,14 +595,47 @@
             }
         },
 
+        headersToText: function (headers) {
+            if (!headers || typeof headers !== 'object') return '';
+            var lines = [];
+            for (var name in headers) {
+                if (!Object.prototype.hasOwnProperty.call(headers, name)) continue;
+                var value = headers[name];
+                // Only names come back from the daemon; a blank value keeps the saved one.
+                lines.push(value == null || String(value) === ''
+                    ? name + ':'
+                    : name + ': ' + value);
+            }
+            return lines.join('\n');
+        },
+
+        textToHeaders: function (text) {
+            var headers = {};
+            var lines = String(text || '').split(/\r?\n/);
+            for (var i = 0; i < lines.length; i++) {
+                var line = lines[i].trim();
+                if (!line) continue;
+                var at = line.indexOf(':');
+                if (at <= 0) return null;
+                var name = line.slice(0, at).trim();
+                var value = line.slice(at + 1).trim();
+                if (!name) return null;
+                headers[name] = value;
+            }
+            return headers;
+        },
+
         configPayload: function () {
+            var headers = this.textToHeaders(this.value('genAiHeaders'));
+            if (!headers) return null;
             var payload = {
                 enabled: !!document.getElementById('genAiEnabled').checked,
                 provider: this.value('genAiProvider'),
                 baseUrl: this.value('genAiBaseUrl'),
                 model: this.value('genAiModel'),
                 realtimeModel: this.value('genAiRealtimeModel'),
-                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 1200
+                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 1200,
+                customHeaders: headers
             };
             var key = this.value('genAiApiKey').trim();
             if (key) payload.apiKey = key;
@@ -610,13 +644,18 @@
 
         saveConfig: function () {
             var self = this;
+            var payload = this.configPayload();
+            if (!payload) {
+                this.toast(t('genai.custom_headers_invalid'), 'error');
+                return;
+            }
             this.cancelChat('Provider settings changed', true);
             this.stopVoice('Provider settings changed', true);
             this.setButtonBusy('genAiSaveBtn', true, t('genai.saving'));
             return this.request('/api/genai/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(this.configPayload())
+                body: JSON.stringify(payload)
             }).then(function (status) {
                 self.statusSaves = (self.statusSaves || 0) + 1;
                 self.status = status;

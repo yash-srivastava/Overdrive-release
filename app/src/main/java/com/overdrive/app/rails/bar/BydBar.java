@@ -56,6 +56,8 @@ final class BydBar {
     int bandInForce;
     /** BYD's navigation bar is parked: shown, laid out inside our band, and covered by our bar. */
     boolean parked;
+    /** lv2-reverseshown: the last apply or restore wrote to display 0 (the log tells one that found nothing to do). */
+    boolean wroteLast;
     @Nullable String lastError;
 
     BydBar(BarJournal journal, BarDeadman deadman, DaemonLogger log) {
@@ -172,7 +174,8 @@ final class BydBar {
         }
         if (!deadman.arm(journal)) log.warn("BYD bar: dead-man's switch unavailable; clean stops still restore");
 
-        if (!eq(policyNow, policyTarget) || !overscanNow.equals(overscanTarget)) {
+        wroteLast = !eq(policyNow, policyTarget) || !overscanNow.equals(overscanTarget);
+        if (wroteLast) {
             // For the BYD camera view watch's line: display 0 reconfigured (a camera view up then is relaunched).
             com.overdrive.app.camera.BydCameraViewActions.barWrite();
         }
@@ -210,6 +213,7 @@ final class BydBar {
 
     /** Writes the journaled originals back and verifies them; then clears the journal and disarms the switch. */
     boolean restore(String reason, Display display) {
+        wroteLast = journal.held && (journal.policyTouched || journal.overscanTouched);
         if (!journal.held) {
             state = BarContract.BYD_SHOWN;
             bandApplied = 0;

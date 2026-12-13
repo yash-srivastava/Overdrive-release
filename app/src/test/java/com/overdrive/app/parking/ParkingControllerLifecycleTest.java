@@ -747,14 +747,14 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         assertEquals("no camera: no stills, but Parked goes out at once", 1, env.published.size());
-        assertTrue(env.published.get(0).body, env.published.get(0).body.contains("Sentry not armed (surveillance off)"));
+        assertTrue(env.published.get(0).body, env.published.get(0).body.contains("Sentry not armed (switched off)"));
 
         env.now += 2 * 3_600_000L;
         ParkingHooks.onAccOn(32);
         await(() -> controller.currentSession() == null, 3000);
         String ended = env.published.get(1).body;
         assertTrue(ended, ended.contains("Away 2 h 01 m"));
-        assertTrue(ended, ended.contains("Sentry not armed (surveillance off)"));
+        assertTrue(ended, ended.contains("Sentry not armed (switched off)"));
         assertFalse("nothing was watched, so no 'saw nothing' claim", ended.contains("events"));
         assertFalse(ended.contains("Nothing critical"));
     }

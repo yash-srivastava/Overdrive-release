@@ -131,25 +131,90 @@ public final class LogUploader {
     }
 
     /**
-     * #1911: the launcher rotates a daemon log to {@code <log>.1} on restart and when it grows past
-     * 5 MB. When the current file is shorter than the budget, the rest comes from the end of the
-     * previous generation, older text first and marked, so a restart doesn't hide what led up to it.
+     * #1911: before a daemon restart the launcher moves the last run's log to
+     * {@code logs/<name>-<stamp>.log} and gzips it there; without gzip, or past 5 MB, it becomes
+     * {@code <log>.1}. When the current file is shorter than the budget, the rest comes from the
+     * end of the newest of those, older text first and marked, so a restart doesn't hide what led
+     * up to it. Any failure reading the previous run falls back to the current log alone.
      */
     static String readTailWithPrevious(String path, long maxBytes) throws Exception {
         String current = readTail(path, maxBytes);
         long used = current == null ? 0 : current.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         long room = maxBytes - used - PREVIOUS_LOG_MARKER_BYTES;
         if (room < MIN_PREVIOUS_LOG_BYTES) return current;
+        File source = previousGeneration(path);
+        if (source == null) return current;
         String previous;
         try {
-            previous = readTail(path + ".1", room);
-        } catch (Exception unreadable) {
+            previous = source.getName().endsWith(".gz")
+                    ? readGzipTail(source, room) : readTail(source.getPath(), room);
+        } catch (Throwable unreadable) {
             return current;
         }
         if (previous == null || previous.isEmpty()) return current;
         return previous + (previous.endsWith("\n") ? "" : "\n")
-                + "----- previous log above (" + new File(path).getName() + ".1); current log below -----\n"
+                + "----- previous log above (" + source.getName() + "); current log below -----\n"
                 + (current == null ? "" : current);
+    }
+
+    /**
+     * The newest previous generation of {@code path}: {@code <log>.1}, or an archived
+     * {@code logs/<name>-YYYYMMDD-HHMMSS.log[.gz]} next to it. A plain archive wins over its
+     * {@code .gz} twin, which may still be mid-compression. Null when there is none.
+     */
+    static File previousGeneration(String path) {
+        File log = new File(path);
+        File best = null;
+        File rotated = new File(path + ".1");
+        if (rotated.isFile() && rotated.length() > 0) best = rotated;
+        String base = log.getName().endsWith(".log")
+                ? log.getName().substring(0, log.getName().length() - 4) : log.getName();
+        File dir = log.getAbsoluteFile().getParentFile();
+        File[] archived = dir == null ? null : new File(dir, "logs").listFiles();
+        if (archived != null) {
+            java.util.regex.Pattern name = java.util.regex.Pattern.compile(
+                    java.util.regex.Pattern.quote(base) + "-\\d{8}-\\d{6}\\.log(\\.gz)?");
+            for (File f : archived) {
+                if (!f.isFile() || f.length() == 0 || !name.matcher(f.getName()).matches()) continue;
+                if (f.getName().endsWith(".gz")
+                        && new File(f.getParentFile(), f.getName().substring(0, f.getName().length() - 3)).isFile()) {
+                    continue; // plain twin still there: gzip has not finished
+                }
+                if (best == null || f.lastModified() > best.lastModified()) best = f;
+            }
+        }
+        return best;
+    }
+
+    /** Cap on decompressed bytes scanned for a gzipped tail, so a huge archive can't stall an upload. */
+    private static final long MAX_GZIP_SCAN_BYTES = 64L * 1024 * 1024;
+
+    /** The last {@code maxBytes} of a gzipped log (UTF-8), partial first line dropped. */
+    static String readGzipTail(File gz, long maxBytes) throws Exception {
+        int cap = (int) Math.max(1, Math.min(maxBytes, Integer.MAX_VALUE - 8));
+        byte[] ring = new byte[cap];
+        long total = 0;
+        try (java.io.InputStream in = new java.util.zip.GZIPInputStream(
+                new java.io.BufferedInputStream(new java.io.FileInputStream(gz)))) {
+            byte[] chunk = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(chunk)) > 0) {
+                for (int i = 0; i < n; i++) ring[(int) ((total + i) % cap)] = chunk[i];
+                total += n;
+                if (total > MAX_GZIP_SCAN_BYTES) break;
+            }
+        }
+        if (total == 0) return null;
+        int len = (int) Math.min(total, cap);
+        byte[] out = new byte[len];
+        long start = total - len;
+        for (int i = 0; i < len; i++) out[i] = ring[(int) ((start + i) % cap)];
+        String s = new String(out, java.nio.charset.StandardCharsets.UTF_8);
+        if (start > 0) {
+            int nl = s.indexOf('\n');
+            if (nl >= 0 && nl + 1 < s.length()) s = s.substring(nl + 1);
+        }
+        return s;
     }
 
     private static final long PREVIOUS_LOG_MARKER_BYTES = 128;
@@ -238,6 +303,18 @@ public final class LogUploader {
         long maxBytes = Math.max(
                 1L, Math.min(requestedMaxBytes, MAX_TAIL_BYTES));
         return redact(readTail(path, maxBytes));
+    }
+
+    /**
+     * Same tail budget, previous-generation stitch and redaction as
+     * {@link #upload(String, String, String)}, without uploading.
+     *
+     * @return redacted log text, or null when empty/missing
+     */
+    public static String readRedactedForSupport(String logFilePath) throws Exception {
+        String content = readTailWithPrevious(logFilePath, MAX_TAIL_BYTES);
+        if (content == null || content.trim().isEmpty()) return null;
+        return withHeader(content);
     }
 
     private static Result doUpload(String content, String daemonLabel, String appVersion)

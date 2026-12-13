@@ -128,4 +128,24 @@ public class PaneMapTest {
         assertFalse(PaneTasks.heldBack(3));
         assertFalse(PaneTasks.heldBack(-94));
     }
+
+    @Test
+    public void thePaneMapsSurfaceRebuildNeverWaitsOnTheMainThread() throws Exception {
+        // From the main thread MapLibre's resize waits for a whole frame; the pane map shares that thread with the
+        // cluster HUD, so the rebuild hands the size to the render thread instead.
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        int at = map.indexOf("private val glSurfaceRebuild = Runnable {");
+        assertTrue(at > 0);
+        String body = map.substring(at, map.indexOf("private fun installGlSurfaceRebuild()", at));
+        int queued = body.indexOf("mapView.queueEvent {");
+        int call = body.indexOf(".surfaceChanged(sv.holder, format, w, h)");
+        assertTrue(queued > 0 && call > queued);
+        assertEquals(1, body.split("surfaceChanged\\(", -1).length - 1);
+    }
+
+    private static String read(String relative) throws Exception {
+        java.nio.file.Path path = java.nio.file.Paths.get(System.getProperty("user.dir"), relative);
+        if (!java.nio.file.Files.exists(path)) path = java.nio.file.Paths.get(System.getProperty("user.dir")).getParent().resolve(relative);
+        return new String(java.nio.file.Files.readAllBytes(path), java.nio.charset.StandardCharsets.UTF_8);
+    }
 }

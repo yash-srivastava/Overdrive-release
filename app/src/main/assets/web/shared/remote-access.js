@@ -386,7 +386,7 @@ var RemoteAccess = (function () {
             tr('safe_zones_load_failed', 'Saved locations unavailable. Refresh to retry.') :
             safeZoneRestrictionsDraft() && !state.safeZoneIds.length ?
                 tr('safe_zones_choose_required', 'Choose at least one safe location before saving a restriction.') :
-                tr('safe_zones_independent', 'Uses saved locations independently of Surveillance switches. Save rules to apply your selection.'));
+                tr('safe_zones_independent', 'Uses saved locations independently of Sentry switches. Save rules to apply your selection.'));
     }
     function focusSafeZoneSelection() {
         state.safeZonesValidationError = true;

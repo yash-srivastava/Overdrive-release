@@ -2,7 +2,7 @@
 <resources>
     <!-- RoadSense map: Google Maps bring-your-own-key provider -->
     <string name="navmap_google_layers_cd">地图图层</string>
-    <string name="navmap_google_type_default">Google 地图</string>
+    <string name="navmap_google_type_default">谷歌地图</string>
     <string name="navmap_google_type_satellite">卫星</string>
     <string name="navmap_google_type_hybrid">混合</string>
     <string name="navmap_google_type_terrain">地形</string>
@@ -11,17 +11,17 @@
     <string name="navmap_google_traffic_on">实时路况已开启</string>
     <string name="navmap_google_traffic_off">实时路况已关闭</string>
     <string name="navmap_google_traffic_paused">实时路况暂停至 %1$s（已达每日免费限额）</string>
-    <string name="navmap_google_map_paused">Google 地图暂停至 %1$s（已达每日免费限额）</string>
-    <string name="navmap_google_map_unavailable">Google 地图不可用，正在显示 OverDrive 地图</string>
-    <string name="navmap_google_key_problem">Google Maps 密钥有问题。请检查 RoadSense 设置。</string>
-    <string name="navmap_google_route_key_problem">Google 路线规划拒绝了该密钥。请检查 RoadSense 设置。</string>
-    <string name="navmap_google_route_limit">今日 Google 路线规划已达上限</string>
+    <string name="navmap_google_map_paused">谷歌地图暂停至 %1$s（已达每日免费限额）</string>
+    <string name="navmap_google_map_unavailable">谷歌地图不可用，正在显示 OverDrive 地图</string>
+    <string name="navmap_google_key_problem">谷歌地图密钥有问题。请检查 RoadSense 设置。</string>
+    <string name="navmap_google_route_key_problem">谷歌路线规划拒绝了该密钥。请检查 RoadSense 设置。</string>
+    <string name="navmap_google_route_limit">今日谷歌路线规划已达上限</string>
     <string name="navmap_google_arrived">已到达目的地</string>
     <string name="navmap_google_traffic_delay">拥堵 +%1$s</string>
     <string name="navmap_google_no_delays">无拥堵</string>
     <string name="navmap_google_faster_route">发现更快的路线，可节省 %1$s</string>
     <string name="navmap_google_faster_route_switch">切换</string>
-    <string name="navmap_google_routes_by_google">路线由 Google 提供</string>
+    <string name="navmap_google_routes_by_google">路线由谷歌提供</string>
     <string name="navmap_google_routing_provided_by">路线规划由 %1$s 提供</string>
     <string name="navmap_google_place_failed">无法打开该地点</string>
     <string name="navmap_google_finding_place">正在查找地点…</string>

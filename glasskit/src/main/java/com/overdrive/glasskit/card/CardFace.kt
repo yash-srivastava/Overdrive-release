@@ -16,6 +16,7 @@ import com.overdrive.app.overlay.glass.GlassFonts
 import com.overdrive.app.overlay.glass.GlassStrings
 import com.overdrive.glasskit.GlassDataSource
 import com.overdrive.glasskit.GlassShape
+import com.overdrive.glasskit.R
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -43,6 +44,15 @@ abstract class CardFace(protected val ctx: Context) {
     protected var rows = 2
     protected lateinit var env: GlassEnv
     internal var view: GlassCardView? = null
+    /** The owner's style for this card ([CardStyle]); a face reads the options its kind lists. */
+    protected var cardStyle = CardStyle.DEFAULT
+    /** No glass behind the card: its content is on the wallpaper, in [CardBare]'s inks, with a halo under it. */
+    protected var bare = false
+    /**
+     * The card glass's corner radius in px. The glass keeps the host's unit while a big card's contents grow ([u],
+     * [CardScale]): whatever follows the glass's own corners (a press over the whole card, a sky clipped to it) uses this.
+     */
+    protected var cardRadius = 0f
 
     /** The [GlassDataSource] parts this face reads. */
     abstract val parts: Int
@@ -53,6 +63,13 @@ abstract class CardFace(protected val ctx: Context) {
 
     /** The card's data is the host's own (its media session, call log, apps): a missing core doesn't make it stale. */
     open val ownData: Boolean get() = false
+
+    /**
+     * The face shows the car's readings now (a charge, a lock, a temperature): while core is away and they are old, the
+     * header says when they are from, after the card's name ([GlassEnv.readingsCaption]). The host's own data, keys and
+     * lists (shortcuts, seats, places) and what carries its own time (a finished trip, the forecast) say no.
+     */
+    open val carReadings: Boolean get() = !ownData
 
     protected var labelText = ""
 
@@ -74,9 +91,16 @@ abstract class CardFace(protected val ctx: Context) {
     /** A one-row shape (pill or strip): smaller padding, no header row. */
     protected val compact get() = shape == GlassShape.PILL || shape == GlassShape.STRIP
 
-    fun configure(view: GlassCardView, w: Float, h: Float, cols: Int, rows: Int, tokens: GlassCardTokens, u: Float, env: GlassEnv) {
+    /**
+     * Lays the face out for a [w]×[h] px card of [cols]×[rows] cells at [u] px per design px (the host's unit times the
+     * card's [CardScale]); [radius] is the glass's corner radius in px (the host's unit's: [cardRadius]).
+     */
+    fun configure(view: GlassCardView, w: Float, h: Float, cols: Int, rows: Int, tokens: GlassCardTokens, u: Float, env: GlassEnv,
+                  cardStyle: CardStyle = CardStyle.DEFAULT, bare: Boolean = false, radius: Float = tokens.radius * u) {
         this.view = view
         this.w = w; this.h = h; this.cols = cols; this.rows = rows; this.t = tokens; this.u = u; this.env = env
+        this.cardStyle = cardStyle; this.bare = bare
+        cardRadius = radius
         shape = shapeOf(cols, rows)
         labelText = str(labelRes).uppercase()
         type(label, BOLD, 13f, 0.16f); label.color = t.ink3
@@ -84,9 +108,13 @@ abstract class CardFace(protected val ctx: Context) {
         chipRing.strokeWidth = max(1f, u)
         stroke.strokeWidth = max(1f, u)
         dot.set(t.accent, t.glow, 3f * u, if (t.flat) 0f else 10f * u)
+        captionKey = "" // the header's words again, in the language and look laid out now
         regionCount = 0
         if (w > 0f && h > 0f) layout()
     }
+
+    /** The card's env, from the card's making on: a sample may come before the first [configure]. */
+    internal fun attachEnv(env: GlassEnv) { this.env = env }
 
     protected abstract fun layout()
 
@@ -109,6 +137,12 @@ abstract class CardFace(protected val ctx: Context) {
 
     /** The card went out of sight (true) or came back; a face with a clock stops it while hidden. */
     open fun onHidden(hidden: Boolean) {}
+
+    /**
+     * The car's readings came live or stopped coming ([GlassEnv.carLive]): a face whose words say "live" or "now" lays
+     * them again; true to redraw.
+     */
+    open fun carLiveChanged(): Boolean = false
 
     /**
      * lv2-weather: a face with its own slow loop (the weather sky) asks for a frame this many ms after each one it
@@ -206,6 +240,12 @@ abstract class CardFace(protected val ctx: Context) {
      */
     protected fun act(id: Int, action: CardAction, slot: Int = id, onOutcome: ((CardOutcome) -> Unit)? = null) {
         val v = view ?: return
+        // nothing goes to a car whose readings aren't live: refused here, in place, and never sent later
+        if (action.toCar && !env.carLive) {
+            waiting(id)
+            onOutcome?.invoke(CardOutcome.WAITING)
+            return
+        }
         val actions = v.actions
         if (actions == null) {
             flash(id, good = false)
@@ -229,6 +269,7 @@ abstract class CardFace(protected val ctx: Context) {
             if (pendingId == id) pendingId = -1
             when (outcome) {
                 CardOutcome.CONFIRMED -> flash(id, good = true)
+                CardOutcome.WAITING -> waiting(id)
                 else -> flash(id, good = false)
             }
             onOutcome?.invoke(outcome)
@@ -253,9 +294,42 @@ abstract class CardFace(protected val ctx: Context) {
     private fun flash(id: Int, good: Boolean) {
         flashId = id
         flashGood = good
+        flashWait = false
         flashUntil = SystemClock.uptimeMillis() + if (good) FLASH_GOOD_MS else FLASH_BAD_MS
         view?.frames()
     }
+
+    /**
+     * Says in place, gently, that control [id]'s action was not sent because the car's readings aren't live: a soft
+     * neutral flash on the control (not a refusal's red) and, after the card's name, "Waiting for OverDrive…" for a
+     * moment ([drawCaption]). A face with a word line of its own for the control says it there as well.
+     */
+    protected fun waiting(id: Int) {
+        val now = SystemClock.uptimeMillis()
+        flashId = id
+        flashGood = false
+        flashWait = true
+        flashUntil = now + FLASH_BAD_MS
+        noticeUntil = now + NOTICE_MS
+        val v = view ?: return
+        v.removeCallbacks(noticeOver)
+        v.postDelayed(noticeOver, NOTICE_MS)
+        v.frames()
+        v.invalidate()
+    }
+
+    /** "Waiting for OverDrive…" shows after the card's name now (a refused tap, [waiting]). */
+    protected val noticing: Boolean get() = noticeUntil > SystemClock.uptimeMillis()
+
+    /** The control said it on its own line: the header keeps its caption (the flash stays). */
+    protected fun noticeOff() {
+        noticeUntil = 0L
+        invalidate()
+    }
+
+    private var flashWait = false
+    private var noticeUntil = 0L
+    private val noticeOver = Runnable { invalidate() }
 
     /** How strongly control [id] shows its pending ring now (0..1), allocation-free. */
     protected fun pendingAlpha(id: Int, nowMs: Long): Float {
@@ -282,9 +356,18 @@ abstract class CardFace(protected val ctx: Context) {
         if (p.fontFeatureSettings != FEATURES) p.fontFeatureSettings = FEATURES
     }
 
+    /**
+     * The look's face at [weight]: 500, 600 or 700, and [LIGHT] where the host's faces have a fourth (the launcher's
+     * light face, for the Clock's Light; without one it is the 500).
+     */
     protected fun face(weight: Int): Typeface {
         val f = t.faces
-        if (f != null && f.size >= 3) return when { weight >= BOLD -> f[2]; weight >= SEMIBOLD -> f[1]; else -> f[0] }
+        if (f != null && f.size >= 3) return when {
+            weight >= BOLD -> f[2]
+            weight >= SEMIBOLD -> f[1]
+            weight >= MEDIUM || f.size < 4 -> f[0]
+            else -> f[3]
+        }
         return GlassFonts.get(ctx, weight)
     }
 
@@ -293,17 +376,27 @@ abstract class CardFace(protected val ctx: Context) {
     /** Header height: the chip row is 30 tall, a bare label 18. */
     protected fun headerH(withChip: Boolean) = (if (withChip) 30f else 18f) * u
 
-    /** The dotted label at the top-left (`.label .dot`). */
+    /**
+     * The dotted label at the top-left (`.label .dot`). For a moment after a refused tap its words wait for [drawCaption],
+     * which says there that the tap waits for OverDrive (the name comes back after).
+     */
     protected fun drawLabel(c: Canvas, withChip: Boolean) {
         val cy = padY + headerH(withChip) / 2f
         if (!t.flat) dot.draw(c, pad + 3f * u, cy)
-        c.drawText(labelText, pad + if (t.flat) 0f else 14f * u, label.baselineFor(cy), label)
+        val x = pad + if (t.flat) 0f else 14f * u
+        labelX = x
+        headerCy = cy
+        labelEnd = x + label.measureText(labelText)
+        labelDeferred = noticing
+        if (!labelDeferred) c.drawText(labelText, x, label.baselineFor(cy), label)
     }
 
     /** A right-aligned faint note on the header row ("TODAY 18:05"). */
     protected fun drawNote(c: Canvas, note: CardTxt, withChip: Boolean, p: Paint = faint) {
         val cy = padY + headerH(withChip) / 2f
-        note.draw(c, w - pad - note.width(p), p.baselineFor(cy), p)
+        val l = w - pad - note.width(p)
+        note.draw(c, l, p.baselineFor(cy), p)
+        if (!note.isEmpty) headerRight = if (headerRight.isNaN()) l else min(headerRight, l)
     }
 
     /** A chip ending at [right] with its top at [top]; returns its width. */
@@ -313,6 +406,8 @@ abstract class CardFace(protected val ctx: Context) {
         val tw = txt.width(chipText)
         val cw = 12f * u * 2 + tw + if (ic != null) iconS + 6f * u else 0f
         val l = right - cw
+        // a chip on the header row ends the room the caption after the name has ([drawCaption])
+        if (top < padY + headerH(true) && top + hgt > padY) headerRight = if (headerRight.isNaN()) l else min(headerRight, l)
         val color = toneColor(tone)
         chipFill.color = when (tone) {
             Tone.ACCENT -> t.chipFill
@@ -429,8 +524,93 @@ abstract class CardFace(protected val ctx: Context) {
         }
         val fa = flashAlpha(id, nowMs)
         if (fa > 0f) {
-            fill.color = CardColor.alpha(if (flashGood) t.accent else t.dangerGlow, fa * if (flashGood) .16f else .28f)
+            fill.color = when {
+                flashGood -> CardColor.alpha(t.accent, fa * .16f)
+                // not sent while core is away: a soft neutral glow and ring, never a refusal's red
+                flashWait -> CardColor.alpha(t.ink, fa * if (t.light) .08f else .12f)
+                else -> CardColor.alpha(t.dangerGlow, fa * .28f)
+            }
             c.drawRoundRect(r, radius, radius, fill)
+            if (flashWait) {
+                stroke.color = CardColor.alpha(t.ink2, fa * .9f)
+                val sw = stroke.strokeWidth
+                stroke.strokeWidth = 1.5f * u
+                c.drawRoundRect(r.left + u, r.top + u, r.right - u, r.bottom - u, radius, radius, stroke)
+                stroke.strokeWidth = sw
+            }
+        }
+    }
+
+    // ── the caption after the card's name ───────────────────────────────────────
+
+    // where this frame's header row put the name and its right-hand chip or note (NaN: none this frame)
+    private var labelX = 0f
+    private var labelEnd = Float.NaN
+    private var labelDeferred = false
+    private var headerRight = Float.NaN
+    private var headerCy = 0f
+    private val captionP = textPaint()
+    private var captionKey = ""
+    private var captionFull = ""
+    private var captionShort = ""
+    private var captionFor: GlassCardTokens? = null
+    private var captionU = 0f
+
+    /** A new frame: the header row is laid again by this frame's [draw]. */
+    internal fun beginDraw() {
+        labelEnd = Float.NaN
+        labelDeferred = false
+        headerRight = Float.NaN
+    }
+
+    /**
+     * The header row's quiet words, in the name's own small capitals, where they fit before the row's chip or note:
+     * - for a moment after a refused tap, in the name's place, that it waits for OverDrive ([waiting]): "Waiting for
+     *   OverDrive…", or "Waiting…" where that doesn't fit (else the name stays);
+     * - else, while core is away and the readings are old, after the name, when they are from
+     *   ([GlassEnv.readingsCaption]): "· As of 18:42", or the time alone ("· 18:42"), or nothing where neither fits.
+     * Nothing on a card without a name (a pill). Allocates only when the words or the look changed.
+     */
+    internal fun drawCaption(c: Canvas) {
+        if (labelEnd.isNaN()) return
+        var limit = if (headerRight.isNaN()) w - pad else headerRight - 12f * u
+        // a strip is one row: its right half holds the face's own content (cells, a trace, keys) at the name's height
+        if (shape == GlassShape.STRIP) limit = min(limit, w * .5f)
+        if (labelDeferred) {
+            words(NOTICE)
+            captionP.color = t.warn
+            val text = when {
+                labelX + captionP.measureText(captionFull) <= limit -> captionFull
+                labelX + captionP.measureText(captionShort) <= limit -> captionShort
+                else -> null
+            }
+            if (text != null) c.drawText(text, labelX, captionP.baselineFor(headerCy), captionP)
+            else c.drawText(labelText, labelX, label.baselineFor(headerCy), label)
+            return
+        }
+        if (!carReadings || env.readingsCaption.isEmpty()) return
+        words(env.readingsCaption)
+        captionP.color = t.ink3
+        val x = labelEnd + 8f * u
+        val text = when {
+            x + captionP.measureText(captionFull) <= limit -> captionFull
+            x + captionP.measureText(captionShort) <= limit -> captionShort
+            else -> return
+        }
+        c.drawText(text, x, captionP.baselineFor(headerCy), captionP)
+    }
+
+    /** The full and short forms of the header's words for [key] ([NOTICE], or the readings' caption), in capitals. */
+    private fun words(key: String) {
+        if (key == captionKey && captionFor === t && captionU == u) return
+        captionKey = key; captionFor = t; captionU = u
+        captionP.set(label)
+        if (key == NOTICE) {
+            captionFull = str(R.string.glass_card_waiting_core).uppercase()
+            captionShort = str(R.string.glass_card_waiting_short).uppercase()
+        } else {
+            captionFull = SEP + key.uppercase()
+            captionShort = SEP + env.readingsCaptionShort.ifEmpty { key }.uppercase()
         }
     }
 
@@ -498,6 +678,7 @@ abstract class CardFace(protected val ctx: Context) {
     protected fun invalidate() { view?.invalidate() }
 
     companion object {
+        const val LIGHT = 300
         const val MEDIUM = 500
         const val SEMIBOLD = 600
         const val BOLD = 700
@@ -506,6 +687,11 @@ abstract class CardFace(protected val ctx: Context) {
         private const val PULSE_MS = 1100L
         private const val FLASH_GOOD_MS = 420L
         private const val FLASH_BAD_MS = 900L
+        /** How long "Waiting for OverDrive…" stays after a refused tap. */
+        private const val NOTICE_MS = 2_600L
+        /** [drawCaption]'s source while a refused tap's notice shows (its words come from the resources). */
+        private const val NOTICE = "\u0000notice"
+        private const val SEP = "·  "
         /** Control slots a face tracks for repeated taps; ids at or above it aren't tracked. */
         private const val SLOTS = 16
         /** Past the longest outcome wait (the widgets link's 60 s), a slot that never heard back frees itself. */

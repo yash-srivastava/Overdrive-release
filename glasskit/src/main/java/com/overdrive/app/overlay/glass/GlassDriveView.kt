@@ -106,7 +106,7 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private val s = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val r = RectF()
     private val fm = Paint.FontMetrics()
-    private var shaderNight: Boolean? = null
+    private var shaderTheme: GlassTheme? = null
     private lateinit var headGlowUp: RadialGradient
     private lateinit var headGlowDown: RadialGradient
 
@@ -308,13 +308,13 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         return busy
     }
 
-    override fun onThemeChanged() { shaderNight = null; if (bound) bind(trip, false, force = true) }
+    override fun onThemeChanged() { shaderTheme = null; if (bound) bind(trip, false, force = true) }
 
     // ── drawing ──────────────────────────────────────────────────────────────
 
     private fun ensureShaders(t: GlassTheme) {
-        if (shaderNight == t.night) return
-        shaderNight = t.night
+        if (shaderTheme === t) return
+        shaderTheme = t
         val zf = (Y_ZERO - Y_TOP) / (Y_BOT - Y_TOP)
         val up = t.glowAccent; val down = t.regen
         // the past fades into the glass on the left

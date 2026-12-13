@@ -515,6 +515,11 @@ public class GpuSurveillancePipeline {
         return recorder != null ? recorder.getEncoder() : null;
     }
 
+    /** From init() in start(), before the camera opens and the encoder binds, until stop(). */
+    public boolean hasRecorder() {
+        return recorder != null;
+    }
+
     /**
      * Reads the shared recording.segmentDurationMinutes (clamped) and pushes
      * it to the live encoder as a millisecond rotation interval. Called after

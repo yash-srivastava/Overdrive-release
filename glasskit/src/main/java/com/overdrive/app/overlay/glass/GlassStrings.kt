@@ -48,6 +48,9 @@ object GlassStrings {
     /** The host language's decimal separator: "2,4" in French, "2.4" in English. */
     val decimalSeparator: Char get() = separator
 
+    /** The host's language (its weekday and month names, AM and PM). */
+    val locale: Locale get() = try { res?.configuration?.locales?.get(0) } catch (t: Throwable) { null } ?: Locale.getDefault()
+
     /** [v] with [digits] decimals: ASCII digits like [get], with the host language's [decimalSeparator]. */
     fun fixed(v: Double, digits: Int): String {
         val s = String.format(Locale.US, "%.${digits}f", v)

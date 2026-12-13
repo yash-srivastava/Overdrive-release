@@ -1288,6 +1288,42 @@ html.video-modal-open #bydThemePicker {
     .video-speed-presets button:not(.active):hover { background: rgba(255, 255, 255, 0.14); }
 }
 
+/* In fullscreen, keep the auxiliary disclosures above the transport without
+   adding to its measured height. Blank space must not intercept video taps. */
+.video-disclosures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    bottom: 100%;
+    left: 8px;
+    right: 8px;
+    pointer-events: none;
+}
+.video-disclosures > details { max-width: 100%; }
+.video-disclosures > details > * { pointer-events: auto; }
+.video-container:fullscreen .video-disclosures {
+    position: absolute;
+}
+.video-container:-webkit-full-screen .video-disclosures {
+    position: absolute;
+}
+.video-container.is-fullscreen .video-disclosures {
+    position: absolute;
+}
+.video-container:fullscreen .video-disclosures summary {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.75);
+}
+.video-container:-webkit-full-screen .video-disclosures summary {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.75);
+}
+.video-container.is-fullscreen .video-disclosures summary {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.75);
+}
+.video-disclosures summary { border-radius: 8px; }
+
 /* Keyboard shortcut reference (#549): a native disclosure under the controls, only where
    a pointer can hover, so the touch-only head unit and phones never see it. */
 .video-shortcuts { font-size: 12px; color: var(--on-surface-variant); }
@@ -1300,7 +1336,8 @@ html.video-modal-open #bydThemePicker {
 }
 .video-shortcuts > summary::-webkit-details-marker { display: none; }
 .video-shortcuts[open] > summary { color: var(--on-surface); }
-/* Opens over the video like the speed panel (anchored to .video-transport). */
+/* Opens above the transport (or the disclosure row in fullscreen). */
+.video-shortcuts:not([open]) > dl { display: none; }
 .video-shortcuts dl {
     position: absolute;
     bottom: 100%;
