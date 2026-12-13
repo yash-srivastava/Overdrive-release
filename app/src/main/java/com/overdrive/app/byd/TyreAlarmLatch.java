@@ -489,7 +489,7 @@ final class TyreAlarmLatch {
                 }
                 tmp.delete();
             }
-            if (!holdAnyWheel) dirty = false;
+            dirty = false;
             writeFailures = 0;
             return true;
         } catch (Throwable t) {
