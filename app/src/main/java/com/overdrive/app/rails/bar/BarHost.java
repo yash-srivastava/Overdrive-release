@@ -65,15 +65,16 @@ import java.util.concurrent.atomic.AtomicReference;
  * Everywhere else (the home, and every app that shows the navigation bar) BYD's bar is parked, and our bar's window,
  * the band's full height and width, covers its whole frame.
  *
- * <p>BYD's own screens: while BYD's camera view is up, or the car is in R, the bar steps aside whatever the auto-hide
- * setting ({@link BarNativeScreens}). It slides away as it does over a full-screen app, the edge strip left behind
- * takes no touches, the climate panel closes, and nothing reveals or opens it until a moment after the screen has
- * closed. BYD's own bar is left exactly as it is meanwhile: every write to display 0 (overscan, policy_control) waits
- * and the latest goes once, a moment after the screen has closed ({@link BarBydDefer}), because a reconfigured display
- * 0 relaunches BYD's camera view, and BYD then never closes it by itself. Only a restore with our bar gone goes
- * earlier, a minute out of R at most, so BYD's bar always comes back. lv2-reverse: so a parked BYD bar stays shown in
- * the band, over the camera view's bottom (it lays out under the navigation bar): the band window stays there instead,
- * painted plain under our slid-away bar and swallowing touches ({@link BarNativeScreens.Cover}); and back after the
+ * <p>BYD's own screens: while BYD's camera view is up, or the car is in R, the bar holds for it whatever the auto-hide
+ * setting ({@link BarNativeScreens}): the climate panel closes, and BYD's own bar is left exactly as it is: every write
+ * to display 0 (overscan, policy_control) waits and the latest goes once, a moment after the screen has closed
+ * ({@link BarBydDefer}), because a reconfigured display 0 relaunches BYD's camera view, and BYD then never closes it by
+ * itself. Only a restore with our bar gone goes earlier, a minute out of R at most, so BYD's bar always comes back.
+ * lv2-reverseshown: so a parked BYD bar stays shown in the band, over the camera view's bottom (it lays out under the
+ * navigation bar), and our bar stays drawn over it exactly as ever ("shown"; in R it takes no taps), covering no more
+ * of the view; where nothing of BYD's shows there (the view hides the navigation bar itself) ours slides away as over a
+ * full-screen app, its band window left empty and passing every touch ("away"); and while the launcher can't draw
+ * ours, the band window stays painted plain over BYD's bar ("cover", {@link BarNativeScreens.Cover}). Back after the
  * screen, BYD's bar still parked as before it, nothing is written at all.
  *
  * <p>Never leaves the car without a bar. BYD's bar goes only after our bar's first frame is on screen, and comes back
@@ -281,6 +282,11 @@ public final class BarHost {
     private int rendererUid;
     private boolean autoHidden;
     private boolean revealed;
+    /**
+     * lv2-reverseshown: told to slide away, the launcher's bar is still sliding (it says so when done, through
+     * setRevealed false): the band window keeps its frame till then, whatever the plain paint does.
+     */
+    private boolean slidingOut;
     private boolean expanded;
     private int sysUiVisibility;
     /** The foreground app when the last system UI visibility arrived: whose fullscreen flag {@code apps} holds. */
@@ -371,6 +377,22 @@ public final class BarHost {
     private boolean coverOn;
     private boolean coverSwallows;
     private boolean barTouchable = true;
+
+    // ── lv2-reverseshown: our bar shown over BYD's screen, the plain cover only as the fallback ──────────────────
+    /** What our bar does over BYD's screen ({@link BarNativeScreens#mode}), as last decided ({@link #decideMode}). */
+    private int nativeMode = BarNativeScreens.MODE_NONE;
+    /** This hold's modes (bits {@code 1 << mode}) and the taps it held off, for the line at its end. */
+    private int nativeModesSeen;
+    private int heldInHold;
+    /** Taps held off on our bar shown over BYD's screen since core started ({@link BarState#heldTaps}). */
+    private int heldTaps;
+    /**
+     * Our bar went (the launcher died, hangs or left, the bar was turned off) while BYD's screen holds BYD's bar shown
+     * in our band: the band window stays, plain, with nothing of the launcher's in it, until BYD's bar is back (its
+     * restore waits for the view to close), so BYD's bar never shows over the camera view. Why, for the log.
+     */
+    private boolean coverOnly;
+    @Nullable private String coverOnlyWhy;
 
     // ── BYD's bar held hidden for a feature (holdBydBarHidden) ──────────────────────────────────────────────────
     /** Our bar is away and BYD's is held hidden instead of restored: no band, no park. */
@@ -851,6 +873,7 @@ public final class BarHost {
         captureOriginalOverscan();
         autoHidden = false;
         revealed = false;
+        slidingOut = false;
         expanded = false;
         setPhase(BarContract.PHASE_STARTING, "starting");
         firstFrameRetried = false;
@@ -865,24 +888,41 @@ public final class BarHost {
     private void showFreshBar() {
         ui.removeCallbacks(removeWindows);
         windowBand = bandFor(apps.foreground);
+        // lv2-reverseshown: coming up over BYD's screen with BYD's bar in our band (its writes waiting), the window
+        // paints plain from the start, over all of BYD's bar, until the launcher's first frame is on it; and a window
+        // left as the plain cover is kept, with a new surface for this launcher, so BYD's bar never shows between.
+        boolean held = nativeHold.held();
+        long now = SystemClock.uptimeMillis();
+        cover.byd(byd != null && byd.shownInBand(), now);
+        boolean plain = held && byd != null && cover.bydShows(now);
+        if (plain) windowBand = BarNativeScreens.shownBand(0, byd.bandInForce, windowBand);
+        boolean keep = coverOnly;
+        coverOnly = false;
+        coverOnlyWhy = null;
         Rect frame = barFrame(windowBand);
         Point origin = windowOrigin();
         int parentLeft = origin.x;
         int parentTop = origin.y;
-        // (A new window: no cover yet; updateCover puts it on once the bar is up and stepped aside.)
-        coverOn = false;
-        coverSwallows = false;
-        boolean touchable = !nativeHold.held();
+        // (A new window otherwise: no cover; updateCover puts it on where BYD's screen holds the bar.)
+        coverOn = plain;
+        boolean swallow = plain && reverseFresh;
+        coverSwallows = swallow;
+        boolean touchable = !held || swallow;
         barTouchable = touchable;
         ui.post(() -> {
             try {
-                windows.setCover(BarContract.SURFACE_BAR, false, false);
-                windows.removeBottom();
+                windows.setCover(BarContract.SURFACE_BAR, plain, swallow);
+                if (keep && windows.isShown(BarContract.SURFACE_BAR)) {
+                    windows.setSurfaceShown(BarContract.SURFACE_BAR, true);
+                } else {
+                    windows.removeBottom();
+                }
                 windows.show(BarContract.SURFACE_BAR, frame, parentLeft, parentTop, touchable);
             } catch (Throwable t) {
                 state.post(() -> onWindowFailed(t));
             }
         });
+        if (plain || keep) decideMode(now); // (cover until its first frame: logged)
         state.removeCallbacks(firstFrameTimeout);
         state.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS);
     }
@@ -938,6 +978,7 @@ public final class BarHost {
         state.removeCallbacks(graceExpired);
         boolean ok = applyByd("bar up");
         // carplay: the app in front may have changed (to or from a projection app) while the bar came up
+        // (lv2-reverseshown: over BYD's screen layoutBar keeps the band over BYD's bar)
         if (windowBand > 0 && bandFor(apps.foreground) != windowBand) layoutBar();
         setPhase(BarContract.PHASE_UP, !ok ? "up; BYD's bar not hidden: " + byd.lastError
                 : bydDefer.waiting() ? "up; BYD's bar waits for its camera view" : "up");
@@ -1094,8 +1135,7 @@ public final class BarHost {
         boolean restore = kind == BarBydDefer.RESTORE || phase != BarContract.PHASE_UP;
         int by = bydDefer.takenBy();
         String view = holdPkg != null ? holdPkg : "BYD's camera view";
-        String line = "Bar: BYD's bar " + (restore ? "restored" : "applied")
-                + (by == BarBydDefer.BY_RESTORE_CAP
+        String when = (by == BarBydDefer.BY_RESTORE_CAP
                         ? " anyway, " + view + " still up " + (BarBydDefer.RESTORE_CAP_MS / 1000L) + " s after ours went"
                         : by == BarBydDefer.BY_BOUND
                         ? " anyway, " + view + " still up after " + (BarBydDefer.BOUND_MS / 60_000L)
@@ -1103,7 +1143,7 @@ public final class BarHost {
                         : " after BYD's camera view")
                 + " (" + bydDefer.takenCount() + " change" + (bydDefer.takenCount() == 1 ? "" : "s") + " deferred over "
                 + waited + " s; latest: " + why + ")";
-        if (by == BarBydDefer.BY_BOUND) log.warn(line); else log.info(line);
+        byd.wroteLast = false;
         if (restore && keepBydHidden()) {
             // Held hidden for a feature: hidden it stays (with ours away, no band).
             hiddenForHold = phase != BarContract.PHASE_UP;
@@ -1118,8 +1158,15 @@ public final class BarHost {
             applyBydNow();
             updatePark();
         }
+        // (lv2-reverseshown: said after the write, so a car log tells one that found nothing to change: ours shown over
+        // BYD's screen leaves BYD's bar as it was)
+        String line = "Bar: BYD's bar " + (!byd.wroteLast ? "needed no write" : restore ? "restored" : "applied")
+                + when;
+        if (by == BarBydDefer.BY_BOUND) log.warn(line); else log.info(line);
         publishAndSend();
-        updateCover(); // lv2-reverse: BYD's bar may have moved
+        // lv2-reverseshown: BYD's bar back (or hidden for a feature): the plain cover left for it goes
+        if (coverOnly && !byd.shownInBand()) dropCoverOnly("BYD's bar is back");
+        updateAutoHide(); // lv2-reverse: BYD's bar may have moved (lv2-reverseshown: and what ours does with it)
     };
 
     /**
@@ -1131,16 +1178,9 @@ public final class BarHost {
         reason = why;
         state.removeCallbacks(firstFrameTimeout);
         state.removeCallbacks(verify);
-        // lv2-reverse: never a cover over BYD's bar coming back
         cover.cancel();
         state.removeCallbacks(coverCheck);
-        if (coverOn) {
-            coverOn = false;
-            coverSwallows = false;
-            ui.post(() -> {
-                if (windows != null) windows.setCover(BarContract.SURFACE_BAR, false, false);
-            });
-        }
+        boolean windowUp = phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING;
         restoreByd(why);
         autoHidden = false;
         cancelPark();
@@ -1148,8 +1188,20 @@ public final class BarHost {
         cancelPendingHide();
         state.removeCallbacks(autoHideRecheck);
         revealed = false;
+        slidingOut = false;
         expanded = false;
         ui.removeCallbacks(removeWindows);
+        // lv2-reverseshown: over BYD's screen, BYD's bar shown in our band while its restore waits for the view: the
+        // band window stays as the plain cover over it until it is back, so it never shows over the camera view
+        if (windowUp && keepCoverOnly(why)) return;
+        // lv2-reverse: never a cover over BYD's bar coming back
+        if (coverOn) {
+            coverOn = false;
+            coverSwallows = false;
+            ui.post(() -> {
+                if (windows != null) windows.setCover(BarContract.SURFACE_BAR, false, false);
+            });
+        }
         ui.postDelayed(removeWindows, REMOVE_AFTER_RESTORE_MS);
     }
 
@@ -1157,20 +1209,77 @@ public final class BarHost {
         if (windows != null) windows.removeBottom();
     };
 
+    /**
+     * lv2-reverseshown: our bar is going while BYD's screen holds BYD's bar shown in our band, its restore waiting for
+     * the view to close: the band window stays where it is, its surface gone (nothing of the launcher's left in it) and
+     * painted plain, until BYD's bar is back ({@link #bydFlush}) or a launcher brings ours up again in it
+     * ({@link #showFreshBar}). In R it stops the taps; out of R they reach BYD's bar under it, as with ours gone. True
+     * when it stays. State thread.
+     */
+    private boolean keepCoverOnly(String why) {
+        long now = SystemClock.uptimeMillis();
+        if (!nativeHold.held() || byd == null || systemDied || ended || !bydDefer.waiting()) return false;
+        cover.byd(byd.shownInBand(), now);
+        if (!cover.bydShows(now)) return false;
+        coverOnly = true;
+        coverOnlyWhy = why;
+        coverOn = true;
+        boolean swallow = BarNativeScreens.swallows(BarNativeScreens.MODE_COVER, reverseFresh);
+        coverSwallows = swallow;
+        barTouchable = swallow;
+        ui.post(() -> {
+            try {
+                if (windows == null) return;
+                windows.remove(BarContract.SURFACE_SHEET);
+                windows.setSurfaceShown(BarContract.SURFACE_BAR, false);
+                windows.setCover(BarContract.SURFACE_BAR, true, swallow);
+                windows.setTouchable(BarContract.SURFACE_BAR, swallow);
+            } catch (Throwable t) {
+                log.warn("Bar: plain cover not kept: " + BarSystem.describe(t));
+            }
+        });
+        decideMode(now);
+        updateCover();
+        return true;
+    }
+
+    /** lv2-reverseshown: the band window left as the plain cover goes, a moment after BYD's bar is back. */
+    private void dropCoverOnly(String why) {
+        if (!coverOnly) return;
+        coverOnly = false;
+        coverOnlyWhy = null;
+        coverOn = false;
+        coverSwallows = false;
+        state.removeCallbacks(coverCheck);
+        log.info("Bar: plain cover over BYD's bar gone (" + why + ")");
+        decideMode(SystemClock.uptimeMillis());
+        ui.removeCallbacks(removeWindows);
+        ui.postDelayed(removeWindows, REMOVE_AFTER_RESTORE_MS);
+    }
+
     private void layoutBar() {
         readDisplay();
         // lv2-reverse: the band's frame stays while it paints the cover over BYD's bar, at the band BYD's bar is laid
         // out for (the camera view in front would get another)
-        boolean edge = autoHidden && !revealed && !coverOn;
+        // lv2-reverseshown: never the edge strip while BYD's screen holds the bar: away, the band window is transparent
+        // and passes every touch, so it costs the view nothing, and ours comes back over BYD's bar with no resize
+        boolean edge = autoHidden && !revealed && !coverOn && !nativeHold.held();
         boolean covering = !edge && autoHidden && coverOn && byd != null && byd.bandInForce > 0;
-        windowBand = edge ? 0 : covering ? byd.bandInForce : bandFor(apps.foreground);
+        // lv2-reverseshown: shown over BYD's screen (or its cover until our first frame), the band window keeps the
+        // band it has (the app in front's, from the edge strip), and at least the one BYD's bar is laid out for
+        boolean over = !edge && !covering && byd != null && (nativeMode == BarNativeScreens.MODE_SHOWN
+                || nativeMode == BarNativeScreens.MODE_COVER);
+        windowBand = edge ? 0 : covering ? byd.bandInForce
+                : over ? BarNativeScreens.shownBand(windowBand, byd.bandInForce, bandFor(apps.foreground))
+                : bandFor(apps.foreground);
         Rect frame = edge ? edgeFrame() : barFrame(windowBand);
         Point origin = windowOrigin();
         int parentLeft = origin.x;
         int parentTop = origin.y;
         // dock-native: over BYD's own screen the edge strip left takes no touches (a tap there is that screen's);
-        // lv2-reverse: in R the cover takes them, so none reaches BYD's bar under it
-        boolean touchable = BarNativeScreens.barTouchable(nativeHold.held(), coverSwallows);
+        // lv2-reverse: in R the band window takes them, so none reaches the view or BYD's bar under it;
+        // lv2-reverseshown: out of R, shown over BYD's screen, they are our bar's
+        boolean touchable = bandTouchable(nativeMode, coverSwallows);
         barTouchable = touchable;
         ui.post(() -> {
             try {
@@ -1293,6 +1402,19 @@ public final class BarHost {
     private void updateAutoHide() {
         updateAutoHideNow();
         updateCover(); // lv2-reverse
+        edgeIfAway(); // lv2-reverseshown
+    }
+
+    /**
+     * lv2-reverseshown: the band window kept its frame through BYD's screen (it never shrinks to the edge strip while
+     * that holds the bar); still slid away once it has gone (over a full-screen app), it goes back to the edge strip,
+     * so nothing transparent of ours lies over the app's bottom taking its touches.
+     */
+    private void edgeIfAway() {
+        if (phase == BarContract.PHASE_UP && autoHidden && !revealed && !slidingOut && !coverOn && !nativeHold.held()
+                && windowBand > 0) {
+            layoutBar();
+        }
     }
 
     private void updateAutoHideNow() {
@@ -1302,9 +1424,16 @@ public final class BarHost {
             return;
         }
         if (nativeHold.held()) {
-            // dock-native: BYD's own screen (the camera view, R): away at once, whatever the setting, the home included.
-            // (BYD's own bar stays as it is meanwhile: applyByd waits for the hold to end.)
+            // dock-native: BYD's own screen (the camera view, R), whatever the setting, the home included. (BYD's own
+            // bar stays as it is meanwhile: applyByd waits for the hold to end.)
             cancelPendingHide();
+            if (decideMode(SystemClock.uptimeMillis()) == BarNativeScreens.MODE_SHOWN) {
+                // lv2-reverseshown: BYD's bar shows in our band: ours stays drawn over it, exactly as ever, covering no
+                // more of the view; back at once where it had stepped aside (the view shows the navigation bar again)
+                if (autoHidden) setAutoHidden(false, "shown over BYD's screen");
+                return;
+            }
+            // Nothing of BYD's in our band (the view hides the navigation bar itself): away at once.
             if (!autoHidden) {
                 setAutoHidden(true, "steps aside for BYD's screen: "
                         + BarNativeScreens.describe(nativeHold.reasons(), apps.foreground, topWindowPkg));
@@ -1420,15 +1549,17 @@ public final class BarHost {
         log.info("Bar: auto-hide " + (want ? "on" : "off") + " (" + apps.foreground + ")");
         autoHidden = want;
         revealed = false;
-        if (!want && parkKeptAfterHold()) {
-            // lv2-reverse: back after BYD's screen, BYD's bar still parked under the band as before it (every write
-            // waited): parked it stays, so nothing is written and the app in front doesn't lay out again; the cover
-            // keeps it out of sight while ours slides back in.
+        slidingOut = want;
+        if (!want && parkKept()) {
+            // lv2-reverse: back after BYD's screen (lv2-reverseshown: or shown over it again), BYD's bar still parked
+            // under the band as before it (every write waited): parked it stays, so nothing is written and the app in
+            // front doesn't lay out again; the plain paint keeps it out of sight while ours slides back in.
             parked = true;
             parkConfirming = false;
             state.removeCallbacks(parkNow);
             state.removeCallbacks(parkUnconfirmed);
-            log.info("Bar: BYD's bar still parked under ours after BYD's screen; nothing to write");
+            log.info("Bar: BYD's bar still parked under ours " + (bydDefer.held() ? "over" : "after")
+                    + " BYD's screen; nothing to write");
         } else {
             // Our bar slides away: the policy hides BYD's bar for the app's whole screen, and keeps it hidden while
             // ours comes back; it is parked again once ours is steady.
@@ -1436,6 +1567,8 @@ public final class BarHost {
         }
         // Apps get the whole screen (or the band back) once: one relayout of the app per change, never per frame.
         applyByd(why);
+        // lv2-reverseshown: back over BYD's bar within the hold: the plain paint is on before the window grows over it
+        if (!want && bydDefer.held()) updateCover();
         if (!want) layoutBar();
         // lv2-reverse: the cover goes on under our bar before the launcher slides it away
         updateCover();
@@ -1446,46 +1579,49 @@ public final class BarHost {
 
     /**
      * lv2-reverse: our bar comes back over BYD's bar still parked as it was before BYD's screen (the hold kept every
-     * write waiting), for the band the app in front gets, and parking still wants it there.
+     * write waiting), for the band the app in front gets, and parking still wants it there. lv2-reverseshown: or it is
+     * back over it within the hold (shown over BYD's screen again), where nothing has been written since: parked it is.
      */
-    private boolean parkKeptAfterHold() {
-        return byd != null && byd.parked && !bydDefer.held() && byd.bandInForce == marginFor(apps.foreground)
+    private boolean parkKept() {
+        if (byd == null || !byd.parked) return false;
+        if (bydDefer.held()) return true;
+        return byd.bandInForce == marginFor(apps.foreground)
                 && (sysUiVisibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0 && parkWanted();
     }
 
     // ── lv2-reverse: the cover over BYD's bar ────────────────────────────────────────────────────────────────────
 
     /**
-     * Puts the cover over BYD's bar on or off ({@link BarNativeScreens.Cover}), and the band window's touches with it:
-     * while BYD's screen holds the bar away the window takes none (they are that screen's, or BYD's bar's under the
-     * cover), except in R, when the cover stops them. A cover keeps the band's frame. State thread.
+     * Puts the plain paint over BYD's bar on or off ({@link BarNativeScreens.Cover}), and the band window's touches
+     * with it ({@link BarNativeScreens#swallows}, {@link BarNativeScreens#touchable}): while BYD's screen holds the
+     * bar, our bar shown over it takes them out of R and the window stops them in R; away, the empty band window takes
+     * none (they are that screen's); the cover alone stops them in R and lets them through to BYD's bar under it out
+     * of R. The paint keeps the band's frame. State thread.
      */
     private void updateCover() {
         if (ui == null) return;
         long now = SystemClock.uptimeMillis();
         boolean held = nativeHold.held();
-        boolean inBand = byd != null && byd.shownInBand();
-        cover.byd(inBand, now);
-        boolean want = phase == BarContract.PHASE_UP && renderer != null && !systemDied
-                && cover.wanted(held, autoHidden && !revealed, now);
+        int mode = decideMode(now);
+        boolean window = bandWindow();
+        boolean want = window && cover.wanted(held, now);
         state.removeCallbacks(coverCheck);
         long next = want ? cover.nextChange(now) : -1L;
         if (next > now) state.postDelayed(coverCheck, next - now);
         boolean frame = want != coverOn;
         if (frame && want) {
-            log.info("Bar: BYD's bar covered " + (!held ? "while ours comes back"
-                    : "while " + (holdPkg != null ? holdPkg + " is up" : "the car is in R"))
-                    + " (it stays under the band, its writes waiting)");
+            log.info("Bar: band painted plain under the bar (BYD's bar in it " + (!held ? "while ours comes back"
+                    : "while " + (holdPkg != null ? holdPkg + " is up" : "the car is in R")) + ", its writes waiting)");
         } else if (frame) {
-            log.info("Bar: cover off (" + (phase != BarContract.PHASE_UP || renderer == null ? "the bar is down"
+            log.info("Bar: band's plain paint off (" + (!window ? "the bar is down"
                     : !held ? "our bar is back"
                     : (sysUiVisibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0
                     ? apps.foreground + " hides the navigation bar" : "BYD's bar no longer under the band") + ")");
         }
         boolean windowWasEdge = windowBand == 0;
         coverOn = want;
-        boolean swallow = BarNativeScreens.coverSwallows(want, held, reverseFresh);
-        boolean touchable = BarNativeScreens.barTouchable(held, swallow);
+        boolean swallow = BarNativeScreens.swallows(coverOnly ? BarNativeScreens.MODE_COVER : mode, reverseFresh);
+        boolean touchable = bandTouchable(mode, swallow);
         if (frame || swallow != coverSwallows || touchable != barTouchable) {
             coverSwallows = swallow;
             barTouchable = touchable;
@@ -1500,11 +1636,90 @@ public final class BarHost {
             });
         }
         // Stepped aside: the band's frame for the cover, the edge strip without it. A cover going on over a window
-        // still the band's waits for the launcher's slide-out (onRevealed lays it out), so nothing moves mid-slide.
-        if (frame && autoHidden && !revealed && (!want || windowWasEdge)) layoutBar();
+        // still the band's waits for the launcher's slide-out (onRevealed lays it out), so nothing moves mid-slide;
+        // lv2-reverseshown: so does one going off while ours slides away (shown, then the view went full screen).
+        if (frame && autoHidden && !revealed && !slidingOut && (!want || windowWasEdge)) layoutBar();
     }
 
-    private final Runnable coverCheck = this::updateCover;
+    /** lv2-reverseshown: BYD's bar slid out of the band, or the linger ended: what ours does may change with it. */
+    private final Runnable coverCheck = this::updateAutoHide;
+
+    /** lv2-reverseshown: the band window is there: our bar up or coming up, or left as the plain cover. */
+    private boolean bandWindow() {
+        return coverOnly || ((phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING) && renderer != null
+                && !systemDied);
+    }
+
+    /** lv2-reverseshown: whether the band window takes touches; one left as the plain cover only ever to stop them. */
+    private boolean bandTouchable(int mode, boolean swallows) {
+        return coverOnly ? swallows : BarNativeScreens.touchable(mode, swallows);
+    }
+
+    /**
+     * lv2-reverseshown: what our bar does over BYD's screen now ({@link BarNativeScreens#mode}): shown where BYD's bar
+     * shows in our band (its writes waiting), the plain cover there while the launcher can't draw ours, else away; none
+     * without a hold or a band window. A change is logged with why; leaving shown closes an open sheet (it belonged to
+     * our bar over the view). State thread.
+     */
+    private int decideMode(long now) {
+        cover.byd(byd != null && byd.shownInBand(), now);
+        boolean draws = phase == BarContract.PHASE_UP && renderer != null && !systemDied && !coverOnly;
+        int mode = bandWindow() ? BarNativeScreens.mode(nativeHold.held(), cover.bydShows(now), draws)
+                : BarNativeScreens.MODE_NONE;
+        if (mode == nativeMode) return mode;
+        nativeMode = mode;
+        if (mode != BarNativeScreens.MODE_NONE) {
+            nativeModesSeen |= 1 << mode;
+            log.info("Bar: BYD's screen: " + BarNativeScreens.modeName(mode) + " (" + modeWhy(mode) + ")");
+            if (mode != BarNativeScreens.MODE_SHOWN) {
+                closeSheetForNative(mode == BarNativeScreens.MODE_AWAY ? "our bar steps aside" : "our bar is gone");
+            }
+        }
+        publishAndSend(); // (the launcher brings ours back over BYD's bar at once, no slide: BarState.nativeMode)
+        return mode;
+    }
+
+    /** lv2-reverseshown: why the mode is what it is, for its line. */
+    private String modeWhy(int mode) {
+        switch (mode) {
+            case BarNativeScreens.MODE_SHOWN:
+                return "BYD's bar is in our band, its writes waiting: ours stays drawn over it"
+                        + (reverseFresh ? "; taps held off in R" : "");
+            case BarNativeScreens.MODE_COVER:
+                return "BYD's bar is in our band and the launcher can't draw ours: a plain cover over it ("
+                        + (coverOnly ? coverOnlyWhy : "its first frame is still to come") + ")";
+            default:
+                return "our bar steps aside: " + ((sysUiVisibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0
+                        ? apps.foreground + " hides the navigation bar itself"
+                        : byd == null || byd.bandInForce <= 0 ? "no band in force"
+                        : "BYD's bar is hidden, not in our band");
+        }
+    }
+
+    /** dock-native: the bar's full-screen sheet (the climate panel) closes over BYD's screen: it would cover it. */
+    private void closeSheetForNative(String why) {
+        if (!expanded) return;
+        expanded = false;
+        ui.post(() -> windows.hide(BarContract.SURFACE_SHEET));
+        log.info("Bar: climate panel closed for BYD's screen (" + why + ")");
+        publishAndSend();
+    }
+
+    /**
+     * lv2-reverseshown: a tap that started on the band window was held off (R, our bar shown over BYD's screen or the
+     * plain cover up). Counted for the launcher ({@link BarState#heldTaps}), which says why nothing happened; logged
+     * once per hold, and counted for the line at its end.
+     */
+    private void onTapHeld(int id) {
+        if (id != BarContract.SURFACE_BAR || ended) return;
+        heldInHold++;
+        if (heldInHold == 1) {
+            log.info("Bar: BYD's screen: a tap held off in R (" + BarNativeScreens.modeName(nativeMode) + ")");
+        }
+        if (nativeMode != BarNativeScreens.MODE_SHOWN) return; // (nothing of ours drawn to say it)
+        heldTaps++;
+        publishAndSend();
+    }
 
     // ── dock-native: BYD's own screens ───────────────────────────────────────────────────────────────────────────
 
@@ -1548,33 +1763,67 @@ public final class BarHost {
         boolean shown = phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING;
         if (held && shown && !nativeHoldLogged && reasons != 0) {
             nativeHoldLogged = true;
-            log.info("Bar: steps aside for BYD's screen: "
-                    + BarNativeScreens.describe(reasons, apps.foreground, topWindowPkg) + " (" + why + ")");
+            nativeModesSeen = 0;
+            heldInHold = 0;
+            // (lv2-reverseshown: what our bar does over it follows, "Bar: BYD's screen: shown|away|cover (why)")
+            log.info("Bar: BYD's screen up: " + BarNativeScreens.describe(reasons, apps.foreground, topWindowPkg)
+                    + " (" + why + ")");
         }
         if (!changed) {
-            // lv2-reverse: R began or ended by a fresh reading within the hold: the cover stops taps only in R
-            if (reverseFresh != freshBefore) updateCover();
+            // lv2-reverse: R began or ended by a fresh reading within the hold: taps stop only in R
+            if (reverseFresh != freshBefore) {
+                if (held && (nativeMode == BarNativeScreens.MODE_SHOWN || nativeMode == BarNativeScreens.MODE_COVER)) {
+                    log.info("Bar: BYD's screen: " + (reverseFresh ? "taps held off (R)"
+                            : nativeMode == BarNativeScreens.MODE_SHOWN ? "our bar takes taps again (out of R)"
+                            : "taps go through to BYD's bar (out of R)"));
+                }
+                // lv2-reverseshown: the climate panel stays closed in R (one opened out of R over the view goes now)
+                if (held && reverseFresh) closeSheetForNative("R");
+                updateCover();
+            }
             return false;
         }
         if (held) {
             nativeVisibilityLogged = false;
-            if (expanded) {
-                // The panel is full screen over every app: it would cover the camera view.
-                expanded = false;
-                ui.post(() -> windows.hide(BarContract.SURFACE_SHEET));
-                log.info("Bar: climate panel closed for BYD's screen");
-                publishAndSend();
-            }
+            // The panel is full screen over every app: it would cover the camera view.
+            closeSheetForNative("its screen came up");
         } else if (nativeHoldLogged) {
             nativeHoldLogged = false;
-            log.info("Bar: back after BYD's screen (" + ((now - since) / 1000L) + " s away)");
+            log.info("Bar: back after BYD's screen (" + ((now - since) / 1000L) + " s; "
+                    + BarNativeScreens.modesSeen(nativeModesSeen, heldInHold) + ")");
         }
         // lv2-reverse: once it ends, the cover over BYD's bar stays a moment under ours sliding back in.
         if (held) cover.cancel(); else cover.holdEnded(now);
-        // The edge strip left behind takes no touches while BYD's screen is up (the cover takes them: see
-        // updateCover, which the caller's updateAutoHide runs); the window keeps its frame (the launcher's slide goes
-        // on) and takes them again after.
+        // lv2-reverseshown: shown over BYD's screen all along, ours is where it was: what waited follows the front app
+        if (!held) afterHold();
+        // The edge strip left behind takes no touches while BYD's screen is up (see updateCover, which the caller's
+        // updateAutoHide runs); the window keeps its frame (the launcher's slide goes on) and takes them again after.
         return true;
+    }
+
+    /**
+     * lv2-reverseshown: the hold just ended with our bar shown over BYD's screen (the away case comes back through
+     * {@link #setAutoHidden}): BYD's bar is as it was before it, parked it stays, and the band window and the margins
+     * follow the app in front now, nothing written where nothing changed. Runs before the write that waited
+     * ({@link #bydFlush}, posted), which then finds nothing to change. State thread.
+     */
+    private void afterHold() {
+        decideMode(SystemClock.uptimeMillis());
+        if (phase != BarContract.PHASE_UP || autoHidden || byd == null || systemDied) return;
+        if (!parked && parkKept()) {
+            parked = true;
+            parkConfirming = false;
+            state.removeCallbacks(parkNow);
+            state.removeCallbacks(parkUnconfirmed);
+            log.info("Bar: BYD's bar still parked under ours after BYD's screen; nothing to write");
+        }
+        // The window kept the band over BYD's bar; BYD's bar is laid out for the app in front: ours follows, no write.
+        if (windowBand > 0 && windowBand != bandFor(apps.foreground) && byd.bandInForce == marginFor(apps.foreground)) {
+            layoutBar();
+        }
+        followFront();
+        // A visibility that came during the hold: the app in front may hide the navigation bar itself.
+        if (parked && !BarNativeScreens.listed(apps.foreground)) onParkedVisibility(sysUiVisibility); else updatePark();
     }
 
     /** Whether the car is in R for the bar (a debug build's scripted gear first). */
@@ -1711,6 +1960,12 @@ public final class BarHost {
 
     /** Parks BYD's bar once the bar has been steady for a moment; unparks at once when parking is no longer wanted. */
     private void updatePark() {
+        if (bydDefer.held()) {
+            // lv2-reverseshown: BYD's bar stays exactly as it is while BYD's screen holds the bar (every write waits):
+            // neither parked nor unparked, so ours shown over it keeps it parked; looked at again once it ends.
+            state.removeCallbacks(parkNow);
+            return;
+        }
         if (!parkWanted()) {
             state.removeCallbacks(parkNow);
             if (parked) {
@@ -1760,6 +2015,11 @@ public final class BarHost {
 
     private final Runnable parkUnconfirmed = () -> {
         if (!parked || !parkConfirming) return;
+        // lv2-reverseshown: BYD's screen came up meanwhile (the visibility is the view's): the one after it decides
+        if (bydDefer.held()) {
+            parkConfirming = false;
+            return;
+        }
         // With the policy gone the navigation bar stayed hidden: the app in front hides it itself. It keeps the hidden
         // geometry, where its content ends at our bar, until it leaves the front.
         navHiddenFor = fgKey();
@@ -1801,6 +2061,7 @@ public final class BarHost {
             return;
         }
         revealed = show;
+        slidingOut = false;
         layoutBar();
         publishAndSend();
         updateCover(); // lv2-reverse
@@ -1812,9 +2073,15 @@ public final class BarHost {
         // The sheet opens from the bottom bar, or from the top band where it is the only one up (the bottom bar off,
         // or Android 11+ where it can't run): its climate, Connections and REC panels open over the app.
         boolean host = phase == BarContract.PHASE_UP || (barTop != null && barTop.showsBand());
-        if (open && (!host || nativeHold.held())) {
-            // (dock-native: nothing opens over BYD's own screen: the panel would cover the camera view.)
-            if (nativeHold.held()) log.info("Bar: climate panel refused while BYD's screen is up");
+        boolean held = nativeHold.held();
+        boolean reverse = reverseFresh || (nativeHold.reasons() & BarNativeScreens.REVERSE) != 0;
+        if (open && (!host || !BarNativeScreens.sheetAllowed(held, nativeMode, reverse))) {
+            // (dock-native: nothing opens over BYD's own screen in R or with our bar away: the panel would cover the
+            // camera view. lv2-reverseshown: out of R, from our bar shown over it, that is the driver's choice.)
+            if (held) {
+                log.info("Bar: climate panel refused over BYD's screen (" + (reverse ? "in R"
+                        : "our bar " + BarNativeScreens.modeName(nativeMode)) + ")");
+            }
             expanded = false;
             publishAndSend();
             return;
@@ -1915,20 +2182,29 @@ public final class BarHost {
             // A new app in front may have its own bottom margin (the setting is read again too: it is edited in the
             // main app, which was in front a moment ago).
             refreshMargins();
-            // (lv2-reverse: not while the cover keeps the band BYD's bar is laid out for: nothing is written then)
-            if (windowBand > 0 && bandFor(apps.foreground) != windowBand && !(coverOn && autoHidden)) {
-                // carplay: our bar's own height follows the app in front (BYD's bar's over a projection app). BYD's bar
-                // goes back to hidden for the change, so it never shows above ours while both move, and is parked
-                // again once ours is steady.
-                cancelPark();
-                applyByd("band for " + apps.foreground);
-                layoutBar();
-                publishAndSend();
-            } else if (!autoHidden && marginFor(apps.foreground) != appliedMargin) {
-                applyByd("margin for " + apps.foreground);
-                publishAndSend();
-            }
+            followFront();
             updatePark();
+        }
+    }
+
+    /**
+     * The band and the margin follow the app in front. lv2-reverseshown: not while BYD's screen holds the bar (nothing
+     * is written then, and the band window keeps the band over BYD's bar): followed once it ends ({@link #afterHold}).
+     */
+    private void followFront() {
+        if (bydDefer.held()) return;
+        // (lv2-reverse: not while the cover keeps the band BYD's bar is laid out for: nothing is written then)
+        if (windowBand > 0 && bandFor(apps.foreground) != windowBand && !(coverOn && autoHidden)) {
+            // carplay: our bar's own height follows the app in front (BYD's bar's over a projection app). BYD's bar
+            // goes back to hidden for the change, so it never shows above ours while both move, and is parked
+            // again once ours is steady.
+            cancelPark();
+            applyByd("band for " + apps.foreground);
+            layoutBar();
+            publishAndSend();
+        } else if (!autoHidden && marginFor(apps.foreground) != appliedMargin) {
+            applyByd("margin for " + apps.foreground);
+            publishAndSend();
         }
     }
 
@@ -1978,7 +2254,8 @@ public final class BarHost {
         }
         updateAutoHide();
         // Only while parked does the flag say what the app wants: otherwise the policy sets it for every window.
-        if (parked && !autoHidden) onParkedVisibility(visibility);
+        // (lv2-reverseshown: not while BYD's screen holds the bar: BYD's bar stays as it is; afterHold looks again.)
+        if (parked && !autoHidden && !bydDefer.held()) onParkedVisibility(visibility);
         else updatePark();
         updateCover(); // lv2-reverse: the app in front shows or hides the navigation bar
     }
@@ -2277,6 +2554,9 @@ public final class BarHost {
         autoHidden = false;
         revealed = false;
         expanded = false;
+        coverOnly = false; // (its window went with the window manager)
+        coverOnlyWhy = null;
+        nativeMode = BarNativeScreens.MODE_NONE;
         reason = "Android restarted";
         setPhase(BarContract.PHASE_FAILED, "Android restarted");
         publish();
@@ -2365,6 +2645,8 @@ public final class BarHost {
             s.screenRotate = RotateSupport.get().unsupported() ? BarContract.SCREEN_ROTATE_NONE
                     : BarContract.SCREEN_ROTATE_TOGGLE;
             s.seatMemory = seatMemory;
+            s.heldTaps = heldTaps; // lv2-reverseshown
+            s.nativeMode = nativeMode;
             if (barTop != null) barTop.fill(s);
         }
     }
@@ -2476,6 +2758,11 @@ public final class BarHost {
             state.post(() -> {
                 if (barTop != null) barTop.onTrusted(ok);
             });
+        }
+
+        @Override
+        public void held(int id) {
+            state.post(() -> onTapHeld(id)); // lv2-reverseshown
         }
     };
 

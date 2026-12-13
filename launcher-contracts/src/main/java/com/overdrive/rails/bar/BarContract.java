@@ -18,9 +18,10 @@ public final class BarContract {
      * {@link com.overdrive.rails.VehicleCommand#SEAT_MEMORY_RECALL} and {@code SEAT_MEMORY_SAVE} (the bar's Seat memory
      * key) and says in {@link BarState#seatMemory} whether this car has seat memory. 7: the top band
      * ({@link #SURFACE_TOP}) over BYD's status bar on every app, {@link BarSpec#topBar}, the top fields of
-     * {@link BarState} and {@link IRailsBar#openPullDown}.
+     * {@link BarState} and {@link IRailsBar#openPullDown}. 8: {@link BarState#nativeMode}, what our bar does over BYD's
+     * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R.
      */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
@@ -30,6 +31,25 @@ public final class BarContract {
 
     /** The first {@link #VERSION} whose core shows the top band ({@link #SURFACE_TOP}) and opens BYD's pull-down. */
     public static final int VERSION_TOP_BAR = 7;
+
+    /**
+     * The first {@link #VERSION} whose core says what our bar does over BYD's camera view ({@link BarState#nativeMode})
+     * and counts the taps it holds off there in R ({@link BarState#heldTaps}).
+     */
+    public static final int VERSION_HELD_TAPS = 8;
+
+    // ── Our bar over BYD's own screens (BarState.nativeMode, from VERSION_HELD_TAPS) ──────────────────────────────
+    /** No BYD screen holds the bar (or an older core): our bar as ever. */
+    public static final int NATIVE_NONE = 0;
+    /**
+     * BYD's camera view (or R) holds the bar and BYD's bar shows in our band: our bar stays drawn over it, exactly as
+     * ever (in R core takes its taps). Back from away it shows at once, over BYD's bar coming back: no slide.
+     */
+    public static final int NATIVE_SHOWN = 1;
+    /** The same, but the launcher can't draw ours: core paints the band plain over BYD's bar. */
+    public static final int NATIVE_COVER = 2;
+    /** Nothing of BYD's in our band (the view hides the navigation bar itself): ours slides away, the view whole. */
+    public static final int NATIVE_AWAY = 3;
 
     /** {@link IRailsBar#launchCore}: the extra the main app's MainActivity reads its page from. */
     public static final String EXTRA_CORE_PAGE = "navigate_to";

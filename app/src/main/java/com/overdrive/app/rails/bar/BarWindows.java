@@ -59,6 +59,12 @@ final class BarWindows implements BarClose.Windows {
 
         /** Window thread: window id's surface was made a trusted overlay (ok), or that failed. */
         void trusted(int id, boolean ok);
+
+        /**
+         * lv2-reverseshown, window thread: a gesture that started on window id was held off (it swallows touches now,
+         * {@link #setCover}): none of it goes to the launcher.
+         */
+        void held(int id);
     }
 
     /** lv2-reverse: the cover's paint, black like the panel's edge below the overscan and most camera pictures. */
@@ -192,6 +198,18 @@ final class BarWindows implements BarClose.Windows {
         s.cover = cover;
         s.swallow = swallow;
         if (s.coverView != null) s.coverView.setVisibility(cover ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * lv2-reverseshown: window id's surface goes, and with it everything the launcher drew, leaving the window and its
+     * plain cover where they are (our bar gone over BYD's screen); or a new one comes, which the sink hands to the
+     * launcher attached then. Nothing to do for a window not added.
+     */
+    void setSurfaceShown(int id, boolean shown) {
+        Slot s = slots[id];
+        if (!s.added || s.view == null) return;
+        int v = shown ? View.VISIBLE : View.GONE;
+        if (s.view.getVisibility() != v) s.view.setVisibility(v);
     }
 
     /** Hides window id and frees its surface, keeping the window for a fast show. */
@@ -394,7 +412,10 @@ final class BarWindows implements BarClose.Windows {
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
             // lv2-reverse: decided once per gesture, so the launcher never gets half of one
-            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) swallowing = slots[id].swallow;
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                swallowing = slots[id].swallow;
+                if (swallowing) sink.held(id); // lv2-reverseshown
+            }
             if (swallowing) return true;
             sink.touch(id, ev);
             return true;
