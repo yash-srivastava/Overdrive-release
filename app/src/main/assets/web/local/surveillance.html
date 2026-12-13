@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=39"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -1707,7 +1707,7 @@
                                     <span data-i18n="recording.clip_duration">Clip Duration</span>
                                     <span class="setting-badge" data-i18n="recording.applies_next_rotation">Next clip</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and Sentry (ACC off) recordings, on the next segment rotation.</div>
+                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving and Sentry recordings, starting with the next segment.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survClipDurationBtns">
@@ -2037,7 +2037,7 @@
                     <div class="card-body">
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
-                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens AVMCamera on every ACC ON. Disabling lets OverDrive own the camera without contention.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens the 360 camera every time the car turns on. Disabling lets OverDrive own the camera without contention.</div>
                                 <div class="setting-name" id="oemNativeDvrStatusLabel" style="margin-top:8px;" data-i18n="oem_dashcam.native_dvr_status_enabled">Status: Enabled</div>
                             </div>
                             <div class="setting-control">
@@ -2068,7 +2068,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
