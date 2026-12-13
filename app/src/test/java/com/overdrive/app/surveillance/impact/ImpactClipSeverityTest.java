@@ -73,7 +73,14 @@ public class ImpactClipSeverityTest {
         Actor parked = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true);
         Set<Long> scenery = new HashSet<>(Collections.singleton(parked.actorId));
         assertFalse(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), null, scenery));
+        // Without event evidence the caller's list+scenery set decide, as before.
         assertTrue(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), null, NO_SCENERY));
+        // With the event's evidence the same mover needs its two-fresh-detection count.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        evidence.observe(Arrays.asList(parked));
+        assertFalse(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), evidence, NO_SCENERY));
+        evidence.observe(Arrays.asList(reseen(parked)));
+        assertTrue(ImpactClipSeverity.hasCloseOccupant(Arrays.asList(parked), evidence, NO_SCENERY));
     }
 
     @Test
@@ -96,8 +103,9 @@ public class ImpactClipSeverityTest {
     public void departedNoticeMoverStillMakesImpactCritical() {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         // Two mover-qualifying snapshots: one alone can be an occlusion artifact over a parked car.
-        evidence.observe(Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true)));
-        evidence.observe(Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true)));
+        Actor mover0 = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(mover0));
+        evidence.observe(Arrays.asList(reseen(mover0)));
         // The mover left and its track was pruned: the final actor list no longer has it.
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
@@ -141,7 +149,7 @@ public class ImpactClipSeverityTest {
                 0.8f,
                 10, 10, 20, 20, 320, 240, 0, 10, 10, 20, 20, 0);
         evidence.observe(Arrays.asList(mover));
-        evidence.observe(Arrays.asList(mover));
+        evidence.observe(Arrays.asList(reseen(mover)));
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
     }
@@ -166,7 +174,7 @@ public class ImpactClipSeverityTest {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         Actor neighbour = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
         evidence.observe(Arrays.asList(neighbour));
-        evidence.observe(Arrays.asList(neighbour));
+        evidence.observe(Arrays.asList(reseen(neighbour)));
         evidence.latchScenery(neighbour.actorId);
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
@@ -182,7 +190,7 @@ public class ImpactClipSeverityTest {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         Actor neighbour = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
         evidence.observe(Arrays.asList(neighbour));
-        evidence.observe(Arrays.asList(neighbour));
+        evidence.observe(Arrays.asList(reseen(neighbour)));
         evidence.latchScenery(neighbour.actorId);
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
@@ -207,7 +215,7 @@ public class ImpactClipSeverityTest {
         evidence.observe(Arrays.asList(mover));
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
-        evidence.observe(Arrays.asList(mover));
+        evidence.observe(Arrays.asList(reseen(mover)));
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
         // A person still counts on the first close snapshot.
@@ -227,7 +235,7 @@ public class ImpactClipSeverityTest {
         evidence.observe(Arrays.asList(mover));
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Arrays.asList(mover), evidence, NO_SCENERY));
-        evidence.observe(Arrays.asList(mover));
+        evidence.observe(Arrays.asList(reseen(mover)));
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Arrays.asList(mover), evidence, NO_SCENERY));
         // A person in the final list still counts on the first close snapshot.
@@ -275,6 +283,112 @@ public class ImpactClipSeverityTest {
     }
 
     private static final Set<Long> NO_SCENERY = Collections.<Long>emptySet();
+
+
+    /** Same actor re-observed on a NEW detection (fresh lastSeenWallMs), the tracker's
+     *  signal that it actually re-detected the object rather than re-emitting it. */
+
+    @Test
+    public void aRetainedActorReEmissionDoesNotInflateTheSnapshotCount() {
+        // The tracker re-emits a retained actor on later snapshots with the SAME
+        // lastSeenWallMs (no new detection); those repeats must not count.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor mover = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(mover));
+        for (int n = 0; n < 5; n++) evidence.observe(Arrays.asList(mover));
+        assertEquals("re-emissions did not add a fresh detection", 1, evidence.moverSnapshotCount(mover.actorId));
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        evidence.observe(Arrays.asList(reseen(mover)));
+        assertEquals(2, evidence.moverSnapshotCount(mover.actorId));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+    }
+
+    @Test
+    public void anEscalatedMoverCountsOnTheFirstSnapshot() {
+        // A mover whose severity already escalated past NOTICE is real by definition
+        // (the buffer never demotes an escalated actor); the two-snapshot rule must
+        // not silence it when the clip ends before another inference.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor escalated = new Actor(
+                3L, Actor.ClassGroup.VEHICLE,
+                1_000L, 2_000L,
+                0L, 1_000L,
+                1,
+                Actor.Proximity.CLOSE, Actor.Proximity.CLOSE,
+                Actor.Trend.APPROACHING,
+                false, false,
+                true, true, true,
+                Actor.Severity.ALERT,
+                1_500L, 500L,
+                0.80f,
+                10, 10, 40, 20,
+                320, 240, 0,
+                10, 10, 40, 20,
+                0);
+        evidence.observe(Arrays.asList(escalated));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Arrays.asList(escalated), evidence, NO_SCENERY));
+    }
+
+    @Test
+    public void theFrozenEvidenceMatchesTheLiveVerdict() {
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor mover = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        // A distinct id: the scenery latch is per id and the shared test helper fixes
+        // actorId at 1, so build the parked neighbour with its own id.
+        Actor parked = new Actor(
+                9L, Actor.ClassGroup.VEHICLE,
+                1_000L, 2_000L,
+                0L, 1_000L,
+                1,
+                Actor.Proximity.VERY_CLOSE, Actor.Proximity.VERY_CLOSE,
+                Actor.Trend.STABLE,
+                false, false,
+                true, true, true,
+                Actor.Severity.NOTICE,
+                1_500L, 500L,
+                0.80f,
+                10, 10, 40, 20,
+                320, 240, 0,
+                10, 10, 40, 20,
+                0);
+        evidence.observe(Arrays.asList(mover));
+        evidence.observe(Arrays.asList(reseen(mover)));
+        evidence.latchScenery(parked.actorId);
+        ImpactClipSeverity.FrozenEvidence frozen = evidence.freeze();
+        assertEquals("frozen sees the mover", Actor.Severity.CRITICAL,
+                frozen.severityFloor(Collections.<Actor>emptyList(), NO_SCENERY));
+        assertEquals("frozen excludes the latched scenery id", Actor.Severity.CRITICAL,
+                frozen.severityFloor(Arrays.asList(parked), NO_SCENERY));
+        // The frozen copy is immutable: the live latch's reset does not change it.
+        evidence.reset();
+        assertEquals("frozen still sees the mover it was taken with", Actor.Severity.CRITICAL,
+                frozen.severityFloor(Collections.<Actor>emptyList(), NO_SCENERY));
+        assertEquals("the reset live latch does not", Actor.Severity.ALERT,
+                ImpactClipSeverity.apply(Actor.Severity.NOTICE, true,
+                        Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+    }
+
+    private static Actor reseen(Actor a) {
+        return new Actor(
+                a.actorId, a.classGroup,
+                a.firstSeenWallMs, a.lastSeenWallMs + 1_000L,
+                a.firstSeenRelMs, a.lastSeenRelMs + 1_000L,
+                a.cameraMask,
+                a.peakProximity, a.lastProximity,
+                a.trend, a.isStatic, a.isStaticForTimeline,
+                a.everMoved, a.everMovedTested, a.confirmed,
+                a.peakSeverity, a.peakSeverityWallMs, a.peakSeverityRelMs,
+                a.peakConfidence,
+                a.peakBboxX, a.peakBboxY, a.peakBboxW, a.peakBboxH,
+                a.peakBboxQuadW, a.peakBboxQuadH, a.peakCamera,
+                a.lastBboxX, a.lastBboxY, a.lastBboxW, a.lastBboxH,
+                a.lastCamera);
+    }
 
     private static Actor actor(Actor.ClassGroup group, Actor.Proximity peak,
                                boolean staticForTimeline, boolean confirmed) {

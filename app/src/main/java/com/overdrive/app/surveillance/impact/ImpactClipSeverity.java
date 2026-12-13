@@ -2,6 +2,8 @@ package com.overdrive.app.surveillance.impact;
 
 import com.overdrive.app.surveillance.Actor;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -80,16 +82,82 @@ public final class ImpactClipSeverity {
     }
 
     private static boolean isMover(Actor a, CloseEvidence evidence, Set<Long> sceneryIds) {
-        return (a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
-                && !a.isStaticForTimeline
-                // The same two-snapshot rule as the latched path: a single confirmed
-                // non-static snapshot can be an occlusion artifact over a parked car
-                // whose static frames were never seen. Without event evidence (pure
-                // list, tests) the caller's own semantics apply.
-                && (evidence == null
-                        || evidence.moverSnapshotCount(a.actorId) >= CloseEvidence.MOVER_MIN_SNAPSHOTS)
-                && (evidence == null || !evidence.isLatchedScenery(a.actorId))
-                && (sceneryIds == null || !sceneryIds.contains(a.actorId));
+        if (!(a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
+                || a.isStaticForTimeline
+                || (sceneryIds != null && sceneryIds.contains(a.actorId))) {
+            return false;
+        }
+        if (evidence == null) return true;   // caller supplies its own semantics
+        // Same rule as the latched path: an escalated mover is real by definition;
+        // a NOTICE mover needs the two-fresh-detection count. A close mover the
+        // latch never counted still reads through here when it escalated, so a
+        // fast real mover is not silenced by the counter.
+        if (a.peakSeverity != null
+                && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
+            return !evidence.isLatchedScenery(a.actorId);
+        }
+        return evidence.moverSnapshotCount(a.actorId) >= CloseEvidence.MOVER_MIN_SNAPSHOTS
+                && !evidence.isLatchedScenery(a.actorId);
+    }
+
+    /**
+     * Immutable point-in-time copy for the rotation flush: the caller freezes the
+     * evidence when it schedules the sidecar write, so a concurrently-observing
+     * AI thread cannot mix a stale actor list with a newer mover count.
+     */
+    public static final class FrozenEvidence {
+        private final Set<Long> moverIds;
+        private final Set<Long> sceneryIds;
+        private final Map<Long, Integer> moverSeen;
+        private final boolean person;
+
+        FrozenEvidence(Set<Long> moverIds, Set<Long> sceneryIds,
+                       Map<Long, Integer> moverSeen, boolean person) {
+            this.moverIds = new HashSet<>(moverIds);
+            this.sceneryIds = new HashSet<>(sceneryIds);
+            this.moverSeen = new HashMap<>(moverSeen);
+            this.person = person;
+        }
+
+        /** Severity floor from the frozen state; same rule as {@link #apply}. */
+        public Actor.Severity severityFloor(java.util.List<Actor> actors, Set<Long> liveSceneryIds) {
+            if (person || hasFrozenCloseOccupant(actors, liveSceneryIds)) {
+                return Actor.Severity.CRITICAL;
+            }
+            return Actor.Severity.ALERT;
+        }
+
+        private boolean hasFrozenCloseOccupant(java.util.List<Actor> actors, Set<Long> liveSceneryIds) {
+            if (actors != null) {
+                for (Actor a : actors) {
+                    if (!a.confirmed || a.peakProximity == null
+                            || a.peakProximity.ordinal() > Actor.Proximity.CLOSE.ordinal()) continue;
+                    if (a.classGroup == Actor.ClassGroup.PERSON) return true;
+                    if ((a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
+                            && !a.isStaticForTimeline
+                            && !sceneryIds.contains(a.actorId)
+                            && (liveSceneryIds == null || !liveSceneryIds.contains(a.actorId))
+                            && isFrozenMover(a)) {
+                        return true;
+                    }
+                }
+            }
+            for (Long id : moverIds) {
+                if (!sceneryIds.contains(id)
+                        && (liveSceneryIds == null || !liveSceneryIds.contains(id))) return true;
+            }
+            return false;
+        }
+
+        private boolean isFrozenMover(Actor a) {
+            if (moverIds.contains(a.actorId)) return true;
+            // The escalated rule survives freezing: a mover that escalated past
+            // NOTICE is real by definition.
+            if (a.peakSeverity != null
+                    && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) return true;
+            Integer n = moverSeen.get(a.actorId);
+            return n != null && n >= CloseEvidence.MOVER_MIN_SNAPSHOTS;
+        }
     }
 
     /**
@@ -107,6 +175,10 @@ public final class ImpactClipSeverity {
         /** Snapshot count per mover id: a single confirmed non-static snapshot can be an
          * occlusion artifact over a parked car, so a mover needs two observations. */
         private final Map<Long, Integer> moverSeen = new ConcurrentHashMap<>();
+        /** Wall-clock of the last snapshot counted per mover id: the tracker re-emits a
+         * retained actor on later snapshots (same lastSeenWallMs) without a new detection,
+         * and those repeats must not inflate the count. */
+        private final Map<Long, Long> moverSeenAt = new ConcurrentHashMap<>();
         private volatile boolean person;
 
         /** A non-person needs this many mover-qualifying snapshots to count as close-occupant evidence. */
@@ -119,9 +191,21 @@ public final class ImpactClipSeverity {
                 if (a.classGroup == Actor.ClassGroup.PERSON) {
                     person = true;
                 } else if (isMover(a, null, null)) {
-                    // One confirmed non-static snapshot can be an occlusion artifact
-                    // over a parked car (its static frames never seen); a mover needs
-                    // two observations.
+                    // An escalated mover is real by definition (the buffer never demotes
+                    // an actor past NOTICE, so the occlusion-artefact concern does not
+                    // apply); one snapshot is enough. A NOTICE mover needs two NEW
+                    // detections (a fresh lastSeenWallMs each): the tracker re-emits a
+                    // retained actor on later snapshots without re-detecting it, and a
+                    // single confirmed non-static frame can be an occlusion artifact
+                    // over a parked car whose static frames were never seen.
+                    if (a.peakSeverity != null
+                            && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
+                        moverIds.add(a.actorId);
+                        continue;
+                    }
+                    Long lastAt = moverSeenAt.get(a.actorId);
+                    if (lastAt != null && lastAt.longValue() == a.lastSeenWallMs) continue;
+                    moverSeenAt.put(a.actorId, a.lastSeenWallMs);
                     if (moverSeen.merge(a.actorId, 1, Integer::sum) >= MOVER_MIN_SNAPSHOTS) {
                         moverIds.add(a.actorId);
                     }
@@ -153,6 +237,7 @@ public final class ImpactClipSeverity {
             moverIds.clear();
             sceneryIds.clear();
             moverSeen.clear();
+            moverSeenAt.clear();
             person = false;
         }
 
@@ -164,6 +249,12 @@ public final class ImpactClipSeverity {
         /** Scenery verdicts latched while the buffer still held them. */
         public Set<Long> sceneryEverIds() {
             return sceneryIds;
+        }
+
+
+        /** Immutable copy of the current evidence (see {@link FrozenEvidence}). */
+        public FrozenEvidence freeze() {
+            return new FrozenEvidence(moverIds, sceneryIds, moverSeen, person);
         }
 
         /** How many mover-qualifying snapshots this id was observed in. */

@@ -1493,7 +1493,7 @@ public class SurveillanceEngineGpu {
         ThumbnailBuffer tb = thumbnailBuffer;
         if (tb == null || snapshot == null) return;
         for (Actor a : snapshot) {
-            if (a == null || a.classGroup != Actor.ClassGroup.PERSON) continue;
+            if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
             if (tb.isActorStaticNonThreat(a.actorId)) {
                 eventCloseEvidence.latchScenery(a.actorId);
             } else if (a.peakSeverity != null
@@ -8909,6 +8909,20 @@ public class SurveillanceEngineGpu {
                 : null;
     }
 
+    /**
+     * Severity floor frozen at the moment a segment flush is scheduled: the flush runs
+     * on the finalizer executor while the AI thread keeps mutating the per-event
+     * evidence for a successor segment, so computing the floor from the live latch
+     * there can mix a stale actor snapshot with a newer counter (false CRITICAL in the
+     * sidecar that matched neither moment). The caller captures this together with its
+     * actor copy.
+     */
+    private com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence
+    freezeImpactEvidence() {
+        return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
+    }
+
+    /** Severity floor computed from a snapshot of the evidence taken when the flush was scheduled. */
     /** Impact-triggered clip floor; independent of the strong-threat floor. */
     private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
                                                java.util.Set<Long> sceneryIds, String site) {
@@ -11381,7 +11395,8 @@ public class SurveillanceEngineGpu {
                                 closedSnap,
                                 /* syncHero = */ false,
                                 /* timelineGen = */ timelineGen,
-                                snapshotSceneryIds(closedSegmentActors));
+                                snapshotSceneryIds(closedSegmentActors),
+                                eventTriggerWasImpact ? freezeImpactEvidence() : null);
                     }
 
                     // Restart timeline collection for segment N+1 (after the
@@ -11999,7 +12014,8 @@ public class SurveillanceEngineGpu {
             scheduleSegmentMetadataFlushWithSnapshot(stoppingFile, stoppingActors,
                     stoppingSegmentStartMs, stoppingSlots, /* syncHero = */ true,
                     /* timelineGen (audit R11-4) = */ stoppingTimelineGen,
-                    stoppingSceneryIds);
+                    stoppingSceneryIds,
+                    stoppingFile != null && eventTriggerWasImpact ? freezeImpactEvidence() : null);
 
             // Two-stage notification: replace the "Recording in progress…"
             // banner that fired at recording start with the rich threat
@@ -12160,7 +12176,8 @@ public class SurveillanceEngineGpu {
             java.util.List<ThumbnailBuffer.Slot> snap,
             boolean syncHero,
             int timelineGenIn,
-            java.util.Set<Long> sceneryIds) {
+            java.util.Set<Long> sceneryIds,
+            com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence frozenImpact) {
         if (segmentMp4 == null) return;
 
         // EVENT-PEAK ACTOR RETENTION: actorsAtRotation is the live (TTL-pruned)
@@ -12544,7 +12561,9 @@ public class SurveillanceEngineGpu {
             timelineCollector.stopAndWrite(segmentMp4, segmentActors,
                     expectedHeroName, startGeo, peakGeo, /* endGeo = capture inside */ null,
                     /* expectedGen (audit R11-4) = */ timelineGenIn,
-                    /* severityFloor = */ impactSeverityFloor(segmentActors, sceneryIds));
+                    /* severityFloor = */ frozenImpact != null
+                            ? frozenImpact.severityFloor(segmentActors, sceneryIds)
+                            : null);
         } catch (Exception e) {
             logger.warn("Timeline write failed for " + segmentMp4.getName() + ": " + e.getMessage());
         }

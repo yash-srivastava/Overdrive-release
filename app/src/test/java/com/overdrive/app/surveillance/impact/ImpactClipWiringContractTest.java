@@ -55,6 +55,12 @@ public class ImpactClipWiringContractTest {
         assertTrue("revoke gated on an escalation past NOTICE",
                 body.contains("a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()"));
         assertTrue("no unconditional revoke", !body.contains("observeSceneryVerdict"));
+        // The loop must process NON-persons (a person is never scenery): an inverted
+        // guard latches nothing and the whole exclusion is dead.
+        assertTrue("persons are skipped (scenery only applies to non-persons)",
+                body.contains("a.classGroup == Actor.ClassGroup.PERSON) continue;"));
+        assertTrue("non-persons are processed",
+                !body.contains("a.classGroup != Actor.ClassGroup.PERSON) continue;"));
     }
 
     @Test
@@ -70,7 +76,9 @@ public class ImpactClipWiringContractTest {
         String engine = read(ENGINE);
         String collector = read("app/src/main/java/com/overdrive/app/surveillance/EventTimelineCollector.java");
         assertTrue(engine.contains("timelineCollector.stopAndWrite(segmentMp4, segmentActors,"));
-        assertTrue(engine.contains("/* severityFloor = */ impactSeverityFloor(segmentActors, sceneryIds)"));
+        // The floor is computed from the evidence frozen when the flush was scheduled
+        // (the AI thread keeps mutating the live latch for a successor segment).
+        assertTrue(engine.contains("frozenImpact.severityFloor(segmentActors, sceneryIds)"));
         assertTrue(collector.contains(".raiseTo(peakSev, severityFloor)"));
     }
 
