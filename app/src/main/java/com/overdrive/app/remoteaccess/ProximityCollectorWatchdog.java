@@ -92,16 +92,18 @@ public final class ProximityCollectorWatchdog {
      */
     private static Gate gate() {
         try {
-            if (!com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()) return new Gate(false, false);
-            // ACC on only stops the collector unless a router-confirmed remote
-            // preconditioning session is running on a parked, empty car, where
-            // proximity unlock must keep working.
-            if (com.overdrive.app.monitor.AccMonitor.isAccOn()
-                    && !AcParkedProximity.isPreconditioningParked()) return new Gate(false, false);
+            boolean authoritative = com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative();
+            boolean off = authoritative && !com.overdrive.app.monitor.AccMonitor.isAccOn();
+            boolean routerParked = authoritative && (off ? AcParkedProximity.allowsUnlock(0)
+                    : AcParkedProximity.isPreconditioningParked());
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
                     || UnifiedConfigManager.isVehicleOnOnlyMode()) return new Gate(false, false);
             org.json.JSONObject settings = RemoteAccessSettings.read();
             boolean phone = ProximityCollectorKeepAlivePolicy.phoneCollectorConfigured(settings);
+            if (!off && !routerParked) {
+                boolean wanted = phone && Sealion7Preheat.collectorWanted(settings);
+                return new Gate(wanted, wanted);
+            }
             boolean fob = ProximityCollectorKeepAlivePolicy.keyFobConfigured(settings);
             return new Gate(phone || fob, phone);
         } catch (Throwable t) {

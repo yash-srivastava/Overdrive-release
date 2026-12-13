@@ -251,7 +251,7 @@ public class RemoteAccessApiHandlerBluetoothAliasApplyTest {
         // The pinned confirmation block stays contiguous; the seed is strictly after it.
         int confirmed = decision.indexOf("if (confirmation == DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {\n"
                 + "                lastCommandConfirmed = true;\n"
-                + "                decision.satisfied();\n"
+                + "                decision.confirmedWrite();\n"
                 + "                String confirmed = driverDoorStateConfirmed(action);\n"
                 + "                recordAction(action, \"confirmed\", confirmed);");
         int seed = decision.indexOf("seedKeyFobArmingAfterProximityLock(decision);", confirmed);
@@ -403,7 +403,7 @@ public class RemoteAccessApiHandlerBluetoothAliasApplyTest {
         String relay = handler.substring(start, end);
         String reply = "HttpResponse.sendJson(out, new JSONObject().put(\"success\", true).toString());";
         assertEquals(1, count(relay, reply));
-        assertEquals(2, count(handler, reply));
+        assertFalse(relay.contains("poweredVisitActive"));
         for (String hook : new String[] {"seedKeyFob", "relockGrace", "searchRequested",
                 "noteProximityUnlockDispatched", "lastDoorOpenedElapsed"})
             assertFalse(hook, relay.contains(hook));

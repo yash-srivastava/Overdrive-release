@@ -99,6 +99,8 @@
     <uses-permission android:name="android.permission.BYDAUTO_INSTRUMENT_SET" />
     <!-- DI5 OEM cluster communication service (turn-by-turn on the instrument cluster) -->
     <uses-permission android:name="android.car.permission.CAR_CLUSTER_COMMUNICATION" />
+    <uses-permission android:name="android.car.permission.CAR_INFO" />
+    <uses-permission android:name="android.car.permission.READ_CAR_SEATS" />
     <uses-permission android:name="android.car.permission.CAR_POWERTRAIN" />
     <!-- Engine (speed, power, coolant, oil) -->
     <uses-permission android:name="android.permission.BYDAUTO_ENGINE_COMMON" />

@@ -18,13 +18,14 @@ var RemoteAccess = (function () {
         modelPosterValid: false, offRenderTried: false, modelTimer: null,
         bluetoothSaving: false, bluetooth: null, bluetoothReceivedAt: 0, bluetoothTransportStale: false,
         safeZones: [], safeZoneIds: [], safeZonesReady: false, safeZonesError: '', safeZonesRequest: null,
-        safeZonesValidationError: false
+        safeZonesValidationError: false, poweredReturnUnlockEdited: false, preheatCloudUnlockEdited: false
     };
     var bleProbeSession = null, bleProbePending = false;
     var fields = [
         'raDeviceSelect', 'raNearThreshold', 'raAwayThreshold', 'raMedianSeconds',
         'raDwellSeconds', 'raCooldownSeconds', 'raNearWindowSeconds', 'raNearDwellSeconds', 'raLearningMode',
-        'raUnlockOnArrival', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect', 'raKeepBluetoothOn',
+        'raUnlockOnArrival', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect',
+        'raPoweredParked', 'raPoweredReturnUnlock', 'raPreheatUnlock', 'raPreheatCloudUnlock', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
         'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment', 'raKeyFobD50fLock',
@@ -76,10 +77,11 @@ var RemoteAccess = (function () {
         return keepBluetoothOn === true && supports('bluetooth') &&
             phones.some(function (phone) { return phone.enabled; });
     }
-    // The daemon evaluates phones only while the car is off; a fresh delivery that read power on pauses them.
     function vehicleOnPaused() {
         var config = state.config;
         return state.enabled && !!config && !!state.status && state.status.vehicleOn === true &&
+            !(config.sealion7PoweredParked === true && sealion7WalkAwayOffered()) &&
+            state.status.preheatUnlockActive !== true &&
             hasActivePhones(profilesFromConfig(config), config.keepBluetoothOn) &&
             Date.now() - state.receivedAt <= (config.staleMs || 5000);
     }
@@ -237,6 +239,9 @@ var RemoteAccess = (function () {
         el('raKeyFobUnlockNear').checked = config.keyFobUnlockTrigger !== 'away_to_near';
         el('raLearningMode').checked = config.dryRun !== false;
         el('raUnlockOnArrival').checked = !!config.unlockEnabled;
+        el('raPreheatUnlock').checked = config.preheatPhoneUnlock === true;
+        el('raPreheatCloudUnlock').checked = config.preheatCloudUnlock === true;
+        state.preheatCloudUnlockEdited = false;
         el('raUnlockTrigger').value = config.unlockTrigger === 'near' ? 'near' : 'away_to_near';
         el('raKeyFobEnabled').checked = config.keyFobEnabled === true;
         el('raKeyFobD50fExperiment').checked = config.keyFobD50fExperiment === true;
@@ -245,6 +250,9 @@ var RemoteAccess = (function () {
         el('raPhonePriority').checked = config.keyFobEnabled === true && config.phonePriority === true;
         el('raLockWithKeyInside').checked = config.keyFobEnabled === true && config.lockWithKeyInside === true;
         el('raLockOnDeparture').checked = !!config.lockEnabled;
+        el('raPoweredParked').checked = config.sealion7PoweredParked === true;
+        el('raPoweredReturnUnlock').checked = config.poweredParkedReturnUnlock === true;
+        state.poweredReturnUnlockEdited = false;
         el('raSealion7RequireAwayBeforeDisconnect').checked = config.sealion7RequireAwayBeforeDisconnect === true;
         el('raRestrictLockSafeZones').checked = config.restrictLockToOutsideSafeZones === true;
         el('raRestrictUnlockSafeZones').checked = config.restrictUnlockToOutsideSafeZones === true;
@@ -710,6 +718,11 @@ var RemoteAccess = (function () {
             parkedPhoneAudioOff: el('raParkedPhoneAudioOff').checked,
             proximitySafeZoneIds: state.safeZoneIds.slice()
         };
+        if (preheatOffered()) {
+            config.preheatPhoneUnlock = el('raPreheatUnlock').checked;
+            if (state.preheatCloudUnlockEdited && !actionsLocked())
+                config.preheatCloudUnlock = el('raPreheatCloudUnlock').checked;
+        }
         config.notifyPush = el('raNotifyPush').checked;
         config.notifyTelegram = el('raNotifyTelegram').checked;
         config.advancedMode = el('raAdvancedMode').checked;
@@ -720,6 +733,9 @@ var RemoteAccess = (function () {
             config.keyFobD50fLock = config.keyFobD50fExperiment && el('raKeyFobD50fLock').checked;
         }
         if (sealion7WalkAwayOffered()) {
+            config.sealion7PoweredParked = el('raPoweredParked').checked;
+            if (state.poweredReturnUnlockEdited && !actionsLocked())
+                config.poweredParkedReturnUnlock = el('raPoweredReturnUnlock').checked;
             config.sealion7RequireAwayBeforeDisconnect = el('raSealion7RequireAwayBeforeDisconnect').checked;
         }
         config.phones = state.phones.map(copy);
@@ -812,8 +828,36 @@ var RemoteAccess = (function () {
         el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||
             !el('raAdvancedMode').checked;
         var sealion7WalkAway = sealion7WalkAwayOffered();
+        el('raPoweredParkedRule').hidden = !sealion7WalkAway;
+        el('raPoweredParked').disabled = !state.ready || state.saving || !sealion7WalkAway;
+        var poweredReturnUnlock = el('raPoweredReturnUnlock');
+        var poweredReturnOffered = sealion7WalkAway && !actionsLocked();
+        var poweredReturnReady = el('raPoweredParked').checked &&
+            el('raUnlockOnArrival').checked && el('raLockOnDeparture').checked;
+        if (poweredReturnOffered && !poweredReturnReady && poweredReturnUnlock.checked) {
+            poweredReturnUnlock.checked = false;
+            state.poweredReturnUnlockEdited = true;
+        }
+        el('raPoweredReturnUnlockRule').hidden = !poweredReturnOffered;
+        poweredReturnUnlock.disabled = !state.ready || state.saving || !poweredReturnOffered || !poweredReturnReady;
+        var cabinStatus = sealion7WalkAway && state.status.capabilities.poweredCabinAccess;
+        el('raPoweredParkedUnavailable').hidden = !sealion7WalkAway || !state.config ||
+            !state.config.sealion7PoweredParked || cabinStatus === 'available';
+        text('raPoweredParkedUnavailable', cabinStatus === 'seat_permission'
+            ? tr('powered_seat_permission', "In Android Settings, open this app’s permissions and allow vehicle seat access.")
+            : cabinStatus === 'door_permission'
+            ? tr('powered_door_permission', 'The vehicle has not granted this app local door-control access.')
+            : tr('powered_parked_unavailable', 'Waiting for readable driver-seat and Park data.'));
         el('raSealion7WalkAwayRule').hidden = !sealion7WalkAway;
         el('raSealion7RequireAwayBeforeDisconnect').disabled = !state.ready || state.saving || !sealion7WalkAway;
+        var preheat = preheatOffered();
+        el('raPreheatRule').hidden = !preheat;
+        el('raPreheatUnlock').disabled = !state.ready || state.saving || !preheat || !el('raUnlockOnArrival').checked;
+        var preheatCloudUnlock = el('raPreheatCloudUnlock');
+        el('raPreheatCloudUnlockRule').hidden = !preheat || actionsLocked();
+        preheatCloudUnlock.disabled = !state.ready || state.saving || !preheat || actionsLocked() ||
+            (!preheatCloudUnlock.checked && (!el('raUnlockOnArrival').checked || !el('raPreheatUnlock').checked ||
+                !el('raCloudFallback').checked || !el('raConfirmWithVehicle').checked));
         var fobDraft = el('raKeyFobEnabled').checked;
         el('raKeyFobD50fRule').hidden = !d50fExperimentOffered();
         el('raKeyFobD50fExperiment').disabled = !state.ready || state.saving || !d50fExperimentOffered();
@@ -894,6 +938,9 @@ var RemoteAccess = (function () {
             tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.')) +
                 (fob ? ' ' + tr('lock_keyfob_near_veto_detail', 'A fresh nearby keyfob also blocks phone-only locking.') : '') :
             tr('lock_no_active_sources', 'Departure locking is inactive. Enable parked Bluetooth with an approved phone, or enable keyfob departure locking.');
+    }
+    function preheatOffered() {
+        return !!(state.status && state.status.capabilities && state.status.capabilities.preheatPhoneUnlock === true);
     }
     function sealion7WalkAwayOffered() {
         return !!(state.status && state.status.capabilities && state.status.capabilities.sealion7WalkAwaySupported === true);
@@ -1434,6 +1481,8 @@ var RemoteAccess = (function () {
             tr('master_off_detail', 'Proximity actions and sampling are stopped. The shared parked Bluetooth setting remains independent.') :
             // Approved phones with no running phone collector: say so, even while the keyfob rail is
             // active; "Monitoring approved phones" must never describe a dead collector.
+            phonesActive && runtime.active && state.status.preheatUnlockActive === true ?
+                tr('preheat_monitoring', 'Monitoring approved phones during remote preconditioning.') :
             phonesActive && !runtime.active ? tr('enabled_detail', 'Enabled · {detail}', { detail: reasonText(runtime.reason || 'waiting_for_collector') }) :
             runtime.active || fob.active ? supports('keyFob') && state.config && state.config.keyFobEnabled === true ?
                 fobOnly ? tr('master_monitoring_keyfob', 'Monitoring keyfob events. Automatic actions require confirmed vehicle power off.') :
@@ -2069,7 +2118,11 @@ var RemoteAccess = (function () {
         state.paused = !!window.OverdriveNativePaused;
         fields.forEach(function (id) {
             if (id === 'raDeviceSelect' || id === 'raAdvancedMode' || id === 'raKeepBluetoothOn' || id === 'raKeyFobEnabled') return;
-            el(id).addEventListener('change', markDirty);
+            el(id).addEventListener('change', function () {
+                if (id === 'raPoweredReturnUnlock') state.poweredReturnUnlockEdited = true;
+                if (id === 'raPreheatCloudUnlock') state.preheatCloudUnlockEdited = true;
+                markDirty();
+            });
             if (el(id).tagName === 'INPUT' && el(id).type === 'number') el(id).addEventListener('input', markDirty);
         });
         el('raDeviceSelect').addEventListener('change', function () { selectPhone(el('raDeviceSelect').value); });

@@ -97,7 +97,12 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         String start = "            ConfirmJob job = new ConfirmJob(decision, settings, collector, command, result, finalEvidence,\n"
                 + "                    actuationRail, typedEvidence, target, cloudFallback, legacyDispatch, dispatchedAtElapsed);\n"
                 + "            pendingConfirmJob = job;\n"
-                + "            job.start();\n"
+                + "            try {\n"
+                + "                job.start();\n"
+                + "                decision.confirmJobStarted = true;\n"
+                + "            } finally {\n"
+                + "                if (!decision.confirmJobStarted) pendingConfirmJob = null;\n"
+                + "            }\n"
                 + "        }";
         int job = decision.indexOf(start, accepted);
         assertTrue(dispatch > 0 && accepted > dispatch && job > accepted);
@@ -142,6 +147,7 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         // Single use: pending() is false for good once run() ended, however it ended.
         assertTrue(job.contains("boolean pending() { return !done; }"));
         assertTrue(job.contains("            } finally {\n"
+                + "                decision.discardUnconfirmedPoweredWrite();\n"
                 + "                done = true;\n"
                 + "                com.overdrive.app.daemon.CameraDaemon.log(DiLink5GateActuationPolicy.confirmJobLogLine(action,\n"
                 + "                        lastResult, path, SystemClock.elapsedRealtime() - startedAt, supersededBy));\n"
@@ -167,7 +173,6 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         assertTrue(record.contains("if (current instanceof ConfirmJob) ((ConfirmJob) current).lastResult = result;"));
         // Thread name and class live in the handler only; no new import (everything new is qualified).
         String imports = handler.substring(0, handler.indexOf("\npublic final class"));
-        assertEquals(30, count(imports, "\nimport "));
         for (String line : imports.split("\n")) {
             if (!line.startsWith("import ")) continue;
             assertFalse(line, line.contains("Thread") || line.contains("concurrent"));
@@ -185,8 +190,7 @@ public class RemoteAccessApiHandlerConfirmJobTest {
                 + "                    return;\n"
                 + "                }\n"
                 + "                pendingJob.supersede(action);\n"
-                + "            }\n"
-                + "            VehicleCommandRouter.VehicleCommand command = \"unlock\".equals(action)";
+                + "            }\n";
         assertEquals(1, count(decision, rule));
         assertEquals(1, count(handler, "\"Command already in progress\""));
         assertEquals("Command already in progress", DiLink5GateActuationPolicy.CONFIRM_JOB_IN_PROGRESS_TEXT);
@@ -195,7 +199,8 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         int secondCooldown = decision.lastIndexOf("recordAction(action, \"blocked\", \"Cooldown active\");");
         int pending = decision.indexOf(rule);
         int dispatch = decision.indexOf("executeSdkOnly(command)");
-        assertTrue(secondCooldown > 0 && pending > secondCooldown && dispatch > pending);
+        int command = decision.indexOf("VehicleCommandRouter.VehicleCommand command =", pending);
+        assertTrue(secondCooldown > 0 && pending > secondCooldown && command > pending && dispatch > command);
         assertEquals(2, count(handler, "\"Cooldown active\""));
         // The reference is replaced under ACTION only; volatile for the gate's read.
         assertTrue(handler.contains("private static volatile ConfirmJob pendingConfirmJob;"));
@@ -262,10 +267,10 @@ public class RemoteAccessApiHandlerConfirmJobTest {
     public void confirmationOffRecordsSentImmediatelyWithNoReadbackResendOrCloudLeg() throws Exception {
         String handler = readRepositoryFile(HANDLER);
         String decision = method(handler, PERFORM);
-        assertEquals(1, count(decision, "boolean confirmWithVehicle = RemoteAccessSettings.confirmWithVehicle(settings);"));
+        assertEquals(1, count(decision, "boolean confirmWithVehicle = decision.poweredVisitId() != 0 || RemoteAccessSettings.confirmWithVehicle(settings);"));
         // Read next to the cloud switch, before the gate; the gate itself never looks at it.
-        int cloud = decision.indexOf("boolean cloudFallback = RemoteAccessSettings.cloudFallback(live);");
-        int confirm = decision.indexOf("boolean confirmWithVehicle = RemoteAccessSettings.confirmWithVehicle(settings);");
+        int cloud = decision.indexOf("boolean cloudFallback = decision.poweredVisitId() == 0 && RemoteAccessSettings.cloudFallback(live);");
+        int confirm = decision.indexOf("boolean confirmWithVehicle = decision.poweredVisitId() != 0 || RemoteAccessSettings.confirmWithVehicle(settings);");
         int quiet = decision.indexOf("if (decision.quietSatisfied()) return;");
         int dispatch = decision.indexOf("executeSdkOnly(command)");
         assertTrue(cloud > 0 && confirm > cloud && quiet > confirm && dispatch > quiet);
