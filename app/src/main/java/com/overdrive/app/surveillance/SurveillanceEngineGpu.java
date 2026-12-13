@@ -1373,6 +1373,9 @@ public class SurveillanceEngineGpu {
     // engine + aiExecutor threads, read on the engine thread at stop.
     private volatile boolean eventTriggerWasMotionOnly = false;  // motion-source trigger, not tracker/deferred-person
     private volatile boolean eventTriggerWasImpact = false;      // confirmed parked IMU impact; never discard this clip
+    // Close confirmed person / mover evidence for the whole event; survives track expiry and the NOTICE retain gate.
+    private final com.overdrive.app.surveillance.impact.ImpactClipSeverity.CloseEvidence eventCloseEvidence =
+            new com.overdrive.app.surveillance.impact.ImpactClipSeverity.CloseEvidence();
     private volatile boolean eventEverApproaching = false;       // any non-static actor read APPROACHING this event
     private volatile boolean eventEverSawPerson = false;         // any YOLO-classified PERSON this event (any conf/sev/static) → hard KEEP
     private volatile boolean eventEverSawMovingObject = false;   // any YOLO-classified MOVING (!isStaticForTimeline) vehicle/bike/animal → hard KEEP (parked cars excluded — they are the FP target)
@@ -1483,6 +1486,7 @@ public class SurveillanceEngineGpu {
         // preempted gap-epoch lambda can't inject a stale actor (or resurrect the
         // scalar peak) into the next event's freshly-cleared summary.
         if (recordingGeneration.get() != gen) return;
+        eventCloseEvidence.observe(snapshot);
         Actor.Severity max = eventPeakSeverity;
         for (Actor a : snapshot) {
             // Latch that a PERSON was YOLO-classified at all this event — a hard
@@ -8609,7 +8613,11 @@ public class SurveillanceEngineGpu {
                     gateSev != null ? gateSev.name() : null,
                     persons, vehicles, bikes, animals,
                     closest != null ? closest.name() : null,
-                    camHint);
+                    camHint,
+                    // Mirror the push TEXT rule: the impact title and body show
+                    // when no classified threat survived the scenery demotion,
+                    // not with the broader impactOnly mute flag.
+                    eventTriggerWasImpact && threat == null);
         } catch (Throwable t) {
             logger.debug("Telegram finalized notify failed: " + t.getMessage());
         }
@@ -8743,13 +8751,17 @@ public class SurveillanceEngineGpu {
      */
     private java.util.Set<Long> snapshotSceneryIds(java.util.List<Actor> actors) {
         ThumbnailBuffer tb = thumbnailBuffer;
-        if (tb == null || actors == null || actors.isEmpty()) {
-            return java.util.Collections.emptySet();
-        }
+        if (tb == null) return java.util.Collections.emptySet();
         java.util.Set<Long> ids = new java.util.HashSet<>();
-        for (Actor a : actors) {
-            if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
-            if (tb.isActorStaticNonThreat(a.actorId)) ids.add(a.actorId);
+        if (actors != null) {
+            for (Actor a : actors) {
+                if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
+                if (tb.isActorStaticNonThreat(a.actorId)) ids.add(a.actorId);
+            }
+        }
+        // A close mover latched for the impact rule may have left the actor list; keep its verdict too.
+        for (Long id : eventCloseEvidence.moverIds()) {
+            if (tb.isActorStaticNonThreat(id)) ids.add(id);
         }
         return ids;
     }
@@ -8824,11 +8836,19 @@ public class SurveillanceEngineGpu {
         return Actor.suppressFromSummary(a);
     }
 
+    /** Severity a parked impact guarantees the persisted clip (sidecar peakSeverity); null without an impact. */
+    private Actor.Severity impactSeverityFloor(java.util.List<Actor> actors, java.util.Set<Long> sceneryIds) {
+        return eventTriggerWasImpact
+                ? com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(
+                        Actor.Severity.NOTICE, true, actors, eventCloseEvidence, sceneryIds)
+                : null;
+    }
+
     /** Impact-triggered clip floor; independent of the strong-threat floor. */
     private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
                                                java.util.Set<Long> sceneryIds, String site) {
         Actor.Severity out = com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(
-                peakSev, eventTriggerWasImpact, actors, sceneryIds);
+                peakSev, eventTriggerWasImpact, actors, eventCloseEvidence, sceneryIds);
         if (out != peakSev) {
             logger.info(site + ": impact-triggered clip severity " + peakSev + "→" + out);
         }
@@ -9441,6 +9461,7 @@ public class SurveillanceEngineGpu {
                         + "(strong-threat trigger, 0 YOLO actors classified)");
                 peakSev = Actor.Severity.ALERT;
             }
+            final Actor.Severity sevBeforeImpact = peakSev;
             peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "publishMotionFinal");
             // Web-push delivery is governed by TWO gates, in order:
             //   1. The event-evidence gate below (pushWorthy) — a daemon-side,
@@ -9740,8 +9761,10 @@ public class SurveillanceEngineGpu {
             // able to swallow a push.
             boolean pushWorthy = threatClassified || eventTriggerWasStrongThreat
                     || eventTriggerWasImpact;
-            // Pushed only because of the impact: a device that muted "Parked impact" skips it (PushSink).
-            if (!threatClassified && !eventTriggerWasStrongThreat && eventTriggerWasImpact) {
+            // Pushed only because of the impact (no actor, or still NOTICE before the impact rule):
+            // a device that muted "Parked impact" skips it (PushSink).
+            if (com.overdrive.app.surveillance.impact.ImpactClipSeverity.isImpactOnly(
+                    eventTriggerWasImpact, eventTriggerWasStrongThreat, threatClassified, sevBeforeImpact)) {
                 data.put("impactOnly", true);
             }
             if (!pushWorthy) {
@@ -10822,12 +10845,14 @@ public class SurveillanceEngineGpu {
         // instead of overwriting currentEventFile mid-event. The claim is
         // released at the commit block, the refusal return, and on a
         // recorder-call throw below.
+        final long claimElapsedMs;
         synchronized (recordingLifecycleLock) {
             if (recording || recordingStartInFlight) {
                 logger.debug("Already recording (or start in flight)");
                 return -1;
             }
             recordingStartInFlight = true;
+            claimElapsedMs = android.os.SystemClock.elapsedRealtime();
         }
         // Arm-session epoch at claim time (audit R4 ExtB-3): re-checked at
         // the commit. `active` alone can't distinguish "still THIS session"
@@ -11105,8 +11130,10 @@ public class SurveillanceEngineGpu {
         eventPeakActors.clear();
         // Fresh event → reset the empty-bright-motion discard latches.
         eventTriggerWasMotionOnly = false;
+        eventCloseEvidence.reset();
+        // Judged at the claim: an impact stamped after it is always consumed, however slow the commit.
         eventTriggerWasImpact = com.overdrive.app.surveillance.impact.ImpactClipSeverity
-                .isPendingFresh(impactTriggerPendingAtMs, android.os.SystemClock.elapsedRealtime());
+                .isPendingFresh(impactTriggerPendingAtMs, claimElapsedMs);
         impactTriggerPendingAtMs = 0L;
         eventEverApproaching = false;
         eventEverSawPerson = false;
@@ -11288,7 +11315,8 @@ public class SurveillanceEngineGpu {
                                 closedSegmentStartMs,
                                 closedSnap,
                                 /* syncHero = */ false,
-                                /* timelineGen = */ timelineGen);
+                                /* timelineGen = */ timelineGen,
+                                snapshotSceneryIds(closedSegmentActors));
                     }
 
                     // Restart timeline collection for segment N+1 (after the
@@ -11905,7 +11933,8 @@ public class SurveillanceEngineGpu {
             // live fields, so a successor event's state cannot be consumed.
             scheduleSegmentMetadataFlushWithSnapshot(stoppingFile, stoppingActors,
                     stoppingSegmentStartMs, stoppingSlots, /* syncHero = */ true,
-                    /* timelineGen (audit R11-4) = */ stoppingTimelineGen);
+                    /* timelineGen (audit R11-4) = */ stoppingTimelineGen,
+                    stoppingSceneryIds);
 
             // Two-stage notification: replace the "Recording in progress…"
             // banner that fired at recording start with the rich threat
@@ -12065,7 +12094,8 @@ public class SurveillanceEngineGpu {
             long segmentStartMs,
             java.util.List<ThumbnailBuffer.Slot> snap,
             boolean syncHero,
-            int timelineGenIn) {
+            int timelineGenIn,
+            java.util.Set<Long> sceneryIds) {
         if (segmentMp4 == null) return;
 
         // EVENT-PEAK ACTOR RETENTION: actorsAtRotation is the live (TTL-pruned)
@@ -12448,7 +12478,8 @@ public class SurveillanceEngineGpu {
             }
             timelineCollector.stopAndWrite(segmentMp4, segmentActors,
                     expectedHeroName, startGeo, peakGeo, /* endGeo = capture inside */ null,
-                    /* expectedGen (audit R11-4) = */ timelineGenIn);
+                    /* expectedGen (audit R11-4) = */ timelineGenIn,
+                    /* severityFloor = */ impactSeverityFloor(segmentActors, sceneryIds));
         } catch (Exception e) {
             logger.warn("Timeline write failed for " + segmentMp4.getName() + ": " + e.getMessage());
         }

@@ -3,6 +3,7 @@ package com.overdrive.app.surveillance.impact;
 import com.overdrive.app.surveillance.Actor;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Set;
 
 /**
@@ -27,10 +28,31 @@ public final class ImpactClipSeverity {
 
     /** Final severity of the clip given the actor-derived {@code peak}. */
     public static Actor.Severity apply(Actor.Severity peak, boolean impactTrigger,
-                                       List<Actor> actors, Set<Long> sceneryIds) {
+                                       List<Actor> actors, CloseEvidence evidence,
+                                       Set<Long> sceneryIds) {
         if (!impactTrigger) return peak;
-        if (hasCloseOccupant(actors, sceneryIds)) return Actor.Severity.CRITICAL;
+        if (hasCloseOccupant(actors, sceneryIds)
+                || (evidence != null && evidence.hasCloseOccupant(sceneryIds))) {
+            return Actor.Severity.CRITICAL;
+        }
         return peak == Actor.Severity.CRITICAL ? peak : Actor.Severity.ALERT;
+    }
+
+    /** The higher of {@code peak} and {@code floor}; either may be null. */
+    public static Actor.Severity raiseTo(Actor.Severity peak, Actor.Severity floor) {
+        if (floor == null) return peak;
+        return peak == null || floor.ordinal() > peak.ordinal() ? floor : peak;
+    }
+
+    /**
+     * True when the clip's push exists only because of the impact: no strong-threat trigger, and
+     * either no classified actor or a severity that was still NOTICE before the impact rule ran.
+     */
+    public static boolean isImpactOnly(boolean impactTrigger, boolean strongThreat,
+                                       boolean threatClassified, Actor.Severity sevBeforeImpact) {
+        return impactTrigger && !strongThreat
+                && (!threatClassified || sevBeforeImpact == null
+                        || sevBeforeImpact == Actor.Severity.NOTICE);
     }
 
     /**
@@ -41,15 +63,62 @@ public final class ImpactClipSeverity {
     static boolean hasCloseOccupant(List<Actor> actors, Set<Long> sceneryIds) {
         if (actors == null) return false;
         for (Actor a : actors) {
-            if (a == null || a.peakProximity == null || !a.confirmed) continue;
-            if (a.peakProximity.ordinal() > Actor.Proximity.CLOSE.ordinal()) continue;
-            if (a.classGroup == Actor.ClassGroup.PERSON) return true;
-            if ((a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
-                    && !a.isStaticForTimeline
-                    && (sceneryIds == null || !sceneryIds.contains(a.actorId))) {
+            if (isCloseConfirmed(a) && (a.classGroup == Actor.ClassGroup.PERSON || isMover(a, sceneryIds))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean isCloseConfirmed(Actor a) {
+        return a != null && a.confirmed && a.peakProximity != null
+                && a.peakProximity.ordinal() <= Actor.Proximity.CLOSE.ordinal();
+    }
+
+    private static boolean isMover(Actor a, Set<Long> sceneryIds) {
+        return (a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
+                && !a.isStaticForTimeline
+                && (sceneryIds == null || !sceneryIds.contains(a.actorId));
+    }
+
+    /**
+     * Close-occupant evidence latched for the whole event. The actor tracker prunes a departed
+     * track after about 8 s and the event-peak map keeps a non-person only above NOTICE, so a
+     * close mover that stayed NOTICE and left before finalization is otherwise lost. Movers are
+     * kept by id so the scenery verdict can still exclude them at finalization.
+     */
+    public static final class CloseEvidence {
+        private final Set<Long> moverIds = ConcurrentHashMap.newKeySet();
+        private volatile boolean person;
+
+        public void observe(List<Actor> actors) {
+            if (actors == null) return;
+            for (Actor a : actors) {
+                if (!isCloseConfirmed(a)) continue;
+                if (a.classGroup == Actor.ClassGroup.PERSON) {
+                    person = true;
+                } else if (isMover(a, null)) {
+                    moverIds.add(a.actorId);
+                }
+            }
+        }
+
+        public void reset() {
+            moverIds.clear();
+            person = false;
+        }
+
+        /** Latched mover ids, so the caller can compute their scenery verdict before it is wiped. */
+        public Set<Long> moverIds() {
+            return moverIds;
+        }
+
+        boolean hasCloseOccupant(Set<Long> sceneryIds) {
+            if (person) return true;
+            for (Long id : moverIds) {
+                if (sceneryIds == null || !sceneryIds.contains(id)) return true;
+            }
+            return false;
+        }
     }
 }

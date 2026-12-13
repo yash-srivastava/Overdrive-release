@@ -1,0 +1,86 @@
+package com.overdrive.app.surveillance.impact;
+
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import org.junit.Test;
+
+/** Pins the engine call sites that feed the pure {@link ImpactClipSeverity} rules. */
+public class ImpactClipWiringContractTest {
+
+    private static final String ENGINE =
+            "app/src/main/java/com/overdrive/app/surveillance/SurveillanceEngineGpu.java";
+
+    @Test
+    public void pendingImpactFreshnessIsJudgedAtTheClaimNotTheCommit() throws IOException {
+        String s = read(ENGINE);
+        int claim = s.indexOf("recordingStartInFlight = true;");
+        int claimStamp = s.indexOf("claimElapsedMs = android.os.SystemClock.elapsedRealtime();", claim);
+        int claimEnd = s.indexOf("final int claimEpoch = armEpoch;", claim);
+        assertTrue("claim time is taken under the lifecycle lock", claim > 0 && claimStamp > claim
+                && claimStamp < claimEnd);
+        assertTrue(s.contains(".isPendingFresh(impactTriggerPendingAtMs, claimElapsedMs)"));
+        assertTrue(!s.contains(".isPendingFresh(impactTriggerPendingAtMs, android.os.SystemClock"));
+    }
+
+    @Test
+    public void closeEvidenceIsLatchedPerEventAndUsedAtFinalization() throws IOException {
+        String s = read(ENGINE);
+        int update = s.indexOf("private void updateEventPeakSeverity(");
+        int staticSkip = s.indexOf("if (a.isStaticForTimeline && a.classGroup != Actor.ClassGroup.PERSON) continue;", update);
+        int observe = s.indexOf("eventCloseEvidence.observe(snapshot);", update);
+        assertTrue("observed before the static/NOTICE retain gates", observe > update && observe < staticSkip);
+        assertTrue(s.contains("eventCloseEvidence.reset();"));
+        assertTrue(s.contains("peakSev, eventTriggerWasImpact, actors, eventCloseEvidence, sceneryIds)"));
+        assertTrue("scenery verdict covers latched ids too", s.contains("eventCloseEvidence.moverIds()"));
+    }
+
+    @Test
+    public void impactOnlyFlagComesFromTheSeverityBeforeTheImpactRule() throws IOException {
+        String s = read(ENGINE);
+        assertTrue(s.contains("final Actor.Severity sevBeforeImpact = peakSev;"));
+        assertTrue(s.contains("ImpactClipSeverity.isImpactOnly(\n"
+                + "                    eventTriggerWasImpact, eventTriggerWasStrongThreat, threatClassified, sevBeforeImpact)"));
+    }
+
+    @Test
+    public void impactFloorIsPersistedInTheSidecar() throws IOException {
+        String engine = read(ENGINE);
+        String collector = read("app/src/main/java/com/overdrive/app/surveillance/EventTimelineCollector.java");
+        assertTrue(engine.contains("timelineCollector.stopAndWrite(segmentMp4, segmentActors,"));
+        assertTrue(engine.contains("/* severityFloor = */ impactSeverityFloor(segmentActors, sceneryIds)"));
+        assertTrue(collector.contains(".raiseTo(peakSev, severityFloor)"));
+    }
+
+    @Test
+    public void bothFinalNotificationPathsApplyTheImpactSeverity() throws IOException {
+        // #2167's rebase lands exactly on these two lines: resolving a conflict on its
+        // side must not silently drop the impact rule from either final path.
+        String s = read(ENGINE);
+        assertTrue("push path applies the impact rule",
+                s.contains("applyImpactSeverity(peakSev, snap, sceneryIdsIn, \"publishMotionFinal\")"));
+        assertTrue("telegram path applies the impact rule",
+                s.contains("applyImpactSeverity(peakSev, snap, sceneryIdsIn, \"sendFinalTelegramNotification\")"));
+    }
+
+    private static String read(String relativePath) throws IOException {
+        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            Path candidate = current.resolve(relativePath);
+            if (Files.isRegularFile(candidate)) {
+                return new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
+            }
+            Path fromModule = current.resolve(relativePath.replaceFirst("^app/", ""));
+            if (Files.isRegularFile(fromModule)) {
+                return new String(Files.readAllBytes(fromModule), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new AssertionError("Could not locate " + relativePath);
+    }
+}

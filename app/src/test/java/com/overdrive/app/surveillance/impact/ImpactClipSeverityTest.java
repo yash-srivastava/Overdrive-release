@@ -19,31 +19,31 @@ public class ImpactClipSeverityTest {
     public void nonImpactClipKeepsActorSeverity() {
         assertEquals(Actor.Severity.NOTICE, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, false,
-                Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.VERY_CLOSE, false, true)), NO_SCENERY));
+                Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.VERY_CLOSE, false, true)), null, NO_SCENERY));
     }
 
     @Test
     public void impactWithNoActorIsAtLeastAlert() {
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
-                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), NO_SCENERY));
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), null, NO_SCENERY));
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
-                Actor.Severity.NOTICE, true, null, null));
+                Actor.Severity.NOTICE, true, null, null, null));
     }
 
     @Test
     public void impactNeverLowersAnActorCritical() {
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
-                Actor.Severity.CRITICAL, true, Collections.<Actor>emptyList(), NO_SCENERY));
+                Actor.Severity.CRITICAL, true, Collections.<Actor>emptyList(), null, NO_SCENERY));
     }
 
     @Test
     public void closePersonOrMovingVehicleMakesImpactCritical() {
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true,
-                Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true)), NO_SCENERY));
+                Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true)), null, NO_SCENERY));
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true,
-                Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true)), NO_SCENERY));
+                Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true)), null, NO_SCENERY));
     }
 
     @Test
@@ -65,8 +65,7 @@ public class ImpactClipSeverityTest {
                 actor(Actor.ClassGroup.BIKE, Actor.Proximity.VERY_CLOSE, false, false)), NO_SCENERY));
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true,
-                Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, false)),
-                NO_SCENERY));
+                Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, false)), null, NO_SCENERY));
     }
 
     @Test
@@ -81,8 +80,7 @@ public class ImpactClipSeverityTest {
     public void movingBikeMakesImpactCritical() {
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true,
-                Arrays.asList(actor(Actor.ClassGroup.BIKE, Actor.Proximity.CLOSE, false, true)),
-                NO_SCENERY));
+                Arrays.asList(actor(Actor.ClassGroup.BIKE, Actor.Proximity.CLOSE, false, true)), null, NO_SCENERY));
     }
 
     @Test
@@ -91,6 +89,62 @@ public class ImpactClipSeverityTest {
         assertTrue(ImpactClipSeverity.isPendingFresh(10_000L, 10_000L + ImpactClipSeverity.PENDING_WINDOW_MS));
         assertFalse(ImpactClipSeverity.isPendingFresh(10_000L, 10_001L + ImpactClipSeverity.PENDING_WINDOW_MS));
         assertFalse(ImpactClipSeverity.isPendingFresh(0L, 10_000L));
+    }
+
+
+    @Test
+    public void departedNoticeMoverStillMakesImpactCritical() {
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        evidence.observe(Arrays.asList(actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true)));
+        // The mover left and its track was pruned: the final actor list no longer has it.
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+    }
+
+    @Test
+    public void latchedMoverTurnedSceneryDoesNotCount() {
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor parked = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true);
+        evidence.observe(Arrays.asList(parked));
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence,
+                new HashSet<>(Collections.singleton(parked.actorId))));
+    }
+
+    @Test
+    public void evidenceIgnoresFlickersStaticsFarActorsAndAnimals() {
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        evidence.observe(Arrays.asList(
+                actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, false),
+                actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, true, true),
+                actor(Actor.ClassGroup.BIKE, Actor.Proximity.MID, false, true),
+                actor(Actor.ClassGroup.PERSON, Actor.Proximity.FAR, false, true),
+                actor(Actor.ClassGroup.ANIMAL, Actor.Proximity.CLOSE, false, true)));
+        assertFalse(evidence.hasCloseOccupant(NO_SCENERY));
+    }
+
+    @Test
+    public void closePersonIsLatchedAndResetClearsEverything() {
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        evidence.observe(Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, true, true)));
+        assertTrue(evidence.hasCloseOccupant(NO_SCENERY));
+        evidence.reset();
+        assertFalse(evidence.hasCloseOccupant(NO_SCENERY));
+        assertTrue(evidence.moverIds().isEmpty());
+    }
+
+    @Test
+    public void impactOnlyWhenNothingElseJustifiedThePush() {
+        // no classified actor
+        assertTrue(ImpactClipSeverity.isImpactOnly(true, false, false, Actor.Severity.NOTICE));
+        // classified but still NOTICE before the impact rule (distant pedestrian)
+        assertTrue(ImpactClipSeverity.isImpactOnly(true, false, true, Actor.Severity.NOTICE));
+        // a real ALERT or CRITICAL actor stands on its own
+        assertFalse(ImpactClipSeverity.isImpactOnly(true, false, true, Actor.Severity.ALERT));
+        assertFalse(ImpactClipSeverity.isImpactOnly(true, false, true, Actor.Severity.CRITICAL));
+        // a strong-threat trigger justifies the push; no impact means no flag
+        assertFalse(ImpactClipSeverity.isImpactOnly(true, true, true, Actor.Severity.NOTICE));
+        assertFalse(ImpactClipSeverity.isImpactOnly(false, false, false, Actor.Severity.NOTICE));
     }
 
     private static final Set<Long> NO_SCENERY = Collections.<Long>emptySet();
