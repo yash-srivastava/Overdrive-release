@@ -639,7 +639,7 @@
     "refresh": "Refresh",
     "name_CAMERA_DAEMON": "Camera Daemon",
     "name_SENTRY_DAEMON": "Sentry Daemon",
-    "name_ACC_SENTRY_DAEMON": "ACC Sentry",
+    "name_ACC_SENTRY_DAEMON": "Car power monitor",
     "name_SINGBOX_PROXY": "Sing-box Proxy",
     "name_CLOUDFLARED_TUNNEL": "Cloudflared Tunnel",
     "name_ZROK_TUNNEL": "Zrok Tunnel",
@@ -4258,14 +4258,14 @@
         "sendWhen": "the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches."
       },
       "accsentry": {
-        "name": "ACC Sentry",
-        "component": "Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry coordination, screen/backlight and MCU wake.",
-        "sendWhen": "ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry activation behaves incorrectly."
+        "name": "Car power monitor",
+        "component": "Watches whether the car is on, off or parked, hands over to Sentry when you leave, and handles the screen, backlight and car wake-up.",
+        "sendWhen": "the car is not detected as on or off, parking or waking misbehaves, the screen or backlight is wrong, or Sentry does not start."
       },
       "sentry": {
         "name": "Sentry",
-        "component": "System keep-awake service — ACC lock, wake lock, and app/network allowlisting.",
-        "sendWhen": "the head unit sleeps unexpectedly, OverDrive is suspended while parked, or background/network access is lost."
+        "component": "Keeps Wi-Fi on, keeps the location service running, and lets OverDrive keep working in the background.",
+        "sendWhen": "Wi-Fi turns off by itself, location stops, or OverDrive stops working in the background."
       },
       "telegram": {
         "name": "Telegram Bot",

@@ -474,7 +474,7 @@
     <string name="onboarding_expert_traffic_body">BYD\'s built-in Traffic Monitor blocks other apps from using the car\'s built-in SIM. If you want to reach your car remotely over the BYD SIM, you must disable it here. The head unit reboots to apply the change.</string>
 
     <string name="onboarding_expert_daemons_title">Services — handle with care</string>
-    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Sentry Daemon or ACC Sentry stops recording and keeps them off until you turn them back on — even after a restart.</string>
+    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Sentry Daemon or Car power monitor stops recording and keeps them off until you turn them back on — even after a restart.</string>
 
     <string name="onboarding_expert_security_title">Lock with a PIN</string>
     <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Sentry and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
@@ -946,7 +946,7 @@
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
     <string name="daemon_name_camera">Camera Daemon</string>
     <string name="daemon_name_surveillance">Sentry Daemon</string>
-    <string name="daemon_name_acc_surveillance">ACC Sentry</string>
+    <string name="daemon_name_acc_surveillance">Car power monitor</string>
     <string name="daemon_name_singbox">Sing-box Proxy</string>
     <string name="daemon_name_cloudflared">Cloudflared Tunnel</string>
     <string name="daemon_name_zrok">Zrok Tunnel</string>
@@ -1110,10 +1110,10 @@
     <!-- Daemon log triage (default locale). Keep aligned with DaemonLogPaths.java; Hebrew in values-he. -->
     <string name="logs_desc_camera_component">Core OverDrive service — WebUI, HTTP/API, camera feeds and streaming, plus shared vehicle/app integrations.</string>
     <string name="logs_desc_camera_send_when">the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches.</string>
-    <string name="logs_desc_accsentry_component">Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry coordination, screen/backlight and MCU wake.</string>
-    <string name="logs_desc_accsentry_send_when">ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry activation behaves incorrectly.</string>
-    <string name="logs_desc_sentry_component">System keep-awake service — ACC lock, wake lock, and app/network allowlisting.</string>
-    <string name="logs_desc_sentry_send_when">the head unit sleeps unexpectedly, OverDrive is suspended while parked, or background/network access is lost.</string>
+    <string name="logs_desc_accsentry_component">Watches whether the car is on, off or parked, hands over to Sentry when you leave, and handles the screen, backlight and car wake-up.</string>
+    <string name="logs_desc_accsentry_send_when">the car is not detected as on or off, parking or waking misbehaves, the screen or backlight is wrong, or Sentry does not start.</string>
+    <string name="logs_desc_sentry_component">Keeps Wi-Fi on, keeps the location service running, and lets OverDrive keep working in the background.</string>
+    <string name="logs_desc_sentry_send_when">Wi-Fi turns off by itself, location stops, or OverDrive stops working in the background.</string>
     <string name="logs_desc_telegram_component">Telegram bot service — command polling, command execution and bot replies/notifications.</string>
     <string name="logs_desc_telegram_send_when">the bot does not respond, commands fail, or Telegram notifications are missing.</string>
     <string name="logs_desc_cloudflared_component">Cloudflare remote-access tunnel.</string>

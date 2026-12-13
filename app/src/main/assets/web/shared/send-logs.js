@@ -62,7 +62,7 @@
     function prettyName(key) {
         // Fallback label for an older server that does not return descriptions.
         var names = {
-            camera: 'Camera', accsentry: 'ACC Sentry', sentry: 'Sentry',
+            camera: 'Camera', accsentry: 'Car power monitor', sentry: 'Sentry',
             telegram: 'Telegram Bot', cloudflared: 'Cloudflared Tunnel', zrok: 'Zrok Tunnel',
             tailscale: 'Tailscale', wireguard: 'WireGuard', singbox: 'Sing-box Proxy'
         };

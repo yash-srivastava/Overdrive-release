@@ -680,7 +680,7 @@
     },
     "daemon_names": {
       "camera": "Camera",
-      "acc_sentry": "ACC Sentry",
+      "acc_sentry": "Car power monitor",
       "sentry": "Sentry Daemon",
       "telegram": "Telegram",
       "surveillance": "Surveillance",
