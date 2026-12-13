@@ -9740,6 +9740,10 @@ public class SurveillanceEngineGpu {
             // able to swallow a push.
             boolean pushWorthy = threatClassified || eventTriggerWasStrongThreat
                     || eventTriggerWasImpact;
+            // Pushed only because of the impact: a device that muted "Parked impact" skips it (PushSink).
+            if (!threatClassified && !eventTriggerWasStrongThreat && eventTriggerWasImpact) {
+                data.put("impactOnly", true);
+            }
             if (!pushWorthy) {
                 logger.info("publishMotionFinal: web-push suppressed (no YOLO actor + "
                         + "weak/untrusted trigger) — still persisting to Log");
