@@ -8513,7 +8513,7 @@ public class SurveillanceEngineGpu {
         if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
             peakSev = Actor.Severity.ALERT;
         }
-        peakSev = applyImpactSeverity(peakSev, snap, "sendFinalTelegramNotification");
+        peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "sendFinalTelegramNotification");
         int persons = 0, vehicles = 0, bikes = 0, animals = 0;
         Actor.Proximity closest = null;
         Actor threat = null;
@@ -8824,8 +8824,9 @@ public class SurveillanceEngineGpu {
 
     /** Impact-triggered clip floor; independent of the strong-threat floor. */
     private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
-                                               String site) {
-        Actor.Severity out = com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(peakSev, eventTriggerWasImpact, actors);
+                                               java.util.Set<Long> sceneryIds, String site) {
+        Actor.Severity out = com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(
+                peakSev, eventTriggerWasImpact, actors, sceneryIds);
         if (out != peakSev) {
             logger.info(site + ": impact-triggered clip severity " + peakSev + "→" + out);
         }
@@ -9438,7 +9439,7 @@ public class SurveillanceEngineGpu {
                         + "(strong-threat trigger, 0 YOLO actors classified)");
                 peakSev = Actor.Severity.ALERT;
             }
-            peakSev = applyImpactSeverity(peakSev, snap, "publishMotionFinal");
+            peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "publishMotionFinal");
             // Web-push delivery is governed by TWO gates, in order:
             //   1. The event-evidence gate below (pushWorthy) — a daemon-side,
             //      per-EVENT decision: push only when YOLO saw an actor or the

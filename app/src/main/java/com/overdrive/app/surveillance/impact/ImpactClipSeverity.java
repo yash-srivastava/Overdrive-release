@@ -3,6 +3,7 @@ package com.overdrive.app.surveillance.impact;
 import com.overdrive.app.surveillance.Actor;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Severity rule for the sentry clip that a confirmed parked impact started or extended.
@@ -18,24 +19,26 @@ public final class ImpactClipSeverity {
 
     /** Final severity of the clip given the actor-derived {@code peak}. */
     public static Actor.Severity apply(Actor.Severity peak, boolean impactTrigger,
-                                       List<Actor> actors) {
+                                       List<Actor> actors, Set<Long> sceneryIds) {
         if (!impactTrigger) return peak;
-        if (hasCloseOccupant(actors)) return Actor.Severity.CRITICAL;
+        if (hasCloseOccupant(actors, sceneryIds)) return Actor.Severity.CRITICAL;
         return peak == Actor.Severity.CRITICAL ? peak : Actor.Severity.ALERT;
     }
 
     /**
-     * A confirmed person, or a moving vehicle, that came CLOSE or VERY_CLOSE. Parked
-     * neighbours (static non-persons) and one or two frame person flickers do not count.
+     * A confirmed person, or a moving vehicle or bike, that came CLOSE or VERY_CLOSE. A mover
+     * is confirmed, not timeline-static and not hero-buffer scenery ({@code sceneryIds}, the
+     * engine's mover rule), so a parked neighbour or a one or two frame flicker does not count.
      */
-    static boolean hasCloseOccupant(List<Actor> actors) {
+    static boolean hasCloseOccupant(List<Actor> actors, Set<Long> sceneryIds) {
         if (actors == null) return false;
         for (Actor a : actors) {
-            if (a == null || a.peakProximity == null) continue;
+            if (a == null || a.peakProximity == null || !a.confirmed) continue;
             if (a.peakProximity.ordinal() > Actor.Proximity.CLOSE.ordinal()) continue;
-            if (a.classGroup == Actor.ClassGroup.PERSON) {
-                if (a.confirmed) return true;
-            } else if (a.classGroup == Actor.ClassGroup.VEHICLE && !a.isStaticForTimeline) {
+            if (a.classGroup == Actor.ClassGroup.PERSON) return true;
+            if ((a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
+                    && !a.isStaticForTimeline
+                    && (sceneryIds == null || !sceneryIds.contains(a.actorId))) {
                 return true;
             }
         }
