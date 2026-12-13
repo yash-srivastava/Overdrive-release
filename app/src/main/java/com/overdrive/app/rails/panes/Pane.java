@@ -1076,6 +1076,7 @@ final class Pane implements PaneLayers.ProbeListener {
     void setShown(boolean s) {
         if (s == shown) return;
         shown = s;
+        tellMap(); // odmap: before a wake, so the map hears it shows as its display comes back
         if (!s) {
             hiddenSince = SystemClock.uptimeMillis();
             backUntil = 0L; // paneapps: a hidden pane takes nothing back
@@ -1152,6 +1153,36 @@ final class Pane implements PaneLayers.ProbeListener {
 
     boolean parked() {
         return parked;
+    }
+
+    // ── odmap: OverDrive Map hears whether its pane shows ───────────────────────────────────────────────────────
+
+    /** What OverDrive Map here last heard (null: nothing yet, or the pane runs something else), and as which task. */
+    @Nullable private Boolean mapTold;
+    private int mapToldTask = -1;
+
+    /**
+     * OverDrive Map running here hears whether its pane shows (it draws nothing while hidden, keeping its last frame),
+     * on every change and whenever it starts anew. Host thread.
+     */
+    private void tellMap() {
+        if (vd == null || displayId <= 0 || state.phase != PanesContract.PHASE_RUNNING
+                || !PanesContract.APP_OVERDRIVE_MAP.equals(state.packageName)) {
+            mapTold = null;
+            return;
+        }
+        if (!PaneMap.mustTell(mapTold, mapToldTask, shown, taskId)) return;
+        if (!host.tellMap(displayId, shown)) return;
+        mapTold = shown;
+        mapToldTask = taskId;
+        logger.info("Pane " + key + ": told OverDrive Map it " + (shown ? "shows"
+                : "is hidden (it stops drawing; parks after " + PaneMap.parkAfterMs(host.fidelity(), true) / 1000 + " s)"));
+    }
+
+    /** OverDrive Map runs here and knows its pane is hidden: it draws nothing, so pressure doesn't park it early. */
+    boolean mapQuiet() {
+        return !shown && Boolean.FALSE.equals(mapTold) && state.phase == PanesContract.PHASE_RUNNING
+                && PanesContract.APP_OVERDRIVE_MAP.equals(state.packageName);
     }
 
     void setBackdrop(int argb) {
@@ -1348,6 +1379,7 @@ final class Pane implements PaneLayers.ProbeListener {
 
     /** Sends the state when it changed. */
     void publish() {
+        tellMap(); // odmap: a map that started here (anew) hears whether it shows
         if (!state.differs(published) && published.seq != 0) return;
         state.seq = published.seq + 1;
         published.copyFrom(state);

@@ -779,14 +779,33 @@ public final class PaneHost {
                 : recording || warm ? PanesContract.FIDELITY_REDUCED : PanesContract.FIDELITY_FULL;
     }
 
-    /** Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while. */
+    /**
+     * Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while, except for
+     * OverDrive Map told it is hidden, which draws nothing meanwhile ({@link PaneMap#parkAfterMs}).
+     */
     private void park(long now) {
-        int level = Math.max(coreFidelity, launcherFidelity);
-        long after = level == PanesContract.FIDELITY_MINIMAL ? 1_000L
-                : level == PanesContract.FIDELITY_REDUCED ? 5_000L : 120_000L;
+        int level = fidelity();
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.valueAt(i);
-            if (!p.shown && !p.parked() && now - p.hiddenSince >= after) p.park();
+            if (!p.shown && !p.parked() && now - p.hiddenSince >= PaneMap.parkAfterMs(level, p.mapQuiet())) p.park();
+        }
+    }
+
+    /** FidelityGate's level now: core's and the launcher's, whichever is lower. Host thread. */
+    int fidelity() {
+        return Math.max(coreFidelity, launcherFidelity);
+    }
+
+    /** odmap: tells OverDrive Map on pane display {@code displayId} whether it shows. False when it wasn't sent. */
+    boolean tellMap(int displayId, boolean shown) {
+        Context c = shell();
+        if (c == null) return false;
+        try {
+            c.sendBroadcast(PaneMap.shownIntent(displayId, shown));
+            return true;
+        } catch (Throwable t) {
+            logger.warn("Panes: OverDrive Map not told its pane " + (shown ? "shows" : "is hidden") + ": " + t);
+            return false;
         }
     }
 
