@@ -92,6 +92,8 @@ public class PanoramicCameraGpu {
         && com.overdrive.app.surveillance.RecordingEngine.isLegacyCpuReaderHeadUnit()
         && resolveEvenCadenceFromConfig();
     private final CaptureCadenceGate cadenceGate = new CaptureCadenceGate();  // GL thread
+    // Recorder pacing under the gate's range (parked idle): GL thread, see admitRecorderFrame().
+    private final CaptureCadenceGate recorderCadenceGate = new CaptureCadenceGate();
     private final FrameCadenceStats cadenceStats = new FrameCadenceStats();   // GL thread
     private final FrameCadenceStats halCadenceStats = new FrameCadenceStats(); // GL thread
     // DiLink 4-only compatibility path: leave the OEM panorama output untouched
@@ -8316,8 +8318,11 @@ public class PanoramicCameraGpu {
                 }
                 if (PACE_LEGACY_RECORDER) {
                     long[] paced = recorderPacer.drainCounts();
-                    if (paced[0] < paced[1]) {
-                        logger.info("Recorder pacing: drew " + paced[0] + " of " + paced[1]
+                    long[] idle = recorderCadenceGate.drainCounts();
+                    long drew = paced[0] + idle[0];
+                    long seen = paced[1] + idle[0] + idle[1];
+                    if (drew < seen) {
+                        logger.info("Recorder pacing: drew " + drew + " of " + seen
                             + " camera frames (target=" + targetFps + ")");
                     }
                 }
@@ -9884,7 +9889,16 @@ public class PanoramicCameraGpu {
 
     /** GL thread: recorder admission at stride 1; true everywhere except a legacy HAL that overshoots targetFps. */
     private boolean admitRecorderFrame() {
-        return !PACE_LEGACY_RECORDER || recorderPacer.admit(System.nanoTime(), targetFps);
+        if (!PACE_LEGACY_RECORDER) return true;
+        // Parked idle (5 fps) sits under the even-cadence gate's range, so BYD's limiter paces the
+        // camera: about 6 fps, 133-200 ms apart. The recorder takes those frames by capture time
+        // on the gate's grid and floor, so the idle clip keeps its 5 fps spacing (the pickup-time
+        // pacer let 133 ms gaps through); every frame still reaches the AI lane and live view.
+        if (EVEN_CADENCE && captureClockEligible
+                && targetFps > 0 && targetFps < CaptureCadenceGate.MIN_FPS) {
+            return recorderCadenceGate.admitAnyRate(currentFrameTimestampNs, targetFps);
+        }
+        return recorderPacer.admit(System.nanoTime(), targetFps);
     }
 
     /** GL thread: paces frames to targetFps; an early frame goes straight back to the HAL. */
