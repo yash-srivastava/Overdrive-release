@@ -31,7 +31,7 @@ public final class ImpactClipSeverity {
                                        List<Actor> actors, CloseEvidence evidence,
                                        Set<Long> sceneryIds) {
         if (!impactTrigger) return peak;
-        if (hasCloseOccupant(actors, sceneryIds)
+        if (hasCloseOccupant(actors, evidence, sceneryIds)
                 || (evidence != null && evidence.hasCloseOccupant(sceneryIds))) {
             return Actor.Severity.CRITICAL;
         }
@@ -58,12 +58,15 @@ public final class ImpactClipSeverity {
     /**
      * A confirmed person, or a moving vehicle or bike, that came CLOSE or VERY_CLOSE. A mover
      * is confirmed, not timeline-static and not hero-buffer scenery ({@code sceneryIds}, the
-     * engine's mover rule), so a parked neighbour or a one or two frame flicker does not count.
+     * snapshot the final paths use) nor latched as scenery this event ({@code evidence}, the
+     * permanent latch). An actor still present in the list must go through the same
+     * exclusions: after a rotation the recreated buffer slot has not re-confirmed scenery
+     * yet, so the live verdict alone would judge a parked neighbour by an un-earned pass.
      */
-    static boolean hasCloseOccupant(List<Actor> actors, Set<Long> sceneryIds) {
+    static boolean hasCloseOccupant(List<Actor> actors, CloseEvidence evidence, Set<Long> sceneryIds) {
         if (actors == null) return false;
         for (Actor a : actors) {
-            if (isCloseConfirmed(a) && (a.classGroup == Actor.ClassGroup.PERSON || isMover(a, sceneryIds))) {
+            if (isCloseConfirmed(a) && (a.classGroup == Actor.ClassGroup.PERSON || isMover(a, evidence, sceneryIds))) {
                 return true;
             }
         }
@@ -75,9 +78,10 @@ public final class ImpactClipSeverity {
                 && a.peakProximity.ordinal() <= Actor.Proximity.CLOSE.ordinal();
     }
 
-    private static boolean isMover(Actor a, Set<Long> sceneryIds) {
+    private static boolean isMover(Actor a, CloseEvidence evidence, Set<Long> sceneryIds) {
         return (a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
                 && !a.isStaticForTimeline
+                && (evidence == null || !evidence.isLatchedScenery(a.actorId))
                 && (sceneryIds == null || !sceneryIds.contains(a.actorId));
     }
 
@@ -112,6 +116,14 @@ public final class ImpactClipSeverity {
             sceneryIds.add(id);
         }
 
+        /**
+         * A later observation that no longer reads static-and-non-threat revokes the latched
+         * verdict: a parked neighbour that starts moving (and approaches) must count again.
+         */
+        public void revokeScenery(long id) {
+            sceneryIds.remove(id);
+        }
+
         public void reset() {
             moverIds.clear();
             sceneryIds.clear();
@@ -126,6 +138,10 @@ public final class ImpactClipSeverity {
         /** Scenery verdicts latched while the buffer still held them. */
         public Set<Long> sceneryEverIds() {
             return sceneryIds;
+        }
+
+        boolean isLatchedScenery(long id) {
+            return sceneryIds.contains(id);
         }
 
         boolean hasCloseOccupant(Set<Long> sceneryIds) {

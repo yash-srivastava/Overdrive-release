@@ -144,6 +144,34 @@ public class ImpactClipSeverityTest {
     }
 
     @Test
+    public void latchedSceneryActorStillInTheFinalListDoesNotCount() {
+        // After a rotation the recreated buffer slot has not re-confirmed scenery yet:
+        // the live verdict alone would judge the parked neighbour by an un-earned pass.
+        // The latch must exclude an actor that is still in the final list too.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor parked = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.VERY_CLOSE, false, true);
+        evidence.observe(Arrays.asList(parked));
+        evidence.latchScenery(parked.actorId);
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Arrays.asList(parked), evidence, NO_SCENERY));
+    }
+
+    @Test
+    public void revokingTheSceneryVerdictCountsTheActorAgain() {
+        // A parked neighbour that starts moving and approaches must count again:
+        // the latched exclusion is revoked on the observation that no longer reads static.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor neighbour = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(neighbour));
+        evidence.latchScenery(neighbour.actorId);
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+        evidence.revokeScenery(neighbour.actorId);
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
+    }
+
+    @Test
     public void evidenceIgnoresFlickersStaticsFarActorsAndAnimals() {
         ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
         evidence.observe(Arrays.asList(

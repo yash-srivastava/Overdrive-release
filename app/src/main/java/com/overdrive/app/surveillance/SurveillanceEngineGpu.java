@@ -1476,6 +1476,32 @@ public class SurveillanceEngineGpu {
     private final java.util.concurrent.atomic.AtomicReference<String> lastFinalNotifiedEvent =
             new java.util.concurrent.atomic.AtomicReference<>(null);
 
+    /**
+     * Latches the hero buffer's scenery verdicts for the impact rule and the motion-evidence
+     * floor. Runs right after {@link ThumbnailBuffer#observe} so the verdict this observation
+     * just refreshed is the one kept; a verdict the actor's last-ever observation earned is
+     * captured before the TTL drops the id from later snapshots. A non-person whose current
+     * observation no longer reads static-and-non-threat has its latched verdict revoked, so
+     * a parked neighbour that starts moving and approaches counts again (and the impact rule
+     * can see it). The latched set survives the buffer's rotation, so finalization-time
+     * re-consults cannot resurrect an expired id as a close mover (false CRITICAL) or as
+     * floor evidence (a cancelled ALERT).
+     */
+    private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
+        ThumbnailBuffer tb = thumbnailBuffer;
+        if (tb == null || snapshot == null) return;
+        for (Actor a : snapshot) {
+            if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
+            if (tb.isActorStaticNonThreat(a.actorId)) {
+                eventCloseEvidence.latchScenery(a.actorId);
+                triggerCameraEvidence.latchScenery(a.actorId);
+            } else {
+                eventCloseEvidence.revokeScenery(a.actorId);
+                triggerCameraEvidence.revokeScenery(a.actorId);
+            }
+        }
+    }
+
     /** Latch the event peak from a fresh actor snapshot (non-static actors only). */
     private void updateEventPeakSeverity(java.util.List<Actor> snapshot, long gen) {
         if (snapshot == null || snapshot.isEmpty()) return;
@@ -1487,18 +1513,6 @@ public class SurveillanceEngineGpu {
         // scalar peak) into the next event's freshly-cleared summary.
         if (recordingGeneration.get() != gen) return;
         eventCloseEvidence.observe(snapshot);
-        // Latch hero-buffer scenery verdicts now, while the buffer still holds them:
-        // its window is replaced on every rotation, so a final-time re-consult would
-        // resurrect an expired id as a close mover (false CRITICAL).
-        ThumbnailBuffer tbSnap = thumbnailBuffer;
-        if (tbSnap != null) {
-            for (Actor a : snapshot) {
-                if (a != null && a.classGroup != Actor.ClassGroup.PERSON
-                        && tbSnap.isActorStaticNonThreat(a.actorId)) {
-                    eventCloseEvidence.latchScenery(a.actorId);
-                }
-            }
-        }
         Actor.Severity max = eventPeakSeverity;
         for (Actor a : snapshot) {
             // Latch that a PERSON was YOLO-classified at all this event — a hard
@@ -6583,6 +6597,12 @@ public class SurveillanceEngineGpu {
                                 }
                                 thumbnailBuffer.observe(actorSnapshot, cropData, qW, qH, qIdx,
                                         heroMask, mAx, mBx, mAy, mBy);
+                                // Scenery verdicts for the impact/floor latches are read
+                                // AFTER the buffer's own observe(): the verdict this
+                                // observation just refreshed is the one to keep, and a
+                                // verdict the actor's last-ever observation earned must
+                                // be captured before the TTL drops it from the snapshot.
+                                latchSceneryVerdicts(actorSnapshot);
                             }
                             // Mid-event baseline promotion: if the Actor layer
                             // has classified a vehicle / non-person actor as
@@ -8763,18 +8783,17 @@ public class SurveillanceEngineGpu {
      */
     private java.util.Set<Long> snapshotSceneryIds(java.util.List<Actor> actors) {
         ThumbnailBuffer tb = thumbnailBuffer;
-        if (tb == null) return java.util.Collections.emptySet();
         java.util.Set<Long> ids = new java.util.HashSet<>();
-        if (actors != null) {
+        if (tb != null && actors != null) {
             for (Actor a : actors) {
                 if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
                 if (tb.isActorStaticNonThreat(a.actorId)) ids.add(a.actorId);
             }
         }
-        // A close mover latched for the impact rule may have left the actor list; keep its verdict too.
-        for (Long id : eventCloseEvidence.moverIds()) {
-            if (tb.isActorStaticNonThreat(id)) ids.add(id);
-        }
+        // Verdicts latched while the buffer still held them. The buffer's window is
+        // replaced on every rotation, so re-consulting it here for an id that has
+        // since expired would flip the verdict; the latched set is the truth.
+        ids.addAll(eventCloseEvidence.sceneryEverIds());
         return ids;
     }
 
