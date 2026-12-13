@@ -101,35 +101,55 @@ public class ImpactClipWiringContractTest {
     @Test
     public void theImpactEvidenceIsCapturedCoherently() throws IOException {
         // The rotation flush races the AI thread's next-segment observations. The
-        // freeze must take the same lock as observe/latchSceneryVerdicts/reset, so a
-        // frozen copy can never mix a stale actor list with a newer mover count.
+        // capture must be COHERENT: the actor list and the frozen evidence from one
+        // lock acquisition, and the AI thread must publish both under the same lock —
+        // otherwise a successor-segment detection can interleave between the two
+        // reads and the closed segment's sidecar mixes a stale actor list with a
+        // newer mover count. This contract fails if any of the three pieces is
+        // reverted (the joint publish, the helper's single acquisition, its use at
+        // both capture sites).
         String s = read(ENGINE);
-        int lock = s.indexOf("private final Object impactEvidenceLock");
-        assertTrue("the evidence lock exists", lock > 0);
-        assertTrue("observe runs under the lock",
-                s.contains("synchronized (impactEvidenceLock) {\n            eventCloseEvidence.observe(snapshot);"));
-        assertTrue("the freeze runs under the lock",
-                s.contains("synchronized (impactEvidenceLock) {\n            return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;"));
-        assertTrue("the reset runs under the lock",
-                s.contains("synchronized (impactEvidenceLock) {\n            eventCloseEvidence.reset();"));
-        int fn = s.indexOf("private void latchSceneryVerdicts(");
-        int end = s.indexOf("\n    }", fn);
-        assertTrue("the scenery latch loop runs under the lock",
-                s.substring(fn, end).contains("synchronized (impactEvidenceLock)"));
-        // The capture is coherent: the ACTOR LIST and the frozen evidence come from
-        // one lock acquisition (captureActorsWithImpactEvidence), not two separate
-        // reads that a concurrent AI-thread publish can interleave.
-        assertTrue("the finalizer captures actors and evidence atomically",
-                s.contains("captureActorsWithImpactEvidence"));
+
+        // (1) The AI thread publishes lastActors and the latch under ONE acquisition.
+        int publish = s.indexOf("synchronized (impactEvidenceLock) {\n                                lastActors = actorSnapshot;");
+        assertTrue("the AI thread publishes lastActors and the latch together, under one acquisition",
+                publish > 0);
+        int pubEnd = s.indexOf("}", publish);
+        assertTrue("the joint publish calls updateEventPeakSeverity inside the same block",
+                s.substring(publish, pubEnd).contains("updateEventPeakSeverity(actorSnapshot, generationAtSchedule)"));
+
+        // (2) The helper itself: one synchronized block containing BOTH reads.
         int cap = s.indexOf("private java.util.List<Actor> captureActorsWithImpactEvidence(");
+        assertTrue("the coherent capture helper exists", cap > 0);
         int capEnd = s.indexOf("\n    }", cap);
         String capBody = s.substring(cap, capEnd);
-        assertTrue("the capture takes the same lock as the AI-thread publish",
-                capBody.contains("synchronized (impactEvidenceLock)"));
-        assertTrue("the capture reads lastActors inside the lock",
-                capBody.contains("lastActors"));
-        assertTrue("the capture freezes inside the same acquisition",
-                capBody.contains("freeze()"));
+        int lockOpen = capBody.indexOf("synchronized (impactEvidenceLock) {");
+        int lockClose = capBody.indexOf("}", capBody.indexOf("return actors;"));
+        assertTrue("the capture takes the lock", lockOpen > 0);
+        String inside = capBody.substring(lockOpen, lockClose);
+        assertTrue("the capture reads lastActors INSIDE the lock", inside.contains("lastActors"));
+        assertTrue("the capture freezes INSIDE the same acquisition", inside.contains("freeze()"));
+
+        // (3) BOTH finalizer capture sites go through the helper — no direct read.
+        assertTrue("the rotation site captures through the helper",
+                s.contains("closedSegmentActors =\n                            captureActorsWithImpactEvidence"));
+        assertTrue("the final-segment site captures through the helper",
+                s.contains("stoppingActors =\n                captureActorsWithImpactEvidence"));
+        int rotRead = s.indexOf("final java.util.List<Actor> closedSegmentActors = lastActors;");
+        int stopRead = s.indexOf("final java.util.List<Actor> stoppingActors = lastActors;");
+        assertTrue("no direct lastActors read remains at the rotation site", rotRead < 0);
+        assertTrue("no direct lastActors read remains at the stop site", stopRead < 0);
+        // The frozen copies used at the schedule calls come from the captures.
+        assertTrue("the rotation schedule uses the captured frozen copy",
+                s.contains("frozenOut[0]);"));
+        assertTrue("the stop schedule uses the captured frozen copy",
+                s.contains("stoppingFrozenOut[0]);"));
+
+        // (4) The other lock sites stay.
+        assertTrue("observe runs under the lock",
+                s.contains("synchronized (impactEvidenceLock) {\n            eventCloseEvidence.observe(snapshot);"));
+        assertTrue("the reset runs under the lock",
+                s.contains("synchronized (impactEvidenceLock) {\n            eventCloseEvidence.reset();"));
     }
 
     @Test
