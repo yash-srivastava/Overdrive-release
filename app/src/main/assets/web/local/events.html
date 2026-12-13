@@ -873,7 +873,7 @@
         }
         [dir="rtl"] .recording-thumbnail .clip-type,
         [dir="rtl"] .recording-thumbnail .clip-pair { left: auto; right: 8px; margin: 0; }
-        /* Events mode: "+ Dashcam front" under the type pill, same dark glass, no dot. */
+        /* Events mode: "+ Windshield" under the type pill, same dark glass, no dot. */
         .recording-thumbnail .clip-pair { top: 36px; }
         .recording-thumbnail .clip-type::before {
             content: "";
@@ -1852,7 +1852,7 @@
                 <div class="events-top-bar">
                     <div class="tlv-seg" id="tlvModeSwitch" role="group" aria-label="Recordings view" data-i18n-attr="aria-label:events.view_group_aria">
                         <button type="button" class="tlv-seg-btn" data-tlv-mode="list" aria-pressed="true"><span class="seg-label-list" data-i18n="tlview.tabList">List</span><span class="seg-label-videos" data-i18n="events.view_videos">Videos</span></button>
-                        <button type="button" class="tlv-seg-btn" data-tlv-mode="list" data-list-group="event" aria-pressed="false" disabled title="Shows each moment once, with its dashcam front video" data-i18n-attr="title:events.view_events_desc" data-i18n="events.view_events">Events</button>
+                        <button type="button" class="tlv-seg-btn" data-tlv-mode="list" data-list-group="event" aria-pressed="false" disabled title="Shows each moment once, with its windshield video" data-i18n-attr="title:events.view_events_desc" data-i18n="events.view_events">Events</button>
                         <button type="button" class="tlv-seg-btn" data-tlv-mode="timeline" aria-pressed="false" data-i18n="tlview.tabTimeline">Timeline</button>
                     </div>
                     <button class="calendar-toggle" id="calendarToggle" onclick="BYD.events.toggleCalendar()">
@@ -2110,10 +2110,10 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep-badges.js?v=9"></script>
+    <script src="../shared/safekeep-badges.js?v=9-wsvideo1"></script>
     <script src="../shared/dashcam-export.js?v=5"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp49"></script>
+    <script src="../shared/events.js?v=revamp49-wsvideo1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -2125,7 +2125,7 @@
         // ?file= first; if they fail to load, the List shows and works as before.
         (function () {
             var html = document.documentElement, root = document.getElementById('tlvRoot');
-            var SRC = ['../shared/timeline-strip.js?v=6', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=11'];
+            var SRC = ['../shared/timeline-strip.js?v=6', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=11-wsvideo1'];
             var loaded = {}, wait = null, chosen = null, first = html.classList.contains('tlv-on'), listReady = !first, waiters = [];
             function view() { return window.BYD && BYD.tlview && BYD.tlview.setMode ? BYD.tlview : null; }
             function paint(mode) {
