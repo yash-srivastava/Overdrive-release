@@ -3700,6 +3700,7 @@ public class AccSentryDaemon {
     private static long batteryVoltageMonitorOwnerGeneration = -1L;
     private static long vehicleDataMonitorOwnerGeneration = -1L;
     private static long socMonitorOwnerGeneration = -1L;
+    private static long voltageProbeOwnerGeneration = -1L;
     private static final java.util.concurrent.ScheduledExecutorService
             sentryReconcilerRetryScheduler =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
@@ -7353,6 +7354,17 @@ public class AccSentryDaemon {
                     return true;
                 }
 
+                // Log-only 12 V probe: a failure here never fails the monitor set.
+                try {
+                    if (voltageProbeOwnerGeneration < 0L) {
+                        com.overdrive.app.power.ParkedVoltageProbe.start(
+                                new PermissionBypassContext(appContext));
+                    }
+                    voltageProbeOwnerGeneration = generation;
+                } catch (Throwable t) {
+                    log("ParkedVoltageProbe start failed: " + t.getMessage());
+                }
+
                 if (isDilink5CameraMode()) {
                     cancelBatteryVoltageFutureUpTo(generation);
                     if (batteryVoltageMonitorOwnerGeneration >= 0L) {
@@ -7414,6 +7426,15 @@ public class AccSentryDaemon {
                     log("SocCutoffMonitor stop failed: " + t.getMessage());
                     success = false;
                 }
+            }
+            if (voltageProbeOwnerGeneration >= 0L
+                    && voltageProbeOwnerGeneration <= generation) {
+                try {
+                    com.overdrive.app.power.ParkedVoltageProbe.stop();
+                } catch (Throwable t) {
+                    log("ParkedVoltageProbe stop failed: " + t.getMessage());
+                }
+                voltageProbeOwnerGeneration = -1L;
             }
             if (!isMonitorRequestCurrent(generation, false)) {
                 return true;
