@@ -98,9 +98,9 @@ public final class NotificationBus {
 
     /**
      * Buffers before seal, dispatches after. Returns whether the event will reach
-     * the sinks: true when dispatched live or buffered (a sealed buffer is always
-     * flushed), false when the bounded pre-subscribe buffer dropped it. A caller
-     * that records "delivered" from a publish must treat false as not delivered.
+     * the sinks: true when dispatched live or buffered, false when the bounded
+     * pre-subscribe buffer dropped it. A caller that records "delivered" from a
+     * publish must treat false as not delivered.
      */
     public boolean publish(NotificationEvent event) {
         if (event == null) return true;
@@ -114,10 +114,8 @@ public final class NotificationBus {
             synchronized (preSubscribeBuffer) {
                 if (!sealed) {
                     if (preSubscribeBuffer.size() >= PRESUBSCRIBE_BUFFER_MAX) {
-                        NotificationEvent dropped = preSubscribeBuffer.pollFirst();
-                        System.err.println("NotificationBus: pre-subscribe buffer full, dropped oldest: "
-                                + (dropped != null ? dropped.category : "?"));
-                        if (dropped == event) return false;
+                        preSubscribeBuffer.pollFirst();
+                        System.err.println("NotificationBus: pre-subscribe buffer full, dropped oldest");
                     }
                     preSubscribeBuffer.addLast(event);
                     return true;
@@ -126,6 +124,20 @@ public final class NotificationBus {
         }
         dispatchLive(event);
         return true;
+    }
+
+    /**
+     * Removes every still-buffered event, reporting whether {@code event} was among
+     * them. Used by an emitter whose delivery promise is per event: the bounded
+     * buffer can drop an OLDER event while accepting a later publish, so a plain
+     * "was buffered" answer is not enough. The seal boundary leaves each event with
+     * exactly one delivery path (flushed, dispatched, or acknowledged dropped here).
+     */
+    public boolean dropBuffered(NotificationEvent event) {
+        if (event == null || sealed) return false;
+        synchronized (preSubscribeBuffer) {
+            return preSubscribeBuffer.remove(event);
+        }
     }
 
     /** Fan an event out to all currently-subscribed sinks on the bus executor. */

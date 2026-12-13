@@ -12702,6 +12702,11 @@ public class BydDataCollector {
     // pass once the bus is sealed, or the persisted state misses the fire and a
     // restart replays the push. Cleared by rollback (the fire must notify again).
     private final boolean[] tyreDeliveryPending = new boolean[4];
+    // Per corner: the buffered event whose delivery is pending, so a rollback can
+    // drop it from the bus buffer (a dropped-then-rollback fire must not reach the
+    // sinks through the seal flush after the latch was rolled back).
+    private final com.overdrive.app.notifications.NotificationEvent[] tyreDeliveryEvent =
+            new com.overdrive.app.notifications.NotificationEvent[4];
     private final int[] tyreLeakLatchedSeverity = new int[4];
     private final int[] tyreLeakNormalStreak = new int[4];
     private final Object tyreAlarmLock = new Object();
@@ -12985,13 +12990,13 @@ public class BydDataCollector {
                 if (stateValid) data.put("state", pState);
                 data.put("level", fireLevel);
                 // Before the bus is sealed a publish is only buffered, so it is not yet
-                // delivered and must not suppress the push after a restart. A bounded
-                // buffer can DROP the event outright (17+ publishes before seal): the
-                // return value says whether it will reach the sinks. Dropped: leave the
-                // fire undelivered so a restart replays the push instead of staying
-                // silent; buffered: mark it delivered on a later pass once sealed.
+                // delivered and must not suppress the push after a restart. The buffered
+                // event is kept so a rollback can drop it explicitly: the bounded buffer
+                // can discard an OLDER event while accepting ours, so "publish returned
+                // buffered" does not mean "will be flushed" unless it is still queued
+                // when the failure path asks.
                 boolean busLive = com.overdrive.app.notifications.NotificationBus.get().isSealed();
-                boolean accepted = com.overdrive.app.notifications.NotificationBus.get().publish(
+                com.overdrive.app.notifications.NotificationEvent event =
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "vehicle.health.tyre.pressure",
                                 sev,
@@ -13000,14 +13005,27 @@ public class BydDataCollector {
                                         tyreWheelLabel(i), kPaText),
                                 "tyre-pressure-" + i,
                                 null,
-                                data));
-                if (busLive) tyrePressureLatch.markDelivered(i);
-                else if (accepted) tyreDeliveryPending[i] = true;
-                else tyreDeliveryPending[i] = false;
+                                data);
+                com.overdrive.app.notifications.NotificationBus.get().publish(event);
+                if (busLive) {
+                    tyrePressureLatch.markDelivered(i);
+                    tyreDeliveryPending[i] = false;
+                } else {
+                    tyreDeliveryPending[i] = true;
+                    tyreDeliveryEvent[i] = event;
+                }
             } catch (Throwable t) {
                 // Roll the latch back so a publish failure doesn't permanently
                 // suppress this corner — next abnormal read retries.
                 tyrePressureLatch.rollback(i);
+                if (tyreDeliveryEvent[i] != null) {
+                    // The publish failed before delivery: if the event is still
+                    // queued it must not be flushed to the sinks, or the rollback
+                    // would end with both a replayed push AND the original message.
+                    com.overdrive.app.notifications.NotificationBus.get()
+                            .dropBuffered(tyreDeliveryEvent[i]);
+                    tyreDeliveryEvent[i] = null;
+                }
                 tyreDeliveryPending[i] = false;
                 logger.debug("tyre.pressure notify failed: " + t.getMessage());
             }

@@ -408,6 +408,11 @@ final class TyreAlarmLatch {
                 // The enum-ever-worked proof is stored even for an un-latched wheel, so
                 // the enum-only re-arm path survives a restart.
                 if (w.optBoolean("enumLive", false)) enumEverWorked[i] = true;
+                if (level == -1) {
+                    // The last cold-process save held this wheel (a latch the untrusted
+                    // clock could not judge): nothing on disk to adopt, leave un-latched.
+                    continue;
+                }
                 if (level < 1 || level > 2 || atMs < CLOCK_FLOOR_MS) continue;
                 if (nowMs >= CLOCK_FLOOR_MS) {
                     long age = nowMs - atMs;
@@ -455,17 +460,17 @@ final class TyreAlarmLatch {
             dirty = false;
             return true;
         }
-        if (!clockTrusted) {
-            for (int i = 0; i < 4; i++) {
-                if (latchedLevel[i] != 0
-                        && (unverified[i] || latchedAtMs[i] < CLOCK_FLOOR_MS)) return true;
-            }
-        }
         try {
             JSONArray wheels = new JSONArray();
             for (int i = 0; i < 4; i++) {
-                // An undelivered fire or an untrusted (1970) stamp is stored as un-latched.
-                boolean keep = delivered[i] && latchedAtMs[i] >= CLOCK_FLOOR_MS;
+                // An undelivered fire is stored un-latched, so a restart replays the
+                // push. EXCEPT an adopted (not-yet-verified) wheel: its on-disk latch
+                // is still the truth for that wheel, so it is written back as-is and
+                // the next restart re-adopts it and re-runs the age check at the first
+                // trusted reading. Writing it un-latched here would silence a wheel
+                // that is still low, just because ANOTHER wheel is being re-armed.
+                boolean keep = (delivered[i] || unverified[i])
+                        && latchedAtMs[i] >= CLOCK_FLOOR_MS;
                 wheels.put(new JSONObject().put("level", keep ? latchedLevel[i] : 0)
                         .put("over", latchedOver[i]).put("atMs", latchedAtMs[i])
                         .put("limit", latchedLimitKpa[i])
@@ -484,7 +489,7 @@ final class TyreAlarmLatch {
                 }
                 tmp.delete();
             }
-            dirty = false;
+            if (!holdAnyWheel) dirty = false;
             writeFailures = 0;
             return true;
         } catch (Throwable t) {
