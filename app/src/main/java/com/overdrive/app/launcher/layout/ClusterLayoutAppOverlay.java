@@ -2,6 +2,7 @@ package com.overdrive.app.launcher.layout;
 
 import android.graphics.Rect;
 
+import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.ClusterLayouts;
 import com.overdrive.app.launcher.ClusterTask;
@@ -22,6 +23,8 @@ import java.util.function.BooleanSupplier;
  * box of its slots), so it never hides what the layout leaves visible, and it is composited
  * one step above the slots and below OverDrive's speed and camera layers. It is see-through
  * wherever the app draws nothing. It is removed once no task is left on it, and when the layout
+ * stops, changes or its projection closes, and when the car starts moving while the owner keeps the
+ * "App window on the cluster" driving-safety guard on (checked every second while it is shown);
  * stops, changes or its projection closes; a release that does not complete is retried until it
  * does, and a display being removed is never handed out again.
  */
@@ -133,11 +136,25 @@ public final class ClusterLayoutAppOverlay {
         return false;
     }
 
+    /**
+     * True when the car moves and the owner keeps the "App window on the cluster" guard on: the window
+     * was opened while parked and must not stay up while driving. Removing the overlay moves the app
+     * back to the head unit.
+     */
+    private static boolean movingBlocked() {
+        try {
+            return DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_CLUSTER_APP_WINDOW);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void check(ClusterLayoutSurfaceHost.SlotResource resource, BooleanSupplier live) {
         synchronized (LOCK) {
             if (current != resource) return;
         }
         String why = !live.getAsBoolean() ? "layout ended"
+                : movingBlocked() ? "car moving, driving-safety guard"
                 : hasTask(ClusterTaskSnapshot.read(), resource.virtualDisplayId) ? null : "app closed";
         if (why == null) {
             WORKER.schedule(() -> check(resource, live), CHECK_MS, TimeUnit.MILLISECONDS);
