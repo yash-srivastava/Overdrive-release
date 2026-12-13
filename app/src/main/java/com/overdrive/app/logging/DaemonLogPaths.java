@@ -44,14 +44,14 @@ public final class DaemonLogPaths {
                 "the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches."
         ));
         DESCRIPTIONS.put("accsentry", new LogDescription(
-                "ACC Sentry",
-                "Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry coordination, screen/backlight and MCU wake.",
-                "ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry activation behaves incorrectly."
+                "Car power monitor",
+                "Watches whether the car is on, off or parked, hands over to Sentry when you leave, and handles the screen, backlight and car wake-up.",
+                "the car is not detected as on or off, parking or waking misbehaves, the screen or backlight is wrong, or Sentry does not start."
         ));
         DESCRIPTIONS.put("sentry", new LogDescription(
                 "Sentry",
-                "System keep-awake service — ACC lock, wake lock, and app/network allowlisting.",
-                "the head unit sleeps unexpectedly, OverDrive is suspended while parked, or background/network access is lost."
+                "Keeps Wi-Fi on, keeps the location service running, and lets OverDrive keep working in the background.",
+                "Wi-Fi turns off by itself, location stops, or OverDrive stops working in the background."
         ));
         DESCRIPTIONS.put("telegram", new LogDescription(
                 "Telegram Bot",
