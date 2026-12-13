@@ -30,8 +30,8 @@ public class SurveillanceEngineGpu {
     // Motion-lane only; older native libraries retain the packed-crop JNI path.
     private boolean trackerMosaicAvailable = true;
     private long lastMotionTime = 0;
-    // volatile: read cross-thread by hasActiveMotion() (RMM control thread) to
-    // drive the parked-idle fps ramp. Written only on the motion thread.
+    // volatile: read cross-thread by hasActiveMotion() (RMM control thread, the
+    // quiet tier). Written only on the motion thread.
     private volatile long firstMotionTime = 0;  // When sustained motion started (for duration check)
 
     // Parked-idle throttle keyframe pulse: last time we forced an IDR while idle.
@@ -42,11 +42,10 @@ public class SurveillanceEngineGpu {
     // and therefore no start/stop lifecycle races.
     private long lastIdleKeyframePulseMs = 0;
 
-    // Parked-idle throttle fps-ramp edge detector. hasActiveMotion() is checked at
-    // the TOP of every processFrameV2 tick; when it changes vs this last-observed
-    // value we push a single RMM reconcile (ramp HAL up on the rising edge, down on
-    // the falling edge). Checking at the top of the tick (not per-write) makes it
-    // robust to ALL firstMotionTime reset paths — including the hard-ceiling stop
+    // Parked-idle throttle edge detector: hasActiveMotion() as last seen at the TOP
+    // of a processFrameV2 tick (the rate itself follows holdsFullRate(), see
+    // lastReconciledFullRate). Checking at the top of the tick (not per-write) makes
+    // it robust to ALL firstMotionTime reset paths — including the hard-ceiling stop
     // that early-returns before the end of the method — at ~1 tick (200ms) latency,
     // negligible for a power ramp. Motion-thread confined; -1 = "not yet observed".
     private int lastReconciledActiveState = -1;
@@ -59,6 +58,21 @@ public class SurveillanceEngineGpu {
     // observed" → getQuietDurationMs() returns 0 (never triggers the quiet tier
     // until at least one active tick has been seen and then gone quiet).
     private volatile long lastMotionActiveWallMs = 0;
+
+    // Parked-idle rate hold. The camera leaves the idle rate only for CONFIRMED motion, an
+    // event recording, and returns to it once the event has ended and
+    // RecordingContinuationPolicy.FULL_RATE_HOLD_MS have passed with no confirmed motion (see
+    // holdsFullRate()). A motion candidate alone leaves the rate where it is: when every
+    // unconfirmed candidate ramped the camera up and each failed one dropped it back, a busy
+    // night switched the camera every few seconds for minutes. Elapsed-realtime ms of the event
+    // start, then of each qualifying motion tick while the event records. volatile: written on
+    // the motion/recording threads, read by RMM.
+    private volatile long lastConfirmedMotionElapsedMs = 0;
+    // Edge detector for holdsFullRate(), beside lastReconciledActiveState. -1 = not yet observed.
+    private int lastReconciledFullRate = -1;
+    // Motion candidates that left the rate alone, for one rate-limited line. Motion thread only.
+    private long rateCandidateNoteElapsedMs = 0;
+    private int rateCandidatesSinceNote = 0;
 
     // SUSTAINED MOTION: Base minimum before any trigger (prevents single-frame noise).
     // For THREAT_HIGH (loitering confirmed), this is the only delay needed.
@@ -2421,16 +2435,20 @@ public class SurveillanceEngineGpu {
         // can only re-enable inference, never suppress a detection.
         maybeRepairStuckAiLane();
 
-        // Parked-idle throttle fps-ramp edge detector. Runs at the top of every
-        // tick so it observes the hasActiveMotion() transition left by the PREVIOUS
-        // tick — robust to every firstMotionTime reset path (including the
-        // hard-ceiling stop that early-returns). On a change, push one RMM reconcile:
-        // rising edge ramps the HAL up (motion began), falling edge ramps back to
-        // idle fps (event fully ended, firstMotionTime cleared). No-op when the
-        // throttle is off (reconcile returns the same intent). Cheap: one volatile
-        // read + an int compare per tick, one reconcile only on an actual edge.
+        // Parked-idle throttle edge detector. Runs at the top of every tick so it
+        // observes the transitions left by the PREVIOUS tick — robust to every
+        // firstMotionTime/recording reset path (including the hard-ceiling stop that
+        // early-returns) and to the hold expiring with no write at all. The camera
+        // rate follows holdsFullRate() alone: push one RMM reconcile when it changes
+        // (an event started: up; the hold ran out after the event: down). A motion
+        // candidate's own edges no longer move the rate; a candidate pushes only while
+        // RMM has the quiet-tier AI cadence (#174) applied, so the full cadence comes
+        // back as promptly as before. No-op when the throttle is off. Cheap: two
+        // volatile reads + int compares per tick.
         if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()) {
             boolean active = hasActiveMotion();
+            boolean fullRate = RecordingContinuationPolicy.holdsFullRate(
+                    recording, nowElapsed, lastConfirmedMotionElapsedMs);
             // Quiet-tier baseline (issue #174): seed on the first observed tick,
             // and hold it at `now` for as long as motion is active. While quiet it
             // stays fixed at the last-active (or first-seen) instant, so
@@ -2442,12 +2460,17 @@ public class SurveillanceEngineGpu {
                 lastMotionActiveWallMs = now;
             }
             int activeNow = active ? 1 : 0;
-            if (activeNow != lastReconciledActiveState) {
-                lastReconciledActiveState = activeNow;
-                notifySurveillanceActivityChanged();
-            }
+            int fullRateNow = fullRate ? 1 : 0;
+            boolean push = fullRateNow != lastReconciledFullRate
+                    || (activeNow == 1 && lastReconciledActiveState == 0
+                        && rmmQuietTierApplied());
+            lastReconciledActiveState = activeNow;
+            lastReconciledFullRate = fullRateNow;
+            if (push) notifySurveillanceActivityChanged();
+            if (rateCandidatesSinceNote > 0) flushRateCandidateNote(nowElapsed);
         } else {
             lastReconciledActiveState = -1;  // re-arm so a re-enable pushes a fresh edge
+            lastReconciledFullRate = -1;
             lastMotionActiveWallMs = 0;       // re-seed the quiet baseline on re-enable
         }
 
@@ -3230,14 +3253,17 @@ public class SurveillanceEngineGpu {
         // Parked-idle throttle keyframe pulse. At the low idle fps the encoder's
         // frame-count GOP (2s × KEY_FRAME_RATE) stretches past the pre-record
         // window in wall-clock, so the ring can hold zero keyframes and the
-        // pre-roll flush is skipped. While idle (throttle on, armed, NOT recording,
-        // no active motion) force an IDR every ~preRecordSeconds/2 so the ring
-        // always contains a keyframe. Piggybacks on this motion tick (single
-        // thread, ~5 Hz) — no separate timer, so no cancellation races. Only adds
-        // IDRs (never removes), so pre-roll validity can only improve; at full fps
-        // / throttle-off it never runs (guarded), leaving today's behaviour intact.
+        // pre-roll flush is skipped. While the camera sits at the idle rate (throttle
+        // on, armed, no event and no post-event hold — an unconfirmed motion candidate
+        // keeps the idle rate, so it keeps the pulse too) force an IDR every
+        // ~preRecordSeconds/2 so the ring always contains a keyframe. Piggybacks on
+        // this motion tick (single thread, ~5 Hz) — no separate timer, so no
+        // cancellation races. Only adds IDRs (never removes), so pre-roll validity can
+        // only improve; at full fps / throttle-off it never runs (guarded).
         if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()
-                && active && !recording && !continuousMode && firstMotionTime == 0) {
+                && active && !continuousMode
+                && !RecordingContinuationPolicy.holdsFullRate(
+                        recording, nowElapsed, lastConfirmedMotionElapsedMs)) {
             long pulsePeriodMs = Math.max(1000L, (preRecordMs / 2L));
             if (lastIdleKeyframePulseMs == 0 || (now - lastIdleKeyframePulseMs) >= pulsePeriodMs) {
                 lastIdleKeyframePulseMs = now;
@@ -3468,6 +3494,9 @@ public class SurveillanceEngineGpu {
             }
             if (qualifyingMotion) {
                 lastMotionTime = now;
+                // Confirmed motion for the parked-idle rate hold: qualifying motion
+                // while an event records, the same clock that keeps the clip alive.
+                if (recording) lastConfirmedMotionElapsedMs = nowElapsed;
                 // Track the sequence's motion quadrant for the MOG2 revival
                 // scope (I11 — revival evidence must describe THIS subject's
                 // quadrant, never another camera's). qualifyingQ is the exact
@@ -3612,9 +3641,9 @@ public class SurveillanceEngineGpu {
             if (firstMotionTime == 0) {
                 firstMotionTime = now;
                 firstMotionElapsedMs = nowElapsed;  // monotonic twin (audit R2 #4)
-                // (Parked-idle throttle ramp is driven by a hasActiveMotion() edge
-                // detector at the end of processFrameV2 — see maybeReconcileOnActivityEdge.
-                // Latching firstMotionTime here is the rising edge it observes.)
+                // (A candidate does not move the parked-idle camera rate: that follows
+                // holdsFullRate(), which only an event start sets. See the edge
+                // detector at the top of processFrameV2.)
                 peakThreatDuringSequence = maxThreat;
                 // New sequence: clear the latched HIGH-trust flag. It is
                 // re-evaluated and re-latched below (and each subsequent frame)
@@ -3667,6 +3696,12 @@ public class SurveillanceEngineGpu {
                         bestQ >= 0 ? MotionPipelineV2.QUADRANT_NAMES[bestQ] : "?",
                         threatStr, prox.describe(), describeHighTrust(maxThreat, startTrusted, bestR),
                         needed / 1000.0));
+                if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()
+                        && !continuousMode
+                        && !RecordingContinuationPolicy.holdsFullRate(
+                                recording, nowElapsed, lastConfirmedMotionElapsedMs)) {
+                    noteRateCandidate(nowElapsed);
+                }
             }
             
             long motionDuration = now - firstMotionTime;
@@ -11135,6 +11170,11 @@ public class SurveillanceEngineGpu {
         // it matches the previous event's severity/object. See publishSurveillanceAutomationEvent.
         resetSurveillanceAutomationState();
 
+        // Parked-idle rate hold: the event start is confirmed motion, whichever
+        // trigger got here (motion, deferred, baseline person, light-change AI hit,
+        // parked impact). Written before recording=true; never moves the stamp back.
+        lastConfirmedMotionElapsedMs = Math.max(lastConfirmedMotionElapsedMs,
+                android.os.SystemClock.elapsedRealtime());
         // Publish only after the new generation and every event-scoped field
         // are initialized. Post-inference commits use this same lifecycle lock,
         // so no frame can observe a live event in the previous generation.
@@ -11791,9 +11831,9 @@ public class SurveillanceEngineGpu {
         recording = false;
         // Surveillance overlay off at event end (see startRecording's enable).
         fireEventOverlayHook(false);
-        // Parked-idle throttle ramp-DOWN is handled by the hasActiveMotion()
-        // edge detector at the end of processFrameV2. firstMotionTime is
-        // already reset above, so that reconciliation observes the idle state.
+        // Parked-idle throttle ramp-DOWN: the camera keeps the full rate until
+        // FULL_RATE_HOLD_MS after the last confirmed motion (holdsFullRate()); the
+        // edge detector at the top of processFrameV2 pushes the reconcile then.
         lastRecordingStopTime = System.currentTimeMillis();  // Track when we stopped
         // Monotonic twin for duration-only consumers (the salience min-gap). Stamped
         // here so every stop path — post-record, hard ceiling, discard, disable —
@@ -12659,6 +12699,9 @@ public class SurveillanceEngineGpu {
         frameCount = 0;
         motionDetections = 0;
         firstMotionTime = 0;  // Reset sustained motion timer
+        lastConfirmedMotionElapsedMs = 0;  // a new session starts at the idle rate
+        rateCandidateNoteElapsedMs = 0;
+        rateCandidatesSinceNote = 0;
         deterrentFiredTime = 0;  // Reset deterrent suppression
         lastAiConfirmationElapsedMs = 0;  // Reset AI confirmation gate
         lastPersonConfirmationTimeMs = 0;  // Reset person-specific confirmation gate
@@ -13160,15 +13203,75 @@ public class SurveillanceEngineGpu {
     }
 
     /**
-     * @return true when surveillance has active motion in flight or is
-     * recording — i.e. the camera should be at full fps, not the parked-idle
-     * rate. Derived purely from the two existing single-writer fields so it is
-     * automatically correct across ALL firstMotionTime reset sites (no separate
-     * flag to keep in sync). Read cross-thread by RecordingModeManager to drive
-     * the idle↔active fps ramp.
+     * @return true when surveillance has active motion in flight (a candidate,
+     * confirmed or not) or is recording. Derived purely from the two existing
+     * single-writer fields so it is automatically correct across ALL
+     * firstMotionTime reset sites (no separate flag to keep in sync). Read
+     * cross-thread by RecordingModeManager for the quiet tier (#174) and by
+     * SafeKeep. The camera rate follows {@link #holdsFullRate()} instead.
      */
     public boolean hasActiveMotion() {
         return firstMotionTime != 0 || recording;
+    }
+
+    /**
+     * @return true while the parked-idle throttle should keep the camera at the
+     * full surveillance rate: an event records, or confirmed motion was seen in
+     * the last {@link RecordingContinuationPolicy#FULL_RATE_HOLD_MS}. An
+     * unconfirmed motion candidate never sets it. Read cross-thread by RMM.
+     */
+    public boolean holdsFullRate() {
+        return RecordingContinuationPolicy.holdsFullRate(recording,
+                android.os.SystemClock.elapsedRealtime(), lastConfirmedMotionElapsedMs);
+    }
+
+    /** Why {@link #holdsFullRate()} reads as it does, for RMM's one line per rate switch. */
+    public String fullRateReason() {
+        if (recording) return "confirmed motion (event recording)";
+        long last = lastConfirmedMotionElapsedMs;
+        if (last <= 0) return "no confirmed motion";
+        long sinceS = Math.max(0L, android.os.SystemClock.elapsedRealtime() - last) / 1000L;
+        return holdsFullRate()
+                ? "confirmed motion " + sinceS + " s ago"
+                : "held " + sinceS + " s after the last motion";
+    }
+
+    /** True while RMM has the quiet-tier AI cadence (#174) applied; true if RMM can't be asked. */
+    private static boolean rmmQuietTierApplied() {
+        try {
+            com.overdrive.app.recording.RecordingModeManager rmm =
+                com.overdrive.app.daemon.CameraDaemon.getRecordingModeManager();
+            return rmm == null || rmm.isQuietTierApplied();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Counts a motion candidate that left the rate alone, for the line below. */
+    private void noteRateCandidate(long nowElapsed) {
+        rateCandidatesSinceNote++;
+        flushRateCandidateNote(nowElapsed);
+    }
+
+    /**
+     * Logs the candidates counted since the last line, at most once per
+     * RecordingContinuationPolicy.RATE_CANDIDATE_NOTE_MS. Also called every motion tick,
+     * so a count is logged within that time rather than waiting for the next candidate.
+     */
+    private void flushRateCandidateNote(long nowElapsed) {
+        long lastNote = rateCandidateNoteElapsedMs;
+        if (rateCandidatesSinceNote == 0
+                || !RecordingContinuationPolicy.rateCandidateNoteDue(nowElapsed, lastNote)) {
+            return;
+        }
+        int n = rateCandidatesSinceNote;
+        logger.info(lastNote <= 0 || nowElapsed < lastNote
+                ? "Sentry rate: motion candidate ignored until confirmed"
+                : "Sentry rate: " + n + " motion candidate" + (n == 1 ? "" : "s")
+                        + " ignored until confirmed in the last "
+                        + ((nowElapsed - lastNote) / 1000L) + " s");
+        rateCandidateNoteElapsedMs = nowElapsed;
+        rateCandidatesSinceNote = 0;
     }
 
     /**

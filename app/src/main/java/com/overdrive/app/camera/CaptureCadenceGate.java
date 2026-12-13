@@ -22,6 +22,11 @@ package com.overdrive.app.camera;
  * rates already keep the most frames that can be kept with no gap under the floor.</li>
  * </ul>
  * Slots that went by with no frame at all are never owed: no burst after a gap.
+ *
+ * <p>Below {@link #MIN_FPS} (parked idle, 5 fps) the HAL limiter paces the camera itself and
+ * {@link #admit} passes every frame; {@link #admitAnyRate} paces one consumer (the recorder) on
+ * the same grid and floor there. A frame may come at most a quarter interval early, but never a
+ * whole camera frame early: at 7 fps and below a quarter interval reaches one ({@link #earlyNs}).
  * Camera thread only.
  */
 final class CaptureCadenceGate {
@@ -54,6 +59,17 @@ final class CaptureCadenceGate {
     }
 
     /**
+     * How early a frame may come before its slot: a quarter interval, but never a whole camera
+     * frame. At 7 fps and below a quarter interval is a camera frame or more, so the frame one
+     * period before the due one would pass (a 167 ms gap where 200 ms is due at 5 fps); there the
+     * allowance stops one stamp wobble short of a camera frame. 8-29 fps keep the quarter.
+     */
+    static long earlyNs(long intervalNs) {
+        long quarterNs = intervalNs / 4L;
+        return quarterNs < SOURCE_PERIOD_NS ? quarterNs : SOURCE_PERIOD_NS - STAMP_SLACK_NS;
+    }
+
+    /**
      * True when the grid stays through a late frame at {@code fps}: the first camera period
      * multiple at or past the floor is shorter than the interval, so frames at the floor repay
      * lateness (8, 9, 11-14 and 21-26 fps from 30). False at 10, 15-20 and 27-29 fps.
@@ -70,6 +86,23 @@ final class CaptureCadenceGate {
             admitted++;
             return true;
         }
+        return pace(frameNs, fps);
+    }
+
+    /**
+     * Like {@link #admit} at any target under the native rate, below {@link #MIN_FPS} too, where
+     * the HAL limiter paces the camera (about 6 fps, 133-200 ms apart, at a 5 fps ask) and every
+     * frame still reaches the other consumers. The recorder takes its frames through this there.
+     */
+    boolean admitAnyRate(long frameNs, int fps) {
+        if (fps <= 0 || fps >= NATIVE_FPS) {
+            admitted++;
+            return true;
+        }
+        return pace(frameNs, fps);
+    }
+
+    private boolean pace(long frameNs, int fps) {
         if (fps != lastFps || frameNs <= lastFrameNs) {
             // New rate, or a stamp that went backwards (camera restart): start over.
             lastFps = fps;
@@ -78,13 +111,14 @@ final class CaptureCadenceGate {
         }
         lastFrameNs = frameNs;
         long intervalNs = 1_000_000_000L / fps;
-        if (nextDueNs != 0L && (frameNs < nextDueNs - intervalNs / 4L
+        long earlyNs = earlyNs(intervalNs);
+        if (nextDueNs != 0L && (frameNs < nextDueNs - earlyNs
                 || (keepsGrid && frameNs - lastUsedNs < floorNs(intervalNs)))) {
             dropped++;
             return false;
         }
         // Latest an on-cadence frame can be; anything later means the due frame was skipped.
-        long skippedAfterNs = SOURCE_PERIOD_NS - intervalNs / 4L + SOURCE_PERIOD_NS / 4L;
+        long skippedAfterNs = SOURCE_PERIOD_NS - earlyNs + SOURCE_PERIOD_NS / 4L;
         long lateNs = frameNs - nextDueNs;
         if (nextDueNs == 0L) {
             nextDueNs = frameNs + intervalNs;
