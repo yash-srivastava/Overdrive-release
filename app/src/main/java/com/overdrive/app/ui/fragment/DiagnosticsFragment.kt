@@ -574,13 +574,19 @@ class DiagnosticsFragment : Fragment() {
             .also { batteryExecutor = it }
 
         executor.execute {
-            var snapshot: com.overdrive.app.byd.BydVehicleData? = null
+            var state = com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth
+                .computeFromStatusBattery(null)
             try {
-                snapshot = com.overdrive.app.byd.BydDataCollector.getInstance()?.getData()
-            } catch (_: Throwable) { /* head unit may not have collector yet */ }
-
-            val state = com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth.compute(
-                snapshot, System.currentTimeMillis())
+                val conn = com.overdrive.app.util.DaemonHttpClient.open(
+                    "/status", "GET", 1500, 2000)
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = org.json.JSONObject(body)
+                    state = com.overdrive.app.ui.diagnostics.DiagnosticsAux12vHealth
+                        .computeFromStatusBattery(json.optJSONObject("battery"))
+                }
+                conn.disconnect()
+            } catch (_: Throwable) { /* daemon down or no reading yet */ }
 
             mainHandler.post {
                 if (!isAdded) return@post

@@ -1,13 +1,13 @@
 package com.overdrive.app.ui.diagnostics;
 
-import com.overdrive.app.byd.BydVehicleData;
-import com.overdrive.app.monitor.BatteryMonitor;
 import com.overdrive.app.monitor.BatteryPowerData;
 
+import org.json.JSONObject;
+
 /**
- * Maps canonical 12V readings into Diagnostics HEALTH tile state.
+ * Maps daemon-published 12V readings into Diagnostics HEALTH tile state.
  * Uses the same voltage source and thresholds as {@link BatteryPowerData} /
- * {@link BatteryMonitor} (web status bar and performance page).
+ * the web sidebar ({@code GET /status} {@code battery} block).
  */
 public final class DiagnosticsAux12vHealth {
 
@@ -34,37 +34,41 @@ public final class DiagnosticsAux12vHealth {
 
     private DiagnosticsAux12vHealth() {}
 
-    public static State compute(BydVehicleData data, long nowMs) {
-        if (data == null) {
+    /**
+     * Parses the {@code battery} object from {@code GET /status} — same fields
+     * the web sidebar uses ({@code voltage}, {@code available}, {@code isStale}, {@code level}).
+     */
+    public static State computeFromStatusBattery(JSONObject battery) {
+        if (battery == null) {
             return new State(null, DotKind.NEUTRAL, false);
         }
-        return compute(
-                data.voltage12v,
-                data.voltage12vAtMs,
-                data.battery12vLevel,
-                nowMs);
+        final boolean available = battery.optBoolean("available", false);
+        final boolean isStale = battery.optBoolean("isStale", true);
+        final double voltage = battery.isNull("voltage")
+                ? Double.NaN
+                : battery.optDouble("voltage", Double.NaN);
+        final String level = battery.optString("level", "UNKNOWN");
+        final boolean voltageFresh = available
+                && !isStale
+                && Double.isFinite(voltage)
+                && voltage > 0.0;
+        final boolean levelLow = voltageFresh && "LOW".equals(level);
+        return compute(voltageFresh, voltage, levelLow);
     }
 
-    static State compute(
-            double voltage12v,
-            long voltage12vAtMs,
-            int battery12vLevel,
-            long nowMs) {
+    static State compute(boolean voltageFresh, double voltageVolts, boolean levelLow) {
         BatteryPowerData power = null;
-        boolean voltageFresh = BatteryMonitor.isVoltageFresh(
-                voltage12v, voltage12vAtMs, nowMs);
         if (voltageFresh) {
-            BatteryPowerData candidate = new BatteryPowerData(voltage12v);
+            BatteryPowerData candidate = new BatteryPowerData(voltageVolts);
             if (candidate.isValidRange()) {
                 power = candidate;
             }
         }
 
-        boolean levelLow = battery12vLevel == 0;
         boolean levelLowUnconfirmed = levelLow
                 && power != null
                 && !power.isWarning
-                && voltage12v >= BatteryPowerData.WARNING_THRESHOLD_VOLTS;
+                && voltageVolts >= BatteryPowerData.WARNING_THRESHOLD_VOLTS;
         boolean effectiveLevelLow = levelLow && !levelLowUnconfirmed;
 
         boolean lowWarning = (power != null && power.isWarning) || effectiveLevelLow;
