@@ -1126,6 +1126,43 @@ public final class VehicleCommandRouter {
     }
 
     /**
+     * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
+     * SDK_ONLY: no cloud command expresses rear power. Serialized with the
+     * front-zone climate writes via {@link CabinClimateCommand} so a rear write
+     * never lands inside a front power-on wake. Runs off the main thread on the
+     * router executor; the collector setter settles and re-reads (up to ~5 s).
+     */
+    public static final class RearAcPowerCommand extends VehicleCommand
+            implements CabinClimateCommand {
+        public final boolean on;
+        public RearAcPowerCommand(boolean on) { this.on = on; }
+        public String name() { return "rear-ac-power"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcPower(on);
+        }
+    }
+
+    /**
+     * Rear fan 1..4 (rear is 4-level on the tested unit, not 7 like the front).
+     * Same SDK_ONLY / serialization notes as {@link RearAcPowerCommand}.
+     */
+    public static final class RearAcFanCommand extends VehicleCommand
+            implements CabinClimateCommand {
+        public final int level;
+        public RearAcFanCommand(int l) { this.level = l; }
+        public String name() { return "rear-ac-fan"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcWindLevel(level);
+        }
+    }
+
+    /**
      * RELATIVE fan step (±N levels) — reads the level, adds the delta, clamps to 1..7, writes.
      * SDK_ONLY like the absolute setter, for the same reason as {@link ClimateStepTempCommand}:
      * no cloud command can express "one level faster than now". The written level is published
