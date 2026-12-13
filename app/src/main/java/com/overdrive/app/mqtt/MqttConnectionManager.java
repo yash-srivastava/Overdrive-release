@@ -1496,7 +1496,6 @@ public class MqttConnectionManager {
                 "ambient_colour", "ambient_enabled", "reading_light",
                 "ac_on", "ac_cycle", "ac_wind", "ac_fan", "temp_unit",
                 "climate_setpoint", "climate_setpoint_passenger",
-                "rear_ac_power", "rear_ac_fan",
                 "drift_mode", "speed_limit_warning",
                 "light_left_turn", "light_right_turn",
                 "light_low_beam", "light_high_beam",

@@ -10565,12 +10565,18 @@ public class BydDataCollector {
                 int level = ((Number) fanLevel).intValue();
                 if (level >= 0 && level <= 7) b.acFanLevel(level);
             }
-            // Rear cabin: publish only when answered, so trims without rear
-            // AC leave UNAVAILABLE (and the rear entities stay hidden).
-            int rearPower = readRearAcPowerNow();
-            if (rearPower == 0 || rearPower == 1) b.rearAcPower(rearPower);
-            int rearWind = readRearAcWindLevelNow();
-            if (rearWind >= 0 && rearWind <= REAR_AC_FAN_LEVEL_MAX) b.rearAcFanLevel(rearWind);
+            // Rear cabin: fill only where the capability gate passes (cached),
+            // so trims without rear AC keep UNAVAILABLE (no HA sensor) instead
+            // of a stuck-at-0 reading. Fan is published for 1-4 only: it reads
+            // 0 while the rear AC is off, which HA would log as out of range.
+            if (isRearAcSupported()) {
+                int rearPower = readRearAcPowerNow();
+                if (rearPower == 0 || rearPower == 1) b.rearAcPower(rearPower);
+                int rearWind = readRearAcWindLevelNow();
+                if (rearWind >= REAR_AC_FAN_LEVEL_MIN && rearWind <= REAR_AC_FAN_LEVEL_MAX) {
+                    b.rearAcFanLevel(rearWind);
+                }
+            }
             Object unit = BydDeviceHelper.callGetter(acDevice, "getTemperatureUnit");
             int observedUnit = unit instanceof Number
                     ? normalizeAcTemperatureUnit(
@@ -17844,14 +17850,26 @@ public class BydDataCollector {
 
     /**
      * Offer rear controls only where the rear capability answers: max wind
-     * level 4/7 plus a live power readback. Verified on M6 (eMax 7), DiLink
-     * 3.0 (Build.MODEL like M6 / eMax 7 trims, max level 4); other trims stay
-     * hidden until their capability confirms.
+     * level 4 plus a live power readback. Verified on M6 (eMax 7), DiLink 3.0
+     * (max level 4); a 7 answer stays unsupported until a 7-level car is
+     * verified. Decided once and cached (same shape as the seat-support
+     * probes); an unanswered probe stays undecided and is re-tried.
      */
+    private volatile Boolean rearAcSupported;
+
     public boolean isRearAcSupported() {
+        Boolean known = rearAcSupported;
+        if (known != null) return known.booleanValue();
         int max = readRearAcMaxWindLevelNow();
-        if (max != 4 && max != 7) return false;
-        return readRearAcPowerNow() != BydVehicleData.UNAVAILABLE;
+        if (max == BydVehicleData.UNAVAILABLE) return false;
+        if (max != 4) {
+            rearAcSupported = Boolean.FALSE;
+            return false;
+        }
+        if (readRearAcPowerNow() == BydVehicleData.UNAVAILABLE) return false;
+        rearAcSupported = Boolean.TRUE;
+        logger.info("Rear AC supported: max wind level 4");
+        return true;
     }
 
     /**

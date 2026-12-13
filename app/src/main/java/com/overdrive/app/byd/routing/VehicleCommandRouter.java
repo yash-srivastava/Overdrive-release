@@ -1129,8 +1129,8 @@ public final class VehicleCommandRouter {
      * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
      * SDK_ONLY: no cloud command expresses rear power. Serialized with the
      * front-zone climate writes via {@link CabinClimateCommand}: the write runs
-     * on the caller's (router executor, off-main) thread while holding the
-     * climate lock, so a rear write never lands inside a front power-on wake.
+     * on the caller's thread while holding the climate lock (off the main
+     * thread), so a rear write never lands inside a front power-on wake.
      * The collector setter settles and re-reads (up to ~5 s); refused on cars
      * without the rear capability via the missing-equipment path.
      */
