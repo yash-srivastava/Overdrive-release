@@ -13,9 +13,11 @@ public final class WidgetsContract {
      * recording (WidgetsState.SECTION_RECORDING, {@link #ACTION_RECORDING_MODE}, {@link #ACTION_STATUS_OVERLAY}).
      * 5 (lv2-widgetkeys): the Widget Builder readings the launcher's own vehicle model lacks
      * (WidgetsState.SECTION_SIGNALS), asked for by group ({@link #INTEREST_SIGNALS}). 6 (lv2-power):
-     * {@link #INTEREST_POWER}.
+     * {@link #INTEREST_POWER}. 7 (lv2-conn): the home's Connections dropdown, which switches the head unit's radios
+     * through core ({@link #ACTION_RADIO}) and shows the joined Wi-Fi network core names for it
+     * (WidgetsState.SECTION_CONNECTIONS, {@link #INTEREST_CONNECTIONS}).
      */
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -68,6 +70,13 @@ public final class WidgetsContract {
      * snapshot keeps the 5 s telemetry poll's. An older core ignores it.
      */
     public static final int INTEREST_POWER = 1 << 7;
+
+    /**
+     * lv2-conn (version 7): the home's Connections dropdown is open. Core then reads the joined Wi-Fi network's name and
+     * signal every couple of seconds for WidgetsState.SECTION_CONNECTIONS (Android names a network only to an app that
+     * holds the location permission, which the launcher doesn't); otherwise it reads none. An older core ignores it.
+     */
+    public static final int INTEREST_CONNECTIONS = 1 << 8;
 
     // the catalog's keys of each group, in the order WidgetsState carries them
     private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};
@@ -124,6 +133,35 @@ public final class WidgetsContract {
      * as {@code POST /api/settings/status-overlay} takes it. CONFIRMED once the saved setting reads back. Version 4.
      */
     public static final int ACTION_STATUS_OVERLAY = 9;
+    /**
+     * lv2-conn: turns one of the head unit's radios on ({@code arg} 1) or off (0): {@code text} is {@link #RADIO_WIFI},
+     * {@link #RADIO_BLUETOOTH} or {@link #RADIO_DATA}, switched as automations and key mappings switch them (the Wi-Fi
+     * and mobile-data keep-alives follow, so an "off" isn't turned straight back on). CONFIRMED once the radio reads back
+     * as asked. Version 7; WidgetsState.connRadios says which radios a core switches.
+     */
+    public static final int ACTION_RADIO = 10;
+
+    // ── The head unit's radios (version 7) ───────────────────────────────────────────────────────────────────────
+    /** {@link #ACTION_RADIO}'s radios, by the names core's radio actions use. */
+    public static final String RADIO_WIFI = "wifi";
+    public static final String RADIO_BLUETOOTH = "bluetooth";
+    public static final String RADIO_DATA = "data";
+
+    /** WidgetsState.connRadios's bits: the radios {@link #ACTION_RADIO} switches on this core. */
+    public static final int RADIO_BIT_WIFI = 1, RADIO_BIT_BLUETOOTH = 1 << 1, RADIO_BIT_DATA = 1 << 2;
+
+    /** Whether {@code radio} is one of {@link #ACTION_RADIO}'s radios ({@code RADIO_*}). */
+    public static boolean validRadio(String radio) {
+        return radioBit(radio) != 0;
+    }
+
+    /** The RADIO_BIT_* of {@code radio} (a {@code RADIO_*} name); 0 for anything else. */
+    public static int radioBit(String radio) {
+        if (RADIO_WIFI.equals(radio)) return RADIO_BIT_WIFI;
+        if (RADIO_BLUETOOTH.equals(radio)) return RADIO_BIT_BLUETOOTH;
+        if (RADIO_DATA.equals(radio)) return RADIO_BIT_DATA;
+        return 0;
+    }
 
     // ── The dashcam recording (version 4) ────────────────────────────────────────────────────────────────────────
     /** Core's recording modes, by the names its own API uses (WidgetsState.recMode). */
@@ -177,6 +215,7 @@ public final class WidgetsContract {
             case ACTION_SET_SHORTCUT: return "set-shortcut";
             case ACTION_RECORDING_MODE: return "recording-mode";
             case ACTION_STATUS_OVERLAY: return "status-overlay";
+            case ACTION_RADIO: return "radio";
             default: return "action-" + action;
         }
     }

@@ -20,6 +20,8 @@ import java.nio.file.Files;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -42,8 +44,12 @@ public final class ClusterAdasController {
     // setting is never rewritten and a daemon restart drops the request.
     private static volatile boolean customLayoutsHide;
     private static final AtomicBoolean started = new AtomicBoolean();
+    // Fast while a hide or restore runs, a session is seen, or a hide could start; slow otherwise.
+    static final long ACTIVE_POLL_MS = 50L;
+    static final long IDLE_POLL_MS = 1_000L;
     private static volatile ScheduledExecutorService worker;
     private static ClusterAdasLifecycle lifecycle; // Accessed only on worker.
+    private static ScheduledFuture<?> nextPoll; // Accessed only on worker.
     // The worker's last view of whether BYD's ADAS overlay is (being) hidden, for any thread.
     private static volatile boolean overlayHidden;
 
@@ -53,13 +59,14 @@ public final class ClusterAdasController {
     public static void start() {
         if (!started.compareAndSet(false, true)) return;
         try {
-            worker = Executors.newSingleThreadScheduledExecutor(r -> {
+            ScheduledThreadPoolExecutor w = new ScheduledThreadPoolExecutor(1, r -> {
                 Thread t = new Thread(r, "cluster-overlay");
                 t.setDaemon(true);
                 return t;
             });
-            worker.scheduleWithFixedDelay(ClusterAdasController::poll,
-                    0L, 50L, TimeUnit.MILLISECONDS);
+            w.setRemoveOnCancelPolicy(true);
+            worker = w;
+            w.execute(ClusterAdasController::loop);
         } catch (Throwable failure) {
             log("Optional cluster overlay worker unavailable: " + failure.getMessage());
         }
@@ -67,10 +74,43 @@ public final class ClusterAdasController {
 
     /** Best effort wake after core shutdown. It never forces a live source idle or waits. */
     public static void requestRestoreIfIdle() {
+        if (worker == null) return;
+        if (!wake()) log("Optional cluster overlay restore wake skipped");
+    }
+
+    /** Runs the next poll now instead of after the idle delay. */
+    private static boolean wake() {
         ScheduledExecutorService w = worker;
-        if (w == null) return;
-        try { w.execute(ClusterAdasController::poll); }
-        catch (Throwable failure) { log("Optional cluster overlay restore wake skipped"); }
+        if (w == null) return false;
+        try { w.execute(ClusterAdasController::loop); return true; }
+        catch (Throwable failure) { return false; }
+    }
+
+    /** One poll, then the next one. Worker only; a wake cancels the pending poll so one chain runs. */
+    private static void loop() {
+        ScheduledFuture<?> pending = nextPoll;
+        nextPoll = null;
+        if (pending != null) pending.cancel(false);
+        poll();
+        long delayMs = ACTIVE_POLL_MS;
+        try {
+            ClusterAdasLifecycle l = lifecycle;
+            // No lifecycle means its construction failed: retry it at the idle cadence.
+            delayMs = nextPollDelayMs(l == null || l.idle(),
+                    com.overdrive.app.monitor.AccMonitor::isAccOn, ClusterAdasController::hideEnabled);
+        } catch (Throwable keepFast) { }
+        try {
+            nextPoll = worker.schedule(ClusterAdasController::loop, delayMs, TimeUnit.MILLISECONDS);
+        } catch (Throwable failure) {
+            log("Optional cluster overlay worker stopped: " + failure.getClass().getSimpleName());
+        }
+    }
+
+    /** Fast while anything is in flight or a hide could start (ACC on and hide enabled); slow otherwise. */
+    static long nextPollDelayMs(boolean lifecycleIdle, BooleanSupplier accOn, BooleanSupplier hideEnabled) {
+        if (!lifecycleIdle) return ACTIVE_POLL_MS;
+        if (accOn.getAsBoolean() && hideEnabled.getAsBoolean()) return ACTIVE_POLL_MS;
+        return IDLE_POLL_MS;
     }
 
     private static void poll() {
@@ -103,7 +143,9 @@ public final class ClusterAdasController {
 
     /** Custom Layouts hides the OEM box while active; false falls back to the user's setting. */
     public static void setCustomLayoutsHide(boolean hide) {
+        boolean was = customLayoutsHide;
         customLayoutsHide = hide;
+        if (hide && !was) wake(); // Re-evaluates the cadence now instead of after the idle delay.
     }
 
     /** User opt-in, re-read at most once a second; any thread. Off blocks hide work, never restore. */

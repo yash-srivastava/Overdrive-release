@@ -13,6 +13,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.overdrive.app.R
 import com.overdrive.app.rails.bar.BarAppRepair
+import com.overdrive.rails.RailsSigners
 import com.overdrive.rails.bar.BarContract
 import com.overdrive.rails.bundle.BundleContract
 import com.overdrive.rails.bundle.BundleStatus
@@ -21,13 +22,14 @@ import java.util.Date
 /**
  * Settings → Appearance: the Home launcher card, right above Repair BYD bar. Shows what core reports about the
  * launcher the app carries (installed version, bundled version, the home screen), turns it on and off, makes it the
- * default home and restores BYD's home (and BYD's bar). Hidden in builds that carry no launcher.
+ * default home and restores BYD's home (and BYD's bar). Hidden in builds that carry no launcher, unless (lv2-contribcore)
+ * the official launcher is installed: a contributor's build manages that one.
  */
 object LauncherSettingsCard {
     @JvmStatic
     fun bind(root: View) {
         val card = root.findViewById<View>(R.id.cardLauncher) ?: return
-        if (!carriesLauncher(root.context)) return
+        if (!carriesLauncher(root.context) && !officialInstalled(root.context)) return
         card.visibility = View.VISIBLE
         Binding(card).attach()
     }
@@ -39,6 +41,10 @@ object LauncherSettingsCard {
     } catch (_: Throwable) {
         false
     }
+
+    /** lv2-contribcore: the installed launcher is signed with the official key alone (one package manager read). */
+    internal fun officialInstalled(context: Context): Boolean = RailsSigners.only(
+        RailsSigners.current(context.packageManager, BundleContract.LAUNCHER_PACKAGE), RailsSigners.OFFICIAL_SHA256)
 
     private class Binding(private val card: View) : View.OnAttachStateChangeListener,
         ViewTreeObserver.OnWindowFocusChangeListener {

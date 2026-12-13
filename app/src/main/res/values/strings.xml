@@ -213,13 +213,13 @@
     <string name="camera_selection_hint">Auto picks the right camera for your trim on every boot. Camera 1 = BYD Seal, Camera 0 = Atto trims. Restart the daemon after changing camera ID for the setting to take effect.</string>
 
     <!-- OEM Dashcam camera ID picker (Phase 5: separate forward-sensor pipeline) -->
-    <string name="camera_oem_dashcam_title">OEM Dashcam Camera ID</string>
-    <string name="camera_oem_dashcam_hint">Pick the AVMCamera id that points at the forward dashcam sensor. Dashcam is the OPPOSITE of pano: Seal/Han pano = 1 → dashcam = 0; Atto / Tang pano = 0 → dashcam = 1. Leave on Auto to let OverDrive pick.</string>
+    <string name="camera_oem_dashcam_title">Windshield camera ID</string>
+    <string name="camera_oem_dashcam_hint">Pick the AVMCamera id that points at the windshield camera. It is the OPPOSITE of pano: Seal/Han pano = 1 → windshield = 0; Atto / Tang pano = 0 → windshield = 1. Leave on Auto to let OverDrive pick.</string>
     <string name="camera_oem_dashcam_auto_resolved">Auto — using id %1$d (pano is id %2$d)</string>
-    <string name="camera_oem_dashcam_auto_unavailable">Auto — pano id is %1$d, can\'t infer dashcam</string>
+    <string name="camera_oem_dashcam_auto_unavailable">Auto — pano id is %1$d, can\'t infer the windshield camera</string>
     <string name="camera_oem_dashcam_save">Save</string>
     <string name="camera_concurrent_probe_label">Test dual-camera support on next boot</string>
-    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + dashcam concurrently. Runs once on the next restart while parked. Required to verify All + DVR in Live View, but not for separate camera views or normal recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
+    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + windshield camera concurrently. Runs once on the next restart while parked. Required to verify All + Windshield in Live View, but not for separate camera views or driving recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
     <string name="camera_decoupled_lane_label">Decoupled encoder pipeline (reverse-camera fix)</string>
     <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or daemon restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
@@ -255,18 +255,18 @@
          truth and CameraWizardCoach still drives them directly) -->
     <string name="camera_pair_title">Which camera is which?</string>
     <string name="camera_pair_pano_label">360 Surround</string>
-    <string name="camera_pair_dashcam_label">Forward dashcam</string>
+    <string name="camera_pair_dashcam_label">Windshield camera</string>
     <string name="camera_pair_swap">Swap</string>
     <string name="camera_pair_value_manual">Camera %1$d · Manual</string>
     <string name="camera_pair_value_auto">Auto · Camera %1$d</string>
     <string name="camera_pair_hint">Previews follow the ID selections. If the two feeds look reversed, tap Swap — it flips both IDs and saves immediately. Need a specific ID? Open Manual camera IDs below.</string>
-    <string name="cd_camera_pair_swap">Swap the 360 and dashcam camera IDs</string>
+    <string name="cd_camera_pair_swap">Swap the 360 and windshield camera IDs</string>
     <string name="camera_advanced_ids_toggle">Manual camera IDs — advanced</string>
 
     <!-- Camera wizard coach: pairing-first step (replaces the two-radio-group
          walkthrough when the pairing card is present) -->
     <string name="onboarding_camera_pair_title">Check the camera pairing</string>
-    <string name="onboarding_camera_pair_body">These tiles show which camera feeds the 360 view and the forward dashcam. If the two previews look swapped, tap Swap — it flips and saves both IDs. Then continue.</string>
+    <string name="onboarding_camera_pair_body">These tiles show which camera feeds the 360 view and the windshield camera. If the two previews look swapped, tap Swap — it flips and saves both IDs. Then continue.</string>
     <string name="onboarding_camera_pair_primary">Looks right — save &amp; restart</string>
     <string name="onboarding_camera_pair_secondary">Pick IDs manually</string>
 
@@ -281,15 +281,15 @@
          affect — the pano-vs-dashcam-vs-windshield mixups were the top
          confusion in this dialog. -->
     <string name="camera_ids_pano_title">360 Surround source</string>
-    <string name="camera_ids_pano_caption">The camera the 360 pipeline opens — drives the 2×2 mosaic used by recording (cam_*.mp4), surveillance and live view. Mirrored by the pairing card above.</string>
-    <string name="camera_ids_oem_title">Forward dashcam source</string>
-    <string name="camera_ids_oem_caption">The camera the OEM Dashcam recorder opens for dvr_*.mp4 clips. This is separate from the Windshield role below, which only affects the top view of the Dashcam recording layout.</string>
+    <string name="camera_ids_pano_caption">The camera the 360 pipeline opens — drives the 2×2 mosaic used by recording (cam_*.mp4), Sentry and live view. Mirrored by the pairing card above.</string>
+    <string name="camera_ids_oem_title">Windshield camera source</string>
+    <string name="camera_ids_oem_caption">The camera OverDrive records for windshield camera clips (dvr_*.mp4). The Windshield role below is a separate setting: it only picks the top view of the Dashcam recording layout.</string>
 
     <!-- Per-role explainer under the role-mapping spinner. Set from Kotlin
          when the selected role changes; distinguishes direct-camera roles
          (windshield / cabin) from the four pano slice roles. -->
     <string name="camera_role_explainer_slice">Slice calibration: picks which slice of the 360 mosaic shows this direction. Does not change which camera is opened.</string>
-    <string name="camera_role_explainer_windshield">Windshield role: the feed used as the top view of the Dashcam recording layout and for windshield streaming. Independent of the Forward dashcam recorder ID above.</string>
+    <string name="camera_role_explainer_windshield">Windshield role: the feed used as the top view of the Dashcam recording layout and for windshield streaming. Independent of the Windshield camera source above.</string>
     <string name="camera_role_explainer_cabin">Cabin role: optional interior feed for layouts and streaming.</string>
 
     <!-- Camera mapping dialog (multi-vehicle role-to-slice routing) -->
@@ -373,14 +373,14 @@
 
     <!-- Step: choose operating mode (Vehicle ON+OFF vs ON only) -->
     <string name="onboarding_mode_title">When should Overdrive run?</string>
-    <string name="onboarding_mode_body">Choose how Overdrive behaves after you turn the car off.\n\n<b>On &amp; Off</b> keeps watching while parked — surveillance and background monitoring stay active, so the car draws a little power overnight.\n\n<b>On Only</b> fully shuts Overdrive down once you leave. Dashcam, trips and charging still work while you\'re driving, and everything starts back up automatically when you switch the car on. You can change this any time in Settings.</string>
+    <string name="onboarding_mode_body">Choose how Overdrive behaves after you turn the car off.\n\n<b>On &amp; Off</b> keeps watching while parked — Sentry and background monitoring stay active, so the car draws a little power overnight.\n\n<b>On Only</b> fully shuts Overdrive down once you leave. Dashcam, trips and charging still work while you\'re driving, and everything starts back up automatically when you switch the car on. You can change this any time in Settings.</string>
     <string name="onboarding_mode_on_off_button">On &amp; Off</string>
     <string name="onboarding_mode_on_only_button">On Only</string>
 
     <!-- Camera mapping chapter -->
     <string name="onboarding_camera_step_label">Camera · step %1$d of %2$d</string>
     <string name="onboarding_camera_intro_title">Set up your cameras</string>
-    <string name="onboarding_camera_intro_body">Let\'s tell Overdrive which camera is your 360 view and which is your dashcam. It takes about a minute, and you can change it later.</string>
+    <string name="onboarding_camera_intro_body">Let\'s tell Overdrive which camera is your 360 view and which is your windshield camera. It takes about a minute, and you can change it later.</string>
     <string name="onboarding_camera_intro_primary">Start</string>
     <string name="onboarding_camera_opening_title">Opening camera setup…</string>
     <string name="onboarding_camera_opening_body">Loading a live preview from your cameras. This can take a few seconds.</string>
@@ -391,17 +391,17 @@
     <string name="onboarding_camera_pick_title">Pick your 360 camera</string>
     <string name="onboarding_camera_pick_body">In the top card, choose the number for your 360 / normal camera. Not sure? Leave it on AUTO and Overdrive figures it out.</string>
     <string name="onboarding_camera_pick_primary">Next</string>
-    <string name="onboarding_camera_pick_dash_title">Pick your dashcam camera</string>
-    <string name="onboarding_camera_pick_dash_body">In this card, choose the dashcam number you found earlier — or leave it on AUTO.</string>
+    <string name="onboarding_camera_pick_dash_title">Pick your windshield camera</string>
+    <string name="onboarding_camera_pick_dash_body">In this card, choose the windshield camera number you found earlier — or leave it on AUTO.</string>
     <string name="onboarding_camera_save_primary">Save &amp; restart</string>
     <string name="onboarding_camera_applying_title">Applying — restarting cameras</string>
     <string name="onboarding_camera_applying_body">The feed will go dark and blink for about 10 seconds. This is normal — hang tight.</string>
     <string name="onboarding_camera_verify_title">Quick check</string>
-    <string name="onboarding_camera_verify_body">Does the 360 view show the stitched image and the dashcam show the road ahead? If a feed looks wrong, tap Re-pick — nothing is broken.</string>
+    <string name="onboarding_camera_verify_body">Does the 360 view show the stitched image and the windshield camera show the road ahead? If a feed looks wrong, tap Re-pick — nothing is broken.</string>
     <string name="onboarding_camera_verify_ok">Looks right</string>
     <string name="onboarding_camera_verify_repick">Re-pick</string>
     <string name="onboarding_camera_windshield_title">Road-ahead band on recordings? (optional)</string>
-    <string name="onboarding_camera_windshield_body">For the OEM dashcam layout — the windshield camera as a strip on top of your recording — pick Windshield in the role menu, choose the forward camera, and Save. Most owners can skip this.</string>
+    <string name="onboarding_camera_windshield_body">For the Dashcam recording layout with the windshield camera as a strip on top, pick Windshield in the role menu, choose the windshield camera, and Save. Most owners can skip this.</string>
     <string name="onboarding_camera_windshield_primary">Show me</string>
     <string name="onboarding_camera_windshield_skip">No thanks</string>
 
@@ -430,14 +430,14 @@
     <string name="onboarding_expert_finish">Finish</string>
 
     <string name="onboarding_expert_menu_title">Guided tour</string>
-    <string name="onboarding_expert_menu_body">A quick walk through the deeper setup — your vehicle profile, integrations, surveillance, diagnostics, services and security. You can stop any time.</string>
+    <string name="onboarding_expert_menu_body">A quick walk through the deeper setup — your vehicle profile, integrations, Sentry, diagnostics, services and security. You can stop any time.</string>
     <string name="onboarding_expert_menu_start">Start tour</string>
 
     <string name="onboarding_expert_vehicle_title">Vehicle profile</string>
     <string name="onboarding_expert_vehicle_body">Tap the Vehicle tile to set your battery size and model — it powers accurate range and health estimates.</string>
 
     <string name="onboarding_expert_recordings_title">Your recordings</string>
-    <string name="onboarding_expert_recordings_body">Switch between Dashcam (continuous + proximity clips) and Surveillance (parked sentry events) with this toggle — each keeps its own library. Tap a clip to play it.</string>
+    <string name="onboarding_expert_recordings_body">Switch between Dashcam (driving + proximity clips) and Sentry (parked events) with this toggle — each keeps its own library. Tap a clip to play it.</string>
 
     <string name="onboarding_expert_live_title">Live cameras</string>
     <string name="onboarding_expert_live_body">Open Live from here to watch all cameras in real time. Handy for checking the view before a drive or while parked nearby.</string>
@@ -459,7 +459,7 @@
     <string name="onboarding_expert_bydcloud_title">BYD Cloud unlocks remote control</string>
     <string name="onboarding_expert_bydcloud_body">Linking your BYD account here enables remote lock, flash and horn from your phone. Treat the linked account and access code as sensitive.</string>
 
-    <string name="onboarding_expert_surveillance_title">Surveillance &amp; recording</string>
+    <string name="onboarding_expert_surveillance_title">Sentry &amp; recording</string>
     <string name="onboarding_expert_surveillance_body">Fine-tune detection, quality and storage here. These open as in-app config pages served from your car — a blank screen just means the helper is still starting.</string>
 
     <string name="onboarding_expert_camprobe_title">Camera probe — careful</string>
@@ -468,10 +468,10 @@
     <string name="onboarding_expert_traffic_body">BYD\'s built-in Traffic Monitor blocks other apps from using the car\'s built-in SIM. If you want to reach your car remotely over the BYD SIM, you must disable it here. The head unit reboots to apply the change.</string>
 
     <string name="onboarding_expert_daemons_title">Services — handle with care</string>
-    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Surveillance or ACC Sentry stops recording and keeps them off until you turn them back on — even after a restart.</string>
+    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Sentry Daemon or ACC Sentry stops recording and keeps them off until you turn them back on — even after a restart.</string>
 
     <string name="onboarding_expert_security_title">Lock with a PIN</string>
-    <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Surveillance and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
+    <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Sentry and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
     <string name="onboarding_expert_reset_title">Reset data — permanent</string>
     <string name="onboarding_expert_reset_body">This erases recordings, events and settings and can\'t be undone. It\'s here if you ever sell the car — not part of normal use.</string>
 
@@ -553,8 +553,8 @@
     <string name="reset_cat_byd_cloud_desc">Username, login key, VIN — re-login required</string>
     <string name="reset_cat_recordings">Recordings (videos)</string>
     <string name="reset_cat_recordings_desc">All MP4s in the recordings folder</string>
-    <string name="reset_cat_sentry_events">Surveillance events</string>
-    <string name="reset_cat_sentry_events_desc">Surveillance event clips and JSON sidecars</string>
+    <string name="reset_cat_sentry_events">Sentry events</string>
+    <string name="reset_cat_sentry_events_desc">Sentry event clips and JSON sidecars</string>
     <string name="reset_cat_proximity">Proximity recordings</string>
     <string name="reset_cat_proximity_desc">Radar-triggered event MP4s</string>
     <string name="reset_cat_trip_files">Trip telemetry files</string>
@@ -593,7 +593,7 @@
     <string name="recording_lib_storage_filter_sd">SD card</string>
     <string name="recording_lib_storage_filter_usb">USB</string>
     <string name="recording_lib_place_search_hint">Search places…</string>
-    <string name="recording_lib_chip_type_normal">Normal</string>
+    <string name="recording_lib_chip_type_normal">Driving</string>
     <string name="recording_lib_chip_type_proximity">Proximity</string>
     <string name="recording_lib_date_today">Today</string>
     <string name="recording_lib_date_yesterday">Yesterday</string>
@@ -618,7 +618,7 @@
     <!-- Shown on the empty-state body when there are zero clips on disk
          (no filter is active). Sets a friendlier tone than "No recordings match". -->
     <string name="recording_lib_empty_disk_title">Nothing recorded yet</string>
-    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or surveillance pipeline writes a clip.</string>
+    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or Sentry pipeline writes a clip.</string>
     <!-- Shown while the daemon is warming the H2 recording index on cold
          start. Includes a progress counter when the daemon reports done/total,
          otherwise a static body. The library re-polls every 1.5s and
@@ -632,13 +632,12 @@
          own once the daemon re-opens the index. -->
     <string name="recording_lib_index_down_title">Recordings index unavailable</string>
     <string name="recording_lib_index_down_body">Your recordings are safe on disk, but the library index is down. Retrying automatically…</string>
-    <!-- Tile type badge labels — short, glanceable, mirrors the on-disk
-         filename prefix (cam_/event_/dvr_/proximity_) so power users can
-         map a tile back to its file group at a glance. -->
-    <string name="recording_lib_type_normal">CAM</string>
+    <!-- Tile type badge labels — short, glanceable recording type
+         (driving, event, proximity, windshield camera, replay). -->
+    <string name="recording_lib_type_normal">DRIVING</string>
     <string name="recording_lib_type_event">EVENT</string>
     <string name="recording_lib_type_proximity">PROX</string>
-    <string name="recording_lib_type_oem">OEM</string>
+    <string name="recording_lib_type_oem">WINDSHIELD</string>
     <string name="recording_lib_type_replay">REPLAY</string>
     <!-- Per-clip storage tag — where the clip actually landed. Surfaces the
          silent SD→internal fallback (SD bridged behind the USB power rail). -->
@@ -652,6 +651,8 @@
     <string name="recording_safekeep_failed">FAILED</string>
     <string name="recording_safekeep_uploading">UPLOADING %1$d%%</string>
     <string name="recording_safekeep_locked">LOCKED</string>
+    <!-- An event's pill when only one of its two videos is locked (#1656). -->
+    <string name="recording_safekeep_partly">PARTLY</string>
     <string name="cd_recording_safekeep_state">SafeKeep: %1$s</string>
     <string name="action_safekeep_upload_now">Upload now</string>
     <string name="action_safekeep_lock">Lock</string>
@@ -661,6 +662,14 @@
     <string name="toast_safekeep_no_storage">No storage connected yet</string>
     <string name="toast_safekeep_locked">Locked — kept on the car and uploaded first</string>
     <string name="toast_safekeep_unlocked">Unlocked</string>
+    <!-- An event = its 360° video and its dashcam front video, locked together or not at all (#1656). -->
+    <string name="action_safekeep_lock_event">Lock event</string>
+    <string name="action_safekeep_unlock_event">Unlock event</string>
+    <string name="action_safekeep_lock_front_too">Lock windshield video too</string>
+    <string name="action_safekeep_lock_360_too">Lock 360° video too</string>
+    <string name="toast_safekeep_event_locked">Event locked — both videos kept on the car and uploaded first</string>
+    <string name="safekeep_event_no_room_title">Can\'t lock this event</string>
+    <string name="safekeep_event_no_room_body">Locking an event keeps %1$d videos, but SafeKeep has room for only %2$d. Unlock a recording or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_lock_full">Locked-clip space is full — unlock something or raise the limit in SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep couldn\'t do that: %1$s</string>
     <string name="safekeep_error_unreachable">The OverDrive service isn\'t responding</string>
@@ -685,7 +694,7 @@
     <!-- Subtitle on the Daemons hero header. %1$d running, %2$d total. -->
     <string name="daemons_count_fmt">%1$d of %2$d running</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Turns Wi&#8209;Fi on or off now. When off, OverDrive’s sentry daemons will not turn it back on.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Turns Wi&#8209;Fi on or off now. When off, OverDrive’s Sentry daemons will not turn it back on.</string>
     <string name="daemons_wifi_auto_enable_save_failed">Could not change the Wi&#8209;Fi state.</string>
 
     <!-- dialog_time_window -->
@@ -807,7 +816,7 @@
     <!-- Update channel selector (Settings → About) -->
     <string name="settings_update_channel_title">Update channel</string>
     <string name="settings_auto_update_title">Install updates automatically</string>
-    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the daemon runs. Requires Wi-Fi confirmed unmetered by Android (including your network Metered setting; refuses if that setting cannot be read), ACC off for 30 minutes, Sentry off and no recording. Vehicle-ON-only mode cannot install automatically because its daemon stops at ACC off. Requires a newer release label and versionCode, with the same APK signing key; custom builds with older labels may still be replaced. OverDrive restarts after installation.</string>
+    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the daemon runs. Requires Wi-Fi confirmed unmetered by Android (including your network Metered setting; refuses if that setting cannot be read), the car turned off for 30 minutes, Sentry off and no recording. Vehicle-ON-only mode cannot install automatically because its daemon stops when the car turns off. Requires a newer release label and versionCode, with the same APK signing key; custom builds with older labels may still be replaced. OverDrive restarts after installation.</string>
     <string name="settings_auto_update_save_failed">Could not save automatic update preference</string>
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
@@ -897,7 +906,7 @@
     <string name="reset_label_abrp_token">ABRP token</string>
     <string name="reset_label_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_label_recordings">Recordings</string>
-    <string name="reset_label_sentry_events">Surveillance events</string>
+    <string name="reset_label_sentry_events">Sentry events</string>
     <string name="reset_label_proximity">Proximity recordings</string>
     <string name="reset_label_trip_files">Trip telemetry files</string>
 
@@ -930,8 +939,8 @@
 
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
     <string name="daemon_name_camera">Camera Daemon</string>
-    <string name="daemon_name_surveillance">Surveillance Daemon</string>
-    <string name="daemon_name_acc_surveillance">ACC Surveillance</string>
+    <string name="daemon_name_surveillance">Sentry Daemon</string>
+    <string name="daemon_name_acc_surveillance">ACC Sentry</string>
     <string name="daemon_name_singbox">Sing-box Proxy</string>
     <string name="daemon_name_cloudflared">Cloudflared Tunnel</string>
     <string name="daemon_name_zrok">Zrok Tunnel</string>
@@ -1095,8 +1104,8 @@
     <!-- Daemon log triage (default locale). Keep aligned with DaemonLogPaths.java; Hebrew in values-he. -->
     <string name="logs_desc_camera_component">Core OverDrive service — WebUI, HTTP/API, camera feeds and streaming, plus shared vehicle/app integrations.</string>
     <string name="logs_desc_camera_send_when">the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches.</string>
-    <string name="logs_desc_accsentry_component">Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry-mode coordination, screen/backlight and MCU wake.</string>
-    <string name="logs_desc_accsentry_send_when">ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry-mode activation behaves incorrectly.</string>
+    <string name="logs_desc_accsentry_component">Vehicle ACC and power-state monitor — ignition transitions, parked state, Sentry coordination, screen/backlight and MCU wake.</string>
+    <string name="logs_desc_accsentry_send_when">ACC/ignition detection, park/wake transitions, screen/backlight control or Sentry activation behaves incorrectly.</string>
     <string name="logs_desc_sentry_component">System keep-awake service — ACC lock, wake lock, and app/network allowlisting.</string>
     <string name="logs_desc_sentry_send_when">the head unit sleeps unexpectedly, OverDrive is suspended while parked, or background/network access is lost.</string>
     <string name="logs_desc_telegram_component">Telegram bot service — command polling, command execution and bot replies/notifications.</string>
@@ -1140,6 +1149,7 @@
     <string name="evidence_pack_error_storage">The file could not be saved on the head unit</string>
     <string name="error_unknown">Unknown error</string>
     <string name="toast_recording_deleted">Recording deleted</string>
+    <string name="toast_front_video_deleted">Windshield video deleted</string>
     <string name="toast_recording_delete_failed">Failed to delete recording</string>
     <string name="toast_batch_delete_partial">%1$d deleted, %2$d failed</string>
     <string name="play_with_chooser">Play with</string>
@@ -1244,7 +1254,7 @@
     <!-- Settings sub-rail -->
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_recording">Recording</string>
-    <string name="settings_section_surveillance">Surveillance</string>
+    <string name="settings_section_surveillance">Sentry</string>
     <string name="settings_section_daemons">Daemons</string>
     <string name="settings_section_service_mode">Service Mode</string>
     <string name="settings_section_privacy">Privacy &amp; data</string>
@@ -1370,7 +1380,7 @@
 
     <string name="settings_about_support_share_title">Tell a fellow owner</string>
     <string name="settings_about_support_share_value">Every shared link helps another BYD owner discover Overdrive.</string>
-    <string name="settings_about_support_share_message">Check out Overdrive — open-source surveillance &amp; dashcam for BYD: https://overdrive-5lc.pages.dev/</string>
+    <string name="settings_about_support_share_message">Check out Overdrive — open-source dashcam &amp; Sentry for BYD: https://overdrive-5lc.pages.dev/</string>
     <string name="settings_about_support_share_chooser">Share Overdrive</string>
     <string name="settings_about_youtube_title">Subscribe on YouTube</string>
     <string name="settings_about_youtube_value">Like, subscribe &amp; share — every view helps Overdrive grow.</string>
@@ -1418,7 +1428,7 @@
     <string name="recordings_segment_all">All</string>
     <string name="recordings_segment_dashcam">Dashcam</string>
     <string name="recordings_segment_replays">Replays</string>
-    <string name="recordings_segment_surveillance">Surveillance</string>
+    <string name="recordings_segment_surveillance">Sentry</string>
     <string name="recordings_action_settings">Settings</string>
     <!-- BYD's own dashcam clips on the microSD card: read-only list opened from the Recordings header. -->
     <string name="factory_dvr_title">BYD dashcam</string>
@@ -1451,10 +1461,57 @@
     <!-- Per-segment label with running count, e.g. "Dashcam · 118". -->
     <string name="recordings_segment_dashcam_count">Dashcam · %d</string>
     <string name="recordings_segment_replays_count">Replays · %d</string>
-    <string name="recordings_segment_surveillance_count">Surveillance · %d</string>
+    <string name="recordings_segment_surveillance_count">Sentry · %d</string>
     <string name="recordings_segment_all_count">All · %d</string>
     <!-- Layout-time placeholder for the counts subtitle before the scan completes. -->
     <string name="recordings_summary_pending">—</string>
+    <!-- Events mode (#1656): one row per moment, the 360° video with its dashcam front video. -->
+    <string name="rec_view_videos">Videos</string>
+    <string name="rec_view_events">Events</string>
+    <string name="rec_view_events_desc">Shows each moment once, with its windshield video</string>
+    <string name="rec_view_events_first">Windshield videos are now inside their events</string>
+    <string name="rec_view_save_failed">Couldn\'t save this choice. Try again.</string>
+    <plurals name="recordings_summary_events">
+        <item quantity="one">%1$d today · %2$d event · %3$s</item>
+        <item quantity="other">%1$d today · %2$d events · %3$s</item>
+    </plurals>
+    <string name="rec_event_badge">+ Windshield</string>
+    <string name="rec_event_item_description">%1$s, %2$s, includes the windshield video, %3$s. Open recording.</string>
+    <string name="rec_event_pending">Windshield video · joins its event shortly</string>
+    <!-- Recording details row: "Starts 5 s later · 1:13 · 13 MB". -->
+    <string name="rec_details_front_value">Starts %1$d s later · %2$s</string>
+    <string name="dialog_delete_event_title">Delete this event?</string>
+    <string name="dialog_delete_event_body">Deletes the 360° video and its windshield video. This can\'t be undone.</string>
+    <string name="dialog_delete_event_body_overlap">Deletes the 360° video and its windshield video. The next event also loses its first few seconds of windshield video. This can\'t be undone.</string>
+    <string name="dialog_delete_event_confirm">Delete event</string>
+    <!-- "Show advanced options" (web Settings > Recording): each video of an event on its own. -->
+    <string name="action_event_one_video">Share or delete one video</string>
+    <string name="action_event_share_360">Share 360° video</string>
+    <string name="action_event_share_front">Share windshield video</string>
+    <string name="action_event_delete_360">Delete 360° video only</string>
+    <string name="action_event_delete_front">Delete windshield video only</string>
+    <string name="dialog_delete_360_only_title">Delete only the 360° video?</string>
+    <string name="dialog_delete_360_only_body">The windshield video stays and shows on its own. This can\'t be undone.</string>
+    <string name="dialog_delete_front_only_title">Delete only the windshield video?</string>
+    <string name="dialog_delete_front_only_body">The 360° video stays. This can\'t be undone.</string>
+    <string name="dialog_delete_front_only_body_overlap">The 360° video stays. The next event loses its first few seconds of windshield video. This can\'t be undone.</string>
+    <string name="dialog_delete_video_confirm">Delete video</string>
+    <string name="safekeep_lock_360_only">Lock 360° only</string>
+    <string name="player_front_starts_later">Windshield video starts %1$d s later</string>
+    <plurals name="delete_events_title">
+        <item quantity="one">Delete %d event?</item>
+        <item quantity="other">Delete %d events?</item>
+    </plurals>
+    <string name="delete_events_body">Their windshield videos are deleted too. Where one runs into the next event, that event loses its first few seconds of windshield video. This can\'t be undone.</string>
+    <string name="delete_events_body_plain">Their windshield videos are deleted too. This can\'t be undone.</string>
+    <string name="toast_event_deleted">Event deleted</string>
+    <plurals name="toast_events_deleted">
+        <item quantity="one">%d event deleted</item>
+        <item quantity="other">%d events deleted</item>
+    </plurals>
+    <string name="toast_event_delete_failed">Couldn\'t delete this event. Try again.</string>
+    <string name="toast_event_front_left">Couldn\'t delete the windshield video. It now shows on its own.</string>
+    <string name="rec_select_limit">You can select up to %1$d events at a time.</string>
     <!-- Landscape recordings preview placeholder (right pane). -->
     <string name="recordings_preview_placeholder_title">Select a recording</string>
     <string name="recordings_preview_placeholder_body">Tap any item on the left to play it.</string>
@@ -1478,8 +1535,8 @@
     <string name="recording_preview_storage_unknown">Unknown</string>
     <string name="recording_headline_activity">Activity detected</string>
     <string name="recording_headline_motion">Motion detected</string>
-    <string name="recording_headline_dashcam">Dashcam recording</string>
-    <string name="recording_headline_forward_camera">Forward-camera recording</string>
+    <string name="recording_headline_dashcam">Driving recording</string>
+    <string name="recording_headline_forward_camera">Windshield camera recording</string>
     <string name="recording_headline_replay">Instant replay</string>
     <plurals name="recording_headline_person">
         <item quantity="one">Person detected</item>
@@ -1650,6 +1707,9 @@
     <string name="diagnostics_health_storage">Storage</string>
     <string name="diagnostics_health_camera">Camera</string>
     <string name="diagnostics_health_battery">Battery</string>
+    <string name="diagnostics_health_aux12v">12V battery</string>
+    <string name="diagnostics_aux12v_warning">Low voltage</string>
+    <string name="diagnostics_aux12v_value_volts">%1$.1f V</string>
     <string name="diagnostics_metric_pending">—</string>
     <string name="diagnostics_metric_online">Online</string>
     <!-- Network tile: bottom line tunnel state (e.g. "Tunnel · Online"). %1$s is one of
@@ -1686,7 +1746,7 @@
     <string name="integrations_mqtt_desc">Publish vehicle telemetry to Home Assistant or any MQTT broker.</string>
     <string name="integrations_byd_cloud_desc">Connect your BYD app account to enable remote commands like door lock, flash lights, and horn.</string>
     <string name="nav_page_safekeep">SafeKeep</string>
-    <string name="integrations_safekeep_desc">Keep a safe copy of sentry clips, dashcam recordings and trips in your own Google Drive, OneDrive, NAS or S3 storage.</string>
+    <string name="integrations_safekeep_desc">Keep a safe copy of Sentry clips, dashcam recordings and trips in your own Google Drive, OneDrive, NAS or S3 storage.</string>
     <string name="integrations_configure_button">Configure</string>
 
     <!-- Settings → About / Privacy actions (rows) -->
@@ -1763,7 +1823,7 @@
     <!-- Hero -->
     <string name="settings_hero_title">Settings</string>
     <string name="settings_hero_overline">OVERDRIVE</string>
-    <string name="settings_hero_subtitle">Tune appearance, recording, surveillance, and on-device data.</string>
+    <string name="settings_hero_subtitle">Tune appearance, recording, Sentry, and on-device data.</string>
 
     <!-- Section overlines -->
     <string name="settings_overline_preferences">PREFERENCES</string>
@@ -1775,7 +1835,7 @@
 
     <!-- Section row subtitles (portrait) -->
     <string name="settings_section_recording_subtitle">Pre/post buffers, codec, storage limits.</string>
-    <string name="settings_section_surveillance_subtitle">Detection zones, schedule, motion sensitivity.</string>
+    <string name="settings_section_surveillance_subtitle">Arm mode, safe locations, deterrent.</string>
     <string name="settings_section_storage_subtitle">Where recordings go, space limits, BYD dashcam cleanup.</string>
     <string name="settings_section_daemons_subtitle">Cloudflared, Zrok, Telegram, MQTT runners.</string>
     <string name="settings_section_service_mode_subtitle">Temporarily hide apps and restore them after a dealer visit.</string>
@@ -1982,7 +2042,7 @@
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Security</string>
     <string name="settings_security_subtitle">Lock the OverDrive app so passengers and valets can\'t open it without your PIN.</string>
-    <string name="settings_security_stance_body">Surveillance, recording, deterrent, alerts, and background services keep running while the app is locked. The PIN gates the OverDrive interface, nothing else.</string>
+    <string name="settings_security_stance_body">Sentry, recording, deterrent, alerts, and background services keep running while the app is locked. The PIN gates the OverDrive interface, nothing else.</string>
     <string name="settings_security_overline_lock">App lock</string>
     <string name="settings_security_overline_recovery">If you forget your PIN</string>
     <string name="settings_security_toggle_title">Require PIN</string>
@@ -2084,7 +2144,7 @@
     <string name="dashboard_insight_parked_drained">Used %1$s since you parked</string>
 
     <!-- Most recent surveillance clip. %1$s = relative time, e.g. "2 hr. ago" / "yesterday". -->
-    <string name="dashboard_insight_last_alert">Last surveillance alert: %1$s</string>
+    <string name="dashboard_insight_last_alert">Last Sentry alert: %1$s</string>
 
     <!-- Most recent completed charging session in the last 24h.
          %1$s = energy added (e.g. "12.4 kWh"); %2$s = duration (e.g. "1 hr 45 min"). -->
@@ -2687,10 +2747,10 @@
     <string name="aaos_map_cast_active">The app is running in the fixed cluster map area. Check the instrument cluster to see its output.</string>
     <string name="projection_sealion7_hdmi_title">Full HDMI projection (Sealion 7)</string>
     <string name="projection_sealion7_hdmi_description">Use the full navigation region for projection. Allow OverDrive to display over other apps in Android Settings. Test while parked.</string>
-    <string name="projection_sealion7_hdmi_idle">Set Instrument navigation to Off or Full in the vehicle settings.</string>
+    <string name="projection_sealion7_hdmi_idle">Set Instrument navigation to Off, Simple or Full in the vehicle settings.</string>
     <string name="projection_sealion7_hdmi_active">Projection is using the full navigation region. Check its output on the instrument cluster.</string>
     <string name="projection_di5_hdmi_experiment_title">Experimental: full HDMI cluster projection</string>
-    <string name="projection_di5_hdmi_experiment_description">Try full HDMI cluster projection and Custom Layouts on this head unit. Not yet tested on this car. Allow OverDrive to display over other apps, set Instrument navigation to Off or Full, and test while parked. Turn off to go back to the standard cast; the instrument navigation mode is restored.</string>
+    <string name="projection_di5_hdmi_experiment_description">Try full HDMI cluster projection and Custom Layouts on this head unit. Not yet tested on this car. Allow OverDrive to display over other apps, set Instrument navigation to Off, Simple or Full, and test while parked. Turn off to go back to the standard cast; the instrument navigation mode is restored.</string>
     <string name="aaos_map_area_permission">In Android Settings, open Apps → Special app access → Display over other apps and allow OverDrive. Then return here to run the check.</string>
     <string name="aaos_map_area_choose">Shift into Park. Open the factory map on the cluster and choose the layout you see. A yellow outline will appear for five seconds. If any edge is clipped or outside the map, leave it unconfirmed and try the other area. Projection uses one area that you confirm in both layouts.\n\nTest area · %3$s\nFull map · %1$s\nSmall map · %2$s</string>
     <string name="aaos_map_area_change">Change test area</string>

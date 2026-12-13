@@ -10,7 +10,7 @@
     <title data-i18n="app.notifications_title">Notifications - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=33"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       WebView detection MUST run before app-tabs.js builds the tab bar so
       we can filter OT_TABS to the Telegram-only flow on the head unit.
@@ -69,7 +69,7 @@
             }
         })();
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="manifest" href="/manifest.json">
@@ -1300,7 +1300,7 @@
                             <div class="notif-head-text setting-stack">
                                 <h2 data-i18n="notif.min_importance">Minimum importance</h2>
                                 <p class="notif-section-sub setting-desc" data-i18n="notif.min_importance_sub">
-                                    A device-wide floor applied on top of the categories above. Raise it to silence lower-importance pushes in one place — e.g. "Warn and up" drops every Notice/Info push (routine surveillance, charging started/stopped) while keeping Alerts and Criticals. Off tiers are still recorded in the log.
+                                    A device-wide floor applied on top of the categories above. Raise it to silence lower-importance pushes in one place — e.g. "Warn and up" drops every Notice/Info push (routine Sentry alerts, charging started/stopped) while keeping Alerts and Criticals. Off tiers are still recorded in the log.
                                 </p>
                             </div>
                         </div>
@@ -1326,7 +1326,7 @@
                             <div class="notif-head-text setting-stack">
                                 <h2 data-i18n="notif.telegram">Telegram delivery</h2>
                                 <p class="notif-section-sub setting-desc" data-i18n="notif.telegram_sub">
-                                    Send surveillance events to a paired Telegram chat. Pair the bot in the Telegram daemon settings; toggles below decide which severities reach the chat. Off tiers are still recorded — only the message is suppressed.
+                                    Send Sentry events to a paired Telegram chat. Pair the bot in the Telegram daemon settings; toggles below decide which severities reach the chat. Off tiers are still recorded — only the message is suppressed.
                                 </p>
                             </div>
                         </div>
@@ -1424,7 +1424,7 @@
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.motion_text">Motion text alerts</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.motion_text_desc">Send a motion alert (text, plus the snapshot photo when one is available) when surveillance detects motion. Video clips have their own toggle below.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.motion_text_desc">Send a motion alert (text, plus the snapshot photo when one is available) when Sentry detects motion. Video clips have their own toggle below.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefMotionText" onchange="TelegramPrefs.save()">
@@ -1471,11 +1471,11 @@
                                  messages. INFO-tier on purpose (a summary, not
                                  an alert), so they get their own toggle rather
                                  than riding Critical alerts. Only fires when the
-                                 feature itself is enabled under Surveillance. -->
+                                 feature itself is turned on in Parking → Settings. -->
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.parking_messages">Parking messages</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence under Surveillance settings.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, Sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence to be turned on in Parking → Settings.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefParkingMessages" onchange="TelegramPrefs.save()">
@@ -1552,7 +1552,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
@@ -1561,9 +1561,9 @@
          v2TelegramTierGroup controls hooked into surveillance.js wiring
          keep firing without a per-page bridge. -->
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/notif-log.js?v=5"></script>
+    <script src="../shared/notif-log.js?v=7"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -2435,15 +2435,15 @@
                   defaultEnabled: false, severity: 'auto',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Legacy single-stream category, kept for backwards compatibility. Prefer the three Notice / Alert / Critical tiers below.' },
-                { id: 'surveillance.motion.notice', label: 'Surveillance — Notice', group: 'Surveillance',
+                { id: 'surveillance.motion.notice', label: 'Sentry — Notice', group: 'Surveillance',
                   defaultEnabled: false, severity: 'info',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Routine motion or passing-by. Off by default — turn on if you want a record of every event.' },
-                { id: 'surveillance.motion.alert', label: 'Surveillance — Alert', group: 'Surveillance',
+                { id: 'surveillance.motion.alert', label: 'Sentry — Alert', group: 'Surveillance',
                   defaultEnabled: true, severity: 'warn',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Person near the vehicle, vehicle approaching, or close-range activity.' },
-                { id: 'surveillance.motion.critical', label: 'Surveillance — Critical', group: 'Surveillance',
+                { id: 'surveillance.motion.critical', label: 'Sentry — Critical', group: 'Surveillance',
                   defaultEnabled: true, severity: 'critical',
                   defaultClickUrl: '/events.html?filter=sentry',
                   note: 'Person at very close range or sustained dwell at the vehicle. Drop-everything alert.' },
@@ -2552,7 +2552,7 @@
         // (the head unit's detection logic), not what it does (push it).
         function categoryDescription(id) {
             var fallbacks = {
-                'surveillance.motion': 'Fires when the surveillance engine detects motion near the parked car. Severity scales with detection confidence.',
+                'surveillance.motion': 'Fires when Sentry detects motion near the parked car. Severity scales with detection confidence.',
                 'surveillance.proximity': 'Fires when proximity radar detects an object close to the vehicle. RED (<0.5 m) is critical, YELLOW (<0.8 m) is warn.',
                 'surveillance.recording.finalized': 'Fires after a recording is written to disk and is ready to view. Off by default.',
                 'vehicle.health.tyre.pressure': 'Fires when the TPMS reports underpressure or overpressure on any wheel.',

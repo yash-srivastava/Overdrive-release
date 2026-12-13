@@ -438,6 +438,7 @@
     "vehicle_play_audio_not_found_with_path": "sound not found (deleted, or never picked): {0}",
     "vehicle_play_audio_failed": "could not play (missing/unreadable file, or playback unavailable)",
     "seatpos_paused_by_service_mode": "Seat Positions are paused by Service Mode.",
+    "post_required": "This action needs a POST request.",
     "charging_tariff_save_failed": "Could not save tariff",
     "charging_tariff_no_location": "No location available — wait for a GPS fix or pass lat/lng",
     "charging_tariff_save_failed_with_detail": "Failed to save tariff: {0}",
@@ -616,7 +617,7 @@
       "sentry_off": "Sentry not armed ({0})",
       "sentry_safe_zone": "safe zone",
       "sentry_schedule": "outside schedule",
-      "sentry_disabled": "surveillance off",
+      "sentry_disabled": "switched off",
       "sentry_vehicle_on_only": "vehicle-on-only mode",
       "sentry_pipeline_down": "camera not running",
       "sentry_unknown": "unknown",
@@ -678,7 +679,7 @@
     "daemon_names": {
       "camera": "Camera",
       "acc_sentry": "ACC Sentry",
-      "sentry": "Sentry",
+      "sentry": "Sentry Daemon",
       "telegram": "Telegram",
       "surveillance": "Surveillance",
       "cloudflare_tunnel": "Cloudflare Tunnel",
@@ -693,8 +694,8 @@
       "refresh": "🔄 Refresh",
       "status": "📊 Status",
       "events": "📹 Events",
-      "start_surveillance": "✅ Start Surveillance",
-      "stop_surveillance": "⛔ Stop Surveillance",
+      "start_surveillance": "✅ Start Sentry",
+      "stop_surveillance": "⛔ Stop Sentry",
       "daemons": "🤖 Daemons",
       "tunnel_url": "🌐 Tunnel URL",
       "check_update": "⬆️ Check Update",
@@ -717,18 +718,18 @@
       "error": "⚠️ Error: {0}"
     },
     "help": {
-      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Start surveillance\n`/stop` - Stop surveillance\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Daemons*\n`/daemons` - List all daemons\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
+      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Sentry*\n`/start` - Start Sentry\n`/stop` - Stop Sentry\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Daemons*\n`/daemons` - List all daemons\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
     },
     "parking": {
       "where": {
         "unavailable": "⚠️ Could not reach the camera daemon. Try `/daemon camera start`.",
-        "disabled": "🅿️ Parking Intelligence is off. Enable it under Surveillance settings → Parking.",
+        "disabled": "🅿️ Parking Intelligence is off. Turn it on in Parking → Settings.",
         "none": "🅿️ No parking session recorded yet.",
         "title_open": "🅿️ *Your car is parked*",
         "title_last": "🅿️ *Last parking session*",
         "parked_for": "Parked for {0}",
         "was_away": "You were away {0}",
-        "counts": "{0} sentry events · {1} vehicles around you",
+        "counts": "{0} Sentry events · {1} vehicles around you",
         "gps_fresh": "GPS fix fresh",
         "gps_recent": "GPS fix a few minutes old",
         "gps_stale": "GPS fix is stale — probably an indoor garage; shown position is the entrance",
@@ -736,14 +737,14 @@
       }
     },
     "surveillance": {
-      "started": "✅ Surveillance started",
-      "start_deferred": "✅ Surveillance enabled — it will start when the car is off",
-      "start_failed": "⚠️ Failed to start surveillance",
-      "stopped": "⛔ Surveillance stopped",
-      "stop_failed": "⚠️ Failed to stop surveillance",
+      "started": "✅ Sentry started",
+      "start_deferred": "✅ Sentry enabled — it will start when the car is off",
+      "start_failed": "⚠️ Failed to start Sentry",
+      "stopped": "⛔ Sentry stopped",
+      "stop_failed": "⚠️ Failed to stop Sentry",
       "status_title": "📊 *Status*\n\n",
-      "status_active": "*Surveillance:* ✅ Active\n",
-      "status_inactive": "*Surveillance:* ⛔ Inactive\n",
+      "status_active": "*Sentry:* ✅ Active\n",
+      "status_inactive": "*Sentry:* ⛔ Inactive\n",
       "temperature": "*Temp:* {0}\n\n",
       "daemons_heading": "*Daemons:*\n",
       "daemon_running": "✅ {0}\n",
@@ -847,7 +848,7 @@
       "upload_success": "✅ *{0}* log uploaded.\n\nShare this code with us and include a note describing what went wrong:\n`{1}`\n\nReport it on:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Secrets were removed before upload. The log expires automatically._"
     },
     "greeting": {
-      "online": "🤖 *Surveillance Bot Online*\n\nBot daemon started and ready.\nUse /help for available commands."
+      "online": "🤖 *OverDrive Bot Online*\n\nBot daemon started and ready.\nUse /help for available commands."
     },
     "callback": {
       "not_authorized": "⚠️ Not authorized",
@@ -1138,7 +1139,7 @@
     "category_media": "Media & Audio",
     "category_displays": "Displays",
     "category_sensors": "Sensors",
-    "category_surveillance": "Surveillance",
+    "category_surveillance": "Sentry",
     "category_advanced": "Advanced Calibration",
     "category_system": "System & Apps",
     "category_flow": "Flow Control",
@@ -1376,10 +1377,10 @@
     "window_vent": "Vent",
     "window_half": "Half",
     "window_full": "Full",
-    "set_surveillance": "Control Surveillance",
-    "set_surveillance_description": "Turn on or off Surveillance. If the vehicle is currently powered on, it will take effect when it next powers off.",
+    "set_surveillance": "Control Sentry",
+    "set_surveillance_description": "Turn Sentry on or off. If the vehicle is currently powered on, it will take effect when it next powers off.",
     "set_operating_mode": "OverDrive Action Mode",
-    "set_operating_mode_description": "Choose when OverDrive runs. On Only gracefully shuts down all OverDrive daemons after ACC turns off. On + Off keeps parked surveillance and background monitoring running.",
+    "set_operating_mode_description": "Choose when OverDrive runs. On Only gracefully shuts down all OverDrive daemons after ACC turns off. On + Off keeps Sentry and background monitoring running.",
     "operating_mode_on_only": "On Only",
     "operating_mode_on_and_off": "On + Off",
     "set_recording": "Control Recording Mode",
@@ -1414,7 +1415,7 @@
     "safekeep_err_network": "Network",
     "safekeep_err_other": "Other",
     "safekeep_clip_saved": "SafeKeep clip saved",
-    "safekeep_clip_saved_description": "Fires when a sentry, proximity or saved clip has been uploaded to your storage.",
+    "safekeep_clip_saved_description": "Fires when a Sentry, proximity or saved clip has been uploaded to your storage.",
     "safekeep_file": "File name",
     "mode": "Mode",
     "none": "None",
@@ -1695,7 +1696,7 @@
     "bt_device_name": "Bluetooth Device Name",
     "bt_device_name_description": "The name of the connected Bluetooth device. Empty when nothing is connected.",
     "location_zone": "Location",
-    "location_zone_description": "The name of the location zone the car is currently in (as set up in Safe Locations), or \"none\" when outside every zone. Fires when the car enters or leaves a zone. Define zones — map-picked, radius down to 15m — on the Surveillance page.",
+    "location_zone_description": "The name of the location zone the car is currently in (as set up in Safe Locations), or \"none\" when outside every zone. Fires when the car enters or leaves a zone. Define zones — map-picked, radius down to 15m — on the Sentry page.",
     "emergency_alarm": "Emergency Alarm",
     "emergency_alarm_description": "Legacy unsupported signal. This vehicle reports anti-theft/armed state here, not a collision or emergency.",
     "tyre_pressure_warn": "Tyre Pressure Warning",
@@ -1707,15 +1708,15 @@
     "tyre_over": "Over-pressure",
     "tyre_leak_slow": "Slow leak",
     "tyre_leak_fast": "Fast leak",
-    "surveillance_armed": "Surveillance Armed",
-    "surveillance_armed_description": "Fires when the parked-guard surveillance arms or disarms. Gate a rule on the car being watched (e.g. only while armed).",
-    "surveillance_threat": "Surveillance Threat",
-    "surveillance_threat_description": "The threat level of the most recent recorded sentry event: notice, alert, or critical. Fires once per event as the clip is saved.",
+    "surveillance_armed": "Sentry Armed",
+    "surveillance_armed_description": "Fires when Sentry arms or disarms. Gate a rule on the car being watched (e.g. only while armed).",
+    "surveillance_threat": "Sentry Threat",
+    "surveillance_threat_description": "The threat level of the most recent recorded Sentry event: notice, alert, or critical. Fires once per event as the clip is saved.",
     "surveillance_notice": "Notice",
     "surveillance_alert": "Alert",
     "surveillance_critical": "Critical",
-    "surveillance_object": "Surveillance Object",
-    "surveillance_object_description": "The main object seen in the most recent sentry event: person, vehicle, bike, animal, or none.",
+    "surveillance_object": "Sentry Object",
+    "surveillance_object_description": "The main object seen in the most recent Sentry event: person, vehicle, bike, animal, or none.",
     "surveillance_object_kind": "Object",
     "surveillance_obj_person": "Person",
     "surveillance_obj_vehicle": "Vehicle",
@@ -2046,6 +2047,14 @@
     "config_url_https_required": "OpenAI, Anthropic, and Gemini require HTTPS.",
     "config_url_private_http": "HTTP compatible endpoints must use localhost or a private IP address.",
     "config_url_invalid": "Provider URL is invalid.",
+    "config_headers_invalid": "Additional headers must be a JSON object of names and values.",
+    "config_headers_too_many": "Too many additional headers (maximum 16).",
+    "config_header_name_invalid": "Header names may contain only letters, digits and hyphens.",
+    "config_header_reserved": "Authorization, Content-Type and other transport headers are set automatically.",
+    "config_header_value_too_long": "A header value is too long.",
+    "config_header_value_invalid": "A header value contains characters that are not supported.",
+    "config_headers_unprotected": "Could not protect the header values on this device.",
+    "config_headers_too_large": "Additional headers are too long.",
     "config_model_too_long": "Model name is too long.",
     "config_model_invalid_chars": "Model name contains invalid characters.",
     "config_invalid": "Invalid GenAI configuration.",
@@ -2243,8 +2252,8 @@
     "incident_report_source_sentry": "sentry",
     "incident_report_source_proximity": "proximity",
     "incident_report_source_replay": "replay",
-    "incident_report_source_oem_dashcam": "oemDashcam",
-    "incident_report_source_normal": "normal",
+    "incident_report_source_oem_dashcam": "windshield camera",
+    "incident_report_source_normal": "driving",
     "incident_report_severity_notice": "NOTICE",
     "incident_report_severity_alert": "ALERT",
     "incident_report_severity_critical": "CRITICAL",
@@ -2517,7 +2526,7 @@
     }
   },
   "ipc": {
-    "surveillance_stopped": "Surveillance stopped"
+    "surveillance_stopped": "Sentry stopped"
   },
   "widget_templates": {
     "charge-ring": "Charge ring",
@@ -2530,7 +2539,7 @@
   },
   "pwa": {
     "name": "OverDrive Dashboard",
-    "description": "Vehicle dashboard, surveillance, and alerts for your BYD"
+    "description": "Vehicle dashboard, Sentry, and alerts for your BYD"
   },
   "trip_export": {
     "track_name": "{0} · {1} km",
@@ -2545,6 +2554,7 @@
     "change_mqtt_connections": "Change MQTT connections",
     "change_proximity_settings": "Change proximity settings",
     "change_quick_controls": "Change quick controls",
+    "change_safekeep_uploads": "Change SafeKeep uploads",
     "change_safety_settings": "Change safety settings",
     "change_settings": "Change settings",
     "change_telegram": "Change Telegram",
@@ -2553,11 +2563,18 @@
     "confirm_action": "Confirm this action",
     "control_the_car_screen": "Control the car screen",
     "control_the_cluster_screen": "Control the cluster screen",
+    "create_a_share_link": "Create a share link",
+    "delete_old_dashcam_files": "Delete old BYD dashcam files",
+    "delete_recordings": "Delete recordings",
+    "export_a_backup": "Export a backup",
+    "format_the_sd_card": "Format the SD card",
     "install_an_update": "Install an update",
+    "listen_to_the_cabin": "Listen to the cabin microphone",
     "open_trunk": "Open the trunk",
     "play_sound_in_the_car": "Play sound in the car",
     "power_off": "Switch the car off",
     "power_on": "Switch the car on",
+    "record_cabin_audio": "Record cabin audio in clips",
     "remove_a_phone": "Remove a phone",
     "restore_a_backup": "Restore a backup",
     "run_an_automation": "Run an automation",
@@ -2566,7 +2583,11 @@
     "send_key_to_screen": "Send a key to the car screen",
     "show_app_on_cluster": "Show an app on the cluster screen",
     "speak_in_the_car": "Speak in the car",
+    "stop_sentry_sooner": "Stop Sentry sooner on a low battery",
     "switch_v2l": "Switch V2L on or off",
+    "turn_off_emergency_disable": "Turn off Emergency disable",
+    "turn_on_cabin_listener": "Turn on the cabin listener",
+    "turn_off_sentry": "Turn off Sentry",
     "unlock_car": "Unlock the car",
     "a_quick_control": "a quick control"
   },
@@ -2806,7 +2827,7 @@
     "cluster_cast_unsupported_d50f": "Cluster cast isn't supported on this head unit (D50F): its cluster only exposes a background display that OverDrive can't show apps on.",
     "cluster_background_only": "OverDrive found the cluster background. A visible app or map display is needed to cast. For turn arrows, send a RoadSense destination to car navigation.",
     "container_unavailable": "DI5 OEM container service unavailable and no production projection display exists",
-    "select_instrument_mode": "Select Off or Full in the vehicle instrument navigation settings",
+    "select_instrument_mode": "Select Off, Simple or Full in the vehicle instrument navigation settings",
     "custom_layouts_no_hdmi": "Custom Layouts cannot use the HDMI map area",
     "open_factory_map": "Open the factory navigation map on the instrument cluster",
     "sealion7_activation_failed": "Could not activate the Sealion 7 instrument display",
@@ -2906,6 +2927,6 @@
   },
   "screen_deterrent": {
     "default_headline": "YOU ARE ON CAMERA",
-    "subtitle": "Surveillance recording in progress"
+    "subtitle": "Sentry recording in progress"
   }
 }

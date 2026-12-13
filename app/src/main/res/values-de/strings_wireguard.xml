@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daemon_name_wireguard">WireGuard-Tunnel</string>
+    <string name="daemon_config_no_wireguard">Keine WireGuard-Konfiguration</string>
+    <string name="daemon_status_wireguard_connected">Verbunden · %1$s</string>
+    <string name="daemon_status_wireguard_connecting">Verbinde mit %1$s…</string>
+    <string name="daemon_status_wireguard_error">Fehler: %1$s</string>
+</resources>

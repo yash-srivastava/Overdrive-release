@@ -93,11 +93,12 @@ public class ClimateAutomationCompatibilityTest {
         acDevice.setAccessible(true);
         acDevice.set(collector, device);
 
+        // BYD's (setSource, mode): the UI key's source 0, as BYD's own calls send it (1 is the voice assistant's)
         assertTrue(collector.setAcTemperatureSync(true));
-        assertEquals(1, device.area);
+        assertEquals(0, device.source);
         assertEquals(0, device.mode);
         assertTrue(collector.setAcTemperatureSync(false));
-        assertEquals(1, device.area);
+        assertEquals(0, device.source);
         assertEquals(1, device.mode);
     }
 
@@ -119,11 +120,11 @@ public class ClimateAutomationCompatibilityTest {
     }
 
     public static final class FakeAcDevice {
-        int area;
+        int source = -1;
         int mode;
 
-        public int setAcTemperatureControlMode(int area, int mode) {
-            this.area = area;
+        public int setAcTemperatureControlMode(int source, int mode) {
+            this.source = source;
             this.mode = mode;
             return 0;
         }

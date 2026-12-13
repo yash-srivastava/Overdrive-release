@@ -6,7 +6,7 @@
     <title data-i18n="daemons.page_title">Daemons — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=33"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/daemons.css?v=2">
@@ -32,7 +32,7 @@
                         <span class="status-badge inactive" id="summaryBadge">—</span>
                     </div>
                     <div class="card-body">
-                        <p class="pr-note" data-i18n="daemons.subtitle">Background services that run the camera, sentry, tunnels and bots.</p>
+                        <p class="pr-note" data-i18n="daemons.subtitle">Background services that run the camera, Sentry, tunnels and bots.</p>
                         <p class="pr-note" id="parkedNote" hidden data-i18n="daemons.parked_shutdown">Vehicle ON only: the services are stopped while the car is parked and start again when it is switched on.</p>
                         <div id="daemonList"></div>
                         <p class="pr-note" id="loadError" hidden data-i18n="daemons.load_failed">Couldn't load the service status.</p>
@@ -47,7 +47,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" id="wifiAutoEnableLabel" data-i18n="daemons.wifi_auto_enable_title">Wi-Fi</div>
-                                <div class="setting-desc" id="wifiAutoEnableDesc" data-i18n="daemons.wifi_auto_enable_desc">Turns Wi-Fi on or off now. When off, OverDrive's sentry daemons will not turn it back on.</div>
+                                <div class="setting-desc" id="wifiAutoEnableDesc" data-i18n="daemons.wifi_auto_enable_desc">Turns Wi-Fi on or off now. When off, OverDrive's Sentry daemons will not turn it back on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -102,7 +102,7 @@
     </div>
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/daemons.js?v=4"></script>

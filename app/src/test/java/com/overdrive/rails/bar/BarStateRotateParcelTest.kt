@@ -25,9 +25,16 @@ class BarStateRotateParcelTest {
             val s = BarState().apply {
                 screenRotate = v; screenOff = BarContract.SCREEN_OFF_BACKLIGHT; sinceMs = 42L
                 seatMemory = BarContract.SEAT_MEMORY_DRIVER
+                topReason = "why"; heldTaps = 3; nativeMode = BarContract.NATIVE_SHOWN
             }
             val back = roundTrip { s.writeToParcel(it, 0) }
             assertEquals(v, back.screenRotate)
+            // lv2-reverseshown: the taps core held off over BYD's camera view in R, after the top band's fields
+            assertEquals(3, back.heldTaps)
+            assertEquals(3, back.copy().heldTaps)
+            assertEquals(BarContract.NATIVE_SHOWN, back.nativeMode)
+            assertEquals(BarContract.NATIVE_SHOWN, back.copy().nativeMode)
+            assertEquals("why", back.topReason)
             // lv2-seatmem: whether the car has seat memory, after it
             assertEquals(BarContract.SEAT_MEMORY_DRIVER, back.seatMemory)
             assertEquals(BarContract.SEAT_MEMORY_DRIVER, back.copy().seatMemory)
@@ -58,5 +65,8 @@ class BarStateRotateParcelTest {
         assertEquals(BarContract.SCREEN_ROTATE_NONE, back.screenRotate)
         // lv2-seatmem: and as a car whose seat memory the launcher can't reach (the key keeps its Saved seats page)
         assertEquals(BarContract.SEAT_MEMORY_NONE, back.seatMemory)
+        // lv2-reverseshown: and as no tap held off, ever (the launcher never says why a tap did nothing)
+        assertEquals(0, back.heldTaps)
+        assertEquals(BarContract.NATIVE_NONE, back.nativeMode)
     }
 }

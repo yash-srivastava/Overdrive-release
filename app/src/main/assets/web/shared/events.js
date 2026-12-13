@@ -27,6 +27,7 @@ BYD.events = {
     _watchWrites: new Set(),
     _watchListenersReady: false,
     _watchRevision: 0,
+    _markAllWatchedBusy: false,
 
     // Multi-select state
     selectMode: false,
@@ -1135,7 +1136,7 @@ BYD.events = {
         const evBtn = sw ? sw.querySelector('[data-list-group="event"]') : null;
         if (evBtn) evBtn.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            BYD.core.toast(this._evLabel('events.view_events_desc', 'Shows each moment once, with its dashcam front video'), 'info');
+            BYD.core.toast(this._evLabel('events.view_events_desc', 'Shows each moment once, with its windshield video'), 'info');
         });
         this._paintGroup();
         this._readGroupSetting(0);
@@ -1227,7 +1228,7 @@ BYD.events = {
             BYD.core.toast(this._evLabel('events.view_save_failed', "Couldn't save this choice. Try again."), 'error');
         } else if (group === 'event' && !this._lsGet(this._EVENTS_TOLD_LS)) {
             this._lsSet(this._EVENTS_TOLD_LS, '1');
-            BYD.core.toast(this._evLabel('events.view_events_first', 'Dashcam front videos are now inside their events'), 'info', 5000);
+            BYD.core.toast(this._evLabel('events.view_events_first', 'Windshield videos are now inside their events'), 'info', 5000);
         }
         this._paintGroup();
     },
@@ -2412,7 +2413,7 @@ BYD.events = {
         this._replaceRecordingList(list, inflightHtml + visible.map(rec => {
             const recordingKey = this.recordingKey(rec);
             const thumbId = this._thumbDomId(recordingKey);
-            const badge = rec.type === 'sentry' ? BYD.i18n.t('events.badge_sentry') : rec.type === 'proximity' ? BYD.i18n.t('events.badge_proximity') : rec.type === 'replay' ? BYD.i18n.t('events.badge_replay') : BYD.i18n.t('events.badge_normal');
+            const badge = rec.type === 'sentry' ? BYD.i18n.t('events.badge_sentry') : rec.type === 'proximity' ? BYD.i18n.t('events.badge_proximity') : rec.type === 'replay' ? BYD.i18n.t('events.badge_replay') : rec.type === 'oemDashcam' ? BYD.i18n.t('events.badge_oem_dashcam') : BYD.i18n.t('events.badge_normal');
             const isSelected = this.selectedFiles.has(recordingKey);
             // Events mode: the row is the 360° video and its dashcam front videos, acted on together.
             const partners = this._eventPartners(rec);
@@ -2786,6 +2787,123 @@ BYD.events = {
         return false;
     },
 
+    async markAllWatched() {
+        const button = document.getElementById('eventsMarkAllWatched');
+        if (!button || this._markAllWatchedBusy) return;
+        this._markAllWatchedBusy = true;
+        // It covers every recording and can't be undone, so ask first.
+        const ok = await BYD.utils.confirmDialog({
+            title: BYD.i18n.t('events.mark_all_watched_confirm_title'),
+            body: BYD.i18n.t('events.mark_all_watched_confirm_body'),
+            confirmLabel: BYD.i18n.t('events.mark_all_watched'),
+            cancelLabel: BYD.i18n.t('common.cancel')
+        });
+        if (!ok) {
+            this._markAllWatchedBusy = false;
+            return;
+        }
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = BYD.i18n.t('events.marking_all_watched');
+
+        let marked = 0;
+        let failed = 0;
+        try {
+            if (this._watchWrites.size) await Promise.all(Array.from(this._watchWrites));
+
+            // No filter or group parameters: cover every indexed clip, not just the current view.
+            const pageSize = 200;
+            const firstResponse = await fetch('/api/recordings?page=1&pageSize=' + pageSize, {
+                cache: 'no-store'
+            });
+            const firstData = await firstResponse.json();
+            if (!firstResponse.ok || !firstData || firstData.success !== true
+                    || firstData.indexUnavailable || firstData.warming || firstData.reconciling) {
+                throw new Error('Unable to load the complete recordings index');
+            }
+
+            const totalCount = Number(firstData.totalCount) || 0;
+            const totalPages = Math.max(1, Number(firstData.totalPages) || 1);
+            const rows = Array.isArray(firstData.recordings) ? firstData.recordings.slice() : [];
+            for (let page = 2; page <= totalPages; page++) {
+                const response = await fetch('/api/recordings?page=' + page + '&pageSize=' + pageSize, {
+                    cache: 'no-store'
+                });
+                const data = await response.json();
+                if (!response.ok || !data || data.success !== true
+                        || data.indexUnavailable || data.warming || data.reconciling
+                        || Number(data.totalCount) !== totalCount
+                        || Number(data.totalPages) !== totalPages) {
+                    throw new Error('Recordings changed while loading');
+                }
+                if (Array.isArray(data.recordings)) rows.push.apply(rows, data.recordings);
+            }
+
+            const byId = new Map();
+            rows.forEach(rec => {
+                if (rec && rec.id) byId.set(rec.id, rec);
+            });
+            if (byId.size !== totalCount) throw new Error('Could not read every recording');
+
+            const unwatched = Array.from(byId.values()).filter(rec => !rec.watched);
+            if (!unwatched.length) {
+                BYD.core.toast(BYD.i18n.t('events.mark_all_watched_none'), 'info');
+                return;
+            }
+
+            const writable = [];
+            unwatched.forEach(rec => {
+                if (/^[0-9a-f]{32}$/i.test(String(rec.id))
+                        && Number.isFinite(rec.size) && rec.size >= 0
+                        && Number.isFinite(rec.mp4Mtime) && rec.mp4Mtime >= 0) {
+                    writable.push(rec);
+                } else {
+                    failed++;
+                }
+            });
+
+            let completed = failed;
+            button.textContent = BYD.i18n.t('events.mark_all_watched_progress', {
+                done: completed, total: unwatched.length
+            });
+            for (let offset = 0; offset < writable.length; offset += 4) {
+                const batch = writable.slice(offset, offset + 4);
+                const writes = batch.map(rec => {
+                    const write = this._writeWatched(rec, this.recordingKey(rec));
+                    this._watchWrites.add(write);
+                    write.then(() => this._watchWrites.delete(write));
+                    return write;
+                });
+                const results = await Promise.all(writes);
+                results.forEach(saved => {
+                    if (saved) marked++;
+                    else failed++;
+                });
+                completed += batch.length;
+                button.textContent = BYD.i18n.t('events.mark_all_watched_progress', {
+                    done: completed, total: unwatched.length
+                });
+            }
+
+            if (marked) await this.loadRecordings(true);
+            if (failed) {
+                BYD.core.toast(BYD.i18n.t('events.mark_all_watched_partial', {
+                    done: marked, total: unwatched.length
+                }), 'warning');
+            } else {
+                BYD.core.toast(this._plural('events.mark_all_watched_done', marked), 'success');
+            }
+        } catch (error) {
+            console.error('[events] Unable to mark all recordings watched:', error);
+            BYD.core.toast(BYD.i18n.t('events.mark_all_watched_failed'), 'error');
+        } finally {
+            this._markAllWatchedBusy = false;
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            button.textContent = BYD.i18n.t('events.mark_all_watched');
+        }
+    },
+
     playVideo(recordingKey) {
         const rec = this.findRecording(recordingKey);
         if (!rec) return;
@@ -2939,10 +3057,12 @@ BYD.events = {
         if (!rec || !this._eventPartners(rec).length) return;
         const file = this._sourceFile(rec);
         const front = file !== rec;
+        // Only this front video is deleted; if it runs into the next event, that event loses its first seconds.
+        const overlap = front && !!file.overlapsNext;
         const t = (key) => BYD.i18n.t(key);
         const ok = await BYD.utils.confirmDialog({
             title: t(front ? 'events.delete_front_only_title' : 'events.delete_360_only_title'),
-            body: t(front ? 'events.delete_front_only_body' : 'events.delete_360_only_body'),
+            body: t(front ? (overlap ? 'events.delete_front_only_body_overlap' : 'events.delete_front_only_body') : 'events.delete_360_only_body'),
             confirmLabel: t('events.delete_video_confirm'),
             cancelLabel: t('common.cancel'),
             danger: true
@@ -2952,7 +3072,7 @@ BYD.events = {
         try {
             const res = await fetch(file.deleteUrl || ('/api/recordings/' + encodeURIComponent(file.filename)), { method: 'DELETE' });
             const data = await res.json();
-            BYD.core.toast(t(data.success ? 'events.toast_deleted' : 'events.alert_delete_failed_generic'), data.success ? 'success' : 'error');
+            BYD.core.toast(t(!data.success ? 'events.alert_delete_failed_generic' : front ? 'events.toast_front_deleted' : 'events.toast_deleted'), data.success ? 'success' : 'error');
         } catch (e) {
             BYD.core.toast(t('events.alert_delete_failed_generic'), 'error');
         }

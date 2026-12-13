@@ -1372,7 +1372,7 @@ window.SK = (function () {
                         + settingRow(t('safekeep.inc_replay', 'Clips you save'), '', toggle('skInc_replay', r.includeReplay !== false));
                 }
                 if (l.id === 'archive') {
-                    h += settingRow(t('safekeep.inc_dvr', 'Include OEM Dashcam clips (dvr_*.mp4)'), '', toggle('skInc_dvr', r.includeOemDashcam !== false));
+                    h += settingRow(t('safekeep.inc_dvr', 'Include windshield camera clips (dvr_*.mp4)'), '', toggle('skInc_dvr', r.includeOemDashcam !== false));
                 }
                 h += '<div class="sk-sub">' + esc(t('safekeep.when', 'When')) + '</div>'
                     + '<div class="mode-selector" role="radiogroup">';

@@ -14,8 +14,8 @@
     <string name="projection_guidance_di3">DI3 仪表盘条带和挡风玻璃引导（需要车内检查）</string>
     <string name="projection_guidance_di5">实验性 DI5 仪表盘条带</string>
     <string name="projection_guidance_notifications">地图通知访问权限</string>
-    <string name="projection_guidance_setup">保存后，在 RoadSense 中开始导航。Google 地图或 Waze 还需要地图通知访问权限。\n\n请保持 DI3 抬头显示开启并停止任何内置导航。如果你的车辆提供导航内容的抬头显示设置，请将其启用；并非所有车型都有此设置。此开关不会为抬头显示供电，箭头显示效果仍需在车内检查。</string>
-    <string name="projection_guidance_setup_di5">保存后，在 RoadSense 中开始导航。Google 地图或 Waze 还需要地图通知访问权限。\n\nDI5 仪表盘条带为实验性功能。测试前请停止任何全屏仪表盘投屏或地图。DI5 不支持挡风玻璃引导。</string>
+    <string name="projection_guidance_setup">保存后，在 RoadSense 中开始导航。谷歌地图或 Waze 还需要地图通知访问权限。\n\n请保持 DI3 抬头显示开启并停止任何内置导航。如果你的车辆提供导航内容的抬头显示设置，请将其启用；并非所有车型都有此设置。此开关不会为抬头显示供电，箭头显示效果仍需在车内检查。</string>
+    <string name="projection_guidance_setup_di5">保存后，在 RoadSense 中开始导航。谷歌地图或 Waze 还需要地图通知访问权限。\n\nDI5 仪表盘条带为实验性功能。测试前请停止任何全屏仪表盘投屏或地图。DI5 不支持挡风玻璃引导。</string>
     <string name="projection_keyboard_auto">在仪表盘文本框上自动打开 DI5 键盘</string>
     <string name="projection_guidance_saved">已保存。挡风玻璃引导仅限 DI3；DI5 条带显示效果仍需在车内检查。</string>
     <string name="projection_tools_title">工具</string>
