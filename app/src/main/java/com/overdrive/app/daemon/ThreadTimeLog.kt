@@ -182,7 +182,7 @@ internal class ThreadTimeLog {
         /**
          * `Thread time over 120 s: cores 0-3 87% busy, 4-7 41%; daemon 52% of a core; time-critical on 4-7 |
          * time-critical, 9 threads: ran 38.1 s, waited 2.0 s (5%, 0.09 ms a turn); ran/waited s, last core:
-         * CpuRecordLane 11.9/0.6/5, ... | feed, ... | mm-qcamera-daemon, 58 threads: ran 64.0 s, waited 9.3 s (15%);
+         * CpuRecordLane 11.9/0.60/5, ... | feed, ... | mm-qcamera-daemon, 58 threads: ran 64.0 s, waited 9.3 s (15%);
          * busiest CAM_c2d 50.6/7.7/2 | ...`
          */
         internal fun line(secs: Int, tiers: List<Pair<Long, Int>>, odPct: Int, where: String, tc: List<Sample>,
@@ -222,7 +222,7 @@ internal class ThreadTimeLog {
         }
 
         private fun totals(b: StringBuilder, run: Long, wait: Long, turns: Long) {
-            b.append("ran ").append(secs(run)).append(" s, waited ").append(secs(wait)).append(" s (")
+            b.append("ran ").append(duration(run)).append(", waited ").append(duration(wait)).append(" (")
                 .append(if (run > 0) "${wait * 100 / run}%" else "-")
             if (turns > 0) b.append(String.format(Locale.ROOT, ", %.2f ms a turn", wait / 1e6 / turns))
             b.append(')')
@@ -233,7 +233,12 @@ internal class ThreadTimeLog {
                 .append(if (s.core < 0) "?" else s.core.toString())
         }
 
-        private fun secs(ns: Long): String = String.format(Locale.ROOT, "%.1f", ns / 1e9)
+        /** Seconds, with two decimals under one. */
+        private fun secs(ns: Long): String = String.format(Locale.ROOT, if (ns < 1_000_000_000L) "%.2f" else "%.1f", ns / 1e9)
+
+        /** "38.1 s", or "45 ms" under a second. */
+        private fun duration(ns: Long): String =
+            if (ns < 1_000_000_000L) "${ns / 1_000_000} ms" else String.format(Locale.ROOT, "%.1f s", ns / 1e9)
     }
 }
 

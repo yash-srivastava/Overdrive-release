@@ -398,14 +398,14 @@ class DaemonThreadsTest {
                 t("CAM_c2d", 50.6, 7.7, 0, 2))))
         assertEquals("Thread time over 120 s: cores 0-3 87% busy, 4-7 41%; daemon 52% of a core; time-critical on 4-7" +
             " | time-critical, 3 threads: ran 21.1 s, waited 1.0 s (4%, 0.05 ms a turn); ran/waited s, last core:" +
-            " CpuRecordLane 11.9/0.6/5, GL-RenderLoop 9.2/0.4/6" +
-            " | feed, 1 thread: ran 2.4 s, waited 0.6 s (25%, 0.25 ms a turn); ran/waited s, last core: CLFeedFast 2.4/0.6/1" +
+            " CpuRecordLane 11.9/0.60/5, GL-RenderLoop 9.2/0.40/6" +
+            " | feed, 1 thread: ran 2.4 s, waited 600 ms (25%, 0.25 ms a turn); ran/waited s, last core: CLFeedFast 2.4/0.60/1" +
             " | mm-qcamera-daemon, 58 threads: ran 64.0 s, waited 9.3 s (14%); busiest CAM_c2d 50.6/7.7/2", line)
         val quiet = ThreadTimeLog.line(120, listOf(0x3L to -1), -1, "all cores (no placement: one cluster)",
             emptyList(), emptyList(), emptyList())
         assertEquals("Thread time over 120 s: cores 0-1 ? busy; daemon ? of a core; time-critical on all cores " +
-            "(no placement: one cluster) | time-critical, 0 threads: ran 0.0 s, waited 0.0 s (-) | feed, 0 threads: " +
-            "ran 0.0 s, waited 0.0 s (-)", quiet)
+            "(no placement: one cluster) | time-critical, 0 threads: ran 0 ms, waited 0 ms (-) | feed, 0 threads: " +
+            "ran 0 ms, waited 0 ms (-)", quiet)
     }
 
     @Test
