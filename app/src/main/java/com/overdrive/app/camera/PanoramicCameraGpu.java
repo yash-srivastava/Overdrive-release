@@ -5706,7 +5706,11 @@ public class PanoramicCameraGpu {
                     + " ON (BYD100F)");
                 return;
             }
-            if (window == Byd100fParkedWindow.OPEN) {
+            if (window == Byd100fParkedWindow.LIFTED) {
+                if (Byd100fCameraRecovery.shouldLogNoTimeLimit()) {
+                    logger.warn(Byd100fParkedWindow.NO_LIMIT_LOG);
+                }
+            } else if (window == Byd100fParkedWindow.OPEN) {
                 logger.info("Parked Sentry window: camera open for at most "
                     + (Byd100fCameraRecovery.parkedWindowRemainingMs(nowElapsed) / 1000L)
                     + "s more (BYD100F, #1911)");
@@ -10456,7 +10460,15 @@ public class PanoramicCameraGpu {
      */
     private void byd100fParkedWindowTick(long nowElapsed) {
         if (byd100fWindowEndQueued || Byd100fCameraRecovery.isStoodDown()) return;
-        if (!Byd100fParkedWindow.closes(Byd100fCameraRecovery.parkedWindowNow(nowElapsed))) return;
+        int window = Byd100fCameraRecovery.parkedWindowNow(nowElapsed);
+        if (window == Byd100fParkedWindow.LIFTED) {
+            // Owner's test switch (#1911): no 4-min cap; event 3/5 still closes at once.
+            if (Byd100fCameraRecovery.shouldLogNoTimeLimit()) {
+                logger.warn(Byd100fParkedWindow.NO_LIMIT_LOG);
+            }
+            return;
+        }
+        if (!Byd100fParkedWindow.closes(window)) return;
         final Handler handler = glHandler;
         if (handler == null) return;
         byd100fWindowEndQueued = true;
