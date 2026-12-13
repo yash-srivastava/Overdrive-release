@@ -682,8 +682,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         mapView.onCreate(savedInstanceState)
         mapView.getMapAsync { mlMap -> onMapReady(mlMap) }
         if (paneMode) registerPaneVisibility()
+        shownDisplay = currentDisplayId()
+        Log.i("RoadSenseMap", "created${if (paneMode) " in a pane" else ""} on display $shownDisplay")
         createMs = android.os.SystemClock.uptimeMillis() - createdAt
     }
+
+    /** The display the map was last on, for the move log. */
+    private var shownDisplay = -1
 
     // ---- The pane shows or not (core's word, MapPaneVisibility) --------------
     // Hidden, the map draws nothing: the frame loop, the idle follow (its camera eases and fetches), the projection
@@ -719,6 +724,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private fun onPaneShownChanged(why: String) {
         if (isFinishing || isDestroyed || !::mapView.isInitialized) return
         val now = android.os.SystemClock.uptimeMillis()
+        // A focused search field's blinking cursor redraws the window twice a second (the pane display composes each).
+        findViewById<android.widget.EditText>(R.id.navSearchInput)?.isCursorVisible = !paneShown.hidden
         if (paneShown.hidden) {
             paneHiddenFrames.set(0)
             paneShownAt = 0L
@@ -1669,6 +1676,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // Symmetric with every other lifecycle override's ::mapView.isInitialized guard.
         if (!::mapView.isInitialized) return
         // Moved to another display than the one core hid it on (another pane, the head unit): it shows there.
+        val display = currentDisplayId()
+        if (display != shownDisplay) {
+            Log.i("RoadSenseMap", "moved from display $shownDisplay to $display, kept (no new map)")
+            shownDisplay = display
+        }
         paneShownBy("display", always = false)
         // configChanges (now incl. uiMode|density|fontScale|screenLayout) keeps the GL
         // surface alive across rotation AND a system day/night flip — WITHOUT recreating
