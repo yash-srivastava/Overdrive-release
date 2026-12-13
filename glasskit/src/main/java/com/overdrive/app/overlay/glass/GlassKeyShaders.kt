@@ -9,7 +9,8 @@ import android.graphics.Shader
 /** Per-widget key shaders: local matrices are mutable and must not be shared between views. */
 internal class GlassKeyShaders {
     private val m = Matrix()
-    private var shaderNight: Boolean? = null
+    // keyed by the theme itself: a host's theme changes colours (its accent) within day or night
+    private var shaderTheme: GlassTheme? = null
     lateinit var keyBody: LinearGradient
         private set
     lateinit var rimSh: LinearGradient
@@ -21,12 +22,12 @@ internal class GlassKeyShaders {
     lateinit var glowWarn: RadialGradient
         private set
 
-    fun invalidate() { shaderNight = null }
+    fun invalidate() { shaderTheme = null }
 
     /** Returns true when the shaders are rebuilt, so callers can refresh any extra gradients. */
     fun ensure(t: GlassTheme): Boolean {
-        if (shaderNight == t.night) return false
-        shaderNight = t.night
+        if (shaderTheme === t) return false
+        shaderTheme = t
         val night = t.night
         val white = 0xFFFFFFFF.toInt()
         keyBody = LinearGradient(0f, 0f, 0.6f, 1f,

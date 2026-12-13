@@ -25,7 +25,7 @@ import org.json.JSONObject;
  * 
  * This foreground service has proper permissions to access LocationManager.
  * It sends GPS data via TCP to port 19877 (SurveillanceIpcServer).
- * Sends periodically (every 2s) so daemon gets data even after restart.
+ * Sends every second (every 10 s while the GPS provider is off) so the daemon gets data even after a restart.
  * 
  * Start via: am start-foreground-service -n com.overdrive.app/.services.LocationSidecarService
  */
@@ -204,6 +204,8 @@ public class LocationSidecarService extends Service implements LocationListener 
         periodicSender = new Runnable() {
             @Override
             public void run() {
+                boolean slow = slowKeepAlive(System.currentTimeMillis());
+                slowNow = slow;
                 sendGpsViaTcp();
 
                 // Poll the provider's last-known fix and process it. Our own 1s
@@ -227,7 +229,7 @@ public class LocationSidecarService extends Service implements LocationListener 
                 // fix-staleness cutoff, so a fallback still lands in time.
                 boolean callbacksStale =
                         (System.currentTimeMillis() - lastCallbackFixAtMs) > CALLBACK_STALE_MS;
-                if (callbacksStale && permissionGranted && locationManager != null) {
+                if (callbacksStale && !slow && permissionGranted && locationManager != null) {
                     try {
                         Location lastGps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
                         if (lastGps != null) {
@@ -251,12 +253,61 @@ public class LocationSidecarService extends Service implements LocationListener 
                 // trip track. 1s makes GpsMonitor ~1Hz. Still well under RoadSense's
                 // 5s fix-staleness cutoff; CPU/IPC cost of a localhost write + one
                 // file cache per second is negligible (was 2s originally).
-                handler.postDelayed(this, 1000);
+                // GPS provider off (the head unit sets location_mode=0 with the car off) and no fix for
+                // a while: nothing new can arrive, so the keep-alive slows to SLOW_SEND_MS.
+                handler.postDelayed(this, slow ? SLOW_SEND_MS : 1000);
             }
         };
         handler.postDelayed(periodicSender, 5000);
     }
     
+    /**
+     * Whether the keep-alive may slow down: no GPS callback for SLOW_AFTER_QUIET_MS, no re-arm grace,
+     * and the GPS provider reads disabled (read at most every SLOW_SEND_MS; any error means 1 s).
+     * Worker thread only.
+     */
+    private boolean slowKeepAlive(long now) {
+        if (!permissionGranted || locationManager == null
+                || !quietLongEnough(now, lastCallbackFixAtMs, fastUntilMs)) {
+            return false;
+        }
+        if (now - providerReadAtMs >= SLOW_SEND_MS || now < providerReadAtMs) {
+            providerReadAtMs = now;
+            try {
+                gpsProviderOff = !locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+            } catch (Exception e) {
+                gpsProviderOff = false;
+            }
+        }
+        return gpsProviderOff;
+    }
+
+    static boolean quietLongEnough(long now, long lastCallbackFixAtMs, long fastUntilMs) {
+        return now >= fastUntilMs && now - lastCallbackFixAtMs > SLOW_AFTER_QUIET_MS;
+    }
+
+    /**
+     * Back to 1 s for FAST_GRACE_MS; a slow keep-alive's next pass moves to {@code sendInMs}. On every
+     * daemon start (GpsMonitor.start starts this service) Safe Location needs a fix at once, so the old
+     * socket, which may point at the dead daemon, is dropped first; the provider coming back does the
+     * same. A failed write re-arms with 1 s. Any thread.
+     */
+    private void rearmFastSends(long sendInMs) {
+        fastUntilMs = System.currentTimeMillis() + FAST_GRACE_MS;
+        android.os.Handler h = handler;
+        if (h == null) return;
+        h.post(() -> {
+            gpsProviderOff = false;
+            if (sendInMs == 0) closeIpcSocket();
+            Runnable sender = periodicSender;
+            if (slowNow && sender != null) {
+                slowNow = false;
+                h.removeCallbacks(sender);
+                h.postDelayed(sender, sendInMs);
+            }
+        });
+    }
+
     private boolean hasLocationPermission() {
         return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) 
                 == PackageManager.PERMISSION_GRANTED ||
@@ -599,6 +650,16 @@ public class LocationSidecarService extends Service implements LocationListener 
      *  getLastKnownLocation fallback re-engages. Under RoadSense's 5s
      *  fix-staleness cutoff so a fallback fix still arrives in time. */
     private static final long CALLBACK_STALE_MS = 3_000;
+
+    // Slow keep-alive while the GPS provider is off. SLOW_SEND_MS must stay well under the daemon's
+    // 30 s IPC read timeout (SurveillanceIpcServer) and GpsMonitor's 30 s isStale.
+    static final long SLOW_SEND_MS = 10_000;
+    static final long SLOW_AFTER_QUIET_MS = 30_000;
+    static final long FAST_GRACE_MS = 30_000;
+    private volatile long fastUntilMs = 0;
+    private volatile boolean slowNow = false;  // written by the sender pass, read by rearmFastSends
+    private long providerReadAtMs = 0;         // worker thread only
+    private boolean gpsProviderOff = false;    // worker thread only
     private long lastCacheWriteAtMs = 0;
 
     /**
@@ -769,7 +830,11 @@ public class LocationSidecarService extends Service implements LocationListener 
     private void writeGpsWithReconnect(byte[] payload, boolean allowReconnect) {
         try {
             if (ipcSocket == null) {
-                if (!allowReconnect || !openIpcSocket()) return;
+                if (!allowReconnect) return;
+                if (!openIpcSocket()) {
+                    rearmFastSends(1000);
+                    return;
+                }
             }
             ipcOut.write(payload);
             ipcOut.flush();
@@ -778,8 +843,10 @@ public class LocationSidecarService extends Service implements LocationListener 
             // regardless). Skipping the read removes a per-fix round-trip wait.
         } catch (java.net.ConnectException e) {
             closeIpcSocket();  // daemon not up — expected on startup, drop fix
+            rearmFastSends(1000);
         } catch (Exception e) {
             closeIpcSocket();
+            rearmFastSends(1000);
             if (allowReconnect) writeGpsWithReconnect(payload, false);
         }
     }
@@ -813,6 +880,7 @@ public class LocationSidecarService extends Service implements LocationListener 
     @Override
     public void onProviderEnabled(String provider) {
         Log.i(TAG, "Provider enabled: " + provider);
+        rearmFastSends(0);
     }
 
     @Override
@@ -823,6 +891,7 @@ public class LocationSidecarService extends Service implements LocationListener 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "Service started");
+        rearmFastSends(0);
         // "Vehicle ON only" parked-shutdown gate: if the stack was terminated for the
         // parked window, this sidecar (1Hz GPS→IPC loop to the now-dead CameraDaemon)
         // must not keep running/respawning. Self-stop and stay down until ACC-on recovery

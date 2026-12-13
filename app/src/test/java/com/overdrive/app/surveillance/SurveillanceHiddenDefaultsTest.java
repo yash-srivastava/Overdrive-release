@@ -64,6 +64,7 @@ public class SurveillanceHiddenDefaultsTest {
             "screenDeterrentDurationSeconds", "screenDeterrentMessage",
             "deterrentTrigger", "deterrentZone", "deterrentScheduleEnabled",
             "deterrentScheduleStartMin", "deterrentScheduleEndMin", "impactSensitivity",
+            "keepUsbPowerOnAccOff", "screenDeterrentEnabled", "impactDetection", "impactDeterrentAction",
     };
 
     @Test
@@ -251,6 +252,9 @@ public class SurveillanceHiddenDefaultsTest {
         for (String key : SURVEILLANCE_SECTION_KEYS) {
             v.put(key, surv.has(key) ? surv.get(key) : handlerFallback(handler, key));
         }
+        // The schedule switch is read from the saved section through a separate local (survCfg).
+        v.put("scheduleEnabled", surv.has("scheduleEnabled") ? surv.get("scheduleEnabled")
+                : optFallback(handler, "survCfg", "scheduleEnabled"));
         v.put("bluetoothKeepAlive", BluetoothKeepAlivePolicy.enabled(root));
 
         // assistOff.* comes from the vehicle section's assistOff* keys.
@@ -270,6 +274,7 @@ public class SurveillanceHiddenDefaultsTest {
         sentry(v, handler, "detectionZone", "sentryConfig.getDetectionZone()", c.getDetectionZone());
         sentry(v, handler, "loiteringTime", "sentryConfig.getLoiteringTimeSeconds()", c.getLoiteringTimeSeconds());
         sentry(v, handler, "approachTrigger", "sentryConfig.getApproachTriggerSeconds()", c.getApproachTriggerSeconds());
+        sentry(v, handler, "criticalDwell", "sentryConfig.getCriticalDwellSeconds()", c.getCriticalDwellSeconds());
         sentry(v, handler, "shadowFilter", "sentryConfig.getShadowFilterMode()", c.getShadowFilterMode());
         sentry(v, handler, "motionSalienceEnabled", "sentryConfig.isMotionSalienceEnabled()", c.isMotionSalienceEnabled());
         sentry(v, handler, "discardEmptyBrightMotionEvents", "sentryConfig.isDiscardEmptyBrightMotionEvents()",

@@ -1,0 +1,14 @@
+  Display: mDisplayId=0 rootTasks=2
+    init=1920x1080 240dpi mMinSizeOfResizeableTaskDp=220 cur=1920x1080 app=1920x1080 rng=1080x1080-1920x1920
+    mTopFullscreenOpaqueWindowState=Window{b98a9d9 u0 com.overdrive.app/com.overdrive.app.ui.MainActivity}
+    mTopIsFullscreen=false
+        InsetsSource type=ITYPE_STATUS_BAR frame=[0,0][1920,36] visible=true insetsRoundedCornerFrame=false
+        InsetsSource type=ITYPE_TOP_MANDATORY_GESTURES frame=[0,0][1920,36] visible=true insetsRoundedCornerFrame=false
+        InsetsSource type=ITYPE_BOTTOM_MANDATORY_GESTURES frame=[0,990][1920,1080] visible=true insetsRoundedCornerFrame=false
+        InsetsSource type=ITYPE_TOP_TAPPABLE_ELEMENT frame=[0,0][1920,36] visible=true insetsRoundedCornerFrame=false
+        InsetsSource type=ITYPE_BOTTOM_TAPPABLE_ELEMENT frame=[0,990][1920,1080] visible=true insetsRoundedCornerFrame=false
+        InsetsSource type=ITYPE_IME frame=[0,0][0,0] visible=false insetsRoundedCornerFrame=false
+        InsetsSource type=ITYPE_EXTRA_NAVIGATION_BAR frame=[0,990][1920,1080] visible=true insetsRoundedCornerFrame=true
+      ITYPE_STATUS_BAR -> Window{c4a478c u0 com.overdrive.app/com.overdrive.app.ui.MainActivity}
+      WindowContainerInsetsSourceProvider
+        mSource=InsetsSource type=ITYPE_STATUS_BAR frame=[0,0][1920,36] visible=true insetsRoundedCornerFrame=false

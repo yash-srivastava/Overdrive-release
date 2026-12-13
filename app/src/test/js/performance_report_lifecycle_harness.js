@@ -16,6 +16,12 @@ function fixture(tab, hidden = false, hash = '') {
     const document = {
         hidden,
         addEventListener: (name, fn) => { docEvents[name] = fn; },
+        getElementById: id => {
+            if (id === 'voltageChartCard') {
+                return { scrollIntoView: () => calls.push('scroll12v') };
+            }
+            return null;
+        },
         querySelector: selector => {
             if (selector === '.bottom-tabs .bottom-tab.is-active[data-tab-target]') {
                 return { getAttribute: () => active };
@@ -153,6 +159,11 @@ async function main() {
     await cancelled.resolveSoh(); cancelled.expect([], 1);
     cancelled.select('battery'); cancelled.expect(['soc', 'battery', 'soh'], 3);
     await cancelled.resolveSoh(); cancelled.expect([], 3);
+
+    const batt12v = fixture('data', false, '#batt12v');
+    await batt12v.perf.init(); batt12v.flushInit();
+    batt12v.expect(['soc', 'battery', 'soh', 'scroll12v'], 3);
+
     await lateBatteryHealthDoesNotStartHiddenHvRequest();
     console.log('Performance report lifecycle: all assertions passed');
 }

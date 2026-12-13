@@ -358,8 +358,10 @@ class DaemonLauncher(
             "    [ -w \"\$LOG_FILE\" ] || rm -f \"\$LOG_FILE\" 2>/dev/null",
             "    LOG_SZ=\$(stat -c%s \"\$LOG_FILE\" 2>/dev/null || echo 0)",
             // Every (re)start archives what the last run wrote, so no restart, crash or
-            // redeploy loses the log history.
-            "    if [ \"\$LOG_SZ\" -gt 0 ]; then",
+            // redeploy loses the log history. A log under LOG_ARCHIVE_MIN_BYTES stays in place
+            // and the next run appends to it (#1911: a daemon that exits at once, e.g. on the
+            // singleton lock, left one near-empty .log.gz per retry minute).
+            "    if [ \"\$LOG_SZ\" -ge $LOG_ARCHIVE_MIN_BYTES ]; then",
             *logArchiveBeforeStartLines("      ").toTypedArray(),
             "    fi",
             "  fi"
@@ -370,6 +372,8 @@ class DaemonLauncher(
         // stored there would otherwise push the folder over the cap and delete every archive.
         const val LOG_ARCHIVE_DAYS = 3
         const val LOG_ARCHIVE_MAX_KB = 307_200   // 300 MB for the daemon archives together
+        /** A log smaller than this is not archived before a (re)start; the next run appends. */
+        const val LOG_ARCHIVE_MIN_BYTES = 4_096L
 
         /** Sets `$LOG_GZIP` to 1 or 0, once per shell: toybox on API 28 head units has no gzip. */
         private fun gzipProbeLine(): String =
@@ -412,7 +416,8 @@ class DaemonLauncher(
         ) + logTruncateLines().map { "  $it" } + listOf("fi") + logPruneLines()).map { indent + it }
 
         /**
-         * Before a daemon (re)start, while it is not running (needs `$LOG_SZ` > 0): move the last
+         * Before a daemon (re)start, while it is not running (needs `$LOG_SZ`, called only from
+         * [LOG_ARCHIVE_MIN_BYTES] up, so a near-empty log is left to be appended to): move the last
          * run's log aside to logs/<name>-<stamp>.log and gzip that copy in the background, so the
          * daemon starts at once. If the gzip fails, the copy becomes the .1 file. Without gzip: as
          * before, the .1 copy and truncate, only past [LOG_MAX_BYTES].

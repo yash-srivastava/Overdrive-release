@@ -50,7 +50,34 @@ public final class RecordingEngine {
     }
 
     public static boolean defaultIsCpu() {
-        return isLegacyCpuReaderHeadUnit();
+        try {
+            return defaultIsCpu(android.os.Build.PRODUCT, android.os.Build.DEVICE,
+                isLegacyCpuReaderHeadUnit(), windshieldConfigured());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * #2039 follow-up: a D50F only defaults to the CPU engine while no windshield view is
+     * configured. With camera 0 running too, the CPU copy maxed the D50F (about 8 fps, 1 s
+     * freezes on a drive), so it keeps the GPU engine it had before #2040. DiLink 3 is unchanged.
+     */
+    static boolean defaultIsCpu(String product, String device, boolean legacyCpuReader,
+            boolean windshieldConfigured) {
+        if (isDiLink3HeadUnit(product, device)) return true;
+        return legacyCpuReader && !windshieldConfigured;
+    }
+
+    /** recording.dashcamUseWindshield is on (the CPU engine only records with the car on). */
+    static boolean windshieldConfigured() {
+        try {
+            org.json.JSONObject rec = com.overdrive.app.config.UnifiedConfigManager
+                .loadConfig().optJSONObject("recording");
+            return rec != null && rec.optBoolean("dashcamUseWindshield", false);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**

@@ -15,13 +15,21 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * TCP Command Server - handles JSON commands from CameraDaemonClient.
  * Listens on localhost:19876 for security.
  */
 public class TcpCommandServer {
+
+    /** The commands the shell UID may send: the DiLink 5 dashcam probe's shutdown, and read-only checks. */
+    static final Set<String> SHELL_COMMANDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "shutdown", "status", "ping")));
 
     private final int port;
     private ServerSocket serverSocket;
@@ -55,7 +63,6 @@ public class TcpCommandServer {
                 while (running && CameraDaemon.isRunning() && !serverSocket.isClosed()) {
                     try {
                         Socket client = serverSocket.accept();
-                        CameraDaemon.log("TCP client connected: " + client.getRemoteSocketAddress());
                         new Thread(() -> handleClient(client), "TcpClient-" + System.currentTimeMillis()).start();
                     } catch (java.net.SocketException e) {
                         if (running) {
@@ -119,15 +126,48 @@ public class TcpCommandServer {
 
     private void handleClient(Socket client) {
         try {
+            // The main app may send every command and the shell UID only SHELL_COMMANDS; any other
+            // app, or a UID that cannot be read, is closed at once, as on the IPC port.
+            int peerUid = PeerUid.of(client);
+            IpcCallerPolicy.Caller caller = IpcCallerPolicy.callerOf(peerUid);
+            if (caller == IpcCallerPolicy.Caller.REFUSED) {
+                if (IpcCallerPolicy.logNow(peerUid, "tcp-connect", System.currentTimeMillis())) {
+                    CameraDaemon.log("WARN: TCP refused a connection from uid "
+                            + (peerUid == PeerUid.UNKNOWN ? "unknown" : String.valueOf(peerUid))
+                            + ": not OverDrive's app or shell (logged once a minute)");
+                }
+                return;
+            }
+            CameraDaemon.log("TCP client connected: " + client.getRemoteSocketAddress() + " uid " + peerUid);
             BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream()));
             PrintWriter writer = new PrintWriter(new OutputStreamWriter(client.getOutputStream()), true);
 
             String line;
             while ((line = reader.readLine()) != null) {
-                CameraDaemon.log("TCP received: " + line);
-                
+                // A page in the app's own WebView posting here is never a command: close.
+                if (SurveillanceIpcServer.looksLikeHttpRequest(line)) {
+                    if (IpcCallerPolicy.logNow(peerUid, "tcp-http", System.currentTimeMillis())) {
+                        CameraDaemon.log("WARN: TCP closed an HTTP request from uid " + peerUid
+                                + " (logged once a minute)");
+                    }
+                    break;
+                }
+
                 try {
                     JSONObject cmd = new JSONObject(line);
+                    String action = cmd.optString("cmd", "");
+                    if (caller == IpcCallerPolicy.Caller.SHELL && !SHELL_COMMANDS.contains(action)) {
+                        if (IpcCallerPolicy.logNow(peerUid, "tcp-shell-cmd", System.currentTimeMillis())) {
+                            CameraDaemon.log("WARN: TCP refused " + forLog(action, 64) + " from uid " + peerUid
+                                    + ": not a command OverDrive's tools send (logged once a minute)");
+                        }
+                        JSONObject denied = new JSONObject();
+                        denied.put("status", "error");
+                        denied.put("message", "Not permitted for this caller");
+                        writer.println(denied.toString());
+                        continue;
+                    }
+                    CameraDaemon.log("TCP received: " + forLog(line, 200));
                     JSONObject response = processCommand(cmd);
                     writer.println(response.toString());
                 } catch (Exception e) {
@@ -142,6 +182,12 @@ public class TcpCommandServer {
         } finally {
             try { client.close(); } catch (Exception e) {}
         }
+    }
+
+    /** {@code text} for a log line: at most {@code max} characters, control characters replaced. */
+    static String forLog(String text, int max) {
+        if (text.length() > max) text = text.substring(0, max) + "...";
+        return text.replaceAll("\\p{Cc}", "?");
     }
 
     private JSONObject processCommand(JSONObject cmd) throws Exception {

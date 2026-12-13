@@ -165,12 +165,15 @@ public class GlobalProxyDaemon {
         return LOCALHOST();
     }
 
-    private static void createSingboxConfig() throws IOException {
-        // Use /data/local/tmp/ since UID 1000 can't write to /data/system/ (SELinux)
-        String configPath = SINGBOX_CONFIG();
+    /**
+     * sing-box config. Loopback destinations hit the block outbound before any other rule: this
+     * proxy is for internet egress, local services are reached directly. A block outbound, not a
+     * rule action, so it parses wherever the legacy inbound "sniff" field below does.
+     * Also used by SingboxLauncher, the ADB fallback start path, so both paths run this one config.
+     */
+    public static String buildConfig() {
         String logPath = SINGBOX_LOG();
-
-        String config = "{\n" +
+        return "{\n" +
                 "  \"log\": { \"level\": \"warn\", \"timestamp\": true, \"output\": \"" + logPath + "\" },\n" +
                 "  \"dns\": {\n" +
                 "    \"servers\": [\n" +
@@ -207,15 +210,23 @@ public class GlobalProxyDaemon {
                 "        }\n" +
                 "      }\n" +
                 "    },\n" +
-                "    { \"type\": \"" + OUTBOUND_DIRECT() + "\", \"tag\": \"" + OUTBOUND_DIRECT() + "\" }\n" +
+                "    { \"type\": \"" + OUTBOUND_DIRECT() + "\", \"tag\": \"" + OUTBOUND_DIRECT() + "\" },\n" +
+                "    { \"type\": \"block\", \"tag\": \"block\" }\n" +
                 "  ],\n" +
                 "  \"route\": {\n" +
                 "    \"rules\": [\n" +
+                "      { \"ip_cidr\": [\"127.0.0.0/8\", \"::1/128\"], \"outbound\": \"block\" },\n" +
                 "      { \"protocol\": \"dns\", \"outbound\": \"" + OUTBOUND_PROXY() + "\" },\n" +
-                "      { \"ip_cidr\": [\"127.0.0.0/8\", \"10.0.0.0/8\", \"192.168.0.0/16\", \"172.16.0.0/12\"], \"outbound\": \"" + OUTBOUND_DIRECT() + "\" }\n" +
+                "      { \"ip_cidr\": [\"10.0.0.0/8\", \"192.168.0.0/16\", \"172.16.0.0/12\"], \"outbound\": \"" + OUTBOUND_DIRECT() + "\" }\n" +
                 "    ]\n" +
                 "  }\n" +
                 "}";
+    }
+
+    private static void createSingboxConfig() throws IOException {
+        // Use /data/local/tmp/ since UID 1000 can't write to /data/system/ (SELinux)
+        String configPath = SINGBOX_CONFIG();
+        String config = buildConfig();
         
         log("Writing config to " + configPath + "...");
         

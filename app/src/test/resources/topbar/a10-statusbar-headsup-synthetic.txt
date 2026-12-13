@@ -1,0 +1,31 @@
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #1 Window{7d1aa85 u0 StatusBar}:
+    mDisplayId=0 stackId=0 mSession=Session{1f2281 506:u0a10100} mClient=android.os.BinderProxy@1468cef
+    mOwnerUid=10100 mShowToOwnerOnly=false package=com.android.systemui appop=NONE
+    mAttrs={(0,0)(fillxfill) gr=TOP CENTER_VERTICAL sim={adjust=resize} layoutInDisplayCutoutMode=always ty=STATUS_BAR fmt=TRANSLUCENT
+      fl=NOT_FOCUSABLE NOT_TOUCH_MODAL TOUCHABLE_WHEN_WAKING WATCH_OUTSIDE_TOUCH SPLIT_TOUCH HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS
+      pfl=COLOR_SPACE_AGNOSTIC}
+    Requested w=1920 h=948 mLayoutSeq=54
+    mBaseLayer=171000 mSubLayer=0    mToken=WindowToken{9d503fc android.os.BinderProxy@b63a5ce}
+    mViewVisibility=0x0 mHaveFrame=true mObscured=false
+    mSeq=0 mSystemUiVisibility=0x0
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+    Frames: containing=[0,0][1920,948] parent=[0,0][1920,948]
+        display=[0,0][1920,948] overscan=[0,0][1920,876]
+        content=[0,0][1920,36] visible=[0,0][1920,36]
+        decor=[0,0][0,0]
+        outset=[0,0][1920,876]
+    mFrame=[0,0][1920,948] last=[0,0][1920,948]
+     cutout=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}} last=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}}
+    Cur insets: overscan=[0,0][0,72] content=[0,0][0,0] visible=[0,0][0,0] stable=[0,0][0,0] outsets=[0,0][0,0]    Lst insets: overscan=[0,0][0,72] content=[0,0][0,0] visible=[0,0][0,0] stable=[0,0][0,0] outset=[0,0][0,0]
+     surface=[0,0][0,0]
+    WindowStateAnimator{fe24954 StatusBar}:
+      mSurface=Surface(name=StatusBar)/@0xa900fd
+      Surface: shown=true layer=0 alpha=1.0 rect=(0.0,0.0) 1920 x 36 transform=(1.0, 0.0, 1.0, 0.0)
+      mDrawState=HAS_DRAWN       mLastHidden=false
+      mSystemDecorRect=[0,0][1920,36] mLastClipRect=[0,0][1920,36]
+    mLastFreezeDuration=+7s524ms
+    mForceSeamlesslyRotate=false seamlesslyRotate: pending=null finishedFrameNumber=0
+    isOnScreen=true
+    isVisible=true

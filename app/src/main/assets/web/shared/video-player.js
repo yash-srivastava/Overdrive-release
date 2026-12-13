@@ -144,21 +144,23 @@
                         </svg>
                     </button>
                 </div>
-                <!-- Must list exactly what handlePlayerKey + the page keydown handler do. -->
-                <details class="video-shortcuts" id="videoShortcuts">
-                    <summary data-i18n="events.shortcuts_title">Keyboard shortcuts</summary>
-                    <dl>
-                        <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd data-i18n="events.shortcut_play_pause">Play or pause</dd>
-                        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="events.shortcut_seek_5">Back or forward 5 s</dd>
-                        <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd data-i18n="events.shortcut_seek_10">Back or forward 10 s</dd>
-                        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd data-i18n="events.shortcut_speed">Slower or faster</dd>
-                        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd data-i18n="events.shortcut_volume">Volume up or down</dd>
-                        <dt><kbd>Shift</kbd>+<kbd>P</kbd> <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd data-i18n="events.shortcut_prev_next">Previous or next recording</dd>
-                        <dt><kbd>0</kbd>–<kbd>4</kbd></dt><dd data-i18n="events.shortcut_cameras">All cameras, front, right, rear, left</dd>
-                        <dt><kbd>F</kbd></dt><dd data-i18n="events.shortcut_fullscreen">Fullscreen</dd>
-                        <dt><kbd>Esc</kbd></dt><dd data-i18n="events.shortcut_close">Close the player</dd>
-                    </dl>
-                </details>
+                <div class="video-disclosures">
+                    <!-- Must list exactly what handlePlayerKey + the page keydown handler do. -->
+                    <details class="video-shortcuts" id="videoShortcuts">
+                        <summary data-i18n="events.shortcuts_title">Keyboard shortcuts</summary>
+                        <dl>
+                            <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd data-i18n="events.shortcut_play_pause">Play or pause</dd>
+                            <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="events.shortcut_seek_5">Back or forward 5 s</dd>
+                            <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd data-i18n="events.shortcut_seek_10">Back or forward 10 s</dd>
+                            <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd data-i18n="events.shortcut_speed">Slower or faster</dd>
+                            <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd data-i18n="events.shortcut_volume">Volume up or down</dd>
+                            <dt><kbd>Shift</kbd>+<kbd>P</kbd> <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd data-i18n="events.shortcut_prev_next">Previous or next recording</dd>
+                            <dt><kbd>0</kbd>–<kbd>4</kbd></dt><dd data-i18n="events.shortcut_cameras">All cameras, front, right, rear, left</dd>
+                            <dt><kbd>F</kbd></dt><dd data-i18n="events.shortcut_fullscreen">Fullscreen</dd>
+                            <dt><kbd>Esc</kbd></dt><dd data-i18n="events.shortcut_close">Close the player</dd>
+                        </dl>
+                    </details>
+                </div>
             </div>
             <div class="video-details">
                 <div class="video-meta">

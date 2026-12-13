@@ -1005,6 +1005,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      * The head unit can hand MapLibre a new surface before its buffer size lands (Adreno "Invalid width or height:
      * W = 0, H = 0"), leaving depth/stencil unusable: the clear colour and puck draw, every tile stays blank until a
      * resize. Re-sending the size shortly after makes MapLibre rebuild its EGL surface, as the old auto-keyboard did.
+     *
+     * The size goes to the render thread, which takes it on its next pass and rebuilds the surface there. Sent from the
+     * main thread, MapLibre waited for a whole new frame, and right after a start or a wake that frame is the slow one
+     * (shaders, uploads): this process's main thread, which the cluster HUD's window shares, stood still that long.
      */
     private var glSurface: android.view.SurfaceView? = null
     private var glSurfaceFormat = android.graphics.PixelFormat.TRANSPARENT
@@ -1013,9 +1017,19 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed || mapStopped) return@Runnable
         val frame = sv.holder.surfaceFrame
         if (sv.holder.surface?.isValid != true || frame.width() <= 0 || frame.height() <= 0) return@Runnable
+        val format = glSurfaceFormat
+        val w = frame.width()
+        val h = frame.height()
         try {
-            (sv as android.view.SurfaceHolder.Callback).surfaceChanged(sv.holder, glSurfaceFormat, frame.width(), frame.height())
-            Log.d("RoadSenseMap", "GL surface rebuilt ${frame.width()}x${frame.height()}")
+            mapView.queueEvent {
+                try {
+                    // On the render thread MapLibre records the size and returns; its next pass rebuilds the surface.
+                    (sv as android.view.SurfaceHolder.Callback).surfaceChanged(sv.holder, format, w, h)
+                } catch (t: Throwable) {
+                    Log.w("RoadSenseMap", "GL surface rebuild failed: ${t.javaClass.simpleName}")
+                }
+            }
+            Log.d("RoadSenseMap", "GL surface rebuild queued ${w}x${h}")
         } catch (t: Throwable) {
             Log.w("RoadSenseMap", "GL surface rebuild failed: ${t.javaClass.simpleName}")
         }
@@ -1786,12 +1800,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             else -> null
         },
         shownByHome = shownByHome,
-        homeNight = com.overdrive.app.overlay.HomeFront.look(),
+        homeNight = homeLook.look(com.overdrive.app.overlay.HomeFront.look()),
         appNight = appNight(),
     )
 
     /** OverDrive's home shows this map outside its own window: one of its panes, or a layout slot (not the cluster mirror). */
     private val shownByHome: Boolean get() = this is RoadSensePaneMapActivity || this is RoadSenseLayoutMapActivity
+
+    /** The home's look as it last said it, kept while a restarting home says nothing (see [MapDayNight.HomeLook]). */
+    private val homeLook = MapDayNight.HomeLook()
 
     /** The app's own day/night: AppCompatDelegate's runtime mode, then the Configuration uiMode fallback. */
     private fun appNight(): Boolean {

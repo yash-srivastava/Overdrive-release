@@ -123,7 +123,11 @@ public final class VehicleSnapshot implements Parcelable {
     public int acc;
     /** POWER_* or UNKNOWN. */
     public int powerLevel;
-    /** Signed high-voltage pack power: positive while drawing, negative while regenerating or charging. */
+    /**
+     * Signed high-voltage pack power: positive while drawing, negative while regenerating or charging. DiLink 3/4 have
+     * no pack reading: there it is the engine device's, a battery-electric car's bus power or a plug-in hybrid's drive
+     * power (its cluster's figure).
+     */
     public float packPowerKw;
     /**
      * lv2-drive2: the brakes are on (the pedal is pressed, or the stop lamps are lit), as Custom Layouts reads them;
@@ -217,6 +221,14 @@ public final class VehicleSnapshot implements Parcelable {
      * and passenger), or {@link #UNKNOWN} (not reported, or the car is off).
      */
     public int climateZones;
+    /**
+     * seatcaps (appended on the wire): whether each front seat has a heater, as the car tells core: YES, NO (the car
+     * says it has none, consistently while on), or UNKNOWN (not known yet, or an older core). Indexed SEAT_DRIVER,
+     * SEAT_PASSENGER.
+     */
+    public final int[] seatHeatFitted = new int[2];
+    /** seatcaps (appended on the wire): the same for each front seat's ventilation. */
+    public final int[] seatVentFitted = new int[2];
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -338,6 +350,7 @@ public final class VehicleSnapshot implements Parcelable {
             airDirection = UNKNOWN; fill(seatHeat, UNKNOWN); fill(seatVent, UNKNOWN); steeringHeat = UNKNOWN;
             defrostFront = UNKNOWN; defrostRear = UNKNOWN; cabinTempC = Float.NaN; outsideTempC = Float.NaN;
             pm25In = UNKNOWN; pm25Out = UNKNOWN; climateZones = UNKNOWN;
+            fill(seatHeatFitted, UNKNOWN); fill(seatVentFitted, UNKNOWN); // seatcaps
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -399,6 +412,8 @@ public final class VehicleSnapshot implements Parcelable {
             steeringHeat = o.steeringHeat; defrostFront = o.defrostFront; defrostRear = o.defrostRear;
             cabinTempC = o.cabinTempC; outsideTempC = o.outsideTempC; pm25In = o.pm25In; pm25Out = o.pm25Out;
             climateZones = o.climateZones;
+            System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
+            System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -471,7 +486,8 @@ public final class VehicleSnapshot implements Parcelable {
                 || airDirection != o.airDirection || !same(seatHeat, o.seatHeat) || !same(seatVent, o.seatVent)
                 || steeringHeat != o.steeringHeat || defrostFront != o.defrostFront || defrostRear != o.defrostRear
                 || !same(cabinTempC, o.cabinTempC) || !same(outsideTempC, o.outsideTempC) || pm25In != o.pm25In
-                || pm25Out != o.pm25Out || climateZones != o.climateZones) {
+                || pm25Out != o.pm25Out || climateZones != o.climateZones
+                || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted)) { // seatcaps
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -574,6 +590,7 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeInt(steeringHeat); p.writeInt(defrostFront); p.writeInt(defrostRear);
                 p.writeFloat(cabinTempC); p.writeFloat(outsideTempC); p.writeInt(pm25In); p.writeInt(pm25Out);
                 p.writeInt(climateZones); // appended
+                ParcelGroups.writeInts(p, seatHeatFitted); ParcelGroups.writeInts(p, seatVentFitted); // seatcaps: appended
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -650,6 +667,8 @@ public final class VehicleSnapshot implements Parcelable {
                 outsideTempC = ParcelGroups.readFloat(p, end, n); pm25In = ParcelGroups.readInt(p, end, u);
                 pm25Out = ParcelGroups.readInt(p, end, u);
                 climateZones = ParcelGroups.readInt(p, end, u);
+                // seatcaps: appended; an older writer leaves them unknown
+                ParcelGroups.readInts(p, end, seatHeatFitted, u); ParcelGroups.readInts(p, end, seatVentFitted, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
