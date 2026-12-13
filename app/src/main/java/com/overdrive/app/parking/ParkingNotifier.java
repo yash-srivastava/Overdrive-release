@@ -165,13 +165,13 @@ public final class ParkingNotifier {
         // The SoC suffix only when the gauge itself moved: the BMS kWh can show a
         // real draw while the whole-percent SoC sits flat, and "(−0% SoC)" is noise.
         String socPart = Double.isNaN(soc) || Math.abs(soc) < ParkingSession.MIN_SOC_DELTA_PERCENT ? ""
-                : " " + msg("parking.notify.energy_soc_delta", "({0}% SoC)",
+                : " " + msg("parking.notify.energy_soc_delta", "({0}% battery)",
                         (soc > 0 ? "+" : "−") + fmtSoc(loc, Math.abs(soc)));
         if (Double.isNaN(kwh)) {
             // SoC moved but no kWh from either channel (pack capacity unknown).
             return charged
-                    ? msg("parking.notify.energy_charged_soc", "+{0}% SoC (charged)", fmtSoc(loc, Math.abs(soc)))
-                    : msg("parking.notify.energy_used_soc", "−{0}% SoC", fmtSoc(loc, Math.abs(soc)));
+                    ? msg("parking.notify.energy_charged_soc", "+{0}% battery (charged)", fmtSoc(loc, Math.abs(soc)))
+                    : msg("parking.notify.energy_used_soc", "−{0}% battery", fmtSoc(loc, Math.abs(soc)));
         }
         // "≈" leads for the SoC-derived estimate and the sign follows it:
         // "≈+0.66 kWh charged", "+9.85 kWh charged", "1.24 kWh used".
