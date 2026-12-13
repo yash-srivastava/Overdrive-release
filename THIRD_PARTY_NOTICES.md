@@ -19,7 +19,7 @@ own license — those licenses, not MIT, govern those components.
 
 | Component | Upstream | License |
 |-----------|----------|---------|
-| YOLO11n (`yolo11n.tflite`) | https://github.com/ultralytics/ultralytics | **AGPL-3.0** |
+| YOLO26n (`yolo26n.tflite`, 640×480 export) | https://github.com/ultralytics/ultralytics | **AGPL-3.0** |
 
 ## Native libraries linked into the app
 
@@ -93,7 +93,7 @@ The following components were modified from their upstream sources:
 
 ## Corresponding source (copyleft components)
 
-**sing-box** is licensed under **GPL-3.0-or-later** and **YOLO11n** under **AGPL-3.0**.
+**sing-box** is licensed under **GPL-3.0-or-later** and **YOLO26n** under **AGPL-3.0**.
 Their complete corresponding source (including any modifications, if applicable) is
 available from the upstream projects linked above.
 

@@ -1210,7 +1210,7 @@ public class SurveillanceEngineGpu {
         }
     }
     
-    // Foveated AI cropping: high-res 640×640 crop from raw camera strip
+    // Foveated AI cropping: high-res 640×480 crop from raw camera strip
     private FoveatedCropper foveatedCropper = null;
     private int cameraTextureId = -1;  // OES texture for foveated crop
 
@@ -1283,9 +1283,16 @@ public class SurveillanceEngineGpu {
         // "500ms" staleness budget. 0 = unknown (legacy Result) — consumers
         // fall back to publish-time aging.
         final long captureNanos;
+        // Whether the window's top/bottom row sat ON the role (camera) edge —
+        // travels with the pixels like the affine; a box touching such a row
+        // is cut by the CAMERA, not the window, so the person proximity
+        // rescale must not apply to it.
+        final boolean topAtEdge;
+        final boolean bottomAtEdge;
         FoveatedSlot(byte[] rgb, long publishedNanos, int w, int h,
                      float mapAx, float mapBx, float mapAy, float mapBy,
-                     boolean hasAffine, long captureNanos) {
+                     boolean hasAffine, long captureNanos,
+                     boolean topAtEdge, boolean bottomAtEdge) {
             this.rgb = rgb;
             this.publishedNanos = publishedNanos;
             this.width = w;
@@ -1296,6 +1303,8 @@ public class SurveillanceEngineGpu {
             this.mapBy = mapBy;
             this.hasAffine = hasAffine;
             this.captureNanos = captureNanos;
+            this.topAtEdge = topAtEdge;
+            this.bottomAtEdge = bottomAtEdge;
         }
     }
     /** Stale threshold for slot results. ~500ms = ~15 frames at 30fps.
@@ -1318,7 +1327,7 @@ public class SurveillanceEngineGpu {
     private static final long FOVEATED_SEED_MAX_AGE_NANOS = 250_000_000L;
 
     // GL-thread service throttle. The cropper is double-buffered (async readback
-    // is non-blocking) but we still pay the 640×640 RGBA→RGB Y-flip on every
+    // is non-blocking) but we still pay the 640×480 RGBA→RGB Y-flip on every
     // call. Capping to one service call per ~150 ms keeps the encoder GL thread
     // well under its 33 ms (30 fps) / 66 ms (15 fps) per-frame budget even on
     // worst-case event frames. V2 motion runs at 10 Hz internally, so 150 ms
@@ -1728,10 +1737,10 @@ public class SurveillanceEngineGpu {
     // the AI thread between the reader's two reads could compose new
     // detections with the OLD height (or vice-versa). Re-audit caught a torn-
     // read window where mosaic detections (240-space) got read with a
-    // foveated frame-height (640) → reader assumed foveated FOV scaling →
-    // 3-5× distance overestimate intermittently. One atomic eliminates the
-    // window — the reader sees either the old YoloPublication or the new
-    // one, never a mix.
+    // foveated frame-height (then 640, now CROP_HEIGHT) → reader assumed
+    // foveated FOV scaling → 3-5× distance overestimate intermittently.
+    // One atomic eliminates the window — the reader sees either the old
+    // YoloPublication or the new one, never a mix.
     private final java.util.concurrent.atomic.AtomicReferenceArray<YoloPublication> lastYoloPublication =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(MotionPipelineV2.NUM_QUADRANTS);
 
@@ -1745,7 +1754,7 @@ public class SurveillanceEngineGpu {
         // True when the SOURCE pixels were a foveated crop (audit R5 / R4
         // coords #1): the M2 fix publishes affine-mapped quadrant-space
         // boxes (frameHeightPx=240) for foveated runs, which made the
-        // frameH>=640 isFoveated inference false and silently disabled the
+        // frameH>=CROP_HEIGHT isFoveated inference false and silently disabled the
         // tile-edge distance guard for exactly the detections it was added
         // for. Consumers needing "were these pixels foveated" read this
         // bit; consumers needing the coordinate SPACE keep frameHeightPx.
@@ -2094,7 +2103,7 @@ public class SurveillanceEngineGpu {
 
     /**
      * Set the foveated cropper for high-res AI inference.
-     * When set, YOLO runs on a 640×640 crop from the raw 5120×960 strip
+     * When set, YOLO runs on a 640×480 crop from the raw 5120×960 strip
      * instead of the 320×240 mosaic quadrant. Must be called from GL thread.
      *
      * @param cropper FoveatedCropper instance (initialized on GL thread)
@@ -2104,7 +2113,7 @@ public class SurveillanceEngineGpu {
         this.foveatedCropper = cropper;
         this.cameraTextureId = textureId;
         if (cropper != null && cropper.isInitialized()) {
-            logger.info("Foveated AI cropping enabled (640×640 from raw strip)");
+            logger.info("Foveated AI cropping enabled (640×480 from raw strip)");
         }
     }
 
@@ -2164,7 +2173,7 @@ public class SurveillanceEngineGpu {
      *
      * MUST be called on the GL thread that owns cameraTextureId.
      *
-     * Performance: each crop is ~3-8ms (FBO blit + glReadPixels of 640×640
+     * Performance: each crop is ~3-8ms (FBO blit + glReadPixels of 640×480
      * RGBA + Y-flip RGBA→RGB). Capped to one crop per render frame to keep
      * the per-frame budget predictable. If multiple quadrants request
      * simultaneously, they're serviced round-robin across consecutive
@@ -2249,7 +2258,7 @@ public class SurveillanceEngineGpu {
         FoveatedCropper.Result result = pending.result;
         // Deep-copy: cropper.rgb is borrowed internal storage and the next
         // service call overwrites it. Keep the copy outside cameraTextureLock
-        // so a 1.2 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
+        // so a 0.9 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
         byte[] copy = new byte[result.rgb.length];
         System.arraycopy(result.rgb, 0, copy, 0, result.rgb.length);
         // Publish pixels and their affine in one immutable slot swap.
@@ -2257,7 +2266,8 @@ public class SurveillanceEngineGpu {
                 copy, System.nanoTime(),
                 result.width, result.height,
                 result.mapAx, result.mapBx, result.mapAy, result.mapBy,
-                result.hasAffine(), result.captureNanos));
+                result.hasAffine(), result.captureNanos,
+                result.topAtEdge, result.bottomAtEdge));
     }
 
     private int foveatedRoundRobin = 0;
@@ -5547,14 +5557,14 @@ public class SurveillanceEngineGpu {
         lastAiTimeMs = now;
         
         // Determine crop dimensions and data source.
-        // If foveated cropper is available, extract a 640×640 window from the raw
+        // If foveated cropper is available, extract a 640×480 window from the raw
         // 5120×960 strip centered on the motion centroid. This gives YOLO ~4× more
         // pixels per object compared to the 320×240 mosaic quadrant.
         final int qW;
         final int qH;
         final byte[] cropData;
         // Foveated-pixel → 320×240 block-grid affine, paired with cropData when
-        // (and only when) cropData is a foveated 640×640 crop. Carried out of
+        // (and only when) cropData is a foveated 640×480 crop. Carried out of
         // the SAME atomic slot read as the rgb so bbox↔pixels stay coherent.
         // fovMapValid=false ⇒ mosaic path OR foveated-without-rect ⇒ consumer
         // keeps identity/fail-safe behavior (see line ~3413).
@@ -5565,6 +5575,9 @@ public class SurveillanceEngineGpu {
         // pixels is never pasted onto the CURRENT mosaic frame after the
         // subject has moved a full box-width.
         final long fovCaptureNanos;
+        // Whether the foveated window's top/bottom row sat ON the camera's
+        // own edge (true = safe default: never rescale person proximity).
+        final boolean fovTopAtEdge, fovBottomAtEdge;
 
         MotionPipelineV2.QuadrantResult motionResult = pipelineV2 != null ? pipelineV2.getResults()[quadrant] : null;
         
@@ -5588,7 +5601,7 @@ public class SurveillanceEngineGpu {
         // wants to refresh its template — which only happens once the
         // tracked person has been stationary long enough for the score to
         // drift, so by definition the subject is NOT moving and a 320×240
-        // mosaic crop carries enough detail. Doing the foveated 640×640
+        // mosaic crop carries enough detail. Doing the foveated 640×480
         // dance for it is pure cost: it forces a GL-thread hop while the
         // Adreno 610 is already saturated by the YOLO inference itself,
         // which produces the 296ms `acq` stall (and the 1500ms "Foveated
@@ -5604,7 +5617,7 @@ public class SurveillanceEngineGpu {
         } catch (Exception ignored) {}
 
         // CLOSE-SUBJECT WIDE-CROP GATE (detection FN fix). The foveated crop
-        // zooms a 640×640 window onto the motion centroid — great for a distant
+        // zooms a 640×480 window onto the motion centroid — great for a distant
         // subject that would otherwise be a handful of pixels, but WRONG for a
         // subject already physically close: the zoom clips the body to a
         // partial, heavily-fisheye-warped blob (torso/leg only) and YOLO, which
@@ -5662,8 +5675,8 @@ public class SurveillanceEngineGpu {
             FoveatedSlot fovSlot = pollFoveatedSlotFresh(quadrant);
             byte[] foveatedRgb = (fovSlot != null) ? fovSlot.rgb : null;
             if (foveatedRgb != null) {
-                qW = FoveatedCropper.CROP_SIZE;
-                qH = FoveatedCropper.CROP_SIZE;
+                qW = FoveatedCropper.CROP_WIDTH;
+                qH = FoveatedCropper.CROP_HEIGHT;
                 // Slot deep-copies on publish; the bytes we got here are
                 // ours alone (no further copy needed for thread safety).
                 cropData = foveatedRgb;
@@ -5676,6 +5689,8 @@ public class SurveillanceEngineGpu {
                 fovMapBy = fovSlot.mapBy;
                 fovMapValid = fovSlot.hasAffine;
                 fovCaptureNanos = fovSlot.captureNanos;  // R4 ExtB-8
+                fovTopAtEdge = fovSlot.topAtEdge;
+                fovBottomAtEdge = fovSlot.bottomAtEdge;
             } else {
                 // Slot empty or stale — fall back to mosaic for this tick.
                 qW = THUMBNAIL_WIDTH / 2;
@@ -5686,6 +5701,7 @@ public class SurveillanceEngineGpu {
                 fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
                 fovMapValid = false;
                 fovCaptureNanos = 0L;
+                fovTopAtEdge = true; fovBottomAtEdge = true;
             }
         } else {
             // Mosaic 320×240 path. Reached when: no foveated cropper (legacy),
@@ -5700,10 +5716,11 @@ public class SurveillanceEngineGpu {
             fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
             fovMapValid = false;
             fovCaptureNanos = 0L;
+            fovTopAtEdge = true; fovBottomAtEdge = true;
             // Retract any request an EARLIER tick left pending for this quadrant.
             // A request set while we were still taking the foveated path stays
             // latched in foveatedRequested[], so the GL thread would render a
-            // 640×640 crop and deep-copy 1.2 MB into a slot this mosaic path
+            // 640×480 crop and deep-copy 0.9 MB into a slot this mosaic path
             // never polls — pure waste on an already-saturated Adreno 610, and
             // this branch is reached exactly when the device is busiest (a NEAR
             // subject, or a heartbeat during active recording). Harmless if the
@@ -5762,7 +5779,7 @@ public class SurveillanceEngineGpu {
             snapshotConfirmedBlocks = 0;
         }
         
-        final boolean usedFoveated = (qW == FoveatedCropper.CROP_SIZE);
+        final boolean usedFoveated = (qW == FoveatedCropper.CROP_WIDTH);
         final long detectionObservationElapsedMs =
                 android.os.SystemClock.elapsedRealtime()
                         - ((usedFoveated && fovAgeAtDispatchNanos > 0)
@@ -5999,7 +6016,7 @@ public class SurveillanceEngineGpu {
                         
                         // Check if detection overlaps with any confirmed motion blocks
                         // using the SNAPSHOT taken on the main thread.
-                        // When using foveated crop (640×640), detection coords are in a different
+                        // When using foveated crop (640×480), detection coords are in a different
                         // coordinate space than the block grid (320×240 with 32px blocks).
                         // Scale detection coords to match the block grid.
                         //
@@ -6124,7 +6141,7 @@ public class SurveillanceEngineGpu {
                                 //     quadrant, so a half-block mapping error is 5% of
                                 //     the frame.
                                 //   - The bbox arrives from a different coordinate space
-                                //     (640×640 foveated) via an affine, and the int
+                                //     (640×480 foveated) via an affine, and the int
                                 //     truncation of the four corners is up to 1 px each
                                 //     BEFORE the 0.25 scale is undone.
                                 //   - A subject that stopped between the motion tick
@@ -6180,7 +6197,7 @@ public class SurveillanceEngineGpu {
                         // Ext-7): the baseline is seeded/refreshed in QUADRANT
                         // space (320×240 mosaic tiles, see seedFromDetections/
                         // refreshQuadrant call sites), but this block used to
-                        // hand it crop-NATIVE boxes normalized by 640×640 when
+                        // hand it crop-NATIVE boxes normalized by 640×480 when
                         // foveated — a MOVING-WINDOW space numerically
                         // incomparable with the quadrant-space entries (~2×
                         // normalized size + window-origin shift). Effects:
@@ -6424,10 +6441,10 @@ public class SurveillanceEngineGpu {
                         // separate copy into quadrant space for CQT only.
                         //
                         // Use the SAME affine the motion-overlap filter above used, NOT
-                        // a bare 320/640 scale. A foveated crop is a 640×640 WINDOW onto
+                        // a bare 320/640 scale. A foveated crop is a 640×480 WINDOW onto
                         // a quadrant that is only 320×240, so the real mapping is
-                        // ax = ay = 0.25 plus the window's ORIGIN inside the quadrant
-                        // (bx ∈ [0,160], by ∈ [0,80]) plus the per-role flip. The old
+                         // ax = ay = 0.25 plus the window's ORIGIN inside the quadrant
+                         // (bx ∈ [0,160], by ∈ [0,120]) plus the per-role flip. The old
                         // 0.5 scale-only form was wrong in both terms at once: it
                         // doubled every coordinate and pinned every window to the
                         // quadrant's top-left corner. Consequences, all of them
@@ -6453,8 +6470,8 @@ public class SurveillanceEngineGpu {
                                 cAx = fovMapAx; cBx = fovMapBx;
                                 cAy = fovMapAy; cBy = fovMapBy;
                             } else {
-                                cAx = 320.0f / FoveatedCropper.CROP_SIZE;  // 0.5, legacy
-                                cAy = 320.0f / FoveatedCropper.CROP_SIZE;
+                                cAx = 320.0f / FoveatedCropper.CROP_WIDTH;  // 0.5, legacy
+                                cAy = 240.0f / FoveatedCropper.CROP_HEIGHT;
                                 cBx = 0f; cBy = 0f;
                             }
                             for (com.overdrive.app.ai.Detection det : motionFiltered) {
@@ -6574,7 +6591,7 @@ public class SurveillanceEngineGpu {
                         // ActorTracker + ThumbnailBuffer want bboxes in cropData's
                         // NATIVE coord space so the bbox-vs-rgb pair stays coherent
                         // when ThumbnailBuffer draws the box on the hero JPEG. In
-                        // foveated mode that's 640×640 (motionFiltered's native space);
+                        // foveated mode that's 640×480 (motionFiltered's native space);
                         // in mosaic mode, 320×240 (also motionFiltered's native space).
                         // Either way, motionFiltered is what we want as the PRIMARY
                         // list — NOT cqtDetections, which is forced to 320 for CQT's
@@ -6637,6 +6654,29 @@ public class SurveillanceEngineGpu {
                             // the same list instance, so this is a no-op there.
                             // wallNowMs = capture-anchored observation time
                             // (audit R13-7 / ExtE-8) — see obsWallMs above.
+                            // Person proximity reference (owner review): rescale
+                            // ONLY boxes clipped by the window itself and
+                            // spanning about the whole window, by the
+                            // geometry-capped factor min(640, stripRows)/
+                            // CROP_HEIGHT — 4/3 on this car's 960-row tiles,
+                            // at most 1.125 on DiLink 5's 540-row tiles. The
+                            // no-affine fallback and mosaic frames keep NONE.
+                            ActorTracker.FoveatedPersonRef personRef =
+                                    ActorTracker.FoveatedPersonRef.NONE;
+                            if (usedFoveated && fovMapValid) {
+                                // Tile rows come from the affine (|mapAy| =
+                                // 240/tileRows), NOT cameraStripHeightPx: that
+                                // one is the FULL producer height, which on
+                                // corner layouts (DiLink 5: 1080 producer,
+                                // 540-row tiles) would give 4/3 where the
+                                // geometry caps it at 1.125.
+                                int tileRows = ActorTracker.FoveatedPersonRef
+                                        .tileRowsFromAffine(fovMapAy);
+                                personRef = new ActorTracker.FoveatedPersonRef(
+                                        ActorTracker.FoveatedPersonRef.factorFor(
+                                                tileRows, FoveatedCropper.CROP_HEIGHT),
+                                        fovTopAtEdge, fovBottomAtEdge);
+                            }
                             java.util.List<Actor> actorSnapshot = actorTracker.update(
                                     trackableDetections,
                                     cqtDetections,
@@ -6645,7 +6685,8 @@ public class SurveillanceEngineGpu {
                                     qW,
                                     qH,
                                     recordingStartWall,
-                                    obsWallMs);
+                                    obsWallMs,
+                                    personRef);
                             // lastActors and the latch publish together under
                             // impactEvidenceLock, so the finalizer's coherent capture
                             // (captureActorsWithImpactEvidence) can never mix an older
@@ -6653,7 +6694,8 @@ public class SurveillanceEngineGpu {
                             synchronized (impactEvidenceLock) {
                                 lastActors = actorSnapshot;
                                 updateEventPeakSeverity(actorSnapshot, generationAtSchedule);
-                            }                            // Forward to thumbnail buffer so it can capture the peak-severity frame.
+                            }
+                            // Forward to thumbnail buffer so it can capture the peak-severity frame.
                             // Block C wires this; safe no-op if buffer not yet attached.
                             if (thumbnailBuffer != null && cropData != null) {
                                 // MOTION-GROUNDED STATICNESS (hero selection).
@@ -6734,7 +6776,7 @@ public class SurveillanceEngineGpu {
                                 // Baseline promotion only on mosaic frames.
                                 // The DetectionBaseline normalizes coords to
                                 // [0,1] of the QUADRANT for stable cross-event
-                                // comparison. Foveated crops are a moving 640×640
+                                // comparison. Foveated crops are a moving 640×480
                                 // window centered on motion centroid, so their
                                 // normalized coords don't refer to a stable
                                 // physical region — promoting a foveated bbox
@@ -6764,7 +6806,7 @@ public class SurveillanceEngineGpu {
                         // dropAllTrackerLocks (the LAST statement of stopRecording).
                         // Dropping a track is always safe; only the (re)seed is gated.
                         // COORDINATE SPACE (audit R3b Ext-4): `best` is in
-                        // cropData's NATIVE space — 640×640 when foveated — but
+                        // cropData's NATIVE space — 640×480 when foveated — but
                         // the tracker contract is QUADRANT pixel coords
                         // (texture_tracker.h "320x240 space") and the image
                         // passed is the 320×240 mosaicQuadCrop. Unmapped
@@ -6930,7 +6972,7 @@ public class SurveillanceEngineGpu {
                         }
                         
                         String qName = MotionPipelineV2.QUADRANT_NAMES[qIdx];
-                        String cropMode = usedFoveated ? "foveated 640×640" : "mosaic 320×240";
+                        String cropMode = usedFoveated ? "foveated 640×480" : "mosaic 320×240";
                         logger.info(String.format("V2 AI [%s] (%s): %d objects (motion-filtered from %d), %d tracks",
                                 qName, cropMode, relevantCount, detections.size(),
                                 crossQuadrantTracker.getActiveTrackCount()));
@@ -7600,14 +7642,13 @@ public class SurveillanceEngineGpu {
     // side-camera distances by ~70% per the validation analysis;
     // per-quadrant values close that gap with no calibration cost.
     //
-    // Foveated 640×640 crops are a moving window inside one tile, so
+    // Foveated 640×480 crops are a moving window inside one tile, so
     // their effective vertical FOV is smaller —
-    // {@code per_quadrant_FOV × (CROP_SIZE / camStripHeight)}, computed
-    // dynamically (Seal stripHeight=960 → 0.667; Tang stripHeight=720
-    // → 0.889).
+    // {@code per_quadrant_FOV × (CROP_HEIGHT / camStripHeight)}, computed
+    // dynamically (Seal stripHeight=960 → 0.5; Tang stripHeight=720
+    // → 0.667).
     //
     // Quadrant order: 0=front, 1=right, 2=rear, 3=left.
-    private static final int FOVEATED_CROP_SIZE_PX = 640;  // matches FoveatedCropper.CROP_SIZE
     private static final float[] DEFAULT_VERTICAL_FOV_DEG = { 115f, 95f, 115f, 95f };
 
     /**
@@ -7842,14 +7883,15 @@ public class SurveillanceEngineGpu {
                                      int frameH) {
         if (dets == null || dets.isEmpty()) return false;
         // Use bbox aspect to back into a sensible frame width assumption.
-        // Foveated frames are square (640×640); mosaic/quadrant frames are
-        // 4:3 (320×240). SPACE-AWARE since audit R5: the M2 fix publishes
+        // Foveated frames are 640×480 (native window space, height ≥
+        // FoveatedCropper.CROP_HEIGHT); mosaic/quadrant frames are 320×240.
+        // SPACE-AWARE since audit R5: the M2 fix publishes
         // foveated detections in QUADRANT space (frameH=240), and this
         // guard is now also invoked for those via the wasFoveated bit — the
         // old square assumption would test x against a 240-wide frame and
         // misread the band.
-        final int frameW = frameH >= FOVEATED_CROP_SIZE_PX
-                ? frameH : (THUMBNAIL_WIDTH / 2);
+        final int frameW = frameH >= FoveatedCropper.CROP_HEIGHT
+                ? FoveatedCropper.CROP_WIDTH : (THUMBNAIL_WIDTH / 2);
 
         // Pick the closest valid detection (matches the selection rule
         // inside DistanceEstimator.fromYoloDetections).
@@ -7947,7 +7989,7 @@ public class SurveillanceEngineGpu {
      *   1. <b>Technique A</b> (preferred) — class-conditional bbox-height
      *      inference from the latest YOLO detections in this quadrant.
      *      Uses the coord-space frame height the AI ran against
-     *      (mosaic 240 vs foveated 640) so the focal/bbox ratio is
+     *      (mosaic 240 vs foveated 480) so the focal/bbox ratio is
      *      coherent. Picks the closest predicted detection (audit M2).
      *   2. <b>Technique B</b> (fallback) — discrete tier from motion-block
      *      density + lowest-active-row, plus trend from the per-tick
@@ -7983,12 +8025,12 @@ public class SurveillanceEngineGpu {
 
                 // Foveated crops sample a sub-window of one tile so
                 // their effective vertical FOV is narrower:
-                // baseFOV × (CROP_SIZE / stripHeight).
+                // baseFOV × (CROP_HEIGHT / stripHeight).
                 final float fovDeg;
-                final boolean isFoveated = frameH >= FOVEATED_CROP_SIZE_PX;
+                final boolean isFoveated = frameH >= FoveatedCropper.CROP_HEIGHT;
                 if (isFoveated) {
                     int strip = cameraStripHeightPx > 0 ? cameraStripHeightPx : 960;
-                    float scale = (float) FOVEATED_CROP_SIZE_PX / (float) strip;
+                    float scale = (float) FoveatedCropper.CROP_HEIGHT / (float) strip;
                     if (scale > 1f) scale = 1f;  // foveated FOV can never exceed tile FOV
                     fovDeg = baseFovDeg * scale;
                 } else {
@@ -11931,9 +11973,10 @@ public class SurveillanceEngineGpu {
                 // produced these detections — pull from the publication.
                 // Since the M2 fix, mappable foveated runs publish QUADRANT
                 // space (qH=240); only the foveated-without-affine fallback
-                // still publishes 640-window space.
+                // still publishes foveated-window space (height >= CROP_HEIGHT).
                 int qH = pub.frameHeightPx > 0 ? pub.frameHeightPx : (THUMBNAIL_HEIGHT / 2);
-                int qW = qH >= FOVEATED_CROP_SIZE_PX ? FOVEATED_CROP_SIZE_PX : (THUMBNAIL_WIDTH / 2);
+                int qW = qH >= FoveatedCropper.CROP_HEIGHT
+                        ? FoveatedCropper.CROP_WIDTH : (THUMBNAIL_WIDTH / 2);
                 // SPACE GATE (audit R4 ExtB-9): never fold WINDOW-space
                 // coordinates into the quadrant-space baseline — the moving
                 // window's normalized coords are incomparable with quadrant
@@ -11941,7 +11984,7 @@ public class SurveillanceEngineGpu {
                 // space spatial vetoes). Losing one event-end refresh on the
                 // pathological no-affine tick is free (fail-open, same
                 // posture as the in-lambda null path).
-                if (qH < FOVEATED_CROP_SIZE_PX) {
+                if (qH < FoveatedCropper.CROP_HEIGHT) {
                     detectionBaseline.updateFromEventEnd(lastEventQuadrant, pub.detections, qW, qH);
                 } else {
                     logger.debug("Event-end baseline update skipped (window-space publication)");
@@ -13245,7 +13288,7 @@ public class SurveillanceEngineGpu {
         baselineSeeded = false;
 
         // Thumbnail crops of motion that never became a recording (stopRecording above drains
-        // and clears an event's own): up to 32 crops of 230 KB-1.2 MB that otherwise stay in
+        // and clears an event's own): up to 32 crops of 230 KB-0.9 MB that otherwise stay in
         // the heap for the whole drive. The next enable() clears them anyway.
         ThumbnailBuffer thumbs = thumbnailBuffer;
         if (thumbs != null) thumbs.clear();
