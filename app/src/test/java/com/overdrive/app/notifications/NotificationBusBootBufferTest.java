@@ -69,6 +69,25 @@ public class NotificationBusBootBufferTest {
         assertTrue("the buffered-then-flushed event counts as flushed", bus.isFlushedAtSeal(live));
     }
 
+
+    @Test
+    public void anEvictedThenSealedFireIsAbsentFromBothProofs() throws Exception {
+        // The delivery accounting for an evicted-then-sealed fire: not in the
+        // buffer (the seal emptied it) and not in the flush record (it was evicted
+        // before the seal). A caller therefore leaves it unsaved — the file stores
+        // it un-latched and a restart replays — and never rolls back after the
+        // seal (the maintainer's rule: a rollback there would re-send a push the
+        // seal may still deliver).
+        NotificationBus bus = freshBus();
+        NotificationEvent evicted = eventAt(0);
+        bus.publish(evicted);                       // queued
+        for (int i = 1; i <= 16; i++) bus.publish(eventAt(i));  // force the eviction
+        assertFalse("evicted before the seal", bus.isBuffered(evicted));
+        bus.sealPreSubscribeBuffer();
+        assertFalse("not queued at the sealed bus", bus.isBuffered(evicted));
+        assertFalse("not flushed by the seal", bus.isFlushedAtSeal(evicted));
+    }
+
     @Test
     public void dropBufferedRemovesAQueuedEventAndReportsIt() throws Exception {
         NotificationBus bus = freshBus();

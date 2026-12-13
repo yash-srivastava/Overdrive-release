@@ -457,12 +457,18 @@ public class TyreAlarmLatchTest {
         assertTrue(cold.saveTo(file));
         assertEquals("the undelivered CRITICAL is not persisted as latched",
                 0, levelInFile(file, 0));
-        // The clock syncs and the wheel is delivered by the collector in the
-        // meantime: the re-stamp applies, the fire is saved and a restart does
-        // NOT replay the push that already went out.
-        assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, T0));
+        // The wheel is delivered (the collector marks it) while the clock is still
+        // untrusted; the save stores it un-latched (the 1970 stamp cannot be
+        // trusted), so the state on disk is clean for the moment.
         cold.markDelivered(0);
-        assertTrue(cold.isDirty());   // the sync's re-stamp marked the state changed
+        assertTrue(cold.saveTo(file));
+        assertEquals(0, levelInFile(file, 0));
+        assertFalse(cold.isDirty());
+        // The clock syncs: the re-stamp marks the state changed WITHOUT any other
+        // call, so the delivered boot fire reaches the file and a restart does NOT
+        // replay the push that already went out.
+        assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, T0));
+        assertTrue("the sync's re-stamp marks the state changed by itself", cold.isDirty());
         assertTrue(cold.saveTo(file));
         assertEquals(2, levelInFile(file, 0));
     }
