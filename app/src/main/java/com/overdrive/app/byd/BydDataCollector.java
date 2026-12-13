@@ -12690,9 +12690,23 @@ public class BydDataCollector {
     // level, e.g. slow->fast leak, or low->deflated pressure); a same-or-lower
     // reading never re-fires. So a persisting alarm produces at most one push
     // per severity step, and re-arms (latch back to 0) after the corner reads
-    // normal for TYRE_ALARM_REARM_STREAK consecutive valid polls.
-    // The per-corner pressure state machine lives in TyreAlarmLatch.
+    // normal for TYRE_ALARM_REARM_STREAK consecutive valid polls (the pressure
+    // latch also requires the reading to be past the limit by a margin).
+    // The per-corner pressure state machine lives in TyreAlarmLatch; its latched
+    // level is persisted so a daemon restart does not re-notify a wheel that is
+    // still low.
     private final TyreAlarmLatch tyrePressureLatch = new TyreAlarmLatch();
+    private boolean tyrePressureLatchRestored;
+    // Per corner: a fire published while the notification bus was still buffering.
+    // The publish is not dropped, so the latch must be marked delivered on a later
+    // pass once the bus is sealed, or the persisted state misses the fire and a
+    // restart replays the push. Cleared by rollback (the fire must notify again).
+    private final boolean[] tyreDeliveryPending = new boolean[4];
+    // Per corner: the buffered event whose delivery is pending, so a rollback can
+    // drop it from the bus buffer (a dropped-then-rollback fire must not reach the
+    // sinks through the seal flush after the latch was rolled back).
+    private final com.overdrive.app.notifications.NotificationEvent[] tyreDeliveryEvent =
+            new com.overdrive.app.notifications.NotificationEvent[4];
     private final int[] tyreLeakLatchedSeverity = new int[4];
     private final int[] tyreLeakNormalStreak = new int[4];
     private final Object tyreAlarmLock = new Object();
@@ -12718,6 +12732,7 @@ public class BydDataCollector {
             com.overdrive.app.config.UnifiedConfigManager.TYRE_CRITICAL_LOW_DEFAULT_KPA;
     // Leak re-arm debounce; the pressure latch uses the same count (TyreAlarmLatch.REARM_STREAK).
     private static final int TYRE_ALARM_REARM_STREAK = TyreAlarmLatch.REARM_STREAK;
+    private static final String TYRE_LATCH_FILE = "tyre_alarm_latch.json";
 
     private final int[] tyreTemperatureCache = new int[]{
             BydVehicleData.UNAVAILABLE, BydVehicleData.UNAVAILABLE,
@@ -12895,6 +12910,51 @@ public class BydDataCollector {
         }
 
         synchronized (tyreAlarmLock) {
+            java.io.File latchFile = com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE);
+            if (!tyrePressureLatchRestored) {
+                tyrePressureLatchRestored = true;
+                // On DiLink 5 this runs in the app process, which cannot write ScratchRoot.
+                if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();
+                tyrePressureLatch.restoreFrom(latchFile, System.currentTimeMillis());
+            }
+            // A fire published while the bus was still buffering settles here, per event:
+            // while UNSEALED, a pending fire that is no longer queued was evicted by the
+            // bounded boot buffer (16+ other publishes) and rolls the latch back, so the
+            // next abnormal read fires again. The seal can land between the two reads;
+            // the re-check routes that case to the sealed handling instead. Once SEALED
+            // there is never a rollback — the send already happened or never will — and
+            // the fire is delivered only when the seal can prove it flushed our event
+            // (publish() returning false means queued, so absent from the flush record
+            // can only mean evicted); an evicted one is left unsaved, so the file stores
+            // it un-latched and a restart replays it.
+            com.overdrive.app.notifications.NotificationBus bus =
+                    com.overdrive.app.notifications.NotificationBus.get();
+            boolean sealed = bus.isSealed();
+            for (int i = 0; i < tyreDeliveryPending.length; i++) {
+                if (!tyreDeliveryPending[i]) continue;
+                com.overdrive.app.notifications.NotificationEvent ev = tyreDeliveryEvent[i];
+                if (!sealed) {
+                    if (bus.isBuffered(ev)) continue;   // still queued, keep waiting
+                    if (!bus.isSealed()) {
+                        // Genuinely evicted while unsealed: never reached the sinks.
+                        tyreDeliveryPending[i] = false;
+                        tyreDeliveryEvent[i] = null;
+                        tyrePressureLatch.rollback(i);
+                        logger.warn("Tyre fire evicted from the notification boot buffer, will re-fire: "
+                                + tyreWheelLabel(i));
+                        continue;
+                    }
+                    // The seal landed between the two reads: fall through sealed.
+                }
+                tyreDeliveryPending[i] = false;
+                tyreDeliveryEvent[i] = null;
+                if (bus.isFlushedAtSeal(ev)) {
+                    tyrePressureLatch.markDelivered(i);
+                } else {
+                    logger.warn("Tyre fire lost before the notification seal, left unsaved: "
+                            + tyreWheelLabel(i));
+                }
+            }
             for (int i = 0; i < 4; i++) {
                 int kPa = i < pressuresKpa.length ? pressuresKpa[i] : -1;
                 int pState = i < pressureStates.length ? pressureStates[i] : -1;
@@ -12907,6 +12967,9 @@ public class BydDataCollector {
                         isFront ? highFront : highRear,
                         criticalLow);
                 evaluateLeakCorner(i, kPa, leak);
+            }
+            if (tyrePressureLatch.isDirty() && !tyrePressureLatch.saveTo(latchFile)) {
+                logger.warn("Tyre latch persistence disabled, write failed: " + latchFile);
             }
         }
     }
@@ -12921,7 +12984,7 @@ public class BydDataCollector {
     private void evaluatePressureCorner(int i, int kPa, int pState,
                                         int lowWarnKpa, int highWarnKpa, int lowAlertKpa) {
         TyreAlarmLatch.Result r = tyrePressureLatch.evaluate(
-                i, kPa, pState, lowWarnKpa, highWarnKpa, lowAlertKpa);
+                i, kPa, pState, lowWarnKpa, highWarnKpa, lowAlertKpa, System.currentTimeMillis());
         if (r == null) return;
         if (r.rearmed) {
             logger.info("Tyre pressure re-armed (normal): " + tyreWheelLabel(i)
@@ -12953,7 +13016,16 @@ public class BydDataCollector {
                 if (kPaValid) data.put("kPa", kPa);
                 if (stateValid) data.put("state", pState);
                 data.put("level", fireLevel);
-                com.overdrive.app.notifications.NotificationBus.get().publish(
+                // Before the bus is sealed a publish is only buffered, so it is not yet
+                // delivered and must not suppress the push after a restart. publish()
+                // returns true when it dispatched live (the bus was sealed, or the seal
+                // won the boundary race and this call fell through): delivered now.
+                // False means queued: the bounded buffer may still evict it, so the
+                // event is kept and re-checked on later passes (isBuffered) and, after
+                // the seal, only the seal's own flush record counts as delivered.
+                com.overdrive.app.notifications.NotificationBus busRef =
+                        com.overdrive.app.notifications.NotificationBus.get();
+                com.overdrive.app.notifications.NotificationEvent event =
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "vehicle.health.tyre.pressure",
                                 sev,
@@ -12962,11 +13034,28 @@ public class BydDataCollector {
                                         tyreWheelLabel(i), kPaText),
                                 "tyre-pressure-" + i,
                                 null,
-                                data));
+                                data);
+                boolean dispatchedLive = busRef.publish(event);
+                if (dispatchedLive) {
+                    tyrePressureLatch.markDelivered(i);
+                    tyreDeliveryPending[i] = false;
+                } else {
+                    tyreDeliveryPending[i] = true;
+                    tyreDeliveryEvent[i] = event;
+                }
             } catch (Throwable t) {
                 // Roll the latch back so a publish failure doesn't permanently
                 // suppress this corner — next abnormal read retries.
                 tyrePressureLatch.rollback(i);
+                if (tyreDeliveryEvent[i] != null) {
+                    // The publish failed before delivery: if the event is still
+                    // queued it must not be flushed to the sinks, or the rollback
+                    // would end with both a replayed push AND the original message.
+                    com.overdrive.app.notifications.NotificationBus.get()
+                            .dropBuffered(tyreDeliveryEvent[i]);
+                    tyreDeliveryEvent[i] = null;
+                }
+                tyreDeliveryPending[i] = false;
                 logger.debug("tyre.pressure notify failed: " + t.getMessage());
             }
         }
