@@ -549,10 +549,10 @@
     <string name="reset_warning">This cannot be undone. Recordings, trips, and battery history will be permanently deleted.</string>
     <string name="reset_cat_trips">Trips</string>
     <string name="reset_cat_trips_desc">Trip history, routes, weekly/monthly rollups</string>
-    <string name="reset_cat_soc_history">SoC &amp; 12V history</string>
-    <string name="reset_cat_soc_history_desc">SoC samples, charging sessions, voltage logs</string>
-    <string name="reset_cat_soh">SoH calibration</string>
-    <string name="reset_cat_soh_desc">Re-detects nominal capacity, re-seeds estimate from BMS</string>
+    <string name="reset_cat_soc_history">Battery level &amp; 12V history</string>
+    <string name="reset_cat_soc_history_desc">Battery level readings, charging sessions, voltage logs</string>
+    <string name="reset_cat_soh">Battery health calibration</string>
+    <string name="reset_cat_soh_desc">Re-detects the rated capacity and restarts the estimate from the car\'s battery data</string>
     <string name="reset_cat_abrp_token">ABRP token</string>
     <string name="reset_cat_abrp_token_desc">Disables ABRP telemetry until re-paired</string>
     <string name="reset_cat_byd_cloud">BYD Cloud credentials</string>
@@ -711,7 +711,7 @@
 
     <!-- dialog_battery_health -->
     <string name="battery_health_title">Battery Health</string>
-    <string name="battery_health_subtitle">State of Health</string>
+    <string name="battery_health_subtitle">Capacity compared with new</string>
     <string name="battery_health_dashes">--</string>
     <string name="battery_health_waiting">Waiting for data…</string>
     <string name="battery_health_source">Source</string>
@@ -719,10 +719,10 @@
     <string name="battery_health_capacity">Capacity</string>
     <string name="battery_health_samples">Samples</string>
     <string name="battery_health_last_updated">Last Updated</string>
-    <string name="battery_health_reset">Reset SOH Estimation</string>
+    <string name="battery_health_reset">Reset battery health estimate</string>
     <string name="battery_health_reset_desc">Clears all data and re-estimates from scratch. Use if battery was replaced or reading seems incorrect.</string>
     <string name="soh_dialog_model_label">Model</string>
-    <string name="soh_dialog_pack_capacity_label">Pack capacity</string>
+    <string name="soh_dialog_pack_capacity_label">Battery capacity</string>
     <string name="soh_dialog_estimated_capacity_label">Effective capacity</string>
     <string name="soh_dialog_calibration_anchor_label">Last calibrated</string>
     <string name="soh_dialog_source_user">user-set</string>
@@ -740,12 +740,12 @@
     <string name="soh_dialog_frame_anchor_label">Observed full-charge</string>
     <string name="soh_dialog_frame_anchor_format">%1$.2f kWh observed at full (%2$d/%3$d samples)</string>
     <string name="soh_dialog_frame_anchor_pending_format">%1$.2f kWh observed at full (collecting %2$d/%3$d samples)</string>
-    <string name="soh_dialog_frame_mismatch_title">Pack-capacity frame mismatch</string>
-    <string name="soh_dialog_frame_mismatch_format">Vehicle reports %1$.1f kWh at full charge but pack capacity is set to %2$.1f kWh. The number above may reflect a unit mismatch (nameplate vs usable), not real degradation. Consider entering %1$.1f kWh to match what the vehicle reports.</string>
+    <string name="soh_dialog_frame_mismatch_title">Battery capacity needs review</string>
+    <string name="soh_dialog_frame_mismatch_format">The car reports %1$.1f kWh at full charge, but the battery capacity is set to %2$.1f kWh. The number above may come from mixing up rated and usable capacity, not from real wear. Consider entering %1$.1f kWh to match what the car reports.</string>
     <string name="soh_dialog_use_observed_value">Use observed value</string>
     <string name="soh_dialog_use_observed_value_pending">Saving…</string>
-    <string name="toast_soh_observed_value_saved">Pack capacity updated to %1$.1f kWh.</string>
-    <string name="toast_soh_observed_value_failed">Could not update pack capacity (%1$s).</string>
+    <string name="toast_soh_observed_value_saved">Battery capacity updated to %1$.1f kWh.</string>
+    <string name="toast_soh_observed_value_failed">Could not update battery capacity (%1$s).</string>
     <string name="diagnostics_battery_needs_review">Needs review</string>
 
     <!-- ============================================================
@@ -847,7 +847,7 @@
     <string name="toast_camera_settings_saved_restarting">Camera settings saved — restarting camera daemon…</string>
     <string name="toast_camera_settings_restart_failed">Camera settings were saved, but daemon restart failed. Please restart it manually.</string>
     <string name="toast_failed_with_message_x">Failed: %1$s</string>
-    <string name="toast_soh_reset_success">SOH estimation reset — will recalculate from next data</string>
+    <string name="toast_soh_reset_success">Battery health estimate reset — it will update from the next reading</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
     <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
     <string name="toast_soh_reset_slow_reply">The OverDrive daemon didn\'t answer in time — the reset may still finish</string>
@@ -872,8 +872,8 @@
     <string name="dialog_regenerate">Regenerate</string>
     <string name="dialog_reset_selected">Reset Selected</string>
 
-    <string name="dialog_reset_soh_title">Reset SOH Estimation?</string>
-    <string name="dialog_reset_soh_message">This will clear all SOH data and force re-estimation from scratch.\n\nUse this if:\n• Battery was replaced\n• SOH reading seems incorrect\n• You want to recalibrate\n\nThe system will re-seed from the next available data source (OEM, charge calibration, or instantaneous reading).</string>
+    <string name="dialog_reset_soh_title">Reset battery health estimate?</string>
+    <string name="dialog_reset_soh_message">This will clear all battery health data and start the estimate again from scratch.\n\nUse this if:\n• The battery was replaced\n• The battery health reading seems wrong\n• You want to recalibrate\n\nThe estimate will restart from the next available source: the car\'s own figure, a charge calibration, or a live estimate.</string>
 
     <string name="dialog_reset_following_title">Reset the following?</string>
     <string name="dialog_reset_following_message">This cannot be undone.\n\n%1$s</string>
@@ -907,8 +907,8 @@
 
     <!-- Reset categories -->
     <string name="reset_label_trips">Trips</string>
-    <string name="reset_label_soc_history">SoC + 12V history</string>
-    <string name="reset_label_soh">SoH calibration</string>
+    <string name="reset_label_soc_history">Battery level + 12V history</string>
+    <string name="reset_label_soh">Battery health calibration</string>
     <string name="reset_label_abrp_token">ABRP token</string>
     <string name="reset_label_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_label_recordings">Recordings</string>
@@ -1738,7 +1738,7 @@
     <string name="diagnostics_traffic_subtitle">Watch live network throughput.</string>
     <string name="diagnostics_camera_probe_subtitle">Inspect connected camera streams.</string>
     <string name="diagnostics_adb_subtitle">Open the on-device terminal.</string>
-    <string name="diagnostics_battery_subtitle">Inspect cell SOH and pack stats.</string>
+    <string name="diagnostics_battery_subtitle">Check battery health and cell details.</string>
     <string name="diagnostics_settings_subtitle">App preferences, theme, and language.</string>
 
     <!-- SOTA Integrations page -->

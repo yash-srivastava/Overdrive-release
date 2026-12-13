@@ -174,7 +174,7 @@
       "defaultEnabled": true,
       "severity": "warn",
       "defaultClickUrl": "/performance.html#soh-fix",
-      "note": "Fires when the battery size the car reports is more than 15% smaller than the size you set, often because the nominal and usable sizes were mixed up on a plug-in hybrid. The Battery Health dialog has a one-tap fix."
+      "note": "Fires when the battery size the car reports is more than 15% smaller than the size you set, often because the rated and usable sizes were mixed up on a plug-in hybrid. The Battery Health dialog has a one-tap fix."
     },
     {
       "id": "automation.action",

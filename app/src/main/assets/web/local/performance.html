@@ -841,7 +841,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:20px;height:20px;margin-right:8px;stroke:var(--success);">
                                 <rect x="6" y="7" width="12" height="10" rx="1"/><path d="M6 10H4a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h2"/><path d="M18 10h2a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-2"/>
                             </svg>
-                            <span data-i18n="performance.soc_history">Battery SOC History</span>
+                            <span data-i18n="performance.soc_history">Battery Level History</span>
                         </div>
                         <div class="soc-time-selector" id="socTimeSelector">
                             <button class="time-btn" data-hours="24" onclick="BYD.performance.setSocTimeRange(24)" data-i18n="performance.range_24h">24h</button>
@@ -861,7 +861,7 @@
                         <canvas id="socChart" class="chart-canvas"></canvas>
                     </div>
                     <div class="chart-legend" style="margin-top:12px;justify-content:center;">
-                        <div class="legend-item"><span class="legend-dot" style="background:var(--success);"></span><span data-i18n="performance.legend_soc">SOC %</span></div>
+                        <div class="legend-item"><span class="legend-dot" style="background:var(--success);"></span><span data-i18n="performance.legend_soc">Battery %</span></div>
                         <div class="legend-item"><span class="legend-dot" style="background:var(--brand-secondary);"></span><span data-i18n="abrp.charging">Charging</span></div>
                     </div>
                 </div>
@@ -914,7 +914,7 @@
                         </div>
                     </div>
                     <div class="soc-stats-row">
-                        <div class="soc-stat"><span class="soc-stat-value" id="sohValue" style="color:var(--chart-soh);">--%</span><span class="soc-stat-label" data-i18n="performance.label_soh">SOH</span></div>
+                        <div class="soc-stat"><span class="soc-stat-value" id="sohValue" style="color:var(--chart-soh);">--%</span><span class="soc-stat-label" data-i18n="performance.label_soh">Health</span></div>
                         <div class="soc-stat"><span class="soc-stat-value" id="estCapacity">-- kWh</span><span class="soc-stat-label" data-i18n="performance.label_est_cap">Est. Cap</span></div>
                         <div class="soc-stat"><span class="soc-stat-value" id="tempHighVal">--°C</span><span class="soc-stat-label" data-i18n="performance.label_temp_hi">Temp Hi</span></div>
                         <div class="soc-stat"><span class="soc-stat-value" id="tempLowVal">--°C</span><span class="soc-stat-label" data-i18n="performance.label_temp_lo">Temp Lo</span></div>
@@ -941,7 +941,7 @@
                                 <rect x="6" y="7" width="12" height="10" rx="1"/><path d="M6 10H4a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h2"/><path d="M18 10h2a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-2"/>
                                 <path d="M9 12.5L11 10.5 12 12 13 10.5 15 12.5"/>
                             </svg>
-                            <span data-i18n="performance.soh_card_title">State of Health (SOH)</span>
+                            <span data-i18n="performance.soh_card_title">Battery Health Details</span>
                         </div>
                         <button class="btn btn-danger-ghost" id="btnResetSoh" onclick="BYD.performance.resetSoh()" data-i18n="performance.btn_reset">Reset</button>
                     </div>
@@ -950,7 +950,7 @@
                     <div style="display:flex;align-items:center;gap:16px;margin:16px 0;">
                         <div style="text-align:center;min-width:120px;">
                             <div id="sohDetailPercent" style="font-family:'JetBrains Mono',monospace;font-size:42px;font-weight:700;color:var(--chart-soh);line-height:1;">--%</div>
-                            <div style="font-size:12px;color:var(--text-muted);margin-top:4px;" data-i18n="performance.active_soh">Active SOH</div>
+                            <div style="font-size:12px;color:var(--text-muted);margin-top:4px;" data-i18n="performance.active_soh">Battery health</div>
                             <div id="sohCalibrationAnchor" style="font-size:11px;color:var(--text-muted);margin-top:2px;display:none;"></div>
                             <div id="sohFallbackCaption" class="soh-caption" hidden></div>
                         </div>
@@ -968,7 +968,7 @@
                     <!-- Metadata row -->
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                         <div style="background:var(--bg-elevated);padding:8px 10px;border-radius:6px;">
-                            <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;" data-i18n="performance.meta_nominal">Nominal</div>
+                            <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;" data-i18n="performance.meta_nominal">Rated capacity</div>
                             <div id="sohDetailNominal" style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:600;color:var(--text-primary);margin-top:2px;">-- kWh</div>
                         </div>
                         <div style="background:var(--bg-elevated);padding:8px 10px;border-radius:6px;">
@@ -984,7 +984,7 @@
                          notification's defaultClickUrl points here. JS wires
                          the button to /api/performance/soh/nominal directly. -->
                     <div id="sohFrameMismatchBanner" style="display:none;margin-top:10px;padding:12px 14px;background:rgba(255,176,0,0.08);border:1px solid rgba(255,176,0,0.4);border-radius:8px;">
-                        <div style="font-size:11px;font-weight:700;color:var(--chart-soh);text-transform:uppercase;letter-spacing:0.5px;" data-i18n="soh.frame_mismatch_title">Pack-capacity frame mismatch</div>
+                        <div style="font-size:11px;font-weight:700;color:var(--chart-soh);text-transform:uppercase;letter-spacing:0.5px;" data-i18n="soh.frame_mismatch_title">Battery capacity needs review</div>
                         <div id="sohFrameMismatchBody" style="font-size:12px;color:var(--text-primary);margin-top:6px;line-height:1.5;"></div>
                         <button id="sohFrameMismatchAction" class="btn" style="margin-top:10px;font-size:12px;padding:6px 14px;border-radius:6px;background:var(--chart-soh);color:#000;border:none;cursor:pointer;font-weight:600;" data-i18n="soh.use_observed_value">Use observed value</button>
                     </div>
@@ -1156,7 +1156,7 @@
                                 <span class="stat-value" id="evRangeValue">-- km</span>
                             </div>
                             <div class="stat-item">
-                                <span class="stat-label" data-i18n="performance.label_soh">SOH</span>
+                                <span class="stat-label" data-i18n="performance.label_soh">Health</span>
                                 <span class="stat-value" id="evSohValue">--%</span>
                             </div>
                             <div class="stat-item">
@@ -1370,8 +1370,8 @@
                         </div>
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="performance.cat_soc_history_label">SoC &amp; 12V history</div>
-                                <div class="setting-desc" data-i18n="performance.cat_soc_history_desc">All SOC samples, charging sessions and battery voltage logs</div>
+                                <div class="setting-name" data-i18n="performance.cat_soc_history_label">Battery level &amp; 12V history</div>
+                                <div class="setting-desc" data-i18n="performance.cat_soc_history_desc">All battery level readings, charging sessions and battery voltage logs</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch"><input type="checkbox" data-cat="socHistory"><span class="toggle-slider"></span></label>
@@ -1379,8 +1379,8 @@
                         </div>
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="performance.cat_soh_label">SoH calibration</div>
-                                <div class="setting-desc" data-i18n="performance.cat_soh_desc">Re-detects nominal capacity and re-seeds estimate from BMS</div>
+                                <div class="setting-name" data-i18n="performance.cat_soh_label">Battery health calibration</div>
+                                <div class="setting-desc" data-i18n="performance.cat_soh_desc">Re-detects the rated capacity and restarts the estimate from the car's battery data</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch"><input type="checkbox" data-cat="soh"><span class="toggle-slider"></span></label>
