@@ -2126,7 +2126,7 @@ public class SurveillanceApiHandler {
             if (configJson.has("criticalDwell")) {
                 int seconds = configJson.optInt("criticalDwell", 0);
                 sentryConfig.setCriticalDwellSeconds(seconds);
-                if (sentry != null) sentry.setCriticalDwell(seconds);
+                if (sentry != null) sentry.setCriticalDwell(sentryConfig.getCriticalDwellSeconds());
                 configChanged = true;
             }
             if (configJson.has("shadowFilter")) {

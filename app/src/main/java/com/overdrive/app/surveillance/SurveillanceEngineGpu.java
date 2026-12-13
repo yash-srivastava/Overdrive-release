@@ -13554,15 +13554,16 @@ public class SurveillanceEngineGpu {
     /** Live-update the approach fast-path bar (0 = disabled). Records a
      *  YOLO-confirmed MEDIUM(approach) after this many seconds instead of the
      *  full loitering time. */
-    public void setCriticalDwell(int seconds) {
-        SeverityClassifier.setCriticalDwellMs(Math.max(0, seconds) * 1000L);
-        logger.info("Critical dwell set to " + seconds + "s");
-    }
-
     public void setV2ApproachTrigger(int seconds) {
         this.approachTriggerMs = (seconds <= 0) ? 0L : seconds * 1000L;
         logger.info("V2 approach trigger set to " + seconds + "s (java=" + approachTriggerMs + "ms"
                 + (approachTriggerMs == 0 ? ", DISABLED)" : ")"));
+    }
+
+    /** Live-update how long a very-close person must stay close before CRITICAL (0 = immediate). */
+    public void setCriticalDwell(int seconds) {
+        SeverityClassifier.setCriticalDwellMs(Math.max(0, seconds) * 1000L);
+        logger.info("Critical dwell set to " + seconds + "s");
     }
     
     /**
