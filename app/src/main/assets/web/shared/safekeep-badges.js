@@ -129,7 +129,7 @@ window.SafeKeepBadges = (function () {
     function partlyText(files) {
         return states[files[0]] && states[files[0]].locked
             ? t('safekeep.partly_360', 'Partly locked · only the 360° video is kept')
-            : t('safekeep.partly_front', 'Partly locked · only the dashcam front video is kept');
+            : t('safekeep.partly_front', 'Partly locked · only the windshield video is kept');
     }
 
     function fetchStates() {
@@ -376,7 +376,7 @@ window.SafeKeepBadges = (function () {
                 if (s.locked) locked++;
                 var parts = [label(s)];
                 if (st.locked || st.partly) parts.push(s.locked ? t('safekeep.is_locked', 'Locked') : t('safekeep.not_locked', 'Not locked'));
-                lines += '<li>' + esc(i ? t('safekeep.line_front', 'Dashcam front video') : t('safekeep.line_360', '360° video'))
+                lines += '<li>' + esc(i ? t('safekeep.line_front', 'Windshield video') : t('safekeep.line_360', '360° video'))
                     + '<span> · ' + esc(parts.join(' · ')) + '</span></li>';
             }
             html = '<ul class="sk-event-lines">' + lines + '</ul>' + html;
@@ -390,7 +390,7 @@ window.SafeKeepBadges = (function () {
         if (!event) {
             s.add(st.locked ? t('safekeep.unlock', 'Unlock') : t('safekeep.lock', 'Lock'), 'btn-secondary', function () { lockOne(file, !st.locked, s.close); });
         } else if (locked > 0 && locked < files.length) {
-            s.add(states[file] && states[file].locked ? t('safekeep.lock_front_too', 'Lock dashcam front video too')
+            s.add(states[file] && states[file].locked ? t('safekeep.lock_front_too', 'Lock windshield video too')
                 : t('safekeep.lock_360_too', 'Lock 360° video too'), 'btn-secondary', function () { lockEvent(files, true, s.close); });
             s.add(t('safekeep.unlock_event', 'Unlock event'), 'btn-secondary', function () { lockEvent(files, false, s.close); });
         } else {

@@ -109,4 +109,203 @@ public class CaptureCadenceGateTest {
         assertTrue(gate.admit(1_000_000_000L, 15));
         assertFalse(gate.admit(1_000_000_000L + SRC_NS, 15));
     }
+
+    // ── camcadence: the grid stays through late frames where later ones can repay them ──────────────────────────
+
+    /** A camera as BYD's HAL runs while driving: about 17 of 30 fps, gaps of one to five periods and a few stalls. */
+    private static long[] lossyStream(long seed, int seconds) {
+        java.util.Random r = new java.util.Random(seed);
+        List<Long> out = new ArrayList<>();
+        long tick = 0;
+        while (tick < seconds * 30L) {
+            double u = r.nextDouble();
+            tick += u < 0.62 ? 1 : u < 0.82 ? 2 : u < 0.91 ? 3 : u < 0.96 ? 4 : u < 0.99 ? 5 : 9;
+            out.add(1_000_000_000L + tick * SRC_NS + (r.nextInt(2001) - 1000) * 1000L);
+        }
+        long[] a = new long[out.size()];
+        for (int i = 0; i < a.length; i++) a[i] = out.get(i);
+        return a;
+    }
+
+    /** {kept, shortest gap ms, longest gap ms} over {@code frames}. */
+    private static long[] kept(CaptureCadenceGate gate, long[] frames, int fps) {
+        long last = -1, min = Long.MAX_VALUE, max = 0, n = 0;
+        for (long t : frames) {
+            if (!gate.admit(t, fps)) continue;
+            if (last >= 0) {
+                min = Math.min(min, t - last);
+                max = Math.max(max, t - last);
+            }
+            last = t;
+            n++;
+        }
+        return new long[] {n, min / 1_000_000L, max / 1_000_000L};
+    }
+
+    @Test
+    public void eightFpsFromALossyCameraKeepsItsGridAndNeverBunches() {
+        // #1782 restarted the cadence from every late frame: about 6.8 fps from such a camera
+        for (long seed : new long[] {1, 2, 3, 7, 42}) {
+            CaptureCadenceGate gate = new CaptureCadenceGate();
+            long[] k = kept(gate, lossyStream(seed, 60), 8);
+            assertTrue("seed " + seed + ": " + k[0] + " frames", k[0] >= 7.4 * 60);
+            assertTrue("seed " + seed + ": shortest " + k[1] + " ms", k[1] >= 93);
+            assertTrue("seed " + seed + ": longest " + k[2] + " ms", k[2] <= 405);
+            assertTrue(gate.drainCounts()[2] > 0);
+        }
+    }
+
+    @Test
+    public void fifteenFpsFromALossyCameraStaysAsBefore() {
+        // the floor is a whole interval there: catching up would mean 33 ms gaps, so the cadence restarts as before
+        for (long seed : new long[] {1, 2, 3, 7, 42}) {
+            CaptureCadenceGate gate = new CaptureCadenceGate();
+            long[] k = kept(gate, lossyStream(seed, 60), 15);
+            assertTrue("seed " + seed + ": shortest " + k[1] + " ms", k[1] >= 50);
+            assertTrue("seed " + seed + ": " + k[0] + " frames", k[0] >= 10.4 * 60);
+            assertEquals(0L, gate.drainCounts()[2]);
+        }
+    }
+
+    @Test
+    public void onlyRatesWhereFramesAtTheFloorRepayLatenessKeepTheGrid() {
+        assertTrue(CaptureCadenceGate.keepsGrid(8));   // a 100 ms gap where 125 is due repays 25 ms
+        assertTrue(CaptureCadenceGate.keepsGrid(12));
+        assertFalse(CaptureCadenceGate.keepsGrid(10)); // the floor rounds up to a whole interval
+        assertFalse(CaptureCadenceGate.keepsGrid(15));
+        assertFalse(CaptureCadenceGate.keepsGrid(20));
+    }
+
+    @Test
+    public void aSkipAtEightFpsIsRepaidOnTarget() {
+        // every 7th frame missing (a parked camera's single skips): 8 fps exactly, nothing under 100 ms
+        CaptureCadenceGate gate = new CaptureCadenceGate();
+        List<Long> g = new ArrayList<>();
+        long last = -1;
+        int n = 0;
+        for (int i = 0; i < 300; i++) {
+            if (i % 7 == 3) continue;
+            long t = 1_000_000_000L + i * SRC_NS;
+            if (!gate.admit(t, 8)) continue;
+            if (last >= 0) g.add(Math.round((t - last) / 1e6));
+            last = t;
+            n++;
+        }
+        assertEquals(80, n);
+        for (long gap : g) assertTrue("gap " + gap, gap >= 100 && gap <= 167);
+    }
+
+    @Test
+    public void aStallAtEightFpsBringsNoBurst() {
+        CaptureCadenceGate gate = new CaptureCadenceGate();
+        long last = -1;
+        for (int i = 0; i < 150; i++) {
+            if (i >= 30 && i < 60) continue; // a second with no frames
+            long t = 1_000_000_000L + i * SRC_NS;
+            if (!gate.admit(t, 8)) continue;
+            if (last >= 0) assertTrue("gap " + (t - last) / 1_000_000L, t - last >= 99_000_000L);
+            last = t;
+        }
+    }
+
+    // ── parked idle: under 8 fps the HAL limiter paces the camera, the recorder takes its frames here ──
+
+    @Test
+    public void theEarlyAllowanceNeverReachesAWholeCameraFrame() {
+        for (int fps = 1; fps < CaptureCadenceGate.NATIVE_FPS; fps++) {
+            long intervalNs = 1_000_000_000L / fps;
+            long earlyNs = CaptureCadenceGate.earlyNs(intervalNs);
+            assertTrue("fps " + fps, earlyNs < SRC_NS);
+            if (fps >= CaptureCadenceGate.MIN_FPS) {
+                // where the gate already ran (8-29 fps) the quarter interval is unchanged
+                assertEquals("fps " + fps, intervalNs / 4L, earlyNs);
+            } else {
+                // a quarter is a camera frame or more here: capped a stamp wobble short of one
+                assertTrue("fps " + fps, intervalNs / 4L >= SRC_NS);
+                assertEquals("fps " + fps, SRC_NS - SRC_NS / 8L, earlyNs);
+            }
+        }
+    }
+
+    @Test
+    public void fiveFromThirtyTakesNoFrameOneCameraFrameEarly() {
+        // a quarter interval at 5 fps is 50 ms, more than a camera frame: the 167 ms frame used to pass
+        CaptureCadenceGate gate = new CaptureCadenceGate();
+        List<Long> g = new ArrayList<>();
+        long last = -1;
+        for (int i = 0; i < 300; i++) {
+            long t = 1_000_000_000L + i * SRC_NS + ((i % 2 == 0) ? 1_500_000L : -1_500_000L);
+            if (!gate.admitAnyRate(t, 5)) continue;
+            if (last >= 0) g.add(Math.round((t - last) / 1e6));
+            last = t;
+        }
+        assertEquals(49, g.size());
+        for (long gap : g) assertEquals(200L, gap);
+    }
+
+    /**
+     * BYD's limiter at a 5 fps ask, as a parked car logged it with the camera idle for two minutes:
+     * frames 4, 5 or 6 camera periods apart (133:130, 167:446, 200:124), now and then 7 or 10
+     * (233:5, 333:1), so about 6 fps, with a millisecond of stamp wobble.
+     */
+    private static long[] hal5Stream(long seed, int seconds) {
+        java.util.Random r = new java.util.Random(seed);
+        List<Long> out = new ArrayList<>();
+        long tick = 0;
+        while (tick < seconds * 30L) {
+            int u = r.nextInt(706);
+            tick += u < 130 ? 4 : u < 576 ? 5 : u < 700 ? 6 : u < 705 ? 7 : 10;
+            out.add(1_000_000_000L + tick * SRC_NS + (r.nextInt(2001) - 1000) * 1000L);
+        }
+        long[] a = new long[out.size()];
+        for (int i = 0; i < a.length; i++) a[i] = out.get(i);
+        return a;
+    }
+
+    @Test
+    public void theParkedIdleRecorderKeepsItsFiveFpsSpacingOnTheHalFiveGaps() {
+        for (long seed : new long[] {1, 2, 3, 7, 42}) {
+            long[] frames = hal5Stream(seed, 120);
+            long halMax = 0;
+            for (int i = 1; i < frames.length; i++) halMax = Math.max(halMax, frames[i] - frames[i - 1]);
+            CaptureCadenceGate gate = new CaptureCadenceGate();
+            long last = -1, min = Long.MAX_VALUE, max = 0, n = 0;
+            for (long t : frames) {
+                if (!gate.admitAnyRate(t, 5)) continue;
+                if (last >= 0) {
+                    min = Math.min(min, t - last);
+                    max = Math.max(max, t - last);
+                }
+                last = t;
+                n++;
+            }
+            String tag = "seed " + seed + ": " + n + " of " + frames.length + " frames, gaps "
+                    + min / 1_000_000L + ".." + max / 1_000_000L + " ms";
+            // about 6 fps in, 5 out, never two frames closer than the floor (no 133 ms pair)
+            assertTrue(tag, min >= CaptureCadenceGate.floorNs(200_000_000L));
+            assertTrue(tag, min >= 160_000_000L);
+            assertTrue(tag, n >= 4.8 * 120 && n <= 5.05 * 120);
+            // a hole is at most the HAL's own longest gap plus one 5 fps interval
+            assertTrue(tag, max <= halMax + 200_000_000L + 2_000_000L);
+
+            // the pickup-time pacer it replaces on that path let 133 ms gaps into the idle clip
+            RecorderFramePacer pacer = new RecorderFramePacer();
+            long lastP = -1, shortP = 0;
+            for (long t : frames) {
+                if (!pacer.admit(t, 5)) continue;
+                if (lastP >= 0 && t - lastP < 150_000_000L) shortP++;
+                lastP = t;
+            }
+            assertTrue(tag + ", pacer short gaps " + shortP, shortP > 0);
+        }
+    }
+
+    @Test
+    public void underEightFpsTheCameraItselfStillPassesEveryFrame() {
+        // the pickup gate stays off at the idle rate: the AI lane and live view see every HAL frame
+        CaptureCadenceGate gate = new CaptureCadenceGate();
+        long[] frames = hal5Stream(5, 30);
+        for (long t : frames) assertTrue(gate.admit(t, 5));
+        assertEquals(frames.length, gate.drainCounts()[0]);
+    }
 }

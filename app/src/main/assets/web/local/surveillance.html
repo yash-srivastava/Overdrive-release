@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -429,7 +429,7 @@
                         <!-- ACC-OFF mode: Smart (motion + AI events) vs Continuous (plain rolling) -->
                         <div class="setting-row r-choice-row" data-advanced="1">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.accoff_mode">ACC-OFF Mode</div>
+                                <div class="setting-name" data-i18n="surveillance.accoff_mode">Parked Recording Mode</div>
                                 <div class="setting-desc" data-i18n="surveillance.accoff_mode_desc">Smart records motion-triggered events. Continuous records the whole time the car is parked, with no filters and no AI.</div>
                             </div>
                             <div class="setting-control">
@@ -501,7 +501,7 @@
                         <div class="setting-row" data-advanced="1" id="survDi5CloudKeepAliveRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.di5_cloud_keepalive">Experimental: Keep DI5 awake using BYD Cloud</div>
-                                <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While ACC is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops on ACC-on or when the daemon stops.</div>
+                                <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While the car is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops when the car is turned on or when the daemon stops.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -543,7 +543,7 @@
                         <div class="setting-row" id="survByd100fParkedSentryRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Sentry while parked on BYD100F</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked. Warning: on BYD100F head units the car powers its cameras down a few minutes after locking, and OverDrive's parked camera stream can then freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked, but only during the first ~4 minutes after you switch the car off: this car powers its cameras down after that, so Sentry stops recording until you switch the car on again. Warning: on BYD100F head units OverDrive's parked camera stream can freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -852,6 +852,21 @@
                         </div>
                         <div class="setting-hint" id="approachTriggerHint" data-i18n="surveillance.approach_trigger_hint">Set to Off to require the full loitering time for every event. Lower values record walk-ups faster (only fires when the AI sees a real person/vehicle).</div>
 
+                        <!-- Critical Dwell -->
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.critical_dwell">Critical Dwell</div>
+                                <div class="setting-desc" data-i18n="surveillance.critical_dwell_desc">How long a person must stay very close to the car before the event is Critical</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="criticalDwellValue">Instant</span>
+                                    <input type="range" class="slider" id="criticalDwellSlider" min="0" max="10" value="0" oninput="SurvSettings.updateCriticalDwell(this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-hint" id="criticalDwellHint" data-i18n="surveillance.critical_dwell_hint">Raise it when the car is parked along a busy sidewalk: people walking past stay at Alert, someone who stops at the car still becomes Critical.</div>
+
                         <!-- Shadow Filter -->
                         <div class="setting-row">
                             <div class="setting-info">
@@ -1141,7 +1156,7 @@
                         </div>
 
                         <div id="scheduleContent" style="display:none;">
-                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry won't start even if ACC is off.</div>
+                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry stays off while the car is parked.</div>
 
                             <div id="scheduleRulesList"></div>
 
@@ -1294,12 +1309,63 @@
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.screen_deterrent_duration">Tail duration</div>
-                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues, the warning stays up.</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues it stays up until the longest warning limit, or the built-in 60 s limit, ends it.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
                                     <span class="slider-value" id="screenDeterrentDurationValue">8s</span>
                                     <input type="range" class="slider" id="screenDeterrentDurationSlider" min="3" max="30" value="8" oninput="SurvSettings.previewScreenDeterrentDuration(this.value)" onchange="SurvSettings.updateScreenDeterrent('duration', this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentTriggerRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_trigger">Show on</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_trigger_desc">Hold the warning back until detection confirms what moved. "Any motion" keeps the previous behaviour.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="screenDeterrentTrigger" onchange="SurvSettings.updateScreenDeterrent('trigger', this.value)">
+                                    <option value="any" data-i18n="surveillance.deterrent_trigger_any">Any motion</option>
+                                    <option value="person" data-i18n="surveillance.deterrent_trigger_person">Person only</option>
+                                    <option value="person_or_vehicle" data-i18n="surveillance.deterrent_trigger_person_vehicle">Person or vehicle</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentZoneRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_zone">Warning zone</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_zone_desc">Only show the warning when motion is this close. Recording still uses the detection zone.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="screenDeterrentZone" onchange="SurvSettings.updateScreenDeterrent('zone', this.value)">
+                                    <option value="follow" data-i18n="surveillance.deterrent_zone_follow">Same as detection zone</option>
+                                    <option value="close" data-i18n="surveillance.det_close">Close (~3m)</option>
+                                    <option value="normal" data-i18n="surveillance.det_normal">Normal (~6m)</option>
+                                    <option value="extended" data-i18n="surveillance.det_extended">Extended (full frame)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentMaxSessionRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_max_session">Longest warning</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues. It then does not return until motion has stopped for the tail duration. Off leaves only the built-in 60 s limit, after which the warning can return right away unless a pause is set.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="screenDeterrentMaxSessionValue">Off</span>
+                                    <input type="range" class="slider" id="screenDeterrentMaxSessionSlider" min="0" max="60" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('maxSession', this.value)" onchange="SurvSettings.updateScreenDeterrent('maxSession', this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentCooldownRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_cooldown">Pause between warnings</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_cooldown_desc">After a warning ends, wait this long before showing another. Off allows one right away.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="screenDeterrentCooldownValue">Off</span>
+                                    <input type="range" class="slider" id="screenDeterrentCooldownSlider" min="0" max="300" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('cooldown', this.value)" onchange="SurvSettings.updateScreenDeterrent('cooldown', this.value)">
                                 </div>
                             </div>
                         </div>
@@ -1384,7 +1450,7 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="setting-hint" data-i18n="surveillance.screen_deterrent_hint">The screen wakes only while ACC is off. When the car turns on, the deterrent is suppressed.</div>
+                        <div class="setting-hint" data-i18n="surveillance.screen_deterrent_hint">The screen wakes only while the car is off. When the car is turned on, the deterrent stops.</div>
                     </div>
                 </div>
 
@@ -1629,7 +1695,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="surveillance.recording_quality">Sentry Quality</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked (ACC-off) Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
+                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survQualityBtns">
@@ -1672,7 +1738,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="surveillance.camera_fps">Sentry FPS</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked (ACC-off) Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survFpsBtns">
@@ -1692,7 +1758,7 @@
                                     <span data-i18n="recording.clip_duration">Clip Duration</span>
                                     <span class="setting-badge" data-i18n="recording.applies_next_rotation">Next clip</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and Sentry (ACC off) recordings, on the next segment rotation.</div>
+                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving and Sentry recordings, starting with the next segment.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survClipDurationBtns">
@@ -1801,7 +1867,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.telemetry_show_label">Show on Sentry Recordings</div>
-                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into ACC-off Sentry event clips. Separate from the ACC-on recording overlay.</div>
+                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into Sentry event clips. Separate from the driving recording overlay.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1937,7 +2003,7 @@
                                 <path d="M3 17h18l-3-9H6l-3 9z"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>
                                 <path d="M9 8V5a3 3 0 0 1 6 0v3"/>
                             </svg>
-                            <span data-i18n="oem_dashcam.title">OEM Dashcam</span>
+                            <span data-i18n="oem_dashcam.title">Windshield camera</span>
                         </div>
                         <span class="status-badge inactive" id="oemPipelineBadge" data-i18n="oem_dashcam.status_idle" role="status" aria-live="polite" aria-atomic="true" style="opacity:0;">Idle</span>
                     </div>
@@ -1946,17 +2012,17 @@
                         <div class="setting-row" id="oemDashcamIdUnsetRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.id_unset_title">Camera ID not configured</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open the camera-mapping dialog from the Android settings to pick which AVMCamera id is the forward dashcam sensor. Auto = pano XOR 1; on Seal/Han pano is id 1 so OEM dashcam defaults to id 0.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open the camera-mapping dialog from the Android settings to pick which AVMCamera id is the windshield camera. Auto = pano XOR 1; on Seal/Han pano is id 1 so the windshield camera defaults to id 0.</div>
                             </div>
                         </div>
 
                         <div class="setting-row" id="oemSurvModeRow" style="border-bottom:none;padding-bottom:12px;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.surveillance_mode_title">Sentry behaviour</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.surveillance_mode_desc">Controls when the forward dashcam sensor writes dvr_*.mp4 in response to Sentry (parked-car motion).</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.surveillance_mode_desc">Controls when the windshield camera writes dvr_*.mp4 in response to Sentry (parked-car motion).</div>
                             </div>
                         </div>
-                        <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_surveillance" aria-label="OEM Dashcam mode on Sentry" aria-controls="oemPipelineStatusHint">
+                        <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_surveillance" aria-label="Windshield camera mode on Sentry" aria-controls="oemPipelineStatusHint">
                             <label class="mode-option">
                                 <input type="radio" name="oemSurveillanceMode" value="off" checked onchange="SurvSettings.setOemSurveillanceMode('off')" aria-describedby="oemSurvModeDesc_off">
                                 <div class="mode-card mode-card-active">
@@ -1965,7 +2031,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_off">Off</span>
-                                        <span class="mode-desc" id="oemSurvModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_surveillance">Don't record from the OEM forward sensor on Sentry. Pano Sentry keeps writing event_*.mp4 normally.</span>
+                                        <span class="mode-desc" id="oemSurvModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_surveillance">Don't record from the windshield camera on Sentry. Pano Sentry keeps writing event_*.mp4 normally.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -2001,7 +2067,7 @@
                         <div class="setting-row" id="oemPipelineStatusRow" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" id="oemPipelineStatus" data-i18n="oem_dashcam.status_idle">Idle</div>
-                                <div class="setting-desc" id="oemPipelineStatusHint" data-i18n="oem_dashcam.status_hint_off">Pick Continuous or Smart above to enable surveillance recording on the OEM forward sensor.</div>
+                                <div class="setting-desc" id="oemPipelineStatusHint" data-i18n="oem_dashcam.status_hint_off">Pick Continuous or Smart above to enable surveillance recording on the windshield camera.</div>
                             </div>
                         </div>
                     </div>
@@ -2022,7 +2088,7 @@
                     <div class="card-body">
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
-                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens AVMCamera on every ACC ON. Disabling lets OverDrive own the camera without contention.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens the 360 camera every time the car turns on. Disabling lets OverDrive own the camera without contention.</div>
                                 <div class="setting-name" id="oemNativeDvrStatusLabel" style="margin-top:8px;" data-i18n="oem_dashcam.native_dvr_status_enabled">Status: Enabled</div>
                             </div>
                             <div class="setting-control">
@@ -2053,7 +2119,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

@@ -71,6 +71,10 @@ public final class ActorTracker {
      * most ~(N-1)*100ms (~300ms here) before it can escalate — imperceptible.
      */
     private static final int MIN_ESCALATION_FRAMES = 3;
+    // Longest gap between two observations that still counts as continuous dwell.
+    // Must exceed the engine's HEARTBEAT_COOLDOWN_MS (5000), the sparsest cadence
+    // at which a still person is re-checked, and stay under TRACK_TTL_MS (8000).
+    private static final long DWELL_MAX_GAP_MS = 6500;
 
     /**
      * Vehicles get a much shorter static window. The classic failure to prevent:
@@ -595,6 +599,10 @@ public final class ActorTracker {
 
         // Dwell at current peak proximity
         long peakProxStartWallMs = 0;
+        // Longest continuous dwell seen at the current peakProximity.
+        long maxPeakDwellMs = 0;
+        // Whether the previous observation was at peakProximity (dwell continuity).
+        boolean lastObsAtPeak = false;
 
         Track(long id, ClassGroup g, int quadrant) {
             this.actorId = id;
@@ -630,6 +638,7 @@ public final class ActorTracker {
                     firstSeenRelMs = wallNowMs - recordingStartWallMs;
                 }
             }
+            final long prevSeenWallMs = lastSeenWallMs;
             lastSeenWallMs = wallNowMs;
             lastSeenRelMs = recordingStartWallMs > 0 ? wallNowMs - recordingStartWallMs : -1;
 
@@ -854,6 +863,7 @@ public final class ActorTracker {
                     || prox.ordinal() < peakProximity.ordinal()) {
                 peakProximity = prox;
                 peakProxStartWallMs = wallNowMs;
+                maxPeakDwellMs = 0;
                 // Refresh peakBbox + its crop space whenever proximity
                 // upgrades (got closer). The thumbnail capture rule is
                 // "the moment threat was highest", and a closer actor
@@ -944,7 +954,16 @@ public final class ActorTracker {
                 peakProxStartWallMs = wallNowMs;
             }
 
+            // Dwell must be continuous: restart it when the actor comes back to the
+            // peak band or after an observation gap, so time spent farther away or
+            // unseen is never credited as time at the peak band.
+            boolean atPeak = prox == peakProximity;
+            if (atPeak && (!lastObsAtPeak || wallNowMs - prevSeenWallMs > DWELL_MAX_GAP_MS)) {
+                peakProxStartWallMs = wallNowMs;
+            }
+            lastObsAtPeak = atPeak;
             long dwellMs = wallNowMs - peakProxStartWallMs;
+            if (atPeak) maxPeakDwellMs = Math.max(maxPeakDwellMs, dwellMs);
             int staticThreshold = (classGroup == ClassGroup.VEHICLE)
                     ? STATIC_FRAMES_NEEDED_VEHICLE : STATIC_FRAMES_NEEDED;
             Severity sev = SeverityClassifier.classify(classGroup, prox, peakProximity,
@@ -1098,7 +1117,7 @@ public final class ActorTracker {
                     && peakProximity != Proximity.UNKNOWN) {
                 Severity proxSev = SeverityClassifier.classify(
                         classGroup, peakProximity, peakProximity,
-                        trend, isStatic, 0L);
+                        trend, isStatic, maxPeakDwellMs);
                 if (proxSev.ordinal() > effSeverity.ordinal()) {
                     effSeverity = proxSev;
                 }

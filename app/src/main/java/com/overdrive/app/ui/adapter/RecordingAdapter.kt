@@ -386,7 +386,7 @@ class RecordingAdapter(
             tvEventTitle?.text = RecordingUiText.headline(itemView.context, recording)
             renderActiveState(recording)
 
-            // Type badge — short prefix label for the on-disk filename group (cam_/event_/dvr_/proximity_).
+            // Type badge — short label for the recording type (driving, event, windshield camera, proximity, replay).
             // Shown on every row; on a line too narrow for the whole label it collapses rather than read "…".
             tvTypeBadge?.let { badge ->
                 val ctx = badge.context

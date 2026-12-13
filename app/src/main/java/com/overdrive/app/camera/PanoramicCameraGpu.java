@@ -92,6 +92,8 @@ public class PanoramicCameraGpu {
         && com.overdrive.app.surveillance.RecordingEngine.isLegacyCpuReaderHeadUnit()
         && resolveEvenCadenceFromConfig();
     private final CaptureCadenceGate cadenceGate = new CaptureCadenceGate();  // GL thread
+    // Recorder pacing under the gate's range (parked idle): GL thread, see admitRecorderFrame().
+    private final CaptureCadenceGate recorderCadenceGate = new CaptureCadenceGate();
     private final FrameCadenceStats cadenceStats = new FrameCadenceStats();   // GL thread
     private final FrameCadenceStats halCadenceStats = new FrameCadenceStats(); // GL thread
     // DiLink 4-only compatibility path: leave the OEM panorama output untouched
@@ -5637,14 +5639,34 @@ public class PanoramicCameraGpu {
                 android.os.SystemClock.elapsedRealtime());
             if (resumed == null) {
                 logger.info(Byd100fCameraRecovery.isPoweredDown()
-                    ? "Camera open skipped — the car powered the cameras down while parked;"
-                        + " closed until ACC ON (BYD100F)"
+                    ? "Camera open skipped — parked camera hold (the car powers the cameras"
+                        + " down while parked); closed until ACC ON (BYD100F)"
                     : "Camera open skipped — dead camera stood down until ACC ON, a gear"
                         + " change or an unlock (BYD100F)");
                 return;
             }
             logger.info("Camera stand-down over (" + resumed
                 + ") — one normal camera open (BYD100F)");
+        }
+        if (byd100fRecovery) {
+            // #1911: parked Sentry streams only in the first 4 min after switch-off. Past it (or
+            // with the switch-off time unknown after a restart) the camera is not opened and
+            // the power-down hold keeps it closed until ACC ON.
+            long nowElapsed = android.os.SystemClock.elapsedRealtime();
+            int window = Byd100fCameraRecovery.parkedWindowNow(nowElapsed);
+            if (Byd100fParkedWindow.closes(window)) {
+                if (Byd100fCameraRecovery.enterPowerDown(nowElapsed)) {
+                    logger.warn(Byd100fParkedWindow.closeLog(window));
+                }
+                logger.info("Camera open skipped — parked Sentry window over; closed until ACC"
+                    + " ON (BYD100F)");
+                return;
+            }
+            if (window == Byd100fParkedWindow.OPEN) {
+                logger.info("Parked Sentry window: camera open for at most "
+                    + (Byd100fCameraRecovery.parkedWindowRemainingMs(nowElapsed) / 1000L)
+                    + "s more (BYD100F, #1911)");
+            }
         }
 
         // Cold-open invariant: every path that creates the primary AVMCamera
@@ -8296,8 +8318,11 @@ public class PanoramicCameraGpu {
                 }
                 if (PACE_LEGACY_RECORDER) {
                     long[] paced = recorderPacer.drainCounts();
-                    if (paced[0] < paced[1]) {
-                        logger.info("Recorder pacing: drew " + paced[0] + " of " + paced[1]
+                    long[] idle = recorderCadenceGate.drainCounts();
+                    long drew = paced[0] + idle[0];
+                    long seen = paced[1] + idle[0] + idle[1];
+                    if (drew < seen) {
+                        logger.info("Recorder pacing: drew " + drew + " of " + seen
                             + " camera frames (target=" + targetFps + ")");
                     }
                 }
@@ -8312,8 +8337,8 @@ public class PanoramicCameraGpu {
                     long[] cad = cadenceGate.drainCounts();
                     if (cad[1] > 0) {
                         logger.info("Even cadence: used " + cad[0] + ", returned " + cad[1]
-                            + " camera frames (target=" + targetFps + ", HAL="
-                            + halFpsFor(targetFps) + ")");
+                            + " camera frames" + (cad[2] > 0 ? ", kept the grid through " + cad[2] + " late ones" : "")
+                            + " (target=" + targetFps + ", HAL=" + halFpsFor(targetFps) + ")");
                     }
                 }
 
@@ -8617,6 +8642,8 @@ public class PanoramicCameraGpu {
                     // stall restart; this tick only looks for the trigger that ends it.
                     final boolean byd100fStoodDown = byd100fRecovery
                             && byd100fStandDownTick(nowElapsed);
+                    // #1911: the parked Sentry window's 4-min cap (skips itself while stood down).
+                    if (byd100fRecovery) byd100fParkedWindowTick(nowElapsed);
                     if (nativeAppHoldsHal
                             && !USE_OEM_SURFACE_TEXTURE_PATH
                             && !USE_CAMERA2_AVM_PATH
@@ -9862,7 +9889,16 @@ public class PanoramicCameraGpu {
 
     /** GL thread: recorder admission at stride 1; true everywhere except a legacy HAL that overshoots targetFps. */
     private boolean admitRecorderFrame() {
-        return !PACE_LEGACY_RECORDER || recorderPacer.admit(System.nanoTime(), targetFps);
+        if (!PACE_LEGACY_RECORDER) return true;
+        // Parked idle (5 fps) sits under the even-cadence gate's range, so BYD's limiter paces the
+        // camera: about 6 fps, 133-200 ms apart. The recorder takes those frames by capture time
+        // on the gate's grid and floor, so the idle clip keeps its 5 fps spacing (the pickup-time
+        // pacer let 133 ms gaps through); every frame still reaches the AI lane and live view.
+        if (EVEN_CADENCE && captureClockEligible
+                && targetFps > 0 && targetFps < CaptureCadenceGate.MIN_FPS) {
+            return recorderCadenceGate.admitAnyRate(currentFrameTimestampNs, targetFps);
+        }
+        return recorderPacer.admit(System.nanoTime(), targetFps);
     }
 
     /** GL thread: paces frames to targetFps; an early frame goes straight back to the HAL. */
@@ -10310,10 +10346,18 @@ public class PanoramicCameraGpu {
                 CameraDaemon.admittedAccOffHint(), eventType)) {
             return;  // ACC ON, unknown, or another head unit: existing recovery, unchanged
         }
-        if (Byd100fCameraRecovery.isPoweredDown()) return;
+        int action = Byd100fCameraRecovery.noVideoAction(true,
+            Byd100fCameraRecovery.isPoweredDown(), Byd100fParkedSentryGate.isOptedIn());
+        if (action == Byd100fCameraRecovery.NO_VIDEO_IGNORE) return;
         final Handler handler = glHandler;
         if (handler == null) return;
         final long openSeq = cameraOpenSeq;
+        if (action == Byd100fCameraRecovery.NO_VIDEO_CLOSE_NOW) {
+            // #1911, parked Sentry opt-in: no frame check. Streaming on through the car's
+            // power-down is what left HAL event 8 on the next ACC ON open (12 Dec log).
+            handler.post(() -> closeForParkedPowerDown(openSeq));
+            return;
+        }
         handler.post(() -> {
             if (cameraOpenSeq != openSeq || byd100fPowerDownCheckOpenSeq == openSeq) return;
             byd100fPowerDownCheckOpenSeq = openSeq;
@@ -10338,6 +10382,52 @@ public class PanoramicCameraGpu {
         }
         if (Byd100fCameraRecovery.enterPowerDown(android.os.SystemClock.elapsedRealtime())) {
             logger.warn(Byd100fCameraRecovery.POWER_DOWN_LOG);
+        }
+        closeCameraForStandDown();
+    }
+
+    /** GL thread, BYD100F parked Sentry opt-in (#1911): event 3/5 closes the camera at once. */
+    private void closeForParkedPowerDown(long openSeq) {
+        if (!running || cameraOpenSeq != openSeq || Byd100fCameraRecovery.isPoweredDown()) return;
+        if (!Boolean.TRUE.equals(CameraDaemon.admittedAccOffHint())) return;  // ACC came on
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        // An ACC ON not admitted yet: the hold would take it as its baseline and never end.
+        if (Byd100fCameraRecovery.accCameOnSinceSwitchOff(nowElapsed)) return;
+        if (Byd100fCameraRecovery.enterPowerDown(nowElapsed)) {
+            logger.warn(Byd100fCameraRecovery.POWER_DOWN_LOG
+                + " — closed at the first event, no frame check (parked Sentry opt-in)");
+        }
+        closeCameraForStandDown();
+    }
+
+    // Watchdog thread sets it, GL thread clears it: one queued window close at a time.
+    private volatile boolean byd100fWindowEndQueued;
+
+    /**
+     * Watchdog thread, BYD100F only (#1911). With the parked Sentry opt-in on, 4 min after the
+     * ACC-off edge the camera is closed through the power-down hold, so it never streams into
+     * the car's own camera power-down (about 5-6 min after switch-off).
+     */
+    private void byd100fParkedWindowTick(long nowElapsed) {
+        if (byd100fWindowEndQueued || Byd100fCameraRecovery.isStoodDown()) return;
+        if (!Byd100fParkedWindow.closes(Byd100fCameraRecovery.parkedWindowNow(nowElapsed))) return;
+        final Handler handler = glHandler;
+        if (handler == null) return;
+        byd100fWindowEndQueued = true;
+        handler.post(() -> {
+            byd100fWindowEndQueued = false;
+            endByd100fParkedWindow();
+        });
+    }
+
+    /** GL thread: re-checks the window on the live signals, then the hold's one clean close. */
+    private void endByd100fParkedWindow() {
+        if (!running || Byd100fCameraRecovery.isPoweredDown()) return;
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        int window = Byd100fCameraRecovery.parkedWindowNow(nowElapsed);
+        if (!Byd100fParkedWindow.closes(window)) return;  // ACC came on meanwhile
+        if (Byd100fCameraRecovery.enterPowerDown(nowElapsed)) {
+            logger.warn(Byd100fParkedWindow.closeLog(window));
         }
         closeCameraForStandDown();
     }

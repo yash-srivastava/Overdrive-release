@@ -4,6 +4,15 @@ package com.overdrive.app.surveillance;
 final class RecordingContinuationPolicy {
     static final long MIN_CONFIRMED_PERSON_GRACE_MS = 30_000L;
     static final long CONFIRMED_PERSON_EMERGENCY_CEILING_MS = 5 * 60_000L;
+    /**
+     * Parked-idle camera rate hold: after an event the camera keeps the full rate until this long
+     * has passed with no confirmed motion. The clip itself ends one post-roll (10 s by default)
+     * after the last motion; the rate holds about as long again, so an event that follows soon
+     * still starts at the full rate.
+     */
+    static final long FULL_RATE_HOLD_MS = 20_000L;
+    /** At most one "motion candidate left the rate alone" line per this long. */
+    static final long RATE_CANDIDATE_NOTE_MS = 30_000L;
 
     enum CeilingDecision {
         CONTINUE,
@@ -52,6 +61,27 @@ final class RecordingContinuationPolicy {
         return elapsedSinceTriggerMs >= baseCeilingMs
                 ? CeilingDecision.STOP_BASE_CEILING
                 : CeilingDecision.CONTINUE;
+    }
+
+    /**
+     * Whether the parked-idle throttle keeps the camera at the full surveillance rate: while an
+     * event records, then until {@link #FULL_RATE_HOLD_MS} after the last confirmed motion (the
+     * event start, or qualifying motion while it recorded). A motion candidate that is not yet
+     * sustained or confirmed is deliberately not an input, so it can never move the rate.
+     */
+    static boolean holdsFullRate(boolean recording, long nowElapsedMs,
+            long lastConfirmedMotionElapsedMs) {
+        if (recording) return true;
+        if (lastConfirmedMotionElapsedMs <= 0 || nowElapsedMs < lastConfirmedMotionElapsedMs) {
+            return false;
+        }
+        return nowElapsedMs - lastConfirmedMotionElapsedMs < FULL_RATE_HOLD_MS;
+    }
+
+    /** True when the next ignored motion candidate may be logged (with the count since the last line). */
+    static boolean rateCandidateNoteDue(long nowElapsedMs, long lastNoteElapsedMs) {
+        return lastNoteElapsedMs <= 0 || nowElapsedMs < lastNoteElapsedMs
+                || nowElapsedMs - lastNoteElapsedMs >= RATE_CANDIDATE_NOTE_MS;
     }
 
     static long baseCeilingMs(long postRecordMs) {

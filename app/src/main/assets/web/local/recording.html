@@ -6,7 +6,7 @@
     <title data-i18n="app.recordings_title">Recordings - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Bottom-tab manifest. 4 tabs grouping the settings cards:
         Status      — live recording status pill
@@ -256,7 +256,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/>
                             </svg>
-                            <span data-i18n="recording.mode_title">Recording Mode (ACC ON)</span>
+                            <span data-i18n="recording.mode_title">Recording mode (driving)</span>
                         </div>
                     </div>
                     <div class="card-body">
@@ -560,7 +560,7 @@
                                 <path d="M3 17h18l-3-9H6l-3 9z"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>
                                 <path d="M9 8V5a3 3 0 0 1 6 0v3"/>
                             </svg>
-                            <span data-i18n="oem_dashcam.title">OEM Dashcam</span>
+                            <span data-i18n="oem_dashcam.title">Windshield camera</span>
                         </div>
                         <span class="status-badge inactive" id="oemPipelineBadge" data-i18n="oem_dashcam.status_idle" role="status" aria-live="polite" aria-atomic="true" style="opacity:0;">Idle</span>
                     </div>
@@ -569,18 +569,18 @@
                         <div class="setting-row" id="oemDashcamIdUnsetRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.id_unset_title">Camera ID not configured</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open the camera-mapping dialog from the Android settings to pick which AVMCamera id is the forward dashcam sensor. Auto = pano XOR 1; on Seal/Han pano is id 1 so OEM dashcam defaults to id 0.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open the camera-mapping dialog from the Android settings to pick which AVMCamera id is the windshield camera. Auto = pano XOR 1; on Seal/Han pano is id 1 so the windshield camera defaults to id 0.</div>
                             </div>
                         </div>
 
                         <div class="setting-row" id="oemRecordingModeRow" style="border-bottom:none;padding-bottom:12px;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.recording_mode_title">Recording behaviour</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.recording_mode_desc">Controls when the forward dashcam sensor writes dvr_*.mp4 alongside the pano cam_*.mp4 dashcam clips.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.recording_mode_desc">Controls when the windshield camera writes dvr_*.mp4 alongside the pano cam_*.mp4 dashcam clips.</div>
                                 <div class="setting-desc" data-i18n="oem_dashcam.load_note">Recording both at once shares the head unit's camera and encoder load, so the 360° recording can drop to about half its frame rate on some cars.</div>
                             </div>
                         </div>
-                        <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_recording" aria-label="OEM Dashcam recording mode" aria-controls="oemPipelineStatusHint">
+                        <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_recording" aria-label="Windshield camera recording mode" aria-controls="oemPipelineStatusHint">
                             <label class="mode-option">
                                 <input type="radio" name="oemRecordingMode" value="off" checked onchange="RecSettings.setOemRecordingMode('off')" aria-describedby="oemModeDesc_off">
                                 <div class="mode-card mode-card-active">
@@ -589,7 +589,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_off">Off</span>
-                                        <span class="mode-desc" id="oemModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_recording">Don't record from the OEM forward sensor. Pano dashcam keeps writing cam_*.mp4 normally.</span>
+                                        <span class="mode-desc" id="oemModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_recording">Don't record from the windshield camera. Pano dashcam keeps writing cam_*.mp4 normally.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -615,7 +615,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_smart">Smart</span>
-                                        <span class="mode-desc" id="oemModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_recording">Mirror the pano dashcam: when pano is recording (Drive Mode / Continuous / Proximity Guard fires), record dvr_*.mp4 too. Pano stops, OEM stops.</span>
+                                        <span class="mode-desc" id="oemModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_recording">Mirror the pano dashcam: when pano is recording (Drive Mode / Continuous / Proximity Guard fires), record dvr_*.mp4 too. Pano stops, windshield camera stops.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -626,10 +626,10 @@
                              encoded by skipping camera frames evenly; 15/30 = fixed. -->
                         <div class="setting-row" id="oemFpsRow" style="display:none;">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="oem_dashcam.fps_title">DVR frame rate</div>
+                                <div class="setting-name" data-i18n="oem_dashcam.fps_title">Windshield camera frame rate</div>
                                 <div class="setting-desc" data-i18n="oem_dashcam.fps_tradeoff">15 fps: half the CPU/encoder load, sharper frames at the same bitrate; 30 fps: smoother motion</div>
                                 <div class="setting-desc" id="oemFpsFollowNote"></div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.fps_next_session">Applies from the next DVR session; a clip in progress keeps its rate.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.fps_next_session">Applies from the next windshield camera session; a clip in progress keeps its rate.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="oemFpsBtns">
@@ -644,8 +644,8 @@
                              Proximity monitor waits. Shown for Smart only. -->
                         <div class="setting-row" id="oemProximityIdleRow" style="display:none;">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="oem_dashcam.proximity_idle_title">Low-rate DVR while Proximity Guard waits</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.proximity_idle_desc">Smart mode. While Proximity Guard waits at its low-power monitor rate, the DVR records its pre-roll at that rate too and snaps back to full rate on the event. Saves power; pre-roll before the event is choppier.</div>
+                                <div class="setting-name" data-i18n="oem_dashcam.proximity_idle_title">Low-rate windshield camera while Proximity Guard waits</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.proximity_idle_desc">Smart mode. While Proximity Guard waits at its low-power monitor rate, the windshield camera records its pre-roll at that rate too and snaps back to full rate on the event. Saves power; pre-roll before the event is choppier.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -660,7 +660,7 @@
                              clips. -->
                         <div class="setting-row" id="oemTelemetryOverlayRow">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="oem_dashcam.telemetry_overlay">Burn-in telemetry on OEM clips</div>
+                                <div class="setting-name" data-i18n="oem_dashcam.telemetry_overlay">Burn-in telemetry on windshield camera clips</div>
                                 <div class="setting-desc" data-i18n="oem_dashcam.telemetry_overlay_desc">Stamps speed, GPS, and timestamp into dvr_*.mp4. Independent of the pano overlay setting.</div>
                             </div>
                             <div class="setting-control">
@@ -675,7 +675,7 @@
                         <div class="setting-row telemetry-fields" id="telemetryFieldsOemDashcam" style="display:none;">
                             <div class="setting-info" style="width:100%;">
                                 <div class="setting-name" data-i18n="recording.telemetry_fields_label">Fields to burn in</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.telemetry_fields_desc">Choose what the overlay draws on OEM dashcam clips.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.telemetry_fields_desc">Choose what the overlay draws on windshield camera clips.</div>
                                 <div class="telemetry-fields-grid" id="telemetryFieldsOemDashcamGrid"></div>
                             </div>
                         </div>
@@ -683,7 +683,7 @@
                         <div class="setting-row" id="oemPipelineStatusRow" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" id="oemPipelineStatus" data-i18n="oem_dashcam.status_idle">Idle</div>
-                                <div class="setting-desc" id="oemPipelineStatusHint" data-i18n="oem_dashcam.status_hint_off">Pick Continuous or Smart above to enable the OEM forward-sensor recording.</div>
+                                <div class="setting-desc" id="oemPipelineStatusHint" data-i18n="oem_dashcam.status_hint_off">Pick Continuous or Smart above to enable windshield camera recording.</div>
                             </div>
                         </div>
                     </div>
@@ -709,7 +709,7 @@
                     <div class="card-body">
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
-                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens AVMCamera on every ACC ON. Disabling lets OverDrive own the camera without contention.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.native_dvr_explainer">The BYD dashcam app records to /sdcard/DCIM/BYDCam and opens the 360 camera every time the car turns on. Disabling lets OverDrive own the camera without contention.</div>
                                 <div class="setting-name" id="nativeDvrStatusLabel" style="margin-top:8px;" data-i18n="oem_dashcam.native_dvr_status_enabled">Status: Enabled</div>
                             </div>
                             <div class="setting-control">
@@ -833,7 +833,7 @@
                                     <span data-i18n="recording.clip_duration">Clip Duration</span>
                                     <span class="setting-badge" data-i18n="recording.applies_next_rotation">Next clip</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving (ACC on) and Sentry (ACC off) recordings, on the next segment rotation.</div>
+                                <div class="setting-desc" data-i18n="recording.clip_duration_desc">Length of each recorded video segment. Applies to both driving and Sentry recordings, starting with the next segment.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="clipDurationBtns">
@@ -965,7 +965,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.telemetry_show_label">Show on Recorded Video</div>
-                                <div class="setting-desc" data-i18n="recording.telemetry_show_desc">Overlay speed, gear, pedals and timestamp on recorded video</div>
+                                <div class="setting-desc" data-i18n="recording.telemetry_show_desc">Overlay vehicle data on driving and manual recordings</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1004,7 +1004,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.audio_label">Record Cabin Audio</div>
-                                <div class="setting-desc" data-i18n="recording.audio_desc">Captures the cabin microphone alongside video. Active only during ACC-on recording (Continuous, Drive, Proximity Guard); never during Sentry.</div>
+                                <div class="setting-desc" data-i18n="recording.audio_desc">Captures the cabin microphone alongside video. Active only while the car is on (Continuous, Drive, Proximity Guard); never during Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1053,7 +1053,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1-carpower1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

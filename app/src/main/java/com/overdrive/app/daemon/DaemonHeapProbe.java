@@ -29,10 +29,15 @@ import java.nio.file.Files;
  * chunk size (int), the DDMS "REAL" chunk; then 'T', a count (int) and per thread its tid (int)
  * and name (UTF), so the records' thread ids can be named.
  *
- * <p>Drives sample themselves: 5 and 15 minutes after the gear leaves P, a 60 s sample (1 s every
- * 5 s) is written gzip-compressed to {@code od_allocs_drive_<ms>_<5m|15m>.bin.gz}, stopping at
+ * <p>A sample is not free: while the tracker is on, every allocation records a stack under one
+ * lock and waits out each GC's sweep of the records, so the whole daemon (main thread, BYD events,
+ * the GL thread) stalls for seconds at a time, enough to trip the GL watchdog. So nothing samples
+ * unasked: drives sample themselves only while {@link #DRIVE_ARM} exists in the scratch root.
+ * Then, 5 and 15 minutes after the gear leaves P, a 60 s sample (1 s every 5 s) is written
+ * gzip-compressed to {@code od_allocs_drive_<ms>_<5m|15m>.bin.gz}, stopping at
  * {@link #DRIVE_FILE_CAP_BYTES}; only the newest {@link #DRIVE_FILES_KEPT} are kept. Returning
- * to P first cancels the pending ones. The request {@code drive} takes the same sample at once.
+ * to P first cancels the pending ones, and a sample whose arm file went away is skipped. The
+ * request {@code drive} takes the same sample at once.
  */
 final class DaemonHeapProbe {
 
@@ -246,6 +251,8 @@ final class DaemonHeapProbe {
     static final long[] DRIVE_CAPTURE_DELAYS_MS = {5 * 60_000L, 15 * 60_000L};
     static final String[] DRIVE_CAPTURE_LABELS = {"5m", "15m"};
     static final String DRIVE_PREFIX = "od_allocs_drive_";
+    /** The opt-in for drive samples: an (empty) file of this name in the scratch root. */
+    static final String DRIVE_ARM = "od_heap_probe.drive";
     static final int DRIVE_FILES_KEPT = 3;
     static final long DRIVE_FILE_CAP_BYTES = 24L * 1024 * 1024;
     private static final Object DRIVE_LOCK = new Object();
@@ -254,11 +261,11 @@ final class DaemonHeapProbe {
             new java.util.ArrayList<>();
     private static boolean drivePending;
 
-    /** CameraDaemon.onGearChanged: schedules the drive samples when the gear leaves P (debug builds). */
+    /** CameraDaemon.onGearChanged: schedules the drive samples when the gear leaves P (debug builds, when armed). */
     static void onGear(int gear) {
         if (!com.overdrive.app.BuildConfig.DEBUG) return;
         synchronized (DRIVE_LOCK) {
-            DriveStep step = driveStep(drivePending, gear);
+            DriveStep step = driveStep(drivePending, gear, driveArmed());
             if (step == DriveStep.CANCEL) {
                 for (java.util.concurrent.ScheduledFuture<?> f : PENDING) f.cancel(false);
                 PENDING.clear();
@@ -284,15 +291,27 @@ final class DaemonHeapProbe {
 
     enum DriveStep { NONE, SCHEDULE, CANCEL }
 
-    /** P cancels pending samples; R, N, D, M or S schedules them once per stay out of P; other values change nothing. */
-    static DriveStep driveStep(boolean pending, int gear) {
+    /**
+     * P cancels pending samples; R, N, D, M or S schedules them once per stay out of P, and only when
+     * {@code armed}; other values change nothing.
+     */
+    static DriveStep driveStep(boolean pending, int gear, boolean armed) {
         if (gear == com.overdrive.app.monitor.GearMonitor.GEAR_P) return pending ? DriveStep.CANCEL : DriveStep.NONE;
         boolean drivingGear = gear >= com.overdrive.app.monitor.GearMonitor.GEAR_R
                 && gear <= com.overdrive.app.monitor.GearMonitor.GEAR_S;
-        return drivingGear && !pending ? DriveStep.SCHEDULE : DriveStep.NONE;
+        return armed && drivingGear && !pending ? DriveStep.SCHEDULE : DriveStep.NONE;
+    }
+
+    /** Whether drive samples were asked for: {@link #DRIVE_ARM} exists (a stat(), once per gear change). */
+    private static boolean driveArmed() {
+        return new File(ScratchRoot.path(DRIVE_ARM)).isFile();
     }
 
     private static void driveCapture(String label) {
+        if (!driveArmed()) {
+            LOG.info("Heap probe: drive sample " + label + " skipped, no longer armed");
+            return;
+        }
         if (!BUSY.compareAndSet(false, true)) {
             LOG.warn("Heap probe: drive sample " + label + " skipped, another sample is running");
             return;

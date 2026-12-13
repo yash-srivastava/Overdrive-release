@@ -10,7 +10,7 @@
     <title data-i18n="app.notifications_title">Notifications - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       WebView detection MUST run before app-tabs.js builds the tab bar so
       we can filter OT_TABS to the Telegram-only flow on the head unit.
@@ -1561,7 +1561,7 @@
          v2TelegramTierGroup controls hooked into surveillance.js wiring
          keep firing without a per-page bridge. -->
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
     <script src="../shared/notif-log.js?v=7"></script>
     <script>
@@ -2470,15 +2470,15 @@
                 { id: 'vehicle.security.door.opened', label: 'Door opened', group: 'Security',
                   defaultEnabled: false, severity: 'warn',
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'Fires when any door, hood, or trunk is opened while parked (ACC OFF)' },
+                  note: 'Fires when a door, hood, or trunk is opened while the car is parked' },
                 { id: 'vehicle.security.door.closed', label: 'Door closed', group: 'Security',
                   defaultEnabled: false, severity: 'info',
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'Fires when any door, hood, or trunk is closed while parked (ACC OFF)' },
+                  note: 'Fires when a door, hood, or trunk is closed while the car is parked' },
                 { id: 'vehicle.charging.started', label: 'Charging started', group: 'Charging',
                   defaultEnabled: true, severity: 'info',
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'Fires when the BMS reports a charging session has begun' },
+                  note: 'Fires when the car starts charging' },
                 { id: 'vehicle.charging.stopped', label: 'Charging stopped', group: 'Charging',
                   defaultEnabled: true, severity: 'info',
                   defaultClickUrl: '/vehicle-control.html',
@@ -2486,11 +2486,11 @@
                 { id: 'vehicle.charging.full', label: 'Charging complete', group: 'Charging',
                   defaultEnabled: true, severity: 'warn', bypassQuietHours: true,
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'Fires once per session when the pack reaches near-full or the BMS marks the session FINISHED. Suppressed if you plug in an already-full car. Bypasses quiet hours so you wake up to an unplug reminder.' },
+                  note: 'Fires once per session when the battery is nearly full or stops rising near the top. Suppressed if you plug in an already-full car. Bypasses quiet hours so you wake up to an unplug reminder.' },
                 { id: 'vehicle.charging.fault', label: 'Charging fault', group: 'Charging',
                   defaultEnabled: true, severity: 'critical',
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'AC, DC charger, charging gun, or C10 breakdown reported by BMS' }
+                  note: 'AC, charger, charging gun, or other charging fault reported by the car' }
             ]
         };
 
@@ -2559,8 +2559,8 @@
                 'vehicle.health.tyre.leak': 'Fires when the TPMS detects a slow or fast leak. Fast leaks are pushed as critical.',
                 'vehicle.security.login.success': 'Fires when a browser signs in to the web app with the access code.',
                 'vehicle.security.login.failed': 'Fires when a sign-in uses the wrong access code or is paused for too many attempts. At most one alert a minute, plus a critical one for 10 or more attempts.',
-                'vehicle.security.door.opened': 'Fires when a door, hood, or trunk is opened while the car is parked (ACC OFF).',
-                'vehicle.security.door.closed': 'Fires when a door, hood, or trunk is closed while the car is parked (ACC OFF).'
+                'vehicle.security.door.opened': 'Fires when a door, hood, or trunk is opened while the car is parked.',
+                'vehicle.security.door.closed': 'Fires when a door, hood, or trunk is closed while the car is parked.'
             };
             if (!fallbacks[id]) return '';
             return categoryText('descriptions', id, fallbacks[id]);

@@ -35,6 +35,7 @@ Download the latest APK from [GitHub Releases](https://github.com/yash-srivastav
 
 ### 1. Prerequisites
 - Ensure **Wireless ADB** is enabled on your device before launching the app.
+- **Installed but no icon (Atto 3 EVO and other head units with driver profiles):** OverDrive was installed for another user. Run `adb shell am get-current-user` to get your user number (for example 13), then `adb shell pm install-existing --user 13 com.overdrive.app`.
 
 ### 2. Initial Configuration
 1. **Authorize ADB:** On first launch, accept the ADB authentication prompt on your device screen.
@@ -77,6 +78,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Advanced Sentry Mode** — 24/7 surveillance with motion detection and AI object recognition
 - **Parked Impact Detection** — Confirmed accelerometer impacts can start or extend a sentry event recording (or be captured in continuous mode), with optional BYD Cloud flash-lights or horn-and-lights deterrence.
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
+- **Manual Wi-Fi connection** — With Wi-Fi on, join an existing saved network visible in cached Wi-Fi scan results from the WebUI dashboard (except in DiLink 5 mode). The network stays saved and can auto-join; switching can interrupt remote access and, on some firmware, BYD cloud services.
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
 - **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction, fan speed and run time, with optional driver and passenger seat heating. Edit saved climate presets in Key Mapping without deleting the dashboard button.
 - **Saved seat positions** — On the Sealion 7 in DiLink 5 mode, view and save the current driver seat and side mirror positions. Movement from saved positions is unavailable on this model.

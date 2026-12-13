@@ -62,6 +62,8 @@ public class SurveillanceHiddenDefaultsTest {
     private static final String[] SURVEILLANCE_SECTION_KEYS = {
             "accOffMode", "mobileDataKeepAlive", "di5CloudKeepAlive", "di5ParkedKeepAlive",
             "screenDeterrentDurationSeconds", "screenDeterrentMessage",
+            "screenDeterrentTrigger", "screenDeterrentZone",
+            "screenDeterrentMaxSessionSeconds", "screenDeterrentCooldownSeconds",
             "deterrentTrigger", "deterrentZone", "deterrentScheduleEnabled",
             "deterrentScheduleStartMin", "deterrentScheduleEndMin", "impactSensitivity",
             "keepUsbPowerOnAccOff", "screenDeterrentEnabled", "impactDetection", "impactDeterrentAction",
@@ -274,6 +276,7 @@ public class SurveillanceHiddenDefaultsTest {
         sentry(v, handler, "detectionZone", "sentryConfig.getDetectionZone()", c.getDetectionZone());
         sentry(v, handler, "loiteringTime", "sentryConfig.getLoiteringTimeSeconds()", c.getLoiteringTimeSeconds());
         sentry(v, handler, "approachTrigger", "sentryConfig.getApproachTriggerSeconds()", c.getApproachTriggerSeconds());
+        sentry(v, handler, "criticalDwell", "sentryConfig.getCriticalDwellSeconds()", c.getCriticalDwellSeconds());
         sentry(v, handler, "shadowFilter", "sentryConfig.getShadowFilterMode()", c.getShadowFilterMode());
         sentry(v, handler, "motionSalienceEnabled", "sentryConfig.isMotionSalienceEnabled()", c.isMotionSalienceEnabled());
         sentry(v, handler, "discardEmptyBrightMotionEvents", "sentryConfig.isDiscardEmptyBrightMotionEvents()",

@@ -128,4 +128,163 @@ public class PaneMapTest {
         assertFalse(PaneTasks.heldBack(3));
         assertFalse(PaneTasks.heldBack(-94));
     }
+
+    @Test
+    public void thePaneMapsSurfaceRebuildNeverWaitsOnTheMainThread() throws Exception {
+        // From the main thread MapLibre's resize waits for a whole frame; the pane map shares that thread with the
+        // cluster HUD, so the rebuild hands the size to the render thread instead.
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        int at = map.indexOf("private val glSurfaceRebuild = Runnable {");
+        assertTrue(at > 0);
+        String body = map.substring(at, map.indexOf("private fun installGlSurfaceRebuild()", at));
+        int queued = body.indexOf("mapView.queueEvent {");
+        int call = body.indexOf(".surfaceChanged(sv.holder, format, w, h)");
+        assertTrue(queued > 0 && call > queued);
+        assertEquals(1, body.split("surfaceChanged\\(", -1).length - 1);
+    }
+
+    // ── mapcam: a hidden map draws nothing, so it parks after the full while ────────────────────────────────────
+
+    @Test
+    public void aHiddenMapThatKnowsItIsHiddenParksAfterTheFullWhileEvenWhenRecording() {
+        // Other apps: two minutes, five seconds under pressure (recording, a warm SoC), one when hot.
+        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, false));
+        assertEquals(5_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, false));
+        assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, false));
+        // OverDrive Map told it is hidden keeps its last frame for the full while; hot, it parks as every pane does.
+        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, true));
+        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, true));
+        assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, true));
+    }
+
+    @Test
+    public void theMapHearsEachChangeAndAgainWhenItStartsAnew() {
+        assertTrue(PaneMap.mustTell(null, -1, false, 85));
+        assertTrue(PaneMap.mustTell(null, -1, true, 85));
+        assertFalse(PaneMap.mustTell(Boolean.FALSE, 85, false, 85));
+        assertFalse(PaneMap.mustTell(Boolean.TRUE, 85, true, 85));
+        assertTrue(PaneMap.mustTell(Boolean.FALSE, 85, true, 85));
+        assertTrue(PaneMap.mustTell(Boolean.TRUE, 85, false, 85));
+        // the map started again in a new task: it defaults to shown, so it hears hidden again
+        assertTrue(PaneMap.mustTell(Boolean.FALSE, 85, false, 135));
+    }
+
+    @Test
+    public void theMapsVisibilityFollowsCoresWordForItsOwnDisplayOnly() {
+        com.overdrive.app.navmap.MapPaneVisibility.State s = new com.overdrive.app.navmap.MapPaneVisibility.State();
+        assertFalse(s.getHidden());
+        // a word for another display (an old pane, a move meanwhile), or none, changes nothing
+        assertFalse(s.core(5, false, 4, 1_000L));
+        assertFalse(s.core(-1, false, 4, 1_000L));
+        assertFalse(s.getHidden());
+        assertTrue(s.core(4, false, 4, 2_000L));
+        assertTrue(s.getHidden());
+        assertEquals(4, s.getHiddenDisplay());
+        assertEquals(2_000L, s.getHiddenAt());
+        assertFalse(s.core(4, false, 4, 3_000L));
+        assertEquals(2_000L, s.getHiddenAt());
+        // started again on the same display (the screen came on, a wake before the word): still hidden
+        assertFalse(s.shownBy(4, 4_000L, false));
+        assertTrue(s.getHidden());
+        // moved to another display (another pane, the head unit): shown there
+        assertTrue(s.shownBy(6, 5_000L, false));
+        assertFalse(s.getHidden());
+        assertEquals(-1, s.getHiddenDisplay());
+        // a touch always means shown
+        assertTrue(s.core(6, false, 6, 6_000L));
+        assertTrue(s.shownBy(6, 7_000L, true));
+        assertFalse(s.getHidden());
+        assertTrue(s.core(6, false, 6, 8_000L));
+        assertTrue(s.core(6, true, 6, 9_000L));
+        assertFalse(s.getHidden());
+        assertEquals(8_000L, s.getHiddenAt());
+    }
+
+    @Test
+    public void theStartsMainThreadStallsAddUpLateBeats() {
+        com.overdrive.app.navmap.MapPaneVisibility.MainThreadStalls m =
+                new com.overdrive.app.navmap.MapPaneVisibility.MainThreadStalls(50L, 16L);
+        long due = m.start(1_000L);
+        assertEquals(1_050L, due);
+        due = m.beat(1_060L); // 10 ms late: within the slack
+        assertEquals(1_110L, due);
+        assertEquals(0L, m.getStalledMs());
+        due = m.beat(1_510L); // the thread stood still 400 ms
+        due = m.beat(due + 120L);
+        m.beat(due + 2L);
+        assertEquals(520L, m.getStalledMs());
+        assertEquals(400L, m.getLongestMs());
+    }
+
+    @Test
+    public void theMapsSensorAndGpsBinderCallsNeverRunOnTheMainThread() throws Exception {
+        // A cold map start stood the main thread (and the cluster HUD's window on it) still for seconds on the car.
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        for (String call : new String[] {"registerListener(", "unregisterListener(", "requestLocationUpdates(",
+                "removeUpdates(", "isProviderEnabled(", "ImuSource.resolve("}) {
+            int at = -1;
+            while ((at = map.indexOf(call, at + 1)) >= 0) {
+                String fn = enclosingFunction(map, at);
+                assertTrue(call + " in " + fn, fn.equals("registerGyro") || fn.equals("subscribeDirectGps")
+                        || fn.equals("stopGyroFusion") || fn.equals("stopDirectGps"));
+            }
+        }
+        // and those run on the tap's and the subscription's own threads
+        assertTrue(map.contains("h.post { if (gen == gyroGen) registerGyro(app, h, gen) }"));
+        assertTrue(map.contains("h.post { if (gen == gpsGen) subscribeDirectGps(app, t.looper, gen) }"));
+        String stopGyro = body(map, "private fun stopGyroFusion()");
+        assertTrue(stopGyro.indexOf("h?.post {") < stopGyro.indexOf("unregisterListener("));
+        String stopGps = body(map, "private fun stopDirectGps()");
+        assertTrue(stopGps.indexOf("h?.post {") < stopGps.indexOf("removeUpdates("));
+    }
+
+    @Test
+    public void theTileCacheLimitIsSetBeforeTheMapsFirstRequest() throws Exception {
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        String create = body(map, "override fun onCreate(savedInstanceState: Bundle?)");
+        int limit = create.indexOf("MapTilePrefetcher.configureAmbientCache(applicationContext)");
+        assertTrue(limit > create.indexOf("MapLibre.getInstance(this)"));
+        assertTrue(limit < create.indexOf("setContentView("));
+        assertTrue(limit < create.indexOf("mapView.getMapAsync"));
+    }
+
+    @Test
+    public void aHiddenPaneMapDrawsNothingAndOnlyTheShellDaemonMayHideIt() throws Exception {
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        assertTrue(body(map, "private fun startMotionFollow()").contains("if (drawingPaused) return"));
+        assertTrue(body(map, "private fun followIdleCamera(").contains("if (drawingPaused) return"));
+        assertTrue(body(map, "private fun startIdleFollow()").contains("paneShown.hidden"));
+        String register = body(map, "private fun registerPaneVisibility()");
+        assertTrue(register.contains("MapPaneVisibility.SENDER_PERMISSION, mainHandler)"));
+        assertEquals("android.permission.DUMP", com.overdrive.app.navmap.MapPaneVisibility.SENDER_PERMISSION);
+        // the word goes to OverDrive's registered receiver only: nothing starts for it
+        String pane = read("app/src/main/java/com/overdrive/app/rails/panes/PaneMap.java");
+        String intent = pane.substring(pane.indexOf("static android.content.Intent shownIntent("));
+        assertTrue(intent.contains(".setPackage(CORE)"));
+        assertTrue(intent.contains("FLAG_RECEIVER_REGISTERED_ONLY"));
+    }
+
+    /** The name of the function (Kotlin {@code fun}) whose body holds index {@code at}. */
+    private static String enclosingFunction(String src, int at) {
+        int fun = src.lastIndexOf(" fun ", at);
+        int open = src.indexOf('(', fun);
+        String name = src.substring(fun + 5, open).trim();
+        return name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : name;
+    }
+
+    /** The source from {@code signature} to the next function at the same indent. */
+    private static String body(String src, String signature) {
+        int at = src.indexOf(signature);
+        assertTrue(signature, at >= 0);
+        int next = src.indexOf("\n    private fun ", at + signature.length());
+        int next2 = src.indexOf("\n    override fun ", at + signature.length());
+        int end = next < 0 ? next2 : next2 < 0 ? next : Math.min(next, next2);
+        return src.substring(at, end < 0 ? src.length() : end);
+    }
+
+    private static String read(String relative) throws Exception {
+        java.nio.file.Path path = java.nio.file.Paths.get(System.getProperty("user.dir"), relative);
+        if (!java.nio.file.Files.exists(path)) path = java.nio.file.Paths.get(System.getProperty("user.dir")).getParent().resolve(relative);
+        return new String(java.nio.file.Files.readAllBytes(path), java.nio.charset.StandardCharsets.UTF_8);
+    }
 }

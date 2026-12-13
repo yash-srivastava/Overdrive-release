@@ -42,6 +42,7 @@ BYD.surveillance = {
         detectionZone: 'normal',
         loiteringTime: 3,
         approachTrigger: 2,
+        criticalDwell: 0,
         shadowFilter: 2,
         cameraFront: true,
         cameraRight: true,
@@ -975,6 +976,7 @@ BYD.surveillance = {
         ["detectionZone", "normal", "detectionZoneBtns", "smart"],
         ["loiteringTime", 3, "loiteringTimeSlider", "smart"],
         ["approachTrigger", 2, "approachTriggerSlider", "smart"],
+        ["criticalDwell", 0, "criticalDwellSlider", "smart"],
         ["shadowFilter", 2, "shadowFilterSelect", "smart"],
         ["motionSalienceEnabled", false, "v2MotionSalience", "smart"],
         ["discardEmptyBrightMotionEvents", false, "v2DiscardEmptyMotion", "smart"],
@@ -993,6 +995,10 @@ BYD.surveillance = {
         ["screenDeterrentEnabled", false, "screenDeterrentEnabled", null],
         ["screenDeterrentDurationSeconds", 8, "screenDeterrentDurationSlider", "screen"],
         ["screenDeterrentMessage", "", "screenDeterrentMessage", "message"],
+        ["screenDeterrentTrigger", "any", "screenDeterrentTriggerRow", "screen"],
+        ["screenDeterrentZone", "follow", "screenDeterrentZoneRow", "screen"],
+        ["screenDeterrentMaxSessionSeconds", 0, "screenDeterrentMaxSessionRow", "screen"],
+        ["screenDeterrentCooldownSeconds", 0, "screenDeterrentCooldownRow", "screen"],
         ["deterrentTrigger", "any", "deterrentTriggerRow", "deter"],
         ["deterrentZone", "follow", "deterrentZoneRow", "deter"],
         ["deterrentScheduleEnabled", false, "deterrentScheduleRow", "deter"],
@@ -1943,10 +1949,10 @@ BYD.surveillance = {
                               ? t('surveillance.keep_usb_wake_saved_on',
                                   'Android wake requested while parked; hardware power remains best-effort')
                               : t('surveillance.keep_usb_wake_saved_off',
-                                  'The head unit may sleep while parked (next ACC-OFF)'))
+                                  'The head unit may sleep while parked (applies from the next switch-off)'))
                           : (on
                               ? t('surveillance.keep_usb_saved_on', 'USB will stay powered while parked')
-                              : t('surveillance.keep_usb_saved_off', 'USB will sleep while parked (next ACC-OFF)'));
+                              : t('surveillance.keep_usb_saved_off', 'USB will sleep while parked (applies from the next switch-off)'));
                       BYD.utils.toast(msg, 'success');
                   }
               }
@@ -2068,7 +2074,7 @@ BYD.surveillance = {
               if (el) el.checked = on;
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
-                      ? t('surveillance.mobile_data_keepalive_saved_on', 'Mobile data will stay awake while parked (next ACC-OFF)')
+                      ? t('surveillance.mobile_data_keepalive_saved_on', 'Mobile data will stay awake while parked (applies from the next switch-off)')
                       : t('surveillance.mobile_data_keepalive_saved_off', 'Mobile data will be left alone while parked');
                   BYD.utils.toast(msg, 'success');
               }
@@ -2801,6 +2807,14 @@ BYD.surveillance = {
         const label = document.getElementById('loiteringTimeValue');
         if (label) label.textContent = value + BYD.units.secondSuffix(true);
         this._deselectPresetIfCustom();
+        this.markChanged();
+    },
+
+    updateCriticalDwell(value) {
+        const n = parseInt(value);
+        this.config.criticalDwell = n;
+        const label = document.getElementById('criticalDwellValue');
+        if (label) label.textContent = (n === 0) ? (BYD.i18n.t('surveillance.critical_dwell_instant') || 'Instant') : n + BYD.units.secondSuffix(true);
         this.markChanged();
     },
 
@@ -3621,6 +3635,16 @@ BYD.surveillance = {
                 : this.config.approachTrigger + BYD.units.secondSuffix(true);
         }
 
+        // Critical dwell (0 = Instant)
+        if (this.config.criticalDwell !== undefined) {
+            const cdSlider = document.getElementById('criticalDwellSlider');
+            if (cdSlider) cdSlider.value = this.config.criticalDwell;
+            const cdValue = document.getElementById('criticalDwellValue');
+            if (cdValue) cdValue.textContent = (this.config.criticalDwell === 0)
+                ? (BYD.i18n.t('surveillance.critical_dwell_instant') || 'Instant')
+                : this.config.criticalDwell + BYD.units.secondSuffix(true);
+        }
+
         // Shadow filter
         const shadowSelect = document.getElementById('shadowFilterSelect');
         if (shadowSelect && this.config.shadowFilter !== undefined) {
@@ -3761,7 +3785,7 @@ BYD.surveillance = {
         detection: [
             'environmentPreset',
             'sensitivityLevel', 'detectionZone',
-            'loiteringTime', 'approachTrigger', 'shadowFilter',
+            'loiteringTime', 'approachTrigger', 'criticalDwell', 'shadowFilter',
             'cameraFront', 'cameraRight', 'cameraLeft', 'cameraRear',
             'quadrantOverrides',
             'detectPerson', 'detectCar', 'detectBike', 'detectAnimal',
@@ -4481,6 +4505,22 @@ BYD.surveillance = {
             body.screenDeterrentDurationSeconds = v;
             var label = document.getElementById('screenDeterrentDurationValue');
             if (label) label.textContent = v + BYD.units.secondSuffix(true);
+        } else if (field === 'trigger' || field === 'zone') {
+            var choices = field === 'trigger'
+                ? ['any', 'person', 'person_or_vehicle']
+                : ['follow', 'close', 'normal', 'extended'];
+            if (choices.indexOf(value) < 0) return;
+            configKey = field === 'trigger' ? 'screenDeterrentTrigger' : 'screenDeterrentZone';
+            previousValue = this.config[configKey];
+            this.config[configKey] = value;
+            body[configKey] = value;
+        } else if (field === 'maxSession' || field === 'cooldown') {
+            var secs = this._clampScreenDeterrentLimit(field, value);
+            configKey = field === 'maxSession'
+                ? 'screenDeterrentMaxSessionSeconds' : 'screenDeterrentCooldownSeconds';
+            previousValue = this.config[configKey];
+            this.config[configKey] = secs;
+            body[configKey] = secs;
         } else if (field === 'message') {
             configKey = 'screenDeterrentMessage';
             previousValue = this.config[configKey];
@@ -4533,6 +4573,27 @@ BYD.surveillance = {
         if (!isFinite(v)) return;
         var label = document.getElementById('screenDeterrentDurationValue');
         if (label) label.textContent = v + BYD.units.secondSuffix(true);
+    },
+
+    // Label for a seconds limit slider; 0 reads as Off.
+    // Longest warning: 0 (off) or 10-60 s; pause between warnings: 0-3600 s.
+    _clampScreenDeterrentLimit: function(field, value) {
+        var secs = parseInt(value, 10);
+        if (!isFinite(secs) || secs <= 0) return 0;
+        return field === 'maxSession' ? Math.max(10, Math.min(60, secs)) : Math.min(3600, secs);
+    },
+
+    screenDeterrentLimitLabel: function(seconds) {
+        return seconds > 0 ? seconds + BYD.units.secondSuffix(true)
+            : this._survT('surveillance.screen_deterrent_limit_off', 'Off');
+    },
+
+    previewScreenDeterrentLimit: function(field, value) {
+        var v = parseInt(value, 10);
+        if (!isFinite(v)) return;
+        var label = document.getElementById(field === 'maxSession'
+            ? 'screenDeterrentMaxSessionValue' : 'screenDeterrentCooldownValue');
+        if (label) label.textContent = this.screenDeterrentLimitLabel(v);
     },
 
     /**
@@ -4798,6 +4859,20 @@ BYD.surveillance = {
         if (slider) slider.value = dur;
         var label = document.getElementById('screenDeterrentDurationValue');
         if (label) label.textContent = dur + BYD.units.secondSuffix(true);
+
+        var triggerSel = document.getElementById('screenDeterrentTrigger');
+        if (triggerSel) triggerSel.value = this.config.screenDeterrentTrigger || 'any';
+        var zoneSel = document.getElementById('screenDeterrentZone');
+        if (zoneSel) zoneSel.value = this.config.screenDeterrentZone || 'follow';
+        var self = this;
+        [['MaxSession', 'screenDeterrentMaxSessionSeconds'],
+         ['Cooldown', 'screenDeterrentCooldownSeconds']].forEach(function(pair) {
+            var secs = self._clampScreenDeterrentLimit(pair[0] === 'MaxSession' ? 'maxSession' : 'cooldown', self.config[pair[1]]);
+            var limitSlider = document.getElementById('screenDeterrent' + pair[0] + 'Slider');
+            if (limitSlider) limitSlider.value = secs;
+            var limitLabel = document.getElementById('screenDeterrent' + pair[0] + 'Value');
+            if (limitLabel) limitLabel.textContent = self.screenDeterrentLimitLabel(secs);
+        });
 
         var msgInput = document.getElementById('screenDeterrentMessage');
         if (msgInput && msgInput.value !== msg) msgInput.value = msg;
@@ -5655,7 +5730,7 @@ BYD.surveillance = {
             brakePedal: 'Brake', seatbeltDriver: 'Driver seatbelt',
             seatbeltPassenger: 'Passenger seatbelt', turnSignals: 'Turn signals',
             timestamp: 'Date & time', batteryPercent: 'Battery %',
-            voltage12v: '12V voltage', lowBeam: 'Low beam',
+            voltage12v: '12V battery voltage', lowBeam: 'Low beam',
             highBeam: 'High beam', location: 'GPS location',
             vin: 'VIN'
         };

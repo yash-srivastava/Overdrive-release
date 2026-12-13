@@ -10667,14 +10667,30 @@ public class GpuSurveillancePipeline {
     }
 
     /**
-     * @return true when the sentry currently has active motion or is recording
-     * an event — the signal RMM uses to ramp the camera from parked-idle fps
-     * back to the full surveillance fps. False when the sentry is absent
-     * (falls through to today's behaviour).
+     * @return true when the sentry currently has active motion (a candidate,
+     * confirmed or not) or is recording an event — RMM's quiet-tier signal.
+     * False when the sentry is absent.
      */
     public boolean hasActiveSurveillanceMotion() {
         SurveillanceEngineGpu s = sentry;
         return s != null && s.hasActiveMotion();
+    }
+
+    /**
+     * @return true while confirmed motion holds the camera at the full
+     * surveillance rate (an event records, or ended less than the hold ago) —
+     * the signal RMM uses to leave the parked-idle fps. An unconfirmed motion
+     * candidate does not count. False when the sentry is absent.
+     */
+    public boolean holdsSurveillanceFullRate() {
+        SurveillanceEngineGpu s = sentry;
+        return s != null && s.holdsFullRate();
+    }
+
+    /** The reason behind {@link #holdsSurveillanceFullRate()}, for RMM's rate-switch line. */
+    public String surveillanceRateReason() {
+        SurveillanceEngineGpu s = sentry;
+        return s != null ? s.fullRateReason() : "sentry not wired";
     }
 
     /**

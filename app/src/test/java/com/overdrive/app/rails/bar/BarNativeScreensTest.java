@@ -224,48 +224,49 @@ public class BarNativeScreensTest {
     }
 
     @Test
-    public void theCoverHidesBydsParkedBarWhileOursIsAwayForTheCameraView() {
+    public void theBandIsPaintedPlainWhereBydsParkedBarShowsInIt() {
         BarNativeScreens.Cover c = parked();
-        // R from the home: BYD's bar parked under the band, ours slides away.
-        assertTrue(c.wanted(true, true, T0));
-        // Ours still up (sliding away starts once it is told): nothing to cover yet.
-        assertFalse(c.wanted(true, false, T0));
-        // No hold: an ordinary auto-hide never paints the cover.
-        assertFalse(c.wanted(false, true, T0));
+        // R from the home: BYD's bar parked under the band, its writes waiting. lv2-reverseshown: the band window
+        // paints plain at once, under our bar shown over it (never seen: our band is opaque) or as the fallback cover.
+        assertTrue(c.bydShows(T0));
+        assertTrue(c.wanted(true, T0));
+        // No hold: an ordinary auto-hide never paints it.
+        assertFalse(c.wanted(false, T0));
         assertEquals(-1L, c.nextChange(T0));
         // BYD's bar hidden by our policy (an app that hides the navigation bar, our bar coming up), or nothing of
-        // BYD's under the band (auto-hidden over a full-screen app, band 0): nothing to cover.
+        // BYD's under the band (auto-hidden over a full-screen app, band 0): nothing to paint.
         BarNativeScreens.Cover none = new BarNativeScreens.Cover();
         none.byd(false, T0);
         none.visibility(NAV_SHOWN, T0);
-        assertFalse(none.wanted(true, true, T0));
+        assertFalse(none.bydShows(T0));
+        assertFalse(none.wanted(true, T0));
         assertEquals(-1L, none.nextChange(T0));
     }
 
     @Test
     public void theCoverGoesOnceBydsBarHasSlidOutForAFullScreenCameraView() {
         BarNativeScreens.Cover c = parked();
-        assertTrue(c.wanted(true, true, T0));
+        assertTrue(c.wanted(true, T0));
         // It hides the navigation bar itself: the cover stays while BYD's bar slides out, then goes, so nothing of
         // ours lies over its picture, which reaches the bottom now.
         c.visibility(FULL_SCREEN, T0 + 1_000);
-        assertTrue(c.wanted(true, true, T0 + 1_000));
+        assertTrue(c.wanted(true, T0 + 1_000));
         assertEquals(T0 + 1_000 + OUT, c.nextChange(T0 + 1_000));
-        assertTrue(c.wanted(true, true, T0 + 1_000 + OUT - 1));
-        assertFalse(c.wanted(true, true, T0 + 1_000 + OUT));
+        assertTrue(c.wanted(true, T0 + 1_000 + OUT - 1));
+        assertFalse(c.wanted(true, T0 + 1_000 + OUT));
         // Visibilities that keep it hidden don't start the slide over.
         long t = T0 + 1_000 + OUT + 100;
         c.visibility(BarNativeScreens.Cover.HIDE_NAVIGATION, t);
-        assertFalse(c.wanted(true, true, t));
+        assertFalse(c.wanted(true, t));
         assertEquals(-1L, c.nextChange(t));
         // Only the status bar hidden: BYD's bar shows, so the cover is back at once.
         c.visibility(0x4, t + 500);
-        assertTrue(c.wanted(true, true, t + 500));
+        assertTrue(c.wanted(true, t + 500));
         // Full screen again, then it leaves full screen (system UI 0x0): BYD's bar shows again, and so does the cover.
         c.visibility(FULL_SCREEN, t + 1_000);
-        assertFalse(c.wanted(true, true, t + 1_000 + OUT));
+        assertFalse(c.wanted(true, t + 1_000 + OUT));
         c.visibility(NAV_SHOWN, t + 1_000 + OUT + 500);
-        assertTrue(c.wanted(true, true, t + 1_000 + OUT + 500));
+        assertTrue(c.wanted(true, t + 1_000 + OUT + 500));
     }
 
     @Test
@@ -273,29 +274,29 @@ public class BarNativeScreensTest {
         // The view comes up full screen, then shows the navigation bar.
         BarNativeScreens.Cover c = parked();
         c.visibility(FULL_SCREEN, T0);
-        assertTrue(c.wanted(true, true, T0 + 100)); // BYD's bar, shown under ours a moment ago, slides out
-        assertFalse(c.wanted(true, true, T0 + OUT));
+        assertTrue(c.wanted(true, T0 + 100)); // BYD's bar, shown under ours a moment ago, slides out
+        assertFalse(c.wanted(true, T0 + OUT));
         c.visibility(NAV_SHOWN, T0 + OUT + 3_000);
-        assertTrue(c.wanted(true, true, T0 + OUT + 3_000));
+        assertTrue(c.wanted(true, T0 + OUT + 3_000));
     }
 
     @Test
     public void theCoverStaysWhileOurBarSlidesBackInThenGoes() {
         BarNativeScreens.Cover c = parked();
-        assertTrue(c.wanted(true, true, T0));
+        assertTrue(c.wanted(true, T0));
         c.holdEnded(T0 + 10_000);
         assertEquals(T0 + 10_000 + AFTER, c.until());
         assertEquals(T0 + 10_000 + AFTER, c.nextChange(T0 + 10_000));
         // Ours sliding back in over BYD's bar, still parked (nothing was written): covered all the way.
-        assertTrue(c.wanted(false, false, T0 + 10_000));
-        assertTrue(c.wanted(false, false, T0 + 10_000 + AFTER - 1));
-        assertFalse(c.wanted(false, false, T0 + 10_000 + AFTER));
+        assertTrue(c.wanted(false, T0 + 10_000));
+        assertTrue(c.wanted(false, T0 + 10_000 + AFTER - 1));
+        assertFalse(c.wanted(false, T0 + 10_000 + AFTER));
         assertEquals(-1L, c.nextChange(T0 + 10_000 + AFTER));
         // Our bar went down meanwhile: nothing lingers.
         c.holdEnded(T0 + 20_000);
         c.cancel();
         assertEquals(-1L, c.until());
-        assertFalse(c.wanted(false, false, T0 + 20_000));
+        assertFalse(c.wanted(false, T0 + 20_000));
     }
 
     @Test
@@ -304,22 +305,22 @@ public class BarNativeScreensTest {
         BarNativeScreens.Cover c = parked();
         c.holdEnded(T0 + 10_000);
         c.byd(false, T0 + 10_005);
-        assertTrue(c.wanted(false, false, T0 + 10_005));
+        assertTrue(c.wanted(false, T0 + 10_005));
         assertEquals(T0 + 10_005 + OUT, c.nextChange(T0 + 10_005));
-        assertTrue(c.wanted(false, false, T0 + 10_005 + OUT - 1));
-        assertFalse(c.wanted(false, false, T0 + 10_005 + OUT));
+        assertTrue(c.wanted(false, T0 + 10_005 + OUT - 1));
+        assertFalse(c.wanted(false, T0 + 10_005 + OUT));
         // Over a full-screen app (ours still away), the write that waited hides BYD's bar: covered while it slides
         // out, then the app has its whole screen.
         BarNativeScreens.Cover f = parked();
         f.holdEnded(T0 + 10_000);
-        assertTrue(f.wanted(false, true, T0 + 10_000));
+        assertTrue(f.wanted(false, T0 + 10_000));
         f.byd(false, T0 + 10_010);
-        assertTrue(f.wanted(false, true, T0 + 10_010 + OUT - 1));
-        assertFalse(f.wanted(false, true, T0 + 10_010 + OUT));
+        assertTrue(f.wanted(false, T0 + 10_010 + OUT - 1));
+        assertFalse(f.wanted(false, T0 + 10_010 + OUT));
         // Never longer than the linger, whatever BYD's bar does.
         BarNativeScreens.Cover g = parked();
         g.holdEnded(T0);
-        assertFalse(g.wanted(false, true, T0 + AFTER));
+        assertFalse(g.wanted(false, T0 + AFTER));
     }
 
     @Test
@@ -327,24 +328,36 @@ public class BarNativeScreensTest {
         BarNativeScreens.Cover c = new BarNativeScreens.Cover();
         assertEquals(-1L, c.until());
         assertEquals(-1L, c.nextChange(T0));
-        assertFalse(c.wanted(false, false, T0));
-        assertFalse(c.wanted(true, true, T0));
+        assertFalse(c.wanted(false, T0));
+        assertFalse(c.wanted(true, T0));
     }
 
     @Test
-    public void theCoverStopsTapsOnlyInR() {
-        // In R a stray tap on the cover must not press BYD's Home under it.
-        assertTrue(BarNativeScreens.coverSwallows(true, true, true));
-        assertTrue(BarNativeScreens.barTouchable(true, true));
-        // Out of R (the view still up after R to D, a turn-signal or hand-opened 360 view, an R gone stale): taps go
-        // through to BYD's bar under the cover, so its keys still work.
-        assertFalse(BarNativeScreens.coverSwallows(true, true, false));
-        assertFalse(BarNativeScreens.barTouchable(true, false));
-        // No cover: the edge strip passes every tap to BYD's screen.
-        assertFalse(BarNativeScreens.coverSwallows(false, true, true));
-        // No hold: our bar takes its own taps, the cover (lingering under it) stops none.
-        assertFalse(BarNativeScreens.coverSwallows(true, false, true));
-        assertTrue(BarNativeScreens.barTouchable(false, false));
+    public void tapsStopOnlyInRWithOurBarShownOrTheCoverUp() {
+        int shown = BarNativeScreens.MODE_SHOWN;
+        int cover = BarNativeScreens.MODE_COVER;
+        int away = BarNativeScreens.MODE_AWAY;
+        int none = BarNativeScreens.MODE_NONE;
+        // lv2-reverseshown: in R our bar shown over the camera view takes no tap (a stray one must not take the driver
+        // off the reverse view), and the window keeps them all, so none reaches the view or BYD's bar under it.
+        assertTrue(BarNativeScreens.swallows(shown, true));
+        assertTrue(BarNativeScreens.touchable(shown, true));
+        // Out of R (the view still up after R to D, a turn-signal, radar or hand-opened 360 view, an R gone stale):
+        // our bar works as ever.
+        assertFalse(BarNativeScreens.swallows(shown, false));
+        assertTrue(BarNativeScreens.touchable(shown, false));
+        // The cover (the launcher can't draw ours): in R it stops them, so none presses BYD's Home under it; out of R
+        // they go through to BYD's bar, so its keys still work with ours gone.
+        assertTrue(BarNativeScreens.swallows(cover, true));
+        assertTrue(BarNativeScreens.touchable(cover, true));
+        assertFalse(BarNativeScreens.swallows(cover, false));
+        assertFalse(BarNativeScreens.touchable(cover, false));
+        // Away: the edge strip passes every tap to BYD's screen, R or not.
+        assertFalse(BarNativeScreens.swallows(away, true));
+        assertFalse(BarNativeScreens.touchable(away, false));
+        // No hold: our bar takes its own taps, the plain paint (lingering under it) stops none.
+        assertFalse(BarNativeScreens.swallows(none, true));
+        assertTrue(BarNativeScreens.touchable(none, false));
     }
 
     @Test
@@ -356,5 +369,137 @@ public class BarNativeScreensTest {
         assertEquals(0, BarNativeScreens.bandWhileAway(true, -1));
         // An ordinary auto-hide gives the band back to the apps.
         assertEquals(0, BarNativeScreens.bandWhileAway(false, 104));
+    }
+
+    // ── lv2-reverseshown: our bar shown over BYD's screen, the plain cover only as the fallback ─────────────────
+
+    /** The mode a host would take now, from the hold, the cover's view of BYD's bar and whether the launcher draws. */
+    private static int mode(BarNativeScreens.Hold h, BarNativeScreens.Cover c, boolean draws, long now) {
+        return BarNativeScreens.mode(h.held(), c.bydShows(now), draws);
+    }
+
+    @Test
+    public void whereBydsBarShowsInTheBandOurBarStaysShownElseItStepsAside() {
+        assertEquals(BarNativeScreens.MODE_NONE, BarNativeScreens.mode(false, true, true));
+        assertEquals(BarNativeScreens.MODE_NONE, BarNativeScreens.mode(false, false, false));
+        // BYD's bar parked (or covered) in our band, its writes waiting: ours stays drawn over it, exactly as ever.
+        assertEquals(BarNativeScreens.MODE_SHOWN, BarNativeScreens.mode(true, true, true));
+        // The launcher can't draw ours (dead, hung, gone, its first frame to come): the plain cover, never BYD's bar.
+        assertEquals(BarNativeScreens.MODE_COVER, BarNativeScreens.mode(true, true, false));
+        // Nothing of BYD's in the band (the view hides the navigation bar itself, or our policy hides it): away, so the
+        // camera view shows to the edge.
+        assertEquals(BarNativeScreens.MODE_AWAY, BarNativeScreens.mode(true, false, true));
+        assertEquals(BarNativeScreens.MODE_AWAY, BarNativeScreens.mode(true, false, false));
+        assertEquals("shown", BarNativeScreens.modeName(BarNativeScreens.MODE_SHOWN));
+        assertEquals("cover", BarNativeScreens.modeName(BarNativeScreens.MODE_COVER));
+        assertEquals("away", BarNativeScreens.modeName(BarNativeScreens.MODE_AWAY));
+        assertEquals("none", BarNativeScreens.modeName(BarNativeScreens.MODE_NONE));
+    }
+
+    @Test
+    public void rFromTheHomeKeepsOurBarShownThroughTheViewWithNoMoveAtAll() {
+        // The owner's report, 2026-12-13: R from the home, BYD's camera view up, the band all black. Now ours stays.
+        BarNativeScreens.Hold h = new BarNativeScreens.Hold();
+        BarNativeScreens.Cover c = parked();
+        assertEquals(BarNativeScreens.MODE_NONE, mode(h, c, true, T0));
+        h.update(reasons(true, "com.overdrive.launcher", null), T0);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0));
+        assertTrue(BarNativeScreens.swallows(BarNativeScreens.MODE_SHOWN, true));
+        // The view comes up 0.3 s later (it keeps the status bar and asks for nothing: system UI 0x0): still shown.
+        h.update(reasons(true, CAMERA, null), T0 + 300);
+        c.visibility(NAV_SHOWN, T0 + 300);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0 + 300));
+        assertEquals(-1L, c.nextChange(T0 + 300)); // nothing due by itself: no slide, no flicker
+        // R to D, the view still up: shown, and its taps are its own again.
+        h.update(reasons(false, CAMERA, null), T0 + 20_000);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0 + 20_000));
+        assertFalse(BarNativeScreens.swallows(BarNativeScreens.MODE_SHOWN, false));
+        assertTrue(BarNativeScreens.sheetAllowed(true, BarNativeScreens.MODE_SHOWN, false));
+        // The view closes by itself; a settle later the hold ends with our bar where it always was.
+        h.update(reasons(false, "com.overdrive.launcher", null), T0 + 27_400);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0 + 27_400));
+        assertTrue(h.update(reasons(false, "com.overdrive.launcher", null), T0 + 27_400 + SETTLE));
+        assertEquals(BarNativeScreens.MODE_NONE, mode(h, c, true, T0 + 27_400 + SETTLE));
+    }
+
+    @Test
+    public void aFullScreenViewSendsOurBarAwayOnceBydsBarHasSlidOutAndBackWhenItShowsItAgain() {
+        BarNativeScreens.Hold h = new BarNativeScreens.Hold();
+        BarNativeScreens.Cover c = parked();
+        h.update(reasons(true, CAMERA, null), T0);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0));
+        // It hides the navigation bar itself: ours stays over BYD's bar while that slides out, then steps aside, and
+        // the camera shows to the edge, nothing black.
+        c.visibility(FULL_SCREEN, T0 + 500);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0 + 500 + OUT - 1));
+        assertEquals(T0 + 500 + OUT, c.nextChange(T0 + 500));
+        assertEquals(BarNativeScreens.MODE_AWAY, mode(h, c, true, T0 + 500 + OUT));
+        assertFalse(BarNativeScreens.touchable(BarNativeScreens.MODE_AWAY, false));
+        // It shows the navigation bar again (BYD's bar slides back into the band): ours is back over it at once.
+        c.visibility(NAV_SHOWN, T0 + 9_000);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0 + 9_000));
+        // A view that starts full screen: away once BYD's bar is out.
+        BarNativeScreens.Cover f = parked();
+        f.visibility(FULL_SCREEN, T0);
+        assertEquals(BarNativeScreens.MODE_AWAY, mode(h, f, true, T0 + OUT));
+    }
+
+    @Test
+    public void theCoverStandsInOnlyWhileTheLauncherCantDrawOurBar() {
+        BarNativeScreens.Hold h = new BarNativeScreens.Hold();
+        BarNativeScreens.Cover c = parked();
+        h.update(reasons(true, CAMERA, null), T0);
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0));
+        // The launcher dies or hangs in R: the band window stays, painted plain over BYD's bar, which never shows.
+        assertEquals(BarNativeScreens.MODE_COVER, mode(h, c, false, T0 + 1_000));
+        assertTrue(c.wanted(true, T0 + 1_000));
+        // It is back and draws: shown again.
+        assertEquals(BarNativeScreens.MODE_SHOWN, mode(h, c, true, T0 + 3_000));
+        // BYD's bar back for good (the restore after the view, or its cap): nothing to cover, nothing held.
+        c.byd(false, T0 + 70_000);
+        assertEquals(BarNativeScreens.MODE_AWAY, mode(h, c, false, T0 + 70_000 + OUT));
+        assertFalse(c.wanted(true, T0 + 70_000 + OUT));
+    }
+
+    @Test
+    public void theClimatePanelStaysClosedInROrWithOurBarAway() {
+        // No hold: as ever.
+        assertTrue(BarNativeScreens.sheetAllowed(false, BarNativeScreens.MODE_NONE, false));
+        // In R, over any of BYD's screens: never (it would cover the reverse view).
+        assertFalse(BarNativeScreens.sheetAllowed(true, BarNativeScreens.MODE_SHOWN, true));
+        // Out of R from our bar shown over the view: the driver's own choice, as Home is.
+        assertTrue(BarNativeScreens.sheetAllowed(true, BarNativeScreens.MODE_SHOWN, false));
+        // Our bar away or only its cover there: never.
+        assertFalse(BarNativeScreens.sheetAllowed(true, BarNativeScreens.MODE_AWAY, false));
+        assertFalse(BarNativeScreens.sheetAllowed(true, BarNativeScreens.MODE_COVER, false));
+        assertFalse(BarNativeScreens.sheetAllowed(true, BarNativeScreens.MODE_NONE, false));
+    }
+
+    @Test
+    public void ourBarKeepsItsBandOverBydsBarWhileShown() {
+        // The usual: our band is the one BYD's bar is laid out for.
+        assertEquals(116, BarNativeScreens.shownBand(116, 116, 116));
+        // CarPlay's compact band when R came: kept (the camera view in front would get the full one), no move.
+        assertEquals(90, BarNativeScreens.shownBand(90, 90, 116));
+        // A smaller margin for the app before (BYD's bar laid out lower, inside ours): ours keeps its own.
+        assertEquals(116, BarNativeScreens.shownBand(116, 100, 116));
+        // A bigger one: ours grows to cover BYD's bar whole.
+        assertEquals(136, BarNativeScreens.shownBand(116, 136, 116));
+        // Back from the edge strip within the hold: the app's band, and at least BYD's bar's.
+        assertEquals(116, BarNativeScreens.shownBand(0, 90, 116));
+        assertEquals(136, BarNativeScreens.shownBand(0, 136, 116));
+        assertEquals(116, BarNativeScreens.shownBand(0, -1, 116));
+    }
+
+    @Test
+    public void theLineAtTheHoldsEndSaysWhatOurBarDid() {
+        int shown = 1 << BarNativeScreens.MODE_SHOWN;
+        int away = 1 << BarNativeScreens.MODE_AWAY;
+        int cover = 1 << BarNativeScreens.MODE_COVER;
+        assertEquals("shown", BarNativeScreens.modesSeen(shown, 0));
+        assertEquals("shown, away", BarNativeScreens.modesSeen(shown | away, 0));
+        assertEquals("shown, cover; 1 tap held off in R", BarNativeScreens.modesSeen(shown | cover, 1));
+        assertEquals("away; 3 taps held off in R", BarNativeScreens.modesSeen(away, 3));
+        assertEquals("no bar", BarNativeScreens.modesSeen(0, 0));
     }
 }

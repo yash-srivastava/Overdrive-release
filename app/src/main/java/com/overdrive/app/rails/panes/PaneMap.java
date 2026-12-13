@@ -48,4 +48,35 @@ final class PaneMap {
     static ComponentName component() {
         return new ComponentName(CORE, ACTIVITY);
     }
+
+    /**
+     * How long a hidden pane renders before it parks (its display stops and its app stops) at FidelityGate level
+     * {@code fidelity}: two minutes, five seconds under pressure (the owner's recording, a warm SoC), one when hot.
+     * OverDrive Map ({@code map}) draws nothing while hidden ({@link com.overdrive.app.navmap.MapPaneVisibility}),
+     * so pressure doesn't shorten its while: parked, it would wake to a blank cover and a redraw instead of its last
+     * frame. Hot, it parks as every pane does.
+     */
+    static long parkAfterMs(int fidelity, boolean map) {
+        if (fidelity >= PanesContract.FIDELITY_MINIMAL) return 1_000L;
+        if (fidelity >= PanesContract.FIDELITY_REDUCED && !map) return 5_000L;
+        return 120_000L;
+    }
+
+    /**
+     * Whether OverDrive Map, running here as task {@code task}, is to hear that its pane shows ({@code shown}):
+     * when it never heard ({@code told} null), heard otherwise, or heard as another task (the map started again).
+     */
+    static boolean mustTell(@Nullable Boolean told, int toldTask, boolean shown, int task) {
+        return told == null || told != shown || toldTask != task;
+    }
+
+    /** The word itself: to OverDrive's own registered receiver only, on the foreground queue (a showing map catches up). */
+    static android.content.Intent shownIntent(int displayId, boolean shown) {
+        return new android.content.Intent(com.overdrive.app.navmap.MapPaneVisibility.ACTION)
+                .setPackage(CORE)
+                .addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY
+                        | android.content.Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra(com.overdrive.app.navmap.MapPaneVisibility.EXTRA_DISPLAY, displayId)
+                .putExtra(com.overdrive.app.navmap.MapPaneVisibility.EXTRA_SHOWN, shown);
+    }
 }

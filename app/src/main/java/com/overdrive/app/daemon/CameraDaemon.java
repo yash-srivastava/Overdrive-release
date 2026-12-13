@@ -5492,6 +5492,14 @@ public class CameraDaemon {
         return latestAccIsOff;
     }
 
+    /**
+     * #1911: elapsedRealtime of the admitted ACC ON-to-OFF edge of the current parked cycle, or 0
+     * at ACC ON and when this process has not seen the car switched off (it started parked).
+     */
+    public static long admittedAccOffEdgeElapsedMs() {
+        return admittedAccOffEdgeElapsedMs;
+    }
+
     /** False while ACC is ON or not yet known; {@link #enableSurveillance()} arms nothing then. */
     public static boolean isAccOffAdmitted() {
         synchronized (parkTerminateLock) {
@@ -7265,6 +7273,9 @@ public class CameraDaemon {
      * the current OFF generation can never disarm a later parked session.
      */
     private static long latestAccTransitionAdmittedAtElapsedMs;
+    // #1911 (BYD100F parked Sentry window): elapsedRealtime of the admitted ACC ON-to-OFF edge
+    // that started the current parked cycle; 0 at ACC ON and when this process never saw ACC ON.
+    private static volatile long admittedAccOffEdgeElapsedMs;
     /** True once parked shutdown has planted its marker and made teardown irreversible. */
     private static boolean parkShutdownCommitted;
     /** Exact OFF generation whose marker crossed the terminal commit point. */
@@ -8434,6 +8445,10 @@ public class CameraDaemon {
                 accTransitionGeneration++;
                 latestAccTransitionAdmittedAtElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
+                admittedAccOffEdgeElapsedMs =
+                    com.overdrive.app.camera.Byd100fParkedWindow.admittedOffEdge(
+                        previousRequestedState, accIsOff,
+                        latestAccTransitionAdmittedAtElapsedMs, edgeElapsedMs);
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     long since = edgeElapsedMs > 0L && edgeElapsedMs <= latestAccTransitionAdmittedAtElapsedMs
                             ? edgeElapsedMs : latestAccTransitionAdmittedAtElapsedMs;
@@ -8485,6 +8500,10 @@ public class CameraDaemon {
                 accTransitionGeneration++;
                 latestAccTransitionAdmittedAtElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
+                admittedAccOffEdgeElapsedMs =
+                    com.overdrive.app.camera.Byd100fParkedWindow.admittedOffEdge(
+                        previousRequestedState, accIsOff,
+                        latestAccTransitionAdmittedAtElapsedMs, sourceElapsedMs);
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     AccMonitor.noteDiLink5IgnitionAdmission(!accIsOff,
                             sourceElapsedMs > 0L ? sourceElapsedMs : latestAccTransitionAdmittedAtElapsedMs);
@@ -9582,6 +9601,12 @@ public class CameraDaemon {
                 com.overdrive.app.launcher.DriveModeWindow.onGear(gear);
             } catch (Throwable ignored) {}
         }
+        // #2193: OverDrive Launcher as the home comes back in P after the car's block screen made it give way.
+        if (!redundant) {
+            try {
+                com.overdrive.app.rails.bundle.HomeDrivingYield.onGear(gear);
+            } catch (Throwable ignored) {}
+        }
 
         // DiLink 5 deliberately does NOT arbitrate the cameras on gear changes.
         // The Qualcomm AIS server multiplexes the QCarCam inputs to every
@@ -10574,6 +10599,8 @@ public class CameraDaemon {
             boolean odLoaded = com.overdrive.app.od.Od.tryLoadLibrary(nativeLibDir);
             log("od native lib loaded (daemon): " + odLoaded);
         }
+        // Core placement for time-critical threads (DaemonThreads); without it every thread keeps all cores.
+        if (!CpuAffinity.load(nativeLibDir)) log("WARN: thread placement library not loaded: " + CpuAffinity.loadError());
     }
 
     private static void loadSurveillanceFromPath(String nativeLibDir) {

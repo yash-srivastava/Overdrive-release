@@ -465,7 +465,7 @@
     "power_notice_soc_body": "Overdrive stopped to protect the drive battery. It stays off until the car is next switched on.",
     "power_notice_soc_title": "Sentry stopped: low battery",
     "power_notice_soc_body_with_detail": "Overdrive stopped to protect the drive battery — {0}. It stays off until the car is next switched on.",
-    "power_notice_soc_detail": "SoC {0}% (cutoff {1}%)",
+    "power_notice_soc_detail": "battery at {0}% (cutoff {1}%)",
     "proximity_push_body_red": "Within 0.5 m",
     "proximity_push_body_yellow": "Within 0.8 m",
     "proximity_push_title_red": "Object very close",
@@ -563,6 +563,8 @@
       "count_animal_many": "{0} animals",
       "body_strong_threat": "Movement near vehicle — tap to review",
       "body_recorded": "Motion recorded",
+      "title_impact": "Impact while parked",
+      "body_impact": "Knock or bump recorded — tap to review",
       "close_up_view": "close-up view",
       "deterrent_triggered": "Deterrent triggered: {0}",
       "deterrent_screen": "Screen",
@@ -598,11 +600,11 @@
       "ended_events": "{0} events",
       "ended_events_one": "{0} event",
       "nothing_critical": "Nothing critical",
-      "energy_charged_soc": "+{0}% SoC (charged)",
-      "energy_used_soc": "−{0}% SoC",
+      "energy_charged_soc": "+{0}% battery (charged)",
+      "energy_used_soc": "−{0}% battery",
       "energy_charged": "{0} kWh charged{1}",
       "energy_used": "{0} kWh used{1}",
-      "energy_soc_delta": "({0}% SoC)",
+      "energy_soc_delta": "({0}% battery)",
       "no_place": "Location unavailable",
       "signage_level": "Level {0}",
       "signage_roof": "Roof",
@@ -678,7 +680,7 @@
     },
     "daemon_names": {
       "camera": "Camera",
-      "acc_sentry": "ACC Sentry",
+      "acc_sentry": "Car power monitor",
       "sentry": "Sentry Daemon",
       "telegram": "Telegram",
       "surveillance": "Surveillance",
@@ -911,7 +913,11 @@
         "actor_camera": "{0} *{1} at {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Motion at {1}*",
-        "detected": "{0} *Motion detected*"
+        "detected": "{0} *Motion detected*",
+        "impact": "{0} *Impact while parked*"
+      },
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
       },
       "proximity": {
         "very_close": "Very close",
@@ -2230,7 +2236,7 @@
     "incident_report_source_sentry": "sentry",
     "incident_report_source_proximity": "proximity",
     "incident_report_source_replay": "replay",
-    "incident_report_source_oem_dashcam": "oemDashcam",
+    "incident_report_source_oem_dashcam": "windshield camera",
     "incident_report_source_normal": "driving",
     "incident_report_severity_notice": "NOTICE",
     "incident_report_severity_alert": "ALERT",
@@ -2570,35 +2576,35 @@
     "a_quick_control": "a quick control"
   },
   "module_faults": {
-    "notice": "This is a partial live-warning overview, not an ECU DTC scan. No diagnostic commands are sent and no vehicle state is changed.",
+    "notice": "This shows live warnings only, not stored fault codes. OverDrive sends no diagnostic commands and changes nothing in the car.",
     "name": {
       "tpms": "Tyre pressure monitoring",
-      "aux_battery_12v": "12V auxiliary battery",
+      "aux_battery_12v": "12V battery",
       "charging": "Charging system",
       "brakes": "Brakes / ABS",
       "steering": "Steering",
       "airbags": "Airbags / SRS",
       "adas": "Driver assistance / ADAS",
-      "traction_battery": "Traction battery / BMS",
+      "traction_battery": "Drive battery",
       "motor_cooling": "Drive system and cooling",
       "body_control": "Body, lights and network"
     },
     "source": {
-      "tpms": "BYD TPMS telemetry",
-      "aux_battery": "BYD bodywork / battery telemetry",
+      "tpms": "BYD tyre sensors",
+      "aux_battery": "BYD 12V battery data",
       "charging": "BYD charging-state telemetry",
       "cluster_lamps": "Instrument cluster warning lamps",
       "not_available": "Not available in this release"
     },
     "not_scanned": {
-      "brakes": "Brake ECU DTC retrieval is not implemented.",
-      "steering": "Steering ECU DTC retrieval is not implemented.",
-      "airbags": "Airbag and restraint ECU DTC retrieval is not implemented.",
-      "adas": "ADAS ECU DTC retrieval is not implemented.",
-      "traction_battery": "Battery-management ECU DTC retrieval is not implemented.",
-      "motor_cooling": "Motor and cooling ECU DTC retrieval is not implemented.",
-      "body_control": "Body-control ECU DTC retrieval is not implemented.",
-      "scope": "No ECU query is attempted for this module."
+      "brakes": "OverDrive can't read stored fault codes for the brakes.",
+      "steering": "OverDrive can't read stored fault codes for the steering.",
+      "airbags": "OverDrive can't read stored fault codes for the airbags.",
+      "adas": "OverDrive can't read stored fault codes for driver assistance.",
+      "traction_battery": "OverDrive can't read stored fault codes for the drive battery.",
+      "motor_cooling": "OverDrive can't read stored fault codes for the drive system and cooling.",
+      "body_control": "OverDrive can't read stored fault codes for the body, lights and network.",
+      "scope": "OverDrive doesn't ask this system for stored fault codes."
     },
     "tyre": {
       "fl": "Front left",
@@ -2613,15 +2619,15 @@
       "below_limit": "Pressure below configured limit",
       "above_limit": "Pressure above configured limit",
       "reading_clear": "No tyre-pressure or leak warning is currently reported.",
-      "reading_no_signal": "No signal from this wheel's TPMS sensor.",
-      "reading_incomplete": "Some TPMS data is present, but the pressure condition is incomplete.",
+      "reading_no_signal": "No signal from this wheel's tyre sensor.",
+      "reading_incomplete": "Only some of this wheel's tyre sensor data is available.",
       "reading_none": "No reading available for this wheel.",
       "summary_none": "No tyre readings are currently available.",
-      "summary_warning": "{0} wheel(s) have a reported TPMS warning.",
-      "summary_clear": "All four wheels report readings without a current TPMS warning.",
-      "summary_partial": "TPMS data is incomplete; only {0} of four wheel(s) have usable readings.",
-      "summary_unavailable": "The vehicle has not provided usable TPMS readings.",
-      "scope": "Current TPMS pressure, leak, and sensor-signal indicators; not stored ECU DTCs."
+      "summary_warning": "{0} wheel(s) have a tyre pressure or leak warning.",
+      "summary_clear": "All four wheels report readings with no tyre pressure or leak warning.",
+      "summary_partial": "Tyre sensor data is incomplete; only {0} of four wheel(s) have usable readings.",
+      "summary_unavailable": "The vehicle has not provided usable tyre sensor readings.",
+      "scope": "Current tyre pressure, leak and sensor-signal readings; not stored fault codes."
     },
     "aux": {
       "level_unavailable": "Unavailable",
@@ -2636,16 +2642,16 @@
       "summary_warning": "The vehicle reports a low 12V battery level or voltage.",
       "summary_clear": "The vehicle-reported level and measured voltage show no current warning.",
       "summary_partial": "Some 12V battery indicators are available; other readings are unavailable.",
-      "summary_unavailable": "The vehicle has not provided a usable auxiliary-battery status.",
-      "label_level": "Vehicle-reported battery level",
+      "summary_unavailable": "The vehicle has not provided a usable 12V battery status.",
+      "label_level": "12V battery level",
       "label_voltage": "Measured 12V voltage",
-      "scope": "Vehicle-reported 12V battery level and measured voltage; not a battery ECU DTC read."
+      "scope": "Car-reported 12V battery level and measured voltage; not stored fault codes."
     },
     "charging": {
       "summary_unavailable": "The vehicle has not provided a usable charging-system state.",
       "summary_warning": "The vehicle reports {0}.",
       "summary_clear": "No charging-system warning is currently reported ({0}).",
-      "scope": "Current charging-state indicator; not stored charger or BMS DTCs."
+      "scope": "Current charging status; not stored charger or battery fault codes."
     },
     "charging_state": {
       "ready": "Ready",
@@ -2673,13 +2679,13 @@
       "summary_partial": "No warning lamp is on, but some could not be read.",
       "summary_unavailable": "This car is not reporting these warning lamps right now.",
       "cluster_on": "Cluster warning lamp on: {0}.",
-      "scope": "The warning lamps the instrument cluster shows; not stored ECU fault codes."
+      "scope": "The warning lamps the instrument cluster shows; not stored fault codes."
     },
     "lamps": {
       "tyre_pressure_lamp": "Tyre pressure lamp",
       "tyre_pressure_monitoring_system": "Tyre pressure monitoring system",
       "fast_air_leak_lamp": "Fast air leak lamp",
-      "low_voltage_battery_system_lamp": "Low-voltage battery system lamp",
+      "low_voltage_battery_system_lamp": "12V battery system lamp",
       "12v_battery": "12V battery",
       "12v_battery_low_charge": "12V battery low charge",
       "charging_system_lamp": "Charging system lamp",

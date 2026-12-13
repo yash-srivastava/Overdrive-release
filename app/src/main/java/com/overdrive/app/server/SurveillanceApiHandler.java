@@ -750,6 +750,10 @@ public class SurveillanceApiHandler {
         config.put("impactDeterrentAction", survConfig.optString("impactDeterrentAction", "silent"));
         config.put("screenDeterrentEnabled", survConfig.optBoolean("screenDeterrentEnabled", false));
         config.put("screenDeterrentDurationSeconds", survConfig.optInt("screenDeterrentDurationSeconds", 8));
+        config.put("screenDeterrentTrigger", survConfig.optString("screenDeterrentTrigger", "any"));
+        config.put("screenDeterrentZone", survConfig.optString("screenDeterrentZone", "follow"));
+        config.put("screenDeterrentMaxSessionSeconds", survConfig.optInt("screenDeterrentMaxSessionSeconds", 0));
+        config.put("screenDeterrentCooldownSeconds", survConfig.optInt("screenDeterrentCooldownSeconds", 0));
         config.put("screenDeterrentMessage", survConfig.optString("screenDeterrentMessage", ""));
         // ACC-OFF mode: "smart" (motion + YOLO) | "continuous" (plain rolling).
         // Branched at SurveillanceEngineGpu.enable(). Default smart.
@@ -879,6 +883,7 @@ public class SurveillanceApiHandler {
             config.put("detectionZone", sentryConfig.getDetectionZone());
             config.put("loiteringTime", sentryConfig.getLoiteringTimeSeconds());
             config.put("approachTrigger", sentryConfig.getApproachTriggerSeconds());
+            config.put("criticalDwell", sentryConfig.getCriticalDwellSeconds());
             boolean[] cameras = sentryConfig.getCameraEnabled();
             config.put("cameraFront", cameras[0]);
             config.put("cameraRight", cameras[1]);
@@ -1051,6 +1056,7 @@ public class SurveillanceApiHandler {
             config.put("detectionZone", "normal");
             config.put("loiteringTime", 3);
             config.put("approachTrigger", 2);
+            config.put("criticalDwell", 0);
             config.put("cameraFront", true);
             config.put("cameraRight", true);
             config.put("cameraLeft", true);
@@ -1639,6 +1645,33 @@ public class SurveillanceApiHandler {
                 screenDeterrentUpdates.put("screenDeterrentDurationSeconds", dur);
             }
 
+            // Which motion may light the screen; "any" / "follow" add no filter. Invalid values are ignored.
+            String screenTrigger = configJson.optString("screenDeterrentTrigger", "");
+            if ("any".equals(screenTrigger) || "person".equals(screenTrigger)
+                    || "person_or_vehicle".equals(screenTrigger)) {
+                screenDeterrentUpdates.put("screenDeterrentTrigger", screenTrigger);
+            }
+            String screenZone = configJson.optString("screenDeterrentZone", "");
+            if ("follow".equals(screenZone) || "close".equals(screenZone)
+                    || "normal".equals(screenZone) || "extended".equals(screenZone)) {
+                screenDeterrentUpdates.put("screenDeterrentZone", screenZone);
+            }
+            // Seconds, 0 = off: longest continuous warning, and the pause before the next one.
+            // The cap takes 0 or 10-60 (the warning activity ends every session at 60 s, and a
+            // shorter cap relaunches it every few seconds); the pause takes 0-3600.
+            for (String limitKey : new String[]{"screenDeterrentMaxSessionSeconds",
+                    "screenDeterrentCooldownSeconds"}) {
+                Object limit = configJson.opt(limitKey);
+                if (limit instanceof Number && ((Number) limit).intValue() >= 0
+                        && ((Number) limit).intValue() <= 3600
+                        && ((Number) limit).intValue() == ((Number) limit).doubleValue()
+                        && (!"screenDeterrentMaxSessionSeconds".equals(limitKey)
+                            || com.overdrive.app.surveillance.ScreenDeterrentPolicy
+                                    .isValidSessionCapSeconds(((Number) limit).intValue()))) {
+                    screenDeterrentUpdates.put(limitKey, ((Number) limit).intValue());
+                }
+            }
+
             if (configJson.has("screenDeterrentMessage")) {
                 String msg = configJson.optString("screenDeterrentMessage", "");
                 if (msg.length() > 120) msg = msg.substring(0, 120);
@@ -2119,6 +2152,12 @@ public class SurveillanceApiHandler {
                 int seconds = configJson.optInt("approachTrigger", 2);
                 sentryConfig.setApproachTriggerSeconds(seconds);
                 if (sentry != null) sentry.setV2ApproachTrigger(seconds);
+                configChanged = true;
+            }
+            if (configJson.has("criticalDwell")) {
+                int seconds = configJson.optInt("criticalDwell", 0);
+                sentryConfig.setCriticalDwellSeconds(seconds);
+                if (sentry != null) sentry.setCriticalDwell(sentryConfig.getCriticalDwellSeconds());
                 configChanged = true;
             }
             if (configJson.has("shadowFilter")) {

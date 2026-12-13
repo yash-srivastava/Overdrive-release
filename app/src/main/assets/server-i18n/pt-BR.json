@@ -601,7 +601,8 @@
         "actor_camera": "{0} *{1} em {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Movimento em {1}*",
-        "detected": "{0} *Movimento detectado*"
+        "detected": "{0} *Movimento detectado*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "Muito perto",
@@ -621,7 +622,10 @@
       },
       "recording_in_progress": "_Gravação em andamento_",
       "detected_at": "🕒 _Detectado {0}_",
-      "cleared_no_event": "✅ Movimento liberado — nenhum evento gravado (filtrado como alarme falso sem agente)."
+      "cleared_no_event": "✅ Movimento liberado — nenhum evento gravado (filtrado como alarme falso sem agente).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *Vídeo muito grande para enviar*\n`{0}` ({1} MB)\nVisualize no dispositivo — ele excede o limite de 50 MB do Telegram.",

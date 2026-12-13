@@ -132,7 +132,7 @@ TRIPS.updateSliderDisplay(5);
 assert.strictEqual(element('sliderSoc').textContent, '70,0');
 canvas = fakeCanvas();
 TRIPS.renderTimeline(canvas, hold, 5);
-assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === 'SoC: 70,0%'));
+assert.ok(canvas.calls.some(c => c.op === 'text' && c.text === 'Battery: 70,0%'));
 
 // 3. Rows without a reading: held for up to _socHoldMs, then '--' and a break in the line.
 const gappy = rows([80, undefined, 0, null, undefined, 78]);

@@ -67,7 +67,7 @@
         'parking.map': 'Map', 'parking.kind_close_pass': 'Close pass', 'parking.vehicle': 'Vehicle', 'parking.bike': 'Bike', 'parking.person': 'Person', 'parking.animal': 'Animal',
         'parking.status_paused': 'On · not running', 'parking.load_more': 'Load more sessions', 'parking.filter_all': 'All', 'parking.filter_days_90': '90 Days',
         'parking.enable': 'Turn on Parking Intelligence', 'parking.gps_label': 'GPS', 'parking.sentry_label': 'Sentry',
-        'parking.energy_used': 'Energy used', 'parking.soc_charged': 'Charged while parked',
+        'parking.energy_used': 'Energy used', 'parking.energy_battery_delta': '{delta}% battery', 'parking.soc_charged': 'Charged while parked',
         'trip.filter.days_7': '7 Days', 'trip.filter.days_30': '30 Days'
     };
     FALLBACK['tlview.watchSession'] = 'Watch this session';
@@ -195,7 +195,7 @@
         // SoC only when the gauge itself moved (whole-percent on most trims): a
         // real BMS draw with a flat SoC must not print "−0.0% SoC" beside it.
         if (e.socDelta != null && Math.abs(e.socDelta) >= 0.5) {
-            parts.push((e.socDelta > 0 ? '+' : '−') + Math.abs(e.socDelta).toFixed(1) + '% SoC');
+            parts.push(t('parking.energy_battery_delta', { delta: (e.socDelta > 0 ? '+' : '−') + Math.abs(e.socDelta).toFixed(1) }));
         }
         return parts.join(' · ');
     }
