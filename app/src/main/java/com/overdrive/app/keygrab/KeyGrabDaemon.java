@@ -69,8 +69,17 @@ public final class KeyGrabDaemon {
     private static final long STALL_MS = 5000;
     /** One loop iteration slower than this gets a timing line, to find what stalls. */
     private static final long SLOW_ITERATION_MS = 500;
-    /** Lets Android's EventHub open the clone before the source goes quiet. */
+    /** Lets Android's EventHub open the clone before the source goes quiet (when it can't be checked). */
     private static final long CLONE_SETTLE_MS = 500;
+    /** How long Android gets to open the clone before the grab is given up for this try. */
+    private static final long CLONE_CONFIRM_MS = 3000;
+    /** Grab attempts while a key is held down at the start (one every HELD_KEY_WAIT_MS). */
+    private static final int HELD_KEY_TRIES = 10;
+    private static final long HELD_KEY_WAIT_MS = 300;
+    /** A failing session is retried after this, doubling up to BACKOFF_MAX_MS. */
+    private static long errorBackoffMs = RETRY_MS;
+    /** Shown by the daemon in its hello and fetched by the app over the daemon's HTTP API. */
+    private static volatile String sessionToken;
     private static final int EOPNOTSUPP = 95;
 
     /** keymap.enabled && keymap.exclusiveCapture, from the config. Threads run only while true. */
@@ -122,8 +131,10 @@ public final class KeyGrabDaemon {
     public static synchronized void refresh() {
         boolean on;
         try {
+            // Not on DiLink 5, whatever the config says: the wheel keys never reach Android input there.
             on = UnifiedConfigManager.isKeymapEnabled()
-                    && UnifiedConfigManager.getKeymap().optBoolean("exclusiveCapture", false);
+                    && UnifiedConfigManager.getKeymap().optBoolean("exclusiveCapture", false)
+                    && SteeringKeys.captureSupported();
         } catch (Throwable t) {
             on = false;
         }
@@ -246,9 +257,28 @@ public final class KeyGrabDaemon {
     private static void bridgeServer() {
         ServerSocket ss = null;
         try {
-            ss = new ServerSocket();
-            ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), KeyGrabBridge.PORT), 2);
+            // Another process may hold the port (a squatter): say so and keep trying. The app only
+            // trusts a listener that shows this session's token, so a squatter gets nothing.
+            long lastBindLog = 0;
+            while (active) {
+                ServerSocket s = new ServerSocket();
+                try {
+                    s.setReuseAddress(true);
+                    s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), KeyGrabBridge.PORT), 2);
+                    ss = s;
+                    break;
+                } catch (java.io.IOException busy) {
+                    try { s.close(); } catch (Throwable ignored) { }
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - lastBindLog > 60_000) {
+                        lastBindLog = now;
+                        logLater("app bridge: port " + KeyGrabBridge.PORT + " is taken (" + busy.getMessage()
+                                + "); keys pass unchanged, retrying");
+                    }
+                    Thread.sleep(2000);
+                }
+            }
+            if (ss == null) return;
             bridgeServer = ss;
             if (!active) return;
             while (active) {
@@ -267,7 +297,8 @@ public final class KeyGrabDaemon {
                     sock.setTcpNoDelay(true);
                     sock.setSoTimeout(1000);
                     Bridge b = new Bridge(sock);
-                    if (!"OK".equals(send(b.out, b.in, "H"))) { b.close(); continue; }
+                    String token = sessionToken;
+                    if (token == null || !"OK".equals(send(b.out, b.in, "H " + token))) { b.close(); continue; }
                     sock.setSoTimeout(DECIDE_TIMEOUT_MS);
                     Bridge old = bridge;
                     bridge = b;
@@ -302,12 +333,16 @@ public final class KeyGrabDaemon {
                 if (!wantedFlag) { Thread.sleep(CONFIG_POLL_MS); continue; }
                 String err = session();
                 if (err != null) {
-                    // Log a repeating failure once, not every retry.
-                    if (!err.equals(lastError)) log.warn("not grabbing: " + err);
+                    // Log a repeating failure once, not every retry, and back off: each try opens
+                    // the device and creates the clone again.
+                    if (!err.equals(lastError)) log.warn("not grabbing: " + err + "; next try in " + errorBackoffMs / 1000 + " s");
                     lastError = err;
-                    Thread.sleep(RETRY_MS);
+                    long until = SystemClock.elapsedRealtime() + errorBackoffMs;
+                    errorBackoffMs = Math.min(errorBackoffMs * 2, BACKOFF_MAX_MS);
+                    while (settingOn && wantedFlag && SystemClock.elapsedRealtime() < until) Thread.sleep(500);
                 } else {
                     lastError = "";
+                    errorBackoffMs = RETRY_MS;
                 }
                 if (backoffMs > 0) {
                     log.warn("watchdog released the grab; next grab in " + backoffMs / 1000 + " s");
@@ -330,38 +365,51 @@ public final class KeyGrabDaemon {
      */
     private static String session() throws Exception {
         if (!KeyGrabNative.load(nativeLibDir)) return "libkeygrab: " + KeyGrabNative.loadError();
-        KeyLayout layout = SteeringKeys.layout();
-        if (layout == null) return "no key layout " + SteeringKeys.LAYOUT;
         String device = findDevice();
         if (device == null) return "no input device named " + DEVICE_NAME;
+        // After findDevice: the layout file is chosen by the device's vendor and product ids.
+        KeyLayout layout = SteeringKeys.layout();
+        if (layout == null) return "no key layout for " + DEVICE_NAME;
 
         int rc = KeyGrabNative.nativeOpen(device);
         if (rc == -EOPNOTSUPP) return device + " also reports a dial or axis (EV_REL/EV_ABS); not grabbing it";
         if (rc != 0) return "open " + device + " failed errno " + -rc;
-        Thread.sleep(CLONE_SETTLE_MS);
-        rc = KeyGrabNative.nativeGrab(true);
+        // Grab only once Android has opened the clone: otherwise every wheel key would be dead.
+        String cloneProblem = waitForClone();
+        if (cloneProblem != null) {
+            KeyGrabNative.nativeClose();
+            return cloneProblem;
+        }
+        rc = grabWithNoKeyHeld();
         if (rc != 0) {
             KeyGrabNative.nativeClose();
-            return "grab failed errno " + -rc;
+            return rc == -EBUSY_HELD ? "a key stayed held down at grab start" : "grab failed errno " + -rc;
         }
-        // Keys pressed between open and grab reached Android directly; KeyFlow drops them.
-        KeyFlow flow = new KeyFlow(SystemClock.uptimeMillis());
-        stalled = false;
-        lastTick = SystemClock.elapsedRealtime();
-        bridge = null;
-        bridgeLostAt = 0;
-        active = true;
-        log.info("GRAB ON " + device);
-        Thread c = new Thread(KeyGrabDaemon::bridgeServer, "KeyGrabBridgeServer");
-        c.setDaemon(true);
-        c.start();
-        String why;
+        KeyFlow flow = null;
+        String why = "setup failed";
         try {
+            // Keys pressed between open and grab reached Android directly; KeyFlow drops them.
+            flow = new KeyFlow(SystemClock.uptimeMillis());
+            stalled = false;
+            lastTick = SystemClock.elapsedRealtime();
+            bridge = null;
+            bridgeLostAt = 0;
+            sessionToken = newToken();
+            active = true;
+            log.info("GRAB ON " + device);
+            Thread c = new Thread(KeyGrabDaemon::bridgeServer, "KeyGrabBridgeServer");
+            c.setDaemon(true);
+            c.start();
             why = loop(layout, flow);
         } finally {
             active = false;
+            sessionToken = null;
             ServerSocket ss = bridgeServer;
             try { if (ss != null) ss.close(); } catch (Throwable ignored) { }
+            // Keys whose DOWN reached Android get their UP before the clone goes away.
+            if (flow != null) {
+                for (int raw : flow.forwardedDown()) KeyGrabNative.nativeForward(raw, 0);
+            }
             KeyGrabNative.nativeGrab(false);
             Bridge b = bridge;
             bridge = null;
@@ -379,6 +427,78 @@ public final class KeyGrabDaemon {
         }
         return null;
     }
+
+    private static final int EBUSY_HELD = 16;
+
+    /**
+     * Grabs the source with no key down on it: a key held across the grab start would stay down
+     * in Android, since its UP would only reach the clone. Retries for a few seconds. 0, a
+     * negative errno, or -EBUSY_HELD when a key stayed down.
+     */
+    private static int grabWithNoKeyHeld() throws InterruptedException {
+        for (int i = 0; i < HELD_KEY_TRIES; i++) {
+            int rc = KeyGrabNative.nativeGrab(true);
+            if (rc != 0) return rc;
+            int down = KeyGrabNative.nativeKeysDown();
+            if (down <= 0) return 0;   // none down, or the state can't be read: go on
+            KeyGrabNative.nativeGrab(false);
+            if (i == 0) log.info(down + " key(s) held down at grab start; waiting for release");
+            Thread.sleep(HELD_KEY_WAIT_MS);
+        }
+        return -EBUSY_HELD;
+    }
+
+    /**
+     * Waits until Android lists the clone (a second input device with the wheel device's name).
+     * Null when it does, or when Android's device list can't be read (then a short settle). A
+     * reason when it never shows up: the grab would leave the wheel keys dead.
+     */
+    private static String waitForClone() throws InterruptedException {
+        long until = SystemClock.elapsedRealtime() + CLONE_CONFIRM_MS;
+        while (true) {
+            int n = androidDevicesNamed(DEVICE_NAME);
+            if (n < 0) {
+                log.info("can't read Android's input devices; assuming the clone is in use after " + CLONE_SETTLE_MS + " ms");
+                Thread.sleep(CLONE_SETTLE_MS);
+                return null;
+            }
+            if (n >= 2) return null;
+            if (SystemClock.elapsedRealtime() >= until) {
+                return "Android did not open the key clone within " + CLONE_CONFIRM_MS + " ms (" + n + " device(s) named "
+                        + DEVICE_NAME + ")";
+            }
+            Thread.sleep(100);
+        }
+    }
+
+    /** Input devices Android has open with this name, or -1 when the list can't be read. */
+    private static int androidDevicesNamed(String name) {
+        try {
+            Class<?> im = Class.forName("android.hardware.input.InputManager");
+            Object m = im.getMethod("getInstance").invoke(null);
+            int[] ids = (int[]) im.getMethod("getInputDeviceIds").invoke(m);
+            java.lang.reflect.Method get = im.getMethod("getInputDevice", int.class);
+            int n = 0;
+            for (int id : ids) {
+                Object d = get.invoke(m, id);
+                if (d instanceof android.view.InputDevice && name.equals(((android.view.InputDevice) d).getName())) n++;
+            }
+            return n;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private static String newToken() {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format(java.util.Locale.ROOT, "%02x", x));
+        return sb.toString();
+    }
+
+    /** This grab session's bridge token, or null without a grab. For OverDrive's own app only. */
+    public static String bridgeToken() { return sessionToken; }
 
     private static String loop(KeyLayout layout, KeyFlow flow) throws Exception {
         int[] ev = new int[4];
@@ -507,10 +627,17 @@ public final class KeyGrabDaemon {
             if (!n.getName().startsWith("event")) continue;
             String info = KeyGrabNative.nativeDeviceInfo(n.getPath());
             if (info == null) continue;
-            int bar = info.indexOf('|');
-            String name = bar < 0 ? info : info.substring(0, bar);
-            String phys = bar < 0 ? "" : info.substring(bar + 1);
-            if (DEVICE_NAME.equals(name) && !CLONE_PHYS.equals(phys)) return n.getPath();
+            String[] f = info.split("\\|", -1);
+            String name = f[0];
+            String phys = f.length > 1 ? f[1] : "";
+            if (DEVICE_NAME.equals(name) && !CLONE_PHYS.equals(phys)) {
+                if (f.length >= 5) {
+                    try {
+                        SteeringKeys.setDeviceIds(Integer.parseInt(f[2]), Integer.parseInt(f[3]), Integer.parseInt(f[4]));
+                    } catch (NumberFormatException ignored) { }
+                }
+                return n.getPath();
+            }
         }
         return null;
     }

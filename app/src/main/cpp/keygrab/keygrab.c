@@ -44,7 +44,7 @@ static void close_all(void) {
     pthread_mutex_unlock(&out_lock);
 }
 
-// "name|phys" of an evdev node, or null when it can't be opened. Used to find the source
+// "name|phys|vendor|product|version" of an evdev node, or null when it can't be opened. Used to find the source
 // device: SELinux denies the shell domain the sysfs name files, but the device node itself
 // is readable (group input) and answers EVIOCGNAME / EVIOCGPHYS.
 JNIEXPORT jstring JNICALL
@@ -54,11 +54,13 @@ Java_com_overdrive_app_keygrab_KeyGrabNative_nativeDeviceInfo(JNIEnv *env, jclas
     int fd = open(dev, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     (*env)->ReleaseStringUTFChars(env, jdev, dev);
     if (fd < 0) return NULL;
-    char name[128] = {0}, phys[128] = {0}, out[260];
+    char name[128] = {0}, phys[128] = {0}, out[300];
+    struct input_id id = {0};
     ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
     ioctl(fd, EVIOCGPHYS(sizeof phys - 1), phys);
+    ioctl(fd, EVIOCGID, &id);
     close(fd);
-    snprintf(out, sizeof out, "%s|%s", name, phys);
+    snprintf(out, sizeof out, "%s|%s|%d|%d|%d", name, phys, id.vendor, id.product, id.version);
     return (*env)->NewStringUTF(env, out);
 }
 
@@ -114,6 +116,21 @@ Java_com_overdrive_app_keygrab_KeyGrabNative_nativeGrab(JNIEnv *env, jclass cls,
     (void)env; (void)cls;
     if (src_fd < 0) return -EBADF;
     return ioctl(src_fd, EVIOCGRAB, (void *)(long)(on ? 1 : 0)) < 0 ? -errno : 0;
+}
+
+// Number of keys the source device reports as down right now (EVIOCGKEY), or a negative
+// errno. Checked right after the grab: a key held across the grab start would be left down in
+// Android, since its UP would only reach the clone.
+JNIEXPORT jint JNICALL
+Java_com_overdrive_app_keygrab_KeyGrabNative_nativeKeysDown(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    if (src_fd < 0) return -EBADF;
+    unsigned char bits[BITS(KEY_CNT)];
+    memset(bits, 0, sizeof bits);
+    if (ioctl(src_fd, EVIOCGKEY(sizeof bits), bits) < 0) return -errno;
+    int n = 0;
+    for (int k = 0; k < KEY_CNT; k++) if (TEST(bits, k)) n++;
+    return n;
 }
 
 // Waits up to timeoutMs for the next key event. Returns 1 and fills out[0]=raw code,

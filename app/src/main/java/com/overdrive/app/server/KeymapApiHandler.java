@@ -506,11 +506,41 @@ public final class KeymapApiHandler {
             handleInject(out, body);
             return true;
         }
+        if (cleanPath.equals("/api/keymap/bridge-token") && method.equals("GET")) {
+            handleBridgeToken(out);
+            return true;
+        }
         if (cleanPath.equals("/api/keymap/di5-key-source") && method.equals("POST")) {
             handleDi5KeySourceReport(out, body);
             return true;
         }
         return false;
+    }
+
+    /**
+     * The key-capture bridge token of the current grab session, for OverDrive's main app only
+     * (loopback, not tunnelled, peer UID of the main app): the app trusts the bridge listener only
+     * when it shows this token. 403 for any other caller, 404 without a grab.
+     */
+    private static void handleBridgeToken(OutputStream out) throws Exception {
+        if (!bridgeTokenCallerAllowed(HttpServer.callerFacts())) {
+            HttpResponse.sendJson(out, 403, "{\"success\":false}");
+            return;
+        }
+        String token = com.overdrive.app.keygrab.KeyGrabDaemon.bridgeToken();
+        if (token == null) {
+            HttpResponse.sendJson(out, 404, "{\"success\":false}");
+            return;
+        }
+        JSONObject resp = new JSONObject();
+        resp.put("success", true);
+        resp.put("token", token);
+        HttpResponse.sendJson(out, resp.toString());
+    }
+
+    /** Only OverDrive's main app on loopback, never a tunnelled or other local caller. */
+    static boolean bridgeTokenCallerAllowed(HttpServer.CallerFacts f) {
+        return f != null && f.loopback && !f.tunnelRelayed && OverDriveApps.isMainApp(f.peerUid());
     }
 
     /** App-process DiLink 5 key-source status: its own log is not uploadable, so record it here. */
@@ -554,6 +584,7 @@ public final class KeymapApiHandler {
             // instead of an `input` process, and the a11y filter ignores it as forwarded.
             if (com.overdrive.app.keygrab.KeyGrabDaemon.injectAndroidKey(keycode)) {
                 resp.put("success", true);
+                resp.put("via", "clone");
                 HttpResponse.sendJson(out, resp.toString());
                 return;
             }
@@ -562,6 +593,7 @@ public final class KeymapApiHandler {
             Runtime.getRuntime().exec(new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("input keyevent " + keycode)});
             logger.info("Keymap inject native keyevent " + keycode);
             resp.put("success", true);
+            resp.put("via", "input");
             HttpResponse.sendJson(out, resp.toString());
         } catch (Exception e) {
             logger.warn("Keymap inject failed: " + e.getMessage());
@@ -718,10 +750,16 @@ public final class KeymapApiHandler {
         // grab itself also checks the gate, so a hand-edited config can't bypass it.
         boolean wantExclusive = req.optBoolean("exclusiveCapture", false);
         boolean needsModelAck = false;
-        if (wantExclusive && !com.overdrive.app.keygrab.SteeringKeys.modelAllowed()) {
+        boolean saveModelAck = false;
+        boolean exclusiveUnsupported = false;
+        if (wantExclusive && !com.overdrive.app.keygrab.SteeringKeys.captureSupported()) {
+            // DiLink 5: the wheel keys never reach Android's input devices, nothing to grab.
+            wantExclusive = false;
+            exclusiveUnsupported = true;
+        } else if (wantExclusive && !com.overdrive.app.keygrab.SteeringKeys.modelAllowed()) {
             if (req.optBoolean("ack", false)) {
-                com.overdrive.app.keygrab.SteeringKeys.acknowledgeModel(
-                        com.overdrive.app.keygrab.SteeringKeys.modelId());
+                // Stored only after the step-up check below has passed.
+                saveModelAck = true;
             } else {
                 wantExclusive = false;
                 needsModelAck = true;
@@ -762,6 +800,10 @@ public final class KeymapApiHandler {
         // consume its physical key while doing nothing.
         section.put("bindings", bindings);
         if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_key_mapping"), out)) return;
+        if (saveModelAck) {
+            com.overdrive.app.keygrab.SteeringKeys.acknowledgeModel(
+                    com.overdrive.app.keygrab.SteeringKeys.modelId());
+        }
 
         boolean ok = com.overdrive.app.config.UnifiedConfigManager.setKeymap(section);
         boolean restartRequired = false;
@@ -810,6 +852,7 @@ public final class KeymapApiHandler {
         if (ok) com.overdrive.app.keygrab.KeyGrabDaemon.refresh();
         response.put("exclusiveCapture", wantExclusive);
         if (needsModelAck) response.put("needsModelAck", true);
+        if (exclusiveUnsupported) response.put("exclusiveUnsupported", true);
         com.overdrive.app.keygrab.SteeringKeys.putGate(response);
         if (advancedRefused) {
             // Wording matters: the caller may well BE on the car with a stale cookie (e.g.
