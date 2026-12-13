@@ -552,6 +552,8 @@ object CommunityApiHandler {
      * == the action's label id; the shell action's id is exactly "shell"). Matched
      * case-insensitively / by substring, defensively, mirroring the Worker's check.
      */
+    private val LOCAL_ONLY_ACTIONS = setOf("appcommand", "openappwindow")
+
     private fun containsShellAction(rules: JSONObject): Boolean {
         // Scan the primary actions AND the automation-level else branch, RECURSING into
         // every action's nested childActions/elseActions. A shell action buried inside a
@@ -562,13 +564,17 @@ object CommunityApiHandler {
                 scanActionsForShell(rules.optJSONArray("elseActions"))
     }
 
-    /** Recursively true if any action (or nested child action) has a shell-ish type. */
+    /**
+     * Recursively true if any action (or nested child action) has a shell-ish type, or is one of the
+     * device-local actions that act with the shell user's rights or put a window on the driver
+     * cluster ("Send command to app", "Open app window"): those are never shared or imported either.
+     */
     private fun scanActionsForShell(actions: org.json.JSONArray?): Boolean {
         if (actions == null) return false
         for (i in 0 until actions.length()) {
             val obj = actions.optJSONObject(i) ?: continue
             val type = obj.optString("type").trim().lowercase()
-            if (type.contains("shell")) return true
+            if (type.contains("shell") || type in LOCAL_ONLY_ACTIONS) return true
             if (scanActionsForShell(obj.optJSONArray("childActions"))) return true
             if (scanActionsForShell(obj.optJSONArray("elseActions"))) return true
         }
