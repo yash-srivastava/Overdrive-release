@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>The app connects to the daemon on loopback, and the daemon asks over that connection. One
  * line per request, one line back:
- * {@code H} -> {@code OK} (grab starting), {@code K <keycode> <down 0|1> <repeat 0|1>} ->
+ * {@code H <token>} -> {@code OK} (grab starting; the token proves the daemon), {@code K <keycode> <down 0|1> <repeat 0|1>} ->
  * {@code C} consume / {@code P} pass, {@code B} -> {@code OK} (grab released).
  *
  * <p>It connects only while keymap and exclusive capture are both on ({@link #setListening},
@@ -133,17 +133,28 @@ public final class KeyGrabBridge {
         BufferedReader in = new BufferedReader(
                 new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
         OutputStream out = s.getOutputStream();
+        // The first line must be the daemon's hello with this grab session's token, fetched over
+        // the daemon's HTTP API (only OverDrive's own app may read it). Anything else listening on
+        // the port can't show it, so the connection is closed before a single line is acted on.
+        String first = in.readLine();
+        if (first == null) return;
+        String expected = fetchToken();
+        if (!helloMatches(first, expected)) {
+            Log.w(TAG, "closed: the listener did not show this session's token"
+                    + (expected == null ? " (no token from the daemon)" : ""));
+            return;
+        }
+        active = true;
+        s.setSoTimeout(0);   // the daemon keeps the connection open between keys
+        KeyMapDispatcher.INSTANCE.warmUp();
+        Log.i(TAG, "grab active");
+        out.write("OK\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
         String line;
         while ((line = in.readLine()) != null) {
             String reply;
             if (line.startsWith("K ") && active) {
                 reply = decide(line) ? "C" : "P";
-            } else if ("H".equals(line)) {
-                active = true;
-                s.setSoTimeout(0);   // the daemon keeps the connection open between keys
-                KeyMapDispatcher.INSTANCE.warmUp();
-                Log.i(TAG, "grab active");
-                reply = "OK";
             } else if ("B".equals(line)) {
                 active = false;
                 Log.i(TAG, "grab inactive");
@@ -153,6 +164,37 @@ public final class KeyGrabBridge {
             }
             out.write((reply + "\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
+        }
+    }
+
+    /** True when [hello] is the daemon's hello with [token]; false for anything else or no token. */
+    static boolean helloMatches(String hello, String token) {
+        if (hello == null || token == null || token.isEmpty() || !hello.startsWith("H ")) return false;
+        return java.security.MessageDigest.isEqual(
+                hello.substring(2).trim().getBytes(StandardCharsets.US_ASCII),
+                token.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** This grab session's token from the daemon's HTTP API, or null. */
+    private static String fetchToken() {
+        try {
+            java.net.HttpURLConnection c = com.overdrive.app.util.DaemonHttpClient.open(
+                    "/api/keymap/bridge-token", "GET", 1000, 1000);
+            try {
+                if (c.getResponseCode() != 200) return null;
+                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream is = c.getInputStream()) {
+                    byte[] buf = new byte[512];
+                    for (int n; (n = is.read(buf)) > 0 && b.size() < 4096; ) b.write(buf, 0, n);
+                }
+                String t = new org.json.JSONObject(b.toString("UTF-8")).optString("token", "");
+                return t.isEmpty() ? null : t;
+            } finally {
+                c.disconnect();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "bridge token fetch failed: " + t.getMessage());
+            return null;
         }
     }
 
