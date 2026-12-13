@@ -4804,8 +4804,52 @@ public class PanoramicCameraGpu {
             previewKickArming.set(false);
             clearAvmCameraCallbacks(cam);
         }
+        // BYD100F (#1911): remove the preview Surface first, then stopPreview + close.
+        removeLegacyPreviewSurfaceBeforeClose(cam);
         // Steps 5+6 (and disablePreviewCallback in legacy compat).
         return BydCameraCoordinator.closeCamera(cam, cameraSurfaceMode);
+    }
+
+    // Legacy-path preview Surface binding of the primary camera: which handle got which Surface
+    // at which index, so a close removes exactly that binding and never a replacement's.
+    private final Object legacyPreviewSurfaceLock = new Object();
+    private Object legacyPreviewSurfaceCamera;
+    private Surface legacyPreviewSurface;
+    private int legacyPreviewSurfaceIndex;
+
+    private void recordLegacyPreviewSurface(Object cam, Surface surface, int index) {
+        synchronized (legacyPreviewSurfaceLock) {
+            legacyPreviewSurfaceCamera = cam;
+            legacyPreviewSurface = surface;
+            legacyPreviewSurfaceIndex = index;
+        }
+    }
+
+    /**
+     * BYD100F on an AVMCamera path only (#1911): rmPreviewSurface/removePreviewSurface on the
+     * handle being closed, if this pipeline attached a Surface to it. Never throws; a firmware
+     * without the method simply goes on to stopPreview + close as before. Other head units are
+     * unchanged.
+     */
+    private void removeLegacyPreviewSurfaceBeforeClose(Object cam) {
+        if (!byd100fRecovery || cam == null) return;
+        Surface surface;
+        int index;
+        synchronized (legacyPreviewSurfaceLock) {
+            if (legacyPreviewSurfaceCamera != cam) return;
+            surface = legacyPreviewSurface;
+            index = legacyPreviewSurfaceIndex;
+            legacyPreviewSurfaceCamera = null;
+            legacyPreviewSurface = null;
+        }
+        if (surface == null) return;
+        try {
+            String outcome = AvmPreviewSurfaceRemoval.remove(cam, Surface.class, surface, index);
+            logger.info("BYD100F: preview Surface " + outcome + " before stopPreview/close"
+                    + " (index=" + index + ", #1911)");
+        } catch (Throwable t) {
+            logger.warn("BYD100F: preview Surface removal failed: " + t.getMessage());
+        }
     }
 
     private boolean releaseDiLink5GlResourcesBeforeClose(
@@ -6088,6 +6132,8 @@ public class PanoramicCameraGpu {
             // mode 0 works on Seal; other models may need different mode.
             Method mAddSurface = avmClass.getDeclaredMethod("addPreviewSurface", Surface.class, int.class);
             mAddSurface.setAccessible(true);
+            // Recorded before the call so a close after a half-done attach still removes it.
+            recordLegacyPreviewSurface(cameraObj, cameraSurface, cameraSurfaceMode);
             mAddSurface.invoke(cameraObj, cameraSurface, cameraSurfaceMode);
 
             // Start preview — required for real frame data on BYD Seal HAL.
