@@ -692,9 +692,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     // ---- The pane shows or not (core's word, MapPaneVisibility) --------------
     // Hidden, the map draws nothing: the frame loop, the idle follow (its camera eases and fetches), the projection
-    // poll and camera animations stop, and the guidance tick leaves the HUD and banner alone. Guidance, GPS, the gyro
-    // and the motion estimate go on, and MapLibre keeps its GL context, style and tiles, so the pane's last frame is
-    // still there when it shows again (no blank cover, no reload) and the map catches up from it.
+    // poll and camera animations stop, the guidance tick leaves the HUD and banner alone, and the gyro tap rests.
+    // Guidance, GPS and the motion estimate go on, and MapLibre keeps its GL context, style and tiles, so the pane's
+    // last frame is still there when it shows again (no blank cover, no reload) and the map catches up from it.
     private fun registerPaneVisibility() {
         val r = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
@@ -7241,6 +7241,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         mapStopped = false
         if (!::mapView.isInitialized) return
         mapView.onResume()
+        // (onStart left it for a pane still hidden; a word that it shows may have come since)
+        if (!paneShown.hidden) startGyroFusion()
         // a stop passed meanwhile, on this trip still: the way back to it
         pendingGoBack?.let { (stop, dest, at) ->
             pendingGoBack = null
