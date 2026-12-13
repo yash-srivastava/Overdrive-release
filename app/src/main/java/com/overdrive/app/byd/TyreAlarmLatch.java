@@ -374,7 +374,14 @@ final class TyreAlarmLatch {
                 unverified[i] = false;
                 continue;
             }
-            if (latchedAtMs[i] < CLOCK_FLOOR_MS) latchedAtMs[i] = nowMs;
+            if (latchedAtMs[i] < CLOCK_FLOOR_MS) {
+                latchedAtMs[i] = nowMs;
+                // A boot-clock fire re-stamped by the sync changed state the file does
+                // not have yet (the 1970 save wrote it un-latched, or never ran): the
+                // next save must run, or a delivered boot fire stays unsaved and a
+                // restart replays the push that already went out.
+                dirty = true;
+            }
             if (unverified[i]) {
                 long age = nowMs - latchedAtMs[i];
                 if (age < 0L || age > RESTORE_MAX_AGE_MS) unlatch(i);

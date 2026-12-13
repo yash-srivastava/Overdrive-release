@@ -453,16 +453,18 @@ public class TyreAlarmLatchTest {
         assertEquals(2, cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, 5_200L).fireLevel);
         // The state was loaded, so the save proceeds and writes the undelivered
         // CRITICAL as un-latched: a restart replays instead of trusting a fire the
-        // untrusted clock stamped. The superseded on-disk WARN does not survive it —
-        // the in-memory state is the newer truth.
+        // untrusted clock stamped.
         assertTrue(cold.saveTo(file));
         assertEquals("the undelivered CRITICAL is not persisted as latched",
                 0, levelInFile(file, 0));
-        // The clock syncs: the re-stamp applies, but the undelivered fire stays
-        // undelivered, so the file keeps the wheel un-latched.
+        // The clock syncs and the wheel is delivered by the collector in the
+        // meantime: the re-stamp applies, the fire is saved and a restart does
+        // NOT replay the push that already went out.
         assertNull(cold.evaluate(0, 150, NORMAL, LOW, HIGH, CRITICAL, T0));
+        cold.markDelivered(0);
+        assertTrue(cold.isDirty());   // the sync's re-stamp marked the state changed
         assertTrue(cold.saveTo(file));
-        assertEquals(0, levelInFile(file, 0));
+        assertEquals(2, levelInFile(file, 0));
     }
 
     @Test
@@ -536,13 +538,13 @@ public class TyreAlarmLatchTest {
         assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
         // Delivery accounting: pending while unsealed, delivered only with the seal's
         // per-event proof, rollback only for an unsealed eviction.
-        assertTrue(collector.contains("if (busLive) {"));
+        assertTrue(collector.contains("boolean dispatchedLive = busRef.publish(event);"));
+        assertTrue(collector.contains("if (dispatchedLive) {"));
         assertTrue(collector.contains("tyrePressureLatch.markDelivered(i);"));
         assertTrue(collector.contains("tyreDeliveryPending[i] = true;"));
         assertTrue(collector.contains("tyreDeliveryEvent[i] = event;"));
         assertTrue(collector.contains(".dropBuffered(tyreDeliveryEvent[i]);"));
         assertTrue(collector.contains(".isBuffered(ev)"));
-        assertTrue(collector.contains(".isFlushedAtSeal(ev)"));
         assertTrue(collector.contains("if (bus.isFlushedAtSeal(ev)) {"));
         // The eviction rollback sits in the unsealed branch only, after a fresh
         // isSealed() re-check that routes the seal race away from it.

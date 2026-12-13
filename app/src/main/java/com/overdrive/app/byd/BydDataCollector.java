@@ -12922,9 +12922,11 @@ public class BydDataCollector {
             // bounded boot buffer (16+ other publishes) and rolls the latch back, so the
             // next abnormal read fires again. The seal can land between the two reads;
             // the re-check routes that case to the sealed handling instead. Once SEALED
-            // there is never a rollback — the send already happened — and the fire is
-            // delivered only when the seal can prove it flushed our event; an evicted
-            // one is left unsaved (the file stores it un-latched, a restart replays).
+            // there is never a rollback — the send already happened or never will — and
+            // the fire is delivered only when the seal can prove it flushed our event
+            // (publish() returning false means queued, so absent from the flush record
+            // can only mean evicted); an evicted one is left unsaved, so the file stores
+            // it un-latched and a restart replays it.
             com.overdrive.app.notifications.NotificationBus bus =
                     com.overdrive.app.notifications.NotificationBus.get();
             boolean sealed = bus.isSealed();
@@ -13015,12 +13017,14 @@ public class BydDataCollector {
                 if (stateValid) data.put("state", pState);
                 data.put("level", fireLevel);
                 // Before the bus is sealed a publish is only buffered, so it is not yet
-                // delivered and must not suppress the push after a restart. The buffered
-                // event is kept so a rollback can drop it explicitly: the bounded buffer
-                // can discard an OLDER event while accepting ours, so "publish returned
-                // buffered" does not mean "will be flushed" unless it is still queued
-                // when the failure path asks.
-                boolean busLive = com.overdrive.app.notifications.NotificationBus.get().isSealed();
+                // delivered and must not suppress the push after a restart. publish()
+                // returns true when it dispatched live (the bus was sealed, or the seal
+                // won the boundary race and this call fell through): delivered now.
+                // False means queued: the bounded buffer may still evict it, so the
+                // event is kept and re-checked on later passes (isBuffered) and, after
+                // the seal, only the seal's own flush record counts as delivered.
+                com.overdrive.app.notifications.NotificationBus busRef =
+                        com.overdrive.app.notifications.NotificationBus.get();
                 com.overdrive.app.notifications.NotificationEvent event =
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "vehicle.health.tyre.pressure",
@@ -13031,8 +13035,8 @@ public class BydDataCollector {
                                 "tyre-pressure-" + i,
                                 null,
                                 data);
-                com.overdrive.app.notifications.NotificationBus.get().publish(event);
-                if (busLive) {
+                boolean dispatchedLive = busRef.publish(event);
+                if (dispatchedLive) {
                     tyrePressureLatch.markDelivered(i);
                     tyreDeliveryPending[i] = false;
                 } else {
