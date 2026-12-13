@@ -128,6 +128,11 @@ public class FoveatedCropper {
     // 500ms staleness check. Stamped/cleared with the same head/tail
     // lifecycle as ringCropAffine.
     private final long[] ringCaptureNanos = new long[RING_SIZE];
+    // Whether the queued window's top/bottom row sat ON the role edge —
+    // travels with the pixels like ringCropAffine, so the completing readback
+    // is judged by the window it was CUT with, not the current one.
+    private final boolean[] ringTopAtEdge = new boolean[RING_SIZE];
+    private final boolean[] ringBottomAtEdge = new boolean[RING_SIZE];
     private static final int PBO_BYTES = CROP_WIDTH * CROP_HEIGHT * 4;
     // Head = next slot to render+queue into; tail = next slot to attempt
     // readback from. The ring is empty when head == tail and slots in
@@ -335,6 +340,11 @@ public class FoveatedCropper {
         public final float mapBx;
         public final float mapAy;
         public final float mapBy;
+        // Whether the window's top/bottom row sits ON the role edge (the
+        // camera's own frame edge): a box touching that row is cut by the
+        // CAMERA, not by the window, so person proximity must not rescale it.
+        public final boolean topAtEdge;
+        public final boolean bottomAtEdge;
         // CAPTURE time (System.nanoTime at queue/render time — audit R4
         // ExtB-8). 0 = unknown (legacy ctor); consumers fall back to
         // publish-time aging.
@@ -345,11 +355,17 @@ public class FoveatedCropper {
                  // the old ctor). 0.5 scale + no origin ≈ the OLD broken math,
                  // but the consumer FAILS SAFE (keep detection) when it detects
                  // an un-populated affine via the hasAffine() sentinel below.
-                 0f, 0f, 0f, 0f, 0L);
+                 0f, 0f, 0f, 0f, 0L, true, true);
         }
         public Result(byte[] rgb, int quadrant, int w, int h,
                       float mapAx, float mapBx, float mapAy, float mapBy,
                       long captureNanos) {
+            this(rgb, quadrant, w, h, mapAx, mapBx, mapAy, mapBy,
+                 captureNanos, true, true);
+        }
+        public Result(byte[] rgb, int quadrant, int w, int h,
+                      float mapAx, float mapBx, float mapAy, float mapBy,
+                      long captureNanos, boolean topAtEdge, boolean bottomAtEdge) {
             this.rgb = rgb;
             this.quadrant = quadrant;
             this.width = w;
@@ -358,6 +374,8 @@ public class FoveatedCropper {
             this.mapBx = mapBx;
             this.mapAy = mapAy;
             this.mapBy = mapBy;
+            this.topAtEdge = topAtEdge;
+            this.bottomAtEdge = bottomAtEdge;
             this.captureNanos = captureNanos;
         }
         /** True iff a real foveated→block-grid affine was populated. A zero
@@ -592,6 +610,12 @@ public class FoveatedCropper {
         // sample neighbouring cameras' pixels along the edges.
         cropLeft = Math.max(quadLeft,  Math.min(cropLeft, quadRight  - cropWidthNorm));
         cropTop  = Math.max(quadTop,   Math.min(cropTop,  quadBottom - cropHeightNorm));
+        // Whether the window's top/bottom row sits ON the role's edge (the
+        // camera's own frame edge after the strip layout). A box touching
+        // such a row is cut by the CAMERA, not by the window, so the person
+        // proximity rescale must not apply to it (owner review).
+        final boolean topAtEdge = cropTop <= quadTop + 1e-6f;
+        final boolean bottomAtEdge = cropTop + cropHeightNorm >= quadBottom - 1e-6f;
 
         // ---- Build the foveated-pixel → 320×240 block-grid affine ----
         //
@@ -707,7 +731,7 @@ public class FoveatedCropper {
             // Synchronous path: the bytes ARE this call's window, so the affine
             // computed above is the exact match (and the capture time is now).
             return dst == null ? null : new Result(dst, quadrant, CROP_WIDTH, CROP_HEIGHT,
-                    mapAx, mapBx, mapAy, mapBy, System.nanoTime());
+                    mapAx, mapBx, mapAy, mapBy, System.nanoTime(), topAtEdge, bottomAtEdge);
         }
 
         // ---- 2. Queue an async readback into the next PBO slot ----
@@ -738,6 +762,8 @@ public class FoveatedCropper {
             ringCropAffine[ringHead][1] = mapBx;
             ringCropAffine[ringHead][2] = mapAy;
             ringCropAffine[ringHead][3] = mapBy;
+            ringTopAtEdge[ringHead] = topAtEdge;
+            ringBottomAtEdge[ringHead] = bottomAtEdge;
             ringCaptureNanos[ringHead] = System.nanoTime();  // R4 ExtB-8
             ringHead = nextHead;
         } else {
@@ -766,7 +792,8 @@ public class FoveatedCropper {
                             float[] affine = ringCropAffine[ringTail];
                             result = new Result(rgb, pboQuadrant[ringTail], CROP_WIDTH, CROP_HEIGHT,
                                     affine[0], affine[1], affine[2], affine[3],
-                                    ringCaptureNanos[ringTail]);
+                                    ringCaptureNanos[ringTail],
+                                    ringTopAtEdge[ringTail], ringBottomAtEdge[ringTail]);
                         }
                     } else {
                         logger.warn("Foveated PBO fence wait failed; dropping slot");

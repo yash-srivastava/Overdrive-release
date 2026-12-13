@@ -1283,9 +1283,16 @@ public class SurveillanceEngineGpu {
         // "500ms" staleness budget. 0 = unknown (legacy Result) — consumers
         // fall back to publish-time aging.
         final long captureNanos;
+        // Whether the window's top/bottom row sat ON the role (camera) edge —
+        // travels with the pixels like the affine; a box touching such a row
+        // is cut by the CAMERA, not the window, so the person proximity
+        // rescale must not apply to it.
+        final boolean topAtEdge;
+        final boolean bottomAtEdge;
         FoveatedSlot(byte[] rgb, long publishedNanos, int w, int h,
                      float mapAx, float mapBx, float mapAy, float mapBy,
-                     boolean hasAffine, long captureNanos) {
+                     boolean hasAffine, long captureNanos,
+                     boolean topAtEdge, boolean bottomAtEdge) {
             this.rgb = rgb;
             this.publishedNanos = publishedNanos;
             this.width = w;
@@ -1296,6 +1303,8 @@ public class SurveillanceEngineGpu {
             this.mapBy = mapBy;
             this.hasAffine = hasAffine;
             this.captureNanos = captureNanos;
+            this.topAtEdge = topAtEdge;
+            this.bottomAtEdge = bottomAtEdge;
         }
     }
     /** Stale threshold for slot results. ~500ms = ~15 frames at 30fps.
@@ -2249,7 +2258,7 @@ public class SurveillanceEngineGpu {
         FoveatedCropper.Result result = pending.result;
         // Deep-copy: cropper.rgb is borrowed internal storage and the next
         // service call overwrites it. Keep the copy outside cameraTextureLock
-        // so a 1.2 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
+        // so a 0.9 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
         byte[] copy = new byte[result.rgb.length];
         System.arraycopy(result.rgb, 0, copy, 0, result.rgb.length);
         // Publish pixels and their affine in one immutable slot swap.
@@ -2257,7 +2266,8 @@ public class SurveillanceEngineGpu {
                 copy, System.nanoTime(),
                 result.width, result.height,
                 result.mapAx, result.mapBx, result.mapAy, result.mapBy,
-                result.hasAffine(), result.captureNanos));
+                result.hasAffine(), result.captureNanos,
+                result.topAtEdge, result.bottomAtEdge));
     }
 
     private int foveatedRoundRobin = 0;
@@ -5565,6 +5575,9 @@ public class SurveillanceEngineGpu {
         // pixels is never pasted onto the CURRENT mosaic frame after the
         // subject has moved a full box-width.
         final long fovCaptureNanos;
+        // Whether the foveated window's top/bottom row sat ON the camera's
+        // own edge (true = safe default: never rescale person proximity).
+        final boolean fovTopAtEdge, fovBottomAtEdge;
 
         MotionPipelineV2.QuadrantResult motionResult = pipelineV2 != null ? pipelineV2.getResults()[quadrant] : null;
         
@@ -5676,6 +5689,8 @@ public class SurveillanceEngineGpu {
                 fovMapBy = fovSlot.mapBy;
                 fovMapValid = fovSlot.hasAffine;
                 fovCaptureNanos = fovSlot.captureNanos;  // R4 ExtB-8
+                fovTopAtEdge = fovSlot.topAtEdge;
+                fovBottomAtEdge = fovSlot.bottomAtEdge;
             } else {
                 // Slot empty or stale — fall back to mosaic for this tick.
                 qW = THUMBNAIL_WIDTH / 2;
@@ -5686,6 +5701,7 @@ public class SurveillanceEngineGpu {
                 fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
                 fovMapValid = false;
                 fovCaptureNanos = 0L;
+                fovTopAtEdge = true; fovBottomAtEdge = true;
             }
         } else {
             // Mosaic 320×240 path. Reached when: no foveated cropper (legacy),
@@ -5700,6 +5716,7 @@ public class SurveillanceEngineGpu {
             fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
             fovMapValid = false;
             fovCaptureNanos = 0L;
+            fovTopAtEdge = true; fovBottomAtEdge = true;
             // Retract any request an EARLIER tick left pending for this quadrant.
             // A request set while we were still taking the foveated path stays
             // latched in foveatedRequested[], so the GL thread would render a
@@ -6637,13 +6654,29 @@ public class SurveillanceEngineGpu {
                             // the same list instance, so this is a no-op there.
                             // wallNowMs = capture-anchored observation time
                             // (audit R13-7 / ExtE-8) — see obsWallMs above.
-                            // Person proximity reference: only the REAL foveated
-                            // affine needs the 640-row rescale (a full-window
-                            // person otherwise tops out at 0.50 of the quadrant
-                            // on 960-row tiles, under VERY_CLOSE). The no-affine
-                            // fallback and mosaic frames keep 1.0.
-                            float personHeightScale = (usedFoveated && fovMapValid)
-                                    ? 640f / FoveatedCropper.CROP_HEIGHT : 1f;
+                            // Person proximity reference (owner review): rescale
+                            // ONLY boxes clipped by the window itself and
+                            // spanning about the whole window, by the
+                            // geometry-capped factor min(640, stripRows)/
+                            // CROP_HEIGHT — 4/3 on this car's 960-row tiles,
+                            // at most 1.125 on DiLink 5's 540-row tiles. The
+                            // no-affine fallback and mosaic frames keep NONE.
+                            ActorTracker.FoveatedPersonRef personRef =
+                                    ActorTracker.FoveatedPersonRef.NONE;
+                            if (usedFoveated && fovMapValid) {
+                                // Tile rows come from the affine (|mapAy| =
+                                // 240/tileRows), NOT cameraStripHeightPx: that
+                                // one is the FULL producer height, which on
+                                // corner layouts (DiLink 5: 1080 producer,
+                                // 540-row tiles) would give 4/3 where the
+                                // geometry caps it at 1.125.
+                                int tileRows = ActorTracker.FoveatedPersonRef
+                                        .tileRowsFromAffine(fovMapAy);
+                                personRef = new ActorTracker.FoveatedPersonRef(
+                                        ActorTracker.FoveatedPersonRef.factorFor(
+                                                tileRows, FoveatedCropper.CROP_HEIGHT),
+                                        fovTopAtEdge, fovBottomAtEdge);
+                            }
                             java.util.List<Actor> actorSnapshot = actorTracker.update(
                                     trackableDetections,
                                     cqtDetections,
@@ -6653,7 +6686,7 @@ public class SurveillanceEngineGpu {
                                     qH,
                                     recordingStartWall,
                                     obsWallMs,
-                                    personHeightScale);
+                                    personRef);
                             // lastActors and the latch publish together under
                             // impactEvidenceLock, so the finalizer's coherent capture
                             // (captureActorsWithImpactEvidence) can never mix an older
@@ -13255,7 +13288,7 @@ public class SurveillanceEngineGpu {
         baselineSeeded = false;
 
         // Thumbnail crops of motion that never became a recording (stopRecording above drains
-        // and clears an event's own): up to 32 crops of 230 KB-1.2 MB that otherwise stay in
+        // and clears an event's own): up to 32 crops of 230 KB-0.9 MB that otherwise stay in
         // the heap for the whole drive. The next enable() clears them anyway.
         ThumbnailBuffer thumbs = thumbnailBuffer;
         if (thumbs != null) thumbs.clear();

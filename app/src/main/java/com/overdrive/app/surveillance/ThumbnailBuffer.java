@@ -40,9 +40,9 @@ import java.util.Map;
  * independently of whether the pixels are re-captured. See {@link #observe}.
  *
  * Memory bound: one slot per actorId, at most one 640×480 RGB array per slot
- * (~1.2 MB). Slots captured by the same observe call share a single array,
+ * (~0.9 MB). Slots captured by the same observe call share a single array,
  * and a fully replaced shared array can be reused for the next observation.
- * The worst case is still about 38 MB for 32 distinct peak frames. All slots
+ * The worst case is still about 29 MB for 32 distinct peak frames. All slots
  * and the spare are released from the live buffer when the recording closes.
  */
 public final class ThumbnailBuffer {
@@ -148,7 +148,7 @@ public final class ThumbnailBuffer {
      * sentry mode (motion firing, no trigger) nothing ever drains, and actorIds are
      * monotonic with fragmentation minting far more of them than the tracker's
      * MAX_TRACKS=32 live slots. A multi-hour unattended session could otherwise
-     * retain hundreds of 1.2 MB crops — heap pressure, then GC thrash, then OOM,
+     * retain hundreds of 0.9 MB crops — heap pressure, then GC thrash, then OOM,
      * hours in, on a device with no largeHeap and a constrained SoC.
      *
      * <p>Set to the tracker's MAX_TRACKS so the pool can always hold every
@@ -1120,7 +1120,7 @@ public final class ThumbnailBuffer {
         } finally {
             // Recycle whichever Bitmaps are still live. setPixels / createScaledBitmap /
             // FileOutputStream can all throw, and previously these paths leaked
-            // 1.6 MB of native pixels per failure. Identity-guard against
+            // 1.2 MB of native pixels per failure. Identity-guard against
             // double-recycle when out==bmp.
             if (out != null) out.recycle();
             if (bmp != null && bmp != out) bmp.recycle();

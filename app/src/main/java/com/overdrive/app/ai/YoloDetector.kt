@@ -822,7 +822,6 @@ class YoloDetector(private val context: Context) {
 
             // Quadrant-relative distance filter (2×2 mosaic). Inlined to a
             // single `when` over bestClass; thresholds were precomputed above.
-            val relH = if (quadrantHeight > 0) objH.toFloat() / quadrantHeight else 0f
             val relW = if (quadrantWidth > 0) objW.toFloat() / quadrantWidth else 0f
             val passes = when (bestClass) {
                 CLASS_PERSON -> objH >= personMinPx
@@ -1026,7 +1025,6 @@ class YoloDetector(private val context: Context) {
             }
 
             // Quadrant-relative distance filter — mirrors parseOutput exactly.
-            val relH = if (quadrantHeight > 0) objH.toFloat() / quadrantHeight else 0f
             val relW = if (quadrantWidth > 0) objW.toFloat() / quadrantWidth else 0f
             val passes = when (classId) {
                 CLASS_PERSON -> objH >= personMinPx
