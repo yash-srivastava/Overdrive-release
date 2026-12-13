@@ -249,7 +249,7 @@
             +       '<span class="status-value" id="deviceId">--</span>'
             +     '</div>'
             +     '<div class="status-row">'
-            +       '<span class="status-label" data-i18n="status.acc">ACC</span>'
+            +       '<span class="status-label" data-i18n="status.acc">Car power</span>'
             +       '<span class="status-value" id="accValue">--</span>'
             +     '</div>'
             +     '<div class="status-row">'
