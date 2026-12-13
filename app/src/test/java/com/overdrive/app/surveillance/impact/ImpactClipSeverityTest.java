@@ -187,11 +187,13 @@ public class ImpactClipSeverityTest {
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
         // The live snapshot now reads non-static: the latch follows the fresh verdict.
-        evidence.observeSceneryVerdict(neighbour.actorId, false);
+        // The engine's policy (latchSceneryVerdicts) revokes only on an escalation
+        // past NOTICE; the mark follows that fresh verdict once it fires.
+        evidence.revokeScenery(neighbour.actorId);
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
         // And a later scenery re-judgement re-latches it.
-        evidence.observeSceneryVerdict(neighbour.actorId, true);
+        evidence.latchScenery(neighbour.actorId);
         assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), evidence, NO_SCENERY));
     }
@@ -213,6 +215,27 @@ public class ImpactClipSeverityTest {
         withPerson.observe(Arrays.asList(actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true)));
         assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
                 Actor.Severity.NOTICE, true, Collections.<Actor>emptyList(), withPerson, NO_SCENERY));
+    }
+
+    @Test
+    public void aMoverStillInTheFinalListNeedsTwoSnapshotsToo() {
+        // The same rule in the final-list path: a short clip with a single confirmed
+        // non-static snapshot of a parked car (occluded on its static frames) must not
+        // make the impact CRITICAL; two snapshots do.
+        ImpactClipSeverity.CloseEvidence evidence = new ImpactClipSeverity.CloseEvidence();
+        Actor mover = actor(Actor.ClassGroup.VEHICLE, Actor.Proximity.CLOSE, false, true);
+        evidence.observe(Arrays.asList(mover));
+        assertEquals(Actor.Severity.ALERT, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Arrays.asList(mover), evidence, NO_SCENERY));
+        evidence.observe(Arrays.asList(mover));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Arrays.asList(mover), evidence, NO_SCENERY));
+        // A person in the final list still counts on the first close snapshot.
+        ImpactClipSeverity.CloseEvidence withPerson = new ImpactClipSeverity.CloseEvidence();
+        Actor person = actor(Actor.ClassGroup.PERSON, Actor.Proximity.CLOSE, false, true);
+        withPerson.observe(Arrays.asList(person));
+        assertEquals(Actor.Severity.CRITICAL, ImpactClipSeverity.apply(
+                Actor.Severity.NOTICE, true, Arrays.asList(person), withPerson, NO_SCENERY));
     }
 
     @Test

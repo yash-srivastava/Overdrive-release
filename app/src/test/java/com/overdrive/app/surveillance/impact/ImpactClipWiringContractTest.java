@@ -41,6 +41,23 @@ public class ImpactClipWiringContractTest {
     }
 
     @Test
+    public void sceneryMarkClearsOnlyOnAnEscalationPastNotice() throws IOException {
+        // A live verdict alone must not clear the mark: the buffer reports a parked car
+        // live whenever motion overlaps its box, so a pedestrian passing between the
+        // cars would clear it and the knock clip would go CRITICAL. The engine revokes
+        // only when the actor escalates past NOTICE.
+        String s = read(ENGINE);
+        int fn = s.indexOf("private void latchSceneryVerdicts(");
+        int end = s.indexOf("\n    }", fn);
+        String body = s.substring(fn, end);
+        assertTrue("latch on the buffer's scenery verdict",
+                body.contains("isActorStaticNonThreat(a.actorId)"));
+        assertTrue("revoke gated on an escalation past NOTICE",
+                body.contains("a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()"));
+        assertTrue("no unconditional revoke", !body.contains("observeSceneryVerdict"));
+    }
+
+    @Test
     public void impactOnlyFlagComesFromTheSeverityBeforeTheImpactRule() throws IOException {
         String s = read(ENGINE);
         assertTrue(s.contains("final Actor.Severity sevBeforeImpact = peakSev;"));

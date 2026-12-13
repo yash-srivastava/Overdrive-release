@@ -597,8 +597,7 @@
         "actor_camera": "{0} *{1} na {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Kretanje na {1}*",
-        "detected": "{0} *Kretanje otkriveno*",
-        "impact": "{0} *Impact while parked*"
+        "detected": "{0} *Kretanje otkriveno*"
       },
       "proximity": {
         "very_close": "Veoma blizu",
@@ -618,10 +617,7 @@
       },
       "recording_in_progress": "_Snimanje je u toku_",
       "detected_at": "🕒 _Otkriveno {0}_",
-      "cleared_no_event": "✅ Kretanje prestalo — događaj nije snimljen (filtrirano kao lažno upozorenje bez učesnika).",
-      "body": {
-        "impact": "Knock or bump recorded — tap to review"
-      }
+      "cleared_no_event": "✅ Kretanje prestalo — događaj nije snimljen (filtrirano kao lažno upozorenje bez učesnika)."
     },
     "media": {
       "video_too_large": "📹 *Klip je prevelik za slanje*\n`{0}` ({1} MB)\nPogledajte ga na uređaju — premašuje Telegram ograničenje od 50 MB.",

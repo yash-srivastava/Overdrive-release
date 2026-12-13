@@ -557,8 +557,7 @@
         "actor_camera": "{0} *{1}（{2}）*",
         "actor": "{0} *{1}*",
         "camera": "{0} *{1} 检测到移动*",
-        "detected": "{0} *检测到移动*",
-        "impact": "{0} *Impact while parked*"
+        "detected": "{0} *检测到移动*"
       },
       "proximity": {
         "very_close": "极近",
@@ -578,10 +577,7 @@
       },
       "recording_in_progress": "_正在录像_",
       "detected_at": "🕒 _检测时间：{0}_",
-      "cleared_no_event": "✅ 移动已结束——未记录事件（已作为无目标误报过滤）。",
-      "body": {
-        "impact": "Knock or bump recorded — tap to review"
-      }
+      "cleared_no_event": "✅ 移动已结束——未记录事件（已作为无目标误报过滤）。"
     },
     "media": {
       "video_too_large": "📹 *片段过大，无法发送*\n`{0}`（{1} MB）\n请在设备上查看——已超过 Telegram 的 50 MB 上限。",

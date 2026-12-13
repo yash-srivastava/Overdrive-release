@@ -298,8 +298,7 @@
         "rear": "zadní"
       },
       "title": {
-        "detected": "{0} *Byl zjištěn pohyb*",
-        "impact": "{0} *Impact while parked*"
+        "detected": "{0} *Byl zjištěn pohyb*"
       },
       "proximity": {
         "very_close": "Velmi blízko",
@@ -313,10 +312,7 @@
         "animal_one": "{0} zvíře",
         "animal_many": "{0} zvířat"
       },
-      "detected_at": "🕒 _Detekováno {0}_",
-      "body": {
-        "impact": "Knock or bump recorded — tap to review"
-      }
+      "detected_at": "🕒 _Detekováno {0}_"
     },
     "legacy": {
       "connectivity": {

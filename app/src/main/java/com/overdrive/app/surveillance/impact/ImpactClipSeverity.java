@@ -82,6 +82,12 @@ public final class ImpactClipSeverity {
     private static boolean isMover(Actor a, CloseEvidence evidence, Set<Long> sceneryIds) {
         return (a.classGroup == Actor.ClassGroup.VEHICLE || a.classGroup == Actor.ClassGroup.BIKE)
                 && !a.isStaticForTimeline
+                // The same two-snapshot rule as the latched path: a single confirmed
+                // non-static snapshot can be an occlusion artifact over a parked car
+                // whose static frames were never seen. Without event evidence (pure
+                // list, tests) the caller's own semantics apply.
+                && (evidence == null
+                        || evidence.moverSnapshotCount(a.actorId) >= CloseEvidence.MOVER_MIN_SNAPSHOTS)
                 && (evidence == null || !evidence.isLatchedScenery(a.actorId))
                 && (sceneryIds == null || !sceneryIds.contains(a.actorId));
     }
@@ -124,24 +130,20 @@ public final class ImpactClipSeverity {
         }
 
         /**
-         * "Last verdict wins" against the live buffer: a snapshot the live verdict counts as
-         * scenery latches the id as scenery; one it counts as a mover revokes the latch. The
-         * latch only ever has to bridge the window where the buffer has lost the id entirely,
-         * so a fresh live snapshot is authoritative over any older latched verdict.
+         * "Last verdict wins" is driven by the ENGINE, not here: the buffer reports a
+         * parked car live whenever motion overlaps its box, so a plain live verdict must
+         * not clear the mark (see the engine's latchSceneryVerdicts — the mark clears
+         * only when the actor escalates past NOTICE). This helper exists for that policy.
          */
-        public void observeSceneryVerdict(long id, boolean sceneryNow) {
-            if (sceneryNow) latchScenery(id);
-            else revokeScenery(id);
-        }
-
-        /** Latches a hero-buffer scenery verdict for {@code id} for the rest of the event. */
         public void latchScenery(long id) {
             sceneryIds.add(id);
         }
 
         /**
-         * A later observation that no longer reads static-and-non-threat revokes the latched
-         * verdict: a parked neighbour that starts moving (and approaches) must count again.
+         * A later observation of the same id that no longer reads static-and-non-threat
+         * revokes the latched verdict. Callers apply the escalation gate: only a real
+         * mover (severity past NOTICE) may revoke, or box-overlap motion would clear
+         * parked neighbours and every later snapshot would count toward the mover rule.
          */
         public void revokeScenery(long id) {
             sceneryIds.remove(id);
@@ -162,6 +164,12 @@ public final class ImpactClipSeverity {
         /** Scenery verdicts latched while the buffer still held them. */
         public Set<Long> sceneryEverIds() {
             return sceneryIds;
+        }
+
+        /** How many mover-qualifying snapshots this id was observed in. */
+        public int moverSnapshotCount(long id) {
+            Integer n = moverSeen.get(id);
+            return n == null ? 0 : n;
         }
 
         boolean isLatchedScenery(long id) {

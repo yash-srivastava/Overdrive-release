@@ -1477,30 +1477,29 @@ public class SurveillanceEngineGpu {
             new java.util.concurrent.atomic.AtomicReference<>(null);
 
     /**
-     * Latches the hero buffer's scenery verdicts for the impact rule and the motion-evidence
-     * floor. Runs right after {@link ThumbnailBuffer#observe} so the verdict this observation
-     * just refreshed is the one kept; a verdict the actor's last-ever observation earned is
-     * captured before the TTL drops the id from later snapshots. A non-person whose current
-     * observation no longer reads static-and-non-threat has its latched verdict revoked, so
-     * a parked neighbour that starts moving and approaches counts again (and the impact rule
-     * can see it). The latched set survives the buffer's rotation, so finalization-time
-     * re-consults cannot resurrect an expired id as a close mover (false CRITICAL) or as
-     * floor evidence (a cancelled ALERT).
-     */
-    /**
-     * Feeds the hero buffer's scenery verdicts to the impact latch ("last verdict wins"):
-     * runs right after {@link ThumbnailBuffer#observe} so the verdict this observation just
-     * refreshed is the one kept. The latch only has to bridge the window where the buffer
-     * has lost the id entirely (rotation or TTL); a fresh live snapshot is authoritative
-     * over any older latched verdict, so a parked neighbour that reverses toward the car
-     * counts again from the first mover-qualifying observation.
+     * Feeds the hero buffer's scenery verdicts to the impact latch. Runs right after
+     * {@link ThumbnailBuffer#observe} so the verdict this observation just refreshed is
+     * the one kept. A scenery verdict latches; a live verdict alone does NOT clear the
+     * mark: the buffer reports a parked car live whenever motion overlaps its box, so a
+     * pedestrian passing between our car and the neighbour's would clear it and every
+     * subsequent snapshot would count toward the mover rule (false CRITICAL). The mark
+     * clears only when the actor escalates past NOTICE — the same signal the engine's
+     * retain gate and the buffer's own demotion rule use — which is a real mover,
+     * occluded or not. The latch bridges the window where the buffer has lost the id
+     * entirely (rotation or TTL), so finalization-time re-consults cannot resurrect an
+     * expired id as a close mover.
      */
     private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
         ThumbnailBuffer tb = thumbnailBuffer;
         if (tb == null || snapshot == null) return;
         for (Actor a : snapshot) {
-            if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
-            eventCloseEvidence.observeSceneryVerdict(a.actorId, tb.isActorStaticNonThreat(a.actorId));
+            if (a == null || a.classGroup != Actor.ClassGroup.PERSON) continue;
+            if (tb.isActorStaticNonThreat(a.actorId)) {
+                eventCloseEvidence.latchScenery(a.actorId);
+            } else if (a.peakSeverity != null
+                    && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
+                eventCloseEvidence.revokeScenery(a.actorId);
+            }
         }
     }
 

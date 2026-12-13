@@ -431,8 +431,7 @@
         "actor_camera": "{0} *{1}（{2}）*",
         "actor": "{0} *{1}*",
         "camera": "{0} * {1} での動き *",
-        "detected": "{0} *モーションを検出しました*",
-        "impact": "{0} *Impact while parked*"
+        "detected": "{0} *モーションを検出しました*"
       },
       "proximity": {
         "very_close": "非常に近い",
@@ -452,10 +451,7 @@
       },
       "recording_in_progress": "_録音中_",
       "detected_at": "🕒 _検出された {0}_",
-      "cleared_no_event": "✅ モーションを消去しました — イベントは記録されません (アクターの偽警告としてフィルターされていません)。",
-      "body": {
-        "impact": "Knock or bump recorded — tap to review"
-      }
+      "cleared_no_event": "✅ モーションを消去しました — イベントは記録されません (アクターの偽警告としてフィルターされていません)。"
     },
     "media": {
       "video_too_large": "📹 *クリップが大きすぎるため、\n`{0}` ({1} MB)\nデバイスで表示する — 50 MB Telegramの上限を超えています。",

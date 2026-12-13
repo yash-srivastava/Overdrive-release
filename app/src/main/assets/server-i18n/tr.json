@@ -440,8 +440,7 @@
         "actor_camera": "{0} *{1} — {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Hareket — {1}*",
-        "detected": "{0} *Hareket algılandı*",
-        "impact": "{0} *Impact while parked*"
+        "detected": "{0} *Hareket algılandı*"
       },
       "proximity": {
         "very_close": "Çok yakın",
@@ -461,10 +460,7 @@
       },
       "recording_in_progress": "_Kayıt sürüyor_",
       "detected_at": "🕒 _Algılanma: {0}_",
-      "cleared_no_event": "✅ Hareket sona erdi — olay kaydedilmedi (nesne içermeyen yanlış uyarı olarak filtrelendi).",
-      "body": {
-        "impact": "Knock or bump recorded — tap to review"
-      }
+      "cleared_no_event": "✅ Hareket sona erdi — olay kaydedilmedi (nesne içermeyen yanlış uyarı olarak filtrelendi)."
     },
     "media": {
       "video_too_large": "📹 *Klip göndermek için çok büyük*\n`{0}` ({1} MB)\nCihazda görüntüleyin — Telegram'ın 50 MB sınırını aşıyor.",

@@ -597,8 +597,7 @@
         "actor_camera": "{0} *{1} ở {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Chuyển động ở {1}*",
-        "detected": "{0} *Đã phát hiện chuyển động*",
-        "impact": "{0} *Impact while parked*"
+        "detected": "{0} *Đã phát hiện chuyển động*"
       },
       "proximity": {
         "very_close": "Rất gần",
@@ -618,10 +617,7 @@
       },
       "recording_in_progress": "_Đang ghi_",
       "detected_at": "🕒 _Phát hiện lúc {0}_",
-      "cleared_no_event": "✅ Chuyển động đã hết — không ghi sự kiện (đã lọc như cảnh báo giả không có đối tượng).",
-      "body": {
-        "impact": "Knock or bump recorded — tap to review"
-      }
+      "cleared_no_event": "✅ Chuyển động đã hết — không ghi sự kiện (đã lọc như cảnh báo giả không có đối tượng)."
     },
     "media": {
       "video_too_large": "📹 *Clip quá lớn để gửi*\n`{0}` ({1} MB)\nHãy xem trên thiết bị — nó vượt giới hạn 50 MB của Telegram.",
