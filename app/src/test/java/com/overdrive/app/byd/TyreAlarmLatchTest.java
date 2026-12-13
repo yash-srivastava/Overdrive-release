@@ -507,6 +507,7 @@ public class TyreAlarmLatchTest {
         assertTrue(collector.contains("tyreDeliveryPending[i] = true;"));
         assertTrue(collector.contains("tyreDeliveryEvent[i] = event;"));
         assertTrue(collector.contains(".dropBuffered(tyreDeliveryEvent[i]);"));
+        assertTrue(collector.contains(".isBuffered(tyreDeliveryEvent[i])"));
         assertTrue(collector.contains("NotificationBus.get().isSealed()"));
         assertTrue(collector.contains("if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();"));
     }

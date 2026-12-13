@@ -12919,12 +12919,36 @@ public class BydDataCollector {
             }
             // A fire published while the bus was still buffering was not dropped: once
             // the bus is sealed it will flush, so the fire can be marked delivered and
-            // the latch persisted instead of replaying the push after a restart.
-            if (com.overdrive.app.notifications.NotificationBus.get().isSealed()) {
+            // the latch persisted instead of replaying the push after a restart. The
+            // pending EVENT is re-checked here, not assumed: the bounded buffer can
+            // have evicted it (16+ publishes of other categories) without telling us,
+            // and marking such a fire delivered would silence a push never sent. A
+            // vanished event rolls the latch back so the next abnormal read fires again.
+            com.overdrive.app.notifications.NotificationBus bus =
+                    com.overdrive.app.notifications.NotificationBus.get();
+            if (bus.isSealed()) {
                 for (int i = 0; i < tyreDeliveryPending.length; i++) {
                     if (tyreDeliveryPending[i]) {
                         tyreDeliveryPending[i] = false;
-                        tyrePressureLatch.markDelivered(i);
+                        if (bus.isBuffered(tyreDeliveryEvent[i])) {
+                            tyrePressureLatch.markDelivered(i);
+                        } else {
+                            tyrePressureLatch.rollback(i);
+                            logger.warn("Tyre fire lost from the notification boot buffer, will re-fire: "
+                                    + tyreWheelLabel(i));
+                        }
+                        tyreDeliveryEvent[i] = null;
+                    }
+                }
+            } else {
+                // Unsealed: a pending fire that is no longer buffered was evicted.
+                for (int i = 0; i < tyreDeliveryPending.length; i++) {
+                    if (tyreDeliveryPending[i] && !bus.isBuffered(tyreDeliveryEvent[i])) {
+                        tyreDeliveryPending[i] = false;
+                        tyreDeliveryEvent[i] = null;
+                        tyrePressureLatch.rollback(i);
+                        logger.warn("Tyre fire evicted from the notification boot buffer, will re-fire: "
+                                + tyreWheelLabel(i));
                     }
                 }
             }

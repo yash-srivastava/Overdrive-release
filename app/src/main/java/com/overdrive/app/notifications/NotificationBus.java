@@ -140,6 +140,21 @@ public final class NotificationBus {
         }
     }
 
+    /**
+     * True when {@code event} is still queued in the pre-subscribe buffer (and the
+     * bus is unsealed, so the buffer is guaranteed to flush at seal). The bounded
+     * buffer can evict an OLDER event while accepting a later publish, so a caller
+     * that recorded a pending delivery must re-check on each pass that its event
+     * is still there; an event that vanished was dropped and never reaches the
+     * sinks, and its caller must treat the fire as undelivered.
+     */
+    public boolean isBuffered(NotificationEvent event) {
+        if (event == null || sealed) return false;
+        synchronized (preSubscribeBuffer) {
+            return preSubscribeBuffer.contains(event);
+        }
+    }
+
     /** Fan an event out to all currently-subscribed sinks on the bus executor. */
     private void dispatchLive(NotificationEvent event) {
         if (sinks.isEmpty()) return;
