@@ -9,8 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Core placement of [Tier.TIME_CRITICAL] threads: on the fast cores ([CpuLayout.fast]) while those have headroom. EAS
- * puts short, frequent threads on the efficient cores, which BYD's camera services keep 85-90% busy on the Seal
- * (2026-12-13), so a camera frame there waits for a core.
+ * puts short, frequent threads on the efficient cores, which BYD's camera services can keep 85-90% busy while the
+ * fast ones idle, so a camera frame there waits for a core.
  *
  * - Only the camera daemon places: its sweep ([DaemonThreads.startSweep]) starts it and owns the guard. Elsewhere tiered
  *   threads are only listed, for [ThreadTimeLog].

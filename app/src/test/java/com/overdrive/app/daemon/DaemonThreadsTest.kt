@@ -234,7 +234,7 @@ class DaemonThreadsTest {
     }
 
     @Test
-    fun theSealsTrinketIsFourEfficientAndFourFastCores() {
+    fun anSm6125IsFourEfficientAndFourFastCores() {
         val dir = sysfs("0-7", *Array(4) { 572 to 1804800 }, *Array(4) { 1024 to 2016000 })
         try {
             val l = CpuLayout.read(dir)

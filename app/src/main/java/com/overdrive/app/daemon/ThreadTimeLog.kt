@@ -172,7 +172,7 @@ internal class ThreadTimeLog {
 
     companion object {
         const val SECONDS = 120L
-        /** BYD's camera services on the Seal (mm-qcamera-daemon ~54%, bmmcameraserver ~28% of a core, 2026-12-13). */
+        /** BYD's camera services on DiLink 3 head units: the camera HAL daemon and BYD's camera server. */
         val BYD_CAMERA = listOf("mm-qcamera-daemon", "bmmcameraserver")
         internal const val LOOKUP_MS = 600_000L
         internal const val CLOCK_HZ = 100.0
