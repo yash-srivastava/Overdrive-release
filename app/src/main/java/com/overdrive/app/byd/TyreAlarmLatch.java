@@ -14,11 +14,13 @@ import java.nio.file.Files;
  * FL, FR, RL, RR). A persisting alarm notifies once per severity step and re-arms
  * after the reading has been past the limit by {@link #REARM_HYSTERESIS_KPA} for
  * {@link #REARM_STREAK} consecutive valid polls, so a tyre hovering at the limit
- * stays latched. A kPa reading in the opposite direction, or a changed axle limit,
- * starts a new alarm. The latched level survives a restart through {@link #saveTo}
- * and {@link #restoreFrom}, but only once the caller confirmed the push was
- * delivered ({@link #markDelivered}) and the clock was trustworthy. Not
- * thread-safe; the caller serialises access.
+ * stays latched; a reading that has settled past the limit but inside the margin
+ * re-arms after {@link #MARGIN_HOLD_STREAK} such reads, so a partial top-up cannot
+ * wedge the alarm off. A kPa reading in the opposite direction starts a new alarm
+ * after {@link #OPPOSITE_RELEASE_STREAK} consecutive such reads. The latched level
+ * survives a restart through {@link #saveTo} and {@link #restoreFrom}, but only
+ * once the caller confirmed the push was delivered ({@link #markDelivered}) and
+ * the clock was trustworthy. Not thread-safe; the caller serialises access.
  */
 final class TyreAlarmLatch {
 
@@ -32,6 +34,26 @@ final class TyreAlarmLatch {
      * a tyre always clears it.
      */
     static final int REARM_HYSTERESIS_KPA = 5;
+    /**
+     * TPMS read jitter (kPa). A sustained re-arm must sit further past the limit
+     * than this, so a wheel hovering AT the limit never accumulates the run.
+     */
+    static final int KPA_JITTER_KPA = 2;
+    /**
+     * Consecutive confirmed in-band reads past the limit plus {@link #KPA_JITTER_KPA}
+     * that re-arm a wheel whose reading settled inside the hysteresis margin (a
+     * partial top-up, or a latch restored while the wheel sat between the limit and
+     * the margin). Ten confirmed polls is about a minute at the 5 s ACC poll: far
+     * longer than read jitter, far shorter than a drive. Without it such a wheel
+     * stays latched forever and a later deflation is silent.
+     */
+    static final int MARGIN_HOLD_STREAK = 10;
+    /**
+     * Consecutive opposite-direction kPa reads that release a latched alarm so the
+     * new direction can fire. Two reads: a single glitch (for example 400 kPa on a
+     * wheel latched low at 225) must not replay the push.
+     */
+    static final int OPPOSITE_RELEASE_STREAK = 2;
     /**
      * Consecutive invalid-kPa reads after which kPa is a dead channel rather than a
      * dropout, so a proven-live enum's 0 may re-arm the latch again. Kept comfortably
@@ -81,13 +103,27 @@ final class TyreAlarmLatch {
     // Per corner: has the firmware pressureState enum EVER reported non-zero?
     // On the stuck-at-0 firmwares the kPa fallback exists to serve, this stays false
     // forever, so a bare enum==0 is NOT accepted as proof-of-normal for re-arm
-    // (only a valid kPa reading is).
+    // (only a valid kPa reading is). Persisted with the latch ("enumLive") so the
+    // proof survives a restart.
     private final boolean[] enumEverWorked = new boolean[4];
     // Per corner: consecutive reads where kPa was INVALID (getter null / sentinel)
     // while the corner was still being evaluated. A short dropout must HOLD the
     // latch; once kPa has been dead for KPA_DEAD_STREAK reads, a proven enum's 0
     // may re-arm instead, so a dead kPa channel cannot suppress every future alarm.
     private final int[] kpaInvalidStreak = new int[4];
+    // Per corner: consecutive opposite-direction kPa reads towards releasing the
+    // latch for the new direction (see OPPOSITE_RELEASE_STREAK). Any kPa-confirmed
+    // read that is not an opposite out-of-band read cancels the pending release.
+    private final int[] oppositeStreak = new int[4];
+    // Per corner: consecutive confirmed in-band reads past the limit plus the read
+    // jitter, towards the sustained re-arm (see MARGIN_HOLD_STREAK).
+    private final int[] marginHoldStreak = new int[4];
+    // Per corner: the latch was restored before the head unit's clock was trusted,
+    // so its age could not be checked yet; verified at the first trusted evaluate.
+    private final boolean[] unverified = new boolean[4];
+    // A trusted clock reading has been seen (evaluate or a trusted restore), so
+    // saves may stamp entries and restores may judge ages.
+    private boolean clockTrusted;
 
     /**
      * Judge one reading.
@@ -100,6 +136,9 @@ final class TyreAlarmLatch {
      */
     Result evaluate(int i, int kPa, int pState, int lowWarnKpa, int highWarnKpa,
                     int lowAlertKpa, long nowMs) {
+        // First trusted reading: stamp boot fires whose 1970 stamp can never be
+        // trusted, and age-check latches restored before the clock was trusted.
+        if (nowMs >= CLOCK_FLOOR_MS && !clockTrusted) clockSynced(nowMs);
         // kPa is valid only when the getter answered with a real reading.
         // BydVehicleData.UNAVAILABLE (Integer.MIN_VALUE) and the -1 dropout
         // sentinel both mean "no pressure data". <=0 is never a real tyre.
@@ -110,7 +149,13 @@ final class TyreAlarmLatch {
                 pState == BydVehicleData.TYRE_PRESSURE_STATE_NORMAL
                         || enumOver || enumUnder;
         boolean enumAlarm = enumOver || enumUnder;
-        if (enumAlarm) enumEverWorked[i] = true;
+        if (enumAlarm && !enumEverWorked[i]) {
+            // Proof that the enum channel works is worth persisting even when it
+            // only arrives while the wheel is already latched (nothing fires, but
+            // a restart then keeps the enum-only re-arm path alive).
+            enumEverWorked[i] = true;
+            dirty = true;
+        }
         // Track kPa channel liveness: reset on any valid reading, count up while
         // it's invalid. A single valid read clears the "dead" state.
         if (kPaValid) kpaInvalidStreak[i] = 0;
@@ -146,6 +191,24 @@ final class TyreAlarmLatch {
             // (level stays 1 from enumAlarm above).
         }
 
+        // A kPa reading in the opposite direction is a new alarm, not the latched
+        // one — but release only after OPPOSITE_RELEASE_STREAK consecutive such
+        // reads, so a single glitch (for example 400 kPa on a wheel latched low)
+        // does not replay the push. A read back in the latched direction, or an
+        // in-band read, cancels the pending release. The check runs before the
+        // normal/abnormal split so an in-band read cancels too. The fire streaks
+        // are kept across the release so the confirming read can fire in the
+        // same pass.
+        boolean kPaOutOfBand = kPaValid
+                && (kPa <= lowAlertKpa || kPa < lowWarnKpa || kPa > highWarnKpa);
+        if (kPaValid && latchedLevel[i] != 0) {
+            if (kPaOutOfBand && latchedOver[i] != over) {
+                if (++oppositeStreak[i] >= OPPOSITE_RELEASE_STREAK) releaseForNewDirection(i);
+            } else {
+                oppositeStreak[i] = 0;
+            }
+        }
+
         if (level == 0) {
             // Normal reading, but re-arm ONLY on positive proof of normal, not
             // mere absence of an alarm. kPa is ground truth, the enum is only
@@ -171,6 +234,24 @@ final class TyreAlarmLatch {
                 boolean cleared = !kPaValid || (latchedOver[i]
                         ? kPa <= highWarnKpa - margin
                         : kPa >= lowWarnKpa + margin);
+                if (kPaValid) {
+                    // Sustained run past the limit plus the read jitter: the reading has
+                    // settled above the limit, not jittering across it. MARGIN_HOLD_STREAK
+                    // such reads re-arm even inside the margin, so a partial top-up or a
+                    // latch restored while the wheel sat between the limit and the margin
+                    // cannot wedge the alarm off forever.
+                    boolean sustained = latchedOver[i]
+                            ? kPa <= highWarnKpa - KPA_JITTER_KPA
+                            : kPa >= lowWarnKpa + KPA_JITTER_KPA;
+                    if (sustained) {
+                        if (++marginHoldStreak[i] >= MARGIN_HOLD_STREAK) {
+                            unlatch(i);
+                            return new Result(0, false, true);
+                        }
+                    } else {
+                        marginHoldStreak[i] = 0;
+                    }
+                }
                 if (!cleared) {
                     normalStreak[i] = 0;
                 } else if (++normalStreak[i] >= REARM_STREAK) {
@@ -186,11 +267,8 @@ final class TyreAlarmLatch {
         // advances critStreak. A read that drops from CRITICAL back to WARN
         // resets critStreak while warnStreak keeps climbing, so boundary flapping
         // still holds WARN and a lone deflation spike can't fire CRITICAL.
-        // A kPa reading in the opposite direction is a new alarm, not the latched one.
-        boolean kPaOutOfBand = kPaValid
-                && (kPa <= lowAlertKpa || kPa < lowWarnKpa || kPa > highWarnKpa);
-        if (kPaOutOfBand && latchedLevel[i] != 0 && latchedOver[i] != over) unlatch(i);
         normalStreak[i] = 0;
+        marginHoldStreak[i] = 0;
         warnStreak[i]++;
         if (level >= 2) critStreak[i]++; else critStreak[i] = 0;
 
@@ -246,7 +324,57 @@ final class TyreAlarmLatch {
         warnStreak[i] = 0;
         critStreak[i] = 0;
         normalStreak[i] = 0;
+        oppositeStreak[i] = 0;
+        marginHoldStreak[i] = 0;
+        unverified[i] = false;
         dirty = true;
+    }
+
+    /**
+     * Releases the latch so the opposite-direction alarm can fire, while keeping
+     * the fire streaks this pass needs: the second consecutive opposite read is
+     * also the confirming read of the new alarm, so clearing {@code warnStreak}
+     * and {@code critStreak} here would delay the fire by two more reads.
+     */
+    private void releaseForNewDirection(int i) {
+        latchedLevel[i] = 0;
+        latchedOver[i] = false;
+        latchedAtMs[i] = 0L;
+        latchedLimitKpa[i] = 0;
+        delivered[i] = false;
+        normalStreak[i] = 0;
+        oppositeStreak[i] = 0;
+        marginHoldStreak[i] = 0;
+        unverified[i] = false;
+        dirty = true;
+    }
+
+    /**
+     * First trusted clock reading. Two kinds of latch need attention:
+     * <ul>
+     * <li>A fire that happened while the head unit's clock was still at its 1970
+     * cold-boot value carries a stamp that {@link #saveTo} can never trust. The
+     * alarm is live now, so it is re-stamped with the first trusted reading; its
+     * protection window restarts here (at most {@link #RESTORE_MAX_AGE_MS}).</li>
+     * <li>A latch restored before the clock was trusted could not have its age
+     * checked; the check runs now and a stale entry is dropped.</li>
+     * </ul>
+     */
+    private void clockSynced(long nowMs) {
+        clockTrusted = true;
+        for (int i = 0; i < 4; i++) {
+            if (latchedLevel[i] == 0) {
+                unverified[i] = false;
+                continue;
+            }
+            if (latchedAtMs[i] < CLOCK_FLOOR_MS) latchedAtMs[i] = nowMs;
+            if (unverified[i]) {
+                long age = nowMs - latchedAtMs[i];
+                if (age < 0L || age > RESTORE_MAX_AGE_MS) unlatch(i);
+                else delivered[i] = true;
+                unverified[i] = false;
+            }
+        }
     }
 
     int latchedLevel(int i) {
@@ -260,23 +388,41 @@ final class TyreAlarmLatch {
 
     /** Best effort; a failed read leaves every wheel un-latched. Entries older than {@link #RESTORE_MAX_AGE_MS} are dropped. */
     void restoreFrom(File file, long nowMs) {
-        if (persistenceDisabled || nowMs < CLOCK_FLOOR_MS) return;
+        if (persistenceDisabled) return;
         try {
             if (file == null || !file.isFile()) return;
+            if (nowMs >= CLOCK_FLOOR_MS) clockTrusted = true;
             JSONArray wheels = new JSONObject(
                     new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)).getJSONArray("wheels");
             for (int i = 0; i < 4 && i < wheels.length(); i++) {
                 JSONObject w = wheels.getJSONObject(i);
                 int level = w.optInt("level", 0);
                 long atMs = w.optLong("atMs", 0L);
-                long age = nowMs - atMs;
-                if (level < 1 || level > 2 || atMs < CLOCK_FLOOR_MS
-                        || age < 0L || age > RESTORE_MAX_AGE_MS) continue;
-                latchedLevel[i] = level;
-                latchedOver[i] = w.optBoolean("over", false);
-                latchedAtMs[i] = atMs;
-                latchedLimitKpa[i] = w.optInt("limit", 0);
-                delivered[i] = true;
+                if (level < 1 || level > 2 || atMs < CLOCK_FLOOR_MS) continue;
+                if (nowMs >= CLOCK_FLOOR_MS) {
+                    long age = nowMs - atMs;
+                    if (age < 0L || age > RESTORE_MAX_AGE_MS) continue;
+                    latchedLevel[i] = level;
+                    latchedOver[i] = w.optBoolean("over", false);
+                    latchedAtMs[i] = atMs;
+                    latchedLimitKpa[i] = w.optInt("limit", 0);
+                    enumEverWorked[i] = w.optBoolean("enumLive", false);
+                    delivered[i] = true;
+                    unverified[i] = false;
+                } else {
+                    // The head unit's clock is still at its 1970 cold-boot value, so
+                    // the entry's age cannot be judged yet. Adopt it as not yet
+                    // delivered and age-check it at the first trusted evaluate
+                    // (clockSynced). Saving is skipped until then, so the file keeps
+                    // the entry whichever way the check goes.
+                    latchedLevel[i] = level;
+                    latchedOver[i] = w.optBoolean("over", false);
+                    latchedAtMs[i] = atMs;
+                    latchedLimitKpa[i] = w.optInt("limit", 0);
+                    enumEverWorked[i] = w.optBoolean("enumLive", false);
+                    delivered[i] = false;
+                    unverified[i] = true;
+                }
             }
         } catch (Throwable ignored) {
             // A corrupt file must never block the alarms.
@@ -286,12 +432,15 @@ final class TyreAlarmLatch {
     /**
      * Best effort atomic write. Returns false when the write failed; persistence is then
      * disabled for the rest of the process, so the caller logs once and nothing retries.
+     * While the clock is untrusted the write is skipped (returns true, dirty flag kept):
+     * a save now would stamp every entry untrusted and overwrite valid on-disk state.
      */
     boolean saveTo(File file) {
         if (persistenceDisabled) {
             dirty = false;
             return true;
         }
+        if (!clockTrusted) return true;
         try {
             JSONArray wheels = new JSONArray();
             for (int i = 0; i < 4; i++) {
@@ -299,7 +448,8 @@ final class TyreAlarmLatch {
                 boolean keep = delivered[i] && latchedAtMs[i] >= CLOCK_FLOOR_MS;
                 wheels.put(new JSONObject().put("level", keep ? latchedLevel[i] : 0)
                         .put("over", latchedOver[i]).put("atMs", latchedAtMs[i])
-                        .put("limit", latchedLimitKpa[i]));
+                        .put("limit", latchedLimitKpa[i])
+                        .put("enumLive", enumEverWorked[i]));
             }
             String json = new JSONObject().put("wheels", wheels).toString();
             File tmp = new File(file.getPath() + ".tmp");

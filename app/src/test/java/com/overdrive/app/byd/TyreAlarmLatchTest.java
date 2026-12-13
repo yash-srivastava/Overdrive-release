@@ -94,6 +94,131 @@ public class TyreAlarmLatchTest {
     }
 
     @Test
+    public void aPartialTopUpInsideTheMarginRearmsAfterASustainedRun() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, fires(latch, 0, 230, 230));
+        // 236 sits above the limit plus the jitter (234 + 2) but short of the
+        // margin (239): the fast path never re-arms, the sustained run does.
+        for (int n = 0; n < TyreAlarmLatch.MARGIN_HOLD_STREAK - 1; n++) {
+            assertNull(read(latch, 0, 236, NORMAL));
+        }
+        assertEquals(1, latch.latchedLevel(0));
+        assertTrue(read(latch, 0, 236, NORMAL).rearmed);
+        assertEquals(0, latch.latchedLevel(0));
+        // A later deflation notifies again instead of staying silent forever.
+        assertEquals(1, fires(latch, 0, 230, 230));
+    }
+
+    @Test
+    public void hoveringAtTheLimitDoesNotSustainReArm() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, fires(latch, 0, 230, 230));
+        // 235 is inside the jitter of a wheel sitting at the limit (234 + 2 = 236
+        // is the sustained bar): reads like this are jitter, not a top-up, and
+        // must never accumulate into a re-arm.
+        for (int n = 0; n < TyreAlarmLatch.MARGIN_HOLD_STREAK + 4; n++) {
+            assertNull(read(latch, 0, 235, NORMAL));
+        }
+        assertEquals(1, latch.latchedLevel(0));
+        // A dip below the limit also restarts the sustained run.
+        assertEquals(0, fires(latch, 0, 236, 236, 236, 236, 230, 236, 236, 236, 236, 236, 236));
+        assertEquals(1, latch.latchedLevel(0));
+    }
+
+    @Test
+    public void aLatchRestoredInsideTheMarginRearmsAfterASustainedRun() throws Exception {
+        // The restart case: a wheel latched low, inflated to just above the limit
+        // while the daemon was down, and read again after the restart.
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 230, 230));
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        for (int n = 0; n < TyreAlarmLatch.MARGIN_HOLD_STREAK; n++) {
+            read(after, 0, 237, NORMAL);
+        }
+        assertEquals(0, after.latchedLevel(0));
+        // The puncture that follows notifies again.
+        assertEquals(1, fires(after, 0, 226, 226));
+    }
+
+    @Test
+    public void aSaveWhileTheClockIsUntrustedLeavesTheFileUntouched() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch good = new TyreAlarmLatch();
+        assertEquals(1, fires(good, 1, 230, 230));
+        good.markDelivered(1);
+        good.saveTo(file);
+        assertEquals(1, levelInFile(file, 1));
+
+        // A process that boots at the 1970 clock fires wheel 0 and saves: the
+        // valid wheel 1 entry it never loaded must survive on disk.
+        TyreAlarmLatch boot = new TyreAlarmLatch();
+        assertNull(boot.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 5_000L));
+        assertEquals(1, boot.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 6_000L).fireLevel);
+        boot.markDelivered(0);
+        assertTrue(boot.saveTo(file));
+        assertEquals(1, levelInFile(file, 1));
+        assertEquals(0, levelInFile(file, 0));
+        assertTrue(boot.isDirty());
+    }
+
+    @Test
+    public void aBootFireIsRestampedOnceTheClockSyncs() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch boot = new TyreAlarmLatch();
+        assertNull(boot.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 5_000L));
+        assertEquals(1, boot.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 6_000L).fireLevel);
+        boot.markDelivered(0);
+        // Same alarm still persisting after the clock synced: the fire is real and
+        // delivered, so it is saved with a trusted stamp from the synced clock.
+        assertNull(boot.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, T0));
+        assertTrue(boot.saveTo(file));
+        assertEquals(1, levelInFile(file, 0));
+        long stamp = new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+                .getJSONArray("wheels").getJSONObject(0).getLong("atMs");
+        assertEquals(T0, stamp);
+    }
+
+    @Test
+    public void aLatchRestoredBeforeTheClockSyncsSurvivesAndIsAgeChecked() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 226, 226));
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        // Cold boot at the 1970 clock: the entry is adopted (so a still-low wheel
+        // does not replay the push) but cannot be age-checked yet.
+        TyreAlarmLatch boot = new TyreAlarmLatch();
+        boot.restoreFrom(file, 5_000L);
+        assertEquals(1, boot.latchedLevel(0));
+        assertEquals(0, fires(boot, 0, 226, 226));
+
+        // Once the clock syncs, the adopted entry is age-checked and kept. A save
+        // after that still holds it (the fire already on disk was valid all along).
+        boot.evaluate(0, 226, NORMAL, LOW, HIGH, CRITICAL, T0 + 1_000L);
+        assertTrue(boot.saveTo(file));
+        assertEquals(1, levelInFile(file, 0));
+
+        // An entry older than the trust window is dropped at the same point.
+        File stale = tmp.newFile("stale.json");
+        TyreAlarmLatch old = new TyreAlarmLatch();
+        assertEquals(1, fires(old, 0, 226, 226));
+        old.markDelivered(0);
+        old.saveTo(stale);
+        TyreAlarmLatch lateBoot = new TyreAlarmLatch();
+        lateBoot.restoreFrom(stale, 5_000L);
+        assertEquals(1, lateBoot.latchedLevel(0));
+        lateBoot.evaluate(0, 226, NORMAL, LOW, HIGH, CRITICAL,
+                T0 + TyreAlarmLatch.RESTORE_MAX_AGE_MS + 1_000L);
+        assertEquals(0, lateBoot.latchedLevel(0));
+    }
+
+    @Test
     public void anAbnormalReadRestartsTheRearmCount() {
         TyreAlarmLatch latch = new TyreAlarmLatch();
         assertEquals(1, fires(latch, 0, 230, 230));
@@ -214,6 +339,64 @@ public class TyreAlarmLatchTest {
         assertEquals(1, fires(after, 2, 226, 226));
     }
 
+    /** Enum-only reads (kPa unavailable) until the latch re-arms; true when it did. */
+    private static boolean enumOnlyRearms(TyreAlarmLatch latch) {
+        for (int n = 0; n < 12; n++) {
+            TyreAlarmLatch.Result r = latch.evaluate(0, BydVehicleData.UNAVAILABLE, NORMAL,
+                    LOW, HIGH, CRITICAL, T0 + 1_000L);
+            if (r != null && r.rearmed) return true;
+        }
+        return false;
+    }
+
+    @Test
+    public void enumOnlyRecoveryStillWorksAfterARestart() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, before.evaluate(0, BydVehicleData.UNAVAILABLE, UNDER, LOW, HIGH, CRITICAL, T0).fireLevel);
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        assertEquals(1, after.latchedLevel(0));
+        assertTrue(enumOnlyRearms(after));
+        assertEquals(1, after.evaluate(0, BydVehicleData.UNAVAILABLE, UNDER, LOW, HIGH, CRITICAL, T0 + 2_000L).fireLevel);
+    }
+
+    @Test
+    public void enumEvidenceSeenWhileAlreadyLatchedIsPersisted() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 230, 230));
+        before.markDelivered(0);
+        before.saveTo(file);
+        assertFalse(before.isDirty());
+
+        // The enum reports an alarm while the wheel is already latched: nothing fires, but it is evidence.
+        assertNull(read(before, 0, 230, UNDER));
+        assertTrue(before.isDirty());
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        assertTrue(enumOnlyRearms(after));
+    }
+
+    @Test
+    public void anEnumStuckAtZeroStillCannotRearmAfterARestart() throws Exception {
+        File file = tmp.newFile("latch.json");
+        TyreAlarmLatch before = new TyreAlarmLatch();
+        assertEquals(1, fires(before, 0, 230, 230));
+        before.markDelivered(0);
+        before.saveTo(file);
+
+        TyreAlarmLatch after = new TyreAlarmLatch();
+        after.restoreFrom(file, T0 + 1_000L);
+        assertFalse(enumOnlyRearms(after));
+        assertEquals(1, after.latchedLevel(0));
+    }
+
     @Test
     public void staleOrCorruptStateIsNotTrusted() throws Exception {
         File file = tmp.newFile("latch.json");
@@ -245,6 +428,8 @@ public class TyreAlarmLatchTest {
         assertTrue(collector.contains("com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE)"));
         // Persist only once the bus is sealed, and never from the DiLink 5 app process.
         assertTrue(collector.contains("if (busLive) tyrePressureLatch.markDelivered(i);"));
+        assertTrue(collector.contains("else tyreDeliveryPending[i] = true;"));
+        assertTrue(collector.contains("tyreDeliveryPending[i] = false;"));
         assertTrue(collector.contains("NotificationBus.get().isSealed()"));
         assertTrue(collector.contains("if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();"));
     }
@@ -279,6 +464,36 @@ public class TyreAlarmLatchTest {
         assertEquals(0, fires(latch, 0, 316, 316));
         assertEquals(0, fires(latch, 0, 300, 300));
         assertEquals(0, latch.latchedLevel(0));
+    }
+
+    @Test
+    public void aLoneOppositeGlitchDoesNotReleaseTheLatch() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        // One 400 kPa glitch on a wheel latched low must not make the next low read repeat the push.
+        assertEquals(1, fires(latch, 0, 230, 230, 400, 230));
+        assertEquals(1, latch.latchedLevel(0));
+        assertEquals(0, fires(latch, 0, 230, 230));
+    }
+
+    @Test
+    public void twoConsecutiveOppositeReadsReleaseTheLatchToANewAlarm() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, fires(latch, 0, 230, 230));
+        assertEquals(0, fires(latch, 0, 400));
+        TyreAlarmLatch.Result flipped = read(latch, 0, 400, NORMAL);
+        assertEquals(1, flipped.fireLevel);
+        assertTrue(flipped.over);
+    }
+
+    @Test
+    public void aReadingBackInTheOriginalDirectionOrBandCancelsAPendingRelease() {
+        TyreAlarmLatch latch = new TyreAlarmLatch();
+        assertEquals(1, fires(latch, 0, 230, 230));
+        // 400, back low, 400, back low: never two opposite reads in a row.
+        assertEquals(0, fires(latch, 0, 400, 230, 400, 230));
+        // A normal read in between breaks the run as well.
+        assertEquals(0, fires(latch, 0, 400, 250, 400));
+        assertEquals(1, latch.latchedLevel(0));
     }
 
     @Test
@@ -374,7 +589,10 @@ public class TyreAlarmLatchTest {
         assertEquals(1, cold.evaluate(0, 230, NORMAL, LOW, HIGH, CRITICAL, 6_000L).fireLevel);
         cold.markDelivered(0);
         cold.saveTo(file);
-        assertEquals(0, levelInFile(file, 0));
+        // The save is skipped: writing now would stamp the fire untrusted and
+        // overwrite valid on-disk state the cold process never loaded.
+        assertEquals(0, file.length());
+        assertTrue(cold.isDirty());
 
         // A record stamped before the floor is ignored even when it is less than 24 h old.
         long floor = com.overdrive.app.parking.ParkingSession.CLOCK_FLOOR_MS;

@@ -12697,6 +12697,11 @@ public class BydDataCollector {
     // still low.
     private final TyreAlarmLatch tyrePressureLatch = new TyreAlarmLatch();
     private boolean tyrePressureLatchRestored;
+    // Per corner: a fire published while the notification bus was still buffering.
+    // The publish is not dropped, so the latch must be marked delivered on a later
+    // pass once the bus is sealed, or the persisted state misses the fire and a
+    // restart replays the push. Cleared by rollback (the fire must notify again).
+    private final boolean[] tyreDeliveryPending = new boolean[4];
     private final int[] tyreLeakLatchedSeverity = new int[4];
     private final int[] tyreLeakNormalStreak = new int[4];
     private final Object tyreAlarmLock = new Object();
@@ -12907,6 +12912,17 @@ public class BydDataCollector {
                 if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();
                 tyrePressureLatch.restoreFrom(latchFile, System.currentTimeMillis());
             }
+            // A fire published while the bus was still buffering was not dropped: once
+            // the bus is sealed it will flush, so the fire can be marked delivered and
+            // the latch persisted instead of replaying the push after a restart.
+            if (com.overdrive.app.notifications.NotificationBus.get().isSealed()) {
+                for (int i = 0; i < tyreDeliveryPending.length; i++) {
+                    if (tyreDeliveryPending[i]) {
+                        tyreDeliveryPending[i] = false;
+                        tyrePressureLatch.markDelivered(i);
+                    }
+                }
+            }
             for (int i = 0; i < 4; i++) {
                 int kPa = i < pressuresKpa.length ? pressuresKpa[i] : -1;
                 int pState = i < pressureStates.length ? pressureStates[i] : -1;
@@ -12982,10 +12998,12 @@ public class BydDataCollector {
                                 null,
                                 data));
                 if (busLive) tyrePressureLatch.markDelivered(i);
+                else tyreDeliveryPending[i] = true;
             } catch (Throwable t) {
                 // Roll the latch back so a publish failure doesn't permanently
                 // suppress this corner — next abnormal read retries.
                 tyrePressureLatch.rollback(i);
+                tyreDeliveryPending[i] = false;
                 logger.debug("tyre.pressure notify failed: " + t.getMessage());
             }
         }
